@@ -1,102 +1,50 @@
-import { useCallback, useEffect, useState } from 'react'
-import {
-  LoaderCircleIcon,
-  RefreshCwIcon,
-  SearchIcon,
-  ServerIcon,
-  SettingsIcon,
-} from 'lucide-react'
+import { useState } from 'react'
+import { PlugZapIcon, SearchIcon, ServerIcon, SettingsIcon } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import type { Live } from '@/components/home-rails'
+import { Badge, StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import { api, errorMessage, type Sources, type SourceTestResult } from '@/lib/api'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { api, errorMessage, type Sources, type SourceTest, type SourceTestResult } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 
-function ConfiguredBadge({ configured }: { configured: boolean }) {
-  return (
-    <Badge variant="outline">
-      {configured ? 'Configured' : 'Not configured'}
-    </Badge>
-  )
-}
-
-function SourceRow({
-  icon: Icon,
-  name,
-  detail,
-  configured,
-}: {
+function SourceRow({ icon: Icon, name, detail, configured, result }: {
   icon: LucideIcon
   name: string
   detail: string
   configured: boolean
+  result?: SourceTestResult
 }) {
   return (
-    <li className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-background/60 text-muted-foreground">
-          <Icon className="size-3.5" aria-hidden="true" />
-        </span>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-medium">{name}</p>
-          <p className="break-words text-xs text-muted-foreground">{detail}</p>
-        </div>
+    <li className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white/[0.05] text-muted-foreground">
+        <Icon aria-hidden="true" className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13.5px] font-medium">{name}</p>
+        <p className="truncate text-xs text-muted-foreground">{detail}</p>
+        {result && !result.ok && result.error && <p className="mt-0.5 text-xs break-words text-destructive">{result.error}</p>}
       </div>
-      <ConfiguredBadge configured={configured} />
+      {result ? (
+        <Badge variant={result.ok ? 'success' : 'destructive'}>{result.ok ? 'Connected' : 'Failed'}</Badge>
+      ) : (
+        <StatusDot tone={configured ? 'success' : 'warning'} className="shrink-0 text-muted-foreground">
+          {configured ? 'Configured' : 'Not configured'}
+        </StatusDot>
+      )}
     </li>
   )
 }
 
-function TestResult({ label, result }: { label: string; result: SourceTestResult }) {
-  return (
-    <li className="flex flex-wrap items-center gap-2">
-      <span className="font-medium">{label}</span>
-      <Badge variant={result.ok ? 'default' : 'destructive'}>
-        {result.ok ? 'Connected' : 'Failed'}
-      </Badge>
-      {!result.ok && result.error && <span className="text-muted-foreground">{result.error}</span>}
-    </li>
-  )
-}
-
-export function SourcesCard() {
+export function SourcesCard({ live }: { live: Live<Sources> }) {
   const { can } = useAuth()
   const canWrite = can(accessPermissions.settingsWrite)
-  const canRead = can(accessPermissions.settingsRead)
-  const [sources, setSources] = useState<Sources | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
-  const [test, setTest] = useState<{ indexer: SourceTestResult; usenet: SourceTestResult } | null>(
-    null,
-  )
+  const [test, setTest] = useState<SourceTest | null>(null)
   const [testError, setTestError] = useState<string | null>(null)
-
-  const load = useCallback(async (signal?: AbortSignal) => {
-    try {
-      setSources(await api.getSources(signal))
-      setLoadError(null)
-    } catch (cause) {
-      if (signal?.aborted) return
-      setLoadError(errorMessage(cause))
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!canRead) return
-    const controller = new AbortController()
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set only after the fetch settles
-    void load(controller.signal)
-    return () => controller.abort()
-  }, [canRead, load])
+  const sources = live.data
 
   const runTest = async () => {
     setTesting(true)
@@ -111,108 +59,61 @@ export function SourcesCard() {
     }
   }
 
-  const configuredCount = sources
-    ? Number(sources.indexer.configured) + Number(sources.usenet.configured)
-    : 0
-
-  if (!canRead) return null
+  const configuredCount = sources ? Number(sources.indexer.configured) + Number(sources.usenet.configured) : 0
 
   return (
     <Card size="sm">
       <CardHeader>
         <CardTitle role="heading" aria-level={2}>
+          <PlugZapIcon aria-hidden="true" />
           Sources
         </CardTitle>
-        <CardDescription>Indexer and Usenet connection status.</CardDescription>
+        <CardDescription>Indexer and Usenet connections.</CardDescription>
         {sources && (
           <CardAction>
-            <Badge variant="outline">{configuredCount} of 2 configured</Badge>
+            <Badge variant={configuredCount === 2 ? 'success' : 'warning'}>{configuredCount} of 2 configured</Badge>
           </CardAction>
         )}
       </CardHeader>
       <CardContent>
-        {sources === null && !loadError && (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" />
-            Loading source configuration…
-          </p>
-        )}
-
-        {loadError && (
-          <div className="flex flex-col gap-2">
-            <p role="alert" className="text-sm text-destructive">
-              {loadError}
-            </p>
-            <div>
-              <Button size="sm" variant="outline" onClick={() => void load()}>
-                <RefreshCwIcon data-icon="inline-start" />
-                Retry
-              </Button>
-            </div>
+        {sources === null && !live.error && (
+          <div aria-busy="true" className="flex flex-col gap-3">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full" />
           </div>
         )}
 
+        {live.error && !sources && <ErrorNote onRetry={live.retry}>{live.error}</ErrorNote>}
+
         {sources && (
-          <ul className="flex flex-col divide-y divide-border">
-            <SourceRow
-              icon={SearchIcon}
-              name={sources.indexer.name}
-              detail="Usenet indexer"
-              configured={sources.indexer.configured}
-            />
+          <ul aria-live="polite" className="flex flex-col divide-y divide-border">
+            <SourceRow icon={SearchIcon} name={sources.indexer.name} detail="Usenet indexer" configured={sources.indexer.configured} result={test?.indexer} />
             <SourceRow
               icon={ServerIcon}
               name={sources.usenet.name}
-              detail={
-                sources.usenet.host
-                  ? `${sources.usenet.host}:${sources.usenet.port} · ${sources.usenet.connections} connections`
-                  : 'No host configured'
-              }
+              detail={sources.usenet.host ? `${sources.usenet.host}:${sources.usenet.port} · ${sources.usenet.connections} connections` : 'No host configured'}
               configured={sources.usenet.configured}
+              result={test?.usenet}
             />
           </ul>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background/50 px-3 py-2.5">
-          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-            Manage your source connections.
-          </p>
-          <Button asChild size="sm" variant="outline">
-            <a href="#connections">
-              <SettingsIcon data-icon="inline-start" />
-              Open connections
-            </a>
-          </Button>
-        </div>
+        {testError && <p role="alert" className="text-[13px] text-destructive">{testError}</p>}
 
-        <div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
           {canWrite && (
             <Button size="sm" variant="outline" disabled={testing} onClick={() => void runTest()}>
-              {testing && (
-                <LoaderCircleIcon
-                  data-icon="inline-start"
-                  className="animate-spin motion-reduce:animate-none"
-                />
-              )}
+              {testing && <Spinner className="text-current" />}
               {testing ? 'Testing…' : 'Test connections'}
             </Button>
           )}
+          <Button asChild size="sm" variant="ghost">
+            <a href="#connections">
+              <SettingsIcon data-icon="inline-start" />
+              Manage connections
+            </a>
+          </Button>
         </div>
-
-        {testError && (
-          <p role="alert" className="text-sm text-destructive">
-            {testError}
-          </p>
-        )}
-
-        {test && (
-          <div role="status">
-            <ul className="flex flex-col gap-2 text-sm">
-              <TestResult label={sources?.indexer.name ?? 'Indexer'} result={test.indexer} />
-              <TestResult label={sources?.usenet.name ?? 'Usenet'} result={test.usenet} />
-            </ul>
-          </div>
-        )}
       </CardContent>
     </Card>
   )
