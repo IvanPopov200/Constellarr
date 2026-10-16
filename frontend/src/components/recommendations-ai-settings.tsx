@@ -1,10 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Check, Eye, EyeOff, KeyRound, LoaderCircle, RefreshCw, Save, Sparkles } from 'lucide-react'
+import { Eye, EyeOff, ListRestart, PlugZap, Sparkles } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { ErrorNote, Field, LoadingNote, Notice, Choice } from '@/components/requests-shared'
+import { SaveBar } from '@/components/ui/save-bar'
+import { Select } from '@/components/ui/select'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -109,31 +113,32 @@ export function AISettings() {
   if (!canRead) return null
 
   const ready = Boolean(saved?.baseURL && saved.model)
+  const saveHint = (action: string) => (dirty ? `Save changes before ${action}.` : undefined)
   return (
-    <Card className="shadow-none">
+    <Card>
       <CardHeader className="border-b border-border">
-        <CardTitle className="flex flex-wrap items-center justify-between gap-2">
-          <span className="flex items-center gap-2">
-            <Sparkles className="size-4 text-muted-foreground" aria-hidden="true" />
-            AI provider
-          </span>
-          <span className="flex items-center gap-2">
-            {saved && <Badge variant="ghost" className="text-muted-foreground">{saved.apiKeyConfigured ? 'API key saved' : 'No API key (local endpoint)'}</Badge>}
-            <Badge variant="outline">{ready ? 'Configured' : 'Setup needed'}</Badge>
-          </span>
+        <CardTitle>
+          <Sparkles aria-hidden="true" />
+          AI provider
         </CardTitle>
         <CardDescription>
           One OpenAI-compatible endpoint for recommendations and subtitle translation. Credentials stay on the server
           and are never returned to the browser.
         </CardDescription>
+        {saved && (
+          <CardAction>
+            <Badge variant="neutral" className="max-sm:hidden">{saved.apiKeyConfigured ? 'API key saved' : 'No API key'}</Badge>
+            <Badge variant={ready ? 'success' : 'warning'}>{ready ? 'Configured' : 'Setup needed'}</Badge>
+          </CardAction>
+        )}
       </CardHeader>
-      <CardContent>
-        {loading && <LoadingNote>Loading AI settings…</LoadingNote>}
+      <CardContent className="gap-5">
+        {loading && <LoadingState>Loading AI settings…</LoadingState>}
         {error && <ErrorNote onRetry={() => window.location.reload()}>{error}</ErrorNote>}
-        {notice && <Notice>{notice}</Notice>}
+        {notice && <Callout tone="success">{notice}</Callout>}
         {saved && draft && (
-          <form className="space-y-4" onSubmit={save}>
-            <div className="grid gap-4 lg:grid-cols-2">
+          <form className="space-y-5" onSubmit={save}>
+            <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Base URL" hint="For example https://api.openai.com/v1 or a local compatible server.">
                 <Input
                   type="url"
@@ -147,10 +152,16 @@ export function AISettings() {
               <Field label="Model" hint="The model name the endpoint expects.">
                 <Input required value={draft.model} placeholder="gpt-4o-mini" disabled={!canWrite} onChange={(event) => change({ ...draft, model: event.target.value })} />
               </Field>
-              <div className="space-y-2">
-                <label htmlFor="ai-key" className="text-sm font-medium">
-                  API key
-                </label>
+              <Field
+                label="API key"
+                htmlFor="ai-key"
+                className="sm:col-span-2"
+                hint={
+                  saved.apiKeyConfigured
+                    ? 'A key is saved. Enter a new value only to replace it.'
+                    : 'Leave blank for a local endpoint that accepts unauthenticated requests; the key is never returned to the browser.'
+                }
+              >
                 <div className="relative">
                   <Input
                     id="ai-key"
@@ -175,86 +186,77 @@ export function AISettings() {
                     {showKey ? <EyeOff /> : <Eye />}
                   </Button>
                 </div>
-                <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <KeyRound className="size-3.5" aria-hidden="true" />
-                  {saved.apiKeyConfigured
-                    ? 'A key is saved. Enter a new value only to replace it.'
-                    : 'Leave blank for a local endpoint that accepts unauthenticated requests; the key is never returned to the browser.'}
-                </p>
-              </div>
-              <details className="rounded-lg border border-border px-3 py-2 lg:col-span-2">
-                <summary className="cursor-pointer text-sm font-medium">Advanced: response limits</summary>
-                <div className="grid grid-cols-2 gap-4 pt-4">
-                  <Field label="Max tokens" hint="Response budget per request.">
-                    <Input
-                      type="number"
-                      min={1}
-                      max={4096}
-                      value={draft.maxTokens}
-                      disabled={!canWrite}
-                      onChange={(event) => change({ ...draft, maxTokens: Number(event.target.value) || 1 })}
-                    />
-                  </Field>
-                  <Field label="Temperature" hint="0 is deterministic, 2 is adventurous.">
-                    <Input
-                      type="number"
-                      min={0}
-                      max={2}
-                      step={0.1}
-                      value={draft.temperature}
-                      disabled={!canWrite}
-                      onChange={(event) => change({ ...draft, temperature: Number(event.target.value) })}
-                    />
-                  </Field>
-                </div>
-              </details>
+              </Field>
+              {models.length > 0 && (
+                <Field label="Available models" hint="Fetched from the provider." className="sm:col-span-2">
+                  <Select value={draft.model} disabled={!canWrite} onChange={(event) => change({ ...draft, model: event.target.value })} className="pointer-coarse:h-11">
+                    {models.map((model) => (
+                      <option key={model} value={model}>
+                        {model}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
             </div>
 
-            {models.length > 0 && (
-              <Field label="Available models" hint="Fetched from the provider.">
-                <Choice value={draft.model} disabled={!canWrite} onChange={(event) => change({ ...draft, model: event.target.value })}>
-                  {models.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
-                </Choice>
-              </Field>
-            )}
+            <Disclosure title="Response limits" description="Token budget and temperature for each request.">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Max tokens" hint="Response budget per request.">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={4096}
+                    value={draft.maxTokens}
+                    disabled={!canWrite}
+                    onChange={(event) => change({ ...draft, maxTokens: Number(event.target.value) || 1 })}
+                  />
+                </Field>
+                <Field label="Temperature" hint="0 is deterministic, 2 is adventurous.">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    value={draft.temperature}
+                    disabled={!canWrite}
+                    onChange={(event) => change({ ...draft, temperature: Number(event.target.value) })}
+                  />
+                </Field>
+              </div>
+            </Disclosure>
 
             {test && (
-              <p role={test.ok ? 'status' : 'alert'} className={`rounded-lg border p-3 text-sm ${test.ok ? 'border-emerald-500/20 bg-emerald-500/5 text-emerald-400' : 'border-destructive/30 bg-destructive/10 text-destructive'}`}>
-                {test.ok ? (
-                  <>
-                    <Check className="mr-2 inline size-4" aria-hidden="true" />
-                    Connection verified{test.models?.length ? ` · ${test.models.length} models` : ''}
-                  </>
-                ) : (
-                  test.error || 'Connection failed. Check the endpoint, model, and credentials.'
-                )}
-              </p>
+              <Callout tone={test.ok ? 'success' : 'danger'}>
+                {test.ok
+                  ? `Connection verified${test.models?.length ? ` · ${test.models.length} models` : ''}`
+                  : test.error || 'Connection failed. Check the endpoint, model, and credentials.'}
+              </Callout>
             )}
 
             {canWrite ? (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground" role="status">
-                  {dirty ? 'You have unsaved changes.' : 'All changes saved.'}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" size="sm" disabled={busy !== null || dirty} title={dirty ? 'Save changes before testing.' : undefined} onClick={() => void runTest()}>
-                    {busy === 'test' ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-                    Test connection
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" disabled={busy !== null || dirty} title={dirty ? 'Save changes before fetching models.' : undefined} onClick={() => void fetchModels()}>
-                    {busy === 'models' ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-                    Fetch models
-                  </Button>
-                  <Button type="submit" size="sm" disabled={!dirty || busy !== null}>
-                    {busy === 'save' ? <LoaderCircle className="animate-spin" /> : <Save />}
-                    Save
-                  </Button>
-                </div>
-              </div>
+              <SaveBar
+                dirty={dirty}
+                saving={busy === 'save'}
+                disabled={busy !== null}
+                saveLabel="Save"
+                onDiscard={() => {
+                  setDraft(toDraft(saved))
+                  setTest(null)
+                }}
+                extra={
+                  <>
+                    <Button type="button" variant="outline" size="sm" disabled={busy !== null || dirty} title={saveHint('testing')} onClick={() => void runTest()}>
+                      {busy === 'test' ? <Spinner className="text-current" /> : <PlugZap data-icon="inline-start" />}
+                      Test connection
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" disabled={busy !== null || dirty} title={saveHint('fetching models')} onClick={() => void fetchModels()}>
+                      {busy === 'models' ? <Spinner className="text-current" /> : <ListRestart data-icon="inline-start" />}
+                      Fetch models
+                    </Button>
+                  </>
+                }
+              />
             ) : (
               <p className="border-t border-border pt-4 text-xs text-muted-foreground">
                 Your role can view the AI provider settings but not change them.
