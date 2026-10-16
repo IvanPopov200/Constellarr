@@ -477,7 +477,11 @@ export function AppShell({
             {collapsed ? <PanelLeftIcon /> : <PanelLeftCloseIcon />}
           </Button>
 
-          <nav aria-label="Breadcrumb" className="min-w-0">
+          <a href="#overview" aria-hidden={scrolled} tabIndex={scrolled ? -1 : undefined} className={cn('flex items-center gap-2 transition-opacity duration-200 sm:hidden', scrolled ? 'pointer-events-none absolute opacity-0' : 'opacity-100')}>
+            <BrandMark className="size-5 text-primary" />
+            <span className="font-heading text-[15px] font-extrabold tracking-[-0.02em]">Constellarr</span>
+          </a>
+          <nav aria-label="Breadcrumb" className={cn('min-w-0 transition-opacity duration-200', !scrolled && 'max-sm:pointer-events-none max-sm:absolute max-sm:opacity-0')}>
             <ol className="flex items-center gap-1.5 text-[13px]">
               {route !== 'overview' && (
                 <>
