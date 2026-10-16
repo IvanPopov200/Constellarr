@@ -304,7 +304,7 @@ export function RequestDetailDialog({ id, canApprove, permissions, onClose, onCh
                 <CardContent className="gap-4">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="Quality profile">
-                      <Select value={profileId} onChange={(event) => setProfileId(event.target.value)} disabled={request.mediaType === 'music'} className="pointer-coarse:h-11">
+                      <Select value={profileId} onChange={(event) => setProfileId(event.target.value)} disabled={request.mediaType === 'music'}>
                         <option value="">Library default</option>
                         {options.profiles.map((profile) => (
                           <option key={profile.id} value={profile.id}>
@@ -314,7 +314,7 @@ export function RequestDetailDialog({ id, canApprove, permissions, onClose, onCh
                       </Select>
                     </Field>
                     <Field label="Root folder">
-                      <Select value={rootId} onChange={(event) => setRootId(event.target.value)} disabled={request.mediaType === 'music'} className="pointer-coarse:h-11">
+                      <Select value={rootId} onChange={(event) => setRootId(event.target.value)} disabled={request.mediaType === 'music'}>
                         <option value="">Library default</option>
                         {rootsForType.map((root) => (
                           <option key={root.id} value={root.id}>
@@ -325,7 +325,7 @@ export function RequestDetailDialog({ id, canApprove, permissions, onClose, onCh
                     </Field>
                     {request.mediaType === 'tv' && (
                       <Field label="Monitor mode" hint="Which episodes the library should look for.">
-                        <Select value={monitorMode} onChange={(event) => setMonitorMode(event.target.value)} className="pointer-coarse:h-11">
+                        <Select value={monitorMode} onChange={(event) => setMonitorMode(event.target.value)}>
                           <option value="">Library default (all)</option>
                           {monitorModes.map((mode) => (
                             <option key={mode} value={mode}>

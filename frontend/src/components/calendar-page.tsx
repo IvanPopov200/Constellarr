@@ -235,7 +235,7 @@ export function CalendarPage() {
               <Field label="To" className="sm:w-40">
                 <Input type="date" value={to} min={from} onChange={(event) => { setTo(event.target.value); setPreset('custom') }} />
               </Field>
-              <Select aria-label="Range preset" value={preset} onChange={(event) => applyPreset(event.target.value)} className="pointer-coarse:h-11 col-span-2 sm:w-44">
+              <Select aria-label="Range preset" value={preset} onChange={(event) => applyPreset(event.target.value)} className="col-span-2 sm:w-44">
                 {preset === 'custom' && <option value="custom" disabled>Custom range</option>}
                 {presets.map((option) => (
                   <option key={option.value} value={option.value}>

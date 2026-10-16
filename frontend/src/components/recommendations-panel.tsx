@@ -227,7 +227,7 @@ export function RecommendationsPanel() {
                   <Disclosure title="Direct adds" description="Profile and folder used by Add to library.">
                     <div className="space-y-4">
                       <Field label="Quality profile" hint="Used when you add a suggestion straight to the library.">
-                        <Select value={profileId} onChange={(event) => setProfileId(event.target.value)} className="pointer-coarse:h-11">
+                        <Select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
                           <option value="">Library default</option>
                           {options.profiles.map((profile) => (
                             <option key={profile.id} value={profile.id}>
@@ -237,7 +237,7 @@ export function RecommendationsPanel() {
                         </Select>
                       </Field>
                       <Field label="Root folder">
-                        <Select value={rootId} onChange={(event) => setRootId(event.target.value)} className="pointer-coarse:h-11">
+                        <Select value={rootId} onChange={(event) => setRootId(event.target.value)}>
                           <option value="">Library default</option>
                           {[...options.movieRoots, ...options.tvRoots].map((root) => (
                             <option key={root.id} value={root.id}>

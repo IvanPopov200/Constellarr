@@ -109,7 +109,7 @@ export function RequestsPage() {
     () =>
       statusFilters.map(({ value, label }) => {
         const count = requests.filter((request) => inFilter(request.status, value)).length
-        return { value, label: count > 0 ? `${label} ${count}` : label }
+        return { value, label, count }
       }),
     [requests],
   )
@@ -177,7 +177,7 @@ export function RequestsPage() {
             className="scrollbar-none max-w-full overflow-x-auto"
           />
           <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filter by media type" className="pointer-coarse:h-11 w-full sm:w-36">
+            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filter by media type" className="w-full sm:w-36">
               <option value="">All media</option>
               {types.map((type) => (
                 <option key={type} value={type}>

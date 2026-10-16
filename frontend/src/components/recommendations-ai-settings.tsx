@@ -189,7 +189,7 @@ export function AISettings() {
               </Field>
               {models.length > 0 && (
                 <Field label="Available models" hint="Fetched from the provider." className="sm:col-span-2">
-                  <Select value={draft.model} disabled={!canWrite} onChange={(event) => change({ ...draft, model: event.target.value })} className="pointer-coarse:h-11">
+                  <Select value={draft.model} disabled={!canWrite} onChange={(event) => change({ ...draft, model: event.target.value })}>
                     {models.map((model) => (
                       <option key={model} value={model}>
                         {model}
