@@ -9,10 +9,17 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Registered so the ambient sky can crossfade between library hues. */
+@property --section {
+    syntax: '<color>';
+    inherits: true;
+    initial-value: #5ee6cf;
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Hanken Grotesk', sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-sans: 'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -29,11 +36,18 @@
     --color-ring: var(--ring);
     --color-input: var(--input);
     --color-border: var(--border);
+    --color-border-strong: var(--border-strong);
     --color-destructive: var(--destructive);
+    --color-success: var(--success);
+    --color-warning: var(--warning);
+    --color-info: var(--info);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
+    --color-faint-foreground: var(--faint-foreground);
     --color-muted: var(--muted);
+    --color-inset: var(--inset);
+    --color-raised: var(--raised);
     --color-secondary-foreground: var(--secondary-foreground);
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
@@ -44,76 +58,203 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
+    --color-section: var(--section);
+    --color-hue-movies: var(--hue-movies);
+    --color-hue-tv: var(--hue-tv);
+    --color-hue-music: var(--hue-music);
+    --color-hue-subtitles: var(--hue-subtitles);
+    --color-hue-discover: var(--hue-discover);
+    --color-hue-downloads: var(--hue-downloads);
+    --color-hue-system: var(--hue-system);
+    --radius-sm: calc(var(--radius) * 0.5);
+    --radius-md: calc(var(--radius) * 0.75);
     --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) + 2px);
-    --radius-2xl: calc(var(--radius) + 6px);
-    --radius-3xl: calc(var(--radius) + 10px);
-    --radius-4xl: calc(var(--radius) + 14px);
+    --radius-xl: calc(var(--radius) + 4px);
+    --radius-2xl: calc(var(--radius) + 8px);
+    --radius-3xl: calc(var(--radius) + 12px);
+    --radius-4xl: calc(var(--radius) + 16px);
+    --shadow-raised: 0 1px 0 0 rgb(255 255 255 / 4%) inset, 0 1px 2px rgb(2 3 8 / 50%), 0 8px 24px -12px rgb(2 3 8 / 70%);
+    --shadow-overlay: 0 1px 0 0 rgb(255 255 255 / 6%) inset, 0 24px 64px -16px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 6%);
+    --shadow-glow: 0 0 0 1px color-mix(in oklab, var(--primary) 40%, transparent), 0 8px 24px -8px color-mix(in oklab, var(--primary) 45%, transparent);
+    --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+    --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+    --animate-rise: rise 420ms var(--ease-out-quint) both;
+    --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
+
+    @keyframes shimmer {
+        0% { background-position: 120% 0; }
+        100% { background-position: -20% 0; }
+    }
+    @keyframes indeterminate {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(300%); }
+    }
+    @keyframes rise {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: none; }
+    }
 }
 
 :root {
     color-scheme: dark;
-    --background: #0e1116;
-    --foreground: #eef2f7;
-    --card: #161b22;
-    --card-foreground: #eef2f7;
-    --popover: #161b22;
-    --popover-foreground: #eef2f7;
-    --primary: #2dd4bf;
-    --primary-foreground: #0a0f14;
-    --secondary: #1e2530;
-    --secondary-foreground: #eef2f7;
-    --muted: #1b212b;
-    --muted-foreground: #a7b1c0;
-    --accent: #1e2530;
-    --accent-foreground: #eef2f7;
-    --destructive: #f87171;
-    --border: rgb(255 255 255 / 8%);
-    --input: rgb(255 255 255 / 8%);
-    --ring: #2dd4bf;
-    --chart-1: #2dd4bf;
-    --chart-2: #34d399;
-    --chart-3: #5b9cff;
-    --chart-4: #fbbf24;
-    --chart-5: #c084fc;
-    --radius: 0.75rem;
-    --sidebar: #10151c;
-    --sidebar-foreground: #a7b1c0;
-    --sidebar-primary: #2dd4bf;
-    --sidebar-primary-foreground: #0a0f14;
-    --sidebar-accent: #1b212b;
-    --sidebar-accent-foreground: #eef2f7;
-    --sidebar-border: rgb(255 255 255 / 8%);
-    --sidebar-ring: #2dd4bf;
+    --background: #07080c;
+    --foreground: #eceef4;
+    --card: #0d0f15;
+    --card-foreground: #eceef4;
+    --popover: #12141c;
+    --popover-foreground: #eceef4;
+    --raised: #151822;
+    --inset: #090b10;
+    --primary: #5ee6cf;
+    --primary-foreground: #03120f;
+    --secondary: #171a24;
+    --secondary-foreground: #eceef4;
+    --muted: #141720;
+    --muted-foreground: #9aa1b2;
+    --faint-foreground: #6f7688;
+    --accent: #1b1f2b;
+    --accent-foreground: #eceef4;
+    --destructive: #ff7b7b;
+    --success: #5ddb9b;
+    --warning: #f4c15d;
+    --info: #82b7ff;
+    --border: rgb(255 255 255 / 7%);
+    --border-strong: rgb(255 255 255 / 12%);
+    --input: rgb(255 255 255 / 10%);
+    --ring: #5ee6cf;
+    --hue-movies: #f2c46d;
+    --hue-tv: #72b9f5;
+    --hue-music: #82dc96;
+    --hue-subtitles: #c4a3f4;
+    --hue-discover: #f29bb8;
+    --hue-downloads: #5ee6cf;
+    --hue-system: #9fabc6;
+    --chart-1: #5ee6cf;
+    --chart-2: #82dc96;
+    --chart-3: #72b9f5;
+    --chart-4: #f2c46d;
+    --chart-5: #c4a3f4;
+    --radius: 0.625rem;
+    --sidebar: #090a0f;
+    --sidebar-foreground: #a3aaba;
+    --sidebar-primary: #5ee6cf;
+    --sidebar-primary-foreground: #03120f;
+    --sidebar-accent: #151821;
+    --sidebar-accent-foreground: #eceef4;
+    --sidebar-border: rgb(255 255 255 / 6%);
+    --sidebar-ring: #5ee6cf;
 }
+
+[data-section='movies'] { --section: var(--hue-movies); }
+[data-section='tv'] { --section: var(--hue-tv); }
+[data-section='music'] { --section: var(--hue-music); }
+[data-section='subtitles'] { --section: var(--hue-subtitles); }
+[data-section='discover'] { --section: var(--hue-discover); }
+[data-section='downloads'] { --section: var(--hue-downloads); }
+[data-section='system'] { --section: var(--hue-system); }
+:root { transition: --section 700ms var(--ease-out-quint); }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
+  }
   html {
     @apply font-sans;
-    scrollbar-color: var(--border) transparent;
-    }
+    scrollbar-color: rgb(255 255 255 / 12%) transparent;
+    scrollbar-width: thin;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     @apply bg-background text-foreground antialiased;
-    font-size: 15px;
-    background-image: radial-gradient(ellipse at 30% 0%, #161c25, #0a0d12 55%, #05070a);
-    background-attachment: fixed;
+    font-size: 14px;
+    line-height: 1.5;
+    font-feature-settings: 'ss01', 'cv11';
     min-height: 100dvh;
-    }
-  h1, h2, h3 {
+  }
+  h1, h2, h3, h4 {
     text-wrap: balance;
-    letter-spacing: -0.02em;
-    }
+    letter-spacing: -0.015em;
+  }
+  p {
+    text-wrap: pretty;
+  }
   svg.lucide {
     stroke-width: 1.75;
-    }
+  }
   ::selection {
     background: color-mix(in oklab, var(--primary) 35%, transparent);
-    }
+  }
+  summary {
+    cursor: pointer;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  input[type='checkbox'], input[type='radio'] {
+    accent-color: var(--primary);
+  }
+  input[type='date'], input[type='time'], input[type='datetime-local'] {
+    color-scheme: dark;
+  }
+  code, kbd, samp {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+  }
+}
+
+/* The fixed sky behind every page: a section-tinted nebula and a faint starfield. */
+@utility app-sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 28rem at 18% -6%, color-mix(in oklab, var(--section) 17%, transparent), transparent 70%),
+    radial-gradient(42rem 22rem at 92% -10%, color-mix(in oklab, var(--section) 9%, transparent), transparent 70%),
+    linear-gradient(to bottom, #0a0c12, var(--background) 32rem);
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    opacity: 0.55;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420'%3E%3Cg fill='%23fff'%3E%3Ccircle cx='31' cy='42' r='.7' opacity='.5'/%3E%3Ccircle cx='118' cy='19' r='.5' opacity='.35'/%3E%3Ccircle cx='204' cy='88' r='.9' opacity='.45'/%3E%3Ccircle cx='296' cy='31' r='.6' opacity='.3'/%3E%3Ccircle cx='381' cy='112' r='.7' opacity='.4'/%3E%3Ccircle cx='62' cy='171' r='.5' opacity='.3'/%3E%3Ccircle cx='159' cy='214' r='.8' opacity='.35'/%3E%3Ccircle cx='251' cy='176' r='.5' opacity='.25'/%3E%3Ccircle cx='342' cy='247' r='.9' opacity='.4'/%3E%3Ccircle cx='17' cy='298' r='.6' opacity='.3'/%3E%3Ccircle cx='108' cy='352' r='.7' opacity='.35'/%3E%3Ccircle cx='212' cy='311' r='.5' opacity='.3'/%3E%3Ccircle cx='303' cy='381' r='.6' opacity='.3'/%3E%3Ccircle cx='398' cy='330' r='.5' opacity='.25'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: linear-gradient(to bottom, black, transparent 70%);
+  }
+}
+
+/* Small uppercase label used above titles and for metadata keys. */
+@utility eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* A recessed well for grouped controls inside a card. */
+@utility well {
+  border-radius: var(--radius-lg);
+  background: var(--inset);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+/* Elevated surface: cards, panels, and rows that sit above the page. */
+@utility surface {
+  background: var(--card);
+  box-shadow: var(--shadow-raised);
+  border: 1px solid var(--border);
+}
+
+@utility skeleton {
+  background: linear-gradient(100deg, var(--muted) 30%, color-mix(in oklab, var(--muted) 70%, white 6%) 50%, var(--muted) 70%);
+  background-size: 300% 100%;
+  animation: var(--animate-shimmer);
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

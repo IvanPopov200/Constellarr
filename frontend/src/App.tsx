@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
-import { AppShell, PageHeading } from '@/components/app-shell'
-import { routeLabels, routePermissions, type Route } from '@/lib/navigation'
+import { SparklesIcon } from 'lucide-react'
+import { AppShell, DownloadsFrame, PageHeading, SettingsFrame } from '@/components/app-shell'
+import { routeLabels, routePermissions, routeOf, settingsGroups, type Route } from '@/lib/navigation'
 import { useAuth } from '@/lib/auth-context'
 import { UsersPage } from '@/components/users-page'
 import { CompanionPage } from '@/components/companion-page'
@@ -22,7 +23,8 @@ import { TorrentsPage } from '@/components/torrents-page'
 import { OperationsPage } from '@/components/operations-page'
 import { BackupPanel } from '@/components/operations-backup-panel'
 import { SettingsPage } from '@/components/settings-page'
-import { Button } from '@/components/ui/button'
+import { Disclosure } from '@/components/ui/disclosure'
+import { PageHeader } from '@/components/ui/page'
 import { isActiveJob } from '@/lib/api'
 import { useDownloads } from '@/lib/use-downloads'
 
@@ -30,14 +32,15 @@ import { useDownloads } from '@/lib/use-downloads'
 document.documentElement.classList.add('dark')
 
 const routeIds = Object.keys(routeLabels) as Route[]
-const routeAliases: Record<string, Route> = { search: 'movies', downloads: 'usenet', settings: 'connections' }
+const routeAliases: Record<string, Route> = { search: 'movies', downloads: 'usenet', settings: 'connections', recommendations: 'discover' }
+const settingsRoutes = new Set<Route>(settingsGroups.flatMap((group) => group.routes))
 
 function readHash() {
   return window.location.hash
 }
 
 function readRoute(hash: string): Route {
-  const path = hash.replace(/^#\/?/, '').split('?')[0]
+  const path = routeOf(hash)
   const value = routeAliases[path] ?? path
   return routeIds.includes(value as Route) ? (value as Route) : 'overview'
 }
@@ -61,7 +64,7 @@ function App() {
   const route = permission && !can(permission) ? 'overview' : requestedRoute
 
   useEffect(() => {
-    if (hash.split('?')[0] !== `#${route}`) {
+    if (routeOf(hash) !== route) {
       window.history.replaceState(null, '', `#${route}`)
     }
   }, [hash, route])
@@ -77,6 +80,24 @@ function App() {
       : undefined
   }, [hash])
 
+  const settingsContent = (
+    <>
+      {route === 'users' && <UsersPage />}
+      {route === 'companion' && <CompanionPage />}
+      {route === 'migration' && <MigrationPage />}
+      {route === 'system' && <OperationsPage />}
+      {route === 'backups' && <div className="space-y-6">
+        <PageHeading title="Backups & Imports" description="Back up, import, and restore your server configuration and library database." />
+        <BackupPanel />
+      </div>}
+      {settingsSection && can('settings.read') && <div className="space-y-8">
+        <SettingsPage section={settingsSection} />
+        <MusicSettings section={settingsSection} />
+        {settingsSection === 'connections' && <AISettings />}
+      </div>}
+    </>
+  )
+
   return (
     <>
       <a
@@ -88,19 +109,15 @@ function App() {
       </a>
       <AppShell route={route} activeDownloads={activeDownloads}>
         {route === 'overview' && (
-          <div className="space-y-6">
-            <Overview jobs={jobs} error={error} onRetry={retry} onPause={pause} onResume={resume} onCancel={cancel} onRefresh={refresh} />
-            {can('library.read') && <RecommendationsPanel />}
-          </div>
+          <Overview jobs={jobs} error={error} onRetry={retry} onPause={pause} onResume={resume} onCancel={cancel} onRefresh={refresh} />
         )}
 
         {can('library.read') && <div hidden={route !== 'movies'} inert={route !== 'movies'}>
-          <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-8">
             <MoviesPage />
-            {can('downloads.write') && <details className="rounded-xl border border-border p-4">
-              <summary className="cursor-pointer text-sm font-medium">Search an NZB release directly</summary>
-              <div className="mt-4"><ReleaseSearch jobs={jobs ?? []} onDownload={download} /></div>
-            </details>}
+            {can('downloads.write') && <Disclosure title="Search an NZB release directly" description="Find a release by name without adding a movie to the library.">
+              <ReleaseSearch jobs={jobs ?? []} onDownload={download} />
+            </Disclosure>}
           </div>
         </div>}
 
@@ -108,50 +125,36 @@ function App() {
           <TVPage active={route === 'tv-shows'} />
         </div>}
 
-        {route === 'users' && <UsersPage />}
-        {route === 'companion' && <CompanionPage />}
         {route === 'requests' && <RequestsPage />}
         {route === 'calendar' && <CalendarPage />}
-        {route === 'migration' && <MigrationPage />}
+        {route === 'discover' && <div className="flex flex-col gap-6">
+          <PageHeader
+            eyebrow="Discover"
+            icon={SparklesIcon}
+            title="Recommendations"
+            description="Suggestions from your AI provider, checked against the metadata catalog before you add them."
+          />
+          <RecommendationsPanel />
+        </div>}
         {route === 'music' && <MusicPage />}
         {route === 'subtitles' && <SubtitlesPage key={hash} target={subtitleTarget} />}
-        {route === 'torrents' && <TorrentsPage />}
-        {route === 'system' && <OperationsPage />}
-        {route === 'backups' && <div className="space-y-6">
-          <PageHeading title="Backups" description="Back up, import, and restore your server configuration and library database." />
-          <BackupPanel />
-        </div>}
 
-        {route === 'usenet' && (
-          <div className="flex flex-col gap-6">
-            <PageHeading
-              title="Usenet"
-              description="Manage downloads and choose when they use your bandwidth."
-              action={
-                can('library.read') ? <Button asChild size="sm">
-                  <a href="#movies">Search releases</a>
-                </Button> : undefined
-              }
-            />
-            <DownloadControls />
-            <DownloadQueue
-              jobs={jobs}
-              error={error}
-              onRetry={retry}
-              onPause={pause}
-              onResume={resume}
-              onCancel={cancel}
-              onRefresh={refresh}
-              emptyAction={can('library.read') ? { label: 'Search releases', href: '#movies' } : undefined}
-            />
-          </div>
-        )}
+        {(route === 'usenet' || route === 'torrents') && <DownloadsFrame route={route}>
+          <DownloadControls />
+          {route === 'torrents' && <TorrentsPage />}
+          {route === 'usenet' && <DownloadQueue
+            jobs={jobs}
+            error={error}
+            onRetry={retry}
+            onPause={pause}
+            onResume={resume}
+            onCancel={cancel}
+            onRefresh={refresh}
+            emptyAction={can('library.read') ? { label: 'Search releases', href: '#movies' } : undefined}
+          />}
+        </DownloadsFrame>}
 
-        {settingsSection && can('settings.read') && <div>
-          <SettingsPage section={settingsSection} />
-          <div className="mt-6"><MusicSettings section={settingsSection} /></div>
-          {settingsSection === 'connections' && <div className="mt-6"><AISettings /></div>}
-        </div>}
+        {settingsRoutes.has(route) && <SettingsFrame route={route}>{settingsContent}</SettingsFrame>}
       </AppShell>
     </>
   )

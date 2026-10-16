@@ -44,9 +44,9 @@ function variantOf(state: Health['state']) {
 }
 
 const chipTones: Record<Health['state'], string> = {
-  checking: 'border-border bg-muted/60 text-muted-foreground',
-  connected: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300',
-  degraded: 'border-amber-400/25 bg-amber-400/10 text-amber-300',
+  checking: 'border-border bg-white/[0.03] text-muted-foreground',
+  connected: 'border-success/20 bg-success/8 text-success',
+  degraded: 'border-warning/25 bg-warning/10 text-warning',
   error: 'border-destructive/30 bg-destructive/10 text-destructive',
 }
 
