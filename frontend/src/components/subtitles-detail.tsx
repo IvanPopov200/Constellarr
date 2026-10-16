@@ -1,35 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  BanIcon,
   CaptionsIcon,
   DownloadIcon,
   FileDownIcon,
   LanguagesIcon,
-  LoaderCircleIcon,
   PlayIcon,
   RefreshCwIcon,
-  SaveIcon,
   ScanSearchIcon,
   TimerIcon,
 } from 'lucide-react'
+import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DialogShell } from '@/components/ui/dialog'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Switch } from '@/components/ui/checkbox'
+import { Callout, EmptyState, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { MetaRow, SectionHeader } from '@/components/ui/page'
+import { ProgressBar } from '@/components/ui/progress'
+import { SaveBar } from '@/components/ui/save-bar'
+import { Select } from '@/components/ui/select'
+import { Segmented, Tabs, tabPanelProps } from '@/components/ui/tabs'
 import {
   ActionNote,
-  DialogShell,
-  Disclosure,
-  EmptyNote,
-  ErrorNote,
-  Field,
-  Section,
-  Select,
-  TabButtons,
-  Toggle,
+  KindIcon,
   VariantBadges,
+  historyActionLabel,
   languageName,
   languageOptions,
   sourceLabel,
+  statusTone,
   variantText,
   videoMeta,
   videoTitle,
@@ -37,7 +39,6 @@ import {
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import {
-  statusVariant,
   subtitlesApi,
   timeLabel,
   type SubtitleDetail,
@@ -52,30 +53,30 @@ import {
 type Target = { kind: string; id: string; mode: 'detail' | 'search' } | null
 type Task = 'subtitles' | 'find' | 'timing' | 'translate' | 'extract'
 type Feedback = { scope: string; tone: 'success' | 'error' | 'warning'; message: string }
+type SyncMode = 'offset' | 'fps' | 'audio' | 'reference'
 
-const tasks: { value: Task; label: string; icon: typeof CaptionsIcon }[] = [
-  { value: 'subtitles', label: 'Subtitles', icon: CaptionsIcon },
-  { value: 'find', label: 'Find subtitles', icon: ScanSearchIcon },
-  { value: 'timing', label: 'Adjust timing', icon: TimerIcon },
-  { value: 'translate', label: 'Translate', icon: LanguagesIcon },
-  { value: 'extract', label: 'Extract from video', icon: FileDownIcon },
+const tasks: { id: Task; label: string; icon: typeof CaptionsIcon }[] = [
+  { id: 'subtitles', label: 'Subtitles', icon: CaptionsIcon },
+  { id: 'find', label: 'Find', icon: ScanSearchIcon },
+  { id: 'timing', label: 'Timing', icon: TimerIcon },
+  { id: 'translate', label: 'Translate', icon: LanguagesIcon },
+  { id: 'extract', label: 'Extract', icon: FileDownIcon },
 ]
 
 const activeJobStatuses = new Set(['queued', 'running'])
 
 const maxJobPolls = 200 // fallback bound; longer jobs stay visible and are followed on the Activity tab.
 
-const syncModes: { value: 'offset' | 'fps' | 'audio' | 'reference'; label: string }[] = [
-  { value: 'offset', label: 'Shift by a fixed offset' },
-  { value: 'fps', label: 'Convert frame rate' },
-  { value: 'audio', label: 'Match to the audio' },
-  { value: 'reference', label: 'Match to another subtitle' },
+const previewCues = 8
+
+const syncModes: { value: SyncMode; label: string; hint: string }[] = [
+  { value: 'offset', label: 'Offset', hint: 'Shift every line by a fixed number of seconds. Instant.' },
+  { value: 'fps', label: 'Frame rate', hint: 'Convert between frame rates, for example 25 to 23.976. Instant.' },
+  { value: 'audio', label: 'Audio', hint: 'Match the lines to the speech in the video with the bundled ffsubsync helper.' },
+  { value: 'reference', label: 'Reference', hint: 'Match the lines to another subtitle that already fits, using the bundled ffsubsync helper.' },
 ]
 
-function summarise(text: string, lines = 12) {
-  const parts = text.split('\n')
-  return parts.slice(0, lines).join('\n') + (parts.length > lines ? '\n…' : '')
-}
+const writeReasonId = 'subtitle-dialog-write-reason'
 
 function sidecarLabel(sidecar: SubtitleSidecar) {
   return `${variantText(sidecar)} · ${sidecar.format.toUpperCase()}`
@@ -89,15 +90,78 @@ function audioStreamLabel(stream: SubtitleStream) {
   return `${languageName(stream.language)}${stream.channels ? ` · ${stream.channels} channels` : ''} · track ${stream.index}`
 }
 
+function cueBlocks(text: string) {
+  return text.replace(/\r\n?/g, '\n').trim().split(/\n{2,}/)
+}
+
 function JobProgress({ job, canWrite, onCancel }: { job: SubtitleJob; canWrite: boolean; onCancel: () => void }) {
+  const active = activeJobStatuses.has(job.status)
   return (
-    <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-      <Badge variant={statusVariant(job.status)}>{job.status}</Badge>
-      <span className="min-w-0 break-words">{job.detail || job.error || `${job.progress}%`}</span>
-      {activeJobStatuses.has(job.status) && canWrite && (
-        <Button size="xs" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
+    <div role="status" className="well space-y-2.5 p-3 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={statusTone(job.status)} className="capitalize">
+          {job.status}
+        </Badge>
+        <span className="min-w-0 flex-1 break-words text-muted-foreground">{job.detail || job.error || `${job.progress}%`}</span>
+        {active && canWrite && (
+          <Button size="xs" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
+      </div>
+      {active && <ProgressBar value={job.progress > 0 ? job.progress : null} label="Job progress" tone="section" size="sm" />}
+    </div>
+  )
+}
+
+function Cue({ label, text, className }: { label?: string; text: string; className?: string }) {
+  return (
+    <div className={cn('min-w-0', className)}>
+      {label && <p className="eyebrow mb-1 font-sans sm:hidden">{label}</p>}
+      <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">{text}</pre>
+    </div>
+  )
+}
+
+// Staged cues sit beside the current file so a reviewer sees exactly what saving changes.
+function OutputPreview({ output }: { output: SubtitleOutput }) {
+  const [current, setCurrent] = useState<string[] | null>(null)
+  const { originPath, videoKind, videoId } = output
+  useEffect(() => {
+    if (!originPath) return
+    const controller = new AbortController()
+    fetch(subtitlesApi.fileUrl(videoKind, videoId, originPath), { signal: controller.signal })
+      .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
+      .then((text) => !controller.signal.aborted && setCurrent(cueBlocks(text)))
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [originPath, videoKind, videoId])
+  const staged = cueBlocks(output.payload ?? '')
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-inset">
+      {current && (
+        <div className="hidden grid-cols-2 gap-4 border-b border-border px-3 py-2 sm:grid">
+          <span className="eyebrow">Current file</span>
+          <span className="eyebrow">After saving</span>
+        </div>
+      )}
+      <div className="max-h-96 divide-y divide-border overflow-auto">
+        {staged.slice(0, previewCues).map((block, index) => {
+          const before = current?.[index]
+          return (
+            <div key={index} className={cn('grid gap-3 px-3 py-2.5', before !== undefined && 'sm:grid-cols-2 sm:gap-4')}>
+              {before !== undefined && <Cue label="Current file" text={before} className="text-muted-foreground" />}
+              <Cue
+                label={before !== undefined ? 'After saving' : undefined}
+                text={block}
+                className={cn(before !== undefined && before !== block && '-m-1 rounded-md bg-success/[0.07] p-1')}
+              />
+            </div>
+          )
+        })}
+      </div>
+      {staged.length > previewCues && (
+        <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">{`…and ${staged.length - previewCues} more ${staged.length - previewCues === 1 ? 'cue' : 'cues'}`}</p>
       )}
     </div>
   )
@@ -133,11 +197,12 @@ export function SubtitleDetailDialog({
   const [warnings, setWarnings] = useState<string[]>([])
   const [searching, setSearching] = useState(false)
   const [previewID, setPreviewID] = useState('')
+  const [busyOutput, setBusyOutput] = useState('')
   const [profileID, setProfileID] = useState('')
   const [monitored, setMonitored] = useState(true)
 
   const [syncPath, setSyncPath] = useState('')
-  const [syncMode, setSyncMode] = useState<'offset' | 'fps' | 'audio' | 'reference'>('offset')
+  const [syncMode, setSyncMode] = useState<SyncMode>('offset')
   const [offset, setOffset] = useState('0')
   const [fpsFrom, setFpsFrom] = useState('25')
   const [fpsTo, setFpsTo] = useState('23.976')
@@ -231,7 +296,7 @@ export function SubtitleDetailDialog({
   }, [target, load])
 
   const noteFor = (scope: string) =>
-    feedback?.scope === scope ? <ActionNote tone={feedback.tone}>{feedback.message}</ActionNote> : null
+    feedback?.scope === scope ? <Callout tone={feedback.tone === 'error' ? 'danger' : feedback.tone}>{feedback.message}</Callout> : null
 
   const video = detail?.video
   const sidecars = detail?.sidecars ?? []
@@ -401,6 +466,7 @@ export function SubtitleDetailDialog({
   const applyOutput = async (output: SubtitleOutput) => {
     const scope = `output:${output.id}`
     setFeedback(null)
+    setBusyOutput(output.id)
     try {
       const sidecar = await subtitlesApi.applyOutput(output.id)
       setFeedback({ scope, tone: 'success', message: `Saved as ${sidecar.path.split('/').pop()}.` })
@@ -408,12 +474,15 @@ export function SubtitleDetailDialog({
       onChanged()
     } catch (cause) {
       setFeedback({ scope, tone: 'error', message: errorMessage(cause) })
+    } finally {
+      setBusyOutput('')
     }
   }
 
   const discardOutput = async (output: SubtitleOutput) => {
     const scope = `output:${output.id}`
     setFeedback(null)
+    setBusyOutput(output.id)
     try {
       await subtitlesApi.discardOutput(output.id)
       setFeedback({ scope, tone: 'success', message: 'Discarded the staged subtitle.' })
@@ -421,6 +490,8 @@ export function SubtitleDetailDialog({
       onChanged()
     } catch (cause) {
       setFeedback({ scope, tone: 'error', message: errorMessage(cause) })
+    } finally {
+      setBusyOutput('')
     }
   }
 
@@ -442,7 +513,7 @@ export function SubtitleDetailDialog({
   }
 
   const profileName = profiles.find((item) => item.id === profileID)?.name ?? ''
-  const writeReasonId = 'subtitle-dialog-write-reason'
+  const assignmentDirty = Boolean(detail) && (profileID !== detail?.profileId || monitored !== detail?.monitored)
 
   const searchReason = !canWrite
     ? 'Your role can review subtitles but not search for them.'
@@ -475,10 +546,29 @@ export function SubtitleDetailDialog({
         ? 'Choose an embedded track first.'
         : ''
 
+  const sidecarOptions = (placeholder: string) => (
+    <>
+      <option value="">{placeholder}</option>
+      {sidecars.map((sidecar) => (
+        <option key={sidecar.path} value={sidecar.path}>
+          {sidecarLabel(sidecar)}
+        </option>
+      ))}
+    </>
+  )
+  const panel = tabPanelProps('subtitle-task', task, true)
+
   return (
     <DialogShell
-      active={target !== null}
-      title={video ? videoTitle(video) : 'Subtitles'}
+      open={target !== null}
+      variant="sheet"
+      size="lg"
+      title={
+        <span className="flex items-center gap-3">
+          {video && <KindIcon kind={video.kind} className="size-9" />}
+          {video ? videoTitle(video) : 'Subtitles'}
+        </span>
+      }
       description={
         video
           ? [
@@ -488,195 +578,190 @@ export function SubtitleDetailDialog({
             ]
               .filter(Boolean)
               .join(' · ')
-          : 'Loading video…'
+          : error
+            ? 'This video could not be loaded.'
+            : 'Loading video…'
       }
       onClose={onClose}
     >
       {loading && !detail ? (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> Loading subtitles…
-        </p>
+        <LoadingState>Loading subtitles…</LoadingState>
       ) : (
-        <>
+        <div className="space-y-6">
           {error && <ErrorNote onRetry={() => reload().catch((cause) => setError(errorMessage(cause)))}>{error}</ErrorNote>}
           {!canWrite && (
-            <p id={writeReasonId} className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">
-              You can review subtitles here. Searching, downloading, adjusting timing, translating, and extracting need
-              the subtitles write permission.
-            </p>
+            <div id={writeReasonId}>
+              <Callout>
+                You can review subtitles here. Searching, downloading, adjusting timing, translating, and extracting need the
+                subtitles write permission.
+              </Callout>
+            </div>
+          )}
+          {task !== 'subtitles' && outputs.length > 0 && (
+            <Callout
+              title={`${outputs.length} waiting for review`}
+              action={
+                <Button size="sm" variant="outline" onClick={() => setTask('subtitles')}>
+                  Review now
+                </Button>
+              }
+            >
+              Staged results are not saved until you approve them.
+            </Callout>
           )}
 
-          <TabButtons
+          <Tabs
             label="Subtitle tasks"
+            idBase="subtitle-task"
             value={task}
             onChange={setTask}
             items={tasks.map((item) => ({
-              value: item.value,
-              label: item.label,
-              icon: item.icon,
-              count: item.value === 'subtitles' ? sidecars.length : item.value === 'find' ? results.length : 0,
+              ...item,
+              count: item.id === 'subtitles' ? sidecars.length : item.id === 'find' ? results.length : undefined,
             }))}
           />
 
           {task === 'subtitles' && (
-            <div className="space-y-5">
-              <p className="text-sm text-muted-foreground">
-                Subtitle files for this video, and what Constellarr is still looking for.
-              </p>
-
-              <Section title={`Subtitle files (${sidecars.length})`}>
-                {sidecars.length === 0 ? (
-                  <EmptyNote>
-                    <p>No subtitle files for this video yet.</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" onClick={() => setTask('find')}>
-                        <ScanSearchIcon data-icon="inline-start" />
-                        Find subtitles
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setTask('extract')}>
-                        <FileDownIcon data-icon="inline-start" />
-                        Extract from video
-                      </Button>
-                    </div>
-                  </EmptyNote>
-                ) : (
-                  <ul className="divide-y divide-border rounded-lg border border-border">
-                    {sidecars.map((sidecar) => (
-                      <li key={sidecar.path} className="space-y-2 p-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="flex flex-wrap items-center gap-2 text-sm">
-                            <VariantBadges item={sidecar} />
-                            <span className="text-xs text-muted-foreground">
-                              {sidecar.format.toUpperCase()} · {formatBytes(sidecar.size)} · {sourceLabel(sidecar.source)} ·{' '}
-                              {timeLabel(sidecar.updatedAt)}
-                            </span>
-                          </span>
-                          <span className="flex flex-wrap gap-1">
-                            <Button asChild size="xs" variant="ghost">
-                              <a href={subtitlesApi.fileUrl(sidecar.kind, sidecar.videoId, sidecar.path)} download>
-                                <FileDownIcon data-icon="inline-start" />
-                                Download file
-                              </a>
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => {
-                                setSyncPath(sidecar.path)
-                                setTask('timing')
-                              }}
-                            >
-                              Adjust timing
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => {
-                                setTranslatePath(sidecar.path)
-                                setTask('translate')
-                              }}
-                            >
-                              Translate
-                            </Button>
-                          </span>
+            <div {...panel} className="space-y-8">
+              {outputs.length > 0 && (
+                <section className="space-y-3 rounded-xl border border-section/30 bg-section/[0.05] p-4">
+                  <SectionHeader
+                    title="Review before saving"
+                    description="These results are staged, not saved. Preview what would change, then save or discard each one."
+                  />
+                  <ul className="divide-y divide-border">
+                    {outputs.map((output) => (
+                      <li key={output.id} className="space-y-3 py-4 first:pt-1 last:pb-0">
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <VariantBadges item={output} />
+                          <Badge variant="outline">{output.format.toUpperCase()}</Badge>
+                          <span className="text-xs text-muted-foreground">{output.detail || 'prepared, not saved yet'}</span>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            className="ml-auto"
+                            aria-expanded={previewID === output.id}
+                            onClick={() => setPreviewID(previewID === output.id ? '' : output.id)}
+                          >
+                            {previewID === output.id ? 'Hide preview' : 'Preview'}
+                          </Button>
                         </div>
-                        <Disclosure variant="inline" label="File details">
-                          <p className="break-all">{sidecar.path}</p>
-                        </Disclosure>
+                        {previewID === output.id && <OutputPreview output={output} />}
+                        {noteFor(`output:${output.id}`)}
+                        <SaveBar
+                          dirty
+                          className="static"
+                          saving={busyOutput === output.id}
+                          saveLabel="Save subtitle"
+                          disabled={!canWrite}
+                          status={canWrite ? 'Staged copy. Nothing is written until you save.' : 'Your role can review but not save this subtitle.'}
+                          onSave={() => applyOutput(output)}
+                          onDiscard={canWrite ? () => discardOutput(output) : undefined}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              <section className="space-y-3">
+                <SectionHeader title="Subtitle files" description="Files stored next to the video. Adjust or translate any of them." />
+                {sidecars.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon={CaptionsIcon}
+                    title="No subtitle files yet"
+                    description="Search your providers, or extract a track that is stored inside the video."
+                    action={
+                      <>
+                        <Button size="sm" variant="outline" onClick={() => setTask('find')}>
+                          <ScanSearchIcon data-icon="inline-start" />
+                          Find subtitles
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setTask('extract')}>
+                          <FileDownIcon data-icon="inline-start" />
+                          Extract from video
+                        </Button>
+                      </>
+                    }
+                  />
+                ) : (
+                  <ul className="divide-y divide-border rounded-xl border border-border">
+                    {sidecars.map((sidecar) => (
+                      <li key={sidecar.path} className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            <VariantBadges item={sidecar} tone="success" />
+                            <span className="text-xs text-muted-foreground">
+                              {sidecar.format.toUpperCase()} · {formatBytes(sidecar.size)} · {sourceLabel(sidecar.source)} · {timeLabel(sidecar.updatedAt)}
+                            </span>
+                          </div>
+                          <p className="font-mono text-[11px] break-all text-faint-foreground">{sidecar.path}</p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap gap-1">
+                          <Button asChild size="sm" variant="ghost">
+                            <a href={subtitlesApi.fileUrl(sidecar.kind, sidecar.videoId, sidecar.path)} download>
+                              <FileDownIcon data-icon="inline-start" />
+                              Download
+                            </a>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setSyncPath(sidecar.path)
+                              setTask('timing')
+                            }}
+                          >
+                            <TimerIcon data-icon="inline-start" />
+                            Adjust timing
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setTranslatePath(sidecar.path)
+                              setTask('translate')
+                            }}
+                          >
+                            <LanguagesIcon data-icon="inline-start" />
+                            Translate
+                          </Button>
+                        </div>
                       </li>
                     ))}
                   </ul>
                 )}
-              </Section>
+              </section>
 
-              <Section title={`Still looking for (${missingRows.length})`}>
+              <section className="space-y-3">
+                <SectionHeader title="Still looking for" description="Languages the profile asks for that this video does not have yet." />
                 {missingRows.length === 0 ? (
-                  <EmptyNote>Nothing is missing. Every language in the profile for this video is covered.</EmptyNote>
+                  <p className="text-[13px] text-muted-foreground">Nothing is missing. Every language in the profile for this video is covered.</p>
                 ) : (
-                  <ul className="space-y-2 rounded-lg border border-border p-3">
+                  <ul className="divide-y divide-border rounded-xl border border-border">
                     {missingRows.map((row) => (
-                      <li key={`${row.language}-${row.forced}-${row.hi}`} className="flex flex-wrap items-center gap-2 text-sm">
-                        <VariantBadges item={row} />
-                        <span className="text-xs text-muted-foreground">
-                          {row.nextAttemptAt ? `next try ${timeLabel(row.nextAttemptAt)}` : 'waiting for the next search'}
-                          {row.attempts > 0 ? ` · ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}` : ''}
-                        </span>
+                      <li key={`${row.language}-${row.forced}-${row.hi}`} className="space-y-1.5 p-3.5">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <VariantBadges item={row} tone="warning" />
+                          <span className="text-xs text-muted-foreground">
+                            {row.nextAttemptAt ? `Next try ${timeLabel(row.nextAttemptAt)}` : 'Waiting for the next search'}
+                            {row.attempts > 0 ? ` · ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}` : ''}
+                          </span>
+                        </div>
                         {row.error && <ActionNote tone="error">{row.error}</ActionNote>}
                       </li>
                     ))}
                   </ul>
                 )}
-              </Section>
+              </section>
 
-              <Section title={`Waiting for review (${outputs.length})`}>
-                {outputs.length === 0 ? (
-                  <EmptyNote>
-                    Nothing is waiting for review. Timing and extraction results land here while Review before saving is
-                    on; with it off they replace the subtitle as soon as the job finishes, and translations always wait
-                    here.
-                  </EmptyNote>
-                ) : (
-                  <ul className="divide-y divide-border rounded-lg border border-border">
-                    {outputs.map((output) => (
-                      <li key={output.id} className="space-y-2 p-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2 text-sm">
-                            <VariantBadges item={output} />
-                            <Badge variant="outline">{output.format.toUpperCase()}</Badge>
-                            <span className="text-xs text-muted-foreground">{output.detail || 'prepared, not saved yet'}</span>
-                          </div>
-                          <div className="flex gap-1">
-                            <Button size="xs" variant="ghost" onClick={() => setPreviewID(previewID === output.id ? '' : output.id)}>
-                              {previewID === output.id ? 'Hide' : 'Preview'}
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="secondary"
-                              onClick={() => applyOutput(output)}
-                              disabled={!canWrite}
-                              aria-describedby={canWrite ? undefined : writeReasonId}
-                            >
-                              <SaveIcon data-icon="inline-start" />
-                              Save
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="destructive"
-                              onClick={() => discardOutput(output)}
-                              disabled={!canWrite}
-                              aria-describedby={canWrite ? undefined : writeReasonId}
-                            >
-                              <BanIcon data-icon="inline-start" />
-                              Discard
-                            </Button>
-                          </div>
-                        </div>
-                        {noteFor(`output:${output.id}`)}
-                        {previewID === output.id && (
-                          <pre className="max-h-56 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-xs whitespace-pre-wrap">
-                            {summarise(output.payload ?? '')}
-                          </pre>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </Section>
-
-              <Section
-                title="Language profile"
-                action={
-                  canWrite && (
-                    <Button size="xs" variant="outline" onClick={saveAssignment} disabled={!profileID}>
-                      <SaveIcon data-icon="inline-start" />
-                      Save
-                    </Button>
-                  )
-                }
-              >
-                <div className="grid gap-2 sm:grid-cols-2">
+              <section className="space-y-4">
+                <SectionHeader title="Language profile" description="Which languages Constellarr looks for on this video." />
+                <div className="grid gap-4 sm:grid-cols-2 sm:items-start">
                   <Field label="Which languages to look for">
                     <Select
+                      className="w-full"
                       value={profileID}
                       onChange={(event) => setProfileID(event.target.value)}
                       disabled={!canWrite || profiles.length === 0}
@@ -690,38 +775,53 @@ export function SubtitleDetailDialog({
                       ))}
                     </Select>
                   </Field>
-                  <div className="flex items-end pb-2">
-                    <Toggle
-                      label="Search for this video automatically"
-                      hint="Turn this off to leave this video alone."
-                      checked={monitored}
-                      onChange={setMonitored}
-                      disabled={!canWrite}
-                    />
-                  </div>
+                  <Switch
+                    className="sm:pt-6"
+                    label="Search for this video automatically"
+                    description="Turn this off to leave this video alone."
+                    checked={monitored}
+                    onChange={setMonitored}
+                    disabled={!canWrite}
+                  />
                 </div>
                 {profiles.length === 0 && canSettingsRead && (
                   <ActionNote>No language profiles exist yet. Create one under Settings → Languages.</ActionNote>
                 )}
+                {canWrite && (
+                  <SaveBar
+                    className="static"
+                    dirty={assignmentDirty}
+                    disabled={!profileID}
+                    saveLabel="Save profile"
+                    onSave={saveAssignment}
+                    onDiscard={() => {
+                      setProfileID(detail?.profileId ?? '')
+                      setMonitored(detail?.monitored ?? true)
+                    }}
+                  />
+                )}
                 {noteFor('profile')}
-              </Section>
+              </section>
 
-              <Section
-                title="Recent activity"
-                action={
-                  <Button size="xs" variant="ghost" onClick={() => reload().catch((cause) => setError(errorMessage(cause)))}>
-                    <RefreshCwIcon data-icon="inline-start" />
-                    Refresh
-                  </Button>
-                }
-              >
+              <section className="space-y-3">
+                <SectionHeader
+                  title="Recent activity"
+                  action={
+                    <Button size="xs" variant="ghost" onClick={() => reload().catch((cause) => setError(errorMessage(cause)))}>
+                      <RefreshCwIcon data-icon="inline-start" />
+                      Refresh
+                    </Button>
+                  }
+                />
                 {(detail?.history ?? []).length === 0 ? (
-                  <EmptyNote>Nothing has happened with subtitles for this video yet.</EmptyNote>
+                  <p className="text-[13px] text-muted-foreground">Nothing has happened with subtitles for this video yet.</p>
                 ) : (
-                  <ul className="divide-y divide-border rounded-lg border border-border">
+                  <ul className="divide-y divide-border rounded-xl border border-border">
                     {(detail?.history ?? []).map((entry) => (
-                      <li key={entry.id} className="flex items-start gap-2 p-2.5 text-sm">
-                        <Badge variant={statusVariant(entry.action)}>{entry.action}</Badge>
+                      <li key={entry.id} className="flex items-start gap-3 p-3.5 text-[13px]">
+                        <Badge variant={statusTone(entry.action)} className="mt-0.5">
+                          {historyActionLabel(entry.action)}
+                        </Badge>
                         <span className="min-w-0 flex-1">
                           <span className="break-words">{entry.message}</span>
                           <span className="block text-xs text-muted-foreground">{timeLabel(entry.createdAt)}</span>
@@ -730,168 +830,174 @@ export function SubtitleDetailDialog({
                     ))}
                   </ul>
                 )}
-              </Section>
+              </section>
+
+              {video && (
+                <Disclosure title="File details" description="Video path and identifiers">
+                  <dl className="divide-y divide-border">
+                    <MetaRow label="Video file">
+                      <span className="font-mono text-xs">{video.path}</span>
+                    </MetaRow>
+                    <MetaRow label="Monitored">{detail?.monitored ? 'Yes' : 'No'}</MetaRow>
+                    {detail?.profileId && <MetaRow label="Profile id">{detail.profileId}</MetaRow>}
+                    {video.imdbId && <MetaRow label="IMDb">{video.imdbId}</MetaRow>}
+                    {video.seriesImdbId && <MetaRow label="Series IMDb">{video.seriesImdbId}</MetaRow>}
+                  </dl>
+                </Disclosure>
+              )}
             </div>
           )}
 
           {task === 'find' && (
-            <div className="space-y-5">
-              <p className="text-sm text-muted-foreground">
-                Search your providers for the languages this video still needs. Nothing is downloaded until you choose a
-                result.
+            <div {...panel} className="space-y-6">
+              <p className="text-[13px] text-muted-foreground">
+                Search your providers for the languages this video still needs. Nothing is downloaded until you choose a result.
               </p>
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-muted-foreground">Looking for:</span>
-                {missingRows.length === 0 ? (
-                  <span className="text-muted-foreground">no missing languages</span>
-                ) : (
-                  missingRows.map((row) => <VariantBadges key={`${row.language}-${row.forced}-${row.hi}`} item={row} />)
-                )}
-              </div>
-              <div className="space-y-2">
+              <div className="well flex flex-wrap items-center gap-x-3 gap-y-3 p-3.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[13px]">
+                  <span className="mr-1 text-muted-foreground">Looking for</span>
+                  {missingRows.length === 0 ? (
+                    <span className="text-muted-foreground">no missing languages</span>
+                  ) : (
+                    missingRows.map((row) => <VariantBadges key={`${row.language}-${row.forced}-${row.hi}`} item={row} tone="warning" />)
+                  )}
+                </div>
                 <Button
                   onClick={runSearch}
                   disabled={!canWrite || missingRows.length === 0 || searching}
                   aria-describedby={searchReason ? 'subtitle-search-reason' : undefined}
                 >
-                  {searching ? (
-                    <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <ScanSearchIcon data-icon="inline-start" />
-                  )}
+                  {searching ? <Spinner className="text-current" /> : <ScanSearchIcon data-icon="inline-start" />}
                   {searching ? 'Searching…' : 'Find subtitles'}
                 </Button>
-                {searchReason && <ActionNote id="subtitle-search-reason">{searchReason}</ActionNote>}
-                {missingRows.length === 0 && canSettingsRead && (
-                  <Button size="sm" variant="outline" onClick={() => setTask('subtitles')}>
-                    Choose a language profile
-                  </Button>
-                )}
-                {noteFor('find')}
-                {job?.task === 'find' && <JobProgress job={job.job} canWrite={canWrite} onCancel={() => cancelJob(job.job.id)} />}
               </div>
+              {searchReason && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <ActionNote id="subtitle-search-reason">{searchReason}</ActionNote>
+                  {missingRows.length === 0 && canSettingsRead && (
+                    <Button size="sm" variant="outline" onClick={() => setTask('subtitles')}>
+                      Choose a language profile
+                    </Button>
+                  )}
+                </div>
+              )}
+              {noteFor('find')}
+              {job?.task === 'find' && <JobProgress job={job.job} canWrite={canWrite} onCancel={() => cancelJob(job.job.id)} />}
               {providerReady === false && (
-                <ActionNote tone="warning">
-                  No subtitle provider is connected yet, so a search returns nothing. Add an OpenSubtitles API key under
-                  Settings first.
-                </ActionNote>
+                <Callout tone="warning">
+                  No subtitle provider is connected yet, so a search returns nothing. Add an OpenSubtitles API key under Settings first.
+                </Callout>
               )}
-              {warnings.length > 0 && (
-                <ul className="space-y-1">
-                  {warnings.map((warning) => (
-                    <li key={warning}>
-                      <ActionNote tone="warning">{warning}</ActionNote>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <Section title={`Results (${results.length})`}>
+              {warnings.map((warning) => (
+                <Callout key={warning} tone="warning">
+                  {warning}
+                </Callout>
+              ))}
+              <section className="space-y-3">
+                <SectionHeader title={`Results (${results.length})`} />
                 {results.length === 0 ? (
-                  <EmptyNote>
-                    {searching
-                      ? 'Searching your providers…'
-                      : warnings.length > 0
-                        ? 'No results came back. Check the messages above and try again.'
-                        : 'No results yet. Use Find subtitles to search your providers.'}
-                  </EmptyNote>
+                  <EmptyState
+                    compact
+                    icon={ScanSearchIcon}
+                    description={
+                      searching
+                        ? 'Searching your providers…'
+                        : warnings.length > 0
+                          ? 'No results came back. Check the messages above and try again.'
+                          : 'No results yet. Use Find subtitles to search your providers.'
+                    }
+                  />
                 ) : (
-                  <ul className="divide-y divide-border rounded-lg border border-border">
+                  <ul className="divide-y divide-border rounded-xl border border-border">
                     {results.map((result) => (
-                      <li key={`${result.providerId}-${result.fileId}`} className="space-y-2 p-2.5">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0 space-y-1">
-                            <p className="break-words text-sm font-medium">
-                              {result.release || result.fileName || `Subtitle from ${result.providerName}`}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                              <VariantBadges item={result} />
-                              <span>{(result.format || 'srt').toUpperCase()}</span>
-                              {result.fps > 0 && <span>{result.fps} fps</span>}
-                              <span>{result.downloads.toLocaleString()} downloads</span>
-                              <span>{result.providerName}</span>
-                            </div>
-                          </div>
-                          <Button
-                            size="xs"
-                            onClick={() => download(result)}
-                            disabled={!canWrite}
-                            aria-describedby={canWrite ? undefined : writeReasonId}
-                          >
-                            <DownloadIcon data-icon="inline-start" />
-                            Download
-                          </Button>
-                        </div>
-                        <Disclosure variant="inline" label="File details">
-                          <p className="break-all">{result.fileName || 'no file name'}</p>
-                          <p>
-                            Match score {result.score}
-                            {result.matchedBy ? ` · matched by ${result.matchedBy}` : ''}
-                            {result.rating > 0 ? ` · rating ${result.rating}` : ''} · file {result.fileId}
+                      <li key={`${result.providerId}-${result.fileId}`} className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 space-y-1.5">
+                          <p className="text-sm font-semibold break-words">
+                            {result.release || result.fileName || `Subtitle from ${result.providerName}`}
                           </p>
-                        </Disclosure>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <VariantBadges item={result} />
+                            <Badge variant="outline">{(result.format || 'srt').toUpperCase()}</Badge>
+                            <Badge variant="info">Score {result.score}</Badge>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {[
+                              result.providerName,
+                              `${result.downloads.toLocaleString()} ${result.downloads === 1 ? 'download' : 'downloads'}`,
+                              result.fps > 0 && `${result.fps} fps`,
+                              result.rating > 0 && `rating ${result.rating}`,
+                              result.matchedBy && `matched by ${result.matchedBy}`,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                          <p className="font-mono text-[11px] break-all text-faint-foreground">
+                            {result.fileName || 'no file name'} · file {result.fileId}
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="shrink-0"
+                          onClick={() => download(result)}
+                          disabled={!canWrite}
+                          aria-describedby={canWrite ? undefined : writeReasonId}
+                        >
+                          <DownloadIcon data-icon="inline-start" />
+                          Download
+                        </Button>
                       </li>
                     ))}
                   </ul>
                 )}
-              </Section>
+              </section>
             </div>
           )}
 
           {task === 'timing' && (
-            <div className="space-y-5">
-              <p className="text-sm text-muted-foreground">
-                Line a subtitle file up with this video so the text matches what you hear.
-              </p>
-              <div className="grid gap-3 sm:grid-cols-2">
+            <div {...panel} className="space-y-6">
+              <p className="text-[13px] text-muted-foreground">Line a subtitle file up with this video so the text matches what you hear.</p>
+              <div className="space-y-4">
                 <Field label="Subtitle file">
-                  <Select value={syncPath} onChange={(event) => setSyncPath(event.target.value)} disabled={sidecars.length === 0}>
-                    <option value="">{sidecars.length === 0 ? 'No subtitle files yet' : 'Choose a subtitle file…'}</option>
-                    {sidecars.map((sidecar) => (
-                      <option key={sidecar.path} value={sidecar.path}>
-                        {sidecarLabel(sidecar)}
-                      </option>
-                    ))}
+                  <Select className="w-full" value={syncPath} onChange={(event) => setSyncPath(event.target.value)} disabled={sidecars.length === 0}>
+                    {sidecarOptions(sidecars.length === 0 ? 'No subtitle files yet' : 'Choose a subtitle file…')}
                   </Select>
                 </Field>
-                <Field label="What to adjust" hint="Offset and frame rate are instant. Audio and another subtitle use the bundled ffsubsync helper.">
-                  <Select value={syncMode} onChange={(event) => setSyncMode(event.target.value as typeof syncMode)}>
-                    {syncModes.map((mode) => (
-                      <option key={mode.value} value={mode.value}>
-                        {mode.label}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+                <div className="space-y-1.5">
+                  <p className="text-[13px] font-semibold text-foreground/90">What to adjust</p>
+                  <Segmented
+                    label="What to adjust"
+                    value={syncMode}
+                    onChange={setSyncMode}
+                    options={syncModes.map(({ value, label }) => ({ value, label }))}
+                  />
+                  <p className="text-xs leading-relaxed text-muted-foreground">{syncModes.find((mode) => mode.value === syncMode)?.hint}</p>
+                </div>
                 {syncMode === 'offset' && (
                   <Field label="Offset in seconds" hint="Positive starts the subtitles later, negative earlier.">
-                    <Input value={offset} onChange={(event) => setOffset(event.target.value)} inputMode="decimal" />
+                    <Input className="sm:max-w-xs" value={offset} onChange={(event) => setOffset(event.target.value)} inputMode="decimal" />
                   </Field>
                 )}
                 {syncMode === 'fps' && (
-                  <>
+                  <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="Subtitle frame rate">
                       <Input value={fpsFrom} onChange={(event) => setFpsFrom(event.target.value)} inputMode="decimal" />
                     </Field>
                     <Field label="Video frame rate">
                       <Input value={fpsTo} onChange={(event) => setFpsTo(event.target.value)} inputMode="decimal" />
                     </Field>
-                  </>
+                  </div>
                 )}
                 {syncMode === 'reference' && (
                   <Field label="Reference subtitle" hint="The file that already matches the video.">
-                    <Select value={referencePath} onChange={(event) => setReferencePath(event.target.value)} disabled={sidecars.length < 2}>
-                      <option value="">{sidecars.length < 2 ? 'Need two subtitle files' : 'Choose a reference…'}</option>
-                      {sidecars.map((sidecar) => (
-                        <option key={sidecar.path} value={sidecar.path}>
-                          {sidecarLabel(sidecar)}
-                        </option>
-                      ))}
+                    <Select className="w-full" value={referencePath} onChange={(event) => setReferencePath(event.target.value)} disabled={sidecars.length < 2}>
+                      {sidecarOptions(sidecars.length < 2 ? 'Need two subtitle files' : 'Choose a reference…')}
                     </Select>
                   </Field>
                 )}
                 {syncMode === 'audio' && (
                   <Field label="Audio track" hint={streamsError || 'Automatic uses the first audio track.'}>
-                    <Select value={audioStream} onChange={(event) => setAudioStream(event.target.value)}>
+                    <Select className="w-full" value={audioStream} onChange={(event) => setAudioStream(event.target.value)}>
                       <option value="-1">Automatic</option>
                       {audioStreams.map((stream) => (
                         <option key={stream.index} value={stream.index}>
@@ -902,76 +1008,72 @@ export function SubtitleDetailDialog({
                   </Field>
                 )}
               </div>
-              <Toggle
-                label="Review before saving"
-                hint="On: the adjusted copy waits for your approval. Off: it replaces the subtitle as soon as the job finishes."
-                checked={syncPreview}
-                onChange={setSyncPreview}
-              />
-              <div className="space-y-2">
-                <Button
-                  onClick={runSync}
-                  disabled={Boolean(syncReason)}
-                  aria-describedby={syncReason ? 'subtitle-sync-reason' : undefined}
-                >
-                  <PlayIcon data-icon="inline-start" />
-                  Adjust timing
-                </Button>
-                {syncReason && <ActionNote id="subtitle-sync-reason">{syncReason}</ActionNote>}
+              <div className="well p-3.5">
+                <Switch
+                  label="Review before saving"
+                  description="On: the adjusted copy waits for your approval. Off: it replaces the subtitle as soon as the job finishes."
+                  checked={syncPreview}
+                  onChange={setSyncPreview}
+                />
+              </div>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button onClick={runSync} disabled={Boolean(syncReason)} aria-describedby={syncReason ? 'subtitle-sync-reason' : undefined}>
+                    <PlayIcon data-icon="inline-start" />
+                    Adjust timing
+                  </Button>
+                  {syncReason && <ActionNote id="subtitle-sync-reason">{syncReason}</ActionNote>}
+                </div>
                 {noteFor('timing')}
                 {job?.task === 'timing' && <JobProgress job={job.job} canWrite={canWrite} onCancel={() => cancelJob(job.job.id)} />}
               </div>
-              <Disclosure label="Advanced options">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Maximum offset in seconds" hint="Leave blank to use the configured limit.">
-                    <Input value={maxOffset} onChange={(event) => setMaxOffset(event.target.value)} inputMode="decimal" />
-                  </Field>
-                  <Field label="Minimum alignment score" hint="0 rejects only clearly wrong alignments.">
-                    <Input value={minScore} onChange={(event) => setMinScore(event.target.value)} inputMode="decimal" />
-                  </Field>
-                </div>
-                {syncMode !== 'offset' && syncMode !== 'fps' && (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <Toggle
-                      label="Search frame rates step by step"
-                      hint="Slower, but handles unusual frame rate ratios."
-                      checked={goldenSection}
-                      onChange={setGoldenSection}
-                    />
-                    <Toggle
-                      label="Keep the subtitle frame rate"
-                      hint="Only looks for an offset, never changes the frame rate."
-                      checked={noFixFramerate}
-                      onChange={setNoFixFramerate}
-                    />
+              <Disclosure title="Advanced options" description="Limits for the alignment search">
+                <div className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Maximum offset in seconds" hint="Leave blank to use the configured limit.">
+                      <Input value={maxOffset} onChange={(event) => setMaxOffset(event.target.value)} inputMode="decimal" />
+                    </Field>
+                    <Field label="Minimum alignment score" hint="0 rejects only clearly wrong alignments.">
+                      <Input value={minScore} onChange={(event) => setMinScore(event.target.value)} inputMode="decimal" />
+                    </Field>
                   </div>
-                )}
+                  {syncMode !== 'offset' && syncMode !== 'fps' && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Switch
+                        label="Search frame rates step by step"
+                        description="Slower, but handles unusual frame rate ratios."
+                        checked={goldenSection}
+                        onChange={setGoldenSection}
+                      />
+                      <Switch
+                        label="Keep the subtitle frame rate"
+                        description="Only looks for an offset, never changes the frame rate."
+                        checked={noFixFramerate}
+                        onChange={setNoFixFramerate}
+                      />
+                    </div>
+                  )}
+                </div>
               </Disclosure>
             </div>
           )}
 
           {task === 'translate' && (
-            <div className="space-y-5">
-              <p className="text-sm text-muted-foreground">
-                Create a subtitle file in another language. Every line is checked and the result waits for review before it
-                is saved.
+            <div {...panel} className="space-y-6">
+              <p className="text-[13px] text-muted-foreground">
+                Create a subtitle file in another language. Every line is checked and the result waits for review before it is saved.
               </p>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Subtitle file to translate">
-                  <Select value={translatePath} onChange={(event) => setTranslatePath(event.target.value)} disabled={sidecars.length === 0}>
-                    <option value="">{sidecars.length === 0 ? 'No subtitle files yet' : 'Choose a subtitle file…'}</option>
-                    {sidecars.map((sidecar) => (
-                      <option key={sidecar.path} value={sidecar.path}>
-                        {sidecarLabel(sidecar)}
-                      </option>
-                    ))}
+                  <Select className="w-full" value={translatePath} onChange={(event) => setTranslatePath(event.target.value)} disabled={sidecars.length === 0}>
+                    {sidecarOptions(sidecars.length === 0 ? 'No subtitle files yet' : 'Choose a subtitle file…')}
                   </Select>
                 </Field>
                 <Field
                   label="Translate into"
                   hint={translateLanguage ? `Language code ${translateLanguage}` : 'Pick the language you want to read.'}
                 >
-                  <Select value={translateLanguage} onChange={(event) => setTranslateLanguage(event.target.value)}>
+                  <Select className="w-full" value={translateLanguage} onChange={(event) => setTranslateLanguage(event.target.value)}>
                     <option value="">Choose a language…</option>
                     {languageOptions([
                       ...wantedRows.map((row) => row.language),
@@ -985,73 +1087,77 @@ export function SubtitleDetailDialog({
                   </Select>
                 </Field>
               </div>
-              <div className="space-y-2">
-                <Button onClick={runTranslate} disabled={Boolean(translateReason)} aria-describedby={translateReason ? 'subtitle-translate-reason' : undefined}>
-                  <LanguagesIcon data-icon="inline-start" />
-                  Translate
-                </Button>
-                {translateReason && <ActionNote id="subtitle-translate-reason">{translateReason}</ActionNote>}
+              <Callout>
+                Translation uses the OpenAI-compatible service configured once under Connections. Results are staged for review, so
+                nothing is overwritten automatically.
+              </Callout>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button onClick={runTranslate} disabled={Boolean(translateReason)} aria-describedby={translateReason ? 'subtitle-translate-reason' : undefined}>
+                    <LanguagesIcon data-icon="inline-start" />
+                    Translate
+                  </Button>
+                  {translateReason && <ActionNote id="subtitle-translate-reason">{translateReason}</ActionNote>}
+                </div>
                 {noteFor('translate')}
                 {job?.task === 'translate' && <JobProgress job={job.job} canWrite={canWrite} onCancel={() => cancelJob(job.job.id)} />}
               </div>
-              <ActionNote>
-                Translation uses the OpenAI-compatible service configured once under Connections. Results are staged for
-                review, so nothing is overwritten automatically.
-              </ActionNote>
             </div>
           )}
 
           {task === 'extract' && (
-            <div className="space-y-5">
-              <p className="text-sm text-muted-foreground">
-                Pull out a subtitle track that is stored inside the video file itself.
-              </p>
+            <div {...panel} className="space-y-6">
+              <p className="text-[13px] text-muted-foreground">Pull out a subtitle track that is stored inside the video file itself.</p>
               {streamsLoading ? (
-                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> Reading embedded tracks…
-                </p>
+                <LoadingState>Reading embedded tracks…</LoadingState>
               ) : subtitleStreams.length === 0 ? (
-                <EmptyNote>
-                  {streamsError
-                    ? `Embedded tracks could not be read: ${streamsError}`
-                    : 'This video has no embedded subtitle tracks, so there is nothing to extract.'}
-                </EmptyNote>
+                <EmptyState
+                  compact
+                  icon={FileDownIcon}
+                  description={
+                    streamsError
+                      ? `Embedded tracks could not be read: ${streamsError}`
+                      : 'This video has no embedded subtitle tracks, so there is nothing to extract.'
+                  }
+                />
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Embedded subtitle track">
-                    <Select value={extractStream} onChange={(event) => setExtractStream(event.target.value)}>
-                      <option value="-1">Choose a track…</option>
-                      {subtitleStreams.map((stream) => (
-                        <option key={stream.index} value={stream.index}>
-                          {subtitleStreamLabel(stream)}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field label="Language override" hint="Only needed when the track has no language tag.">
-                    <Input value={extractLanguage} onChange={(event) => setExtractLanguage(event.target.value)} placeholder="en" />
-                  </Field>
-                </div>
-              )}
-              {subtitleStreams.length > 0 && (
                 <>
-                  <Toggle
-                    label="Review before saving"
-                    hint="On: the extracted subtitles wait for your approval. Off: they are written next to the video as soon as extraction finishes."
-                    checked={extractPreview}
-                    onChange={setExtractPreview}
-                  />
-                  <div className="space-y-2">
-                    <Button onClick={runExtract} disabled={Boolean(extractReason)} aria-describedby={extractReason ? 'subtitle-extract-reason' : undefined}>
-                      <DownloadIcon data-icon="inline-start" />
-                      Extract subtitle track
-                    </Button>
-                    {extractReason && <ActionNote id="subtitle-extract-reason">{extractReason}</ActionNote>}
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Embedded subtitle track">
+                      <Select className="w-full" value={extractStream} onChange={(event) => setExtractStream(event.target.value)}>
+                        <option value="-1">Choose a track…</option>
+                        {subtitleStreams.map((stream) => (
+                          <option key={stream.index} value={stream.index}>
+                            {subtitleStreamLabel(stream)}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="Language override" hint="Only needed when the track has no language tag.">
+                      <Input value={extractLanguage} onChange={(event) => setExtractLanguage(event.target.value)} placeholder="en" />
+                    </Field>
+                  </div>
+                  <div className="well p-3.5">
+                    <Switch
+                      label="Review before saving"
+                      description="On: the extracted subtitles wait for your approval. Off: they are written next to the video as soon as extraction finishes."
+                      checked={extractPreview}
+                      onChange={setExtractPreview}
+                    />
+                  </div>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button onClick={runExtract} disabled={Boolean(extractReason)} aria-describedby={extractReason ? 'subtitle-extract-reason' : undefined}>
+                        <DownloadIcon data-icon="inline-start" />
+                        Extract subtitle track
+                      </Button>
+                      {extractReason && <ActionNote id="subtitle-extract-reason">{extractReason}</ActionNote>}
+                    </div>
                     {noteFor('extract')}
                     {job?.task === 'extract' && <JobProgress job={job.job} canWrite={canWrite} onCancel={() => cancelJob(job.job.id)} />}
                   </div>
-                  <Disclosure label="Track details" detail={`${streams.length} tracks in the file`}>
-                    <ul className="space-y-1">
+                  <Disclosure title="Track details" description={`${streams.length} tracks in the file`}>
+                    <ul className="space-y-1 text-xs text-muted-foreground">
                       {[...subtitleStreams, ...audioStreams].map((stream) => (
                         <li key={`${stream.type}-${stream.index}`}>
                           #{stream.index} · {stream.type} · {stream.codec}
@@ -1066,7 +1172,7 @@ export function SubtitleDetailDialog({
               )}
             </div>
           )}
-        </>
+        </div>
       )}
     </DialogShell>
   )
