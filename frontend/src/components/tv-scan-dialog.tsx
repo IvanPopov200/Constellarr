@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, FolderSearchIcon, LoaderCircleIcon } from 'lucide-react'
+import { CheckIcon, FolderSearchIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DialogShell } from '@/components/ui/dialog'
+import { Callout, EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { DialogShell, EmptyState, ErrorNote, Notice, Select } from '@/components/tv-ui'
+import { Select } from '@/components/ui/select'
+import { ListCard } from '@/components/tv-ui'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import { splitList } from '@/components/tv-shared'
@@ -112,59 +116,59 @@ export function ScanDialog({
 
   return (
     <DialogShell
-      active={active}
+      open={active}
+      size="lg"
       title="Scan TV library"
       description="Scanning is read-only. Constellarr suggests a match, but series, season, and episode numbers stay explicit."
       onClose={onClose}
-    >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-52 flex-1 space-y-2">
-            <label htmlFor="tv-scan-root" className="text-sm font-medium">
-              Root folder
-            </label>
-            <Select
-              id="tv-scan-root"
-              className="w-full"
-              value={rootId}
-              onChange={(event) => setRootId(event.target.value)}
-            >
-              {roots.length === 0 && <option value="">No TV root folders configured</option>}
-              {roots.map((root) => (
-                <option key={root.id || root.path} value={root.id}>
-                  {root.path}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <Button size="sm" disabled={scanning || !rootId} onClick={() => void scan()}>
-            {scanning ? (
-              <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <FolderSearchIcon data-icon="inline-start" />
-            )}
+      footer={
+        <>
+          <p className="mr-auto text-xs text-muted-foreground">
+            Imports follow the configured import mode ({importMode || 'copy'}). Existing files are preserved.
+          </p>
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+          <Button disabled={scanning || !rootId} onClick={() => void scan()}>
+            {scanning ? <Spinner className="text-current" /> : <FolderSearchIcon data-icon="inline-start" />}
             {scanning ? 'Scanning…' : candidates === null ? 'Scan folder' : 'Scan again'}
           </Button>
-        </div>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Root folder" htmlFor="tv-scan-root">
+          <Select id="tv-scan-root" className="w-full" value={rootId} onChange={(event) => setRootId(event.target.value)}>
+            {roots.length === 0 && <option value="">No TV root folders configured</option>}
+            {roots.map((root) => (
+              <option key={root.id || root.path} value={root.id}>
+                {root.path}
+              </option>
+            ))}
+          </Select>
+        </Field>
 
-        <p className="text-xs text-muted-foreground">
-          Imports follow the configured import mode ({importMode || 'copy'}). Existing files and other episodes are
-          preserved.
-        </p>
+        {error && <ErrorNote onRetry={candidates === null ? () => void scan() : undefined}>{error}</ErrorNote>}
+        {notice && <Callout tone="success">{notice}</Callout>}
 
-        {error && (
-          <ErrorNote onRetry={candidates === null ? () => void scan() : undefined}>{error}</ErrorNote>
+        {scanning && (
+          <div aria-busy="true" className="space-y-3">
+            <Skeleton className="h-28 w-full rounded-xl" />
+            <Skeleton className="h-28 w-full rounded-xl" />
+          </div>
         )}
-        {notice && <Notice>{notice}</Notice>}
-
-        {candidates === null ? (
-          <EmptyState>
-            Choose a TV root folder and scan to list video files that are not matched to an episode yet.
-          </EmptyState>
-        ) : candidates.length === 0 ? (
-          <EmptyState>No TV files found in this folder.</EmptyState>
-        ) : (
-          <ul className="space-y-2">
+        {!scanning && candidates === null && (
+          <EmptyState
+            icon={FolderSearchIcon}
+            title="Nothing scanned yet"
+            description="Choose a TV root folder and scan it to list video files that are not matched to an episode."
+          />
+        )}
+        {candidates !== null && candidates.length === 0 && (
+          <EmptyState icon={FolderSearchIcon} title="No TV files found" description="This folder has no video files waiting to be matched." />
+        )}
+        {candidates !== null && candidates.length > 0 && (
+          <ListCard>
             {candidates.map((candidate) => {
               const draft = drafts[candidate.path] ?? draftFor(candidate)
               const suggested = series.find((item) => item.id === candidate.matchedSeriesId)
@@ -172,47 +176,38 @@ export function ScanDialog({
               const change = (next: Partial<Draft>) =>
                 setDrafts((previous) => ({ ...previous, [candidate.path]: { ...draft, ...next } }))
               return (
-                <li key={candidate.path} className="space-y-2 rounded-lg border border-border p-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium">
+                <li key={candidate.path} className="space-y-3 px-4 py-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                    <div className="min-w-0 flex-1 basis-64 space-y-0.5">
+                      <p className="text-sm font-semibold">
                         {candidate.title || 'Unknown title'}
                         {candidate.year > 0 ? ` (${candidate.year})` : ''}
                       </p>
-                      <p className="text-xs break-all text-muted-foreground">{candidate.path}</p>
+                      <p className="font-mono text-xs break-all text-muted-foreground">{candidate.path}</p>
                       <p className="text-xs text-muted-foreground">
-                        {formatBytes(candidate.size)}
+                        <span className="font-mono tabular-nums">{formatBytes(candidate.size)}</span>
                         {candidate.quality ? ` · ${candidate.quality}` : ''}
                         {candidate.imdbId ? ` · ${candidate.imdbId}` : ''}
                         {candidate.airDate ? ` · airs ${candidate.airDate}` : ''}
                       </p>
                     </div>
                     {importedAs ? (
-                      <Badge variant="outline" className="border-emerald-400/25 bg-emerald-400/10 text-emerald-300">
-                        Imported into {importedAs}
-                      </Badge>
+                      <Badge variant="success">Imported into {importedAs}</Badge>
                     ) : suggested ? (
-                      <Badge variant="outline">Suggested: {suggested.metadata.title}</Badge>
+                      <Badge variant="info">Suggested: {suggested.metadata.title}</Badge>
                     ) : (
-                      <Badge variant="outline" className="text-amber-300">
-                        No match: choose a series
-                      </Badge>
+                      <Badge variant="warning">No match: choose a series</Badge>
                     )}
                   </div>
                   {candidate.error && <p className="text-xs text-destructive">{candidate.error}</p>}
                   {importedAs && (
-                    <p className="text-xs text-muted-foreground">
-                      This file is imported into the library. Scan again to refresh the list.
-                    </p>
+                    <p className="text-xs text-muted-foreground">This file is imported into the library. Scan again to refresh the list.</p>
                   )}
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1fr)_auto] sm:items-end">
-                    <div className="space-y-1">
-                      <label htmlFor={`tv-scan-series-${candidate.path}`} className="text-xs text-muted-foreground">
-                        Series
-                      </label>
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_5.5rem_minmax(0,1fr)_auto] sm:items-end">
+                    <Field label="Series" htmlFor={`tv-scan-series-${candidate.path}`}>
                       <Select
                         id={`tv-scan-series-${candidate.path}`}
-                        className="h-8 w-full"
+                        className="w-full"
                         value={draft.seriesId}
                         onChange={(event) => change({ seriesId: event.target.value })}
                       >
@@ -225,42 +220,29 @@ export function ScanDialog({
                         ))}
                       </Select>
                       {suggested && draft.seriesId !== suggested.id && (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => change({ seriesId: suggested.id })}
-                        >
+                        <Button size="xs" variant="ghost" className="self-start" onClick={() => change({ seriesId: suggested.id })}>
                           Use suggested match
                         </Button>
                       )}
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor={`tv-scan-season-${candidate.path}`} className="text-xs text-muted-foreground">
-                        Season
-                      </label>
+                    </Field>
+                    <Field label="Season" htmlFor={`tv-scan-season-${candidate.path}`}>
                       <Input
                         id={`tv-scan-season-${candidate.path}`}
                         type="number"
                         min="0"
-                        className="h-8"
                         value={draft.season}
                         onChange={(event) => change({ season: event.target.value })}
                       />
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor={`tv-scan-episodes-${candidate.path}`} className="text-xs text-muted-foreground">
-                        Episodes
-                      </label>
+                    </Field>
+                    <Field label="Episodes" htmlFor={`tv-scan-episodes-${candidate.path}`}>
                       <Input
                         id={`tv-scan-episodes-${candidate.path}`}
-                        className="h-8"
                         placeholder="1, 2, 3"
                         value={draft.episodes}
                         onChange={(event) => change({ episodes: event.target.value })}
                       />
-                    </div>
+                    </Field>
                     <Button
-                      size="sm"
                       variant="outline"
                       disabled={importing !== '' || Boolean(importedAs)}
                       aria-label={`Import ${candidate.path} into ${
@@ -268,18 +250,14 @@ export function ScanDialog({
                       }`}
                       onClick={() => void importCandidate(candidate)}
                     >
-                      {importing === candidate.path ? (
-                        <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                      ) : (
-                        <CheckIcon data-icon="inline-start" />
-                      )}
+                      {importing === candidate.path ? <Spinner className="text-current" /> : <CheckIcon data-icon="inline-start" />}
                       {importedAs ? 'Imported' : 'Import'}
                     </Button>
                   </div>
                 </li>
               )
             })}
-          </ul>
+          </ListCard>
         )}
       </div>
     </DialogShell>

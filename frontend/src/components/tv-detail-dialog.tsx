@@ -1,36 +1,37 @@
 import { useEffect, useState } from 'react'
 import {
+  BookmarkIcon,
   CalendarPlusIcon,
   CaptionsIcon,
   CheckIcon,
-  ChevronDownIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   FileDownIcon,
-  LoaderCircleIcon,
+  HistoryIcon,
+  InfoIcon,
   PencilIcon,
   RefreshCwIcon,
   SaveIcon,
   SearchIcon,
+  Settings2Icon,
   Trash2Icon,
+  TvIcon,
+  XIcon,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Checkbox, Switch } from '@/components/ui/checkbox'
+import { DialogShell } from '@/components/ui/dialog'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, EmptyState, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import {
-  Checkbox,
-  DialogShell,
-  EmptyState,
-  ErrorNote,
-  LoadingNote,
-  MetaRow,
-  Notice,
-  Poster,
-  Progress,
-  Section,
-  Select,
-  SeriesStatusBadge,
-  StatusBadge,
-} from '@/components/tv-ui'
+import { MediaHero, Rating } from '@/components/ui/media'
+import { MetaRow, SectionHeader } from '@/components/ui/page'
+import { ProgressBar } from '@/components/ui/progress'
+import { Select } from '@/components/ui/select'
+import { EpisodeProgress, HistoryBadge, SeriesStatusBadge, StatusBadge } from '@/components/tv-ui'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
@@ -44,8 +45,10 @@ import {
   formatDate,
   formatDateTime,
   isAired,
+  monitorModeHint,
   monitorModeLabel,
   monitorModes,
+  normalizeStatus,
   ratingText,
   seasonLabel,
   splitList,
@@ -62,45 +65,124 @@ import {
   type Target,
   type TvHistoryEntry,
 } from '@/lib/tv-api'
+import { cn } from 'cn'
 
-function EpisodeFileLink({ seriesId, episode }: { seriesId: string; episode: Episode }) {
+function EpisodeStatus({ episode }: { episode: Episode }) {
   const file = bestFile(episode)
-  if (!file) return null
+  const status = normalizeStatus(episode.status)
+  const showStatus = status !== '' && (!file || status === 'cutoff-unmet' || activeStatuses.has(status))
   return (
-    <Button asChild size="xs" variant="ghost">
-      <a
-        href={tvApi.fileUrl(seriesId, file.path)}
-        download
-        aria-label={`Download ${episodeCode(episode)} ${episode.title || 'episode'} file`}
-        title={file.path}
-      >
-        <FileDownIcon data-icon="inline-start" />
-        File
-      </a>
+    <>
+      {file && <Badge variant="success">{file.quality || 'Downloaded'}</Badge>}
+      {showStatus && <StatusBadge status={status} />}
+      {!file && !status && <Badge variant="neutral">{isAired(episode) ? 'Missing' : 'Upcoming'}</Badge>}
+    </>
+  )
+}
+
+function MonitorButton({
+  monitored,
+  busy,
+  disabled,
+  label,
+  title,
+  onToggle,
+}: {
+  monitored: boolean
+  busy: boolean
+  disabled: boolean
+  label: string
+  title?: string
+  onToggle: () => void
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-pressed={monitored}
+      aria-label={label}
+      title={title ?? label}
+      disabled={disabled || busy}
+      onClick={onToggle}
+      className={cn('shrink-0', monitored && 'text-section hover:text-section')}
+    >
+      {busy ? <Spinner className="text-current" /> : <BookmarkIcon className={cn(monitored && 'fill-current')} />}
     </Button>
   )
 }
 
-// Subtitles need an imported file; aired episodes without one show the reason as text instead of a dead action.
-function EpisodeSubtitleLink({ episode, canReadSubtitles }: { episode: Episode; canReadSubtitles: boolean }) {
+function EpisodeRow({
+  seriesId,
+  episode,
+  canWrite,
+  canReadSubtitles,
+  pending,
+  onToggle,
+  onSearch,
+}: {
+  seriesId: string
+  episode: Episode
+  canWrite: boolean
+  canReadSubtitles: boolean
+  pending: boolean
+  onToggle: (episode: Episode, monitored: boolean) => void
+  onSearch: (target: Target) => void
+}) {
   const file = bestFile(episode)
-  if (!canReadSubtitles) return null
-  if (!file && !isAired(episode)) return null
-  const context = `${episodeCode(episode)} ${episode.title || 'episode'}`.trim()
-  if (!file) {
-    return <span className="text-xs text-muted-foreground">Subtitles need an episode file</span>
-  }
+  const airAt = airDateValue(episode.airDate)
+  const code = episodeCode(episode)
+  const name = `${code} ${episode.title || 'episode'}`
   return (
-    <Button asChild size="xs" variant="outline">
-      <a
-        href={episodeSubtitleHref(episode.id)}
-        aria-label={`Subtitles for ${context}`}
-        title={`Open subtitles for ${context}`}
-      >
-        <CaptionsIcon data-icon="inline-start" />
-        Subtitles
-      </a>
-    </Button>
+    <li className="flex flex-col gap-1 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:px-4">
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <MonitorButton
+          monitored={episode.monitored}
+          busy={pending}
+          disabled={!canWrite}
+          label={`Download ${code} automatically when a release matches`}
+          onToggle={() => onToggle(episode, !episode.monitored)}
+        />
+        <span className="mt-[7px] w-[3.75rem] shrink-0 font-mono text-xs text-muted-foreground">{code}</span>
+        <div className="min-w-0 flex-1 py-1">
+          <p className="text-[13px] leading-snug font-medium break-words">{episode.title || 'Untitled episode'}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-xs text-muted-foreground tabular-nums">
+            <span>{airAt === null ? 'Air date unknown' : formatDate(airAt)}</span>
+            <Rating value={episode.rating} />
+            {file && <span className="font-mono">{formatBytes(file.size)}</span>}
+            {episode.lastSearchAt && <span>Searched {formatAge(episode.lastSearchAt)}</span>}
+          </p>
+          {episode.error && <p className="text-xs text-destructive">{episode.error}</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 pl-[calc(2rem+0.5rem)] sm:justify-end sm:pl-0">
+        <EpisodeStatus episode={episode} />
+        {file && (
+          <Button asChild size="icon-sm" variant="ghost">
+            <a href={tvApi.fileUrl(seriesId, file.path)} download aria-label={`Download ${name} file`} title={file.path}>
+              <FileDownIcon />
+            </a>
+          </Button>
+        )}
+        {file && canReadSubtitles && (
+          <Button asChild size="icon-sm" variant="ghost">
+            <a href={episodeSubtitleHref(episode.id)} aria-label={`Subtitles for ${name}`} title={`Open subtitles for ${name}`}>
+              <CaptionsIcon />
+            </a>
+          </Button>
+        )}
+        {canWrite && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={`Search releases for ${name}`}
+            title="Search releases"
+            onClick={() => onSearch({ season: episode.season, episode: episode.number })}
+          >
+            <SearchIcon />
+          </Button>
+        )}
+      </div>
+    </li>
   )
 }
 
@@ -148,24 +230,29 @@ export function SeriesDetailDialog({
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [deleteFiles, setDeleteFiles] = useState(false)
   const [releaseTarget, setReleaseTarget] = useState<Target | null>(null)
-  const [manualOpen, setManualOpen] = useState(false)
   const [manual, setManual] = useState({ season: '0', number: '', title: '', airDate: '' })
   const [manualBusy, setManualBusy] = useState(false)
   const [pendingEpisodes, setPendingEpisodes] = useState<Set<string>>(new Set())
   const [monitorBusy, setMonitorBusy] = useState('')
-  const [selectedSeason, setSelectedSeason] = useState<'all' | number>('all')
+  const [seasonToggled, setSeasonToggled] = useState<Record<number, boolean>>({})
   const [history, setHistory] = useState<TvHistoryEntry[] | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const tagsChanged = form.tags !== tagsOf(series).join(', ')
+  const savedForm = {
+    monitored: series.monitored,
+    monitorMode: series.monitorMode || 'all',
+    profileId: series.profileId,
+    rootId: series.rootId,
+    tags: tagsOf(series).join(', '),
+  }
   const dirty =
-    form.monitored !== series.monitored ||
-    form.monitorMode !== (series.monitorMode || 'all') ||
-    form.profileId !== series.profileId ||
-    form.rootId !== series.rootId ||
-    tagsChanged
+    form.monitored !== savedForm.monitored ||
+    form.monitorMode !== savedForm.monitorMode ||
+    form.profileId !== savedForm.profileId ||
+    form.rootId !== savedForm.rootId ||
+    form.tags !== savedForm.tags
 
   // Polling refreshes keep arriving; never discard an unsaved monitoring edit.
   useEffect(() => {
@@ -195,6 +282,8 @@ export function SeriesDetailDialog({
 
   const episodes = series.episodes ?? []
   const seasons = [...new Set(episodes.map((episode) => episode.season))].sort((a, b) => a - b)
+  // The newest regular season opens first; specials only open by themselves when nothing else exists.
+  const latestSeason = seasons.filter((season) => season > 0).at(-1) ?? seasons[0]
 
   const save = async () => {
     setSaving(true)
@@ -348,83 +437,116 @@ export function SeriesDetailDialog({
   }
 
   const metadata = series.metadata
-  const rating = ratingText(metadata.rating)
+  const genres = strings(metadata.genres)
+  const seasonCount = metadata.totalSeasons && metadata.totalSeasons > 0 ? metadata.totalSeasons : seasons.filter((season) => season > 0).length
   const seasonEpisodes = (season: number) =>
     episodes.filter((episode) => episode.season === season).sort((a, b) => a.number - b.number)
 
   return (
     <DialogShell
-      active={active}
+      open={active}
+      variant="sheet"
+      size="lg"
       title={metadata.title || 'Series details'}
-      description={`${metadata.year > 0 ? metadata.year : 'Year unknown'} · ${episodes.length} episodes · ${
-        series.downloaded
-      }/${series.total} downloaded`}
       onClose={onClose}
-    >
-      <div className="space-y-5">
-        <div className="flex flex-col gap-4 sm:flex-row">
-          <Poster
-            title={metadata.title}
-            poster={metadata.poster}
-            className="h-44 w-30 shrink-0 self-start rounded-lg"
-          />
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-heading text-lg font-semibold">{metadata.title || 'Untitled'}</h2>
-              <SeriesStatusBadge series={series} />
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {metadata.year > 0 ? metadata.year : 'Year unknown'}
-              {metadata.totalSeasons && metadata.totalSeasons > 0 ? ` · ${metadata.totalSeasons} seasons` : ''}
-              {metadata.imdbId ? ` · ${metadata.imdbId}` : ''}
-              {` · Added ${formatDate(Date.parse(series.addedAt) || null)}`}
-            </p>
-            <p className={series.monitored ? 'text-xs text-muted-foreground' : 'text-xs text-amber-300'}>
-              {series.monitored
-                ? `Downloading automatically · ${monitorModeLabel(series.monitorMode || 'all')}`
-                : 'Automatic downloads are off: nothing is searched or downloaded until you choose a release.'}
-            </p>
-            {rating && (
-              <p className="text-sm">
-                <span className="font-medium">{rating}</span>{' '}
-                <span className="text-muted-foreground">
-                  IMDb{metadata.votes > 0 ? ` from ${metadata.votes.toLocaleString()} votes` : ''}
+      bodyClassName="flex flex-col gap-8 sm:px-6"
+      header={
+        <MediaHero
+          title={metadata.title || 'Untitled'}
+          poster={metadata.poster}
+          kind="tv"
+          eyebrow="TV series"
+          meta={
+            <>
+              <span>{metadata.year > 0 ? metadata.year : 'Year unknown'}</span>
+              {seasonCount > 0 && (
+                <span>
+                  {seasonCount} season{seasonCount === 1 ? '' : 's'}
                 </span>
-              </p>
-            )}
-            {strings(metadata.genres).length > 0 && (
-              <p className="text-sm text-muted-foreground">{strings(metadata.genres).join(', ')}</p>
-            )}
-            {metadata.plot && <p className="text-sm text-muted-foreground">{metadata.plot}</p>}
-            <div className="max-w-sm pt-1">
-              <Progress series={series} />
-            </div>
-            {series.error && (
-              <p role="alert" className="text-sm text-destructive">
-                {series.error}
-              </p>
-            )}
-            {series.lastRefreshAt && (
-              <p className="text-xs text-muted-foreground">Metadata refreshed {formatAge(series.lastRefreshAt)}.</p>
-            )}
-          </div>
+              )}
+              {ratingText(metadata.rating) && (
+                <span title={metadata.votes > 0 ? `IMDb, ${metadata.votes.toLocaleString()} votes` : 'IMDb'}>
+                  <Rating value={metadata.rating} />
+                </span>
+              )}
+            </>
+          }
+          badges={
+            <>
+              <SeriesStatusBadge series={series} />
+              <Badge variant={series.monitored ? 'info' : 'neutral'}>
+                {series.monitored ? `Automatic downloads · ${monitorModeLabel(series.monitorMode || 'all')}` : 'Automatic downloads off'}
+              </Badge>
+              {metadata.certification && <Badge variant="outline">{metadata.certification}</Badge>}
+              {genres.slice(0, 3).map((genre) => (
+                <Badge key={genre} variant="outline">
+                  {genre}
+                </Badge>
+              ))}
+            </>
+          }
+          actions={
+            canWrite && (
+              <>
+                <Button onClick={() => setReleaseTarget({ season: -1, episode: 0 })} aria-label={`Search releases for the whole ${metadata.title || 'series'}`}>
+                  <SearchIcon data-icon="inline-start" />
+                  Search whole series
+                </Button>
+                <Button variant="outline" disabled={refreshing} onClick={() => void refresh()}>
+                  {refreshing ? <Spinner className="text-current" /> : <RefreshCwIcon data-icon="inline-start" />}
+                  {refreshing ? 'Refreshing…' : 'Refresh metadata'}
+                </Button>
+              </>
+            )
+          }
+        >
+          {metadata.plot}
+        </MediaHero>
+      }
+      footer={
+        canWrite &&
+        dirty && (
+          <>
+            <p role="status" className="mr-auto flex items-center gap-2 text-[13px] text-muted-foreground">
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
+              You have unsaved changes.
+            </p>
+            <Button variant="ghost" disabled={saving} onClick={() => setForm(savedForm)}>
+              Discard
+            </Button>
+            <Button disabled={saving} onClick={() => void save()}>
+              {saving ? <Spinner className="text-current" /> : <SaveIcon data-icon="inline-start" />}
+              Save changes
+            </Button>
+          </>
+        )
+      }
+    >
+      {(error || notice) && (
+        <div className="sticky -top-5 z-10 -mx-5 -mt-5 -mb-4 space-y-2 bg-popover px-5 pt-5 pb-3 sm:-mx-6 sm:px-6">
+          {error && <ErrorNote>{error}</ErrorNote>}
+          {notice && (
+            <Callout
+              tone="success"
+              action={
+                <Button variant="ghost" size="icon-xs" aria-label="Dismiss message" onClick={() => setNotice('')}>
+                  <XIcon />
+                </Button>
+              }
+            >
+              {notice}
+            </Callout>
+          )}
         </div>
+      )}
+      {series.error && <Callout tone="danger">{series.error}</Callout>}
 
-        <details className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer text-sm font-medium">Cast, languages, and other details</summary>
-          <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-            <MetaRow label="Monitor mode">{monitorModeLabel(series.monitorMode || 'all')}</MetaRow>
-            <MetaRow label="Tags">{tagsOf(series).join(', ') || 'None'}</MetaRow>
-            <MetaRow label="Cast">{strings(metadata.cast).join(', ') || 'Unknown'}</MetaRow>
-            <MetaRow label="Languages">{strings(metadata.languages).join(', ') || 'Unknown'}</MetaRow>
-          </dl>
-        </details>
-
-        <Section
+      <section className="space-y-4">
+        <SectionHeader
           title="Episodes"
           action={
-            <div className="flex flex-wrap items-center gap-2">
-              {canWrite && (
+            canWrite && (
+              <>
                 <Button
                   size="sm"
                   variant="outline"
@@ -432,15 +554,9 @@ export function SeriesDetailDialog({
                   aria-label="Download every episode of this series automatically"
                   onClick={() => void monitorScope(null, true, 'all')}
                 >
-                  {monitorBusy === 'all' ? (
-                    <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <CheckIcon data-icon="inline-start" />
-                  )}
-                  Download everything automatically
+                  {monitorBusy === 'all' ? <Spinner className="text-current" /> : <CheckIcon data-icon="inline-start" />}
+                  Download all automatically
                 </Button>
-              )}
-              {canWrite && (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -448,568 +564,373 @@ export function SeriesDetailDialog({
                   aria-label="Stop downloading every episode of this series automatically"
                   onClick={() => void monitorScope(null, false, 'none')}
                 >
-                  Stop automatic downloads
+                  Stop all
                 </Button>
-              )}
-              {seasons.length > 1 && (
-                <Select
-                  aria-label="Season selector"
-                  value={String(selectedSeason)}
-                  onChange={(event) =>
-                    setSelectedSeason(event.target.value === 'all' ? 'all' : Number(event.target.value))
-                  }
-                >
-                  <option value="all">All seasons</option>
-                  {seasons.map((season) => (
-                    <option key={season} value={season}>
-                      {seasonLabel(season)}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </div>
+              </>
+            )
           }
-        >
-          {episodes.length === 0 ? (
-            <EmptyState>
-              No episodes yet. Refresh metadata, or add episodes manually below for specials and offline series.
-            </EmptyState>
-          ) : (
-            <div className="space-y-2">
-              {seasons.map((season) => {
-                const list = seasonEpisodes(season)
-                const downloaded = list.filter((episode) => availableFiles(episode).length > 0).length
-                const wanted = list.filter((episode) => episode.monitored && availableFiles(episode).length === 0).length
-                const allMonitored = list.every((episode) => episode.monitored)
-                return (
-                  <details
-                    key={`${series.id}-${season}-${String(selectedSeason)}`}
-                    open={selectedSeason === 'all' ? false : selectedSeason === season}
-                    className="group rounded-lg border border-border"
-                  >
-                    <summary className="flex cursor-pointer flex-wrap items-center gap-2 p-3 text-sm">
-                      <ChevronDownIcon
-                        className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
-                        aria-hidden="true"
-                      />
-                      <span className="font-medium">{seasonLabel(season)}</span>
+        />
+        <EpisodeProgress series={series} className="max-w-md" />
+
+        {episodes.length === 0 ? (
+          <EmptyState
+            icon={TvIcon}
+            title="No episodes yet"
+            description="Refresh metadata to fetch the episode list, or add episodes manually below for specials and offline series."
+          />
+        ) : (
+          <div className="space-y-3">
+            {seasons.map((season) => {
+              const list = seasonEpisodes(season)
+              const downloaded = list.filter((episode) => availableFiles(episode).length > 0).length
+              const wanted = list.filter((episode) => episode.monitored && availableFiles(episode).length === 0).length
+              const allMonitored = list.every((episode) => episode.monitored)
+              const open = seasonToggled[season] ?? season === latestSeason
+              const listId = `tv-season-${series.id}-${season}`
+              const label = seasonLabel(season)
+              return (
+                <Card key={season} className="gap-0 py-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 sm:gap-x-3 sm:px-4">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      aria-controls={listId}
+                      onClick={() => setSeasonToggled({ ...seasonToggled, [season]: !open })}
+                      className="flex min-w-0 flex-1 basis-40 items-center gap-2 rounded-lg py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                    >
+                      <ChevronRightIcon aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
+                      <span className="font-heading text-[15px] font-semibold">{label}</span>
                       <span className="text-xs text-muted-foreground tabular-nums">
-                        {downloaded}/{list.length} downloaded
-                        {wanted > 0 ? ` · ${wanted} wanted` : ''}
+                        {downloaded} / {list.length}
                       </span>
-                      <span className="ml-auto flex flex-wrap items-center gap-1.5">
-                        {canWrite && season > 0 && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            aria-label={`Search releases for ${seasonLabel(season)}`}
-                            onClick={(event) => {
-                              event.preventDefault()
-                              setReleaseTarget({ season, episode: 0 })
-                            }}
-                          >
-                            <SearchIcon data-icon="inline-start" />
-                            Search season
-                          </Button>
-                        )}
-                        {canWrite && (
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            disabled={monitorBusy !== ''}
-                            aria-pressed={allMonitored}
-                            aria-label={
-                              allMonitored
-                                ? `Stop downloading ${seasonLabel(season)} automatically`
-                                : `Download ${seasonLabel(season)} automatically`
-                            }
-                            title={
-                              allMonitored
-                                ? `Stop searching and downloading ${seasonLabel(season)} automatically.`
-                                : `Search indexers and download ${seasonLabel(season)} automatically.`
-                            }
-                            onClick={(event) => {
-                              event.preventDefault()
-                              void monitorScope(season, !allMonitored, `season-${season}`)
-                            }}
-                          >
-                            {monitorBusy === `season-${season}` ? (
-                              <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                            ) : (
-                              'Automatic downloads'
-                            )}
-                          </Button>
-                        )}
-                      </span>
-                    </summary>
-                    <ul className="divide-y divide-border border-t border-border">
-                      {list.map((episode) => {
-                        const file = bestFile(episode)
-                        const aired = isAired(episode)
-                        const airAt = airDateValue(episode.airDate)
-                        const episodeRating = ratingText(episode.rating)
-                        const pending = pendingEpisodes.has(episode.id)
-                        return (
-                          <li key={episode.id} className="flex flex-wrap items-center gap-2 p-2.5">
-                            <input
-                              type="checkbox"
-                              className="size-4 accent-primary"
-                              checked={episode.monitored}
-                              disabled={pending || !canWrite}
-                              onChange={(event) => void toggleEpisode(episode, event.target.checked)}
-                              aria-label={`Download ${episodeCode(episode)} automatically when a release matches`}
-                            />
-                            <span className="w-10 shrink-0 text-xs text-muted-foreground tabular-nums">
-                              E{String(episode.number).padStart(2, '0')}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm">{episode.title || 'Untitled episode'}</p>
-                              <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                                <span>
-                                  {airAt === null
-                                    ? 'Air date unknown'
-                                    : `${formatDate(airAt)} · ${aired ? 'Aired' : 'Upcoming'}`}
-                                </span>
-                                {episodeRating && <span>{episodeRating} IMDb</span>}
-                                <span>
-                                  {file
-                                    ? `Downloaded · ${file.quality || 'quality unknown'} · ${formatBytes(file.size)}`
-                                    : aired
-                                      ? 'Awaiting video'
-                                      : 'Not aired yet'}
-                                </span>
-                                {episode.lastSearchAt && <span>Last search {formatAge(episode.lastSearchAt)}</span>}
-                              </p>
-                              {episode.error && <p className="text-xs text-destructive">{episode.error}</p>}
-                            </div>
-                            {episode.status && (!file || episode.status === 'cutoff-unmet') && <StatusBadge status={episode.status} />}
-                            {activeStatuses.has(episode.status) && file && <StatusBadge status={episode.status} />}
-                            <EpisodeFileLink seriesId={series.id} episode={episode} />
-                            <EpisodeSubtitleLink episode={episode} canReadSubtitles={canReadSubtitles} />
-                            {canWrite && (
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                aria-label={`Search releases for ${episodeCode(episode)} ${episode.title || 'episode'}`}
-                                onClick={() => setReleaseTarget({ season: episode.season, episode: episode.number })}
-                              >
-                                <SearchIcon data-icon="inline-start" />
-                                Search releases
-                              </Button>
-                            )}
-                          </li>
-                        )
-                      })}
+                    </button>
+                    <ProgressBar
+                      value={list.length > 0 ? (downloaded / list.length) * 100 : null}
+                      tone="section"
+                      size="sm"
+                      label={`${downloaded} of ${list.length} ${label} episodes downloaded`}
+                      className="hidden w-24 sm:block"
+                    />
+                    {wanted > 0 && <Badge variant="warning">{wanted} wanted</Badge>}
+                    <div className="flex items-center gap-1">
+                      {canWrite && season > 0 && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          aria-label={`Search releases for ${label}`}
+                          onClick={() => setReleaseTarget({ season, episode: 0 })}
+                        >
+                          <SearchIcon data-icon="inline-start" />
+                          <span className="max-sm:sr-only">Search season</span>
+                        </Button>
+                      )}
+                      {canWrite && (
+                        <MonitorButton
+                          monitored={allMonitored}
+                          busy={monitorBusy === `season-${season}`}
+                          disabled={monitorBusy !== ''}
+                          label={`Download ${label} automatically`}
+                          title={allMonitored ? `Stop downloading ${label} automatically` : `Search indexers and download ${label} automatically`}
+                          onToggle={() => void monitorScope(season, !allMonitored, `season-${season}`)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                  {open && (
+                    <ul id={listId} className="divide-y divide-border border-t border-border">
+                      {list.map((episode) => (
+                        <EpisodeRow
+                          key={episode.id}
+                          seriesId={series.id}
+                          episode={episode}
+                          canWrite={canWrite}
+                          canReadSubtitles={canReadSubtitles}
+                          pending={pendingEpisodes.has(episode.id)}
+                          onToggle={(item, monitored) => void toggleEpisode(item, monitored)}
+                          onSearch={setReleaseTarget}
+                        />
+                      ))}
                     </ul>
-                  </details>
-                )
-              })}
-            </div>
-          )}
-          {canWrite && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Search releases for the whole ${metadata.title || 'series'}`}
-                onClick={() => setReleaseTarget({ season: -1, episode: 0 })}
-              >
-                <SearchIcon data-icon="inline-start" />
-                Search whole series
-              </Button>
-            </div>
-          )}
-        </Section>
+                  )}
+                </Card>
+              )
+            })}
+          </div>
+        )}
 
         {canWrite && (
-          <Section
-            title="Manual episode"
-            action={
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-expanded={manualOpen}
-                aria-controls="tv-manual-episode"
-                onClick={() => setManualOpen((current) => !current)}
-              >
-                {manualOpen ? 'Hide' : 'Add episode'}
-              </Button>
-            }
+          <Disclosure
+            icon={CalendarPlusIcon}
+            title="Add an episode manually"
+            description="For specials and offline series. Season 0 is the specials season."
           >
-            {manualOpen ? (
-              <div id="tv-manual-episode" className="space-y-3 rounded-lg border border-border p-3">
-                <p className="text-xs text-muted-foreground">
-                  Use this for specials or offline series, then search releases for the episode like any other. Season
-                  0 is the specials season.
-                </p>
-              <div className="grid gap-3 sm:grid-cols-4">
-                <div className="space-y-2">
-                  <label htmlFor="tv-manual-season" className="text-sm font-medium">
-                    Season
-                  </label>
-                  <Input
-                    id="tv-manual-season"
-                    type="number"
-                    min="0"
-                    value={manual.season}
-                    onChange={(event) => setManual({ ...manual, season: event.target.value })}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label htmlFor="tv-manual-number" className="text-sm font-medium">
-                    Episode
-                  </label>
-                  <Input
-                    id="tv-manual-number"
-                    type="number"
-                    min="1"
-                    value={manual.number}
-                    onChange={(event) => setManual({ ...manual, number: event.target.value })}
-                  />
-                </div>
-                <div className="space-y-2 sm:col-span-2">
-                  <label htmlFor="tv-manual-title" className="text-sm font-medium">
-                    Title
-                  </label>
-                  <Input
-                    id="tv-manual-title"
-                    value={manual.title}
-                    onChange={(event) => setManual({ ...manual, title: event.target.value })}
-                  />
-                </div>
-                <div className="space-y-2 sm:col-span-2">
-                  <label htmlFor="tv-manual-airdate" className="text-sm font-medium">
-                    Air date
-                  </label>
-                  <Input
-                    id="tv-manual-airdate"
-                    type="date"
-                    value={manual.airDate}
-                    onChange={(event) => setManual({ ...manual, airDate: event.target.value })}
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end">
-                <Button size="sm" disabled={manualBusy} onClick={() => void addManualEpisode()}>
-                  {manualBusy ? (
-                    <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <CalendarPlusIcon data-icon="inline-start" />
-                  )}
+            <div className="grid gap-4 sm:grid-cols-4">
+              <Field label="Season" htmlFor="tv-manual-season">
+                <Input
+                  id="tv-manual-season"
+                  type="number"
+                  min="0"
+                  value={manual.season}
+                  onChange={(event) => setManual({ ...manual, season: event.target.value })}
+                />
+              </Field>
+              <Field label="Episode" htmlFor="tv-manual-number">
+                <Input
+                  id="tv-manual-number"
+                  type="number"
+                  min="1"
+                  value={manual.number}
+                  onChange={(event) => setManual({ ...manual, number: event.target.value })}
+                />
+              </Field>
+              <Field label="Title" htmlFor="tv-manual-title" className="sm:col-span-2">
+                <Input id="tv-manual-title" value={manual.title} onChange={(event) => setManual({ ...manual, title: event.target.value })} />
+              </Field>
+              <Field label="Air date" htmlFor="tv-manual-airdate" className="sm:col-span-2">
+                <Input
+                  id="tv-manual-airdate"
+                  type="date"
+                  value={manual.airDate}
+                  onChange={(event) => setManual({ ...manual, airDate: event.target.value })}
+                />
+              </Field>
+              <div className="flex items-end justify-end sm:col-span-2">
+                <Button variant="outline" disabled={manualBusy} onClick={() => void addManualEpisode()}>
+                  {manualBusy ? <Spinner className="text-current" /> : <CalendarPlusIcon data-icon="inline-start" />}
                   Add episode
                 </Button>
               </div>
             </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Specials and unmatched episodes can be added manually, then searched and imported like any other episode.
-            </p>
-          )}
-        </Section>
+          </Disclosure>
         )}
+      </section>
 
-        <Section
-          title="Downloads and organization"
-          action={
-            canWrite ? (
-              <span className="text-xs text-muted-foreground" role="status">
-                {dirty ? 'Unsaved changes' : 'Saved'}
-              </span>
-            ) : undefined
-          }
-        >
-          {canWrite ? (
-            <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Checkbox
-              id="tv-detail-monitored"
-              label="Download automatically"
-              description="Constellarr searches indexers and downloads releases for this series. Off keeps missing episodes in Wanted until you choose a release."
-              checked={form.monitored}
-              onChange={(monitored) => setForm({ ...form, monitored })}
-            />
-            <div className="space-y-2">
-              <label htmlFor="tv-detail-mode" className="text-sm font-medium">
-                Episodes to download
-              </label>
-              <Select
-                id="tv-detail-mode"
-                className="w-full"
-                value={form.monitorMode}
-                disabled={!form.monitored}
-                onChange={(event) => setForm({ ...form, monitorMode: event.target.value })}
-              >
-                {monitorModes.map((mode) => (
-                  <option key={mode.value} value={mode.value}>
-                    {mode.label}
-                  </option>
-                ))}
-              </Select>
+      <section className="space-y-4">
+        <SectionHeader title="Downloads and organization" description="How Constellarr finds and files this series." />
+        {canWrite ? (
+          <div className="space-y-4">
+            <div className="well space-y-4 p-4">
+              <Switch
+                id="tv-detail-monitored"
+                label="Download automatically"
+                description={
+                  form.monitored
+                    ? 'Constellarr searches indexers and downloads releases for this series.'
+                    : 'Off: nothing is searched or downloaded. Missing episodes wait in Wanted until you choose a release.'
+                }
+                checked={form.monitored}
+                onChange={(monitored) => setForm({ ...form, monitored })}
+              />
+              {form.monitored && (
+                <Field label="Episodes to download" htmlFor="tv-detail-mode" hint={monitorModeHint(form.monitorMode)} className="sm:max-w-sm">
+                  <Select
+                    id="tv-detail-mode"
+                    className="w-full"
+                    value={form.monitorMode}
+                    onChange={(event) => setForm({ ...form, monitorMode: event.target.value })}
+                  >
+                    {monitorModes.map((mode) => (
+                      <option key={mode.value} value={mode.value}>
+                        {mode.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
             </div>
-          </div>
-          <p className={form.monitored ? 'text-xs text-muted-foreground' : 'text-xs text-amber-300'} role="status">
-            {form.monitored
-              ? 'Missing episodes in this selection are searched automatically.'
-              : 'Nothing is searched or downloaded while automatic downloads are off.'}
-          </p>
-          <details className="rounded-lg border border-border p-3">
-            <summary className="cursor-pointer text-sm font-medium">Quality profile, root folder, and tags</summary>
-            <div className="mt-3 grid gap-4 sm:grid-cols-2">
-              {canReadSettings && (
-                <div className="space-y-2">
-                  <label htmlFor="tv-detail-profile" className="text-sm font-medium">
-                    Quality profile
-                  </label>
-                  <Select
-                    id="tv-detail-profile"
-                    className="w-full"
-                    value={form.profileId}
-                    onChange={(event) => setForm({ ...form, profileId: event.target.value })}
-                  >
-                    <option value="">Default</option>
-                    {profiles.map((profile) => (
-                      <option key={profile.id} value={profile.id}>
-                        {profile.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              )}
-              {canReadSettings && (
-                <div className="space-y-2">
-                  <label htmlFor="tv-detail-root" className="text-sm font-medium">
-                    Root folder
-                  </label>
-                  <Select
-                    id="tv-detail-root"
-                    className="w-full"
-                    value={form.rootId}
-                    onChange={(event) => setForm({ ...form, rootId: event.target.value })}
-                  >
-                    <option value="">Default</option>
-                    {roots.map((root) => (
-                      <option key={root.id || root.path} value={root.id}>
-                        {root.path}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              )}
-              <div className="space-y-2 sm:col-span-2">
-                <label htmlFor="tv-detail-tags" className="text-sm font-medium">
-                  Tags
-                </label>
-                <Input
-                  id="tv-detail-tags"
-                  value={form.tags}
-                  placeholder="kids, anime"
-                  onChange={(event) => setForm({ ...form, tags: event.target.value })}
-                />
+            <Disclosure icon={Settings2Icon} title="Quality profile, root folder, and tags">
+              <div className="grid gap-4 sm:grid-cols-2">
+                {canReadSettings && (
+                  <Field label="Quality profile" htmlFor="tv-detail-profile">
+                    <Select
+                      id="tv-detail-profile"
+                      className="w-full"
+                      value={form.profileId}
+                      onChange={(event) => setForm({ ...form, profileId: event.target.value })}
+                    >
+                      <option value="">Default</option>
+                      {profiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                {canReadSettings && (
+                  <Field label="Root folder" htmlFor="tv-detail-root">
+                    <Select
+                      id="tv-detail-root"
+                      className="w-full"
+                      value={form.rootId}
+                      onChange={(event) => setForm({ ...form, rootId: event.target.value })}
+                    >
+                      <option value="">Default</option>
+                      {roots.map((root) => (
+                        <option key={root.id || root.path} value={root.id}>
+                          {root.path}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                <Field label="Tags" htmlFor="tv-detail-tags" hint="Comma separated." className="sm:col-span-2">
+                  <Input id="tv-detail-tags" value={form.tags} placeholder="kids, anime" onChange={(event) => setForm({ ...form, tags: event.target.value })} />
+                </Field>
               </div>
-            </div>
-            {!canReadSettings ? (
-              <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-                <CircleAlertIcon className="size-4 shrink-0" />
-                The current root folder and quality profile stay as configured on the server.
-              </p>
-            ) : (
-              (profiles.length === 0 || roots.length === 0) && (
-                <p className="mt-3 flex items-center gap-2 text-xs text-amber-300">
-                  <CircleAlertIcon className="size-4 shrink-0" />
-                  {roots.length === 0 ? (
-                    <>
-                      Add a TV root folder in{' '}
-                      <a href="#storage" className="underline underline-offset-4">
-                        Storage & Paths
-                      </a>
-                      .
-                    </>
-                  ) : (
-                    'Create a shared quality profile in Movies → Profiles.'
-                  )}
+              {!canReadSettings ? (
+                <p className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
+                  <InfoIcon aria-hidden="true" className="size-4 shrink-0" />
+                  The current root folder and quality profile stay as configured on the server.
                 </p>
-              )
-            )}
-          </details>
-          <div className="flex justify-end">
-            <Button size="sm" disabled={!dirty || saving} onClick={() => void save()}>
-              {saving ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
               ) : (
-                <SaveIcon data-icon="inline-start" />
+                (profiles.length === 0 || roots.length === 0) && (
+                  <p className="mt-4 flex items-center gap-2 text-xs text-warning">
+                    <CircleAlertIcon aria-hidden="true" className="size-4 shrink-0" />
+                    {roots.length === 0 ? (
+                      <span>
+                        Add a TV root folder in{' '}
+                        <a href="#storage" className="underline underline-offset-4">
+                          Storage & Paths
+                        </a>
+                        .
+                      </span>
+                    ) : (
+                      'Create a shared quality profile in the Profiles tab.'
+                    )}
+                  </p>
+                )
               )}
-              Save changes
-            </Button>
+            </Disclosure>
           </div>
-            </>
-          ) : (
-            <dl className="grid gap-2 sm:grid-cols-2">
-              <MetaRow label="Automatic downloads">{form.monitored ? 'On' : 'Off'}</MetaRow>
-              <MetaRow label="Episodes to download">{monitorModeLabel(series.monitorMode || 'all')}</MetaRow>
-              <MetaRow label="Quality profile">
-                {profiles.find((profile) => profile.id === series.profileId)?.name ||
-                  (series.profileId ? 'Configured profile' : 'Default')}
-              </MetaRow>
-              <MetaRow label="Root folder">
-                {roots.find((root) => root.id === series.rootId)?.path ||
-                  (series.rootId ? 'Configured root folder' : 'Default')}
-              </MetaRow>
-              <MetaRow label="Tags">{tagsOf(series).join(', ') || 'None'}</MetaRow>
-              <p className="text-xs text-muted-foreground sm:col-span-2">
-                Editing series settings requires library write access.
-              </p>
-            </dl>
-          )}
-        </Section>
+        ) : (
+          <dl className="well divide-y divide-border px-4">
+            <MetaRow label="Automatic downloads">{form.monitored ? 'On' : 'Off'}</MetaRow>
+            <MetaRow label="Episodes to download">{monitorModeLabel(series.monitorMode || 'all')}</MetaRow>
+            <MetaRow label="Quality profile">
+              {profiles.find((profile) => profile.id === series.profileId)?.name || (series.profileId ? 'Configured profile' : 'Default')}
+            </MetaRow>
+            <MetaRow label="Root folder">
+              {roots.find((root) => root.id === series.rootId)?.path || (series.rootId ? 'Configured root folder' : 'Default')}
+            </MetaRow>
+            <MetaRow label="Tags">{tagsOf(series).join(', ') || 'None'}</MetaRow>
+            <p className="py-2 text-xs text-muted-foreground">Editing series settings requires library write access.</p>
+          </dl>
+        )}
+      </section>
 
-        {canWrite && (
-          <Section title="Actions">
+      <Disclosure icon={InfoIcon} title="Series details" description="Cast, languages, and catalog information.">
+        <dl className="divide-y divide-border">
+          <MetaRow label="IMDb ID">
+            <span className="font-mono text-xs">{metadata.imdbId || 'None (offline series)'}</span>
+          </MetaRow>
+          <MetaRow label="Cast">{strings(metadata.cast).join(', ') || 'Unknown'}</MetaRow>
+          <MetaRow label="Languages">{strings(metadata.languages).join(', ') || 'Unknown'}</MetaRow>
+          <MetaRow label="Tags">{tagsOf(series).join(', ') || 'None'}</MetaRow>
+          <MetaRow label="Added">{formatDate(Date.parse(series.addedAt) || null)}</MetaRow>
+          <MetaRow label="Metadata">{series.lastRefreshAt ? `Refreshed ${formatAge(series.lastRefreshAt)}` : 'Not refreshed yet'}</MetaRow>
+        </dl>
+      </Disclosure>
+
+      <Disclosure icon={HistoryIcon} title={`History${history !== null && history.length > 0 ? ` (${history.length})` : ''}`}>
+        {historyError ? (
+          <ErrorNote>{historyError}</ErrorNote>
+        ) : history === null ? (
+          <LoadingState>Loading history…</LoadingState>
+        ) : history.length === 0 ? (
+          <p className="text-[13px] text-muted-foreground">No history for this series yet.</p>
+        ) : (
+          <ul className="-my-1 divide-y divide-border">
+            {history.map((entry) => (
+              <li key={entry.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 py-2.5">
+                <div className="w-28 shrink-0 pt-0.5">
+                  <HistoryBadge type={entry.type} />
+                </div>
+                <span className="min-w-0 flex-1 basis-48 text-[13px] break-words">{entry.message}</span>
+                <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)} className="text-xs text-muted-foreground">
+                  {formatAge(entry.createdAt)}
+                </time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Disclosure>
+
+      {canWrite && (
+        <section className="space-y-4">
+          <SectionHeader title="Maintenance" description="Rename imported files to your naming template, or remove the series from the catalog." />
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
-              {refreshing ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <RefreshCwIcon data-icon="inline-start" />
-              )}
-              {refreshing ? 'Refreshing…' : 'Refresh metadata'}
-            </Button>
-            <Button size="sm" variant="outline" disabled={renaming !== null} onClick={() => void runRename(true)}>
-              {renaming === 'preview' ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <PencilIcon data-icon="inline-start" />
-              )}
+            <Button variant="outline" disabled={renaming !== null} onClick={() => void runRename(true)}>
+              {renaming === 'preview' ? <Spinner className="text-current" /> : <PencilIcon data-icon="inline-start" />}
               Rename preview
             </Button>
-            {confirmRemove ? (
-              <span className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-1.5">
-                <span className="flex flex-col gap-1 text-xs text-muted-foreground">
-                  <span className="text-sm">Remove from catalog?</span>
-                  <span>Imported files stay on disk unless you recycle them.</span>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-primary"
-                      checked={deleteFiles}
-                      onChange={(event) => setDeleteFiles(event.target.checked)}
-                    />
-                    Move episode files to .recycle
-                  </label>
-                </span>
-                <Button size="sm" variant="outline" onClick={() => setConfirmRemove(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={removing}
-                  aria-label={`Remove ${metadata.title || 'series'} from the catalog`}
-                  onClick={() => void remove()}
-                >
-                  {removing ? (
-                    <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <Trash2Icon />
-                  )}
-                  Remove
-                </Button>
-              </span>
-            ) : (
-              <Button
-                size="sm"
-                variant="outline"
-                className="text-destructive"
-                aria-expanded={confirmRemove}
-                onClick={() => setConfirmRemove(true)}
-              >
+            {!confirmRemove && (
+              <Button variant="destructive" aria-expanded={confirmRemove} onClick={() => setConfirmRemove(true)}>
                 <Trash2Icon data-icon="inline-start" />
                 Remove from catalog
               </Button>
             )}
           </div>
 
+          {confirmRemove && (
+            <Callout
+              tone="danger"
+              title={`Remove ${metadata.title || 'this series'} from the catalog?`}
+              action={
+                <>
+                  <Button variant="outline" size="sm" autoFocus onClick={() => setConfirmRemove(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={removing}
+                    aria-label={`Remove ${metadata.title || 'series'} from the catalog`}
+                    onClick={() => void remove()}
+                  >
+                    {removing ? <Spinner className="text-current" /> : <Trash2Icon data-icon="inline-start" />}
+                    Remove
+                  </Button>
+                </>
+              }
+            >
+              <p>Imported files stay on disk unless you recycle them.</p>
+              <Checkbox className="mt-2" label="Move episode files to .recycle" checked={deleteFiles} onChange={setDeleteFiles} />
+            </Callout>
+          )}
+
           {renameResult && (
-            <div className="space-y-2 rounded-lg border border-border p-3">
-              <p className="text-sm font-medium">
-                {renameResult.applied ? 'Renamed files' : 'Rename preview, nothing changed yet'}
-              </p>
+            <div className="well space-y-3 p-4">
+              <p className="text-sm font-semibold">{renameResult.applied ? 'Renamed files' : 'Rename preview, nothing changed yet'}</p>
               {renameResult.files.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No files to rename.</p>
               ) : (
-                <details>
-                  <summary className="cursor-pointer text-xs text-muted-foreground">
-                    {renameResult.files.length} file path{renameResult.files.length === 1 ? '' : 's'}
-                  </summary>
-                  <ul className="mt-2 space-y-1 text-xs">
-                    {renameResult.files.map((file, index) => (
-                      <li key={`${file.from}-${index}`} className="break-all">
-                        <span className="text-muted-foreground">{file.from}</span>
-                        {' → '}
-                        <span>{file.to}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
+                <ul className="space-y-2 font-mono text-xs">
+                  {renameResult.files.map((file, index) => (
+                    <li key={`${file.from}-${index}`} className="break-all">
+                      <span className="text-muted-foreground">{file.from}</span>
+                      <span className="text-faint-foreground"> → </span>
+                      <span>{file.to}</span>
+                    </li>
+                  ))}
+                </ul>
               )}
               {!renameResult.applied && renameResult.files.length > 0 && (
                 <Button
-                  size="sm"
                   variant="outline"
+                  size="sm"
                   disabled={renaming !== null}
                   aria-label={`Rename ${renameResult.files.length} series files on disk`}
                   onClick={() => void runRename(false)}
                 >
-                  {renaming === 'apply' ? (
-                    <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <CheckIcon data-icon="inline-start" />
-                  )}
+                  {renaming === 'apply' ? <Spinner className="text-current" /> : <CheckIcon data-icon="inline-start" />}
                   Apply rename
                 </Button>
               )}
             </div>
           )}
-          </Section>
-        )}
-
-        <details className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer text-sm font-medium">
-            History{history !== null && history.length > 0 ? ` (${history.length})` : ''}
-          </summary>
-          <div className="mt-3">
-            {historyError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {historyError}
-              </p>
-            ) : history === null ? (
-              <LoadingNote>Loading history…</LoadingNote>
-            ) : history.length === 0 ? (
-              <EmptyState>No history for this series yet.</EmptyState>
-            ) : (
-              <ul className="flex flex-col divide-y divide-border">
-                {history.map((entry) => (
-                  <li key={entry.id} className="flex flex-wrap items-start gap-2 py-2 first:pt-0 last:pb-0">
-                    <Badge variant="outline" className="capitalize">
-                      {entry.type || 'event'}
-                    </Badge>
-                    <span className="min-w-0 flex-1 text-sm break-words">{entry.message}</span>
-                    <time
-                      dateTime={entry.createdAt}
-                      title={formatDateTime(entry.createdAt)}
-                      className="text-xs text-muted-foreground"
-                    >
-                      {formatAge(entry.createdAt)}
-                    </time>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </details>
-
-        {error && <ErrorNote>{error}</ErrorNote>}
-        {notice && <Notice>{notice}</Notice>}
-      </div>
+        </section>
+      )}
 
       {releaseTarget && (
         <ReleaseDialog

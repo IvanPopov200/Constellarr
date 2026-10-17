@@ -4,22 +4,28 @@ import type { Episode, MovieFile, Series } from '@/lib/tv-api'
 export const detailFetchLimit = 40
 
 export const monitorModes = [
-  { value: 'all', label: 'All episodes' },
-  { value: 'future', label: 'Future episodes' },
-  { value: 'missing', label: 'Missing episodes' },
-  { value: 'existing', label: 'Existing episodes' },
-  { value: 'first', label: 'First season' },
-  { value: 'latest', label: 'Latest season' },
-  { value: 'none', label: 'None (unmonitored)' },
+  { value: 'all', label: 'All episodes', hint: 'Every episode and special, aired or not.' },
+  { value: 'future', label: 'Future episodes', hint: 'Only episodes that have not aired yet.' },
+  { value: 'missing', label: 'Missing episodes', hint: 'Episodes you do not have a file for yet.' },
+  { value: 'existing', label: 'Existing episodes', hint: 'Only episodes you already have, so they can be upgraded.' },
+  { value: 'first', label: 'First season', hint: 'Every episode of the first season.' },
+  { value: 'latest', label: 'Latest season', hint: 'Every episode of the latest season.' },
+  { value: 'none', label: 'None (unmonitored)', hint: 'No episodes. You pick every release yourself.' },
 ]
 
 export function monitorModeLabel(value: string) {
   return monitorModes.find((mode) => mode.value === value)?.label ?? value
 }
 
+export function monitorModeHint(value: string) {
+  return monitorModes.find((mode) => mode.value === value)?.hint
+}
+
 export const activeStatuses = new Set(['searching', 'downloading', 'importing', 'upgrading'])
 
 const statusLabels: Record<string, string> = {
+  empty: 'No episodes yet',
+  idle: 'Nothing monitored',
   available: 'Downloaded',
   downloaded: 'Downloaded',
   importing: 'Importing',
@@ -37,21 +43,37 @@ const statusLabels: Record<string, string> = {
   unmonitored: 'Manual only',
 }
 
-export const statusTones: Record<string, string> = {
-  available: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300',
-  downloaded: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300',
-  importing: 'border-primary/30 bg-primary/10 text-primary',
-  searching: 'border-primary/30 bg-primary/10 text-primary',
-  downloading: 'border-primary/30 bg-primary/10 text-primary',
-  upgrading: 'border-primary/30 bg-primary/10 text-primary',
-  missing: 'border-amber-400/25 bg-amber-400/10 text-amber-300',
-  wanted: 'border-amber-400/25 bg-amber-400/10 text-amber-300',
-  'cutoff-unmet': 'border-amber-400/25 bg-amber-400/10 text-amber-300',
-  paused: 'border-amber-400/25 bg-amber-400/10 text-amber-300',
-  queued: 'border-border bg-muted/60 text-muted-foreground',
-  cancelled: 'border-border bg-muted/60 text-muted-foreground',
-  'import-failed': 'border-destructive/30 bg-destructive/10 text-destructive',
-  unmonitored: 'border-border bg-muted/60 text-muted-foreground',
+export type StatusTone = 'success' | 'info' | 'warning' | 'destructive' | 'neutral'
+
+const statusTones: Record<string, StatusTone> = {
+  available: 'success',
+  downloaded: 'success',
+  importing: 'info',
+  searching: 'info',
+  downloading: 'info',
+  upgrading: 'info',
+  missing: 'warning',
+  wanted: 'warning',
+  'cutoff-unmet': 'warning',
+  paused: 'warning',
+  failed: 'destructive',
+  'import-failed': 'destructive',
+}
+
+export function statusTone(status: string) {
+  return statusTones[status] ?? 'neutral'
+}
+
+export function historyTone(type: string): StatusTone {
+  if (/fail|error/.test(type)) return 'destructive'
+  if (type === 'imported') return 'success'
+  if (type === 'grabbed') return 'info'
+  if (type === 'import-incomplete') return 'warning'
+  return 'neutral'
+}
+
+export function normalizeStatus(status: string) {
+  return status.trim().toLowerCase().replace(/_/g, '-')
 }
 
 export function strings(value: string[] | null | undefined) {
@@ -100,8 +122,11 @@ export function seriesNeedsAttention(series: Series) {
   )
 }
 
+// A series with no episodes has nothing to be missing yet, and one with automatic downloads on but no monitored episodes is idle.
 export function stateKey(series: Series) {
-  return seriesState(series).trim().toLowerCase().replace(/_/g, '-')
+  const key = normalizeStatus(seriesState(series))
+  if (series.total === 0 && (key === 'missing' || key === 'wanted')) return 'empty'
+  return key === 'unmonitored' && series.monitored ? 'idle' : key
 }
 
 export function statusLabel(status: string) {
@@ -143,8 +168,12 @@ export function seasonLabel(season: number) {
   return season === 0 ? 'Specials' : `Season ${season}`
 }
 
+export function formatEpisodeCode(season: number, number: number) {
+  return `S${String(season).padStart(2, '0')}E${String(number).padStart(2, '0')}`
+}
+
 export function episodeCode(episode: Episode) {
-  return `S${String(episode.season).padStart(2, '0')}E${String(episode.number).padStart(2, '0')}`
+  return formatEpisodeCode(episode.season, episode.number)
 }
 
 // The app router resolves this hash; the subtitles page owns the query handling.

@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
-import { CircleAlertIcon, DownloadIcon, LoaderCircleIcon, SearchIcon } from 'lucide-react'
+import { DownloadIcon, SearchIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { DialogShell, EmptyState, ErrorNote, LoadingNote, Notice, Section } from '@/components/tv-ui'
+import { DialogShell } from '@/components/ui/dialog'
+import { Callout, EmptyState, ErrorNote, LoadingState, Skeleton, Spinner } from '@/components/ui/feedback'
+import { ListCard } from '@/components/tv-ui'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
-import { queueHref, queueLabel, strings } from '@/components/tv-shared'
+import { formatEpisodeCode, queueHref, queueLabel, strings } from '@/components/tv-shared'
 import { tvApi, type Target, type TvRelease } from '@/lib/tv-api'
-import { cn } from 'cn'
 
 function targetLabel(target: Target) {
   if (target.season < 0) return 'Whole series'
-  if (target.episode > 0) return `S${String(target.season).padStart(2, '0')}E${String(target.episode).padStart(2, '0')}`
+  if (target.episode > 0) return formatEpisodeCode(target.season, target.episode)
   return `Season ${target.season} pack`
 }
 
@@ -38,7 +39,6 @@ export function ReleaseDialog({
   const [confirmId, setConfirmId] = useState('')
   const [error, setError] = useState('')
   const [queued, setQueued] = useState<{ title: string; protocol: string } | null>(null)
-  const [notice, setNotice] = useState('')
   const controller = useRef<AbortController | null>(null)
   const { can } = useAuth()
   // The queue pages need downloads.read; without it the link would only redirect to the overview.
@@ -54,7 +54,6 @@ export function ReleaseDialog({
     setSearching(true)
     setReleases(null)
     setError('')
-    setNotice('')
     setQueued(null)
     setConfirmId('')
     tvApi
@@ -75,12 +74,10 @@ export function ReleaseDialog({
     const override = !release.decision.allowed
     setGrabbing(release.id)
     setError('')
-    setNotice('')
     setQueued(null)
     try {
       await tvApi.grab(seriesId, { ...target, releaseId: release.id, override })
       setConfirmId('')
-      setNotice(`Download queued: ${release.title}.`)
       setQueued({ title: release.title, protocol: release.protocol ?? '' })
       onGrabbed?.(seriesId)
     } catch (cause) {
@@ -90,173 +87,175 @@ export function ReleaseDialog({
     }
   }
 
+  const allowed = (releases ?? []).filter((release) => release.decision.allowed).length
+
   return (
     <DialogShell
-      active={active}
+      open={active}
+      size="lg"
       title="Search releases"
-      description={`${seriesTitle || 'Series'} · ${targetLabel(target)}`}
+      description={
+        <>
+          {seriesTitle || 'Series'} · <span className="font-mono text-xs">{targetLabel(target)}</span>
+        </>
+      }
       onClose={onClose}
+      footer={
+        <>
+          <p role="status" className="mr-auto text-[13px] text-muted-foreground tabular-nums">
+            {releases !== null && releases.length > 0 && `${releases.length} releases, ${allowed} allowed by the profile`}
+          </p>
+          <Button variant="ghost" onClick={onClose}>
+            Close
+          </Button>
+          <Button
+            variant={releases === null ? 'default' : 'outline'}
+            disabled={searching}
+            aria-label={`Search releases for ${seriesTitle || 'series'} ${targetLabel(target)}`}
+            onClick={search}
+          >
+            {searching ? <Spinner className="text-current" /> : <SearchIcon data-icon="inline-start" />}
+            {searching ? 'Searching…' : releases === null ? 'Search indexers' : 'Search again'}
+          </Button>
+        </>
+      }
     >
       <div className="space-y-4">
-        <Section
-          title={targetLabel(target)}
-          action={
-            <Button
-              size="sm"
-              variant={releases === null ? 'default' : 'outline'}
-              disabled={searching}
-              aria-label={`Search releases for ${seriesTitle || 'series'} ${targetLabel(target)}`}
-              onClick={search}
-            >
-              {searching ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <SearchIcon data-icon="inline-start" />
-              )}
-              {searching ? 'Searching…' : releases === null ? 'Search indexers' : 'Search again'}
-            </Button>
-          }
-        >
-          {error && <ErrorNote onRetry={search}>{error}</ErrorNote>}
-          {searching && releases === null && !error && <LoadingNote>Searching indexers…</LoadingNote>}
-          {!searching && releases === null && !error && (
-            <EmptyState>
-              Nothing is searched until you press Search indexers. Results appear here with size, age, and the
-              profile decision, and nothing downloads until you choose a release.
-            </EmptyState>
-          )}
-          {releases !== null && releases.length === 0 && !searching && (
-            <EmptyState>No releases matched this target. Try again later or search a different season.</EmptyState>
-          )}
-          {releases !== null && releases.length > 0 && (
-            <ul className="space-y-2">
-              {releases.map((release) => {
-                const decision = release.decision
-                const chips = [
-                  decision.details.quality,
-                  decision.details.resolution ? `${decision.details.resolution}p` : '',
-                  decision.details.source,
-                  decision.details.codec,
-                  decision.details.audio,
-                  decision.details.hdr,
-                  decision.details.group,
-                  decision.details.edition,
-                  decision.details.proper ? 'Proper' : '',
-                  decision.details.language,
-                ].filter(Boolean)
-                const matched = (release.episodeIds ?? []).length
-                return (
-                  <li key={release.id} className="rounded-lg border border-border p-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium break-words">{release.title}</p>
-                        <p className="text-xs text-muted-foreground">
-                          <span className="tabular-nums">{formatBytes(release.size)}</span> ·{' '}
-                          <time dateTime={release.published} title={new Date(release.published).toLocaleString()}>
-                            {formatAge(release.published)}
-                          </time>
-                          {matched > 1 ? ` · covers ${matched} episodes` : ''}
-                          {release.source ? ` · ${release.source}` : ''}
-                          {release.protocol === 'torrent' && release.seeders !== undefined ? ` · ${release.seeders} seeders` : ''}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline">{release.protocol === 'torrent' ? 'Torrent' : 'Usenet'}</Badge>
-                        {release.pack && <Badge variant="outline">Season pack</Badge>}
-                        {decision.upgrade && <Badge variant="outline">Upgrade</Badge>}
-                        <Badge
-                          variant={decision.allowed ? 'outline' : 'destructive'}
-                          className={cn(decision.allowed && 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300')}
-                        >
-                          {decision.allowed ? 'Allowed' : 'Rejected'}
-                        </Badge>
-                      </div>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      <Badge variant="outline" className="text-muted-foreground">
-                        Score {decision.score}
-                      </Badge>
-                      {chips.map((chip) => (
-                        <Badge key={chip} variant="outline" className="text-muted-foreground">
-                          {chip}
+        {queued && (
+          <Callout
+            tone="success"
+            title="Download queued"
+            action={
+              canReadQueue && (
+                <Button asChild size="sm" variant="outline">
+                  <a href={queueHref(queued.protocol)} aria-label={`View the queued download in ${queueLabel(queued.protocol)}`}>
+                    View download
+                  </a>
+                </Button>
+              )
+            }
+          >
+            <span className="break-words">{queued.title}</span>
+          </Callout>
+        )}
+        {error && <ErrorNote onRetry={search}>{error}</ErrorNote>}
+        {searching && releases === null && !error && (
+          <div aria-busy="true" className="space-y-3">
+            <LoadingState>Searching indexers…</LoadingState>
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
+          </div>
+        )}
+        {!searching && releases === null && !error && (
+          <EmptyState
+            icon={SearchIcon}
+            title="Ready to search"
+            description="Nothing is searched until you choose Search indexers. Results show size, age, and whether your quality profile allows each release. Nothing downloads until you pick one."
+          />
+        )}
+        {releases !== null && releases.length === 0 && !searching && (
+          <EmptyState
+            icon={SearchIcon}
+            title="No releases matched"
+            description="Try again later, or search a different season or episode."
+          />
+        )}
+        {releases !== null && releases.length > 0 && (
+          <ListCard>
+            {releases.map((release) => {
+              const decision = release.decision
+              const details = [
+                decision.details.resolution ? `${decision.details.resolution}p` : '',
+                decision.details.source,
+                decision.details.codec,
+                decision.details.audio,
+                decision.details.hdr,
+                decision.details.group,
+                decision.details.edition,
+                decision.details.proper ? 'Proper' : '',
+                decision.details.language,
+              ].filter(Boolean)
+              const reasons = strings(decision.reasons)
+              const matched = (release.episodeIds ?? []).length
+              const busy = grabbing === release.id
+              return (
+                <li key={release.id} className="grid gap-x-4 gap-y-3 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <div className="min-w-0 space-y-2">
+                    <p className="text-[13px] leading-snug font-semibold break-words">{release.title}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {decision.details.quality && <Badge variant="info">{decision.details.quality}</Badge>}
+                      <Badge variant={decision.allowed ? 'success' : 'destructive'}>{decision.allowed ? 'Allowed' : 'Rejected'}</Badge>
+                      {decision.upgrade && <Badge variant="default">Upgrade</Badge>}
+                      {release.pack && <Badge variant="neutral">Season pack</Badge>}
+                      <Badge variant="outline">{release.protocol === 'torrent' ? 'Torrent' : 'Usenet'}</Badge>
+                      {details.map((detail) => (
+                        <Badge key={detail} variant="neutral">
+                          {detail}
                         </Badge>
                       ))}
                     </div>
-                    {strings(decision.reasons).length > 0 && (
-                      <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
-                        {strings(decision.reasons).map((reason, index) => (
+                    <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                      <span className="font-mono text-foreground/85 tabular-nums">{formatBytes(release.size)}</span>
+                      <time dateTime={release.published} title={new Date(release.published).toLocaleString()}>
+                        {formatAge(release.published)}
+                      </time>
+                      {release.source && <span>{release.source}</span>}
+                      {release.protocol === 'torrent' && release.seeders !== undefined && <span className="tabular-nums">{release.seeders} seeders</span>}
+                      {matched > 1 && <span className="tabular-nums">Covers {matched} episodes</span>}
+                      <span className="tabular-nums">Score {decision.score}</span>
+                    </p>
+                    {reasons.length > 0 && (
+                      <ul className="space-y-0.5 text-xs text-warning">
+                        {reasons.map((reason, index) => (
                           <li key={`${reason}-${index}`}>{reason}</li>
                         ))}
                       </ul>
                     )}
-                    {confirmId === release.id ? (
-                      <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
-                        <CircleAlertIcon className="size-4 shrink-0 text-destructive" />
-                        <span className="text-xs text-muted-foreground">
-                          This release was rejected. Download it anyway?
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={grabbing === release.id}
-                          aria-label={`Confirm downloading rejected release ${release.title}`}
-                          onClick={() => void grab(release)}
-                        >
-                          {grabbing === release.id ? (
-                            <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                          ) : (
-                            <DownloadIcon data-icon="inline-start" />
-                          )}
-                          Confirm override
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setConfirmId('')}>
-                          Cancel
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="mt-3">
-                        <Button
-                          size="sm"
-                          variant={decision.allowed ? 'default' : 'outline'}
-                          disabled={grabbing === release.id}
-                          aria-label={
-                            decision.allowed
-                              ? `Download release ${release.title}`
-                              : `Download rejected release ${release.title} anyway`
-                          }
-                          onClick={() => (decision.allowed ? void grab(release) : setConfirmId(release.id))}
-                        >
-                          {grabbing === release.id ? (
-                            <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                          ) : (
-                            <DownloadIcon data-icon="inline-start" />
-                          )}
-                          {decision.allowed ? 'Download' : 'Download anyway'}
-                        </Button>
-                      </div>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </Section>
-        {notice && (
-          <Notice>
-            {notice}
-            {canReadQueue && (
-              <>
-                {' '}
-                <a
-                  href={queueHref(queued?.protocol)}
-                  className="underline underline-offset-4"
-                  aria-label={`View the queued download in ${queueLabel(queued?.protocol)}`}
-                >
-                  View download
-                </a>
-              </>
-            )}
-          </Notice>
+                  </div>
+                  {confirmId !== release.id && (
+                    <div>
+                      <Button
+                        size="sm"
+                        variant={decision.allowed ? 'default' : 'outline'}
+                        disabled={busy}
+                        aria-label={decision.allowed ? `Download release ${release.title}` : `Download rejected release ${release.title} anyway`}
+                        onClick={() => (decision.allowed ? void grab(release) : setConfirmId(release.id))}
+                      >
+                        {busy ? <Spinner className="text-current" /> : <DownloadIcon data-icon="inline-start" />}
+                        {decision.allowed ? 'Download' : 'Download anyway'}
+                      </Button>
+                    </div>
+                  )}
+                  {confirmId === release.id && (
+                    <Callout
+                      tone="warning"
+                      title="Override the quality profile?"
+                      className="sm:col-span-2"
+                      action={
+                        <>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={busy}
+                            aria-label={`Confirm downloading rejected release ${release.title}`}
+                            onClick={() => void grab(release)}
+                          >
+                            {busy ? <Spinner className="text-current" /> : <DownloadIcon data-icon="inline-start" />}
+                            Confirm override
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setConfirmId('')}>
+                            Cancel
+                          </Button>
+                        </>
+                      }
+                    >
+                      This release was rejected. Download it anyway?
+                    </Callout>
+                  )}
+                </li>
+              )
+            })}
+          </ListCard>
         )}
       </div>
     </DialogShell>
