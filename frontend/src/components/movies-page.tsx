@@ -433,12 +433,18 @@ function pluralize(count: number, singular: string, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`
 }
 
+// A wanted film that hasn't been released yet isn't overdue, so it reads as upcoming rather than missing.
+function comingSoon(movie: Movie, key: string) {
+  return (key === 'missing' || key === 'wanted') && Date.parse(movie.metadata.released) > Date.now()
+}
+
 // The overlay variant stays legible over bright artwork.
 function StatusBadge({ movie, overlay = false }: { movie: Movie; overlay?: boolean }) {
   const key = stateKey(movie)
-  const label = statusLabels[key] ?? (movie.status ? movie.status.replace(/[-_]/g, ' ') : 'Unknown')
+  const upcoming = comingSoon(movie, key)
+  const label = upcoming ? 'Coming soon' : statusLabels[key] ?? (movie.status ? movie.status.replace(/[-_]/g, ' ') : 'Unknown')
   return (
-    <Badge variant={statusTones[key] ?? 'neutral'} className={cn(overlay && 'bg-black/70 ring-1 ring-white/10')}>
+    <Badge variant={upcoming ? 'info' : statusTones[key] ?? 'neutral'} className={cn(overlay && 'bg-black/70 ring-1 ring-white/10')}>
       {label}
     </Badge>
   )
