@@ -1,3 +1,6 @@
+import type { ComponentProps } from 'react'
+import type { Badge } from '@/components/ui/badge'
+import type { ProgressBar } from '@/components/ui/progress'
 import { formatBytes } from '@/lib/format'
 import type { TorrentJob, TorrentStatus } from '@/lib/torrents-api'
 
@@ -28,19 +31,25 @@ export function isExtracting(job: TorrentJob) {
   return state === 'pending' || state === 'running'
 }
 
-export function statusVariant(status: TorrentDisplayStatus): 'default' | 'secondary' | 'destructive' | 'outline' {
-  switch (status) {
-    case 'failed':
-      return 'destructive'
-    case 'seeding':
-    case 'completed':
-      return 'secondary'
-    case 'downloading':
-    case 'extracting':
-      return 'default'
-    default:
-      return 'outline'
-  }
+type Stage = { badge: ComponentProps<typeof Badge>['variant']; bar: ComponentProps<typeof ProgressBar>['tone'] }
+
+export const stageStyles: Record<TorrentDisplayStatus, Stage> = {
+  queued: { badge: 'neutral', bar: 'muted' },
+  metadata: { badge: 'info', bar: 'primary' },
+  checking: { badge: 'info', bar: 'primary' },
+  downloading: { badge: 'default', bar: 'primary' },
+  seeding: { badge: 'success', bar: 'success' },
+  paused: { badge: 'warning', bar: 'muted' },
+  completed: { badge: 'success', bar: 'success' },
+  failed: { badge: 'destructive', bar: 'destructive' },
+  cancelled: { badge: 'neutral', bar: 'muted' },
+  extracting: { badge: 'info', bar: 'primary' },
+}
+
+export const sourceLabels: Record<TorrentJob['source'], string> = {
+  magnet: 'Magnet link',
+  file: 'Torrent file',
+  torznab: 'Indexer',
 }
 
 export function progressPercent(job: TorrentJob) {
@@ -57,9 +66,11 @@ export function formatRate(bytesPerSecond: number) {
 export function formatETA(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return '—'
   if (seconds < 60) return `${Math.round(seconds)}s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`
-  return `${Math.round(seconds / 86400)}d`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ${minutes % 60}m`
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`
 }
 
 export function formatRatio(ratio: number) {
