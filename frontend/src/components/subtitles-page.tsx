@@ -1,43 +1,46 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ActivityIcon,
+  CaptionsIcon,
+  CheckIcon,
   CircleAlertIcon,
   FilmIcon,
-  LanguagesIcon,
-  LoaderCircleIcon,
+  LibraryIcon,
+  LockIcon,
   RefreshCwIcon,
   ScanSearchIcon,
+  SearchIcon,
   SettingsIcon,
   TvIcon,
   Wand2Icon,
+  type LucideIcon,
 } from 'lucide-react'
-import { PageHeading } from '@/components/app-shell'
 import { useAuth } from '@/lib/auth-context'
-import { Badge } from '@/components/ui/badge'
+import { Badge, StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { Callout, EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
+import { PageHeader, Toolbar } from '@/components/ui/page'
+import { ProgressBar } from '@/components/ui/progress'
+import { Select } from '@/components/ui/select'
+import { Segmented, Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { SubtitleDetailDialog } from '@/components/subtitles-detail'
 import { SubtitleSettings } from '@/components/subtitles-settings'
 import {
   ActionNote,
-  Disclosure,
-  EmptyNote,
-  ErrorNote,
-  Select,
-  TabButtons,
+  KindIcon,
   VariantBadges,
   historyActionLabel,
   jobKindLabel,
   languageName,
-  sourceLabel,
-  variantText,
+  statusTone,
   videoMeta,
   videoTitle,
 } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
-import { formatAge, formatBytes } from '@/lib/format'
+import { formatAge } from '@/lib/format'
 import {
-  statusVariant,
   subtitlesApi,
   timeLabel,
   type SubtitleHistoryEntry,
@@ -52,11 +55,11 @@ type Tab = 'library' | 'missing' | 'activity' | 'settings'
 
 type Target = { kind: string; id: string; mode: 'detail' | 'search' }
 
-const tabs: { value: Tab; label: string; icon: typeof LanguagesIcon }[] = [
-  { value: 'library', label: 'Library', icon: LanguagesIcon },
-  { value: 'missing', label: 'Missing', icon: CircleAlertIcon },
-  { value: 'activity', label: 'Activity', icon: ActivityIcon },
-  { value: 'settings', label: 'Settings', icon: SettingsIcon },
+const tabs: { id: Tab; label: string; icon: LucideIcon }[] = [
+  { id: 'library', label: 'Library', icon: LibraryIcon },
+  { id: 'missing', label: 'Missing', icon: CircleAlertIcon },
+  { id: 'activity', label: 'Activity', icon: ActivityIcon },
+  { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ]
 
 const activeJobStatuses = new Set(['queued', 'running'])
@@ -65,47 +68,70 @@ function isActive(job: SubtitleJob) {
   return activeJobStatuses.has(job.status)
 }
 
-function LibraryCard({
+function plural(count: number, one: string, many: string) {
+  return `${count} ${count === 1 ? one : many}`
+}
+
+function LibraryRow({
   item,
   canWrite,
   profileName,
+  activeJob,
   writeReasonId,
   onOpen,
 }: {
   item: SubtitleLibraryItem
   canWrite: boolean
   profileName: string
+  activeJob?: SubtitleJob
   writeReasonId: string
   onOpen: (mode: 'detail' | 'search') => void
 }) {
   const video = item.video
   const missing = item.wanted.filter((row) => row.status === 'wanted')
   return (
-    <li className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate font-medium">{videoTitle(video)}</p>
-          <p className="text-xs text-muted-foreground">{videoMeta(video)}</p>
+    <li className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:gap-5">
+      <div className="flex min-w-0 flex-1 gap-3.5">
+        <KindIcon kind={video.kind} />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex items-center gap-2">
+            <p className="min-w-0 truncate" title={video.path}>
+              <span className="font-semibold">{videoTitle(video)}</span>
+              <span className="ml-2 text-xs text-muted-foreground">{videoMeta(video)}</span>
+            </p>
+            <Badge variant={item.missing > 0 ? 'warning' : 'success'} className="ml-auto">
+              {item.missing > 0 ? `${item.missing} missing` : 'Complete'}
+            </Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {item.sidecars.map((sidecar) => (
+              <VariantBadges key={sidecar.path} item={sidecar} tone="success" />
+            ))}
+            {missing.map((row) => (
+              <VariantBadges key={`${row.language}-${row.forced}-${row.hi}`} item={row} tone="warning" />
+            ))}
+            {item.sidecars.length === 0 && missing.length === 0 && (
+              <span className="text-xs text-muted-foreground">No subtitle files yet</span>
+            )}
+            {item.outputs.length > 0 && (
+              <Badge variant="neutral" className="bg-section/14 text-section">
+                {`${item.outputs.length} waiting for review`}
+              </Badge>
+            )}
+            {activeJob && (
+              <StatusDot tone="info" pulse>
+                {jobKindLabel(activeJob.kind)}
+              </StatusDot>
+            )}
+          </div>
+          {item.monitored ? (
+            profileName && <p className="text-xs text-muted-foreground">Language profile: {profileName}</p>
+          ) : (
+            <p className="text-xs text-warning">Not monitored, so subtitles are not searched automatically.</p>
+          )}
         </div>
-        <Badge variant={item.missing > 0 ? 'destructive' : 'secondary'}>
-          {item.missing > 0 ? `${item.missing} missing` : 'complete'}
-        </Badge>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {item.sidecars.length === 0 ? (
-          <span className="text-xs text-muted-foreground">No subtitle files yet</span>
-        ) : (
-          item.sidecars.map((sidecar) => <VariantBadges key={sidecar.path} item={sidecar} />)
-        )}
-        {item.outputs.length > 0 && <Badge variant="outline">{`${item.outputs.length} waiting for review`}</Badge>}
-      </div>
-      {missing.length > 0 && <p className="text-xs text-muted-foreground">Looking for {missing.map(variantText).join(', ')}</p>}
-      {item.monitored ? (
-        profileName && <p className="text-xs text-muted-foreground">Language profile: {profileName}</p>
-      ) : (
-        <p className="text-xs text-amber-500">Not monitored, so subtitles are not searched automatically.</p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <Button
           size="sm"
           variant="outline"
@@ -122,52 +148,25 @@ function LibraryCard({
           {canWrite ? 'Manage subtitles' : 'View subtitles'}
         </Button>
       </div>
-      <Disclosure variant="inline" label="File details">
-        <dl className="space-y-1">
-          <div>
-            <dt className="inline">Video file: </dt>
-            <dd className="inline break-all">{video.path}</dd>
-          </div>
-          <div>
-            <dt className="inline">Monitored: </dt>
-            <dd className="inline">{item.monitored ? 'yes' : 'no'}</dd>
-          </div>
-          {item.profileId && (
-            <div>
-              <dt className="inline">Profile id: </dt>
-              <dd className="inline">{item.profileId}</dd>
-            </div>
-          )}
-          {video.imdbId && (
-            <div>
-              <dt className="inline">IMDb: </dt>
-              <dd className="inline">{video.imdbId}</dd>
-            </div>
-          )}
-          {video.seriesImdbId && (
-            <div>
-              <dt className="inline">Series IMDb: </dt>
-              <dd className="inline">{video.seriesImdbId}</dd>
-            </div>
-          )}
-          {item.sidecars.length > 0 && (
-            <div>
-              <dt>Subtitle files:</dt>
-              <dd>
-                <ul className="space-y-1">
-                  {item.sidecars.map((sidecar) => (
-                    <li key={sidecar.path} className="break-all">
-                      {sidecar.path} · {sidecar.format.toUpperCase()} · {formatBytes(sidecar.size)} · {sourceLabel(sidecar.source)} ·{' '}
-                      {timeLabel(sidecar.updatedAt)}
-                    </li>
-                  ))}
-                </ul>
-              </dd>
-            </div>
-          )}
-        </dl>
-      </Disclosure>
     </li>
+  )
+}
+
+function ListSkeleton() {
+  return (
+    <Card className="gap-0 py-0">
+      <div role="status" aria-label="Loading subtitles" className="divide-y divide-border">
+        {[0, 1, 2, 3].map((row) => (
+          <div key={row} className="flex items-center gap-3.5 p-4">
+            <Skeleton className="size-10 rounded-lg" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-4 w-48 max-w-full" />
+              <Skeleton className="h-5 w-64 max-w-full" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
   )
 }
 
@@ -254,6 +253,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
 
   const profileNames = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile.name])), [profiles])
   const pendingReview = useMemo(() => items.reduce((total, item) => total + item.outputs.length, 0), [items])
+  const activeJobs = useMemo(() => new Map(jobs.filter(isActive).map((job) => [`${job.videoKind}:${job.videoId}`, job])), [jobs])
 
   const setupGaps = useMemo(() => {
     if (!canSettingsRead || !settingsLoaded) return []
@@ -311,280 +311,339 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
 
   if (!canRead) {
     return (
-      <div className="space-y-5">
-        <PageHeading title="Subtitles" description="Subtitle files, languages, and reviewing." />
-        <EmptyNote>
-          Subtitle state requires the subtitles read permission. Ask an administrator for access.
-        </EmptyNote>
+      <div className="space-y-6">
+        <PageHeader eyebrow="Library" icon={CaptionsIcon} title="Subtitles" description="Subtitle files, languages, and reviewing." />
+        <EmptyState
+          icon={LockIcon}
+          title="Subtitles are restricted"
+          description="Subtitle state requires the subtitles read permission. Ask an administrator for access."
+        />
       </div>
     )
   }
 
   const filtersActive = Boolean(query.trim() || kind || status)
+  const counts: Record<Tab, number | undefined> = {
+    library: filtersActive ? undefined : items.length,
+    missing: wanted.length,
+    activity: jobs.filter(isActive).length,
+    settings: undefined,
+  }
+  const refresh = () => load().catch((cause) => setError(errorMessage(cause)))
 
   return (
-    <div className="space-y-5">
-      <PageHeading
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Library"
+        icon={CaptionsIcon}
         title="Subtitles"
         description="Find and manage subtitles for your movies and episodes, then review changes before they are saved."
-        action={
-          <div className="flex flex-col items-end gap-1.5">
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={() => load().catch((cause) => setError(errorMessage(cause)))}>
-                <RefreshCwIcon data-icon="inline-start" />
-                Refresh
-              </Button>
-              <Button
-                size="sm"
-                onClick={runScan}
-                disabled={!canWrite}
-                aria-describedby={canWrite ? undefined : writeReasonId}
-                title={canWrite ? undefined : 'Requires the subtitles write permission'}
-              >
-                <ScanSearchIcon data-icon="inline-start" />
-                Scan library
-              </Button>
-            </div>
-            {feedback && !feedback.scope && <ActionNote tone={feedback.tone}>{feedback.message}</ActionNote>}
-          </div>
+        actions={
+          <>
+            <Button variant="outline" onClick={refresh}>
+              <RefreshCwIcon data-icon="inline-start" className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} />
+              Refresh
+            </Button>
+            <Button
+              onClick={runScan}
+              disabled={!canWrite}
+              aria-describedby={canWrite ? undefined : writeReasonId}
+              title={canWrite ? undefined : 'Requires the subtitles write permission'}
+            >
+              <ScanSearchIcon data-icon="inline-start" />
+              Scan library
+            </Button>
+          </>
         }
       />
 
-      <TabButtons
+      {feedback && !feedback.scope && <Callout tone={feedback.tone === 'error' ? 'danger' : 'success'}>{feedback.message}</Callout>}
+
+      <Tabs
         label="Subtitle sections"
+        idBase="subtitles"
         value={tab}
         onChange={setTab}
         items={tabs
-          .filter((item) => item.value !== 'settings' || canSettingsRead)
-          .map((item) => ({
-            value: item.value,
-            label: item.label,
-            icon: item.icon,
-            count:
-              item.value === 'missing'
-                ? wanted.length
-                : item.value === 'activity'
-                  ? jobs.filter(isActive).length
-                  : item.value === 'library'
-                    ? pendingReview
-                    : 0,
-          }))}
+          .filter((item) => item.id !== 'settings' || canSettingsRead)
+          .map((item) => ({ ...item, count: counts[item.id], tone: item.id === 'missing' ? 'warning' : undefined }))}
       />
 
-      {error && <ErrorNote onRetry={() => load().catch((cause) => setError(errorMessage(cause)))}>{error}</ErrorNote>}
+      {error && <ErrorNote onRetry={refresh}>{error}</ErrorNote>}
       {!canWrite && (
-        <p id={writeReasonId} className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground">
-          You can review subtitles, but searching, downloading, adjusting timing, translating, and extracting need the
-          subtitles write permission.
-        </p>
+        <div id={writeReasonId}>
+          <Callout>
+            You can review subtitles, but searching, downloading, adjusting timing, translating, and extracting need the subtitles
+            write permission.
+          </Callout>
+        </div>
       )}
       {tab !== 'settings' && setupGaps.length > 0 && (
-        <div className="space-y-2 rounded-lg border border-border bg-card p-4 text-sm">
-          <p className="font-medium">Finish subtitle setup</p>
-          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+        <Callout
+          tone="warning"
+          title="Finish subtitle setup"
+          action={
+            <Button size="sm" variant="outline" onClick={() => setTab('settings')}>
+              <SettingsIcon data-icon="inline-start" />
+              Open subtitle settings
+            </Button>
+          }
+        >
+          <ul className="list-disc space-y-1 pl-4">
             {setupGaps.map((gap) => (
               <li key={gap}>{gap}</li>
             ))}
           </ul>
-          <Button size="sm" variant="outline" onClick={() => setTab('settings')}>
-            Open subtitle settings
-          </Button>
-        </div>
+        </Callout>
       )}
 
-      {tab === 'library' && (
-        <div className="space-y-3">
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]">
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search titles"
-              aria-label="Filter subtitles by title"
-            />
-            <Select value={kind} onChange={(event) => setKind(event.target.value)} aria-label="Filter by media kind">
-              <option value="">Movies and episodes</option>
-              <option value="movie">Movies</option>
-              <option value="episode">Episodes</option>
-            </Select>
-            <Select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filter by subtitle state">
-              <option value="">Any subtitle state</option>
-              <option value="missing">Missing subtitles</option>
-              <option value="satisfied">Complete</option>
-              <option value="unmonitored">Not monitored</option>
-            </Select>
-          </div>
-          {loading && items.length === 0 ? (
-            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-              <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" /> Loading subtitles…
-            </p>
-          ) : items.length === 0 && filtersActive ? (
-            <EmptyNote>
-              <p className="font-medium text-foreground">No videos match this filter.</p>
-              <p className="mt-1">Try another title or clear the filters to see the whole library.</p>
-              <Button size="sm" variant="outline" className="mt-3" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            </EmptyNote>
-          ) : items.length === 0 ? (
-            <EmptyNote>
-              <p className="font-medium text-foreground">Subtitle work starts once a video is in your library.</p>
-              <p className="mt-1">
-                Downloads that are still running or waiting to be imported do not appear here yet. Once a movie or episode
-                finishes downloading and is imported, Constellarr can find subtitles for it, adjust their timing, and
-                translate them.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button asChild size="sm" variant="outline">
-                  <a href="#movies">
-                    <FilmIcon data-icon="inline-start" />
-                    Movies
-                  </a>
-                </Button>
-                <Button asChild size="sm" variant="outline">
-                  <a href="#tv-shows">
-                    <TvIcon data-icon="inline-start" />
-                    TV shows
-                  </a>
-                </Button>
+      <div {...tabPanelProps('subtitles', tab, true)} className="space-y-4">
+        {tab === 'library' && (
+          <>
+            <Toolbar>
+              <div className="relative min-w-48 flex-1 sm:max-w-xs">
+                <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search titles"
+                  aria-label="Filter subtitles by title"
+                  className="pl-9"
+                />
               </div>
-              {canWrite ? (
-                <p className="mt-3">
-                  Already imported something? Use <span className="text-foreground">Scan library</span> to look for videos
-                  and subtitle files again.
+              <Segmented
+                label="Media kind"
+                value={kind}
+                onChange={setKind}
+                options={[
+                  { value: '', label: 'All' },
+                  { value: 'movie', label: 'Movies' },
+                  { value: 'episode', label: 'Episodes' },
+                ]}
+              />
+              <Select value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filter by subtitle state" className="w-full sm:w-52">
+                <option value="">Any subtitle state</option>
+                <option value="missing">Missing subtitles</option>
+                <option value="satisfied">Complete</option>
+                <option value="unmonitored">Not monitored</option>
+              </Select>
+              {items.length > 0 && <p className="text-xs text-muted-foreground tabular-nums sm:ml-auto">{plural(items.length, 'video', 'videos')}</p>}
+            </Toolbar>
+            {pendingReview > 0 && (
+              <Callout tone="info" title={`${plural(pendingReview, 'subtitle is', 'subtitles are')} waiting for review`}>
+                Open the video to preview the staged result, then save or discard it. Nothing changes on disk until you save.
+              </Callout>
+            )}
+            {loading && items.length === 0 ? (
+              <ListSkeleton />
+            ) : items.length === 0 && filtersActive ? (
+              <EmptyState
+                icon={SearchIcon}
+                title="No videos match this filter"
+                description="Try another title or clear the filters to see the whole library."
+                action={
+                  <Button size="sm" variant="outline" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                }
+              />
+            ) : items.length === 0 ? (
+              <EmptyState
+                icon={CaptionsIcon}
+                title="Subtitles start once a video is imported"
+                description={
+                  <>
+                    <p>
+                      Downloads that are still running or waiting to be imported do not appear here yet. Once a movie or episode
+                      finishes downloading and is imported, Constellarr can find subtitles for it, adjust their timing, and
+                      translate them.
+                    </p>
+                    <p className="mt-2">
+                      {canWrite
+                        ? 'Already imported something? Use Scan library to look for videos and subtitle files again.'
+                        : 'An administrator connects the subtitle provider and language profiles in Settings.'}
+                    </p>
+                  </>
+                }
+                action={
+                  <>
+                    <Button asChild size="sm" variant="outline">
+                      <a href="#movies">
+                        <FilmIcon data-icon="inline-start" className="text-hue-movies" />
+                        Movies
+                      </a>
+                    </Button>
+                    <Button asChild size="sm" variant="outline">
+                      <a href="#tv-shows">
+                        <TvIcon data-icon="inline-start" className="text-hue-tv" />
+                        TV shows
+                      </a>
+                    </Button>
+                  </>
+                }
+              />
+            ) : (
+              <Card className="gap-0 py-0">
+                <ul className="divide-y divide-border">
+                  {items.map((item) => (
+                    <LibraryRow
+                      key={`${item.video.kind}-${item.video.id}`}
+                      item={item}
+                      canWrite={canWrite}
+                      profileName={profileNames.get(item.profileId) ?? ''}
+                      activeJob={activeJobs.get(`${item.video.kind}:${item.video.id}`)}
+                      writeReasonId={writeReasonId}
+                      onOpen={(mode) => setSelected({ kind: item.video.kind, id: item.video.id, mode })}
+                    />
+                  ))}
+                </ul>
+              </Card>
+            )}
+          </>
+        )}
+
+        {tab === 'missing' && (
+          <>
+            {wanted.length > 0 && (
+              <p className="text-[13px] text-muted-foreground">Languages Constellarr is still looking for, and when it will try again.</p>
+            )}
+            {wanted.length === 0 ? (
+              <EmptyState
+                icon={CheckIcon}
+                title="Nothing is missing"
+                description="Every monitored video has the subtitle languages its profile asks for."
+              />
+            ) : (
+              <Card className="gap-0 py-0">
+                <ul className="divide-y divide-border">
+                  {wanted.map((item) => (
+                    <li
+                      key={`${item.video.kind}-${item.video.id}-${item.wanted.language}-${item.wanted.forced}-${item.wanted.hi}`}
+                      className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5"
+                    >
+                      <div className="flex min-w-0 gap-3.5">
+                        <KindIcon kind={item.video.kind} />
+                        <div className="min-w-0 space-y-1.5">
+                          <p className="truncate" title={item.video.path}>
+                            <span className="font-semibold">{videoTitle(item.video)}</span>
+                            <span className="ml-2 text-xs text-muted-foreground">{videoMeta(item.video)}</span>
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground">
+                            <VariantBadges item={item.wanted} tone="warning" />
+                            <span>{item.wanted.status === 'cutoff' ? 'Searching stopped at the cutoff' : 'Waiting to be found'}</span>
+                            {item.wanted.attempts > 0 && <span>{plural(item.wanted.attempts, 'try', 'tries')}</span>}
+                            {item.wanted.nextAttemptAt && <span>Next try {timeLabel(item.wanted.nextAttemptAt)}</span>}
+                          </div>
+                          {item.wanted.error && <p className="text-xs break-words text-destructive">{item.wanted.error}</p>}
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0 self-start sm:self-center"
+                        onClick={() => setSelected({ kind: item.video.kind, id: item.video.id, mode: 'search' })}
+                        disabled={!canWrite}
+                        aria-describedby={canWrite ? undefined : writeReasonId}
+                      >
+                        <ScanSearchIcon data-icon="inline-start" />
+                        Find subtitles
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+          </>
+        )}
+
+        {tab === 'activity' && (
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <Card className="gap-0 pb-0">
+              <CardHeader className="border-b">
+                <CardTitle>Running and recent tasks</CardTitle>
+              </CardHeader>
+              {jobs.length === 0 ? (
+                <p className="px-5 py-8 text-center text-[13px] text-muted-foreground">
+                  No subtitle tasks yet. Finding subtitles creates tasks you can follow here.
                 </p>
               ) : (
-                <p className="mt-3">An administrator connects the subtitle provider and language profiles in Settings.</p>
-              )}
-            </EmptyNote>
-          ) : (
-            <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {items.map((item) => (
-                <LibraryCard
-                  key={`${item.video.kind}-${item.video.id}`}
-                  item={item}
-                  canWrite={canWrite}
-                  profileName={profileNames.get(item.profileId) ?? ''}
-                  writeReasonId={writeReasonId}
-                  onOpen={(mode) => setSelected({ kind: item.video.kind, id: item.video.id, mode })}
-                />
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {tab === 'missing' && (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            Languages Constellarr is still looking for, and when it will try again.
-          </p>
-          {wanted.length === 0 ? (
-            <EmptyNote>Nothing is missing. Every monitored video has the subtitle languages its profile asks for.</EmptyNote>
-          ) : (
-            <ul className="divide-y divide-border rounded-lg border border-border">
-              {wanted.map((item) => (
-                <li
-                  key={`${item.video.kind}-${item.video.id}-${item.wanted.language}-${item.wanted.forced}-${item.wanted.hi}`}
-                  className="flex flex-wrap items-center justify-between gap-3 p-3"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <p className="truncate text-sm font-medium">{videoTitle(item.video)}</p>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <VariantBadges item={item.wanted} />
-                      <span>{item.wanted.status === 'cutoff' ? 'searching stopped at the cutoff' : 'waiting to be found'}</span>
-                      {item.wanted.attempts > 0 && (
-                        <span>{`${item.wanted.attempts} ${item.wanted.attempts === 1 ? 'try' : 'tries'}`}</span>
-                      )}
-                      {item.wanted.nextAttemptAt && <span>next try {timeLabel(item.wanted.nextAttemptAt)}</span>}
-                    </div>
-                    {item.wanted.error && <p className="break-words text-xs text-destructive">{item.wanted.error}</p>}
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setSelected({ kind: item.video.kind, id: item.video.id, mode: 'search' })}
-                    disabled={!canWrite}
-                    aria-describedby={canWrite ? undefined : writeReasonId}
-                  >
-                    <ScanSearchIcon data-icon="inline-start" />
-                    Find subtitles
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {tab === 'activity' && (
-        <div className="grid gap-5 lg:grid-cols-2">
-          <section className="space-y-3">
-            <h3 className="font-heading text-sm font-semibold">Running and recent tasks</h3>
-            {jobs.length === 0 ? (
-              <EmptyNote>No subtitle tasks yet. Finding subtitles creates tasks you can follow here.</EmptyNote>
-            ) : (
-              <ul className="divide-y divide-border rounded-lg border border-border">
-                {jobs.map((job) => (
-                  <li key={job.id} className="space-y-1 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                        <Badge variant={statusVariant(job.status)}>{job.status}</Badge>
-                        {jobKindLabel(job.kind)}
-                        {job.language && <Badge variant="outline">{languageName(job.language)}</Badge>}
-                      </span>
+                <ul className="divide-y divide-border">
+                  {jobs.map((job) => (
+                    <li key={job.id} className="space-y-2 px-5 py-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                          <Badge variant={statusTone(job.status)} className="capitalize">
+                            {job.status}
+                          </Badge>
+                          {jobKindLabel(job.kind)}
+                          {job.language && <Badge variant="outline">{languageName(job.language)}</Badge>}
+                        </span>
+                        {isActive(job) && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => cancelJob(job.id)}
+                            disabled={!canWrite}
+                            aria-describedby={canWrite ? undefined : writeReasonId}
+                          >
+                            Cancel
+                          </Button>
+                        )}
+                      </div>
                       {isActive(job) && (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => cancelJob(job.id)}
-                          disabled={!canWrite}
-                          aria-describedby={canWrite ? undefined : writeReasonId}
-                        >
-                          Cancel
-                        </Button>
+                        <ProgressBar
+                          value={job.progress > 0 ? job.progress : null}
+                          label={`${jobKindLabel(job.kind)} progress`}
+                          tone="section"
+                          size="sm"
+                        />
                       )}
-                    </div>
-                    <p className="break-words text-xs text-muted-foreground">{job.detail || job.error || `${job.progress}%`}</p>
-                    {job.error && <p className="break-words text-xs text-destructive">{job.error}</p>}
-                    <p className="text-xs text-muted-foreground">{formatAge(job.createdAt)}</p>
-                    {feedback?.scope === job.id && <ActionNote tone={feedback.tone}>{feedback.message}</ActionNote>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <section className="space-y-3">
-            <h3 className="font-heading text-sm font-semibold">History</h3>
-            {history.length === 0 ? (
-              <EmptyNote>Nothing has happened with subtitles yet.</EmptyNote>
-            ) : (
-              <ul className="divide-y divide-border rounded-lg border border-border">
-                {history.map((entry) => (
-                  <li key={entry.id} className="flex items-start gap-2 p-3 text-sm">
-                    <Badge variant={statusVariant(entry.action)}>{historyActionLabel(entry.action)}</Badge>
-                    <span className="min-w-0 flex-1">
-                      <span className="break-words">{entry.message}</span>
-                      <span className="block text-xs text-muted-foreground">
-                        {entry.language && `${languageName(entry.language)} · `}
-                        {timeLabel(entry.createdAt)}
+                      <p className="text-xs break-words text-muted-foreground">{job.detail || job.error || `${job.progress}%`}</p>
+                      {job.error && <p className="text-xs break-words text-destructive">{job.error}</p>}
+                      <p className="text-xs text-faint-foreground">{formatAge(job.createdAt)}</p>
+                      {feedback?.scope === job.id && <ActionNote tone={feedback.tone}>{feedback.message}</ActionNote>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+            <Card className="gap-0 pb-0">
+              <CardHeader className="border-b">
+                <CardTitle>History</CardTitle>
+              </CardHeader>
+              {history.length === 0 ? (
+                <p className="px-5 py-8 text-center text-[13px] text-muted-foreground">Nothing has happened with subtitles yet.</p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {history.map((entry) => (
+                    <li key={entry.id} className="flex items-start gap-3 px-5 py-3.5 text-[13px]">
+                      <Badge variant={statusTone(entry.action)} className="mt-0.5">
+                        {historyActionLabel(entry.action)}
+                      </Badge>
+                      <span className="min-w-0 flex-1">
+                        <span className="break-words">{entry.message}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {entry.language && `${languageName(entry.language)} · `}
+                          {timeLabel(entry.createdAt)}
+                        </span>
                       </span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
+        )}
 
-      {tab === 'settings' && canSettingsRead && (
-        <SubtitleSettings
-          profiles={profiles}
-          onChanged={() => {
-            load().catch((cause) => setError(errorMessage(cause)))
-          }}
-        />
-      )}
+        {tab === 'settings' && canSettingsRead && (
+          <SubtitleSettings
+            profiles={profiles}
+            onChanged={() => {
+              load().catch((cause) => setError(errorMessage(cause)))
+            }}
+          />
+        )}
+      </div>
 
       <SubtitleDetailDialog
         target={activeTarget}

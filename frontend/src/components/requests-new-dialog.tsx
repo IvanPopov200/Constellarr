@@ -1,9 +1,14 @@
 import { useState, type FormEvent } from 'react'
-import { LoaderCircle, Search, Send } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { Search, SearchX, Send } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { DiscoveryDialog, EmptyNote, ErrorNote, Field, LoadingNote } from '@/components/requests-shared'
+import { DialogShell } from '@/components/ui/dialog'
+import { ErrorNote, EmptyState, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
+import { Input, Textarea } from '@/components/ui/input'
+import { Poster } from '@/components/ui/poster'
+import { Segmented } from '@/components/ui/tabs'
+import { MediaBadge } from '@/components/requests-shared'
+import { mediaStyles, posterAspect } from '@/components/requests-media'
 import { cn } from 'cn'
 import { errorMessage } from '@/lib/api'
 import {
@@ -75,115 +80,132 @@ export function NewRequestDialog({ types, initialType, onClose, onCreated }: Pro
   }
 
   return (
-    <DiscoveryDialog
-      active
-      size="wide"
+    <DialogShell
+      open
+      onClose={onClose}
       title="New request"
       description="Search the metadata provider, then submit the title for review."
-      onClose={onClose}
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="new-request" disabled={!selected || busy !== null}>
+            {busy === 'submit' ? <Spinner className="text-current" /> : <Send data-icon="inline-start" />}
+            Submit request
+          </Button>
+        </>
+      }
     >
-      <form className="space-y-4" onSubmit={search}>
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Media type">
-          {available.map((type) => (
-            <Button
-              key={type}
-              type="button"
-              role="tab"
-              aria-selected={mediaType === type}
-              size="sm"
-              variant={mediaType === type ? 'secondary' : 'ghost'}
-              onClick={() => {
+      <div className="space-y-5">
+        <div className="space-y-3">
+          {available.length > 1 && (
+            <Segmented
+              label="Media type"
+              value={mediaType}
+              options={available.map((type) => ({ value: type, label: mediaTypeLabel(type), icon: mediaStyles[type].icon }))}
+              onChange={(type) => {
                 setMediaType(type)
                 setResults(null)
                 setSelected(null)
               }}
-            >
-              {mediaTypeLabel(type)}
+            />
+          )}
+          <form className="flex gap-2" onSubmit={search}>
+            <div className="relative flex-1">
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={mediaType === 'music' ? 'Search albums or artists' : 'Search titles'}
+                aria-label="Search titles"
+                className="pl-9"
+                autoFocus
+              />
+            </div>
+            <Button type="submit" variant="outline" disabled={busy !== null}>
+              {busy === 'search' ? <Spinner className="text-current" /> : <Search data-icon="inline-start" />}
+              Search
             </Button>
-          ))}
+          </form>
         </div>
-        <div className="flex gap-2">
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={mediaType === 'music' ? 'Search albums or artists' : 'Search titles'}
-            aria-label="Search titles"
-          />
-          <Button type="submit" variant="outline" disabled={busy !== null}>
-            {busy === 'search' ? <LoaderCircle className="animate-spin" /> : <Search />}
-            Search
-          </Button>
-        </div>
-      </form>
 
-      <div className="mt-4 space-y-2">
-        {busy === 'search' && <LoadingNote>Searching the metadata provider…</LoadingNote>}
-        {results !== null && results.length === 0 && <EmptyNote>No titles matched. Try a different spelling or release year.</EmptyNote>}
-        {results !== null && results.length > 0 && (
-          <ul className="space-y-1.5">
+        {busy === 'search' && (
+          <div role="status" aria-label="Searching the metadata provider" className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+            {[0, 1, 2, 3].map((tile) => (
+              <div key={tile} className="space-y-2">
+                <Skeleton className={cn('w-full rounded-lg', posterAspect(mediaType))} />
+                <Skeleton className="h-3 w-4/5" />
+              </div>
+            ))}
+          </div>
+        )}
+        {results === null && busy !== 'search' && !selected && (
+          <p className="text-[13px] text-muted-foreground">Search for the {mediaTypeLabel(mediaType).toLowerCase()} you want, then pick it from the results.</p>
+        )}
+        {results !== null && results.length === 0 && busy !== 'search' && (
+          <EmptyState compact icon={SearchX} title="No titles matched" description="Try a different spelling or release year." />
+        )}
+        {results !== null && results.length > 0 && busy !== 'search' && !selected && (
+          <ul className="grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4">
             {results.map((result) => (
               <li key={`${result.mediaType}-${result.providerId}`}>
                 <button
                   type="button"
                   onClick={() => setSelected(result)}
-                  aria-pressed={selected?.providerId === result.providerId}
                   title={`Metadata ID ${result.providerId}`}
-                  className={cn(
-                    'flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors',
-                    selected?.providerId === result.providerId ? 'border-primary/60 bg-primary/5' : 'border-border hover:bg-muted/40',
-                  )}
+                  className="group/result block w-full rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                 >
-                  {result.poster ? (
-                    <img src={result.poster} alt="" loading="lazy" className="h-12 w-8 shrink-0 rounded object-cover" />
-                  ) : (
-                    <span className="h-12 w-8 shrink-0 rounded bg-muted" aria-hidden="true" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{result.title}</span>
-                    <span className="block text-xs text-muted-foreground">{result.year > 0 ? result.year : 'Year unknown'}</span>
-                  </span>
-                  <Badge variant="outline" className="text-muted-foreground">
-                    {mediaTypeLabel(result.mediaType)}
-                  </Badge>
+                  <Poster
+                    src={result.poster}
+                    title={result.title}
+                    kind={result.mediaType}
+                    className={cn('w-full rounded-lg ring-1 ring-white/[0.08] transition-[transform,box-shadow] duration-200 group-hover/result:-translate-y-0.5 group-hover/result:ring-primary/50', posterAspect(result.mediaType))}
+                  />
+                  <span className="mt-2 block text-[13px] leading-snug font-semibold line-clamp-2">{result.title}</span>
+                  <span className="block text-xs text-muted-foreground tabular-nums">{result.year > 0 ? result.year : 'Year unknown'}</span>
                 </button>
               </li>
             ))}
           </ul>
         )}
         {error && <ErrorNote>{error}</ErrorNote>}
-      </div>
 
-      {selected && (
-        <form className="mt-5 space-y-4 border-t border-border pt-4" onSubmit={submit}>
-          <p className="text-sm">
-            Requesting <span className="font-medium">{selected.title}</span>
-            {selected.year > 0 && <span className="text-muted-foreground"> ({selected.year})</span>}
-          </p>
-          <Field label="Message for the approver" hint="Optional, plain text. Up to 1000 characters.">
-            <textarea
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              rows={3}
-              maxLength={1000}
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-              placeholder="Anything the approver should know?"
-            />
-          </Field>
-          <p className="text-xs text-muted-foreground">
-            The request tracks the download and import automatically, and you can follow up with comments.
-          </p>
-          {error && <ErrorNote>{error}</ErrorNote>}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy !== null}>
-              {busy === 'submit' ? <LoaderCircle className="animate-spin" /> : <Send />}
-              Submit request
-            </Button>
-          </div>
-        </form>
-      )}
-    </DiscoveryDialog>
+        {selected && (
+          <form id="new-request" className="space-y-4" onSubmit={submit}>
+            <div className="well flex items-center gap-3.5 p-3">
+              <Poster
+                src={selected.poster}
+                title={selected.title}
+                kind={selected.mediaType}
+                className={cn('w-14 shrink-0 rounded-md ring-1 ring-white/[0.08]', posterAspect(selected.mediaType))}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold">{selected.title}</p>
+                <p className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
+                  <MediaBadge type={selected.mediaType} />
+                  {selected.year > 0 && <span className="tabular-nums">{selected.year}</span>}
+                </p>
+              </div>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSelected(null)}>
+                Change
+              </Button>
+            </div>
+            <Field label="Message for the approver" hint="Optional, plain text. Up to 1000 characters.">
+              <Textarea
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                rows={3}
+                maxLength={1000}
+                placeholder="Anything the approver should know?"
+              />
+            </Field>
+            <p className="text-xs text-muted-foreground">
+              The request tracks the download and import automatically, and you can follow up with comments.
+            </p>
+          </form>
+        )}
+      </div>
+    </DialogShell>
   )
 }

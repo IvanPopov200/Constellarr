@@ -32,7 +32,7 @@ make setup
 ```
 
 This installs dependencies and creates an ignored `.env` with a generated
-database password. Configure providers in System → Connections, or supply initial
+database password. Configure providers in Settings → Connections, or supply initial
 `NZBGEEK_API_KEY`, `USENET_USERNAME`, and `USENET_PASSWORD` values in that local file.
 Environment defaults include `USENET_HOST`, TLS `USENET_PORT`,
 `USENET_CONNECTIONS`, and comma-separated `USENET_FALLBACK_HOSTS`.
@@ -58,7 +58,7 @@ Keep `.env` and `data/` private. Provider credentials stay on the server.
 ## Server settings
 
 Save the NZBGeek API URL/key and Usenet host, TLS port, account, connection limit,
-and fallback servers in System → Connections. Leave credential fields blank to
+and fallback servers in Settings → Connections. Leave credential fields blank to
 keep their saved values, then use Test connections to check both services.
 Changes apply to new operations; active downloads keep the configuration they
 started with.
@@ -71,14 +71,14 @@ refresh, and an import webhook. Storage & Paths manages movie, TV, and music roo
 naming templates, and copy, move, or hardlink imports. Root paths refer to the
 server filesystem; mount NAS media folders into the app container before adding
 their paths. Music → Settings also provides its catalog and automation settings.
-`DOWNLOAD_DIR` remains deployment configuration. System shows health, metrics,
+`DOWNLOAD_DIR` remains deployment configuration. System Health shows metrics,
 events, and alerts. AI provider settings are shared by recommendations and subtitle translation.
 For access through a custom hostname, set `ALLOWED_HOSTS` to a comma-separated
 list of exact names. Localhost and IP addresses work by default.
 
 ## Connect the iOS app
 
-Open **System → Connect iOS** to create access for your phone. Enter a LAN or VPN server address
+Open **Settings → Connect iOS** to create access for your phone. Enter a LAN or VPN server address
 that the phone can reach, choose the device name and expiry, and create a scoped personal token.
 Copy setup, then use **Paste connection** in the native app and connect. Manual address/token
 entry is also available. Existing iOS installations find this in **Settings → Constellarr server**.
