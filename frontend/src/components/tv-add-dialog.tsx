@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CircleAlertIcon,
-  LoaderCircleIcon,
-  PlusIcon,
-  SearchIcon,
-  Settings2Icon,
-} from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, PencilLineIcon, PlusIcon, SearchIcon, Settings2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/checkbox'
+import { DialogShell } from '@/components/ui/dialog'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Checkbox, DialogShell, EmptyState, ErrorNote, Poster, Select } from '@/components/tv-ui'
+import { Rating } from '@/components/ui/media'
+import { Poster } from '@/components/ui/poster'
+import { Select } from '@/components/ui/select'
+import { ListCard } from '@/components/tv-ui'
 import { errorMessage } from '@/lib/api'
-import { monitorModes, splitList, strings } from '@/components/tv-shared'
+import { monitorModeHint, monitorModes, splitList, strings } from '@/components/tv-shared'
 import { tvApi, type AddSeriesInput, type MovieProfile, type RootFolder, type Series, type SeriesTitle } from '@/lib/tv-api'
 
 type ManualFields = {
@@ -70,10 +70,10 @@ export function AddSeriesDialog({
   const [results, setResults] = useState<SeriesTitle[] | null>(null)
   const [page, setPage] = useState(1)
   const [busy, setBusy] = useState<'search' | 'add' | null>(null)
+  const [adding, setAdding] = useState('')
   const [error, setError] = useState('')
   const [added, setAdded] = useState<Series | null>(null)
   const [alreadyAdded, setAlreadyAdded] = useState(false)
-  const [advanced, setAdvanced] = useState(false)
   const [imdbId, setImdbId] = useState('')
   const [options, setOptions] = useState({
     monitored: false,
@@ -128,9 +128,10 @@ export function AddSeriesDialog({
     }
   }
 
-  const add = async (input: AddSeriesInput) => {
+  const add = async (input: AddSeriesInput, key = '') => {
     if (busy !== null || added) return
     setBusy('add')
+    setAdding(key)
     setError('')
     try {
       const series = await onAdded(input)
@@ -140,11 +141,12 @@ export function AddSeriesDialog({
       setError(errorMessage(cause))
     } finally {
       setBusy(null)
+      setAdding('')
     }
   }
 
-  const addResult = (candidate: SeriesTitle) =>
-    add(candidate.imdbId ? { imdbId: candidate.imdbId, ...base } : { metadata: candidate, ...base })
+  const addResult = (candidate: SeriesTitle, key: string) =>
+    add(candidate.imdbId ? { imdbId: candidate.imdbId, ...base } : { metadata: candidate, ...base }, key)
 
   const addByImdb = () => {
     const id = imdbId.trim()
@@ -164,17 +166,14 @@ export function AddSeriesDialog({
   }
 
   const manualField = (key: keyof ManualFields, label: string, props: { type?: string } = {}) => (
-    <div className="space-y-2">
-      <label htmlFor={`tv-manual-${key}`} className="text-sm font-medium">
-        {label}
-      </label>
+    <Field label={label} htmlFor={`tv-manual-${key}`}>
       <Input
         id={`tv-manual-${key}`}
         type={props.type}
         value={fields[key]}
         onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
       />
-    </div>
+    </Field>
   )
 
   if (added) {
@@ -182,56 +181,56 @@ export function AddSeriesDialog({
     const offline = !added.metadata.imdbId
     return (
       <DialogShell
-        active={active}
+        open={active}
+        size="md"
         title={alreadyAdded ? 'Already in your library' : 'Series added'}
         description={`${added.metadata.year > 0 ? added.metadata.year : 'Year unknown'} · ${
           alreadyAdded ? 'no new entry was created' : 'added to your TV library'
         }`}
         onClose={onClose}
-      >
-        <div className="space-y-4 rounded-lg border border-border p-4">
-          <h3
-            id="tv-add-confirmation-title"
-            ref={confirmation}
-            tabIndex={-1}
-            className="font-heading text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {alreadyAdded ? `${title} is already in your library.` : `Added ${title}.`}
-          </h3>
-          <p role="status" className="text-sm text-muted-foreground">
-            {alreadyAdded
-              ? 'Nothing changed. Opening it shows its seasons and episodes, where you can pick a release yourself.'
-              : added.monitored
-                ? 'Automatic downloads are on for this series: missing aired episodes appear in Wanted and Constellarr searches indexers for them. Nothing is downloaded until a release matches.'
-                : 'Automatic downloads are off: nothing is searched or downloaded. The series waits in Wanted until you choose a release, and you can turn automatic downloads on later in its settings.'}
-          </p>
-          {!alreadyAdded && offline && (
-            <p className="text-sm text-muted-foreground">
-              This is an offline series, so no episodes came from a metadata provider. Open it to add seasons and
-              episodes by hand, then search for releases.
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Done
+            </Button>
             {(alreadyAdded || offline) && (
-              <Button size="sm" onClick={() => onOpenSeries(added.id)}>
+              <Button variant="outline" onClick={() => onOpenSeries(added.id)}>
                 Open series
               </Button>
             )}
-            <Button
-              size="sm"
-              variant={alreadyAdded || offline ? 'outline' : 'default'}
-              onClick={() => onSearchReleases(added)}
-            >
+            <Button variant={alreadyAdded || offline ? 'outline' : 'default'} onClick={() => onSearchReleases(added)}>
               <SearchIcon data-icon="inline-start" />
               Search releases
             </Button>
-            <Button size="sm" variant="ghost" onClick={onClose}>
-              Done
-            </Button>
+          </>
+        }
+      >
+        <div className="flex gap-4">
+          <Poster title={added.metadata.title} src={added.metadata.poster} kind="tv" className="aspect-[2/3] w-20 shrink-0 rounded-lg" />
+          <div className="min-w-0 space-y-2">
+            <h3
+              id="tv-add-confirmation-title"
+              ref={confirmation}
+              tabIndex={-1}
+              className="font-heading text-[15px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {alreadyAdded ? `${title} is already in your library.` : `Added ${title}.`}
+            </h3>
+            <p role="status" className="text-[13px] leading-relaxed text-muted-foreground">
+              {alreadyAdded
+                ? 'Nothing changed. Opening it shows its seasons and episodes, where you can pick a release yourself.'
+                : added.monitored
+                  ? 'Automatic downloads are on: missing aired episodes appear in Wanted and Constellarr searches indexers for them. Nothing downloads until a release matches.'
+                  : 'Automatic downloads are off: nothing is searched or downloaded. The series waits in Wanted until you choose a release, and you can turn automatic downloads on later in its settings.'}
+            </p>
+            {!alreadyAdded && offline && (
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                This is an offline series, so no episodes came from a metadata provider. Open it to add seasons and
+                episodes by hand, then search for releases.
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">Searching releases only lists candidates; nothing downloads until you confirm one.</p>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Searching releases only lists candidates; nothing downloads until you confirm one.
-          </p>
         </div>
       </DialogShell>
     )
@@ -239,54 +238,51 @@ export function AddSeriesDialog({
 
   return (
     <DialogShell
-      active={active}
+      open={active}
+      size="lg"
       title="Add series"
-      description="Add a series, then choose the episodes and releases to download."
+      description="Find a series, choose which episodes to download, then add it to your library."
       onClose={onClose}
     >
-      <div className="space-y-5">
-        <section className="space-y-3">
-          <h3 className="font-heading text-sm font-semibold">Search series metadata</h3>
-          <form
-            className="flex flex-col gap-2 sm:flex-row"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void search(1)
-            }}
-          >
+      <div className="space-y-6">
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void search(1)
+          }}
+        >
+          <div className="relative min-w-0 flex-1">
+            <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               autoFocus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Series title"
+              placeholder="Search by series title"
               aria-label="Search series metadata"
+              className="pl-9"
             />
-            <Button type="submit" disabled={!query.trim() || busy === 'search'}>
-              {busy === 'search' ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <SearchIcon data-icon="inline-start" />
-              )}
-              {busy === 'search' ? 'Searching…' : 'Search'}
-            </Button>
-          </form>
+          </div>
+          <Button type="submit" disabled={!query.trim() || busy === 'search'}>
+            {busy === 'search' ? <Spinner className="text-current" /> : <SearchIcon data-icon="inline-start" />}
+            {busy === 'search' ? 'Searching…' : 'Search'}
+          </Button>
+        </form>
 
-          <div className="space-y-3 rounded-lg border border-border p-3">
-            <Checkbox
-              id="tv-add-monitored"
-              label="Download automatically"
-              description={
-                options.monitored
-                  ? 'Constellarr searches indexers and downloads releases for this series later without asking again.'
-                  : undefined
-              }
-              checked={options.monitored}
-              onChange={(monitored) => setOptions({ ...options, monitored })}
-            />
-            {options.monitored && <div className="space-y-2 sm:max-w-xs">
-              <label htmlFor="tv-add-mode" className="text-sm font-medium">
-                Episodes to download
-              </label>
+        <div className="well space-y-4 p-4">
+          <Switch
+            id="tv-add-monitored"
+            label="Download automatically"
+            description={
+              options.monitored
+                ? 'Constellarr searches indexers and downloads matching releases without asking again.'
+                : 'Off: nothing is searched or downloaded until you choose a release or turn this on later.'
+            }
+            checked={options.monitored}
+            onChange={(monitored) => setOptions({ ...options, monitored })}
+          />
+          {options.monitored && (
+            <Field label="Episodes to download" htmlFor="tv-add-mode" hint={monitorModeHint(options.monitorMode)} className="sm:max-w-sm">
               <Select
                 id="tv-add-mode"
                 className="w-full"
@@ -299,180 +295,155 @@ export function AddSeriesDialog({
                   </option>
                 ))}
               </Select>
-            </div>}
-          </div>
-          {results === null ? (
-            <p className="text-sm text-muted-foreground">
-              Search by title to find a series.
-            </p>
-          ) : results.length === 0 ? (
-            <EmptyState>No series metadata on this page. Try another title or the next page.</EmptyState>
-          ) : (
-            <>
-              <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
-                {results.map((candidate) => {
-                  const genres = strings(candidate.genres)
-                  const rating = typeof candidate.rating === 'number' && candidate.rating > 0 ? candidate.rating.toFixed(1) : null
-                  return (
-                    <li
-                      key={`${candidate.imdbId}-${candidate.title}-${candidate.year}`}
-                      className="flex flex-wrap items-center gap-3 p-3"
-                    >
-                      <Poster
-                        title={candidate.title}
-                        poster={candidate.poster}
-                        className="h-16 w-11 shrink-0 rounded-sm"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium">
-                          {candidate.title || 'Untitled'}{' '}
-                          <span className="font-normal text-muted-foreground">
-                            {candidate.year > 0 ? candidate.year : 'Year unknown'}
-                          </span>
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {candidate.imdbId || 'No IMDb ID'}
-                          {rating ? ` · ${rating}/10` : ''}
-                          {candidate.totalSeasons && candidate.totalSeasons > 0
-                            ? ` · ${candidate.totalSeasons} season${candidate.totalSeasons === 1 ? '' : 's'}`
-                            : ''}
-                          {genres.length > 0 ? ` · ${genres.slice(0, 2).join(', ')}` : ''}
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        disabled={busy !== null}
-                        aria-label={`Add ${candidate.title || 'series'}`}
-                        onClick={() => void addResult(candidate)}
-                      >
-                        {busy === 'add' ? (
-                          <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                        ) : (
-                          <PlusIcon data-icon="inline-start" />
-                        )}
-                        Add
-                      </Button>
-                    </li>
-                  )
-                })}
-              </ul>
-              <div className="flex items-center justify-between gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page <= 1 || busy !== null}
-                  onClick={() => void search(page - 1)}
-                >
-                  <ChevronLeftIcon data-icon="inline-start" />
-                  Previous
-                </Button>
-                <span className="text-xs text-muted-foreground">Page {page}</span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={results.length === 0 || busy !== null}
-                  onClick={() => void search(page + 1)}
-                >
-                  Next
-                  <ChevronRightIcon data-icon="inline-end" />
-                </Button>
-              </div>
-            </>
+            </Field>
           )}
-          <p className="text-xs text-muted-foreground">
-            {options.monitored
-              ? 'Adding starts automatic downloads for the selected episodes.'
-              : 'Added series stay unsearched until you choose a release or turn on automatic downloads.'}
-          </p>
-        </section>
+        </div>
 
         {error && <ErrorNote>{error}</ErrorNote>}
 
-        <section className="space-y-3 border-t border-border pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={advanced}
-              aria-controls="tv-add-advanced"
-              onClick={() => setAdvanced((current) => !current)}
-            >
-              <Settings2Icon data-icon="inline-start" />
-              {advanced ? 'Hide advanced options' : 'Advanced options'}
-            </Button>
+        {busy === 'search' && results === null ? (
+          <div aria-busy="true" className="space-y-3">
+            <Skeleton className="h-20 w-full rounded-xl" />
+            <Skeleton className="h-20 w-full rounded-xl" />
           </div>
-          <p className="text-xs text-muted-foreground">
-            {canReadSettings
-              ? "New series use the server's default quality profile and root folder unless you change them."
-              : "Series use the server's default TV root folder and quality profile."}
-          </p>
-          {canReadSettings && roots.length === 0 && (
-            <p className="flex items-center gap-2 text-xs text-amber-300">
-              <CircleAlertIcon className="size-4 shrink-0" />
-              No TV root folder configured. Add one in{' '}
-              <a href="#storage" className="underline underline-offset-4">
-                Storage & Paths
-              </a>{' '}
-              so imports have a destination.
-            </p>
-          )}
-
-          {advanced && (
-            <div id="tv-add-advanced" className="space-y-5">
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {canReadSettings && (
-                  <div className="space-y-2">
-                    <label htmlFor="tv-add-profile" className="text-sm font-medium">
-                      Quality profile
-                    </label>
-                    <Select
-                      id="tv-add-profile"
-                      className="w-full"
-                      value={options.profileId}
-                      onChange={(event) => setOptions({ ...options, profileId: event.target.value })}
+        ) : results === null ? (
+          <EmptyState
+            icon={SearchIcon}
+            title="Search for a series"
+            description="Results come from the metadata catalog and show a poster, year, and season count."
+          />
+        ) : results.length === 0 ? (
+          <EmptyState
+            icon={SearchIcon}
+            title="No series on this page"
+            description="Try another title, or go to the next page."
+          />
+        ) : (
+          <div className="space-y-3">
+            <ListCard>
+              {results.map((candidate) => {
+                const genres = strings(candidate.genres)
+                const key = `${candidate.imdbId}-${candidate.title}-${candidate.year}`
+                return (
+                  <li key={key} className="flex gap-3 px-4 py-3">
+                    <Poster title={candidate.title} src={candidate.poster} kind="tv" className="aspect-[2/3] w-14 shrink-0 rounded-md" />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-sm font-semibold">
+                        {candidate.title || 'Untitled'}{' '}
+                        <span className="font-normal text-muted-foreground tabular-nums">{candidate.year > 0 ? candidate.year : 'Year unknown'}</span>
+                      </p>
+                      <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                        <Rating value={candidate.rating} />
+                        {(candidate.totalSeasons ?? 0) > 0 && (
+                          <span>
+                            {candidate.totalSeasons} season{candidate.totalSeasons === 1 ? '' : 's'}
+                          </span>
+                        )}
+                        {genres.length > 0 && <span>{genres.slice(0, 2).join(', ')}</span>}
+                        <span className="font-mono text-[11px] text-faint-foreground">{candidate.imdbId || 'No IMDb ID'}</span>
+                      </p>
+                      {candidate.plot && <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{candidate.plot}</p>}
+                    </div>
+                    <Button
+                      size="sm"
+                      className="self-center"
+                      disabled={busy !== null}
+                      aria-label={`Add ${candidate.title || 'series'}`}
+                      onClick={() => void addResult(candidate, key)}
                     >
-                      <option value="">Default</option>
-                      {profiles.map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                )}
-                {canReadSettings && (
-                  <div className="space-y-2">
-                    <label htmlFor="tv-add-root" className="text-sm font-medium">
-                      Root folder
-                    </label>
-                    <Select
-                      id="tv-add-root"
-                      className="w-full"
-                      value={options.rootId}
-                      onChange={(event) => setOptions({ ...options, rootId: event.target.value })}
-                    >
-                      <option value="">Default</option>
-                      {roots.map((root) => (
-                        <option key={root.id || root.path} value={root.id}>
-                          {root.path}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                )}
-                <div className="space-y-2">
-                  <label htmlFor="tv-add-tags" className="text-sm font-medium">
-                    Tags
-                  </label>
-                  <Input
-                    id="tv-add-tags"
-                    value={options.tags}
-                    placeholder="kids, anime"
-                    onChange={(event) => setOptions({ ...options, tags: event.target.value })}
-                  />
-                </div>
-              </div>
+                      {adding === key ? <Spinner className="text-current" /> : <PlusIcon data-icon="inline-start" />}
+                      Add
+                    </Button>
+                  </li>
+                )
+              })}
+            </ListCard>
+            <div className="flex items-center justify-between gap-2">
+              <Button size="sm" variant="outline" disabled={page <= 1 || busy !== null} onClick={() => void search(page - 1)}>
+                <ChevronLeftIcon data-icon="inline-start" />
+                Previous
+              </Button>
+              <span className="text-xs text-muted-foreground tabular-nums">Page {page}</span>
+              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void search(page + 1)}>
+                Next
+                <ChevronRightIcon data-icon="inline-end" />
+              </Button>
+            </div>
+          </div>
+        )}
 
+        {canReadSettings && roots.length === 0 && (
+          <Callout tone="warning">
+            No TV root folder is configured. Add one in{' '}
+            <a href="#storage" className="underline underline-offset-4">
+              Storage & Paths
+            </a>{' '}
+            so imports have a destination.
+          </Callout>
+        )}
+
+        <div className="space-y-3">
+          <Disclosure
+            icon={Settings2Icon}
+            title="Quality profile, root folder, and tags"
+            description={
+              canReadSettings
+                ? "New series use the server's default profile and root folder unless you change them."
+                : "Series use the server's default TV root folder and quality profile."
+            }
+          >
+            <div className="grid gap-4 sm:grid-cols-2">
+              {canReadSettings && (
+                <Field label="Quality profile" htmlFor="tv-add-profile">
+                  <Select
+                    id="tv-add-profile"
+                    className="w-full"
+                    value={options.profileId}
+                    onChange={(event) => setOptions({ ...options, profileId: event.target.value })}
+                  >
+                    <option value="">Default</option>
+                    {profiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>
+                        {profile.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              {canReadSettings && (
+                <Field label="Root folder" htmlFor="tv-add-root">
+                  <Select
+                    id="tv-add-root"
+                    className="w-full"
+                    value={options.rootId}
+                    onChange={(event) => setOptions({ ...options, rootId: event.target.value })}
+                  >
+                    <option value="">Default</option>
+                    {roots.map((root) => (
+                      <option key={root.id || root.path} value={root.id}>
+                        {root.path}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              <Field label="Tags" htmlFor="tv-add-tags" hint="Comma separated." className="sm:col-span-2">
+                <Input
+                  id="tv-add-tags"
+                  value={options.tags}
+                  placeholder="kids, anime"
+                  onChange={(event) => setOptions({ ...options, tags: event.target.value })}
+                />
+              </Field>
+            </div>
+          </Disclosure>
+
+          <Disclosure
+            icon={PencilLineIcon}
+            title="Add manually"
+            description="By IMDb ID, or as an offline series that no metadata provider lists."
+          >
+            <div className="space-y-6">
               <div className="space-y-3">
                 <h4 className="font-heading text-sm font-semibold">Add by IMDb ID</h4>
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -481,26 +452,22 @@ export function AddSeriesDialog({
                     onChange={(event) => setImdbId(event.target.value)}
                     placeholder="tt0944947"
                     aria-label="IMDb ID"
-                    className="sm:max-w-xs"
+                    className="font-mono sm:max-w-xs"
                   />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy !== null || !imdbId.trim()}
-                    onClick={() => void addByImdb()}
-                  >
+                  <Button variant="outline" disabled={busy !== null || !imdbId.trim()} onClick={() => void addByImdb()}>
                     <PlusIcon data-icon="inline-start" />
                     Add by IMDb ID
                   </Button>
                 </div>
               </div>
 
-              <div className="space-y-3">
-                <h4 className="font-heading text-sm font-semibold">Offline series</h4>
-                <p className="text-xs text-muted-foreground">
-                  Use this when there is no metadata provider or the series is not listed. Episodes are matched
-                  manually after adding.
-                </p>
+              <div className="space-y-3 border-t border-border pt-5">
+                <div className="space-y-0.5">
+                  <h4 className="font-heading text-sm font-semibold">Offline series</h4>
+                  <p className="text-xs text-muted-foreground">
+                    Episodes are matched manually after adding. A title is required; every other field is optional.
+                  </p>
+                </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   {manualField('title', 'Title')}
                   {manualField('year', 'Year', { type: 'number' })}
@@ -509,16 +476,15 @@ export function AddSeriesDialog({
                   <div className="sm:col-span-2">{manualField('poster', 'Poster URL (optional)', { type: 'url' })}</div>
                 </div>
                 <div className="flex justify-end">
-                  <Button size="sm" disabled={busy !== null || !fields.title.trim()} onClick={() => void addManual()}>
+                  <Button variant="outline" disabled={busy !== null || !fields.title.trim()} onClick={() => void addManual()}>
                     <PlusIcon data-icon="inline-start" />
                     Add offline series
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">A title is required; every other field is optional.</p>
               </div>
             </div>
-          )}
-        </section>
+          </Disclosure>
+        </div>
       </div>
     </DialogShell>
   )

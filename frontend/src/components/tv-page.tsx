@@ -1,59 +1,64 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
+  ActivityIcon,
   ArrowDownIcon,
   ArrowUpIcon,
+  CalendarDaysIcon,
   CalendarIcon,
+  CheckCheckIcon,
+  CheckIcon,
   CircleAlertIcon,
   FolderSearchIcon,
+  HistoryIcon,
   LayoutGridIcon,
-  ListIcon,
+  LibraryIcon,
   ListFilterIcon,
-  LoaderCircleIcon,
-  PencilIcon,
+  ListIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
-  StarIcon,
+  SearchXIcon,
+  SlidersHorizontalIcon,
+  TargetIcon,
+  TvIcon,
   XIcon,
 } from 'lucide-react'
-import { PageHeading } from '@/components/app-shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Callout, EmptyState, ErrorNote, LoadingState, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { PosterCard, PosterGrid, Rating } from '@/components/ui/media'
+import { PageHeader, SectionHeader, Toolbar } from '@/components/ui/page'
+import { Poster } from '@/components/ui/poster'
+import { Select } from '@/components/ui/select'
+import { Segmented, Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { AddSeriesDialog } from '@/components/tv-add-dialog'
 import { SeriesDetailDialog } from '@/components/tv-detail-dialog'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { ScanDialog } from '@/components/tv-scan-dialog'
-import {
-  EmptyState,
-  ErrorNote,
-  LoadingNote,
-  Notice,
-  Poster,
-  Progress,
-  Section,
-  Select,
-  SeriesStatusBadge,
-  StatusBadge,
-} from '@/components/tv-ui'
+import { EpisodeProgress, HistoryBadge, ListCard, SeriesStatusBadge, StatusBadge } from '@/components/tv-ui'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { moviesApi, type MovieProfile } from '@/lib/movies-api'
+import { clearRouteQuery, readRouteQuery, routeOf } from '@/lib/navigation'
 import { QualityProfilesTab } from '@/components/movies-page'
 import {
   activeStatuses,
   airDateValue,
   bestFile,
   detailFetchLimit,
+  episodeCode,
   formatDate,
   formatDateTime,
   manualWantedRows,
   monitorModes,
   ratingText,
-  seasonLabel,
   seriesNeedsAttention,
   splitList,
   stateKey,
@@ -146,6 +151,164 @@ function compareSeries(a: Series, b: Series, field: SortField, ascending: boolea
   return ascending ? result : -result
 }
 
+const emptyBulk = { monitored: 'keep', monitorMode: 'keep', profileId: 'keep', rootId: 'keep', tags: '', clearTags: false }
+
+function BulkBar({
+  count,
+  profiles,
+  roots,
+  onClear,
+  onApply,
+}: {
+  count: number
+  profiles: MovieProfile[]
+  roots: RootFolder[]
+  onClear: () => void
+  onApply: (input: Omit<BulkSeriesInput, 'ids'>) => Promise<void>
+}) {
+  const [values, setValues] = useState(emptyBulk)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const apply = async () => {
+    const input: Omit<BulkSeriesInput, 'ids'> = {}
+    if (values.monitored !== 'keep') input.monitored = values.monitored === 'monitored'
+    if (values.monitorMode !== 'keep') input.monitorMode = values.monitorMode
+    if (values.profileId !== 'keep') input.profileId = values.profileId
+    if (values.rootId !== 'keep') input.rootId = values.rootId
+    if (values.clearTags) input.tags = []
+    else if (values.tags.trim()) input.tags = splitList(values.tags)
+    if (Object.keys(input).length === 0) {
+      setOpen(true)
+      setError('Choose at least one change to apply.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await onApply(input)
+    } catch (cause) {
+      setError(errorMessage(cause))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label="Bulk actions"
+      className="sticky bottom-[calc(96px+env(safe-area-inset-bottom))] z-20 rounded-xl border border-border-strong bg-popover/95 p-3 shadow-overlay backdrop-blur-md lg:bottom-4"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="px-1 text-sm font-semibold tabular-nums">{count} selected</p>
+        <Button variant="ghost" size="sm" onClick={onClear}>
+          Clear selection
+        </Button>
+        <div className="ml-auto flex items-center gap-2">
+          <Button variant="outline" size="sm" className="lg:hidden" aria-expanded={open} aria-controls="tv-bulk-fields" onClick={() => setOpen((current) => !current)}>
+            <SlidersHorizontalIcon data-icon="inline-start" />
+            Settings
+          </Button>
+          <Button size="sm" disabled={busy} onClick={() => void apply()}>
+            {busy ? <Spinner className="text-current" /> : <CheckIcon data-icon="inline-start" />}
+            Apply to selected
+          </Button>
+        </div>
+      </div>
+      <div id="tv-bulk-fields" className={cn(open ? 'grid' : 'hidden', 'mt-3 gap-2 sm:grid-cols-2 lg:grid lg:grid-cols-5')}>
+        <Select
+          aria-label="Bulk automatic downloads"
+          value={values.monitored}
+          onChange={(event) => setValues({ ...values, monitored: event.target.value })}
+        >
+          <option value="keep">Downloads: keep</option>
+          <option value="monitored">Downloads: on</option>
+          <option value="unmonitored">Downloads: off</option>
+        </Select>
+        <Select
+          aria-label="Bulk episodes to download"
+          value={values.monitorMode}
+          onChange={(event) => setValues({ ...values, monitorMode: event.target.value })}
+        >
+          <option value="keep">Episodes: keep</option>
+          {monitorModes.map((mode) => (
+            <option key={mode.value} value={mode.value}>
+              Episodes: {mode.label}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Bulk quality profile"
+          value={values.profileId}
+          onChange={(event) => setValues({ ...values, profileId: event.target.value })}
+          disabled={profiles.length === 0}
+        >
+          <option value="keep">Profile: keep</option>
+          {profiles.map((item) => (
+            <option key={item.id} value={item.id}>
+              Profile: {item.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Bulk root folder"
+          value={values.rootId}
+          onChange={(event) => setValues({ ...values, rootId: event.target.value })}
+          disabled={roots.length === 0}
+        >
+          <option value="keep">Root folder: keep</option>
+          {roots.map((root) => (
+            <option key={root.id || root.path} value={root.id}>
+              Root: {root.path}
+            </option>
+          ))}
+        </Select>
+        <div className="flex items-center gap-3">
+          <Input
+            value={values.tags}
+            onChange={(event) => setValues({ ...values, tags: event.target.value, clearTags: false })}
+            placeholder="Set tags"
+            aria-label="Bulk tags"
+          />
+          <Checkbox
+            label="Clear tags"
+            checked={values.clearTags}
+            onChange={(clearTags) => setValues({ ...values, clearTags, tags: '' })}
+            className="shrink-0"
+          />
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="mt-2 px-1 text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function LibrarySkeleton() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-6">
+      <LoadingState className="sr-only">Loading TV library…</LoadingState>
+      <div className="flex gap-2">
+        <Skeleton className="h-9 w-full max-w-sm rounded-lg" />
+        <Skeleton className="hidden h-9 w-44 rounded-lg sm:block" />
+      </div>
+      <PosterGrid>
+        {Array.from({ length: 10 }, (_, index) => (
+          <div key={index} className="space-y-2.5">
+            <Skeleton className="aspect-[2/3] w-full rounded-xl" />
+            <Skeleton className="h-3.5 w-3/4" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+        ))}
+      </PosterGrid>
+    </div>
+  )
+}
+
 function LibraryView({
   series,
   profiles,
@@ -181,16 +344,6 @@ function LibraryView({
   const [ascending, setAscending] = useState(false)
   const [view, setView] = useState<'grid' | 'table'>('grid')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [bulk, setBulk] = useState({
-    monitored: 'keep',
-    monitorMode: 'keep',
-    profileId: 'keep',
-    rootId: 'keep',
-    tags: '',
-    clearTags: false,
-  })
-  const [bulkBusy, setBulkBusy] = useState(false)
-  const [bulkError, setBulkError] = useState('')
   const [bulkNotice, setBulkNotice] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
 
@@ -204,14 +357,14 @@ function LibraryView({
     [series],
   )
 
+  // Status sits in the main toolbar; the badge on the Filters button counts only the secondary filters.
   const filterCount =
     (monitor !== 'all' ? 1 : 0) +
-    (status !== 'all' ? 1 : 0) +
     (genre !== 'all' ? 1 : 0) +
     (cast !== 'all' ? 1 : 0) +
     (profile !== 'all' ? 1 : 0) +
-    (ratingMin.trim() ? 1 : 0) +
-    (ratingMax.trim() ? 1 : 0)
+    (ratingMin.trim() || ratingMax.trim() ? 1 : 0)
+  const filtered = filterCount > 0 || status !== 'all'
 
   const clearFilters = () => {
     setMonitor('all')
@@ -248,77 +401,60 @@ function LibraryView({
     const ids = new Set(series.map((item) => item.id))
     return new Set([...selectedIds].filter((id) => ids.has(id)))
   }, [selectedIds, series])
+  const allVisibleSelected = visible.length > 0 && visible.every((item) => selected.has(item.id))
 
-  const toggle = (id: string) =>
+  const select = (id: string, on: boolean) =>
     setSelectedIds((previous) => {
       const next = new Set(previous)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (on) next.add(id)
+      else next.delete(id)
       return next
     })
 
-  const applyBulk = async () => {
-    if (selected.size === 0) return
-    const input: BulkSeriesInput = { ids: [...selected] }
-    if (bulk.monitored !== 'keep') input.monitored = bulk.monitored === 'monitored'
-    if (bulk.monitorMode !== 'keep') input.monitorMode = bulk.monitorMode
-    if (bulk.profileId !== 'keep') input.profileId = bulk.profileId
-    if (bulk.rootId !== 'keep') input.rootId = bulk.rootId
-    if (bulk.clearTags) input.tags = []
-    else if (bulk.tags.trim()) input.tags = splitList(bulk.tags)
-    if (Object.keys(input).length === 1) {
-      setBulkError('Choose at least one change to apply.')
-      return
-    }
-    setBulkBusy(true)
-    setBulkError('')
-    setBulkNotice('')
-    try {
-      await onBulk(input)
-      setBulkNotice(`Updated ${selected.size} series.`)
-      setSelectedIds(new Set())
-      setBulk({ monitored: 'keep', monitorMode: 'keep', profileId: 'keep', rootId: 'keep', tags: '', clearTags: false })
-    } catch (cause) {
-      setBulkError(errorMessage(cause))
-    } finally {
-      setBulkBusy(false)
-    }
+  const toggleVisible = () => setSelectedIds(allVisibleSelected ? new Set() : new Set(visible.map((item) => item.id)))
+
+  const applyBulk = async (input: Omit<BulkSeriesInput, 'ids'>) => {
+    await onBulk({ ids: [...selected], ...input })
+    setBulkNotice(`Updated ${selected.size} series.`)
+    setSelectedIds(new Set())
   }
 
   if (series.length === 0) {
     return (
-      <EmptyState>
-        <div className="space-y-3">
-          <p className="text-sm">
-            {canWrite
-              ? 'Your TV library is empty. Add a series, or scan an existing folder to match files to episodes.'
-              : 'Your TV library is empty. An administrator or operator can add series and scan folders.'}
-          </p>
-          {canWrite && (
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={onAdd}>
+      <EmptyState
+        icon={TvIcon}
+        title="Your TV library is empty"
+        description={
+          canWrite
+            ? 'Add a series to start tracking its episodes, or scan a folder to match files you already have.'
+            : 'An administrator or operator can add series and scan folders.'
+        }
+        action={
+          canWrite && (
+            <>
+              <Button onClick={onAdd}>
                 <PlusIcon data-icon="inline-start" />
                 Add series
               </Button>
               {canReadSettings && (
-                <Button size="sm" variant="outline" onClick={onScan}>
+                <Button variant="outline" onClick={onScan}>
                   <FolderSearchIcon data-icon="inline-start" />
                   Scan library
                 </Button>
               )}
-            </div>
-          )}
-        </div>
-      </EmptyState>
+            </>
+          )
+        }
+      />
     )
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-52 flex-1 sm:max-w-xs">
+      <Toolbar>
+        <div className="relative min-w-0 basis-full sm:max-w-sm sm:flex-1 sm:basis-64">
           <SearchIcon
-            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
           />
           <Input
@@ -326,14 +462,28 @@ function LibraryView({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search title, cast, genre, tag…"
             aria-label="Search series"
-            className="pl-8"
+            className="pl-9"
           />
         </div>
-        <div className="ml-auto flex items-center gap-2">
-          <label htmlFor="tv-sort" className="text-sm text-muted-foreground">
-            Sort
-          </label>
-          <Select id="tv-sort" value={sort} onChange={(event) => setSort(event.target.value as SortField)}>
+        <Select aria-label="Filter by status" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={status} onChange={(event) => setStatus(event.target.value)}>
+          <option value="all">All statuses</option>
+          {statusOptions.map((value) => (
+            <option key={value} value={value}>
+              {statusLabel(value)}
+            </option>
+          ))}
+        </Select>
+        <Button variant="outline" aria-expanded={filtersOpen} aria-controls="tv-library-filters" onClick={() => setFiltersOpen((open) => !open)}>
+          <ListFilterIcon data-icon="inline-start" />
+          Filters
+          {filterCount > 0 && (
+            <Badge variant="solid" aria-label={`${filterCount} active`} className="h-4 min-w-4 px-1 tabular-nums">
+              {filterCount}
+            </Badge>
+          )}
+        </Button>
+        <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+          <Select aria-label="Sort by" className="min-w-0 flex-1 sm:w-36 sm:flex-none" value={sort} onChange={(event) => setSort(event.target.value as SortField)}>
             {sortFields.map((field) => (
               <option key={field.value} value={field.value}>
                 {field.label}
@@ -342,255 +492,183 @@ function LibraryView({
           </Select>
           <Button
             variant="outline"
-            size="icon-sm"
+            size="icon"
             aria-label={ascending ? 'Sort descending' : 'Sort ascending'}
             aria-pressed={ascending}
             onClick={() => setAscending((current) => !current)}
           >
             {ascending ? <ArrowUpIcon /> : <ArrowDownIcon />}
           </Button>
-          <div className="flex items-center rounded-md border border-border p-0.5">
-            <Button
-              variant={view === 'grid' ? 'secondary' : 'ghost'}
-              size="icon-xs"
-              aria-label="Poster grid"
-              aria-pressed={view === 'grid'}
-              onClick={() => setView('grid')}
-            >
-              <LayoutGridIcon />
-            </Button>
-            <Button
-              variant={view === 'table' ? 'secondary' : 'ghost'}
-              size="icon-xs"
-              aria-label="Table view"
-              aria-pressed={view === 'table'}
-              onClick={() => setView('table')}
-            >
-              <ListIcon />
-            </Button>
-          </div>
+          <Segmented
+            label="Library view"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'grid', label: 'Poster grid', icon: LayoutGridIcon, iconOnly: true },
+              { value: 'table', label: 'Table view', icon: ListIcon, iconOnly: true },
+            ]}
+          />
         </div>
-      </div>
+      </Toolbar>
 
-      <div className="flex items-center justify-between sm:hidden">
-        <span className="text-sm text-muted-foreground" role="status">{visible.length} series</span>
-        <Button size="sm" variant="outline" aria-expanded={filtersOpen} aria-controls="tv-library-filters" onClick={() => setFiltersOpen((open) => !open)}>
-          <ListFilterIcon data-icon="inline-start" />
-          Filters{filterCount > 0 ? ` (${filterCount})` : ''}
-        </Button>
-      </div>
-      <div id="tv-library-filters" className={cn(filtersOpen ? 'grid' : 'hidden', 'gap-2 rounded-lg border border-border p-3 sm:grid sm:grid-cols-2 lg:grid-cols-4')}>
-        <div className="space-y-1.5">
-          <label htmlFor="tv-filter-monitor" className="text-xs font-medium text-muted-foreground">
-            Automatic downloads
-          </label>
-          <Select
-            id="tv-filter-monitor"
-            className="w-full"
-            value={monitor}
-            onChange={(event) => setMonitor(event.target.value)}
-          >
-            <option value="all">All series</option>
-            <option value="monitored">Downloading automatically</option>
-            <option value="unmonitored">Manual only</option>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="tv-filter-status" className="text-xs font-medium text-muted-foreground">
-            Status
-          </label>
-          <Select
-            id="tv-filter-status"
-            className="w-full"
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
-          >
-            <option value="all">All statuses</option>
-            {statusOptions.map((value) => (
-              <option key={value} value={value}>
-                {statusLabel(value)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="tv-filter-genre" className="text-xs font-medium text-muted-foreground">
-            Genre
-          </label>
-          <Select id="tv-filter-genre" className="w-full" value={genre} onChange={(event) => setGenre(event.target.value)}>
-            <option value="all">Any genre</option>
-            {genreOptions.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="tv-filter-cast" className="text-xs font-medium text-muted-foreground">
-            Cast
-          </label>
-          <Select id="tv-filter-cast" className="w-full" value={cast} onChange={(event) => setCast(event.target.value)}>
-            <option value="all">Any cast member</option>
-            {castOptions.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="tv-filter-rating-min" className="text-xs font-medium text-muted-foreground">
-            IMDb rating min
-          </label>
-          <Input
-            id="tv-filter-rating-min"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
-            inputMode="decimal"
-            placeholder="Any"
-            value={ratingMin}
-            onChange={(event) => setRatingMin(event.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="tv-filter-rating-max" className="text-xs font-medium text-muted-foreground">
-            IMDb rating max
-          </label>
-          <Input
-            id="tv-filter-rating-max"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
-            inputMode="decimal"
-            placeholder="Any"
-            value={ratingMax}
-            onChange={(event) => setRatingMax(event.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="tv-filter-profile" className="text-xs font-medium text-muted-foreground">
-            Quality profile
-          </label>
-          <Select
-            id="tv-filter-profile"
-            className="w-full"
-            value={profile}
-            onChange={(event) => setProfile(event.target.value)}
-            disabled={profiles.length === 0}
-          >
-            <option value="all">All profiles</option>
-            {profiles.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="flex items-end gap-2">
-          <span className="text-sm text-muted-foreground" role="status">
-            {visible.length === series.length
-              ? `${series.length} series`
-              : `${visible.length} of ${series.length} series`}
-          </span>
-          {filterCount > 0 && (
-            <Button variant="outline" size="sm" className="ml-auto" onClick={clearFilters}>
-              <XIcon data-icon="inline-start" />
-              Clear filters
-            </Button>
+      {filtersOpen && (
+        <div id="tv-library-filters" className="well grid gap-x-4 gap-y-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+          <Field label="Automatic downloads" htmlFor="tv-filter-monitor">
+            <Select id="tv-filter-monitor" className="w-full" value={monitor} onChange={(event) => setMonitor(event.target.value)}>
+              <option value="all">All series</option>
+              <option value="monitored">Downloading automatically</option>
+              <option value="unmonitored">Manual only</option>
+            </Select>
+          </Field>
+          <Field label="Genre" htmlFor="tv-filter-genre">
+            <Select id="tv-filter-genre" className="w-full" value={genre} onChange={(event) => setGenre(event.target.value)}>
+              <option value="all">Any genre</option>
+              {genreOptions.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Cast" htmlFor="tv-filter-cast">
+            <Select id="tv-filter-cast" className="w-full" value={cast} onChange={(event) => setCast(event.target.value)}>
+              <option value="all">Any cast member</option>
+              {castOptions.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Quality profile" htmlFor="tv-filter-profile">
+            <Select
+              id="tv-filter-profile"
+              className="w-full"
+              value={profile}
+              onChange={(event) => setProfile(event.target.value)}
+              disabled={profiles.length === 0}
+            >
+              <option value="all">All profiles</option>
+              {profiles.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="IMDb rating" htmlFor="tv-filter-rating-min">
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                id="tv-filter-rating-min"
+                type="number"
+                min="0"
+                max="10"
+                step="0.1"
+                inputMode="decimal"
+                placeholder="Min"
+                value={ratingMin}
+                onChange={(event) => setRatingMin(event.target.value)}
+              />
+              <Input
+                type="number"
+                min="0"
+                max="10"
+                step="0.1"
+                inputMode="decimal"
+                placeholder="Max"
+                aria-label="Maximum IMDb rating"
+                value={ratingMax}
+                onChange={(event) => setRatingMax(event.target.value)}
+              />
+            </div>
+          </Field>
+          {filtered && (
+            <div className="flex justify-end sm:col-span-full">
+              <Button variant="ghost" size="sm" onClick={clearFilters}>
+                <XIcon data-icon="inline-start" />
+                Clear filters
+              </Button>
+            </div>
           )}
         </div>
+      )}
+
+      {bulkNotice && <Callout tone="success">{bulkNotice}</Callout>}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p role="status" className="text-[13px] text-muted-foreground tabular-nums">
+          {visible.length === series.length ? `${series.length} series` : `${visible.length} of ${series.length} series`}
+        </p>
+        {canWrite && visible.length > 0 && (
+          <Button variant="ghost" size="sm" onClick={toggleVisible}>
+            <CheckCheckIcon data-icon="inline-start" />
+            {allVisibleSelected ? 'Clear selection' : 'Select all'}
+          </Button>
+        )}
       </div>
 
       {visible.length === 0 ? (
-        <EmptyState>No series match the current search and filters.</EmptyState>
+        <EmptyState
+          icon={SearchXIcon}
+          title="No series match"
+          description="Try a different search, or relax the filters."
+          action={
+            filtered && (
+              <Button variant="outline" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            )
+          }
+        />
       ) : view === 'grid' ? (
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <PosterGrid>
           {visible.map((item) => {
             const rating = ratingText(item.metadata.rating)
             const next = nextAirdates.get(item.id)
             return (
-              <li key={item.id}>
-                <div
-                  className={cn(
-                    'group/card relative flex flex-col gap-0 overflow-hidden rounded-xl bg-card text-sm text-card-foreground shadow-xs ring-1 ring-foreground/10',
-                    selected.has(item.id) && 'ring-2 ring-primary',
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onOpen(item.id)}
-                    className="block w-full text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    aria-label={`Open ${item.metadata.title || 'series'} details`}
-                  >
-                    <Poster title={item.metadata.title} poster={item.metadata.poster} className="aspect-2/3 w-full" />
-                    <div className="space-y-1.5 p-3">
-                      <p className="truncate text-sm font-medium" title={item.metadata.title}>
-                        {item.metadata.title || 'Untitled'}
-                      </p>
-                      <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>{item.metadata.year > 0 ? item.metadata.year : 'Year unknown'}</span>
-                        {rating && (
-                          <span className="inline-flex items-center gap-1">
-                            <StarIcon className="size-3" aria-hidden="true" />
-                            {rating}
-                          </span>
-                        )}
-                      </p>
-                      <SeriesStatusBadge series={item} />
-                      <Progress series={item} />
-                      <p className="text-xs text-muted-foreground">
-                        {next !== undefined ? `Next ${formatDate(next)}` : 'No upcoming episode'}
-                      </p>
-                    </div>
-                  </button>
-                  {canWrite && (
-                    <span className="absolute top-2 left-2 rounded-md bg-background/85 p-1">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-primary"
-                        checked={selected.has(item.id)}
-                        onChange={() => toggle(item.id)}
-                        aria-label={`Select ${item.metadata.title || 'series'}`}
-                      />
-                    </span>
-                  )}
-                </div>
-              </li>
+              <PosterCard
+                key={item.id}
+                kind="tv"
+                title={item.metadata.title || 'Untitled'}
+                poster={item.metadata.poster}
+                onOpen={() => onOpen(item.id)}
+                selectable={canWrite}
+                selected={selected.has(item.id)}
+                selectionActive={selected.size > 0}
+                onSelectedChange={(on) => select(item.id, on)}
+                badge={<SeriesStatusBadge series={item} overlay />}
+                meta={
+                  <>
+                    <span>{item.metadata.year > 0 ? item.metadata.year : 'Year unknown'}</span>
+                    {rating && <span aria-hidden="true" className="text-faint-foreground">·</span>}
+                    <Rating value={item.metadata.rating} />
+                  </>
+                }
+                footer={
+                  <div className="space-y-1">
+                    <EpisodeProgress series={item} />
+                    {next !== undefined && <p className="text-xs text-muted-foreground">Next episode {formatDate(next)}</p>}
+                  </div>
+                }
+              />
             )
           })}
-        </ul>
+        </PosterGrid>
       ) : (
-        <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
-          <table className="w-full min-w-[64rem] border-collapse text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+        <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-raised">
+          <table className="w-full min-w-[60rem] border-collapse text-[13px]">
+            <thead className="border-b border-border text-left">
               <tr>
                 {canWrite && (
-                  <th scope="col" className="w-10 px-3 py-2">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-primary"
-                      checked={visible.length > 0 && selected.size === visible.length}
-                      onChange={() =>
-                        setSelectedIds((previous) =>
-                          previous.size === visible.length ? new Set() : new Set(visible.map((item) => item.id)),
-                        )
-                      }
-                      aria-label="Select all visible series"
-                    />
+                  <th scope="col" className="w-10 px-3 py-2.5">
+                    <CheckboxInput checked={allVisibleSelected} onChange={toggleVisible} aria-label="Select all visible series" />
                   </th>
                 )}
-                <th scope="col" className="px-3 py-2 font-medium">Title</th>
-                <th scope="col" className="px-3 py-2 font-medium">Status</th>
-                <th scope="col" className="px-3 py-2 font-medium">Progress</th>
-                <th scope="col" className="px-3 py-2 font-medium">Next air date</th>
-                <th scope="col" className="px-3 py-2 font-medium">Rating</th>
-                <th scope="col" className="px-3 py-2 font-medium">Automatic downloads</th>
-                <th scope="col" className="px-3 py-2 font-medium">Profile</th>
-                <th scope="col" className="px-3 py-2 font-medium">Tags</th>
+                {['Title', 'Status', 'Progress', 'Next air date', 'Rating', 'Automatic downloads', 'Profile', 'Tags'].map((heading) => (
+                  <th key={heading} scope="col" className="eyebrow px-3 py-2.5">
+                    {heading}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -599,14 +677,12 @@ function LibraryView({
                 const next = nextAirdates.get(item.id)
                 const profileName = profiles.find((entry) => entry.id === item.profileId)?.name || item.profileId || 'Default'
                 return (
-                  <tr key={item.id} className="align-top">
+                  <tr key={item.id} className="align-middle transition-colors hover:bg-white/[0.025]">
                     {canWrite && (
                       <td className="px-3 py-2.5">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-primary"
+                        <CheckboxInput
                           checked={selected.has(item.id)}
-                          onChange={() => toggle(item.id)}
+                          onChange={(event) => select(item.id, event.target.checked)}
                           aria-label={`Select ${item.metadata.title || 'series'}`}
                         />
                       </td>
@@ -615,15 +691,11 @@ function LibraryView({
                       <button
                         type="button"
                         onClick={() => onOpen(item.id)}
-                        className="flex items-start gap-2 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        className="flex items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                       >
-                        <Poster
-                          title={item.metadata.title}
-                          poster={item.metadata.poster}
-                          className="h-12 w-8 shrink-0 rounded-sm"
-                        />
+                        <Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" className="h-12 w-8 shrink-0 rounded" />
                         <span className="min-w-0">
-                          <span className="block font-medium">{item.metadata.title || 'Untitled'}</span>
+                          <span className="block font-semibold">{item.metadata.title || 'Untitled'}</span>
                           <span className="block text-xs text-muted-foreground">
                             {item.metadata.year > 0 ? item.metadata.year : 'Year unknown'}
                             {item.metadata.imdbId ? ` · ${item.metadata.imdbId}` : ''}
@@ -634,20 +706,18 @@ function LibraryView({
                     <td className="px-3 py-2.5">
                       <SeriesStatusBadge series={item} />
                     </td>
-                    <td className="px-3 py-2.5">
-                      <Progress series={item} />
+                    <td className="w-48 px-3 py-2.5">
+                      <EpisodeProgress series={item} />
                     </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">
-                      {next !== undefined ? formatDate(next) : 'None'}
-                    </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{rating ?? 'Unknown'}</td>
+                    <td className="px-3 py-2.5 text-muted-foreground tabular-nums">{next !== undefined ? formatDate(next) : 'None'}</td>
+                    <td className="px-3 py-2.5 text-muted-foreground tabular-nums">{rating ?? 'Unknown'}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{item.monitored ? 'Automatic' : 'Manual'}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{profileName}</td>
                     <td className="px-3 py-2.5">
                       {tagsOf(item).length > 0 ? (
                         <span className="flex flex-wrap gap-1">
                           {tagsOf(item).map((tag) => (
-                            <Badge key={tag} variant="outline">
+                            <Badge key={tag} variant="neutral">
                               {tag}
                             </Badge>
                           ))}
@@ -665,98 +735,7 @@ function LibraryView({
       )}
 
       {canWrite && selected.size > 0 && (
-        <div className="sticky bottom-3 z-10 flex flex-col gap-3 rounded-xl border border-border bg-card/95 p-3 shadow-lg backdrop-blur">
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm font-medium">{selected.size} selected</p>
-            <Button variant="ghost" size="sm" onClick={() => setSelectedIds(new Set())}>
-              Clear selection
-            </Button>
-            {bulkNotice && (
-              <span role="status" className="text-xs text-emerald-400">
-                {bulkNotice}
-              </span>
-            )}
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-            <Select
-              aria-label="Bulk automatic downloads"
-              value={bulk.monitored}
-              onChange={(event) => setBulk({ ...bulk, monitored: event.target.value })}
-            >
-              <option value="keep">Automatic downloads: keep</option>
-              <option value="monitored">Automatic downloads: on</option>
-              <option value="unmonitored">Automatic downloads: off</option>
-            </Select>
-            <Select
-              aria-label="Bulk episodes to download"
-              value={bulk.monitorMode}
-              onChange={(event) => setBulk({ ...bulk, monitorMode: event.target.value })}
-            >
-              <option value="keep">Episodes to download: keep</option>
-              {monitorModes.map((mode) => (
-                <option key={mode.value} value={mode.value}>
-                  Episodes to download: {mode.label}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label="Bulk quality profile"
-              value={bulk.profileId}
-              onChange={(event) => setBulk({ ...bulk, profileId: event.target.value })}
-              disabled={profiles.length === 0}
-            >
-              <option value="keep">Profile: keep</option>
-              {profiles.map((item) => (
-                <option key={item.id} value={item.id}>
-                  Profile: {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label="Bulk root folder"
-              value={bulk.rootId}
-              onChange={(event) => setBulk({ ...bulk, rootId: event.target.value })}
-              disabled={roots.length === 0}
-            >
-              <option value="keep">Root folder: keep</option>
-              {roots.map((root) => (
-                <option key={root.id || root.path} value={root.id}>
-                  Root: {root.path}
-                </option>
-              ))}
-            </Select>
-            <Input
-              value={bulk.tags}
-              onChange={(event) => setBulk({ ...bulk, tags: event.target.value, clearTags: false })}
-              placeholder="Tags (comma separated)"
-              aria-label="Bulk tags"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                checked={bulk.clearTags}
-                onChange={(event) => setBulk({ ...bulk, clearTags: event.target.checked, tags: '' })}
-              />
-              Clear tags
-            </label>
-            <Button size="sm" className="ml-auto" disabled={bulkBusy} onClick={() => void applyBulk()}>
-              {bulkBusy ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <PencilIcon data-icon="inline-start" />
-              )}
-              Apply to selected
-            </Button>
-          </div>
-          {bulkError && (
-            <p role="alert" className="text-sm text-destructive">
-              {bulkError}
-            </p>
-          )}
-        </div>
+        <BulkBar count={selected.size} profiles={profiles} roots={roots} onClear={() => setSelectedIds(new Set())} onApply={applyBulk} />
       )}
     </div>
   )
@@ -779,56 +758,49 @@ function WantedItem({
   const at = airDateValue(episode.airDate)
   const upgrade = episode.status === 'cutoff-unmet'
   const current = bestFile(episode)
-  const context = `${item.metadata.title || 'Series'} ${seasonLabel(episode.season)} episode ${episode.number}`
+  const context = `${item.metadata.title || 'Series'} ${episodeCode(episode)}`
   return (
-    <li className="flex flex-wrap items-center gap-3 p-3">
-      <Poster title={item.metadata.title} poster={item.metadata.poster} className="h-14 w-10 shrink-0 rounded-sm" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">
-          {item.metadata.title || 'Untitled'}
-          <span className="font-normal text-muted-foreground">
-            {' '}
-            · {seasonLabel(episode.season)} episode {episode.number}
-          </span>
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+      <Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" className="h-14 w-10 shrink-0 rounded-md" />
+      <div className="min-w-0 flex-1 basis-60 space-y-0.5">
+        <p className="truncate text-sm font-semibold">{item.metadata.title || 'Untitled'}</p>
+        <p className="flex items-baseline gap-2 text-[13px]">
+          <span className="shrink-0 font-mono text-xs text-muted-foreground">{episodeCode(episode)}</span>
+          <span className="truncate text-foreground/85">{episode.title || 'Untitled episode'}</span>
         </p>
-        <p className="truncate text-xs text-muted-foreground">
-          {episode.title || 'Untitled episode'} ·{' '}
+        <p className="text-xs text-muted-foreground">
           {at === null ? 'Air date unknown' : `Aired ${formatDate(at)}`}
           {upgrade && current ? ` · Current file ${current.quality || 'quality unknown'}` : ''}
           {episode.lastSearchAt ? ` · Last search ${formatAge(episode.lastSearchAt)}` : ''}
         </p>
         {manual && (
           <p className="text-xs text-muted-foreground">
-            Automatic downloads are off for this series. Search releases and pick one yourself, or turn automatic
-            downloads on in the series details.
+            Automatic downloads are off for this series. Search releases and pick one yourself, or turn them on in the
+            series details.
           </p>
         )}
-        {upgrade && <p className="text-xs text-amber-300">Below the profile cutoff; an upgrade is wanted.</p>}
+        {upgrade && <p className="text-xs text-warning">Below the profile cutoff; an upgrade is wanted.</p>}
         {!manual && at === null && !upgrade && (
-          <p className="flex items-center gap-1 text-xs text-amber-300">
-            <CircleAlertIcon className="size-3.5 shrink-0" />
+          <p className="flex items-center gap-1 text-xs text-warning">
+            <CircleAlertIcon aria-hidden="true" className="size-3.5 shrink-0" />
             Waiting for a known air date; automatic searches skip this episode until then.
           </p>
         )}
         {episode.error && <p className="text-xs text-destructive">{episode.error}</p>}
       </div>
-      <Badge variant="outline" className="text-muted-foreground">
-        {manual ? 'Manual' : at === null ? 'Manual choice' : 'Automatic'}
-      </Badge>
-      {episode.status && <StatusBadge status={episode.status} />}
-      <Button size="sm" variant="outline" onClick={() => onOpenSeries(item.id)}>
-        Open series
-      </Button>
-      {canWrite && (
-        <Button
-          size="sm"
-          aria-label={`Search releases for ${context}`}
-          onClick={() => onSearch(item, episode)}
-        >
-          <SearchIcon data-icon="inline-start" />
-          Search releases
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="neutral">{manual ? 'Manual' : at === null ? 'Manual choice' : 'Automatic'}</Badge>
+        {episode.status && <StatusBadge status={episode.status} />}
+        <Button size="sm" variant="ghost" onClick={() => onOpenSeries(item.id)}>
+          Open series
         </Button>
-      )}
+        {canWrite && (
+          <Button size="sm" variant="outline" aria-label={`Search releases for ${context}`} onClick={() => onSearch(item, episode)}>
+            <SearchIcon data-icon="inline-start" />
+            Search releases
+          </Button>
+        )}
+      </div>
     </li>
   )
 }
@@ -916,45 +888,47 @@ function WantedTab({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Episodes with automatic downloads on that are missing a file, or whose file is below the profile cutoff,
-          appear here. Future episodes and active downloads stay out. Automatic rows are searched by the schedule
-          above; manual choice rows wait until an air date is known.
-          {!canWrite && ' Searching for releases requires library write access.'}
-        </p>
-        {canWrite && (
-          <Button
-            size="sm"
-            disabled={syncing || searchable === 0}
-            title={searchable === 0 ? 'Nothing has an air date to search yet.' : undefined}
-            onClick={() => void runSync()}
-          >
-            {syncing ? (
-              <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <SearchIcon data-icon="inline-start" />
-            )}
-            {syncing ? 'Searching…' : 'Search missing & upgrades'}
-          </Button>
-        )}
-      </div>
+      <SectionHeader
+        title="Wanted episodes"
+        description={
+          <span className="block max-w-xl">
+            Aired episodes with automatic downloads on that have no file yet or sit below the profile cutoff. Rows with
+            a known air date are searched on the schedule; the rest wait for a date.
+            {!canWrite && ' Searching for releases requires library write access.'}
+          </span>
+        }
+        action={
+          canWrite && (
+            <Button
+              variant="outline"
+              disabled={syncing || searchable === 0}
+              title={searchable === 0 ? 'Nothing has an air date to search yet.' : undefined}
+              onClick={() => void runSync()}
+            >
+              {syncing ? <Spinner className="text-current" /> : <SearchIcon data-icon="inline-start" />}
+              {syncing ? 'Searching…' : 'Search missing and upgrades'}
+            </Button>
+          )
+        }
+      />
 
       {error && <ErrorNote onRetry={() => void runSync()}>{error}</ErrorNote>}
-      {result && <Notice>{result}</Notice>}
+      {result && <Callout tone="success">{result}</Callout>}
       {pendingDetails.length > 0 && (
-        <LoadingNote>
+        <LoadingState>
           Loading episode details for {Math.min(pendingDetails.length, detailFetchLimit)} of {pendingDetails.length}{' '}
           series that need attention…
-        </LoadingNote>
+        </LoadingState>
       )}
 
       {rows.length === 0 ? (
-        <EmptyState>
-          Nothing is waiting. Missing episodes with automatic downloads on and below-cutoff upgrades appear here.
-        </EmptyState>
+        <EmptyState
+          icon={CheckCheckIcon}
+          title="Nothing is waiting"
+          description="Missing episodes with automatic downloads on, and below-cutoff upgrades, appear here once they have aired."
+        />
       ) : (
-        <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+        <ListCard>
           {rows.map((row) => (
             <WantedItem
               key={row.episode.id}
@@ -965,67 +939,68 @@ function WantedTab({
               onSearch={openRelease}
             />
           ))}
-        </ul>
+        </ListCard>
       )}
 
       {manualSeries.length > 0 && (
-        <details
-          className="rounded-xl border border-border p-3"
-          open={manualOpen}
-          onToggle={(event) => setManualOpen(event.currentTarget.open)}
-        >
-          <summary className="cursor-pointer text-sm font-medium">
-            Manual picks ({manualSeries.length} series with automatic downloads off)
-          </summary>
-          <div className="mt-3 space-y-2">
-            <p className="text-xs text-muted-foreground">
-              Series where automatic downloads are off are never searched by the schedule. Expand this list to search
-              releases yourself. Details load for up to {detailFetchLimit} series at a time.
-            </p>
-            {manualFailed.length > 0 && (
-              <ErrorNote onRetry={retryManual}>
-                Could not load episode details for {manualFailed.length} series with automatic downloads off, so this
-                list is incomplete.
-              </ErrorNote>
-            )}
-            {(manualLoading || manualPending > 0) && <LoadingNote>Loading manual series details…</LoadingNote>}
-            {manualOpen && manualRows.length === 0 && manualPending === 0 && manualFailed.length === 0 && (
-              <EmptyState>
-                No aired episodes are missing files in these series. Open a series to add episodes or fetch metadata.
-              </EmptyState>
-            )}
-            {manualRows.length > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Missing episodes from these series: showing {Math.min(manualShown, manualRows.length)} of{' '}
-                {manualRows.length}, newest first.
+        // The toggle event from the inner details element bubbles through the React tree.
+        <div onToggle={(event) => event.target instanceof HTMLDetailsElement && setManualOpen(event.target.open)}>
+          <Disclosure
+            title="Manual picks"
+            description={`${manualSeries.length} series with automatic downloads off`}
+            icon={TargetIcon}
+          >
+            <div className="space-y-3">
+              <p className="text-[13px] text-muted-foreground">
+                The schedule never searches these series. Search releases yourself for the aired episodes they are
+                missing. Details load for up to {detailFetchLimit} series at a time.
               </p>
-            )}
-            {manualRows.length > 0 && (
-              <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
-                {manualRows.slice(0, manualShown).map((row) => (
-                  <WantedItem
-                    key={row.episode.id}
-                    row={row}
-                    manual
-                    canWrite={canWrite}
-                    onOpenSeries={onOpenSeries}
-                    onSearch={openRelease}
-                  />
-                ))}
-              </ul>
-            )}
-            {manualRows.length > manualShown && (
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Show more missing episodes from manual series (${manualRows.length - manualShown} remaining)`}
-                onClick={() => setManualShown((current) => current + manualPickPageSize)}
-              >
-                Show more ({manualRows.length - manualShown} more)
-              </Button>
-            )}
-          </div>
-        </details>
+              {manualFailed.length > 0 && (
+                <ErrorNote onRetry={retryManual}>
+                  Could not load episode details for {manualFailed.length} series with automatic downloads off, so this
+                  list is incomplete.
+                </ErrorNote>
+              )}
+              {(manualLoading || manualPending > 0) && <LoadingState>Loading manual series details…</LoadingState>}
+              {manualOpen && manualRows.length === 0 && manualPending === 0 && manualFailed.length === 0 && (
+                <EmptyState
+                  compact
+                  title="No aired episodes are missing files"
+                  description="Open a series to add episodes or fetch metadata."
+                />
+              )}
+              {manualRows.length > 0 && (
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  Showing {Math.min(manualShown, manualRows.length)} of {manualRows.length} missing episodes, newest first.
+                </p>
+              )}
+              {manualRows.length > 0 && (
+                <ul className="-mx-4 divide-y divide-border border-t border-border">
+                  {manualRows.slice(0, manualShown).map((row) => (
+                    <WantedItem
+                      key={row.episode.id}
+                      row={row}
+                      manual
+                      canWrite={canWrite}
+                      onOpenSeries={onOpenSeries}
+                      onSearch={openRelease}
+                    />
+                  ))}
+                </ul>
+              )}
+              {manualRows.length > manualShown && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`Show more missing episodes from manual series (${manualRows.length - manualShown} remaining)`}
+                  onClick={() => setManualShown((current) => current + manualPickPageSize)}
+                >
+                  Show more ({manualRows.length - manualShown} more)
+                </Button>
+              )}
+            </div>
+          </Disclosure>
+        </div>
       )}
 
       {release && (
@@ -1073,54 +1048,66 @@ function CalendarTab({
   }, [entries])
 
   if (error) return <ErrorNote onRetry={onRetry}>{error}</ErrorNote>
-  if (entries === null) return <LoadingNote>Loading episode air dates…</LoadingNote>
+  if (entries === null) {
+    return (
+      <div aria-busy="true" className="space-y-3">
+        <LoadingState>Loading episode air dates…</LoadingState>
+        <Skeleton className="h-40 w-full rounded-xl" />
+      </div>
+    )
+  }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Air dates from series metadata. Date-only air dates keep their calendar day in every timezone.
-        </p>
-        <Button asChild size="sm" variant="outline">
-          <a href={tvApi.calendarIcsUrl()} download="constellarr-tv.ics">
-            <CalendarIcon data-icon="inline-start" />
-            Export .ics
-          </a>
-        </Button>
-      </div>
+    <div className="flex flex-col gap-6">
+      <SectionHeader
+        title="Upcoming and recent episodes"
+        description="Air dates come from series metadata. A date-only air date keeps its calendar day in every timezone."
+        action={
+          <Button asChild variant="outline">
+            <a href={tvApi.calendarIcsUrl()} download="constellarr-tv.ics">
+              <CalendarIcon data-icon="inline-start" />
+              Export .ics
+            </a>
+          </Button>
+        }
+      />
 
       {groups.length === 0 ? (
-        <EmptyState>No episodes with air dates to place on the calendar yet.</EmptyState>
+        <EmptyState
+          icon={CalendarDaysIcon}
+          title="Nothing on the calendar yet"
+          description="Episodes with a known air date appear here. Refresh a series to fetch its schedule."
+        />
       ) : (
         groups.map((group) => (
-          <section key={group.key} className="space-y-2">
-            <h3 className="font-heading text-sm font-semibold">
-              {group.key === 'unknown' ? 'Air date unknown' : group.key}
-            </h3>
-            <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+          <section key={group.key} className="space-y-3">
+            <SectionHeader as="h3" title={group.key === 'unknown' ? 'Air date unknown' : group.key} />
+            <ListCard>
               {group.entries.map((entry) => {
-                const aired = airDateValue(entry.airDate) !== null && (airDateValue(entry.airDate) ?? 0) <= todayStart()
+                const at = airDateValue(entry.airDate)
+                const aired = at !== null && at <= todayStart()
                 return (
-                  <li key={entry.id} className="flex flex-wrap items-center gap-3 p-3">
-                    <span className="w-24 shrink-0 text-sm text-muted-foreground">
-                      {formatDate(airDateValue(entry.airDate))}
-                    </span>
-                    <Poster title={entry.seriesTitle} poster={entry.poster} className="h-12 w-8 shrink-0 rounded-sm" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{entry.seriesTitle || 'Untitled series'}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {seasonLabel(entry.season)} episode {entry.number}
-                        {entry.title ? ` · ${entry.title}` : ''}
+                  <li key={entry.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+                    <div className="w-11 shrink-0 text-center leading-none">
+                      <p className="eyebrow">{at === null ? '' : new Date(at).toLocaleDateString(undefined, { weekday: 'short' })}</p>
+                      <p className="mt-1 font-heading text-xl font-bold tabular-nums">{at === null ? '–' : new Date(at).getDate()}</p>
+                    </div>
+                    <Poster title={entry.seriesTitle} src={entry.poster} kind="tv" className="h-14 w-10 shrink-0 rounded-md" />
+                    <div className="min-w-0 flex-1 basis-48">
+                      <p className="truncate text-sm font-semibold">{entry.seriesTitle || 'Untitled series'}</p>
+                      <p className="flex items-baseline gap-2 text-[13px]">
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground">{episodeCode(entry)}</span>
+                        <span className="truncate text-foreground/85">{entry.title || 'Untitled episode'}</span>
                       </p>
                     </div>
-                    <Badge variant="outline">{aired ? 'Aired' : 'Upcoming'}</Badge>
-                    <Button size="sm" variant="outline" onClick={() => onOpenSeries(entry.seriesId)}>
-                      Open
+                    <Badge variant={aired ? 'neutral' : 'info'}>{aired ? 'Aired' : 'Upcoming'}</Badge>
+                    <Button size="sm" variant="ghost" onClick={() => onOpenSeries(entry.seriesId)}>
+                      Open series
                     </Button>
                   </li>
                 )
               })}
-            </ul>
+            </ListCard>
           </section>
         ))
       )}
@@ -1166,31 +1153,31 @@ function ActivityTab({
   const errored = series.filter((item) => item.error)
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       {errored.length > 0 && (
-        <Section title="Current errors">
-          <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+        <section className="space-y-3">
+          <SectionHeader as="h3" title="Current errors" description="These series need attention before automation can continue." />
+          <ListCard>
             {errored.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center gap-3 p-3">
+              <li key={item.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <SeriesStatusBadge series={item} />
-                <span className="min-w-0 flex-1 text-sm break-words">
-                  <span className="font-medium">{item.metadata.title || 'Untitled'}</span> · {item.error}
+                <span className="min-w-0 flex-1 basis-56 text-[13px] break-words">
+                  <span className="font-semibold">{item.metadata.title || 'Untitled'}</span>
+                  <span className="text-destructive"> · {item.error}</span>
                 </span>
                 <Button size="sm" variant="outline" onClick={() => onOpenSeries(item.id)}>
                   Open series
                 </Button>
               </li>
             ))}
-          </ul>
-        </Section>
+          </ListCard>
+        </section>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm text-muted-foreground">
-          {loading || entries === null ? 'Loading history…' : `${entries.length} events`}
-        </p>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Select aria-label="Filter history by series" value={seriesId} onChange={(event) => setSeriesId(event.target.value)}>
+      <section className="space-y-3">
+        <Toolbar>
+          <SectionHeader as="h3" title="History" description={loading || entries === null ? 'Loading history…' : `${entries.length} events`} className="mr-auto" />
+          <Select aria-label="Filter history by series" className="w-full sm:w-56" value={seriesId} onChange={(event) => setSeriesId(event.target.value)}>
             <option value="all">All series</option>
             {series.map((item) => (
               <option key={item.id} value={item.id}>
@@ -1198,49 +1185,55 @@ function ActivityTab({
               </option>
             ))}
           </Select>
-          <Button size="sm" variant="outline" onClick={() => setReloadKey((current) => current + 1)}>
+          <Button variant="outline" onClick={() => setReloadKey((current) => current + 1)}>
             <RefreshCwIcon data-icon="inline-start" />
             Refresh
           </Button>
-        </div>
-      </div>
+        </Toolbar>
 
-      {error && (
-        <ErrorNote onRetry={() => setReloadKey((current) => current + 1)}>{error}</ErrorNote>
-      )}
-      {loading && entries === null && !error && <LoadingNote>Loading history…</LoadingNote>}
-      {!loading && entries !== null && entries.length === 0 && (
-        <EmptyState>No history yet. Acquisitions, imports, and refreshes appear here.</EmptyState>
-      )}
-      {entries !== null && entries.length > 0 && (
-        <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
-          {entries.map((entry) => {
-            const item = titles.get(entry.seriesId)
-            return (
-              <li key={entry.id} className="flex flex-wrap items-start gap-3 p-3">
-                <Badge variant="outline" className="capitalize">
-                  {entry.type || 'event'}
-                </Badge>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm break-words">{entry.message}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {item?.metadata.title || 'Series no longer in the library'} ·{' '}
-                    <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)}>
-                      {formatAge(entry.createdAt)}
-                    </time>
-                  </p>
-                </div>
-                {item && <SeriesStatusBadge series={item} />}
-                {item && (
-                  <Button size="sm" variant="ghost" onClick={() => onOpenSeries(item.id)}>
-                    Open
-                  </Button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
+        {error && <ErrorNote onRetry={() => setReloadKey((current) => current + 1)}>{error}</ErrorNote>}
+        {loading && entries === null && !error && (
+          <div aria-busy="true" className="space-y-2">
+            <LoadingState>Loading history…</LoadingState>
+            <Skeleton className="h-32 w-full rounded-xl" />
+          </div>
+        )}
+        {!loading && entries !== null && entries.length === 0 && (
+          <EmptyState
+            icon={HistoryIcon}
+            title="No history yet"
+            description="Grabs, imports, renames, and metadata refreshes are recorded here."
+          />
+        )}
+        {entries !== null && entries.length > 0 && (
+          <ListCard>
+            {entries.map((entry) => {
+              const item = titles.get(entry.seriesId)
+              return (
+                <li key={entry.id} className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3">
+                  <div className="w-28 shrink-0 pt-0.5">
+                    <HistoryBadge type={entry.type} />
+                  </div>
+                  <div className="min-w-0 flex-1 basis-60">
+                    <p className="text-[13px] break-words">{entry.message}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {item?.metadata.title || 'Series no longer in the library'} ·{' '}
+                      <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)}>
+                        {formatAge(entry.createdAt)}
+                      </time>
+                    </p>
+                  </div>
+                  {item && (
+                    <Button size="sm" variant="ghost" onClick={() => onOpenSeries(item.id)}>
+                      Open series
+                    </Button>
+                  )}
+                </li>
+              )
+            })}
+          </ListCard>
+        )}
+      </section>
     </div>
   )
 }
@@ -1248,10 +1241,10 @@ function ActivityTab({
 function ProfilesTab({ profiles, canWrite, onChanged }: { profiles: MovieProfile[]; canWrite: boolean; onChanged: () => void }) {
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">
-        TV uses the same quality profiles as movies, including the cutoff and release scoring rules. Changes here
-        apply to both libraries.
-      </p>
+      <SectionHeader
+        title="Quality profiles"
+        description="TV uses the same quality profiles as movies, including the cutoff and release scoring rules. Changes here apply to both libraries."
+      />
       <QualityProfilesTab profiles={profiles} canWrite={canWrite} onChanged={onChanged} />
     </div>
   )
@@ -1421,6 +1414,20 @@ export function TVPage({ active }: { active: boolean }) {
     [loadDetails],
   )
 
+  // #tv-shows?open=<id> opens that series once the library has loaded, then drops the query.
+  useEffect(() => {
+    const openLinked = () => {
+      if (series === null || routeOf(window.location.hash) !== 'tv-shows') return
+      const id = readRouteQuery().get('open')
+      if (!id) return
+      clearRouteQuery()
+      if (series.some((item) => item.id === id)) openSeries(id)
+    }
+    openLinked()
+    window.addEventListener('hashchange', openLinked)
+    return () => window.removeEventListener('hashchange', openLinked)
+  }, [series, openSeries])
+
   const addSeries = useCallback(async (input: AddSeriesInput) => {
     const created = await tvApi.add(input)
     setSeries((list) => (list ? [created, ...list.filter((item) => item.id !== created.id)] : [created]))
@@ -1481,41 +1488,37 @@ export function TVPage({ active }: { active: boolean }) {
 
   const roots = config?.rootFolders ?? []
   const wantedCount = (series ?? []).reduce((count, item) => count + (item.monitored ? item.wanted : 0), 0)
+  const upcomingCount = (calendar ?? []).filter((entry) => (airDateValue(entry.airDate) ?? -1) >= todayStart()).length
+  const errorCount = (series ?? []).filter((item) => item.error).length
   const detailSeries = detailId
     ? (details[detailId] ?? (series ?? []).find((item) => item.id === detailId) ?? null)
     : null
 
-  const tabs: { id: Tab; label: string; badge?: number }[] = [
-    { id: 'library', label: 'Library' },
-    { id: 'wanted', label: 'Wanted', badge: wantedCount },
-    { id: 'calendar', label: 'Calendar' },
-    { id: 'activity', label: 'Activity' },
+  const tabs = [
+    { id: 'library' as Tab, label: 'Library', icon: LibraryIcon, count: series?.length },
+    { id: 'wanted' as Tab, label: 'Wanted', icon: TargetIcon, count: wantedCount, tone: 'warning' as const },
+    { id: 'calendar' as Tab, label: 'Calendar', icon: CalendarDaysIcon, count: upcomingCount },
+    { id: 'activity' as Tab, label: 'Activity', icon: ActivityIcon, count: errorCount, tone: 'destructive' as const },
+    ...(canReadSettings
+      ? [{ id: 'profiles' as Tab, label: 'Profiles', icon: SlidersHorizontalIcon, count: profiles.length }]
+      : []),
   ]
-  if (canReadSettings) tabs.push({ id: 'profiles', label: 'Profiles', badge: profiles.length })
   // A tab can disappear when permissions change; fall back instead of rendering an empty panel.
   const activeTab = tabs.some((item) => item.id === tab) ? tab : 'library'
+  const panel = (id: Tab) => tabPanelProps('tv', id, activeTab === id)
 
-  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-    event.preventDefault()
-    const index = tabs.findIndex((item) => item.id === activeTab)
-    const offset = event.key === 'ArrowRight' ? 1 : -1
-    const next = tabs[(index + offset + tabs.length) % tabs.length].id
-    setTab(next)
-    document.getElementById(`tv-tab-${next}`)?.focus()
-  }
-
-  let panel: ReactNode
+  let content: ReactNode
   if (series === null) {
-    panel = loadError ? (
+    content = loadError ? (
       <ErrorNote onRetry={() => void reload()}>Could not load the TV library. {loadError}</ErrorNote>
     ) : (
-      <LoadingNote>Loading TV library…</LoadingNote>
+      <LibrarySkeleton />
     )
   } else {
-    panel = (
-      <div role="tabpanel" id="tv-panel" aria-labelledby={`tv-tab-${activeTab}`}>
-        <div hidden={activeTab !== 'library'}>
+    content = (
+      <>
+        <Tabs label="TV sections" idBase="tv" items={tabs} value={activeTab} onChange={setTab} />
+        <div {...panel('library')}>
           <LibraryView
             series={series}
             profiles={profiles}
@@ -1529,53 +1532,58 @@ export function TVPage({ active }: { active: boolean }) {
             onBulk={bulkEdit}
           />
         </div>
-        {activeTab === 'wanted' && (
-          <WantedTab
-            active={active}
-            series={series}
-            details={details}
-            canWrite={canWrite}
-            onOpenSeries={openSeries}
-            onGrabbed={watchSeries}
-            onLoadDetails={loadDetails}
-          />
-        )}
-        {activeTab === 'calendar' && (
-          <CalendarTab
-            entries={calendar}
-            error={calendarError}
-            onRetry={() => void reload()}
-            onOpenSeries={openSeries}
-          />
-        )}
-        {activeTab === 'activity' && <ActivityTab series={series} onOpenSeries={openSeries} />}
-        {activeTab === 'profiles' && (
-          <ProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void reload()} />
-        )}
-      </div>
+        <div {...panel('wanted')}>
+          {activeTab === 'wanted' && (
+            <WantedTab
+              active={active}
+              series={series}
+              details={details}
+              canWrite={canWrite}
+              onOpenSeries={openSeries}
+              onGrabbed={watchSeries}
+              onLoadDetails={loadDetails}
+            />
+          )}
+        </div>
+        <div {...panel('calendar')}>
+          {activeTab === 'calendar' && (
+            <CalendarTab entries={calendar} error={calendarError} onRetry={() => void reload()} onOpenSeries={openSeries} />
+          )}
+        </div>
+        <div {...panel('activity')}>
+          {activeTab === 'activity' && <ActivityTab series={series} onOpenSeries={openSeries} />}
+        </div>
+        <div {...panel('profiles')}>
+          {activeTab === 'profiles' && (
+            <ProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void reload()} />
+          )}
+        </div>
+      </>
     )
   }
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeading
+      <PageHeader
+        eyebrow="Library"
+        icon={TvIcon}
         title="TV Shows"
         description="Search, organize, and monitor your series, seasons, and episodes."
-        action={
-          <div className="flex flex-wrap gap-2">
+        actions={
+          <>
             {canWrite && canReadSettings && (
-              <Button size="sm" variant="outline" onClick={() => setScanOpen(true)}>
+              <Button variant="outline" onClick={() => setScanOpen(true)}>
                 <FolderSearchIcon data-icon="inline-start" />
                 Scan library
               </Button>
             )}
             {canWrite && (
-              <Button size="sm" onClick={() => setAddOpen(true)}>
+              <Button onClick={() => setAddOpen(true)}>
                 <PlusIcon data-icon="inline-start" />
                 Add series
               </Button>
             )}
-          </div>
+          </>
         }
       />
 
@@ -1586,42 +1594,7 @@ export function TVPage({ active }: { active: boolean }) {
         <ErrorNote onRetry={() => void reload()}>Some TV settings could not be loaded. {setupError}</ErrorNote>
       )}
 
-      {series !== null && (
-        <div
-          role="tablist"
-          aria-label="TV sections"
-          onKeyDown={onTabKeyDown}
-          className="flex flex-wrap gap-1 border-b border-border"
-        >
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              id={`tv-tab-${item.id}`}
-              aria-selected={activeTab === item.id}
-              aria-controls="tv-panel"
-              tabIndex={activeTab === item.id ? 0 : -1}
-              onClick={() => setTab(item.id)}
-              className={cn(
-                '-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                activeTab === item.id
-                  ? 'border-primary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {item.label}
-              {item.badge !== undefined && item.badge > 0 && (
-                <span className="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {panel}
+      {content}
 
       {canWrite && addOpen && (
         <AddSeriesDialog
