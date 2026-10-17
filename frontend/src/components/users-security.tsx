@@ -240,9 +240,11 @@ function Tokens() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>API tokens</CardTitle>
-        <CardDescription>Personal tokens for the native app, scripts, or other automation.</CardDescription>
-        <CardAction>
+        <div>
+          <CardTitle>API tokens</CardTitle>
+          <CardDescription>Personal tokens for the native app, scripts, or other automation.</CardDescription>
+        </div>
+        <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:mt-3 max-sm:justify-self-start">
           <Button asChild variant="outline" size="sm">
             <a href="#companion">
               <SmartphoneIcon data-icon="inline-start" />
