@@ -474,7 +474,7 @@ function RowList({ className, children }: { className?: string; children: ReactN
 }
 
 // Small artwork shows only the icon when the poster is missing, because the title would not fit.
-const thumbClass = 'shrink-0 rounded-md [&>div]:items-center [&>div]:justify-center [&>div]:p-0 [&_span]:hidden'
+const thumbClass = 'shrink-0 rounded-md'
 
 const rowClass = 'flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3'
 
@@ -2560,70 +2560,67 @@ function MovieDetailDialog({
       size="lg"
       onClose={onClose}
       header={
-        // The hero stretches its poster to the text height; keep it at its own ratio, top aligned.
-        <div className="contents [&_div.isolate]:self-start">
-          <MediaHero
-            title={title}
-            poster={metadata.poster}
-            kind="movie"
-            eyebrow={movie.collection || 'Movie'}
-            meta={
-              <>
-                <span>{yearText(metadata.year)}</span>
-                {runtime && <span>{runtime}</span>}
-                {metadata.certification && <span>{metadata.certification}</span>}
-                {rating !== null && <Rating value={rating} />}
-              </>
-            }
-            badges={
-              <>
-                <StatusBadge movie={movie} />
-                {canReadSettings && <Badge variant="neutral">{profileName(profiles, movie.profileId)}</Badge>}
-                <DownloadModeBadge monitored={movie.monitored} />
-              </>
-            }
-            actions={
-              <>
-                {canWrite && (
-                  <Button onClick={() => onChooseRelease(movie.id)}>
-                    <SearchIcon data-icon="inline-start" />
-                    Choose release
+        <MediaHero
+          title={title}
+          poster={metadata.poster}
+          kind="movie"
+          eyebrow={movie.collection || 'Movie'}
+          meta={
+            <>
+              <span>{yearText(metadata.year)}</span>
+              {runtime && <span>{runtime}</span>}
+              {metadata.certification && <span>{metadata.certification}</span>}
+              {rating !== null && <Rating value={rating} />}
+            </>
+          }
+          badges={
+            <>
+              <StatusBadge movie={movie} />
+              {canReadSettings && <Badge variant="neutral">{profileName(profiles, movie.profileId)}</Badge>}
+              <DownloadModeBadge monitored={movie.monitored} />
+            </>
+          }
+          actions={
+            <>
+              {canWrite && (
+                <Button onClick={() => onChooseRelease(movie.id)}>
+                  <SearchIcon data-icon="inline-start" />
+                  Choose release
+                </Button>
+              )}
+              {file && (
+                <Button asChild variant="outline">
+                  <a href={moviesApi.fileUrl(movie.id, file.path)} target="_blank" rel="noreferrer" aria-label={`Play ${file.path}`}>
+                    <PlayIcon data-icon="inline-start" />
+                    Play
+                  </a>
+                </Button>
+              )}
+              {canWrite && (
+                <div className="flex items-center">
+                  <Button variant="ghost" size="icon" aria-label="Refresh metadata" title="Refresh metadata" disabled={refreshing} onClick={() => void refresh()}>
+                    {refreshing ? <Spinner /> : <RefreshCwIcon />}
                   </Button>
-                )}
-                {file && (
-                  <Button asChild variant="outline">
-                    <a href={moviesApi.fileUrl(movie.id, file.path)} target="_blank" rel="noreferrer" aria-label={`Play ${file.path}`}>
-                      <PlayIcon data-icon="inline-start" />
-                      Play
-                    </a>
+                  <Button variant="ghost" size="icon" aria-label="Edit settings" title="Edit settings" onClick={() => setTab('settings')}>
+                    <PencilIcon />
                   </Button>
-                )}
-                {canWrite && (
-                  <div className="flex items-center">
-                    <Button variant="ghost" size="icon" aria-label="Refresh metadata" title="Refresh metadata" disabled={refreshing} onClick={() => void refresh()}>
-                      {refreshing ? <Spinner /> : <RefreshCwIcon />}
-                    </Button>
-                    <Button variant="ghost" size="icon" aria-label="Edit settings" title="Edit settings" onClick={() => setTab('settings')}>
-                      <PencilIcon />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label="Remove from catalog"
-                      title="Remove from catalog"
-                      className="hover:text-destructive"
-                      onClick={() => setConfirmRemove(true)}
-                    >
-                      <Trash2Icon />
-                    </Button>
-                  </div>
-                )}
-              </>
-            }
-          >
-            {metadata.plot || undefined}
-          </MediaHero>
-        </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Remove from catalog"
+                    title="Remove from catalog"
+                    className="hover:text-destructive"
+                    onClick={() => setConfirmRemove(true)}
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </div>
+              )}
+            </>
+          }
+        >
+          {metadata.plot || undefined}
+        </MediaHero>
       }
       footer={
         canWrite && dirty ? (
