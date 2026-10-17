@@ -45,7 +45,7 @@ function PosterCard({
     <article className={cn("group/poster relative min-w-0", className)}>
       <div
         className={cn(
-          "relative overflow-hidden rounded-xl bg-muted shadow-[0_1px_2px_rgb(0_0_0/50%),0_12px_28px_-14px_rgb(0_0_0/90%)] ring-1 ring-white/[0.07] transition-[transform,box-shadow] duration-300 ease-[var(--ease-out-quint)] group-hover/poster:-translate-y-1 group-hover/poster:shadow-[0_1px_2px_rgb(0_0_0/50%),0_22px_40px_-16px_rgb(0_0_0/95%),0_0_0_1px_color-mix(in_oklab,var(--section)_45%,transparent)] group-focus-within/poster:shadow-[0_0_0_2px_var(--ring)]",
+          "@container relative overflow-hidden rounded-xl bg-muted shadow-[0_1px_2px_rgb(0_0_0/50%),0_12px_28px_-14px_rgb(0_0_0/90%)] ring-1 ring-white/[0.07] transition-[transform,box-shadow] duration-300 ease-[var(--ease-out-quint)] group-hover/poster:-translate-y-1 group-hover/poster:shadow-[0_1px_2px_rgb(0_0_0/50%),0_22px_40px_-16px_rgb(0_0_0/95%),0_0_0_1px_color-mix(in_oklab,var(--section)_45%,transparent)] group-focus-within/poster:shadow-[0_0_0_2px_var(--ring)]",
           selected && "shadow-[0_0_0_2px_var(--primary)]!",
           square ? "aspect-square" : "aspect-[2/3]",
         )}
@@ -58,11 +58,16 @@ function PosterCard({
           className="absolute inset-0 z-10 cursor-pointer outline-none"
           aria-label={`Open ${title}`}
         />
-        {badge && <div className="pointer-events-none absolute top-2 right-2 z-20 flex flex-col items-end gap-1 [&_[data-slot=badge]]:shadow-[0_2px_8px_rgb(0_0_0/50%)] [&_[data-slot=badge]]:backdrop-blur-md">{badge}</div>}
+        {badge && (
+          <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-end gap-1 @max-[8.5rem]:inset-x-1.5 @max-[8.5rem]:top-1.5 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:shadow-[0_2px_8px_rgb(0_0_0/50%)] [&_[data-slot=badge]]:backdrop-blur-md @max-[8.5rem]:[&_[data-slot=badge]]:px-1 @max-[8.5rem]:[&_[data-slot=badge]]:text-[10px]">
+            {badge}
+          </div>
+        )}
         {selectable && (
           <div
             className={cn(
-              "absolute top-2 left-2 z-20 grid size-7 place-items-center rounded-lg bg-black/55 backdrop-blur-md transition-opacity duration-150",
+              // Narrow tiles move the checkbox to the bottom corner so it never covers the status badge.
+              "absolute top-2 left-2 z-20 grid size-7 place-items-center rounded-lg bg-black/55 backdrop-blur-md transition-opacity duration-150 @max-[8.5rem]:top-auto @max-[8.5rem]:right-1.5 @max-[8.5rem]:bottom-1.5 @max-[8.5rem]:left-auto",
               selected || selectionActive ? "opacity-100" : "opacity-0 group-hover/poster:opacity-100 group-focus-within/poster:opacity-100 max-lg:opacity-100",
             )}
           >
@@ -74,7 +79,7 @@ function PosterCard({
           </div>
         )}
         {progress && (
-          <div className="absolute inset-x-2 bottom-2 z-20 rounded-full bg-black/50 p-[3px] backdrop-blur-md">
+          <div className={cn("absolute inset-x-2 bottom-2 z-20 rounded-full bg-black/50 p-[3px] backdrop-blur-md", selectable && "@max-[8.5rem]:right-10")}>
             <ProgressBar value={progress.value} label={progress.label} size="sm" />
           </div>
         )}
@@ -93,7 +98,7 @@ function PosterGrid({ className, children, dense = false }: { className?: string
     <div
       className={cn(
         "grid gap-x-3 gap-y-6 sm:gap-x-5 sm:gap-y-8",
-        dense ? "grid-cols-[repeat(auto-fill,minmax(104px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(132px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(112px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]",
+        dense ? "grid-cols-[repeat(auto-fill,minmax(96px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(132px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(100px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]",
         className,
       )}
     >

@@ -36,7 +36,7 @@ function Poster({
       style={{ "--poster-hue": hue } as CSSProperties}
     >
       {missing ? (
-        <div className="absolute inset-0 flex flex-col justify-between p-3 @max-[6rem]:items-center @max-[6rem]:justify-center @max-[6rem]:p-0 bg-[radial-gradient(120%_80%_at_20%_0%,color-mix(in_oklab,var(--poster-hue)_22%,transparent),transparent_70%),linear-gradient(to_bottom,#151822,#0c0e14)]">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center @max-[6rem]:p-0 bg-[radial-gradient(120%_80%_at_20%_0%,color-mix(in_oklab,var(--poster-hue)_22%,transparent),transparent_70%),linear-gradient(to_bottom,#151822,#0c0e14)]">
           <Icon aria-hidden="true" className="size-5 text-[var(--poster-hue)] opacity-70 @max-[3rem]:size-3.5" />
           <span className="line-clamp-3 font-heading text-[13px] leading-snug font-semibold text-foreground/70 @max-[6rem]:hidden">{title}</span>
         </div>
