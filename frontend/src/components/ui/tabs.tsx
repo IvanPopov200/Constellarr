@@ -178,7 +178,7 @@ function Segmented<T extends string>({
             className={cn(
               "inline-flex items-center justify-center gap-1.5 rounded-md font-semibold whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
               size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-[13px]",
-              option.iconOnly && (size === "sm" ? "w-6 px-0" : "w-7 px-0"),
+              option.iconOnly && (size === "sm" ? "w-6 px-0" : "w-7 px-0 pointer-coarse:size-10"),
               active ? "bg-raised text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/7%),0_1px_2px_rgb(0_0_0/40%)]" : "text-muted-foreground hover:text-foreground",
             )}
           >

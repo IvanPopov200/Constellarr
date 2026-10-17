@@ -1,25 +1,10 @@
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
-import { DialogShell as SharedDialogShell } from '@/components/ui/dialog'
-import { Callout } from '@/components/ui/feedback'
 import { ProgressBar } from '@/components/ui/progress'
 import type { Series } from '@/lib/tv-api'
 import { historyTone, normalizeStatus, seriesProgress, stateKey, statusLabel, statusTone } from '@/components/tv-shared'
 import { cn } from 'cn'
-
-// Settings and operations screens still import these shared primitives from here.
-export { Select } from '@/components/ui/select'
-export { Checkbox } from '@/components/ui/checkbox'
-export { EmptyState, ErrorNote, LoadingState as LoadingNote } from '@/components/ui/feedback'
-
-export function Notice({ children }: { children: ReactNode }) {
-  return <Callout tone="success">{children}</Callout>
-}
-
-export function DialogShell({ active, ...props }: Omit<ComponentProps<typeof SharedDialogShell>, 'open'> & { active: boolean }) {
-  return <SharedDialogShell open={active} {...props} />
-}
 
 export function StatusBadge({ status, label, className }: { status: string; label?: string; className?: string }) {
   const key = normalizeStatus(status)

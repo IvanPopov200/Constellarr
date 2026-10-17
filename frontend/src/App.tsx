@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import { SparklesIcon } from 'lucide-react'
-import { AppShell, DownloadsFrame, PageHeading, SettingsFrame } from '@/components/app-shell'
+import { AppShell, DownloadsFrame, SettingsFrame } from '@/components/app-shell'
 import { routeLabels, routePermissions, routeOf, settingsGroups, type Route } from '@/lib/navigation'
 import { useAuth } from '@/lib/auth-context'
+import { routeIcons } from '@/lib/route-icons'
 import { UsersPage } from '@/components/users-page'
 import { CompanionPage } from '@/components/companion-page'
 import { RequestsPage } from '@/components/requests-page'
@@ -87,7 +88,7 @@ function App() {
       {route === 'migration' && <MigrationPage />}
       {route === 'system' && <OperationsPage />}
       {route === 'backups' && <div className="space-y-6">
-        <PageHeading title="Backups & Imports" description="Back up, import, and restore your server configuration and library database." />
+        <PageHeader eyebrow="Maintenance" icon={routeIcons.backups} title="Backups & imports" description="Back up, import, and restore your server configuration and library database." />
         <BackupPanel />
       </div>}
       {settingsSection && can('settings.read') && <div className="space-y-8">

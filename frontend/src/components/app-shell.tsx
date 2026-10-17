@@ -291,7 +291,7 @@ export function SettingsFrame({ route, children }: { route: Route; children: Rea
     .filter((group) => group.routes.length > 0)
   return (
     <div className="grid gap-8 lg:grid-cols-[200px_minmax(0,1fr)]">
-      <nav aria-label="Settings" className="lg:sticky lg:top-20 lg:self-start">
+      <nav aria-label="Settings" className="min-w-0 lg:sticky lg:top-20 lg:self-start">
         <p className="eyebrow mb-3 hidden px-3 lg:block">Settings</p>
         <div className="scrollbar-none -mx-4 flex gap-1 overflow-x-auto px-4 lg:mx-0 lg:flex-col lg:gap-5 lg:overflow-visible lg:px-0">
           {groups.map((group) => (

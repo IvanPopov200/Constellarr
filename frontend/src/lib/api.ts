@@ -111,7 +111,9 @@ export type DownloadPolicySnapshot = {
 export class ApiError extends Error {}
 
 export function errorMessage(cause: unknown) {
-  return cause instanceof Error ? cause.message : 'Something went wrong.'
+  if (!(cause instanceof Error) || !cause.message) return 'Something went wrong.'
+  // Server errors arrive lowercase because they are wrapped Go errors.
+  return cause.message.charAt(0).toUpperCase() + cause.message.slice(1)
 }
 
 export function isActiveJob(job: Job) {
