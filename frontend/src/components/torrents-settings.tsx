@@ -253,7 +253,7 @@ export function TorrentSettingsCard({ sources, canWrite, onSourcesChanged }: Pro
           </CardContent>
         </Card>
 
-        {canWrite && form && (dirty || notice) && (
+        {canWrite && form && (
           <SaveBar
             dirty={dirty}
             saving={saving}

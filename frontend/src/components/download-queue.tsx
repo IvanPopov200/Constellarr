@@ -192,6 +192,7 @@ export function DownloadQueue({
       <QueueHeader
         title={title}
         description={description}
+        compact={compact}
         summary={summary}
         actions={
           showViewAll && (

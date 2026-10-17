@@ -10,21 +10,25 @@ import { ProgressBar } from '@/components/ui/progress'
 // Wide containers lay each row out as table columns; narrow ones stack the same cells.
 const columns = '@5xl:grid-cols-[minmax(0,1fr)_8.5rem_5rem_3.75rem_8.25rem_6.5rem_8.5rem]'
 
+// In a compact context the page already names the section, so the title stays for screen readers only.
 export function QueueHeader({
   title,
   description,
   summary,
   actions,
+  compact = false,
 }: {
   title: ReactNode
   description?: ReactNode
   summary?: ReactNode
   actions?: ReactNode
+  compact?: boolean
 }) {
+  const Heading = compact ? 'h3' : 'h2'
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 border-b border-border px-5 py-4">
+    <div className={cn('flex flex-wrap justify-between gap-x-6 gap-y-2 border-b border-border px-5', compact ? 'items-center py-3' : 'items-start py-4')}>
       <div className="min-w-0 space-y-0.5">
-        <h2 className="font-heading text-[15px] font-semibold tracking-[-0.01em]">{title}</h2>
+        <Heading className={compact ? 'sr-only' : 'font-heading text-[15px] font-semibold tracking-[-0.01em]'}>{title}</Heading>
         {description && <p className="max-w-prose text-[13px] leading-relaxed text-muted-foreground">{description}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
