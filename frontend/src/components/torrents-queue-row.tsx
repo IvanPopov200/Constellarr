@@ -1,21 +1,20 @@
 import { useState } from 'react'
-import { HardDriveIcon, PauseIcon, PlayIcon, RotateCwIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { InfoIcon, PauseIcon, PlayIcon, RotateCwIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { api, errorMessage } from '@/lib/api'
-import { formatAge, formatBytes } from '@/lib/format'
+import { QueueRow, ReleaseName, RowButton, RowConfirm, RowError } from '@/components/download-row'
+import { api } from '@/lib/api'
+import { formatBytes } from '@/lib/format'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import {
   displayStatus,
   formatETA,
   formatRate,
   formatRatio,
-  formatSeedLimit,
   isExtracting,
   progressPercent,
+  stageStyles,
   statusLabels,
-  statusVariant,
 } from '@/components/torrents-shared'
 
 type Props = {
@@ -24,221 +23,122 @@ type Props = {
   canWrite: boolean
   onAction: (action: (id: string) => Promise<unknown>) => void
   onOpen: (id: string) => void
-  onChanged: () => void
 }
 
-type Confirmation = 'cancel' | 'remove' | 'remove-files'
+type Confirmation = 'cancel' | 'remove'
 
-export function TorrentQueueRow({ job, busy, canWrite, onAction, onOpen, onChanged }: Props) {
-  const [ratio, setRatio] = useState(String(job.seedRatioLimit))
-  const [minutes, setMinutes] = useState(String(job.seedTimeLimitMinutes))
-  const [limitError, setLimitError] = useState<string | null>(null)
+const plural = (value: number, noun: string) => `${value.toLocaleString()} ${noun}${value === 1 ? '' : 's'}`
+
+export function TorrentQueueRow({ job, busy, canWrite, onAction, onOpen }: Props) {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
 
-  const percent = progressPercent(job)
+  const name = job.name || job.title || job.infoHash
   const status = displayStatus(job)
+  const stage = stageStyles[status]
   const extractionFailed = job.processing?.state === 'failed'
   const finished = job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled'
   const paused = job.status === 'paused'
+  const downloading = job.status === 'downloading'
+  const rate = downloading && job.downloadRate > 0 ? `↓ ${formatRate(job.downloadRate)}` : job.uploadRate > 0 ? `↑ ${formatRate(job.uploadRate)}` : null
+  const started = job.ratio > 0 || job.uploaded > 0 || job.status === 'seeding'
+  const details = [
+    started && `Ratio ${formatRatio(job.ratio)}`,
+    job.uploaded > 0 && `${formatBytes(job.uploaded)} uploaded`,
+    (job.peers > 0 || job.seeds > 0) && `${plural(job.peers, 'peer')}, ${plural(job.seeds, 'seed')}`,
+    job.status === 'seeding' && `seeding ${Math.round(job.seedingElapsedSeconds / 60)}m`,
+  ].filter(Boolean)
 
-  const saveLimits = async () => {
-    const parsedRatio = Number(ratio)
-    const parsedMinutes = Number(minutes)
-    if (!Number.isFinite(parsedRatio) || parsedRatio < 0 || !Number.isInteger(parsedMinutes) || parsedMinutes < 0) {
-      setLimitError('Enter a ratio of 0 or more and whole minutes.')
-      return
-    }
-    setLimitError(null)
-    try {
-      await torrentsApi.setLimits(job.id, parsedRatio, parsedMinutes)
-      onChanged()
-    } catch (cause) {
-      setLimitError(errorMessage(cause))
-    }
-  }
-
-  const confirmAction = () => {
+  const confirmAction = (files: boolean) => {
     const action = confirmation
     setConfirmation(null)
     if (action === 'cancel') onAction((id) => api.cancelDownload(id))
-    else if (action === 'remove') onAction((id) => torrentsApi.remove(id, false))
-    else if (action === 'remove-files') onAction((id) => torrentsApi.remove(id, true))
-  }
-
-  const confirmationText: Record<Confirmation, string> = {
-    cancel: 'Cancel this download? The data downloaded so far stays in the cache; nothing is deleted.',
-    remove: `Remove “${job.name}” from the queue? The downloaded files stay on disk.`,
-    'remove-files': `Remove “${job.name}” and delete its downloaded files? This cannot be undone.`,
-  }
-  const confirmationLabel: Record<Confirmation, string> = {
-    cancel: 'Cancel download',
-    remove: 'Remove from queue',
-    'remove-files': 'Remove and delete files',
+    else if (action === 'remove') onAction((id) => torrentsApi.remove(id, files))
   }
 
   return (
-    <li className="flex flex-col gap-3 rounded-lg border border-border bg-background/40 px-4 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <button
-            type="button"
-            onClick={() => onOpen(job.id)}
-            className="truncate text-left text-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            {job.name || job.title || job.infoHash}
-          </button>
-          <span className="text-xs text-muted-foreground">
-            {formatBytes(job.bytesDone)} of {formatBytes(job.bytesTotal)} · {formatRate(job.downloadRate)} down ·
-            ETA {formatETA(job.etaSeconds)}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={statusVariant(status)}>{statusLabels[status]}</Badge>
-          {isExtracting(job) ? <Badge variant="outline">Preparing import</Badge> : null}
-          {job.private ? <Badge variant="outline">Private</Badge> : null}
-          <Badge variant="outline">{job.source}</Badge>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <div
-          role="progressbar"
-          aria-label={`${job.name} progress`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+    <QueueRow
+      title={
+        <button
+          type="button"
+          onClick={() => onOpen(job.id)}
+          className="rounded-sm text-left underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
         >
-          <div
-            className="h-full rounded-full bg-primary transition-[width] duration-500 motion-reduce:transition-none"
-            style={{ width: `${percent}%` }}
-          />
-        </div>
-        <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{percent}%</span>
-      </div>
-
-      {job.error ? (
-        <p role="alert" className="text-xs text-destructive">
-          {job.error}
-        </p>
-      ) : null}
-      {extractionFailed ? (
-        <p role="alert" className="text-xs text-destructive">
-          {job.processing?.error || 'The download could not be prepared for import.'}
-        </p>
-      ) : null}
-
-      {confirmation ? (
-        <div
-          role="group"
-          aria-label={`Confirm: ${confirmationLabel[confirmation]}`}
-          className="flex flex-col gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        >
-          <p>{confirmationText[confirmation]}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="destructive" disabled={busy} onClick={confirmAction}>
-              {confirmationLabel[confirmation]}
-            </Button>
-            <Button size="sm" variant="ghost" autoFocus disabled={busy} onClick={() => setConfirmation(null)}>
-              Keep it
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      {canWrite ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {extractionFailed ? (
-            <Button size="sm" disabled={busy} onClick={() => onAction((id) => torrentsApi.resume(id))}>
-              <RotateCwIcon aria-hidden="true" />
-              Retry import
-            </Button>
-          ) : null}
-          {paused ? (
-            <Button size="sm" disabled={busy} onClick={() => onAction((id) => torrentsApi.resume(id))}>
-              <PlayIcon aria-hidden="true" />
-              Resume
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || finished}
-              onClick={() => onAction((id) => torrentsApi.pause(id))}
-            >
-              <PauseIcon aria-hidden="true" />
-              Pause
-            </Button>
+          <ReleaseName text={name} />
+        </button>
+      }
+      sub={
+        <>
+          {details.length > 0 && <span>{details.join(' · ')}</span>}
+          {isExtracting(job) && <span className="text-info">Preparing for import; the originals keep seeding</span>}
+          {job.private && <Badge variant="outline">Private</Badge>}
+        </>
+      }
+      status={<Badge variant={stage.badge}>{statusLabels[status]}</Badge>}
+      progress={{ value: job.status === 'metadata' ? null : progressPercent(job), label: `${name} progress`, tone: stage.bar }}
+      speed={rate}
+      eta={downloading && job.etaSeconds > 0 ? formatETA(job.etaSeconds) : null}
+      size={
+        job.bytesTotal > 0
+          ? job.bytesDone <= 0 || job.bytesDone >= job.bytesTotal
+            ? formatBytes(job.bytesTotal)
+            : `${formatBytes(job.bytesDone)} of ${formatBytes(job.bytesTotal)}`
+          : null
+      }
+      actions={
+        <>
+          {canWrite && extractionFailed && (
+            <RowButton label="Retry import" icon={RotateCwIcon} disabled={busy} onClick={() => onAction((id) => torrentsApi.resume(id))} />
           )}
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => onAction((id) => torrentsApi.recheck(id))}>
-            <RotateCwIcon aria-hidden="true" />
-            Recheck
-          </Button>
-          {!finished ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmation('cancel')}>
-              <XIcon aria-hidden="true" />
-              Cancel download
-            </Button>
-          ) : null}
-          <Button size="sm" variant="destructive" disabled={busy} onClick={() => setConfirmation('remove')}>
-            <Trash2Icon aria-hidden="true" />
-            Remove
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmation('remove-files')}>
-            <HardDriveIcon aria-hidden="true" />
-            Remove files
-          </Button>
-        </div>
-      ) : null}
-      {limitError ? (
-        <p role="alert" className="text-xs text-destructive">
-          {limitError}
-        </p>
-      ) : null}
-
-      <details className="rounded-md border border-border bg-background/50">
-        <summary className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-          Details and seeding limits
-        </summary>
-        <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
-          <p className="text-xs text-muted-foreground">
-            {job.piecesDone}/{job.piecesTotal} pieces · ratio {formatRatio(job.ratio)} · {formatRate(job.uploadRate)} up
-            · {formatBytes(job.uploaded)} uploaded · {job.peers} peers · {job.seeds} seeds
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {formatSeedLimit(job.seedRatioLimit, job.seedTimeLimitMinutes)}
-            {job.status === 'seeding' ? ` · seeding ${Math.round(job.seedingElapsedSeconds / 60)}m` : ''} · updated{' '}
-            {formatAge(job.updatedAt)}
-          </p>
-          {canWrite ? (
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                Seed ratio
-                <Input
-                  className="h-8 w-20"
-                  inputMode="decimal"
-                  value={ratio}
-                  aria-label={`${job.name} seed ratio limit`}
-                  onChange={(event) => setRatio(event.target.value)}
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                Seed minutes
-                <Input
-                  className="h-8 w-24"
-                  inputMode="numeric"
-                  value={minutes}
-                  aria-label={`${job.name} seed time limit in minutes`}
-                  onChange={(event) => setMinutes(event.target.value)}
-                />
-              </label>
-              <Button size="sm" variant="outline" disabled={busy} onClick={saveLimits}>
-                Save limits
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      </details>
-    </li>
+          {canWrite && paused && <RowButton label="Resume" icon={PlayIcon} disabled={busy} onClick={() => onAction((id) => torrentsApi.resume(id))} />}
+          {canWrite && !paused && !finished && <RowButton label="Pause" icon={PauseIcon} disabled={busy} onClick={() => onAction((id) => torrentsApi.pause(id))} />}
+          {canWrite && !finished && <RowButton label="Cancel download" icon={XIcon} disabled={busy} onClick={() => setConfirmation('cancel')} />}
+          {canWrite && <RowButton label="Remove" icon={Trash2Icon} destructive disabled={busy} onClick={() => setConfirmation('remove')} />}
+          <RowButton label="Torrent details" icon={InfoIcon} onClick={() => onOpen(job.id)} />
+        </>
+      }
+      notices={
+        <>
+          {job.error && <RowError>{job.error}</RowError>}
+          {extractionFailed && <RowError>{job.processing?.error || 'The download could not be prepared for import.'}</RowError>}
+          {confirmation === 'cancel' && (
+            <RowConfirm
+              label="Confirm: cancel download"
+              actions={
+                <>
+                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => confirmAction(false)}>
+                    Cancel download
+                  </Button>
+                  <Button size="sm" variant="ghost" autoFocus disabled={busy} onClick={() => setConfirmation(null)}>
+                    Keep it
+                  </Button>
+                </>
+              }
+            >
+              Cancel this download? The data downloaded so far stays in the cache; nothing is deleted.
+            </RowConfirm>
+          )}
+          {confirmation === 'remove' && (
+            <RowConfirm
+              label="Confirm: remove torrent"
+              actions={
+                <>
+                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => confirmAction(false)}>
+                    Remove from queue
+                  </Button>
+                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => confirmAction(true)}>
+                    Remove and delete files
+                  </Button>
+                  <Button size="sm" variant="ghost" autoFocus disabled={busy} onClick={() => setConfirmation(null)}>
+                    Keep it
+                  </Button>
+                </>
+              }
+            >
+              Remove “{name}” from the queue? You can keep the downloaded files on disk or delete them too, which cannot be undone.
+            </RowConfirm>
+          )}
+        </>
+      }
+    />
   )
 }

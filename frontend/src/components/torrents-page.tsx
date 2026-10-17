@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ActivityIcon, PlusIcon, UploadIcon } from 'lucide-react'
+import { LockIcon, MagnetIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, UploadIcon, ListIcon } from 'lucide-react'
+import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { Callout, EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
+import { Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { isActiveTorrent, torrentsApi, type TorrentHealth, type TorrentJob, type TorrentSource } from '@/lib/torrents-api'
-import { fileToBase64, magnetIsValid } from '@/components/torrents-shared'
+import { QueueHeader, QueueList, QueueSkeleton } from '@/components/download-row'
+import { fileToBase64, formatRate, magnetIsValid } from '@/components/torrents-shared'
 import { TorrentQueueRow } from '@/components/torrents-queue-row'
 import { TorrentDetailDialog } from '@/components/torrents-detail'
 import { TorrentSearch } from '@/components/torrents-search'
@@ -17,6 +21,10 @@ import { TorrentSettingsCard } from '@/components/torrents-settings'
 const activeIntervalMs = 1500
 const idleIntervalMs = 5000
 
+type TabId = 'queue' | 'search' | 'settings'
+
+const count = (value: number, noun: string) => `${value.toLocaleString()} ${noun}`
+
 export function TorrentsPage() {
   const { can } = useAuth()
   const canReadQueue = can(accessPermissions.downloadsRead)
@@ -24,14 +32,16 @@ export function TorrentsPage() {
   const canReadSettings = can(accessPermissions.settingsRead)
   const canWriteSettings = can(accessPermissions.settingsWrite)
 
+  const [tab, setTab] = useState<TabId>('queue')
   const [jobs, setJobs] = useState<TorrentJob[] | null>(null)
   const [health, setHealth] = useState<TorrentHealth | null>(null)
-  const [sources, setSources] = useState<TorrentSource[]>([])
+  const [sources, setSources] = useState<TorrentSource[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [magnet, setMagnet] = useState('')
   const [detailId, setDetailId] = useState<string | null>(null)
+  const [detailOpen, setDetailOpen] = useState(false)
   const [version, setVersion] = useState(0)
   const jobsRef = useRef<TorrentJob[] | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -157,160 +167,199 @@ export function TorrentsPage() {
     }
   }
 
+  const openDetail = (id: string) => {
+    setDetailId(id)
+    setDetailOpen(true)
+  }
+
+  if (!canReadQueue && !canReadSettings) {
+    return (
+      <EmptyState
+        icon={LockIcon}
+        title="No torrent access"
+        description="Your account can neither view the download queue nor manage torrent settings. Ask an administrator for the download or settings permission."
+      />
+    )
+  }
+
+  const tabs: TabItem<TabId>[] = [
+    ...(canReadQueue
+      ? [
+          { id: 'queue' as const, label: 'Queue', icon: ListIcon, count: jobs?.length },
+          { id: 'search' as const, label: 'Search indexers', icon: SearchIcon },
+        ]
+      : []),
+    ...(canReadSettings ? [{ id: 'settings' as const, label: 'Settings', icon: SettingsIcon }] : []),
+  ]
+  const active = tabs.some((item) => item.id === tab) ? tab : tabs[0].id
+
+  const downloading = jobs?.filter((job) => job.status === 'downloading').length ?? 0
+  const seeding = jobs?.filter((job) => job.status === 'seeding').length ?? 0
+  const failed = jobs?.filter((job) => job.status === 'failed').length ?? 0
+  const downRate = jobs?.reduce((sum, job) => sum + job.downloadRate, 0) ?? 0
+  const upRate = jobs?.reduce((sum, job) => sum + job.uploadRate, 0) ?? 0
+
+  const summary = jobs && jobs.length > 0 && (
+    <>
+      <StatusDot tone={downloading > 0 ? 'primary' : 'neutral'} pulse={downloading > 0}>
+        {downloading > 0 ? `${downloading} downloading` : 'Idle'}
+      </StatusDot>
+      {downRate > 0 && <span className="text-[13px] font-semibold text-foreground">↓ {formatRate(downRate)}</span>}
+      {upRate > 0 && <span className="text-[13px] font-semibold text-foreground">↑ {formatRate(upRate)}</span>}
+      {seeding > 0 && <span>{count(seeding, 'seeding')}</span>}
+      {failed > 0 && <StatusDot tone="destructive">{count(failed, 'failed')}</StatusDot>}
+    </>
+  )
+
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-medium">Torrents</h1>
-          <p className="text-sm text-muted-foreground">
-            Built-in BitTorrent engine for magnets, torrent files and Torznab results.
+      {!canReadQueue && (
+        <Callout title="Queue access">
+          Your account can configure torrents, but viewing the download queue requires the download permission.
+        </Callout>
+      )}
+
+      <div className="flex flex-wrap items-end justify-between gap-x-6 border-b border-border">
+        {tabs.length > 1 ? (
+          <Tabs label="Torrent sections" idBase="torrents" items={tabs} value={active} onChange={setTab} className="min-w-0 border-b-0" />
+        ) : (
+          <span />
+        )}
+        {canReadQueue && health && (
+          <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-2.5 text-xs text-muted-foreground tabular-nums">
+            <StatusDot tone={health.ok ? 'success' : 'destructive'}>{health.ok ? 'Engine healthy' : `Engine problem: ${health.error || 'unknown'}`}</StatusDot>
+            <span>Port {health.listenPort || '—'}</span>
+            <span>{health.activeJobs} active</span>
+            <span>{health.queuedJobs} queued</span>
+            <span>{health.processingJobs} preparing</span>
+            <span>{health.failedJobs} failed</span>
           </p>
-        </div>
-        {canReadQueue ? (
-          <Button variant="outline" size="sm" onClick={refresh}>
-            Refresh
-          </Button>
-        ) : null}
+        )}
       </div>
 
-      {canReadQueue && health ? (
-        <p role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <ActivityIcon aria-hidden="true" className="size-3.5" />
-          {health.ok ? 'Engine healthy' : `Engine problem: ${health.error || 'unknown'}`} · port{' '}
-          {health.listenPort || '—'} · {health.activeJobs} active · {health.queuedJobs} queued ·{' '}
-          {health.processingJobs} preparing · {health.failedJobs} failed
-        </p>
-      ) : null}
+      {canReadQueue && (
+        <div {...tabPanelProps('torrents', 'queue', active === 'queue')} className="flex flex-col gap-4">
+          {error && <ErrorNote onRetry={refresh}>{error}</ErrorNote>}
+          <Card className="gap-0 py-0" aria-busy={jobs === null}>
+            <QueueHeader
+              title="Torrent queue"
+              description="Seeding stops at the ratio or time limit; a ratio of 0 stops once the download completes. Archives are extracted for import while the originals keep seeding."
+              summary={summary}
+              actions={
+                <Button variant="ghost" size="icon-sm" aria-label="Refresh queue" title="Refresh queue" onClick={refresh}>
+                  <RefreshCwIcon aria-hidden="true" />
+                </Button>
+              }
+            />
 
-      {error && (canReadQueue || canWriteQueue) ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : null}
+            {canWriteQueue && (
+              <div className="border-b border-border px-5 py-3.5">
+                <form className="flex flex-wrap items-center gap-2" onSubmit={addMagnet}>
+                  <Input
+                    aria-label="Magnet link"
+                    className="min-w-0 flex-1 basis-64"
+                    value={magnet}
+                    onChange={(event) => setMagnet(event.target.value)}
+                    placeholder="Paste a magnet link"
+                    spellCheck={false}
+                  />
+                  <Button type="submit" disabled={busy}>
+                    <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                    Add magnet
+                  </Button>
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    accept=".torrent,application/x-bittorrent"
+                    className="hidden"
+                    aria-label="Torrent file"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      if (file) void addTorrentFile(file)
+                    }}
+                  />
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => fileInput.current?.click()}>
+                    <UploadIcon data-icon="inline-start" aria-hidden="true" />
+                    Upload .torrent
+                  </Button>
+                </form>
+                <p className="mt-2 text-xs text-muted-foreground">Uploaded torrent files stay on the server with the download.</p>
+                {notice && (
+                  <Callout tone="success" className="mt-3">
+                    {notice}
+                  </Callout>
+                )}
+              </div>
+            )}
 
-      {canWriteQueue ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Add a torrent</CardTitle>
-            <CardDescription>Paste a magnet link or upload a .torrent file.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <form className="flex flex-wrap items-end gap-2" onSubmit={addMagnet}>
-              <label className="flex min-w-64 flex-1 flex-col gap-1 text-sm">
-                Magnet link
-                <Input
-                  value={magnet}
-                  onChange={(event) => setMagnet(event.target.value)}
-                  placeholder="Paste a magnet link"
-                  spellCheck={false}
+            {jobs === null && !error && <QueueSkeleton />}
+            {jobs?.length === 0 && (
+              <div className="p-4">
+                <EmptyState
+                  icon={MagnetIcon}
+                  title="No torrents yet"
+                  description={
+                    canWriteQueue
+                      ? 'Paste a magnet link or upload a .torrent file above, or find a release by searching your indexers.'
+                      : 'Torrents added by other people or by automation appear here.'
+                  }
+                  action={
+                    canWriteQueue && (
+                      <Button size="sm" variant="outline" onClick={() => setTab('search')}>
+                        <SearchIcon data-icon="inline-start" aria-hidden="true" />
+                        Search indexers
+                      </Button>
+                    )
+                  }
                 />
-              </label>
-              <Button type="submit" disabled={busy}>
-                <PlusIcon aria-hidden="true" />
-                Add magnet
-              </Button>
-            </form>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={fileInput}
-                type="file"
-                accept=".torrent,application/x-bittorrent"
-                className="hidden"
-                aria-label="Torrent file"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) void addTorrentFile(file)
-                }}
-              />
-              <Button type="button" variant="outline" disabled={busy} onClick={() => fileInput.current?.click()}>
-                <UploadIcon aria-hidden="true" />
-                Upload .torrent
-              </Button>
-              <span className="text-xs text-muted-foreground">
-                Uploaded torrent files stay on the server with the download.
-              </span>
-            </div>
-            {notice ? (
-              <p role="status" className="text-sm text-muted-foreground">
-                {notice}
-              </p>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {canReadQueue ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Queue</CardTitle>
-            <CardDescription>
-              Pausing keeps the data. Seeding stops when the ratio or time limit is reached; a ratio of 0 stops as soon
-              as the download completes. Archived downloads are extracted for import while the original files keep
-              seeding.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {jobs === null ? (
-              <p className="text-sm text-muted-foreground">Loading torrents…</p>
-            ) : jobs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nothing in the queue yet.</p>
-            ) : (
-              <ul className="flex flex-col gap-3">
+              </div>
+            )}
+            {jobs && jobs.length > 0 && (
+              <QueueList>
                 {jobs.map((job) => (
                   <TorrentQueueRow
-                    key={`${job.id}:${job.seedRatioLimit}:${job.seedTimeLimitMinutes}`}
+                    key={job.id}
                     job={job}
                     busy={busy}
                     canWrite={canWriteQueue}
                     onAction={(action) => void runAction(action, job.id)}
-                    onOpen={setDetailId}
-                    onChanged={refresh}
+                    onOpen={openDetail}
                   />
                 ))}
-              </ul>
+              </QueueList>
             )}
-          </CardContent>
-        </Card>
-      ) : null}
+          </Card>
+        </div>
+      )}
 
-      {canReadQueue ? (
-        <TorrentSearch sources={sources} canAdd={canWriteQueue} canReadSources={canReadSettings} onAdded={refresh} />
-      ) : null}
-      {canReadSettings ? (
-        <TorrentSettingsCard sources={sources} canWrite={canWriteSettings} onSourcesChanged={reloadSources} />
-      ) : null}
+      {canReadQueue && (
+        <div {...tabPanelProps('torrents', 'search', active === 'search')}>
+          <TorrentSearch
+            sources={sources}
+            canAdd={canWriteQueue}
+            canReadSources={canReadSettings}
+            onAdded={refresh}
+            onConfigure={canReadSettings ? () => setTab('settings') : undefined}
+          />
+        </div>
+      )}
 
-      {!canReadQueue && !canReadSettings ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>No torrent access</CardTitle>
-            <CardDescription>
-              Your account can neither view the download queue nor manage torrent settings. Ask an administrator for the
-              download or settings permission.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      ) : null}
+      {canReadSettings && (
+        <div {...tabPanelProps('torrents', 'settings', active === 'settings')}>
+          <TorrentSettingsCard sources={sources} canWrite={canWriteSettings} onSourcesChanged={reloadSources} />
+        </div>
+      )}
 
-      {!canReadQueue && canReadSettings ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Queue access</CardTitle>
-            <CardDescription>
-              Your account can configure torrents, but viewing the download queue requires the download permission.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      ) : null}
-
-      {detailId ? (
+      {detailId && (
         <TorrentDetailDialog
+          key={detailId}
           id={detailId}
+          open={detailOpen}
           canWrite={canWriteQueue}
-          onClose={() => setDetailId(null)}
+          onClose={() => setDetailOpen(false)}
           onChanged={refresh}
         />
-      ) : null}
+      )}
     </div>
   )
 }

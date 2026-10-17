@@ -1,25 +1,44 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { SearchIcon } from 'lucide-react'
+import { PlusIcon, SearchIcon, SearchXIcon } from 'lucide-react'
+import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { Callout, EmptyState, ErrorNote, LoadingState } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
+import { QueueHeader, ReleaseName } from '@/components/download-row'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { torrentsApi, type TorrentSearchResult, type TorrentSource } from '@/lib/torrents-api'
 
-type Props = { sources: TorrentSource[]; canAdd: boolean; canReadSources: boolean; onAdded: () => void }
+type Props = {
+  sources: TorrentSource[] | null
+  canAdd: boolean
+  canReadSources: boolean
+  onAdded: () => void
+  onConfigure?: () => void
+}
 
-export function TorrentSearch({ sources, canAdd, canReadSources, onAdded }: Props) {
+type Notice = { tone: 'success' | 'warning'; text: string }
+
+function seederTone(seeders: number) {
+  if (seeders > 0) return 'text-success'
+  return seeders === 0 ? 'text-destructive' : 'text-muted-foreground'
+}
+
+export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onConfigure }: Props) {
   const [query, setQuery] = useState('')
   const [sourceId, setSourceId] = useState('')
   const [results, setResults] = useState<TorrentSearchResult[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const enabled = sources.filter((source) => source.enabled)
+  const enabled = (sources ?? []).filter((source) => source.enabled)
+  const noSources = canReadSources && sources !== null && enabled.length === 0
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -34,7 +53,7 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded }: Prop
       const response = await torrentsApi.search(query.trim(), sourceId)
       setResults(response.results)
       if (response.errors?.length) {
-        setNotice(response.errors.map((entry) => `${entry.source}: ${entry.error}`).join(' · '))
+        setNotice({ tone: 'warning', text: response.errors.map((entry) => `${entry.source}: ${entry.error}`).join(' · ') })
       }
     } catch (cause) {
       setError(errorMessage(cause))
@@ -49,7 +68,7 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded }: Prop
     setError(null)
     try {
       await torrentsApi.add({ sourceId: result.sourceId, resultId: result.id })
-      setNotice(`Added ${result.title}.`)
+      setNotice({ tone: 'success', text: `Added ${result.title}.` })
       onAdded()
     } catch (cause) {
       setError(errorMessage(cause))
@@ -59,91 +78,95 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded }: Prop
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Search indexers</CardTitle>
-        <CardDescription>Search the configured Torznab sources and add a result to the queue.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
-          <label className="flex min-w-56 flex-1 flex-col gap-1 text-sm">
-            Search term
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Movie, series or release name"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            Source
-            <select
-              className="h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-              value={sourceId}
-              onChange={(event) => setSourceId(event.target.value)}
-            >
-              <option value="">All enabled sources</option>
-              {enabled.map((source) => (
-                <option key={source.id} value={source.id}>
-                  {source.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button type="submit" disabled={busy}>
-            <SearchIcon aria-hidden="true" />
-            Search
-          </Button>
-        </form>
+    <Card className="gap-0 py-0">
+      <QueueHeader title="Search indexers" description="Search your Torznab sources and add a result to the queue." />
 
-        {canReadSources && enabled.length === 0 ? (
-          <p className="mt-3 text-sm text-muted-foreground">
-            Add a Torznab source below to search public or private indexers.
-          </p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p role="status" className="mt-3 text-sm text-muted-foreground">
-            {notice}
-          </p>
-        ) : null}
+      <form className="flex flex-wrap items-end gap-3 border-b border-border px-5 py-4" onSubmit={submit}>
+        <Field label="Search term" className="flex-1 basis-56">
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Movie, series or release name" />
+        </Field>
+        <Field label="Source" className="w-full sm:w-56">
+          <Select className="w-full" value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
+            <option value="">All enabled sources</option>
+            {enabled.map((source) => (
+              <option key={source.id} value={source.id}>
+                {source.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Button type="submit" disabled={busy}>
+          <SearchIcon data-icon="inline-start" aria-hidden="true" />
+          Search
+        </Button>
+      </form>
 
-        {results ? (
-          results.length === 0 ? (
-            <p className="mt-3 text-sm text-muted-foreground">No releases matched this search.</p>
-          ) : (
-            <ul className="mt-3 flex flex-col gap-2">
+      {(error || notice) && (
+        <div className="space-y-2 border-b border-border px-5 py-3">
+          {error && <ErrorNote>{error}</ErrorNote>}
+          {notice && <Callout tone={notice.tone}>{notice.text}</Callout>}
+        </div>
+      )}
+
+      {busy && !results && <LoadingState className="px-5 py-4">Searching your indexers…</LoadingState>}
+
+      {noSources && !results && (
+        <div className="p-4">
+          <EmptyState
+            compact
+            icon={SearchXIcon}
+            title="No indexers to search"
+            description="Add a Torznab source, such as Prowlarr or Jackett, to search public and private trackers."
+            action={
+              onConfigure && (
+                <Button size="sm" variant="outline" onClick={onConfigure}>
+                  Add a source
+                </Button>
+              )
+            }
+          />
+        </div>
+      )}
+
+      {results &&
+        (results.length === 0 ? (
+          <div className="p-4">
+            <EmptyState compact icon={SearchXIcon} title="No releases matched" description="Try fewer words, or search a different source." />
+          </div>
+        ) : (
+          <>
+            <p className="border-b border-border px-5 py-2 text-xs text-muted-foreground tabular-nums">
+              {results.length.toLocaleString()} {results.length === 1 ? 'release' : 'releases'}
+            </p>
+            <ul className="divide-y divide-border">
               {results.map((result) => (
-                <li
-                  key={result.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3 py-2"
-                >
-                  <div className="flex min-w-0 flex-col">
-                    <span className="truncate text-sm">{result.title}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {formatBytes(result.size)} · {result.seeders >= 0 ? `${result.seeders} seeders` : 'seeders unknown'}
-                      {result.leechers >= 0 ? ` · ${result.leechers} leechers` : ''}
-                      {result.published ? ` · ${formatAge(result.published)}` : ''}
+                <li key={result.id} className="flex flex-wrap items-center gap-x-5 gap-y-2.5 px-5 py-3">
+                  <div className="min-w-0 flex-1 basis-72">
+                    <p className="text-sm leading-snug font-medium [overflow-wrap:anywhere]"><ReleaseName text={result.title} /></p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                      <Badge variant="outline">{result.source}</Badge>
+                      {result.category && <Badge variant="neutral">{result.category}</Badge>}
+                      {result.published && <span>{formatAge(result.published)}</span>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground tabular-nums">
+                    <span className="w-16 text-right text-[13px] text-foreground/85">{formatBytes(result.size)}</span>
+                    <span title="Seeders">
+                      <span className={cn('text-[13px] font-semibold', seederTone(result.seeders))}>{result.seeders >= 0 ? result.seeders.toLocaleString() : '—'}</span> seeders
                     </span>
+                    {result.leechers >= 0 && <span>{result.leechers.toLocaleString()} leechers</span>}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline">{result.source}</Badge>
-                    {result.category ? <Badge variant="ghost">{result.category}</Badge> : null}
-                    {canAdd ? (
-                      <Button size="sm" disabled={busy} onClick={() => void add(result)}>
-                        Add
-                      </Button>
-                    ) : null}
-                  </div>
+                  {canAdd && (
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void add(result)} aria-label={`Add ${result.title}`}>
+                      <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                      Add
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
-          )
-        ) : null}
-      </CardContent>
+          </>
+        ))}
     </Card>
   )
 }
