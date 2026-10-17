@@ -154,7 +154,7 @@ function MediaHero({
           title={title}
           kind={kind}
           eager
-          className={cn("w-24 shrink-0 rounded-xl shadow-[0_16px_40px_-12px_rgb(0_0_0/90%)] ring-1 ring-white/10 sm:w-36", square ? "aspect-square" : "aspect-[2/3]")}
+          className={cn("w-24 shrink-0 self-start rounded-xl shadow-[0_16px_40px_-12px_rgb(0_0_0/90%)] ring-1 ring-white/10 sm:w-36", square ? "aspect-square" : "aspect-[2/3]")}
         />
         <div className="flex min-w-0 flex-1 flex-col pr-8">
           {eyebrow && <p className="eyebrow mb-1.5 text-section!">{eyebrow}</p>}

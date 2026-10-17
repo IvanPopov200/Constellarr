@@ -195,7 +195,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                         className={cn('flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm', index === active ? 'bg-white/[0.07] text-foreground' : 'text-foreground/85')}
                       >
                         {entry.poster ? (
-                          <Poster src={entry.poster.src} title={entry.label} kind={entry.poster.kind} className="h-9 w-6 shrink-0 rounded-[4px] [&_svg]:size-3 [&_span]:hidden" />
+                          <Poster src={entry.poster.src} title={entry.label} kind={entry.poster.kind} className="h-9 w-6 shrink-0 rounded-[4px]" />
                         ) : (
                           Icon && <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                         )}
