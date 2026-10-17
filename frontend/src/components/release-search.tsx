@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { DownloadIcon, LoaderCircleIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
+import { DownloadIcon, LoaderCircleIcon, SearchIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { Callout, EmptyState, ErrorNote, LoadingState, Skeleton } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { api, errorMessage, type Job, type Release } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
@@ -17,7 +19,7 @@ type SearchState =
 
 function jobActionLabel(status: Job['status'] | undefined) {
   if (!status) return null
-  if (status === 'failed') return 'Failed — retry in queue'
+  if (status === 'failed') return 'Failed, retry in queue'
   if (status === 'completed') return 'Completed'
   return 'In queue'
 }
@@ -79,27 +81,18 @@ export function ReleaseSearch({
     }
   }
 
-  if (!canSearch) {
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Release search requires the downloads read permission.
-      </p>
-    )
-  }
+  if (!canSearch) return <Callout tone="info">Release search requires the downloads read permission.</Callout>
+
+  const loading = state.status === 'loading'
 
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardTitle role="heading" aria-level={2}>
+    <div className="space-y-4" aria-busy={loading}>
+      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={submit}>
+        <label className="sr-only" htmlFor="release-search">
           Search releases
-        </CardTitle>
-        <CardDescription>Search the configured indexer for movie releases.</CardDescription>
-      </CardHeader>
-      <CardContent aria-busy={state.status === 'loading'}>
-        <form className="flex w-full max-w-2xl flex-col gap-2 sm:flex-row" onSubmit={submit}>
-          <label className="sr-only" htmlFor="release-search">
-            Search releases
-          </label>
+        </label>
+        <div className="relative flex-1">
+          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             id="release-search"
             value={query}
@@ -108,103 +101,83 @@ export function ReleaseSearch({
             autoComplete="off"
             spellCheck={false}
             maxLength={256}
+            className="pl-9"
           />
-          <Button type="submit" disabled={!query.trim()}>
-            {state.status === 'loading' ? (
-              <LoaderCircleIcon
-                data-icon="inline-start"
-                className="animate-spin motion-reduce:animate-none"
-              />
-            ) : (
-              <SearchIcon data-icon="inline-start" />
-            )}
-            {state.status === 'loading' ? 'Searching…' : 'Search'}
-          </Button>
-        </form>
+        </div>
+        <Button type="submit" disabled={!query.trim() || loading}>
+          {loading ? (
+            <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
+          ) : (
+            <SearchIcon data-icon="inline-start" />
+          )}
+          {loading ? 'Searching…' : 'Search'}
+        </Button>
+      </form>
 
-        {state.status === 'idle' && (
-          <p className="text-sm text-muted-foreground">Submit a search to see releases.</p>
-        )}
-        {state.status === 'loading' && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Searching…
-          </p>
-        )}
-        {state.status === 'error' && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-          >
-            <span className="min-w-0">{state.message}</span>
-            <Button
-              size="sm"
-              variant="outline"
-              className="ml-auto"
-              onClick={() => void runSearch(state.query)}
-            >
-              <RefreshCwIcon data-icon="inline-start" />
-              Try again
-            </Button>
-          </div>
-        )}
-        {state.status === 'ready' && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {state.releases.length === 0
-              ? `No releases found for “${state.query}”.`
-              : `${state.releases.length} ${state.releases.length === 1 ? 'release' : 'releases'} for “${state.query}”.`}
-          </p>
-        )}
+      {state.status === 'idle' && <p className="text-[13px] text-muted-foreground">Search the configured indexer by name. Nothing is added to your library.</p>}
+      {loading && (
+        <div className="space-y-3">
+          <LoadingState>Searching…</LoadingState>
+          <Card className="gap-0 py-0">
+            <div className="divide-y divide-border">
+              {[0, 1].map((item) => (
+                <div key={item} className="space-y-2 px-4 py-3.5">
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-3 w-1/3" />
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+      )}
+      {state.status === 'error' && <ErrorNote onRetry={() => void runSearch(state.query)}>{state.message}</ErrorNote>}
+      {actionError && <Callout tone="danger">{actionError}</Callout>}
 
-        {actionError && (
-          <p role="alert" className="text-sm text-destructive">
-            {actionError}
-          </p>
-        )}
-
-        {state.status === 'ready' && state.releases.length > 0 && (
-          <ul className="flex flex-col divide-y divide-border">
-            {state.releases.map((release) => {
-              const status = jobStatus.get(release.id)
-              const label =
-                pendingId === release.id ? 'Adding…' : (jobActionLabel(status) ?? 'Download')
-              return (
-                <li
-                  key={release.id}
-                  className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium break-words">{release.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatBytes(release.size)} ·{' '}
-                      <time
-                        dateTime={release.published}
-                        title={new Date(release.published).toLocaleString()}
-                      >
-                        {formatAge(release.published)}
-                      </time>
-                    </p>
-                  </div>
-                  {canDownload && (
-                    <Button
-                      size="sm"
-                      variant={status === 'failed' ? 'outline' : 'default'}
-                      className="self-start sm:self-auto"
-                      disabled={status !== undefined || pendingId !== null}
-                      aria-label={`${label}: ${release.title}`}
-                      onClick={() => void download(release)}
-                    >
-                      {!label.startsWith('Adding') && !status && (
-                        <DownloadIcon data-icon="inline-start" />
+      {state.status === 'ready' &&
+        (state.releases.length === 0 ? (
+          <EmptyState compact icon={SearchIcon} title="No releases found" description={`Nothing matched “${state.query}”. Try fewer keywords.`} />
+        ) : (
+          <div className="space-y-2">
+            <p role="status" className="text-[13px] text-muted-foreground tabular-nums">
+              {state.releases.length} {state.releases.length === 1 ? 'release' : 'releases'} for “{state.query}”.
+            </p>
+            <Card className="gap-0 py-0">
+              <ul className="divide-y divide-border">
+                {state.releases.map((release) => {
+                  const status = jobStatus.get(release.id)
+                  const label = pendingId === release.id ? 'Adding…' : (jobActionLabel(status) ?? 'Download')
+                  return (
+                    <li key={release.id} className="grid gap-x-5 gap-y-3 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                      <div className="min-w-0 space-y-1.5">
+                        <p className="text-sm leading-snug font-semibold break-words">{release.title}</p>
+                        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                          <Badge variant="neutral">{release.protocol === 'torrent' ? 'Torrent' : 'Usenet'}</Badge>
+                          <span className="font-mono">{formatBytes(release.size)}</span>
+                          <time dateTime={release.published} title={new Date(release.published).toLocaleString()}>
+                            {formatAge(release.published)}
+                          </time>
+                          {release.source && <span>{release.source}</span>}
+                        </p>
+                      </div>
+                      {canDownload && (
+                        <Button
+                          variant={status === undefined ? 'default' : 'outline'}
+                          className="max-sm:w-full"
+                          disabled={status !== undefined || pendingId !== null}
+                          aria-label={`${label}: ${release.title}`}
+                          onClick={() => void download(release)}
+                        >
+                          {!label.startsWith('Adding') && !status && <DownloadIcon data-icon="inline-start" />}
+                          {label}
+                        </Button>
                       )}
-                      {label}
-                    </Button>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+                    </li>
+                  )
+                })}
+              </ul>
+            </Card>
+          </div>
+        ))}
+    </div>
   )
 }

@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
-import { Dialog } from 'radix-ui'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -9,12 +8,14 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleAlertIcon,
+  CircleDashedIcon,
   DownloadIcon,
   FileDownIcon,
   FilmIcon,
   FolderSearchIcon,
+  HistoryIcon,
   LayoutGridIcon,
+  ListChecksIcon,
   ListFilterIcon,
   ListIcon,
   LoaderCircleIcon,
@@ -24,15 +25,27 @@ import {
   RefreshCwIcon,
   SaveIcon,
   SearchIcon,
-  StarIcon,
+  SlidersHorizontalIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   XIcon,
+  type LucideIcon,
 } from 'lucide-react'
-import { PageHeading } from '@/components/app-shell'
-import { Badge } from '@/components/ui/badge'
+import { Badge, StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { Checkbox, CheckboxInput, Switch } from '@/components/ui/checkbox'
+import { DialogShell } from '@/components/ui/dialog'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, EmptyState, ErrorNote, LoadingState, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Field, FieldGroup } from '@/components/ui/field'
+import { Input, Textarea } from '@/components/ui/input'
+import { MediaHero, PosterCard, PosterGrid, Rating } from '@/components/ui/media'
+import { MetaRow, PageHeader, SectionHeader, Toolbar } from '@/components/ui/page'
+import { Poster } from '@/components/ui/poster'
+import { SaveBar } from '@/components/ui/save-bar'
+import { Select } from '@/components/ui/select'
+import { Segmented, Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { accessPermissions } from '@/lib/auth-api'
@@ -55,6 +68,7 @@ import {
   type Title,
   type Watchlist,
 } from '@/lib/movies-api'
+import { clearRouteQuery, readRouteQuery, routeOf } from '@/lib/navigation'
 import { cn } from 'cn'
 
 const activeStatuses = new Set(['searching', 'downloading', 'importing'])
@@ -76,17 +90,19 @@ const statusLabels: Record<string, string> = {
   unmonitored: 'Manual selection',
 }
 
-const statusTones: Record<string, string> = {
-  available: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300',
-  downloaded: 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300',
-  importing: 'border-primary/30 bg-primary/10 text-primary',
-  searching: 'border-primary/30 bg-primary/10 text-primary',
-  downloading: 'border-primary/30 bg-primary/10 text-primary',
-  upgrading: 'border-primary/30 bg-primary/10 text-primary',
-  missing: 'border-amber-400/25 bg-amber-400/10 text-amber-300',
-  wanted: 'border-amber-400/25 bg-amber-400/10 text-amber-300',
-  'cutoff-unmet': 'border-amber-400/25 bg-amber-400/10 text-amber-300',
-  unmonitored: 'border-border bg-muted/60 text-muted-foreground',
+type BadgeVariant = NonNullable<ComponentProps<typeof Badge>['variant']>
+
+const statusTones: Record<string, BadgeVariant> = {
+  available: 'success',
+  downloaded: 'success',
+  importing: 'info',
+  searching: 'info',
+  downloading: 'info',
+  upgrading: 'info',
+  missing: 'warning',
+  wanted: 'warning',
+  'cutoff-unmet': 'warning',
+  failed: 'destructive',
 }
 
 function notifyMoviesChanged() {
@@ -94,9 +110,8 @@ function notifyMoviesChanged() {
 }
 
 function moviesRouteActive() {
-  const hash = window.location.hash.replace(/^#\/?/, '')
-  if (!hash) return true
-  return hash === 'movies' || hash === 'search'
+  const route = routeOf(window.location.hash)
+  return !route || route === 'movies' || route === 'search'
 }
 
 function subscribeToRoute(onChange: () => void) {
@@ -109,8 +124,9 @@ function subscribeToRoute(onChange: () => void) {
 }
 
 // Radix portals escape the hidden route wrapper, so dialogs open only on the movies route.
-function useMoviesRoute() {
-  return useSyncExternalStore(subscribeToRoute, moviesRouteActive, () => true)
+function MovieDialog(props: Omit<ComponentProps<typeof DialogShell>, 'open'>) {
+  const routeActive = useSyncExternalStore(subscribeToRoute, moviesRouteActive, () => true)
+  return <DialogShell {...props} open={routeActive} />
 }
 
 function strings(value: string[] | null | undefined) {
@@ -231,11 +247,6 @@ function formatDateTime(value: string) {
 function ratingValue(movie: Movie) {
   const rating = movie.metadata.rating
   return typeof rating === 'number' && rating > 0 ? rating : null
-}
-
-function ratingText(movie: Movie) {
-  const rating = ratingValue(movie)
-  return rating === null ? null : rating.toFixed(1)
 }
 
 function runtimeText(movie: Movie) {
@@ -410,167 +421,123 @@ function emptyMetadataFilters(): Record<MetadataFilterKey, string> {
   }
 }
 
-function Select({ className, children, ...props }: ComponentProps<'select'>) {
-  return (
-    <select
-      className={cn(
-        'h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30',
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </select>
-  )
+function profileName(profiles: MovieProfile[], id: string) {
+  return profiles.find((profile) => profile.id === id)?.name || id || 'Default'
 }
 
-function Checkbox({
-  id,
-  label,
-  description,
-  checked,
-  onChange,
-}: {
-  id: string
-  label: string
-  description?: string
-  checked: boolean
-  onChange: (checked: boolean) => void
-}) {
-  return (
-    <div className="flex items-start gap-2.5">
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 size-4 shrink-0 accent-primary"
-      />
-      <div className="space-y-0.5">
-        <label htmlFor={id} className="text-sm font-medium">
-          {label}
-        </label>
-        {description && <p className="text-xs text-muted-foreground">{description}</p>}
-      </div>
-    </div>
-  )
+function yearText(year: number) {
+  return year > 0 ? String(year) : 'Year unknown'
 }
 
-function Poster({ title, poster, className }: { title: string; poster: string; className?: string }) {
-  const [failed, setFailed] = useState(false)
-  if (!poster || failed) {
-    return (
-      <div className={cn('flex items-center justify-center bg-muted', className)}>
-        <FilmIcon className="size-7 text-muted-foreground/60" aria-hidden="true" />
-      </div>
-    )
-  }
-  return (
-    <img
-      src={poster}
-      alt=""
-      title={title || undefined}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={cn('object-cover', className)}
-    />
-  )
+function pluralize(count: number, singular: string, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural}`
 }
 
-function StatusBadge({ movie }: { movie: Movie }) {
+// The overlay variant stays legible over bright artwork.
+function StatusBadge({ movie, overlay = false }: { movie: Movie; overlay?: boolean }) {
   const key = stateKey(movie)
   const label = statusLabels[key] ?? (movie.status ? movie.status.replace(/[-_]/g, ' ') : 'Unknown')
   return (
-    <Badge
-      variant={key === 'failed' ? 'destructive' : 'outline'}
-      className={cn(statusTones[key], key === 'failed' && 'border-destructive/30 bg-destructive/10')}
-    >
+    <Badge variant={statusTones[key] ?? 'neutral'} className={cn(overlay && 'bg-black/70 ring-1 ring-white/10')}>
       {label}
     </Badge>
   )
 }
 
-function DialogShell({
-  title,
-  description,
-  children,
-  onClose,
-  size = 'lg',
-}: {
-  title: string
-  description: string
-  children: ReactNode
-  onClose: () => void
-  size?: 'lg' | 'xl'
-}) {
-  const routeActive = useMoviesRoute()
+// Joins the present items with a middle dot.
+function dotted(items: ReactNode[]) {
+  return items
+    .filter(Boolean)
+    .map((item, index) => (
+      <Fragment key={index}>
+        {index > 0 && <span aria-hidden="true" className="text-faint-foreground">·</span>}
+        {item}
+      </Fragment>
+    ))
+}
+
+function ButtonIcon({ busy = false, icon: Icon }: { busy?: boolean; icon: LucideIcon }) {
+  return busy ? (
+    <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
+  ) : (
+    <Icon data-icon="inline-start" />
+  )
+}
+
+// One card of rows separated by hairlines.
+function RowList({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <Dialog.Root open={routeActive} onOpenChange={(next) => !next && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none" />
-        <Dialog.Content
-          className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 motion-reduce:animate-none',
-            size === 'xl' ? 'max-w-5xl' : 'max-w-2xl',
-          )}
+    <Card className={cn('gap-0 py-0', className)}>
+      <ul className="divide-y divide-border">{children}</ul>
+    </Card>
+  )
+}
+
+// Small artwork shows only the icon when the poster is missing, because the title would not fit.
+const thumbClass = 'shrink-0 rounded-md [&>div]:items-center [&>div]:justify-center [&>div]:p-0 [&_span]:hidden'
+
+const rowClass = 'flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3'
+
+function MovieLine({ movie, subtitle, onOpen, children }: { movie: Movie; subtitle: ReactNode; onOpen: () => void; children?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
+      <Poster title={movie.metadata.title} src={movie.metadata.poster} kind="movie" className={cn(thumbClass, 'h-14 w-10')} />
+      <div className="min-w-0">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="block max-w-full rounded-sm text-left text-sm font-semibold break-words outline-none hover:text-section focus-visible:ring-2 focus-visible:ring-ring/60"
         >
-          <header className="flex items-start justify-between gap-4 border-b border-border p-4">
-            <div className="min-w-0">
-              <Dialog.Title className="font-heading text-base font-semibold">{title}</Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-xs text-muted-foreground">
-                {description}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Close dialog">
-                <XIcon />
-              </Button>
-            </Dialog.Close>
-          </header>
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  )
-}
-
-function MetaRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
+          {movie.metadata.title || 'Untitled'}
+        </button>
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">{subtitle}</p>
+        {children}
+      </div>
     </div>
   )
 }
 
-function EmptyState({ children }: { children: ReactNode }) {
+function OpenButton({ title, onOpen }: { title: string; onOpen: () => void }) {
   return (
-    <div className="rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
-      {children}
-    </div>
+    <Button variant="ghost" size="icon-sm" aria-label={`Open ${title}`} onClick={onOpen}>
+      <ChevronRightIcon />
+    </Button>
   )
 }
 
-function ErrorNote({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
+const eventTones: Record<string, BadgeVariant> = {
+  imported: 'success',
+  grabbed: 'info',
+  'download-failed': 'destructive',
+  'import-failed': 'destructive',
+}
+
+function EventBadge({ type }: { type: string }) {
+  const label = (type || 'event').replace(/[-_]/g, ' ')
   return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-    >
-      <span className="min-w-0">{children}</span>
-      {onRetry && (
-        <Button size="sm" variant="outline" onClick={onRetry}>
-          <RefreshCwIcon data-icon="inline-start" />
-          Retry
-        </Button>
-      )}
-    </div>
+    <Badge variant={eventTones[type] ?? 'neutral'} className="sm:w-28">
+      {label.charAt(0).toUpperCase() + label.slice(1)}
+    </Badge>
   )
 }
 
-function profileName(profiles: MovieProfile[], id: string) {
-  return profiles.find((profile) => profile.id === id)?.name || id || 'Default'
+const showNearest = (node: HTMLElement | null) => node?.scrollIntoView({ block: 'nearest' })
+
+// Keeps a message visible when it appears inside a scrolled panel.
+function Nearest({ children }: { children: ReactNode }) {
+  return <div ref={showNearest} className="space-y-3 empty:hidden">{children}</div>
 }
+
+const emptyBulk = {
+  monitored: 'keep',
+  profileId: 'keep',
+  rootId: 'keep',
+  tags: '',
+  clearTags: false,
+  collection: '',
+  clearCollection: false,
+}
+
 function LibraryView({
   movies,
   profiles,
@@ -579,6 +546,7 @@ function LibraryView({
   canReadSettings,
   onOpenMovie,
   onScan,
+  onAdd,
   onBulkEdit,
 }: {
   movies: Movie[]
@@ -588,6 +556,7 @@ function LibraryView({
   canReadSettings: boolean
   onOpenMovie: (id: string) => void
   onScan: () => void
+  onAdd: () => void
   onBulkEdit: (input: BulkEditInput) => Promise<void>
 }) {
   const [query, setQuery] = useState('')
@@ -599,19 +568,12 @@ function LibraryView({
   const [ascending, setAscending] = useState(false)
   const [view, setView] = useState<'grid' | 'table'>('grid')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [bulk, setBulk] = useState({
-    monitored: 'keep',
-    profileId: 'keep',
-    rootId: 'keep',
-    tags: '',
-    clearTags: false,
-    collection: '',
-    clearCollection: false,
-  })
+  const [bulk, setBulk] = useState(emptyBulk)
+  const [bulkOpen, setBulkOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkError, setBulkError] = useState('')
   const [bulkNotice, setBulkNotice] = useState('')
-  const [metaOpen, setMetaOpen] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [metaFilters, setMetaFilters] = useState<Record<MetadataFilterKey, string>>(emptyMetadataFilters)
   const [releasedFrom, setReleasedFrom] = useState('')
   const [releasedTo, setReleasedTo] = useState('')
@@ -643,19 +605,26 @@ function LibraryView({
     return options
   }, [movies])
 
-  const activeMetadataCount =
+  const activeFilterCount =
+    [monitor, quality, profile].filter((value) => value !== 'all').length +
     metadataFilters.filter((filter) => metaFilters[filter.key] !== 'all').length +
-    (releasedFrom ? 1 : 0) +
-    (releasedTo ? 1 : 0) +
-    (ratingMin.trim() ? 1 : 0) +
-    (ratingMax.trim() ? 1 : 0)
+    [releasedFrom, releasedTo, ratingMin.trim(), ratingMax.trim()].filter(Boolean).length
 
-  const clearMetadataFilters = () => {
+  const clearFilters = () => {
+    setMonitor('all')
+    setQuality('all')
+    setProfile('all')
     setMetaFilters(emptyMetadataFilters())
     setReleasedFrom('')
     setReleasedTo('')
     setRatingMin('')
     setRatingMax('')
+  }
+
+  const resetAll = () => {
+    clearFilters()
+    setQuery('')
+    setStatus('all')
   }
 
   const visible = useMemo(() => {
@@ -706,49 +675,33 @@ function LibraryView({
     return new Set([...selectedIds].filter((id) => ids.has(id)))
   }, [selectedIds, movies])
 
-  const toggle = (id: string) =>
+  const toggle = (id: string) => {
+    setBulkNotice('')
     setSelectedIds((previous) => {
       const next = new Set(previous)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
+  }
 
-  const toggleAll = () =>
-    setSelectedIds((previous) =>
-      previous.size === visible.length ? new Set() : new Set(visible.map((movie) => movie.id)),
-    )
+  const allSelected = visible.length > 0 && visible.every((movie) => selected.has(movie.id))
 
-  const applyBulk = async () => {
-    if (selected.size === 0) return
-    const input: BulkEditInput = { ids: [...selected] }
-    if (bulk.monitored !== 'keep') input.monitored = bulk.monitored === 'monitored'
-    if (bulk.profileId !== 'keep') input.profileId = bulk.profileId
-    if (bulk.rootId !== 'keep') input.rootId = bulk.rootId
-    if (bulk.clearTags) input.tags = []
-    else if (bulk.tags.trim()) input.tags = splitList(bulk.tags)
-    if (bulk.clearCollection) input.collection = ''
-    else if (bulk.collection.trim()) input.collection = bulk.collection.trim()
-    if (Object.keys(input).length === 1) {
-      setBulkError('Choose at least one change to apply.')
-      return
-    }
+  const toggleAll = () => {
+    setBulkNotice('')
+    setSelectedIds(allSelected ? new Set() : new Set(visible.map((movie) => movie.id)))
+  }
+
+  const runBulk = async (changes: Omit<BulkEditInput, 'ids'>) => {
     setBulkBusy(true)
     setBulkError('')
     setBulkNotice('')
     try {
-      await onBulkEdit(input)
-      setBulkNotice(`Updated ${selected.size} movie(s).`)
+      await onBulkEdit({ ids: [...selected], ...changes })
+      setBulkNotice(`Updated ${pluralize(selected.size, 'movie')}.`)
       setSelectedIds(new Set())
-      setBulk({
-        monitored: 'keep',
-        profileId: 'keep',
-        rootId: 'keep',
-        tags: '',
-        clearTags: false,
-        collection: '',
-        clearCollection: false,
-      })
+      setBulk(emptyBulk)
+      setBulkOpen(false)
     } catch (cause) {
       setBulkError(errorMessage(cause))
     } finally {
@@ -756,23 +709,48 @@ function LibraryView({
     }
   }
 
+  const applyBulk = () => {
+    const changes: Omit<BulkEditInput, 'ids'> = {}
+    if (bulk.monitored !== 'keep') changes.monitored = bulk.monitored === 'monitored'
+    if (bulk.profileId !== 'keep') changes.profileId = bulk.profileId
+    if (bulk.rootId !== 'keep') changes.rootId = bulk.rootId
+    if (bulk.clearTags) changes.tags = []
+    else if (bulk.tags.trim()) changes.tags = splitList(bulk.tags)
+    if (bulk.clearCollection) changes.collection = ''
+    else if (bulk.collection.trim()) changes.collection = bulk.collection.trim()
+    if (Object.keys(changes).length === 0) {
+      setBulkError('Choose at least one change to apply.')
+      return
+    }
+    void runBulk(changes)
+  }
+
+  const filterSelect = (id: string, label: string, value: string, onChange: (value: string) => void, options: { value: string; label: string }[]) => (
+    <Field key={id} label={label} htmlFor={id}>
+      <Select id={id} className="w-full" value={value} onChange={(event) => onChange(event.target.value)}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  )
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-52 flex-1 sm:max-w-xs">
-          <SearchIcon
-            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
+    <div className="flex flex-col gap-5">
+      <Toolbar>
+        <div className="relative w-full sm:w-72">
+          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search title, cast, genre, tag…"
             aria-label="Search movies"
-            className="pl-8"
+            className="pl-9"
           />
         </div>
-        <Select aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value)}>
+        <Select aria-label="Filter by status" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={status} onChange={(event) => setStatus(event.target.value)}>
           <option value="all">All statuses</option>
           {statusOptions.map((value) => (
             <option key={value} value={value}>
@@ -780,87 +758,20 @@ function LibraryView({
             </option>
           ))}
         </Select>
-        <Select aria-label="Filter by download mode" value={monitor} onChange={(event) => setMonitor(event.target.value)}>
-          <option value="all">All download modes</option>
-          <option value="monitored">Automatic downloads</option>
-          <option value="unmonitored">Manual selection</option>
-        </Select>
-        {qualityOptions.length > 0 && (
-          <Select aria-label="Filter by quality" value={quality} onChange={(event) => setQuality(event.target.value)}>
-            <option value="all">All qualities</option>
-            {qualityOptions.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
-        )}
-        {profiles.length > 0 && (
-          <Select aria-label="Filter by profile" value={profile} onChange={(event) => setProfile(event.target.value)}>
-            <option value="all">All profiles</option>
-            {profiles.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </Select>
-        )}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-md border border-border p-0.5">
-            <Button
-              variant={view === 'grid' ? 'secondary' : 'ghost'}
-              size="icon-xs"
-              aria-label="Poster grid"
-              aria-pressed={view === 'grid'}
-              onClick={() => setView('grid')}
-            >
-              <LayoutGridIcon />
-            </Button>
-            <Button
-              variant={view === 'table' ? 'secondary' : 'ghost'}
-              size="icon-xs"
-              aria-label="Table view"
-              aria-pressed={view === 'table'}
-              onClick={() => setView('table')}
-            >
-              <ListIcon />
-            </Button>
-          </div>
-          {canWrite && canReadSettings && (
-            <Button size="sm" variant="outline" onClick={onScan}>
-              <FolderSearchIcon data-icon="inline-start" />
-              Scan library
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted-foreground" role="status">
-          {visible.length === movies.length
-            ? `${movies.length} ${movies.length === 1 ? 'movie' : 'movies'}`
-            : `${visible.length} of ${movies.length} movies`}
-        </span>
         <Button
-          variant={metaOpen ? 'secondary' : 'outline'}
-          size="sm"
-          aria-expanded={metaOpen}
-          aria-controls="metadata-filters"
-          onClick={() => setMetaOpen((current) => !current)}
+          variant={filtersOpen ? 'secondary' : 'outline'}
+          aria-expanded={filtersOpen}
+          aria-controls="library-filters"
+          onClick={() => setFiltersOpen((open) => !open)}
         >
           <ListFilterIcon data-icon="inline-start" />
-          Metadata filters
-          {activeMetadataCount > 0 && (
-            <span className="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums">
-              {activeMetadataCount}
-            </span>
+          Filters
+          {activeFilterCount > 0 && (
+            <span className="rounded-full bg-section/16 px-1.5 text-[11px] leading-[18px] font-semibold text-section tabular-nums">{activeFilterCount}</span>
           )}
         </Button>
-        <div className="ml-auto flex items-center gap-2">
-          <label htmlFor="movie-sort" className="text-muted-foreground">
-            Sort
-          </label>
-          <Select id="movie-sort" value={sort} onChange={(event) => setSort(event.target.value as SortField)}>
+        <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+          <Select aria-label="Sort movies by" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={sort} onChange={(event) => setSort(event.target.value as SortField)}>
             {sortFields.map((field) => (
               <option key={field.value} value={field.value}>
                 {field.label}
@@ -869,387 +780,356 @@ function LibraryView({
           </Select>
           <Button
             variant="outline"
-            size="icon-sm"
+            size="icon"
             aria-label={ascending ? 'Sort descending' : 'Sort ascending'}
+            title={ascending ? 'Ascending' : 'Descending'}
             aria-pressed={ascending}
             onClick={() => setAscending((current) => !current)}
           >
             {ascending ? <ArrowUpIcon /> : <ArrowDownIcon />}
           </Button>
+          <Segmented
+            label="Library view"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'grid', label: 'Poster grid', icon: LayoutGridIcon, iconOnly: true },
+              { value: 'table', label: 'List view', icon: ListIcon, iconOnly: true },
+            ]}
+          />
+          {canWrite && canReadSettings && (
+            <Button variant="outline" onClick={onScan} aria-label="Scan library">
+              <FolderSearchIcon data-icon="inline-start" />
+              <span className="max-sm:sr-only">Scan library</span>
+            </Button>
+          )}
         </div>
-      </div>
+      </Toolbar>
 
-      <div
-        id="metadata-filters"
-        hidden={!metaOpen}
-        className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        {metadataFilters.map((filter) => (
-          <div key={filter.key} className="space-y-1.5">
-            <label htmlFor={`filter-${filter.key}`} className="text-xs font-medium text-muted-foreground">
-              {filter.label}
-            </label>
-            <Select
-              id={`filter-${filter.key}`}
-              className="w-full"
-              value={metaFilters[filter.key]}
-              onChange={(event) => setMetaFilters({ ...metaFilters, [filter.key]: event.target.value })}
-            >
-              <option value="all">Any</option>
-              {(metadataOptions.get(filter.key) ?? []).map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </Select>
-          </div>
-        ))}
-        <div className="space-y-1.5">
-          <label htmlFor="filter-released-from" className="text-xs font-medium text-muted-foreground">
-            Released from
-          </label>
-          <Input
-            id="filter-released-from"
-            type="date"
-            value={releasedFrom}
-            onChange={(event) => setReleasedFrom(event.target.value)}
-          />
+      <div id="library-filters" hidden={!filtersOpen} className="well space-y-4 p-4">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {filterSelect('filter-monitor', 'Download mode', monitor, setMonitor, [
+            { value: 'all', label: 'Any' },
+            { value: 'monitored', label: 'Automatic downloads' },
+            { value: 'unmonitored', label: 'Manual selection' },
+          ])}
+          {profiles.length > 0 &&
+            filterSelect('filter-profile', 'Quality profile', profile, setProfile, [
+              { value: 'all', label: 'Any' },
+              ...profiles.map((item) => ({ value: item.id, label: item.name })),
+            ])}
+          {qualityOptions.length > 0 &&
+            filterSelect('filter-quality', 'File quality', quality, setQuality, [
+              { value: 'all', label: 'Any' },
+              ...qualityOptions.map((value) => ({ value, label: value })),
+            ])}
+          {metadataFilters.map((filter) =>
+            filterSelect(
+              `filter-${filter.key}`,
+              filter.label,
+              metaFilters[filter.key],
+              (value) => setMetaFilters({ ...metaFilters, [filter.key]: value }),
+              [{ value: 'all', label: 'Any' }, ...(metadataOptions.get(filter.key) ?? []).map((value) => ({ value, label: value }))],
+            ),
+          )}
+          <Field label="Released from" htmlFor="filter-released-from">
+            <Input id="filter-released-from" type="date" value={releasedFrom} onChange={(event) => setReleasedFrom(event.target.value)} />
+          </Field>
+          <Field label="Released to" htmlFor="filter-released-to">
+            <Input id="filter-released-to" type="date" value={releasedTo} onChange={(event) => setReleasedTo(event.target.value)} />
+          </Field>
+          <Field label="IMDb rating min" htmlFor="filter-rating-min">
+            <Input
+              id="filter-rating-min"
+              type="number"
+              min="0"
+              max="10"
+              step="0.1"
+              inputMode="decimal"
+              placeholder="Any"
+              value={ratingMin}
+              onChange={(event) => setRatingMin(event.target.value)}
+            />
+          </Field>
+          <Field label="IMDb rating max" htmlFor="filter-rating-max">
+            <Input
+              id="filter-rating-max"
+              type="number"
+              min="0"
+              max="10"
+              step="0.1"
+              inputMode="decimal"
+              placeholder="Any"
+              value={ratingMax}
+              onChange={(event) => setRatingMax(event.target.value)}
+            />
+          </Field>
         </div>
-        <div className="space-y-1.5">
-          <label htmlFor="filter-released-to" className="text-xs font-medium text-muted-foreground">
-            Released to
-          </label>
-          <Input
-            id="filter-released-to"
-            type="date"
-            value={releasedTo}
-            onChange={(event) => setReleasedTo(event.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="filter-rating-min" className="text-xs font-medium text-muted-foreground">
-            IMDb rating min
-          </label>
-          <Input
-            id="filter-rating-min"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
-            inputMode="decimal"
-            placeholder="Any"
-            value={ratingMin}
-            onChange={(event) => setRatingMin(event.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor="filter-rating-max" className="text-xs font-medium text-muted-foreground">
-            IMDb rating max
-          </label>
-          <Input
-            id="filter-rating-max"
-            type="number"
-            min="0"
-            max="10"
-            step="0.1"
-            inputMode="decimal"
-            placeholder="Any"
-            value={ratingMax}
-            onChange={(event) => setRatingMax(event.target.value)}
-          />
-        </div>
-        <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-3">
-          Unknown release dates and ratings stay visible unless a range is set.
-        </p>
-        <div className="flex items-end justify-end">
-          <Button variant="outline" size="sm" disabled={activeMetadataCount === 0} onClick={clearMetadataFilters}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <p className="text-xs text-muted-foreground">Unknown release dates and ratings stay visible unless a range is set.</p>
+          <Button variant="outline" size="sm" disabled={activeFilterCount === 0} onClick={clearFilters}>
             <XIcon data-icon="inline-start" />
             Clear filters
           </Button>
         </div>
       </div>
 
+      <p role="status" className="text-[13px] text-muted-foreground tabular-nums">
+        {visible.length === movies.length ? pluralize(movies.length, 'movie') : `${visible.length} of ${pluralize(movies.length, 'movie')}`}
+      </p>
+
+      {bulkNotice && <Callout tone="success">{bulkNotice}</Callout>}
+
       {visible.length === 0 ? (
-        <EmptyState>
-          {movies.length === 0
-            ? canWrite
-              ? 'Your catalog is empty. Add a movie or scan an existing library folder.'
-              : 'Your catalog is empty. An administrator or operator can add movies and scan folders.'
-            : 'No movies match the current search and filters.'}
-        </EmptyState>
+        movies.length === 0 ? (
+          <EmptyState
+            icon={FilmIcon}
+            title="Your library is empty"
+            description={
+              canWrite
+                ? 'Add a movie by title or scan an existing folder to import files you already have.'
+                : 'An administrator or operator can add movies and scan folders.'
+            }
+            action={
+              canWrite && (
+                <>
+                  <Button onClick={onAdd}>
+                    <PlusIcon data-icon="inline-start" />
+                    Add movie
+                  </Button>
+                  {canReadSettings && (
+                    <Button variant="outline" onClick={onScan}>
+                      <FolderSearchIcon data-icon="inline-start" />
+                      Scan library
+                    </Button>
+                  )}
+                </>
+              )
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={SearchIcon}
+            title="No movies match"
+            description="Try a different search, or clear the filters."
+            action={
+              <Button variant="outline" onClick={resetAll}>
+                Clear search and filters
+              </Button>
+            }
+          />
+        )
       ) : view === 'grid' ? (
-        <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        <PosterGrid>
           {visible.map((movie) => {
             const file = bestFile(movie)
-            const rating = ratingText(movie)
+            const rating = ratingValue(movie)
+            const title = movie.metadata.title || 'Untitled'
             return (
-              <li key={movie.id}>
-                <Card size="sm" className="relative gap-0 overflow-hidden p-0 [--card-spacing:0px]">
-                  <button
-                    type="button"
-                    onClick={() => onOpenMovie(movie.id)}
-                    className="block w-full text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    aria-label={`Open ${movie.metadata.title || 'movie'} details`}
-                  >
-                    <Poster
-                      title={movie.metadata.title}
-                      poster={movie.metadata.poster}
-                      className="aspect-2/3 w-full"
-                    />
-                    <div className="space-y-1.5 p-3">
-                      <p className="truncate text-sm font-medium" title={movie.metadata.title}>
-                        {movie.metadata.title || 'Untitled'}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {movie.metadata.year > 0 ? movie.metadata.year : 'Year unknown'}
-                        {file
-                          ? ` · ${formatBytes(file.size)}`
-                          : movieFiles(movie).length > 0
-                            ? ' · File missing'
-                            : ' · No file'}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <StatusBadge movie={movie} />
-                        {rating && (
-                          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                            <StarIcon className="size-3" aria-hidden="true" />
-                            {rating}
-                          </span>
-                        )}
-                      </div>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {file?.quality || 'Quality unknown'}
-                        {movie.monitored ? '' : ' · Manual selection'}
-                      </p>
-                    </div>
-                  </button>
-                  {canWrite && (
-                    <span className="absolute top-2 left-2 rounded-md bg-background/85 p-1">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-primary"
-                        checked={selected.has(movie.id)}
-                        onChange={() => toggle(movie.id)}
-                        aria-label={`Select ${movie.metadata.title || 'movie'}`}
-                      />
-                    </span>
-                  )}
-                </Card>
-              </li>
+              <PosterCard
+                key={movie.id}
+                title={title}
+                poster={movie.metadata.poster}
+                kind="movie"
+                meta={dotted([
+                  yearText(movie.metadata.year),
+                  rating !== null && <Rating value={rating} />,
+                  file ? file.quality : movieFiles(movie).length > 0 && 'File missing',
+                ])}
+                badge={<StatusBadge movie={movie} overlay />}
+                progress={['downloading', 'importing'].includes(stateKey(movie)) ? { value: null, label: `${statusLabels[stateKey(movie)]} ${title}` } : undefined}
+                footer={movie.monitored ? undefined : <span className="text-xs text-faint-foreground">Manual selection</span>}
+                onOpen={() => onOpenMovie(movie.id)}
+                selectable={canWrite}
+                selected={selected.has(movie.id)}
+                selectionActive={selected.size > 0}
+                onSelectedChange={() => toggle(movie.id)}
+              />
             )
           })}
-        </ul>
+        </PosterGrid>
       ) : (
-        <div className="overflow-x-auto rounded-xl ring-1 ring-foreground/10">
-          <table className="w-full min-w-[64rem] border-collapse text-sm">
-            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-              <tr>
-                {canWrite && (
-                  <th scope="col" className="w-10 px-3 py-2">
-                    <input
-                      type="checkbox"
-                      className="size-4 accent-primary"
-                      checked={visible.length > 0 && selected.size === visible.length}
-                      onChange={toggleAll}
-                      aria-label="Select all visible movies"
-                    />
-                  </th>
-                )}
-                <th scope="col" className="px-3 py-2 font-medium">Title</th>
-                <th scope="col" className="px-3 py-2 font-medium">Status</th>
-                <th scope="col" className="px-3 py-2 font-medium">Quality</th>
-                <th scope="col" className="px-3 py-2 font-medium">Rating</th>
-                <th scope="col" className="px-3 py-2 font-medium">Runtime</th>
-                <th scope="col" className="px-3 py-2 font-medium">Downloads</th>
-                <th scope="col" className="px-3 py-2 font-medium">Profile</th>
-                <th scope="col" className="px-3 py-2 font-medium">Tags</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {visible.map((movie) => {
-                const file = bestFile(movie)
-                const rating = ratingText(movie)
-                const runtime = runtimeText(movie)
-                return (
-                  <tr key={movie.id} className="align-top">
-                    {canWrite && (
-                      <td className="px-3 py-2.5">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-primary"
-                          checked={selected.has(movie.id)}
-                          onChange={() => toggle(movie.id)}
-                          aria-label={`Select ${movie.metadata.title || 'movie'}`}
-                        />
-                      </td>
-                    )}
-                    <td className="px-3 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => onOpenMovie(movie.id)}
-                        className="flex items-start gap-2 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                      >
-                        <Poster
-                          title={movie.metadata.title}
-                          poster={movie.metadata.poster}
-                          className="h-12 w-8 shrink-0 rounded-sm"
-                        />
-                        <span className="min-w-0">
-                          <span className="block font-medium">{movie.metadata.title || 'Untitled'}</span>
-                          <span className="block text-xs text-muted-foreground">
-                            {movie.metadata.year > 0 ? movie.metadata.year : 'Year unknown'}
-                            {movie.metadata.imdbId ? ` · ${movie.metadata.imdbId}` : ''}
+        <Card className="gap-0 py-0">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[13px]">
+              <thead className="border-b border-border bg-white/[0.02] text-left text-xs text-muted-foreground">
+                <tr>
+                  {canWrite && (
+                    <th scope="col" className="w-10 py-2.5 pr-0 pl-4">
+                      <CheckboxInput checked={allSelected} onChange={toggleAll} aria-label="Select all visible movies" />
+                    </th>
+                  )}
+                  <th scope="col" className="px-4 py-2.5 font-medium">Movie</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium">Status</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium max-md:hidden">Profile</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium max-md:hidden">Quality</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-medium max-md:hidden">Size</th>
+                  <th scope="col" className="px-4 py-2.5 font-medium max-lg:hidden">Added</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {visible.map((movie) => {
+                  const file = bestFile(movie)
+                  const rating = ratingValue(movie)
+                  const runtime = runtimeText(movie)
+                  const title = movie.metadata.title || 'Untitled'
+                  return (
+                    <tr key={movie.id} className="transition-colors hover:bg-white/[0.025]">
+                      {canWrite && (
+                        <td className="w-10 py-3 pr-0 pl-4">
+                          <CheckboxInput checked={selected.has(movie.id)} onChange={() => toggle(movie.id)} aria-label={`Select ${title}`} />
+                        </td>
+                      )}
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => onOpenMovie(movie.id)}
+                          className="flex items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                        >
+                          <Poster title={title} src={movie.metadata.poster} kind="movie" className={cn(thumbClass, 'h-12 w-8')} />
+                          <span className="min-w-0">
+                            <span className="block font-semibold break-words">{title}</span>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                              {dotted([yearText(movie.metadata.year), runtime, rating !== null && <Rating value={rating} />])}
+                            </span>
+                            <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground tabular-nums md:hidden">
+                              {dotted([profileName(profiles, movie.profileId), file?.quality, file && formatBytes(file.size)])}
+                            </span>
                           </span>
-                        </span>
-                      </button>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <StatusBadge movie={movie} />
-                    </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">
-                      {file
-                        ? `${file.quality || 'Unknown'} · ${formatBytes(file.size)}`
-                        : movieFiles(movie).length > 0
-                          ? 'File missing'
-                          : 'No file'}
-                    </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">
-                      {rating ? (
-                        <span>
-                          {rating}
-                          {movie.metadata.votes > 0 && (
-                            <span className="block text-xs">{movie.metadata.votes.toLocaleString()} votes</span>
-                          )}
-                        </span>
-                      ) : (
-                        'Unknown'
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{runtime ?? 'Unknown'}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{downloadModeLabel(movie.monitored)}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">
-                      {profileName(profiles, movie.profileId)}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {tagsOf(movie).length > 0 ? (
-                        <span className="flex flex-wrap gap-1">
-                          {tagsOf(movie).map((tag) => (
-                            <Badge key={tag} variant="outline">
-                              {tag}
-                            </Badge>
-                          ))}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">None</span>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+                        </button>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge movie={movie} />
+                          {!movie.monitored && <span className="text-xs text-faint-foreground">Manual selection</span>}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground max-md:hidden">{profileName(profiles, movie.profileId)}</td>
+                      <td className="px-4 py-3 max-md:hidden">
+                        {file ? file.quality || 'Unknown' : <span className="text-faint-foreground">{movieFiles(movie).length > 0 ? 'File missing' : '—'}</span>}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs text-muted-foreground tabular-nums max-md:hidden">
+                        {file ? formatBytes(file.size) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground tabular-nums max-lg:hidden">{formatDate(Date.parse(movie.addedAt) || null)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       {canWrite && selected.size > 0 && (
-        <div className="sticky bottom-3 z-10 flex flex-col gap-3 rounded-xl border border-border bg-card/95 p-3 shadow-lg backdrop-blur">
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm font-medium">{selected.size} selected</p>
-            <Button variant="ghost" size="sm" onClick={() => setSelectedIds(new Set())}>
-              Clear selection
-            </Button>
-            {bulkNotice && (
-              <span role="status" className="text-xs text-emerald-400">
-                {bulkNotice}
-              </span>
-            )}
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            <Select
-              aria-label="Bulk monitoring"
-              value={bulk.monitored}
-              onChange={(event) => setBulk({ ...bulk, monitored: event.target.value })}
-            >
-              <option value="keep">Downloads: keep</option>
-              <option value="monitored">Downloads: automatic</option>
-              <option value="unmonitored">Downloads: manual selection</option>
-            </Select>
-            <Select
-              aria-label="Bulk quality profile"
-              value={bulk.profileId}
-              onChange={(event) => setBulk({ ...bulk, profileId: event.target.value })}
-              disabled={profiles.length === 0}
-            >
-              <option value="keep">Profile: keep</option>
-              {profiles.map((item) => (
-                <option key={item.id} value={item.id}>
-                  Profile: {item.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label="Bulk root folder"
-              value={bulk.rootId}
-              onChange={(event) => setBulk({ ...bulk, rootId: event.target.value })}
-              disabled={roots.length === 0}
-            >
-              <option value="keep">Root folder: keep</option>
-              {roots.map((root) => (
-                <option key={root.id || root.path} value={root.id}>
-                  Root: {root.path}
-                </option>
-              ))}
-            </Select>
-            <Input
-              value={bulk.tags}
-              onChange={(event) => setBulk({ ...bulk, tags: event.target.value, clearTags: false })}
-              placeholder="Tags (comma separated)"
-              aria-label="Bulk tags"
-            />
-            <Input
-              value={bulk.collection}
-              onChange={(event) =>
-                setBulk({ ...bulk, collection: event.target.value, clearCollection: false })
-              }
-              placeholder="Collection"
-              aria-label="Bulk collection"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                checked={bulk.clearTags}
-                onChange={(event) => setBulk({ ...bulk, clearTags: event.target.checked, tags: '' })}
-              />
-              Clear tags
-            </label>
-            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                checked={bulk.clearCollection}
-                onChange={(event) =>
-                  setBulk({ ...bulk, clearCollection: event.target.checked, collection: '' })
-                }
-              />
-              Clear collection
-            </label>
-            <Button size="sm" className="ml-auto" disabled={bulkBusy} onClick={() => void applyBulk()}>
-              {bulkBusy ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <PencilIcon data-icon="inline-start" />
-              )}
-              Apply to selected
-            </Button>
-          </div>
-          {bulkError && (
-            <p role="alert" className="text-sm text-destructive">
-              {bulkError}
-            </p>
+        <div
+          role="region"
+          aria-label="Bulk actions"
+          className="sticky bottom-[calc(96px+env(safe-area-inset-bottom))] z-30 mx-auto w-full max-w-3xl rounded-2xl border border-border-strong bg-popover/95 shadow-overlay backdrop-blur-md lg:bottom-4"
+        >
+          {bulkOpen && (
+            <div className="max-h-[55dvh] space-y-4 overflow-y-auto border-b border-border p-4">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <Field label="Download mode" htmlFor="bulk-monitored">
+                  <Select id="bulk-monitored" className="w-full" value={bulk.monitored} onChange={(event) => setBulk({ ...bulk, monitored: event.target.value })}>
+                    <option value="keep">Keep as is</option>
+                    <option value="monitored">Automatic downloads</option>
+                    <option value="unmonitored">Manual selection</option>
+                  </Select>
+                </Field>
+                <Field label="Quality profile" htmlFor="bulk-profile">
+                  <Select
+                    id="bulk-profile"
+                    className="w-full"
+                    value={bulk.profileId}
+                    onChange={(event) => setBulk({ ...bulk, profileId: event.target.value })}
+                    disabled={profiles.length === 0}
+                  >
+                    <option value="keep">Keep as is</option>
+                    {profiles.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Root folder" htmlFor="bulk-root">
+                  <Select
+                    id="bulk-root"
+                    className="w-full"
+                    value={bulk.rootId}
+                    onChange={(event) => setBulk({ ...bulk, rootId: event.target.value })}
+                    disabled={roots.length === 0}
+                  >
+                    <option value="keep">Keep as is</option>
+                    {roots.map((root) => (
+                      <option key={root.id || root.path} value={root.id}>
+                        {root.path}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Tags" htmlFor="bulk-tags" hint="Comma separated. Replaces existing tags.">
+                  <Input id="bulk-tags" value={bulk.tags} onChange={(event) => setBulk({ ...bulk, tags: event.target.value, clearTags: false })} placeholder="4k, kids" />
+                </Field>
+                <Field label="Collection" htmlFor="bulk-collection">
+                  <Input
+                    id="bulk-collection"
+                    value={bulk.collection}
+                    onChange={(event) => setBulk({ ...bulk, collection: event.target.value, clearCollection: false })}
+                    placeholder="The Matrix Collection"
+                  />
+                </Field>
+                <div className="flex flex-col justify-end gap-2.5 pb-1.5">
+                  <Checkbox label="Clear tags" checked={bulk.clearTags} onChange={(clearTags) => setBulk({ ...bulk, clearTags, tags: '' })} />
+                  <Checkbox label="Clear collection" checked={bulk.clearCollection} onChange={(clearCollection) => setBulk({ ...bulk, clearCollection, collection: '' })} />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <Button size="sm" disabled={bulkBusy} onClick={applyBulk}>
+                  <ButtonIcon busy={bulkBusy} icon={CheckIcon} />
+                  Apply to selected
+                </Button>
+              </div>
+            </div>
           )}
+          {bulkError && (
+            <div className="px-4 pt-3">
+              <Callout tone="danger">{bulkError}</Callout>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+            <div className="mr-auto flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Clear selection"
+                onClick={() => {
+                  setSelectedIds(new Set())
+                  setBulkOpen(false)
+                  setBulkError('')
+                }}
+              >
+                <XIcon />
+              </Button>
+              <p className="text-sm font-semibold tabular-nums">{selected.size} selected</p>
+            </div>
+            {!allSelected && (
+              <Button variant="ghost" size="sm" className="max-sm:hidden" onClick={toggleAll}>
+                Select all {visible.length}
+              </Button>
+            )}
+            <Button variant="outline" size="sm" className="max-sm:hidden" disabled={bulkBusy} onClick={() => void runBulk({ monitored: true })}>
+              Automatic downloads
+            </Button>
+            <Button variant="outline" size="sm" className="max-sm:hidden" disabled={bulkBusy} onClick={() => void runBulk({ monitored: false })}>
+              Manual selection
+            </Button>
+            <Button variant={bulkOpen ? 'secondary' : 'outline'} size="sm" aria-expanded={bulkOpen} onClick={() => setBulkOpen((open) => !open)}>
+              <PencilIcon data-icon="inline-start" />
+              More edits
+            </Button>
+          </div>
         </div>
       )}
     </div>
@@ -1293,93 +1173,98 @@ function WantedList({
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          {wanted.length} {wanted.length === 1 ? 'movie has' : 'movies have'} no usable file yet. Movies on
-          Manual selection wait until you choose a release.
-          {!canWrite && ' Choosing releases requires library write access.'}
+    <div className="flex flex-col gap-5">
+      <Toolbar className="justify-between gap-x-6 gap-y-3">
+        <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
+          {wanted.length} {wanted.length === 1 ? 'movie has' : 'movies have'} no usable file yet.
+          {canWrite
+            ? ' Searching covers movies set to Automatic downloads. Movies on Manual selection wait until you choose a release.'
+            : ' Choosing releases requires library write access.'}
         </p>
         {canWrite && (
-          <Button size="sm" disabled={syncing || automatic === 0} onClick={() => setConfirmSearch(true)}>
-            {syncing ? (
-              <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <SearchIcon data-icon="inline-start" />
-            )}
+          <Button disabled={syncing || automatic === 0} onClick={() => setConfirmSearch(true)}>
+            <ButtonIcon busy={syncing} icon={SearchIcon} />
             {syncing ? 'Searching…' : 'Search & download'}
           </Button>
         )}
-      </div>
+      </Toolbar>
+
       {confirmSearch && (
-        <div role="group" aria-label="Confirm automatic search" className="space-y-3 rounded-lg border border-border p-4">
-          <p className="text-sm">Search all movies with automatic downloads enabled and queue matching releases? This can also download upgrades and sync your watchlists.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => void runSync()}>Search & download</Button>
-            <Button size="sm" variant="outline" onClick={() => setConfirmSearch(false)}>Keep browsing</Button>
-          </div>
+        <div role="group" aria-label="Confirm automatic search">
+          <Callout
+            tone="warning"
+            title="Search all movies with automatic downloads?"
+            action={
+              <>
+                <Button size="sm" onClick={() => void runSync()}>Search & download</Button>
+                <Button size="sm" variant="outline" onClick={() => setConfirmSearch(false)}>Keep browsing</Button>
+              </>
+            }
+          >
+            Matching releases are queued. This can also download upgrades and sync your watchlists.
+          </Callout>
         </div>
       )}
-      {canWrite && (
-        <p className="text-xs text-muted-foreground">
-          Searching covers movies set to Automatic downloads only. Manual selection movies download nothing until
-          you choose a release.
-        </p>
-      )}
-
       {error && <ErrorNote onRetry={() => void runSync()}>{error}</ErrorNote>}
-      {result && (
-        <p role="status" className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-400">
-          Searched {result.searched}, queued {result.queued}, imported {result.imported}.
-        </p>
-      )}
+      {result && <Callout tone="success">Searched {result.searched}, queued {result.queued}, imported {result.imported}.</Callout>}
 
       {wanted.length === 0 ? (
-        <EmptyState>
-          Nothing is waiting for a file. Movies without a usable file appear here, whatever their download mode.
-        </EmptyState>
+        <EmptyState
+          icon={CircleDashedIcon}
+          title="Nothing is waiting for a file"
+          description="Movies without a usable file appear here, whatever their download mode."
+        />
       ) : (
-        <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+        <RowList>
           {wanted.map((movie) => (
-            <li key={movie.id} className="flex flex-wrap items-center gap-3 p-3">
-              <Poster
-                title={movie.metadata.title}
-                poster={movie.metadata.poster}
-                className="h-14 w-10 shrink-0 rounded-sm"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{movie.metadata.title || 'Untitled'}</p>
-                <p className="text-xs text-muted-foreground">
-                  {movie.metadata.year > 0 ? movie.metadata.year : 'Year unknown'} · Released{' '}
-                  {formatDate(releasedTimestamp(movie))}
-                  {movie.lastSearchAt ? ` · Last search ${formatAge(movie.lastSearchAt)}` : ''}
-                </p>
-                {movie.error && <p className="text-xs text-destructive">{movie.error}</p>}
+            <li key={movie.id} className={rowClass}>
+              <MovieLine
+                movie={movie}
+                onOpen={() => onOpenMovie(movie.id)}
+                subtitle={dotted([
+                  yearText(movie.metadata.year),
+                  `Released ${formatDate(releasedTimestamp(movie))}`,
+                  movie.monitored ? 'Automatic downloads' : 'Manual selection',
+                  movie.lastSearchAt && `Last search ${formatAge(movie.lastSearchAt)}`,
+                ])}
+              >
+                {movie.error && <p className="mt-0.5 text-xs text-destructive">{movie.error}</p>}
+              </MovieLine>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <StatusBadge movie={movie} />
+                <div className="ml-auto flex items-center gap-1">
+                  {canWrite ? (
+                    <Button size="sm" variant="outline" onClick={() => onChooseRelease(movie.id)}>
+                      <SearchIcon data-icon="inline-start" />
+                      Choose release
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="outline" onClick={() => onOpenMovie(movie.id)}>
+                      View details
+                    </Button>
+                  )}
+                  {canWrite && <OpenButton title={movie.metadata.title || 'movie'} onOpen={() => onOpenMovie(movie.id)} />}
+                </div>
               </div>
-              <StatusBadge movie={movie} />
-              {movie.monitored && <DownloadModeBadge monitored />}
-              {canWrite ? (
-                <span className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => onChooseRelease(movie.id)}>
-                    <SearchIcon data-icon="inline-start" />
-                    Choose release
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => onOpenMovie(movie.id)}>
-                    Details
-                  </Button>
-                </span>
-              ) : (
-                <Button size="sm" variant="outline" onClick={() => onOpenMovie(movie.id)}>
-                  View details
-                </Button>
-              )}
             </li>
           ))}
-        </ul>
+        </RowList>
       )}
     </div>
   )
 }
+
+function DateBlock({ at }: { at: number | null }) {
+  if (at === null) return <span className="w-12 shrink-0 text-center text-faint-foreground">—</span>
+  const date = new Date(at)
+  return (
+    <div className="w-12 shrink-0 text-center leading-none">
+      <p className="eyebrow">{date.toLocaleDateString(undefined, { month: 'short' })}</p>
+      <p className="mt-1 font-heading text-xl font-bold tabular-nums">{date.getDate()}</p>
+    </div>
+  )
+}
+
 function CalendarTab({ onOpenMovie }: { onOpenMovie: (id: string) => void }) {
   const [movies, setMovies] = useState<Movie[] | null>(null)
   const [error, setError] = useState('')
@@ -1433,62 +1318,42 @@ function CalendarTab({ onOpenMovie }: { onOpenMovie: (id: string) => void }) {
         {error}
       </ErrorNote>
     )
-  if (movies === null) {
-    return (
-      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" />
-        Loading release calendar…
-      </p>
-    )
-  }
+  if (movies === null) return <LoadingState>Loading release calendar…</LoadingState>
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Release dates from movie metadata. Titles keep their catalog status.
-        </p>
-        <Button asChild size="sm" variant="outline">
+    <div className="flex flex-col gap-6">
+      <Toolbar className="justify-between gap-x-6 gap-y-3">
+        <p className="text-[13px] text-muted-foreground">Release dates from movie metadata. Titles keep their catalog status.</p>
+        <Button asChild variant="outline">
           <a href={moviesApi.calendarIcsUrl()} download="constellarr-movies.ics">
             <CalendarIcon data-icon="inline-start" />
             Export .ics
           </a>
         </Button>
-      </div>
+      </Toolbar>
 
       {groups.length === 0 ? (
-        <EmptyState>No movies to place on the calendar yet.</EmptyState>
+        <EmptyState icon={CalendarIcon} title="Nothing on the calendar" description="Movies with a release date appear here once they are in your library." />
       ) : (
         groups.map((group) => (
-          <section key={group.key} className="space-y-2">
-            <h3 className="font-heading text-sm font-semibold">
-              {group.key === 'unknown' ? 'No release date' : group.key}
-            </h3>
-            <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+          <section key={group.key} className="space-y-3">
+            <SectionHeader as="h3" title={group.key === 'unknown' ? 'No release date' : group.key} />
+            <RowList>
               {group.movies.map((movie) => (
-                <li key={movie.id} className="flex flex-wrap items-center gap-3 p-3">
-                  <span className="w-24 shrink-0 text-sm text-muted-foreground">
-                    {formatDate(releasedTimestamp(movie))}
-                  </span>
-                  <Poster
-                    title={movie.metadata.title}
-                    poster={movie.metadata.poster}
-                    className="h-12 w-8 shrink-0 rounded-sm"
+                <li key={movie.id} className={rowClass}>
+                  <DateBlock at={releasedTimestamp(movie)} />
+                  <MovieLine
+                    movie={movie}
+                    onOpen={() => onOpenMovie(movie.id)}
+                    subtitle={dotted([yearText(movie.metadata.year), !movie.monitored && 'Manual selection'])}
                   />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{movie.metadata.title || 'Untitled'}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {movie.metadata.year > 0 ? movie.metadata.year : 'Year unknown'}
-                      {movie.monitored ? '' : ' · Manual selection'}
-                    </p>
+                  <div className="flex items-center gap-1">
+                    <StatusBadge movie={movie} />
+                    <OpenButton title={movie.metadata.title || 'movie'} onOpen={() => onOpenMovie(movie.id)} />
                   </div>
-                  <StatusBadge movie={movie} />
-                  <Button size="sm" variant="outline" onClick={() => onOpenMovie(movie.id)}>
-                    Open
-                  </Button>
                 </li>
               ))}
-            </ul>
+            </RowList>
           </section>
         ))
       )}
@@ -1542,23 +1407,16 @@ function ActivityTab({ movies, onOpenMovie }: { movies: Movie[]; onOpenMovie: (i
         {error}
       </ErrorNote>
     )
-  if (entries === null) {
-    return (
-      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" />
-        Loading history…
-      </p>
-    )
-  }
+  if (entries === null) return <LoadingState>Loading history…</LoadingState>
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm text-muted-foreground">
-          {visible.length} of {entries.length} events
+    <div className="flex flex-col gap-5">
+      <Toolbar className="justify-between">
+        <p role="status" className="text-[13px] text-muted-foreground tabular-nums">
+          {visible.length} of {pluralize(entries.length, 'event')}
         </p>
         {types.length > 0 && (
-          <Select aria-label="Filter history by type" value={type} onChange={(event) => setType(event.target.value)} className="ml-auto">
+          <Select aria-label="Filter history by type" className="w-full sm:w-48" value={type} onChange={(event) => setType(event.target.value)}>
             <option value="all">All event types</option>
             {types.map((value) => (
               <option key={value} value={value}>
@@ -1567,34 +1425,28 @@ function ActivityTab({ movies, onOpenMovie }: { movies: Movie[]; onOpenMovie: (i
             ))}
           </Select>
         )}
-      </div>
+      </Toolbar>
 
       {visible.length === 0 ? (
-        <EmptyState>No history yet. Acquisitions, imports, and refreshes appear here.</EmptyState>
+        <EmptyState icon={HistoryIcon} title="No activity yet" description="Acquisitions, imports, and metadata refreshes appear here." />
       ) : (
-        <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+        <RowList>
           {visible.map((entry) => (
-            <li key={entry.id} className="flex flex-wrap items-start gap-3 p-3">
-              <Badge variant="outline" className="capitalize">
-                {entry.type || 'event'}
-              </Badge>
-              <div className="min-w-0 flex-1">
+            <li key={entry.id} className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3">
+              <EventBadge type={entry.type} />
+              <div className="min-w-0 flex-1 basis-60">
                 <p className="text-sm break-words">{entry.message}</p>
-                <p className="text-xs text-muted-foreground">
+                <p className="mt-0.5 text-xs text-muted-foreground">
                   {titles.get(entry.movieId) ?? entry.movieId} ·{' '}
                   <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)}>
                     {formatAge(entry.createdAt)}
                   </time>
                 </p>
               </div>
-              {movies.some((movie) => movie.id === entry.movieId) && (
-                <Button size="sm" variant="ghost" onClick={() => onOpenMovie(entry.movieId)}>
-                  Open
-                </Button>
-              )}
+              {titles.has(entry.movieId) && <OpenButton title={titles.get(entry.movieId) || 'movie'} onOpen={() => onOpenMovie(entry.movieId)} />}
             </li>
           ))}
-        </ul>
+        </RowList>
       )}
     </div>
   )
@@ -1668,12 +1520,15 @@ function draftToProfile(draft: ProfileDraft): MovieProfile {
   }
 }
 
+
+
 export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles: MovieProfile[]; canWrite: boolean; onChanged: () => void }) {
   const fieldId = useId()
+  const [initial] = useState(() => (profiles[0] ? profileDraft(profiles[0]) : emptyProfileDraft()))
   const [selectedId, setSelectedId] = useState<string | null>(profiles[0]?.id ?? null)
-  const [draft, setDraft] = useState<ProfileDraft>(() =>
-    profiles[0] ? profileDraft(profiles[0]) : emptyProfileDraft(),
-  )
+  const [draft, setDraft] = useState<ProfileDraft>(initial)
+  const [baseline, setBaseline] = useState<ProfileDraft>(initial)
+  const [newQuality, setNewQuality] = useState('')
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -1681,14 +1536,19 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
 
   const qualities = splitList(draft.qualities)
   const cutoffOptions = [...new Set([...qualities, draft.cutoff].filter(Boolean))]
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
 
-  const choose = (profile: MovieProfile) => {
-    setSelectedId(profile.id)
-    setDraft(profileDraft(profile))
+  const open = (id: string | null, next: ProfileDraft) => {
+    setSelectedId(id)
+    setDraft(next)
+    setBaseline(next)
+    setNewQuality('')
     setError('')
     setNotice('')
     setConfirmDelete(false)
   }
+
+  const setQualities = (next: string[]) => setDraft({ ...draft, qualities: next.join(', ') })
 
   const moveQuality = (index: number, offset: number) => {
     const next = [...qualities]
@@ -1696,7 +1556,13 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
     if (target < 0 || target >= next.length) return
     const [item] = next.splice(index, 1)
     next.splice(target, 0, item)
-    setDraft({ ...draft, qualities: next.join(', ') })
+    setQualities(next)
+  }
+
+  const addQualities = () => {
+    const added = splitList(newQuality).filter((quality) => !qualities.includes(quality))
+    if (added.length > 0) setQualities([...qualities, ...added])
+    setNewQuality('')
   }
 
   const updateRule = (index: number, patch: Partial<QualityRule>) => {
@@ -1716,8 +1582,7 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
     setNotice('')
     try {
       const saved = await moviesApi.saveProfile(draftToProfile(draft))
-      setSelectedId(saved.id)
-      setDraft(profileDraft(saved))
+      open(saved.id, profileDraft(saved))
       setNotice(`Saved “${saved.name}”.`)
       onChanged()
     } catch (cause) {
@@ -1734,9 +1599,7 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
     setNotice('')
     try {
       await moviesApi.deleteProfile(selectedId)
-      setSelectedId(null)
-      setDraft(emptyProfileDraft())
-      setConfirmDelete(false)
+      open(null, emptyProfileDraft())
       setNotice('Profile deleted.')
       onChanged()
     } catch (cause) {
@@ -1746,49 +1609,53 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
     }
   }
 
+  const numberField = (key: 'minMB' | 'maxMB' | 'minScore' | 'cutoffScore', label: string, hint?: string) => (
+    <Field label={label} htmlFor={`${fieldId}-${key}`} hint={hint}>
+      <Input
+        id={`${fieldId}-${key}`}
+        type="number"
+        min={key.endsWith('MB') ? '0' : undefined}
+        value={draft[key]}
+        onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+      />
+    </Field>
+  )
+
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-medium">Quality profiles</h3>
+    <div className="grid items-start gap-6 xl:grid-cols-[18rem_minmax(0,1fr)]">
+      <Card className="gap-0 py-0">
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <h3 className="font-heading text-[15px] font-semibold">Quality profiles</h3>
           {canWrite && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setSelectedId(null)
-                setDraft(emptyProfileDraft())
-                setError('')
-                setNotice('')
-                setConfirmDelete(false)
-              }}
-            >
+            <Button size="sm" variant="outline" onClick={() => open(null, emptyProfileDraft())}>
               <PlusIcon data-icon="inline-start" />
               New
             </Button>
           )}
         </div>
         {profiles.length === 0 ? (
-          <EmptyState>No profiles yet. Create one to control quality and upgrades.</EmptyState>
+          <div className="p-4">
+            <EmptyState compact icon={SlidersHorizontalIcon} title="No profiles yet" description="Create one to control quality and upgrades." />
+          </div>
         ) : (
-          <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+          <ul className="divide-y divide-border">
             {profiles.map((profile) => (
               <li key={profile.id}>
                 <button
                   type="button"
-                  onClick={() => choose(profile)}
+                  onClick={() => open(profile.id, profileDraft(profile))}
                   aria-current={selectedId === profile.id ? 'true' : undefined}
                   className={cn(
-                    'w-full p-3 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                    selectedId === profile.id && 'bg-muted/60',
+                    'w-full px-4 py-3 text-left transition-colors outline-none hover:bg-white/[0.03] focus-visible:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset',
+                    selectedId === profile.id && 'bg-section/[0.08] shadow-[inset_2px_0_0_var(--section)]',
                   )}
                 >
-                  <p className="flex items-center gap-2 text-sm font-medium">
+                  <p className="flex items-center gap-2 text-sm font-semibold">
                     {profile.name || 'Untitled profile'}
-                    {profile.upgrade && <Badge variant="outline">Upgrades</Badge>}
+                    {profile.upgrade && <Badge variant="neutral">Upgrades</Badge>}
                   </p>
-                  <p className="text-xs text-muted-foreground">
-                    {strings(profile.qualities).length} qualities
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {pluralize(strings(profile.qualities).length, 'quality', 'qualities')}
                     {profile.cutoff ? ` · cutoff ${profile.cutoff}` : ''}
                   </p>
                 </button>
@@ -1796,334 +1663,203 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
             ))}
           </ul>
         )}
-      </div>
+      </Card>
 
-      <Card className="shadow-none">
-        <CardHeader className="border-b border-border">
-          <CardTitle>{draft.id ? `Edit ${draft.name || 'profile'}` : 'New profile'}</CardTitle>
-          <CardDescription>
-            Qualities are ordered best first. Rules score releases by pattern.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="gap-5">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-profile-name`} className="text-sm font-medium">
-                Name
-              </label>
-              <Input
-                id={`${fieldId}-profile-name`}
-                value={draft.name}
-                placeholder="HD Bluray"
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-profile-cutoff`} className="text-sm font-medium">
-                Upgrade cutoff
-              </label>
-              <Select
-                id={`${fieldId}-profile-cutoff`}
-                className="h-9 w-full"
-                value={draft.cutoff}
-                onChange={(event) => setDraft({ ...draft, cutoff: event.target.value })}
-              >
-                <option value="">Best allowed quality</option>
-                {cutoffOptions.map((quality) => (
-                  <option key={quality} value={quality}>
-                    {quality}
-                  </option>
-                ))}
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Without a cutoff, upgrades stop at your most preferred allowed quality.
-              </p>
-            </div>
-          </div>
+      <div className="min-w-0 space-y-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <SlidersHorizontalIcon aria-hidden="true" />
+              {draft.id ? `Edit ${draft.name || 'profile'}` : 'New profile'}
+            </CardTitle>
+            <CardDescription>Qualities are ordered best first. Rules score releases by pattern.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <fieldset disabled={!canWrite} className="grid min-w-0 gap-6">
+              <FieldGroup>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Name" htmlFor={`${fieldId}-name`}>
+                    <Input id={`${fieldId}-name`} value={draft.name} placeholder="HD Bluray" onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+                  </Field>
+                  <Field label="Language" htmlFor={`${fieldId}-language`} hint="Leave empty to accept any language.">
+                    <Input id={`${fieldId}-language`} value={draft.language} placeholder="English" onChange={(event) => setDraft({ ...draft, language: event.target.value })} />
+                  </Field>
+                </div>
+                <Switch
+                  id={`${fieldId}-upgrade`}
+                  label="Allow upgrades"
+                  description="Replace a file when a better release passes the cutoff."
+                  checked={draft.upgrade}
+                  onChange={(upgrade) => setDraft({ ...draft, upgrade })}
+                />
+              </FieldGroup>
 
-          <div className="space-y-2">
-            <label htmlFor={`${fieldId}-profile-qualities`} className="text-sm font-medium">
-              Allowed qualities, best first
-            </label>
-            <Input
-              id={`${fieldId}-profile-qualities`}
-              value={draft.qualities}
-              placeholder="WEB-2160p, Bluray-1080p, WEB-1080p"
-              onChange={(event) => setDraft({ ...draft, qualities: event.target.value })}
-            />
-            <p className="text-xs text-muted-foreground">Comma separated. Use the arrows to reorder.</p>
-            {qualities.length > 0 && (
-              <ul className="flex flex-wrap gap-1.5 pt-1">
-                {qualities.map((quality, index) => (
-                  <li
-                    key={`${quality}-${index}`}
-                    className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
-                  >
-                    <span>{quality}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Move ${quality} earlier`}
-                      disabled={index === 0}
-                      onClick={() => moveQuality(index, -1)}
-                    >
-                      <ArrowUpIcon />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Move ${quality} later`}
-                      disabled={index === qualities.length - 1}
-                      onClick={() => moveQuality(index, 1)}
-                    >
-                      <ArrowDownIcon />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Remove ${quality}`}
-                      onClick={() =>
-                        setDraft({ ...draft, qualities: qualities.filter((_, i) => i !== index).join(', ') })
-                      }
-                    >
-                      <XIcon />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-profile-min`} className="text-sm font-medium">
-                Minimum size (MB)
-              </label>
-              <Input
-                id={`${fieldId}-profile-min`}
-                type="number"
-                min="0"
-                value={draft.minMB}
-                onChange={(event) => setDraft({ ...draft, minMB: event.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-profile-max`} className="text-sm font-medium">
-                Maximum size (MB)
-              </label>
-              <Input
-                id={`${fieldId}-profile-max`}
-                type="number"
-                min="0"
-                value={draft.maxMB}
-                onChange={(event) => setDraft({ ...draft, maxMB: event.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-profile-language`} className="text-sm font-medium">
-                Language
-              </label>
-              <Input
-                id={`${fieldId}-profile-language`}
-                value={draft.language}
-                placeholder="English"
-                onChange={(event) => setDraft({ ...draft, language: event.target.value })}
-              />
-            </div>
-            <Checkbox
-              id={`${fieldId}-profile-upgrade`}
-              label="Allow upgrades"
-              description="Replace a file when a better release passes the cutoff."
-              checked={draft.upgrade}
-              onChange={(upgrade) => setDraft({ ...draft, upgrade })}
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-profile-min-score`} className="text-sm font-medium">
-                Minimum score
-              </label>
-              <Input
-                id={`${fieldId}-profile-min-score`}
-                type="number"
-                value={draft.minScore}
-                onChange={(event) => setDraft({ ...draft, minScore: event.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor={`${fieldId}-profile-cutoff-score`} className="text-sm font-medium">
-                Cutoff score
-              </label>
-              <Input
-                id={`${fieldId}-profile-cutoff-score`}
-                type="number"
-                value={draft.cutoffScore}
-                onChange={(event) => setDraft({ ...draft, cutoffScore: event.target.value })}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-sm font-medium">Release rules</h4>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    rules: [...draft.rules, { name: '', pattern: '', score: 0, required: false, negate: false }],
-                  })
-                }
-              >
-                <PlusIcon data-icon="inline-start" />
-                Add rule
-              </Button>
-            </div>
-            {draft.rules.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                No rules. Add patterns such as “Remux” or “CAM” to score or reject releases.
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {draft.rules.map((rule, index) => (
-                  <li
-                    key={index}
-                    className="grid items-center gap-2 rounded-lg border border-border p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_4.5rem_auto]"
-                  >
-                    <Input
-                      value={rule.name}
-                      aria-label={`Rule ${index + 1} name`}
-                      placeholder="Rule name"
-                      onChange={(event) => updateRule(index, { name: event.target.value })}
-                    />
-                    <Input
-                      value={rule.pattern}
-                      aria-label={`Rule ${index + 1} pattern`}
-                      placeholder="Regex pattern"
-                      className="font-mono text-xs"
-                      onChange={(event) => updateRule(index, { pattern: event.target.value })}
-                    />
-                    <Input
-                      type="number"
-                      value={rule.score}
-                      aria-label={`Rule ${index + 1} score`}
-                      onChange={(event) => updateRule(index, { score: Number(event.target.value) || 0 })}
-                    />
-                    <div className="flex items-center gap-3">
-                      <label className="flex items-center gap-1.5 text-xs">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-primary"
-                          checked={rule.required}
-                          onChange={(event) => updateRule(index, { required: event.target.checked })}
-                        />
-                        Require match
-                      </label>
-                      <label className="flex items-center gap-1.5 text-xs">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-primary"
-                          checked={rule.negate}
-                          onChange={(event) => updateRule(index, { negate: event.target.checked })}
-                        />
-                        Reject matches
-                      </label>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Remove ${rule.name || `rule ${index + 1}`}`}
-                        onClick={() =>
-                          setDraft({ ...draft, rules: draft.rules.filter((_, i) => i !== index) })
-                        }
-                      >
-                        <Trash2Icon />
+              <FieldGroup title="Qualities" description="Best first. A release is graded by the first quality it matches.">
+                {qualities.length > 0 && (
+                  <ol className="well divide-y divide-border">
+                    {qualities.map((quality, index) => (
+                      <li key={`${quality}-${index}`} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3">
+                        <span className="w-4 text-center text-xs font-semibold text-faint-foreground tabular-nums">{index + 1}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{quality}</span>
+                        {quality === draft.cutoff && <Badge variant="default">Cutoff</Badge>}
+                        <div className="flex items-center">
+                          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${quality} earlier`} disabled={index === 0} onClick={() => moveQuality(index, -1)}>
+                            <ArrowUpIcon />
+                          </Button>
+                          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${quality} later`} disabled={index === qualities.length - 1} onClick={() => moveQuality(index, 1)}>
+                            <ArrowDownIcon />
+                          </Button>
+                          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${quality}`} onClick={() => setQualities(qualities.filter((_, i) => i !== index))}>
+                            <XIcon />
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Add a quality" htmlFor={`${fieldId}-quality`} hint="Separate several with commas, for example WEB-2160p, Bluray-1080p.">
+                    <div className="flex gap-2">
+                      <Input
+                        id={`${fieldId}-quality`}
+                        value={newQuality}
+                        placeholder="Bluray-1080p"
+                        onChange={(event) => setNewQuality(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter') return
+                          event.preventDefault()
+                          addQualities()
+                        }}
+                      />
+                      <Button type="button" variant="outline" disabled={!newQuality.trim()} onClick={addQualities}>
+                        <PlusIcon data-icon="inline-start" />
+                        Add
                       </Button>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                  </Field>
+                  <Field label="Upgrade cutoff" htmlFor={`${fieldId}-cutoff`} hint="Without a cutoff, upgrades stop at your most preferred allowed quality.">
+                    <Select id={`${fieldId}-cutoff`} className="w-full" value={draft.cutoff} onChange={(event) => setDraft({ ...draft, cutoff: event.target.value })}>
+                      <option value="">Best allowed quality</option>
+                      {cutoffOptions.map((quality) => (
+                        <option key={quality} value={quality}>
+                          {quality}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+              </FieldGroup>
 
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p role="status" className="text-sm text-emerald-400">
-              <CheckIcon className="mr-2 inline size-4" />
-              {notice}
-            </p>
-          )}
+              <FieldGroup title="Size and score limits" description="Zero means no limit.">
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  {numberField('minMB', 'Minimum size (MB)')}
+                  {numberField('maxMB', 'Maximum size (MB)')}
+                  {numberField('minScore', 'Minimum score')}
+                  {numberField('cutoffScore', 'Cutoff score')}
+                </div>
+              </FieldGroup>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
-            {canWrite &&
-              (confirmDelete ? (
+              <FieldGroup>
+                <SectionHeader
+                  as="h3"
+                  title="Release rules"
+                  description="Score or reject releases by pattern."
+                  action={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDraft({ ...draft, rules: [...draft.rules, { name: '', pattern: '', score: 0, required: false, negate: false }] })}
+                    >
+                      <PlusIcon data-icon="inline-start" />
+                      Add rule
+                    </Button>
+                  }
+                />
+                {draft.rules.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No rules. Add patterns such as “Remux” or “CAM” to score or reject releases.</p>
+                ) : (
+                  <ul className="well divide-y divide-border">
+                    {draft.rules.map((rule, index) => (
+                      <li key={index} className="grid gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_5rem]">
+                        <Input value={rule.name} aria-label={`Rule ${index + 1} name`} placeholder="Rule name" onChange={(event) => updateRule(index, { name: event.target.value })} />
+                        <Input
+                          value={rule.pattern}
+                          aria-label={`Rule ${index + 1} pattern`}
+                          placeholder="Regex pattern"
+                          className="font-mono text-xs"
+                          onChange={(event) => updateRule(index, { pattern: event.target.value })}
+                        />
+                        <Input type="number" value={rule.score} aria-label={`Rule ${index + 1} score`} onChange={(event) => updateRule(index, { score: Number(event.target.value) || 0 })} />
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 lg:col-span-3">
+                          <Checkbox label="Require match" checked={rule.required} onChange={(required) => updateRule(index, { required })} />
+                          <Checkbox label="Reject matches" checked={rule.negate} onChange={(negate) => updateRule(index, { negate })} />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            className="ml-auto"
+                            aria-label={`Remove ${rule.name || `rule ${index + 1}`}`}
+                            onClick={() => setDraft({ ...draft, rules: draft.rules.filter((_, i) => i !== index) })}
+                          >
+                            <Trash2Icon />
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </FieldGroup>
+            </fieldset>
+          </CardContent>
+        </Card>
+
+        {error && <Callout tone="danger">{error}</Callout>}
+        {notice && <Callout tone="success">{notice}</Callout>}
+        {confirmDelete && (
+          <Callout
+            tone="danger"
+            title="Delete this profile?"
+            action={
               <>
-                <p className="mr-auto text-sm text-muted-foreground">
-                  Delete this profile? Movies keep their files.
-                </p>
                 <Button type="button" variant="outline" size="sm" onClick={() => setConfirmDelete(false)}>
                   Cancel
                 </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  disabled={busy === 'delete'}
-                  onClick={() => void remove()}
-                >
-                  {busy === 'delete' ? (
-                    <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <Trash2Icon />
-                  )}
+                <Button type="button" variant="destructive" size="sm" disabled={busy === 'delete'} onClick={() => void remove()}>
+                  <ButtonIcon busy={busy === 'delete'} icon={Trash2Icon} />
                   Delete profile
                 </Button>
               </>
-            ) : (
-              <>
-                {selectedId && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="mr-auto"
-                    onClick={() => setConfirmDelete(true)}
-                  >
-                    <Trash2Icon data-icon="inline-start" />
-                    Delete
-                  </Button>
-                )}
-                <Button type="button" size="sm" disabled={busy === 'save'} onClick={() => void save()}>
-                  {busy === 'save' ? (
-                    <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <SaveIcon data-icon="inline-start" />
-                  )}
-                  {draft.id ? 'Save profile' : 'Create profile'}
+            }
+          >
+            Movies keep their files.
+          </Callout>
+        )}
+        {canWrite ? (
+          <SaveBar
+            dirty={dirty}
+            saving={busy === 'save'}
+            status={!draft.id && !dirty ? 'Fill in the details to create a profile.' : undefined}
+            saveLabel={draft.id ? 'Save profile' : 'Create profile'}
+            onDiscard={() => setDraft(baseline)}
+            onSave={() => void save()}
+            extra={
+              selectedId && (
+                <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setConfirmDelete(true)}>
+                  <Trash2Icon data-icon="inline-start" />
+                  Delete
                 </Button>
-              </>
-            ))}
-          </div>
-          {!canWrite && (
-            <p className="border-t border-border pt-4 text-xs text-muted-foreground">
-              Your role can view quality profiles but not change them.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+              )
+            }
+          />
+        ) : (
+          <Callout tone="info">Your role can view quality profiles but not change them.</Callout>
+        )}
+      </div>
     </div>
   )
 }
+
 type WatchlistDraft = Watchlist & { imdbIdsText: string }
 
 function emptyWatchlist(profiles: MovieProfile[], roots: RootFolder[]): Watchlist {
@@ -2140,6 +1876,8 @@ function emptyWatchlist(profiles: MovieProfile[], roots: RootFolder[]): Watchlis
     error: '',
   }
 }
+
+
 
 function WatchlistDialog({
   list,
@@ -2180,28 +1918,28 @@ function WatchlistDialog({
   }
 
   return (
-    <DialogShell
+    <MovieDialog
       title={draft.id ? 'Edit watchlist' : 'New watchlist'}
       description="Import IMDb IDs from a list or by pasting them, then sync on a schedule."
       onClose={onClose}
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy} onClick={() => void save()}>
+            <ButtonIcon busy={busy} icon={SaveIcon} />
+            Save watchlist
+          </Button>
+        </>
+      }
     >
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <label htmlFor="watchlist-name" className="text-sm font-medium">
-              Name
-            </label>
-            <Input
-              id="watchlist-name"
-              value={draft.name}
-              placeholder="Awards shortlist"
-              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="watchlist-url" className="text-sm font-medium">
-              List URL
-            </label>
+          <Field label="Name" htmlFor="watchlist-name">
+            <Input id="watchlist-name" value={draft.name} placeholder="Awards shortlist" onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+          </Field>
+          <Field label="List URL" htmlFor="watchlist-url" hint="Optional. The server reads IMDb IDs from this list during sync.">
             <Input
               id="watchlist-url"
               type="url"
@@ -2209,41 +1947,28 @@ function WatchlistDialog({
               placeholder="https://www.imdb.com/list/ls000000000/"
               onChange={(event) => setDraft({ ...draft, url: event.target.value })}
             />
-            <p className="text-xs text-muted-foreground">
-              Optional. The server reads IMDb IDs from this list during sync.
-            </p>
-          </div>
+          </Field>
         </div>
 
-        <div className="space-y-2">
-          <label htmlFor="watchlist-ids" className="text-sm font-medium">
-            IMDb IDs
-          </label>
-          <textarea
+        <Field
+          label="IMDb IDs"
+          htmlFor="watchlist-ids"
+          hint={`Paste a CSV or one ID per line. Currently ${pluralize(splitList(draft.imdbIdsText).length, 'entry', 'entries')}.`}
+        >
+          <Textarea
             id="watchlist-ids"
             value={draft.imdbIdsText}
             rows={5}
             spellCheck={false}
             placeholder={'tt0111161\ntt0068646, tt0071562'}
             onChange={(event) => setDraft({ ...draft, imdbIdsText: event.target.value })}
-            className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            className="font-mono text-xs"
           />
-          <p className="text-xs text-muted-foreground">
-            Paste a CSV or one ID per line. Currently {splitList(draft.imdbIdsText).length} entries.
-          </p>
-        </div>
+        </Field>
 
         <div className="grid gap-4 sm:grid-cols-3">
-          <div className="space-y-2">
-            <label htmlFor="watchlist-profile" className="text-sm font-medium">
-              Quality profile
-            </label>
-            <Select
-              id="watchlist-profile"
-              className="h-9 w-full"
-              value={draft.profileId}
-              onChange={(event) => setDraft({ ...draft, profileId: event.target.value })}
-            >
+          <Field label="Quality profile" htmlFor="watchlist-profile">
+            <Select id="watchlist-profile" className="w-full" value={draft.profileId} onChange={(event) => setDraft({ ...draft, profileId: event.target.value })}>
               <option value="">Default</option>
               {profiles.map((profile) => (
                 <option key={profile.id} value={profile.id}>
@@ -2251,17 +1976,9 @@ function WatchlistDialog({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="watchlist-root" className="text-sm font-medium">
-              Root folder
-            </label>
-            <Select
-              id="watchlist-root"
-              className="h-9 w-full"
-              value={draft.rootId}
-              onChange={(event) => setDraft({ ...draft, rootId: event.target.value })}
-            >
+          </Field>
+          <Field label="Root folder" htmlFor="watchlist-root">
+            <Select id="watchlist-root" className="w-full" value={draft.rootId} onChange={(event) => setDraft({ ...draft, rootId: event.target.value })}>
               <option value="">Default</option>
               {roots.map((root) => (
                 <option key={root.id || root.path} value={root.id}>
@@ -2269,24 +1986,19 @@ function WatchlistDialog({
                 </option>
               ))}
             </Select>
-          </div>
-          <div className="space-y-2">
-            <label htmlFor="watchlist-interval" className="text-sm font-medium">
-              Sync interval (hours)
-            </label>
+          </Field>
+          <Field label="Sync interval (hours)" htmlFor="watchlist-interval">
             <Input
               id="watchlist-interval"
               type="number"
               min="1"
               value={draft.intervalHours}
-              onChange={(event) =>
-                setDraft({ ...draft, intervalHours: Number(event.target.value) || 1 })
-              }
+              onChange={(event) => setDraft({ ...draft, intervalHours: Number(event.target.value) || 1 })}
             />
-          </div>
+          </Field>
         </div>
 
-        <Checkbox
+        <Switch
           id="watchlist-monitor"
           label="Monitor added movies"
           description="New entries are searched automatically after import."
@@ -2294,27 +2006,9 @@ function WatchlistDialog({
           onChange={(monitor) => setDraft({ ...draft, monitor })}
         />
 
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-
-        <div className="flex justify-end gap-2 border-t border-border pt-4">
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="button" size="sm" disabled={busy} onClick={() => void save()}>
-            {busy ? (
-              <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <SaveIcon data-icon="inline-start" />
-            )}
-            Save watchlist
-          </Button>
-        </div>
+        {error && <Callout tone="danger">{error}</Callout>}
       </div>
-    </DialogShell>
+    </MovieDialog>
   )
 }
 
@@ -2352,7 +2046,7 @@ function WatchlistsTab({ profiles, roots, canWrite }: { profiles: MovieProfile[]
     setNotice('')
     try {
       const result = await moviesApi.syncWatchlist(list.id)
-      setNotice(`${list.name || 'Watchlist'}: added ${result.added} movie(s).`)
+      setNotice(`${list.name || 'Watchlist'}: added ${pluralize(result.added, 'movie')}.`)
       notifyMoviesChanged()
       await load()
     } catch (cause) {
@@ -2379,118 +2073,98 @@ function WatchlistsTab({ profiles, roots, canWrite }: { profiles: MovieProfile[]
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
+    <div className="flex flex-col gap-5">
+      <Toolbar className="justify-between gap-x-6 gap-y-3">
+        <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
           Sync IMDb lists on a schedule. New titles are added to the catalog and watched for releases.
           {!canWrite && ' Changing watchlists requires settings write access.'}
         </p>
-        {canWrite && (
-          <Button size="sm" onClick={() => setEditing(emptyWatchlist(profiles, roots))}>
+        {canWrite && lists?.length !== 0 && (
+          <Button onClick={() => setEditing(emptyWatchlist(profiles, roots))}>
             <PlusIcon data-icon="inline-start" />
             New watchlist
           </Button>
         )}
-      </div>
+      </Toolbar>
 
       {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
-      {notice && (
-        <p role="status" className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-400">
-          <CheckIcon className="mr-2 inline size-4" />
-          {notice}
-        </p>
-      )}
+      {notice && <Callout tone="success">{notice}</Callout>}
 
       {lists === null ? (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" />
-          Loading watchlists…
-        </p>
+        <LoadingState>Loading watchlists…</LoadingState>
       ) : lists.length === 0 ? (
-        <EmptyState>No watchlists yet. Add one to import IMDb lists automatically.</EmptyState>
+        <EmptyState
+          icon={ListChecksIcon}
+          title="No watchlists yet"
+          description="Add one to import an IMDb list automatically."
+          action={
+            canWrite && (
+              <Button variant="outline" onClick={() => setEditing(emptyWatchlist(profiles, roots))}>
+                <PlusIcon data-icon="inline-start" />
+                New watchlist
+              </Button>
+            )
+          }
+        />
       ) : (
-        <ul className="flex flex-col divide-y divide-border rounded-xl ring-1 ring-foreground/10">
+        <RowList>
           {lists.map((list) => (
-            <li key={list.id} className="flex flex-col gap-2 p-3">
-              <div className="flex flex-wrap items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+            <li key={list.id} className="space-y-3 px-4 py-3.5">
+              <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+                <div className="min-w-0 flex-1 basis-64">
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                     {list.name || 'Untitled watchlist'}
-                    <Badge variant="outline">{list.monitor ? 'Monitored' : 'Not monitored'}</Badge>
+                    <Badge variant="neutral">{list.monitor ? 'Monitored' : 'Not monitored'}</Badge>
                   </p>
                   {list.url && (
-                    <a
-                      href={list.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs break-all text-primary underline-offset-4 hover:underline"
-                    >
+                    <a href={list.url} target="_blank" rel="noreferrer" className="mt-0.5 block text-xs break-all text-primary underline-offset-4 hover:underline">
                       {list.url}
                     </a>
                   )}
-                  <p className="text-xs text-muted-foreground">
-                    {strings(list.imdbIds).length} IMDb IDs · every {list.intervalHours}h
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {pluralize(strings(list.imdbIds).length, 'IMDb ID')} · every {list.intervalHours}h
                     {list.lastSyncAt ? ` · last sync ${formatAge(list.lastSyncAt)}` : ' · never synced'}
                   </p>
-                  {list.error && <p className="text-xs text-destructive">{list.error}</p>}
+                  {list.error && <p className="mt-1 text-xs text-destructive">{list.error}</p>}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {canWrite && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={syncing === list.id}
-                      onClick={() => void sync(list)}
-                    >
-                      {syncing === list.id ? (
-                        <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                      ) : (
-                        <RefreshCwIcon data-icon="inline-start" />
-                      )}
+                {canWrite && (
+                  <div className="flex items-center gap-1">
+                    <Button size="sm" variant="outline" disabled={syncing === list.id} onClick={() => void sync(list)}>
+                      <ButtonIcon busy={syncing === list.id} icon={RefreshCwIcon} />
                       {syncing === list.id ? 'Syncing…' : 'Sync now'}
                     </Button>
-                  )}
-                  {canWrite && (
                     <Button size="sm" variant="ghost" onClick={() => setEditing(list)}>
                       <PencilIcon data-icon="inline-start" />
                       Edit
                     </Button>
-                  )}
-                </div>
+                    <Button size="icon-sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Delete ${list.name || 'watchlist'}`} onClick={() => setConfirming(list.id)}>
+                      <Trash2Icon />
+                    </Button>
+                  </div>
+                )}
               </div>
               {confirming === list.id && (
-                <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
-                  <p className="mr-auto text-sm text-muted-foreground">
-                    Delete this watchlist? Movies and files stay in the catalog.
-                  </p>
-                  <Button size="sm" variant="outline" onClick={() => setConfirming('')}>
-                    Cancel
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={removing === list.id}
-                    onClick={() => void remove(list)}
-                  >
-                    {removing === list.id ? (
-                      <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />
-                    ) : (
-                      <Trash2Icon />
-                    )}
-                    Delete
-                  </Button>
-                </div>
-              )}
-              {canWrite && (
-                <div className="flex justify-end">
-                  <Button size="sm" variant="ghost" onClick={() => setConfirming(list.id)}>
-                    Delete watchlist
-                  </Button>
-                </div>
+                <Callout
+                  tone="danger"
+                  title="Delete this watchlist?"
+                  action={
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => setConfirming('')}>
+                        Cancel
+                      </Button>
+                      <Button size="sm" variant="destructive" disabled={removing === list.id} onClick={() => void remove(list)}>
+                        <ButtonIcon busy={removing === list.id} icon={Trash2Icon} />
+                        Delete
+                      </Button>
+                    </>
+                  }
+                >
+                  Movies and files stay in the catalog.
+                </Callout>
               )}
             </li>
           ))}
-        </ul>
+        </RowList>
       )}
 
       {canWrite && editing && (
@@ -2507,68 +2181,6 @@ function WatchlistsTab({ profiles, roots, canWrite }: { profiles: MovieProfile[]
           }}
         />
       )}
-    </div>
-  )
-}
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="space-y-3 border-t border-border pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-heading text-sm font-semibold">{title}</h3>
-        {action}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-type TabItem = { id: string; label: string; count?: number }
-
-function TabStrip({
-  label,
-  items,
-  active,
-  onChange,
-}: {
-  label: string
-  items: TabItem[]
-  active: string
-  onChange: (id: string) => void
-}) {
-  return (
-    <div role="tablist" aria-label={label} onKeyDown={(event) => {
-      const current = items.findIndex((item) => item.id === active)
-      let next: number
-      if (event.key === 'ArrowRight') next = (current + 1) % items.length
-      else if (event.key === 'ArrowLeft') next = (current - 1 + items.length) % items.length
-      else if (event.key === 'Home') next = 0
-      else if (event.key === 'End') next = items.length - 1
-      else return
-      event.preventDefault()
-      onChange(items[next].id)
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
-    }} className="flex flex-wrap gap-1 border-b border-border">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="tab"
-          aria-selected={active === item.id}
-          tabIndex={active === item.id ? 0 : -1}
-          onClick={() => onChange(item.id)}
-          className={cn(
-            '-mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-1.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-            active === item.id
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {item.label}
-          {item.count !== undefined && item.count > 0 && (
-            <span className="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums">{item.count}</span>
-          )}
-        </button>
-      ))}
     </div>
   )
 }
@@ -2645,60 +2257,70 @@ function MovieReleaseDialog({
     }
   }
 
+  const bestId = releases?.find((release) => release.decision.allowed)?.id
+
   return (
-    <DialogShell
-      title={movie.metadata.title || 'Choose a release'}
-      description="Compare releases and choose one to download."
+    <MovieDialog
+      title="Choose a release"
+      description={`${movie.metadata.title || 'Untitled'}${movie.metadata.year > 0 ? ` (${movie.metadata.year})` : ''}. Compare releases and pick one to download.`}
       onClose={onClose}
       size="xl"
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
             {movie.monitored
               ? 'Automatic downloads are on for this movie, so Constellarr may also pick releases on its own.'
               : 'Manual selection: only the release you choose here downloads.'}
           </p>
-          <Button size="sm" variant="outline" disabled={searching} onClick={runSearch}>
-            {searching ? (
-              <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <SearchIcon data-icon="inline-start" />
-            )}
+          <Button variant="outline" disabled={searching} onClick={runSearch}>
+            <ButtonIcon busy={searching} icon={SearchIcon} />
             {searching ? 'Searching…' : 'Search again'}
           </Button>
         </div>
 
-        {error && (
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <ErrorNote onRetry={releases === null && !searching ? runSearch : undefined}>{error}</ErrorNote>}
         {notice && (
-          <p role="status" className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-400">
-            <CheckIcon className="mr-2 inline size-4" />
-            {notice}{can('downloads.read') && <>{' '}<a href={queueHref} onClick={onClose} className="underline underline-offset-4">View download</a></>}
-          </p>
+          <Callout tone="success">
+            {notice}
+            {can('downloads.read') && (
+              <>
+                {' '}
+                <a href={queueHref} onClick={onClose} className="font-semibold underline underline-offset-4">
+                  View download
+                </a>
+              </>
+            )}
+          </Callout>
         )}
 
         {releases === null ? (
           searching ? (
-            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-              <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" />
-              Searching indexers…
-            </p>
+            <div className="space-y-3">
+              <LoadingState>Searching indexers…</LoadingState>
+              <Card className="gap-0 py-0">
+                <div className="divide-y divide-border">
+                  {[0, 1, 2].map((item) => (
+                    <div key={item} className="space-y-2 px-4 py-3.5">
+                      <Skeleton className="h-4 w-3/4" />
+                      <Skeleton className="h-3 w-1/2" />
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
           ) : (
-            <EmptyState>No results. Search again to retry.</EmptyState>
+            !error && <EmptyState icon={SearchIcon} title="No results yet" description="Search again to retry." />
           )
         ) : releases.length === 0 ? (
-          <EmptyState>No releases found for this movie.</EmptyState>
+          <EmptyState icon={SearchIcon} title="No releases found" description="No indexer returned a release for this movie. Search again later or check your indexer settings." />
         ) : (
-          <ul className="space-y-2">
+          <RowList>
             {releases.map((release) => {
               const decision = release.decision
-              const chips = [
-                decision.details.quality,
-                decision.details.resolution ? `${decision.details.resolution}p` : '',
+              const reasons = strings(decision.reasons)
+              const details = [
+                decision.details.resolution && !decision.details.quality.includes(String(decision.details.resolution)) ? `${decision.details.resolution}p` : '',
                 decision.details.source,
                 decision.details.codec,
                 decision.details.audio,
@@ -2709,83 +2331,87 @@ function MovieReleaseDialog({
                 decision.details.language,
               ].filter(Boolean)
               return (
-                <li key={release.id} className="rounded-lg border border-border p-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium break-words">{release.title}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatBytes(release.size)} ·{' '}
+                <li key={release.id} className="grid gap-x-5 gap-y-3 px-4 py-3.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+                  <div className="min-w-0 space-y-1.5">
+                    <p className="text-sm leading-snug font-semibold break-words">{release.title}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {decision.details.quality && <Badge>{decision.details.quality}</Badge>}
+                      <Badge variant="neutral">{release.protocol === 'torrent' ? 'Torrent' : 'Usenet'}</Badge>
+                      {decision.upgrade && <Badge variant="success">Upgrade</Badge>}
+                      <Badge variant={decision.allowed ? 'success' : 'warning'}>{decision.allowed ? 'Allowed' : 'Rejected'}</Badge>
+                    </div>
+                    <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground tabular-nums">
+                      {dotted([
+                        <span className="font-mono">{formatBytes(release.size)}</span>,
                         <time dateTime={release.published} title={formatDateTime(release.published)}>
                           {formatAge(release.published)}
-                        </time>
-                                                {release.source ? ` · ${release.source}` : ''}
-                        {release.protocol === 'torrent' && release.seeders !== undefined
-                          ? ` · ${release.seeders} seeders`
-                          : ''}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">{release.protocol === 'torrent' ? 'Torrent' : 'Usenet'}</Badge>
-                      {decision.upgrade && <Badge variant="outline">Upgrade</Badge>}
-                      <Badge
-                        variant={decision.allowed ? 'outline' : 'destructive'}
-                        className={cn(decision.allowed && 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300')}
-                      >
-                        {decision.allowed ? 'Allowed' : 'Rejected'}
-                      </Badge>
-                    </div>
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {chips.map((chip) => (
-                      <Badge key={chip} variant="outline" className="text-muted-foreground">
-                        {chip}
-                      </Badge>
-                    ))}
-                    <Badge variant="outline" className="text-muted-foreground">
-                      Score {decision.score}
-                    </Badge>
-                  </div>
-                  {strings(decision.reasons).length > 0 && (
-                    <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
-                      {strings(decision.reasons).map((reason, index) => (
-                        <li key={`${reason}-${index}`}>{reason}</li>
-                      ))}
-                    </ul>
-                  )}
-                  <div className="mt-3">
-                    <Button
-                      size="sm"
-                      variant={decision.allowed ? 'default' : 'outline'}
-                      disabled={!!grabbing || !!notice}
-                      aria-label={`Download ${release.title}`}
-                      onClick={() => decision.allowed ? void grab(release) : setConfirmRelease(release.id)}
-                    >
-                      {grabbing === release.id ? (
-                        <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                      ) : (
-                        <DownloadIcon data-icon="inline-start" />
-                      )}
-                      {decision.allowed ? 'Download' : 'Download anyway…'}
-                    </Button>
-                    {confirmRelease === release.id && (
-                      <div className="mt-3 space-y-2 rounded-lg border border-destructive/30 p-3">
-                        <p className="text-sm">This release does not meet your rules. Download it anyway?</p>
-                        <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="destructive" disabled={!!grabbing} onClick={() => void grab(release)}>Download anyway</Button>
-                          <Button size="sm" variant="outline" onClick={() => setConfirmRelease('')}>Keep browsing</Button>
-                        </div>
-                      </div>
+                        </time>,
+                        release.source,
+                        release.protocol === 'torrent' && release.seeders !== undefined && `${release.seeders} seeders`,
+                        <span>Score <span className="font-mono">{decision.score}</span></span>,
+                      ])}
+                    </p>
+                    {details.length > 0 && <p className="text-xs text-faint-foreground">{details.join(' · ')}</p>}
+                    {reasons.length > 0 && (
+                      <ul className="space-y-0.5 text-xs text-warning">
+                        {reasons.map((reason, index) => (
+                          <li key={`${reason}-${index}`} className="flex gap-1.5">
+                            <TriangleAlertIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+                            {reason}
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
+                  <Button
+                    variant={decision.allowed ? (release.id === bestId ? 'default' : 'outline') : 'outline'}
+                    className={cn('max-sm:w-full', !decision.allowed && 'border-warning/40 text-warning hover:border-warning/60 hover:text-warning')}
+                    disabled={!!grabbing || !!notice}
+                    aria-label={`${decision.allowed ? 'Download' : 'Override and download'} ${release.title}`}
+                    onClick={() => (decision.allowed ? void grab(release) : setConfirmRelease(release.id))}
+                  >
+                    <ButtonIcon busy={grabbing === release.id} icon={DownloadIcon} />
+                    {decision.allowed ? 'Download' : 'Override and download…'}
+                  </Button>
+                  {confirmRelease === release.id && (
+                    <div className="sm:col-span-2">
+                      <Callout
+                        tone="warning"
+                        title="This release does not meet your rules"
+                        action={
+                          <>
+                            <Button size="sm" variant="destructive" disabled={!!grabbing} onClick={() => void grab(release)}>
+                              Download anyway
+                            </Button>
+                            <Button size="sm" variant="outline" onClick={() => setConfirmRelease('')}>
+                              Keep browsing
+                            </Button>
+                          </>
+                        }
+                      >
+                        Downloading it overrides your quality profile.
+                      </Callout>
+                    </div>
+                  )}
                 </li>
               )
             })}
-          </ul>
+          </RowList>
         )}
       </div>
-    </DialogShell>
+    </MovieDialog>
   )
 }
+
+const movieForm = (movie: Movie) => ({
+  monitored: movie.monitored,
+  profileId: movie.profileId,
+  rootId: movie.rootId,
+  tags: tagsOf(movie).join(', '),
+  collection: movie.collection,
+})
+
+type DetailTab = 'overview' | 'history' | 'settings'
 
 function MovieDetailDialog({
   movie,
@@ -2814,32 +2440,20 @@ function MovieDetailDialog({
   onChooseRelease: (id: string) => void
   onChanged: () => void
 }) {
-  const [form, setForm] = useState(() => ({
-    monitored: movie.monitored,
-    profileId: movie.profileId,
-    rootId: movie.rootId,
-    tags: tagsOf(movie).join(', '),
-    collection: movie.collection,
-  }))
+  const [form, setForm] = useState(() => movieForm(movie))
   const [saving, setSaving] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [renaming, setRenaming] = useState<'preview' | 'apply' | null>(null)
   const [renameResult, setRenameResult] = useState<RenameResult | null>(null)
   const [removing, setRemoving] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
-  const [tab, setTab] = useState('files')
+  const [tab, setTab] = useState<DetailTab>('overview')
   const [history, setHistory] = useState<HistoryEntry[] | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const tagsChanged = form.tags !== tagsOf(movie).join(', ')
-  const dirty =
-    form.monitored !== movie.monitored ||
-    form.profileId !== movie.profileId ||
-    form.rootId !== movie.rootId ||
-    form.collection !== movie.collection ||
-    tagsChanged
+  const dirty = JSON.stringify(form) !== JSON.stringify(movieForm(movie))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -2867,13 +2481,7 @@ function MovieDetailDialog({
         tags: splitList(form.tags),
         collection: form.collection.trim(),
       })
-      setForm({
-        monitored: saved.monitored,
-        profileId: saved.profileId,
-        rootId: saved.rootId,
-        tags: tagsOf(saved).join(', '),
-        collection: saved.collection,
-      })
+      setForm(movieForm(saved))
       setNotice('Movie settings saved.')
     } catch (cause) {
       setError(errorMessage(cause))
@@ -2906,7 +2514,7 @@ function MovieDetailDialog({
       if (!preview && result.applied) onChanged()
       setNotice(
         preview
-          ? `${result.files.length} file(s) checked. Nothing changed yet.`
+          ? `${pluralize(result.files.length, 'file')} checked. Nothing changed yet.`
           : result.applied
             ? 'Files renamed.'
             : 'Rename applied with no changes.',
@@ -2932,466 +2540,401 @@ function MovieDetailDialog({
 
   const files = movieFiles(movie)
   const metadata = movie.metadata
-  const rating = ratingText(movie)
+  const title = metadata.title || 'Untitled'
+  const rating = ratingValue(movie)
   const runtime = runtimeText(movie)
   const file = bestFile(movie)
-  const detailTabs: TabItem[] = [
-    { id: 'files', label: 'Files', count: files.length },
-    { id: 'settings', label: 'Settings' },
+  const detailTabs: TabItem<DetailTab>[] = [
+    { id: 'overview', label: 'Overview' },
     { id: 'history', label: 'History', count: history?.length ?? 0 },
+    { id: 'settings', label: 'Settings' },
   ]
+  const joined = (values: string[] | null) => strings(values).join(', ') || 'Unknown'
+  const panel = (id: DetailTab) => tabPanelProps('movie-detail', id, tab === id)
 
   return (
-    <DialogShell
-      title={metadata.title || 'Movie details'}
-      description={`${metadata.year > 0 ? metadata.year : 'Year unknown'} · ${statusLabels[stateKey(movie)] ?? stateKey(movie)}`}
+    <MovieDialog
+      title={title}
+      description={`${yearText(metadata.year)} · ${statusLabels[stateKey(movie)] ?? stateKey(movie)}`}
+      variant="sheet"
+      size="lg"
       onClose={onClose}
-      size="xl"
-    >
-      <div className="space-y-5">
-        <div className="flex flex-col gap-4 sm:flex-row">
-          <Poster
-            title={metadata.title}
+      header={
+        // The hero stretches its poster to the text height; keep it at its own ratio, top aligned.
+        <div className="contents [&_div.isolate]:self-start">
+          <MediaHero
+            title={title}
             poster={metadata.poster}
-            className="h-44 w-30 shrink-0 self-start rounded-lg"
-          />
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-heading text-lg font-semibold">{metadata.title || 'Untitled'}</h2>
-              <StatusBadge movie={movie} />
-              <DownloadModeBadge monitored={movie.monitored} />
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {metadata.year > 0 ? metadata.year : 'Year unknown'}
-              {runtime ? ` · ${runtime}` : ''}
-              {metadata.certification ? ` · ${metadata.certification}` : ''}
-              {file ? ` · ${formatBytes(file.size)}` : ' · No file yet'}
-              {` · Added ${formatDate(Date.parse(movie.addedAt) || null)}`}
+            kind="movie"
+            eyebrow={movie.collection || 'Movie'}
+            meta={
+              <>
+                <span>{yearText(metadata.year)}</span>
+                {runtime && <span>{runtime}</span>}
+                {metadata.certification && <span>{metadata.certification}</span>}
+                {rating !== null && <Rating value={rating} />}
+              </>
+            }
+            badges={
+              <>
+                <StatusBadge movie={movie} />
+                {canReadSettings && <Badge variant="neutral">{profileName(profiles, movie.profileId)}</Badge>}
+                <DownloadModeBadge monitored={movie.monitored} />
+              </>
+            }
+            actions={
+              <>
+                {canWrite && (
+                  <Button onClick={() => onChooseRelease(movie.id)}>
+                    <SearchIcon data-icon="inline-start" />
+                    Choose release
+                  </Button>
+                )}
+                {file && (
+                  <Button asChild variant="outline">
+                    <a href={moviesApi.fileUrl(movie.id, file.path)} target="_blank" rel="noreferrer" aria-label={`Play ${file.path}`}>
+                      <PlayIcon data-icon="inline-start" />
+                      Play
+                    </a>
+                  </Button>
+                )}
+                {canWrite && (
+                  <div className="flex items-center">
+                    <Button variant="ghost" size="icon" aria-label="Refresh metadata" title="Refresh metadata" disabled={refreshing} onClick={() => void refresh()}>
+                      {refreshing ? <Spinner /> : <RefreshCwIcon />}
+                    </Button>
+                    <Button variant="ghost" size="icon" aria-label="Edit settings" title="Edit settings" onClick={() => setTab('settings')}>
+                      <PencilIcon />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Remove from catalog"
+                      title="Remove from catalog"
+                      className="hover:text-destructive"
+                      onClick={() => setConfirmRemove(true)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </div>
+                )}
+              </>
+            }
+          >
+            {metadata.plot || undefined}
+          </MediaHero>
+        </div>
+      }
+      footer={
+        canWrite && dirty ? (
+          <>
+            <p role="status" className="mr-auto flex items-center gap-2 text-[13px] text-muted-foreground">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
+              You have unsaved changes.
             </p>
-            <p className="text-sm">
-              {rating ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <StarIcon className="size-4 text-amber-300" aria-hidden="true" />
-                  <span className="font-medium">{rating}</span>
-                  <span className="text-muted-foreground">
-                    {metadata.votes > 0 ? `from ${metadata.votes.toLocaleString()} votes` : 'IMDb rating'}
-                  </span>
-                </span>
+            <Button variant="ghost" onClick={() => setForm(movieForm(movie))}>
+              Discard
+            </Button>
+            <Button disabled={saving} onClick={() => void save()}>
+              <ButtonIcon busy={saving} icon={SaveIcon} />
+              Save changes
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+      <div className="space-y-6">
+        <Nearest>
+          {movie.error && <Callout tone="danger" title="Last error">{movie.error}</Callout>}
+          {confirmRemove && (
+            <Callout
+              tone="danger"
+              title={`Remove ${title} from the catalog?`}
+              action={
+                <>
+                  <Button size="sm" variant="destructive" disabled={removing} onClick={() => void remove()}>
+                    <ButtonIcon busy={removing} icon={Trash2Icon} />
+                    Yes, remove from catalog
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => setConfirmRemove(false)}>
+                    Keep movie
+                  </Button>
+                </>
+              }
+            >
+              Downloaded files stay on disk and active downloads keep running.
+            </Callout>
+          )}
+          {error && <Callout tone="danger">{error}</Callout>}
+          {notice && <Callout tone="success">{notice}</Callout>}
+        </Nearest>
+
+        <Tabs label="Movie sections" idBase="movie-detail" items={detailTabs} value={tab} onChange={setTab} />
+
+        {tab === 'overview' && (
+          <div {...panel('overview')} className="space-y-8">
+            <section className="space-y-3">
+              <SectionHeader as="h3" title="File and quality" description={movie.lastSearchAt ? `Last searched for releases ${formatAge(movie.lastSearchAt)}.` : 'Never searched for releases.'} />
+              {files.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={FilmIcon}
+                  title="No usable file yet"
+                  description={canWrite ? 'Choose a release to download this movie.' : 'A file appears here once the movie is imported.'}
+                  action={
+                    canWrite && (
+                      <Button size="sm" onClick={() => onChooseRelease(movie.id)}>
+                        <SearchIcon data-icon="inline-start" />
+                        Choose release
+                      </Button>
+                    )
+                  }
+                />
               ) : (
-                <span className="text-muted-foreground">IMDb rating unknown</span>
+                <RowList>
+                  {files.map((item) => (
+                    <li key={`${item.rootId}-${item.path}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+                      <div className="min-w-0 flex-1 basis-64 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {item.quality && <Badge>{item.quality}</Badge>}
+                          {item.missing && <Badge variant="destructive">Missing</Badge>}
+                          <span className="font-mono text-xs text-muted-foreground tabular-nums">{formatBytes(item.size)}</span>
+                          {item.importedAt && <span className="text-xs text-muted-foreground">Imported {formatAge(item.importedAt)}</span>}
+                        </div>
+                        <p className="font-mono text-xs break-all text-muted-foreground">{item.path}</p>
+                        {item.missing && <p className="text-xs text-warning">File not found on disk. Import a replacement to restore playback.</p>}
+                      </div>
+                      {!item.missing && (
+                        <div className="flex items-center gap-1">
+                          <Button asChild size="sm" variant="outline">
+                            <a href={moviesApi.fileUrl(movie.id, item.path)} target="_blank" rel="noreferrer" aria-label={`Play ${item.path}`}>
+                              <PlayIcon data-icon="inline-start" />
+                              Play
+                            </a>
+                          </Button>
+                          <Button asChild size="sm" variant="ghost">
+                            <a href={moviesApi.fileUrl(movie.id, item.path)} download aria-label={`Download ${item.path}`}>
+                              <FileDownIcon data-icon="inline-start" />
+                              Download
+                            </a>
+                          </Button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </RowList>
               )}
-            </p>
-            {metadata.imdbId && (
-              <a
-                href={`https://www.imdb.com/title/${encodeURIComponent(metadata.imdbId)}/`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs text-primary underline-offset-4 hover:underline"
-              >
-                {metadata.imdbId}
-              </a>
-            )}
-            {metadata.plot && <p className="text-sm text-muted-foreground">{metadata.plot}</p>}
-            {movie.error && (
-              <p role="alert" className="text-sm text-destructive">
-                {movie.error}
-              </p>
+            </section>
+
+            <section className="space-y-2">
+              <SectionHeader as="h3" title="Details" />
+              <dl className="grid gap-x-10 sm:grid-cols-2">
+                <MetaRow label="Released">{formatDate(releasedTimestamp(movie))}</MetaRow>
+                <MetaRow label="Genres">{joined(metadata.genres)}</MetaRow>
+                <MetaRow label="Directors">{joined(metadata.directors)}</MetaRow>
+                <MetaRow label="Languages">{joined(metadata.languages)}</MetaRow>
+                <MetaRow label="Cast">{joined(metadata.cast)}</MetaRow>
+                <MetaRow label="Countries">{joined(metadata.countries)}</MetaRow>
+                <MetaRow label="IMDb">
+                  {metadata.imdbId ? (
+                    <a href={`https://www.imdb.com/title/${encodeURIComponent(metadata.imdbId)}/`} target="_blank" rel="noreferrer" className="font-mono text-xs text-primary underline-offset-4 hover:underline">
+                      {metadata.imdbId}
+                    </a>
+                  ) : (
+                    'Unknown'
+                  )}
+                  {rating !== null && (
+                    <span className="text-muted-foreground">
+                      {' '}· {rating.toFixed(1)}
+                      {metadata.votes > 0 ? ` from ${metadata.votes.toLocaleString()} votes` : ''}
+                    </span>
+                  )}
+                </MetaRow>
+                <MetaRow label="Added">{formatDate(Date.parse(movie.addedAt) || null)}</MetaRow>
+                {tagsOf(movie).length > 0 && <MetaRow label="Tags">{tagsOf(movie).join(', ')}</MetaRow>}
+              </dl>
+            </section>
+
+            {canReadSubtitles && (
+              <section>
+                <SectionHeader
+                  as="h3"
+                  title="Subtitles"
+                  description="Search for and manage subtitles for this movie."
+                  action={
+                    file ? (
+                      <Button asChild size="sm" variant="outline">
+                        <a href={`#subtitles?kind=movie&id=${encodeURIComponent(movie.id)}`} onClick={onClose}>
+                          <CaptionsIcon data-icon="inline-start" />
+                          Manage subtitles
+                        </a>
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Available after the movie is imported</span>
+                    )
+                  }
+                />
+              </section>
             )}
           </div>
-        </div>
+        )}
 
-        <div className="flex flex-wrap gap-2">
-          {canWrite && (
-            <Button size="sm" onClick={() => onChooseRelease(movie.id)}>
-              <SearchIcon data-icon="inline-start" />
-              Search releases
-            </Button>
-          )}
-          {file && (
-            <Button asChild size="sm" variant="outline">
-              <a
-                href={moviesApi.fileUrl(movie.id, file.path)}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Play ${file.path}`}
-              >
-                <PlayIcon data-icon="inline-start" />
-                Play
-              </a>
-            </Button>
-          )}
-          {canReadSubtitles && (file ? (
-            <Button asChild size="sm" variant="outline">
-              <a href={`#subtitles?kind=movie&id=${encodeURIComponent(movie.id)}`} onClick={onClose}>
-                <CaptionsIcon data-icon="inline-start" />
-                Subtitles
-              </a>
-            </Button>
-          ) : (
-            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-              <Button size="sm" variant="outline" disabled>
-                <CaptionsIcon data-icon="inline-start" />
-                Subtitles
-              </Button>
-              Available after the movie is imported
-            </span>
-          ))}
-          {canWrite && (
-            <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
-              {refreshing ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <RefreshCwIcon data-icon="inline-start" />
-              )}
-              Refresh metadata
-            </Button>
-          )}
-        </div>
-
-        <dl className="grid gap-2 sm:grid-cols-2">
-          <MetaRow label="Genres">{strings(metadata.genres).join(', ') || 'Unknown'}</MetaRow>
-          <MetaRow label="Released">{formatDate(releasedTimestamp(movie))}</MetaRow>
-          <MetaRow label="Directors">{strings(metadata.directors).join(', ') || 'Unknown'}</MetaRow>
-          <MetaRow label="Languages">{strings(metadata.languages).join(', ') || 'Unknown'}</MetaRow>
-          <MetaRow label="Cast">{strings(metadata.cast).join(', ') || 'Unknown'}</MetaRow>
-          <MetaRow label="Countries">{strings(metadata.countries).join(', ') || 'Unknown'}</MetaRow>
-        </dl>
-
-        <TabStrip label="Movie sections" items={detailTabs} active={tab} onChange={setTab} />
-
-        {tab === 'files' && (
-          <div role="tabpanel" aria-label="Files" className="space-y-3">
-            {files.length === 0 ? (
-              <EmptyState>
-                No usable file yet.{canWrite ? ' Search releases to download this movie.' : ''}
-              </EmptyState>
+        {tab === 'history' && (
+          <div {...panel('history')}>
+            {historyError ? (
+              <ErrorNote>{historyError}</ErrorNote>
+            ) : history === null ? (
+              <LoadingState>Loading history…</LoadingState>
+            ) : history.length === 0 ? (
+              <EmptyState compact icon={HistoryIcon} title="No history yet" description="Acquisitions, imports, and refreshes for this movie appear here." />
             ) : (
-              <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
-                {files.map((item) => (
-                  <li key={`${item.rootId}-${item.path}`} className="flex flex-wrap items-center gap-2 p-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="flex flex-wrap items-center gap-2 text-xs break-all">
-                        {item.path}
-                        {item.missing && <Badge variant="destructive">Missing</Badge>}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatBytes(item.size)}
-                        {item.quality ? ` · ${item.quality}` : ''}
-                        {item.importedAt ? ` · imported ${formatAge(item.importedAt)}` : ''}
-                      </p>
-                    </div>
-                    {item.missing ? (
-                      <span className="text-xs text-muted-foreground">
-                        File not found on disk. Import a replacement to restore playback.
-                      </span>
-                    ) : (
-                      <>
-                        <Button asChild size="sm" variant="outline">
-                          <a
-                            href={moviesApi.fileUrl(movie.id, item.path)}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Play ${item.path}`}
-                          >
-                            <PlayIcon data-icon="inline-start" />
-                            Play
-                          </a>
-                        </Button>
-                        <Button asChild size="sm" variant="ghost">
-                          <a
-                            href={moviesApi.fileUrl(movie.id, item.path)}
-                            download
-                            aria-label={`Download ${item.path}`}
-                          >
-                            <FileDownIcon data-icon="inline-start" />
-                            Download
-                          </a>
-                        </Button>
-                      </>
-                    )}
+              <RowList>
+                {history.map((entry) => (
+                  <li key={entry.id} className="flex flex-wrap items-start gap-x-4 gap-y-1.5 px-4 py-3">
+                    <EventBadge type={entry.type} />
+                    <span className="min-w-0 flex-1 basis-48 text-sm break-words">{entry.message}</span>
+                    <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)} className="text-xs text-muted-foreground">
+                      {formatAge(entry.createdAt)}
+                    </time>
                   </li>
                 ))}
-              </ul>
+              </RowList>
             )}
-            <p className="text-xs text-muted-foreground">
-              {movie.lastSearchAt ? `Last searched ${formatAge(movie.lastSearchAt)}.` : 'Never searched for releases.'}
-            </p>
           </div>
         )}
 
         {tab === 'settings' && (
-          <div role="tabpanel" aria-label="Settings" className="space-y-5">
+          <div {...panel('settings')}>
             {canWrite ? (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-heading text-sm font-semibold">Downloads and organization</h3>
-                  <span className="text-xs text-muted-foreground" role="status">
-                    {dirty ? 'Unsaved changes' : 'Saved'}
-                  </span>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Checkbox
+              <div className="space-y-6">
+                <FieldGroup title="Downloads and organization">
+                  <Switch
                     id="detail-monitored"
                     label="Download automatically"
                     description="Constellarr searches indexers and downloads releases for this movie. Off keeps it in Wanted until you choose a release."
                     checked={form.monitored}
                     onChange={(monitored) => setForm({ ...form, monitored })}
                   />
-                  {canReadSettings && (
-                    <div className="space-y-2">
-                      <label htmlFor="detail-profile" className="text-sm font-medium">
-                        Quality profile
-                      </label>
-                      <Select
-                        id="detail-profile"
-                        className="h-9 w-full"
-                        value={form.profileId}
-                        onChange={(event) => setForm({ ...form, profileId: event.target.value })}
-                      >
-                        <option value="">Default</option>
-                        {profiles.map((profile) => (
-                          <option key={profile.id} value={profile.id}>
-                            {profile.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                  )}
-                  {canReadSettings && (
-                    <div className="space-y-2">
-                      <label htmlFor="detail-root" className="text-sm font-medium">
-                        Root folder
-                      </label>
-                      <Select
-                        id="detail-root"
-                        className="h-9 w-full"
-                        value={form.rootId}
-                        onChange={(event) => setForm({ ...form, rootId: event.target.value })}
-                      >
-                        <option value="">Default</option>
-                        {roots.map((root) => (
-                          <option key={root.id || root.path} value={root.id}>
-                            {root.path}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                  )}
-                  <div className="space-y-2">
-                    <label htmlFor="detail-tags" className="text-sm font-medium">
-                      Tags
-                    </label>
-                    <Input
-                      id="detail-tags"
-                      value={form.tags}
-                      placeholder="4k, kids"
-                      onChange={(event) => setForm({ ...form, tags: event.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-2 sm:col-span-2">
-                    <label htmlFor="detail-collection" className="text-sm font-medium">
-                      Collection
-                    </label>
-                    <Input
-                      id="detail-collection"
-                      value={form.collection}
-                      placeholder="The Matrix Collection"
-                      onChange={(event) => setForm({ ...form, collection: event.target.value })}
-                    />
-                  </div>
-                </div>
-                {!canReadSettings ? (
-                  <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <CircleAlertIcon className="size-4 shrink-0" />
-                    The current root folder and quality profile stay as configured on the server.
-                  </p>
-                ) : (
-                  (profiles.length === 0 || roots.length === 0) && (
-                    <p className="flex items-center gap-2 text-xs text-amber-300">
-                      <CircleAlertIcon className="size-4 shrink-0" />
-                      {roots.length === 0 ? (
-                        <>
-                          Add a root folder in{' '}
-                          <a href="#storage" className="underline underline-offset-4">
-                            Storage & Paths
-                          </a>
-                          .
-                        </>
-                      ) : (
-                        'Create a quality profile in the Profiles tab.'
-                      )}
-                    </p>
-                  )
-                )}
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <Button size="sm" disabled={!dirty || saving} onClick={() => void save()}>
-                    {saving ? (
-                      <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                    ) : (
-                      <SaveIcon data-icon="inline-start" />
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {canReadSettings && (
+                      <Field label="Quality profile" htmlFor="detail-profile">
+                        <Select id="detail-profile" className="w-full" value={form.profileId} onChange={(event) => setForm({ ...form, profileId: event.target.value })}>
+                          <option value="">Default</option>
+                          {profiles.map((profile) => (
+                            <option key={profile.id} value={profile.id}>
+                              {profile.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
                     )}
-                    Save changes
-                  </Button>
-                </div>
+                    {canReadSettings && (
+                      <Field label="Root folder" htmlFor="detail-root">
+                        <Select id="detail-root" className="w-full" value={form.rootId} onChange={(event) => setForm({ ...form, rootId: event.target.value })}>
+                          <option value="">Default</option>
+                          {roots.map((root) => (
+                            <option key={root.id || root.path} value={root.id}>
+                              {root.path}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    )}
+                    <Field label="Tags" htmlFor="detail-tags" hint="Comma separated.">
+                      <Input id="detail-tags" value={form.tags} placeholder="4k, kids" onChange={(event) => setForm({ ...form, tags: event.target.value })} />
+                    </Field>
+                    <Field label="Collection" htmlFor="detail-collection">
+                      <Input id="detail-collection" value={form.collection} placeholder="The Matrix Collection" onChange={(event) => setForm({ ...form, collection: event.target.value })} />
+                    </Field>
+                  </div>
+                  {!canReadSettings ? (
+                    <Callout tone="info">The current root folder and quality profile stay as configured on the server.</Callout>
+                  ) : (
+                    (profiles.length === 0 || roots.length === 0) && (
+                      <Callout tone="warning">
+                        {roots.length === 0 ? (
+                          <>
+                            Add a root folder in{' '}
+                            <a href="#storage" className="font-semibold underline underline-offset-4">
+                              Storage & Paths
+                            </a>
+                            .
+                          </>
+                        ) : (
+                          'Create a quality profile in the Profiles tab.'
+                        )}
+                      </Callout>
+                    )
+                  )}
+                </FieldGroup>
 
-                <Section title="File naming">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" variant="outline" disabled={renaming !== null} onClick={() => void runRename(true)}>
-                      {renaming === 'preview' ? (
-                        <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                      ) : (
-                        <PencilIcon data-icon="inline-start" />
-                      )}
+                <FieldGroup title="File naming" description="Shows the new paths before anything on disk changes.">
+                  <div>
+                    <Button variant="outline" disabled={renaming !== null} onClick={() => void runRename(true)}>
+                      <ButtonIcon busy={renaming === 'preview'} icon={PencilIcon} />
                       Rename preview
                     </Button>
-                    <span className="text-xs text-muted-foreground">
-                      Shows the new paths before anything on disk changes.
-                    </span>
                   </div>
                   {renameResult && (
-                    <div className="space-y-2 rounded-lg border border-border p-3">
-                      <p className="text-sm font-medium">
-                        {renameResult.applied ? 'Renamed files' : 'Rename preview'}
-                      </p>
+                    <div className="well space-y-3 p-3">
+                      <p className="text-sm font-semibold">{renameResult.applied ? 'Renamed files' : 'Rename preview'}</p>
                       {renameResult.files.length === 0 ? (
                         <p className="text-xs text-muted-foreground">No files to rename.</p>
                       ) : (
-                        <ul className="space-y-1 text-xs">
+                        <ul className="space-y-2 font-mono text-xs">
                           {renameResult.files.map((item, index) => (
                             <li key={`${item.from}-${index}`} className="break-all">
                               <span className="text-muted-foreground">{item.from}</span>
-                              {' → '}
+                              <span className="text-faint-foreground">{' → '}</span>
                               <span>{item.to}</span>
                             </li>
                           ))}
                         </ul>
                       )}
                       {!renameResult.applied && renameResult.files.length > 0 && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={renaming !== null}
-                          onClick={() => void runRename(false)}
-                        >
-                          {renaming === 'apply' ? (
-                            <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                          ) : (
-                            <CheckIcon data-icon="inline-start" />
-                          )}
+                        <Button size="sm" variant="outline" disabled={renaming !== null} onClick={() => void runRename(false)}>
+                          <ButtonIcon busy={renaming === 'apply'} icon={CheckIcon} />
                           Apply rename
                         </Button>
                       )}
                     </div>
                   )}
-                </Section>
+                </FieldGroup>
 
-                <Section title="Remove from catalog">
-                  {confirmRemove ? (
-                    <div className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
-                      <p className="text-sm">
-                        Remove <span className="font-medium">{metadata.title || 'this movie'}</span> from the
-                        catalog? Downloaded files stay on disk and active downloads keep running.
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <Button size="sm" variant="destructive" disabled={removing} onClick={() => void remove()}>
-                          {removing ? (
-                            <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                          ) : (
-                            <Trash2Icon data-icon="inline-start" />
-                          )}
-                          Yes, remove from catalog
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => setConfirmRemove(false)}>
-                          Keep movie
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs text-muted-foreground">
-                        Removing forgets the catalog entry only. Files and downloads are untouched.
-                      </p>
-                      <Button size="sm" variant="outline" className="text-destructive" onClick={() => setConfirmRemove(true)}>
-                        <Trash2Icon data-icon="inline-start" />
-                        Remove from catalog
-                      </Button>
-                    </div>
-                  )}
-                </Section>
-              </>
+                <FieldGroup title="Remove from catalog" description="Removing forgets the catalog entry only. Files and downloads are untouched.">
+                  <div>
+                    <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmRemove(true)}>
+                      <Trash2Icon data-icon="inline-start" />
+                      Remove from catalog
+                    </Button>
+                  </div>
+                </FieldGroup>
+              </div>
             ) : (
-              <dl className="grid gap-2 sm:grid-cols-2">
-                <MetaRow label="Download mode">{downloadModeLabel(movie.monitored)}</MetaRow>
-                <MetaRow label="Quality profile">
-                  {canReadSettings ? profileName(profiles, movie.profileId) : movie.profileId ? 'Configured profile' : 'Default'}
-                </MetaRow>
-                <MetaRow label="Root folder">
-                  {canReadSettings
-                    ? roots.find((root) => root.id === movie.rootId)?.path || movie.rootId || 'Default'
-                    : movie.rootId
-                      ? 'Configured root folder'
-                      : 'Default'}
-                </MetaRow>
-                <MetaRow label="Tags">{tagsOf(movie).join(', ') || 'None'}</MetaRow>
-                <MetaRow label="Collection">{movie.collection || 'None'}</MetaRow>
-                <p className="text-xs text-muted-foreground sm:col-span-2">
-                  Editing movie settings requires library write access.
-                </p>
-              </dl>
+              <div className="space-y-3">
+                <dl className="grid gap-x-10 sm:grid-cols-2">
+                  <MetaRow label="Download mode">{downloadModeLabel(movie.monitored)}</MetaRow>
+                  <MetaRow label="Quality profile">{canReadSettings ? profileName(profiles, movie.profileId) : movie.profileId ? 'Configured profile' : 'Default'}</MetaRow>
+                  <MetaRow label="Root folder">
+                    {canReadSettings
+                      ? roots.find((root) => root.id === movie.rootId)?.path || movie.rootId || 'Default'
+                      : movie.rootId
+                        ? 'Configured root folder'
+                        : 'Default'}
+                  </MetaRow>
+                  <MetaRow label="Tags">{tagsOf(movie).join(', ') || 'None'}</MetaRow>
+                  <MetaRow label="Collection">{movie.collection || 'None'}</MetaRow>
+                </dl>
+                <Callout tone="info">Editing movie settings requires library write access.</Callout>
+              </div>
             )}
           </div>
-        )}
-
-        {tab === 'history' && (
-          <div role="tabpanel" aria-label="History" className="space-y-3">
-            {historyError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {historyError}
-              </p>
-            ) : history === null ? (
-              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" />
-                Loading history…
-              </p>
-            ) : history.length === 0 ? (
-              <EmptyState>No history for this movie yet.</EmptyState>
-            ) : (
-              <ul className="flex flex-col divide-y divide-border">
-                {history.map((entry) => (
-                  <li key={entry.id} className="flex flex-wrap items-start gap-2 py-2 first:pt-0 last:pb-0">
-                    <Badge variant="outline" className="capitalize">
-                      {entry.type || 'event'}
-                    </Badge>
-                    <span className="min-w-0 flex-1 text-sm break-words">{entry.message}</span>
-                    <time
-                      dateTime={entry.createdAt}
-                      title={formatDateTime(entry.createdAt)}
-                      className="text-xs text-muted-foreground"
-                    >
-                      {formatAge(entry.createdAt)}
-                    </time>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-
-        {error && (
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-400">
-            <CheckIcon className="mr-2 inline size-4" />
-            {notice}
-          </p>
         )}
       </div>
-    </DialogShell>
+    </MovieDialog>
   )
 }
+
 type ManualFields = {
   title: string
   year: string
@@ -3452,8 +2995,8 @@ function AddMovieDialog({
   const [busy, setBusy] = useState<'search' | 'add' | null>(null)
   const [error, setError] = useState('')
   const [added, setAdded] = useState<Movie | null>(null)
-  const [advanced, setAdvanced] = useState(false)
-  const [other, setOther] = useState<'imdb' | 'manual' | null>(null)
+  const [searchFailed, setSearchFailed] = useState(false)
+  const [other, setOther] = useState<'imdb' | 'manual'>('imdb')
   const [imdbId, setImdbId] = useState('')
   const [options, setOptions] = useState({
     automatic: false,
@@ -3511,6 +3054,7 @@ function AddMovieDialog({
       if (request.signal.aborted) return
       setError(errorMessage(cause))
       setOther('manual')
+      setSearchFailed(true)
     } finally {
       if (!request.signal.aborted) setBusy(null)
     }
@@ -3549,390 +3093,265 @@ function AddMovieDialog({
   }
 
   const field = (key: keyof ManualFields, label: string, props: ComponentProps<'input'> = {}) => (
-    <div className="space-y-2">
-      <label htmlFor={`manual-${key}`} className="text-sm font-medium">
-        {label}
-      </label>
-      <Input
-        id={`manual-${key}`}
-        value={fields[key]}
-        onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
-        {...props}
-      />
-    </div>
+    <Field label={label} htmlFor={`manual-${key}`}>
+      <Input id={`manual-${key}`} value={fields[key]} onChange={(event) => setFields({ ...fields, [key]: event.target.value })} {...props} />
+    </Field>
   )
 
   if (added) {
     const title = added.metadata.title || 'Untitled'
     const existed = knownIds.has(added.id)
     return (
-      <DialogShell
+      <MovieDialog
         title={existed ? 'Already in your library' : 'Movie added'}
         description={added.monitored ? 'Automatic downloads are enabled for this movie.' : 'Nothing downloads until you choose a release.'}
         onClose={onClose}
-        size="lg"
-      >
-        <div
-          className="space-y-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4"
-        >
-          <div className="flex flex-col gap-4 sm:flex-row">
-            <Poster
-              title={title}
-              poster={added.metadata.poster}
-              className="h-28 w-20 shrink-0 rounded-md"
-            />
-            <div className="min-w-0 space-y-2">
-              <h3 ref={confirmation} tabIndex={-1} className="font-heading text-base font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {title}
-                {added.metadata.year > 0 ? ` (${added.metadata.year})` : ''}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                {existed
-                  ? 'This movie is already in your library, so nothing changed. Its existing settings stay as they are.'
-                  : added.monitored
-                    ? 'Added with Automatic downloads on. Constellarr searches for releases in the background.'
-                    : 'Added to Wanted with automatic downloading off. Nothing was queued or downloaded.'}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {added.monitored ? 'You can also choose a release yourself.' : 'Next step: choose a release yourself.'}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => onChooseRelease(added.id)}>
+        footer={
+          <>
+            <Button variant="outline" onClick={onClose}>
+              Done
+            </Button>
+            <Button onClick={() => onChooseRelease(added.id)}>
               <SearchIcon data-icon="inline-start" />
               Choose release
             </Button>
-            <Button size="sm" variant="outline" onClick={onClose}>
-              Done
-            </Button>
+          </>
+        }
+      >
+        <div className="flex gap-4 sm:gap-5">
+          <Poster title={title} src={added.metadata.poster} kind="movie" className="aspect-[2/3] w-24 shrink-0 rounded-xl ring-1 ring-white/10 sm:w-28" />
+          <div className="min-w-0 space-y-2">
+            <h3 ref={confirmation} tabIndex={-1} className="font-heading text-lg leading-tight font-bold outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+              {title}
+              {added.metadata.year > 0 && <span className="font-normal text-muted-foreground"> ({added.metadata.year})</span>}
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              {existed
+                ? 'This movie is already in your library, so nothing changed. Its existing settings stay as they are.'
+                : added.monitored
+                  ? 'Added with Automatic downloads on. Constellarr searches for releases in the background.'
+                  : 'Added to Wanted with automatic downloading off. Nothing was queued or downloaded.'}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {added.monitored ? 'You can also choose a release yourself.' : 'Next step: choose a release yourself.'}
+            </p>
           </div>
         </div>
-      </DialogShell>
+      </MovieDialog>
     )
   }
 
   return (
-    <DialogShell
-      title="Add movie"
-      description="Add a title to Wanted, then choose a release."
-      onClose={onClose}
-      size="lg"
-    >
+    <MovieDialog title="Add movie" description="Search for a title, then add it to Wanted." onClose={onClose} size="lg">
       <div className="space-y-5">
-        <section className="space-y-3">
-          <h3 className="font-heading text-sm font-semibold">Search by title</h3>
-          <form
-            className="flex flex-col gap-2 sm:flex-row"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void search(1)
-            }}
-          >
-            <div className="relative flex-1">
-              <SearchIcon
-                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Movie title"
-                aria-label="Search movie by title"
-                className="pl-8"
-                autoFocus
-              />
-            </div>
-            <Button type="submit" disabled={!query.trim() || busy === 'search'}>
-              {busy === 'search' ? (
-                <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <SearchIcon data-icon="inline-start" />
-              )}
-              {busy === 'search' ? 'Searching…' : 'Search'}
-            </Button>
-          </form>
-          {results === null ? (
-            <p className="text-sm text-muted-foreground">
-              Search for the movie you want to add.
-            </p>
-          ) : results.length === 0 ? (
-            <EmptyState>
-              No metadata results on this page. Try another title, or add the movie without searching below.
-            </EmptyState>
-          ) : (
-            <>
-              <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
-                {results.map((candidate) => {
-                  const match = catalogMatch(movies, candidate)
-                  return (
-                    <li
-                      key={`${candidate.imdbId}-${candidate.title}`}
-                      className="flex flex-wrap items-center gap-3 p-3"
-                    >
-                      <Poster
-                        title={candidate.title}
-                        poster={candidate.poster}
-                        className="h-20 w-14 shrink-0 rounded-sm"
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="text-sm font-medium">
-                          {candidate.title || 'Untitled'}{' '}
-                          <span className="font-normal text-muted-foreground">
-                            {candidate.year > 0 ? candidate.year : 'Year unknown'}
-                          </span>
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {strings(candidate.genres).slice(0, 3).join(', ') || candidate.type || 'Movie'}
-                          {candidate.rating ? ` · ${candidate.rating.toFixed(1)}/10` : ''}
-                        </p>
-                        {match && (
-                          <p className="text-xs text-amber-300">
-                            Already in your library as {match.metadata.title || 'an existing entry'}.
-                          </p>
-                        )}
-                      </div>
-                      {match ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            onClose()
-                            onOpenMovie(match.id)
-                          }}
-                        >
-                          View details
-                        </Button>
-                      ) : (
-                        <Button size="sm" aria-label={`Add ${candidate.title} (${candidate.year})`} disabled={busy !== null} onClick={() => void addResult(candidate)}>
-                          {busy === 'add' ? (
-                            <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                          ) : (
-                            <PlusIcon data-icon="inline-start" />
-                          )}
-                          Add
-                        </Button>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-              <div className="flex items-center justify-between gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page <= 1 || busy !== null}
-                  onClick={() => void search(page - 1)}
-                >
-                  <ChevronLeftIcon data-icon="inline-start" />
-                  Previous
-                </Button>
-                <span className="text-xs text-muted-foreground">Page {page}</span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={results.length === 0 || busy !== null}
-                  onClick={() => void search(page + 1)}
-                >
-                  Next
-                  <ChevronRightIcon data-icon="inline-end" />
-                </Button>
-              </div>
-            </>
-          )}
-        </section>
+        <form
+          className="flex flex-col gap-2 sm:flex-row"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void search(1)
+          }}
+        >
+          <div className="relative flex-1">
+            <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search for a movie title"
+              aria-label="Search movie by title"
+              className="h-11 pl-9 text-[15px]"
+              autoFocus
+            />
+          </div>
+          <Button type="submit" size="lg" disabled={!query.trim() || busy === 'search'}>
+            <ButtonIcon busy={busy === 'search'} icon={SearchIcon} />
+            {busy === 'search' ? 'Searching…' : 'Search'}
+          </Button>
+        </form>
 
-        {error && (
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-
-        <section className="space-y-2 rounded-lg border border-border p-3">
-          <Checkbox
+        <div className="well px-4 py-3">
+          <Switch
             id="add-automatic"
             label="Download automatically"
             description="Let Constellarr search and download matching releases in the background."
             checked={options.automatic}
             onChange={(automatic) => setOptions({ ...options, automatic })}
           />
-        </section>
+        </div>
 
-        <section className="space-y-3 border-t border-border pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-heading text-sm font-semibold">Library options</h3>
-            <Button size="sm" variant="ghost" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
-              {advanced ? 'Hide advanced options' : 'Advanced options'}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {canReadSettings
-              ? "Uses the server's default quality profile and root folder unless you change them."
-              : "Movies use the server's default root folder and quality profile."}
-          </p>
-          {canReadSettings && roots.length === 0 && (
-            <p className="flex items-center gap-2 text-xs text-amber-300">
-              <CircleAlertIcon className="size-4 shrink-0" />
-              No root folder configured. Add one in{' '}
-              <a href="#storage" className="underline underline-offset-4">
-                Storage & Paths
-              </a>{' '}
-              so imports have a destination.
-            </p>
-          )}
-          {advanced && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {canReadSettings && (
-                <div className="space-y-2">
-                  <label htmlFor="add-profile" className="text-sm font-medium">
-                    Quality profile
-                  </label>
-                  <Select
-                    id="add-profile"
-                    className="h-9 w-full"
-                    value={options.profileId}
-                    onChange={(event) => setOptions({ ...options, profileId: event.target.value })}
-                  >
-                    <option value="">Default</option>
-                    {profiles.map((profile) => (
-                      <option key={profile.id} value={profile.id}>
-                        {profile.name}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              )}
-              {canReadSettings && (
-                <div className="space-y-2">
-                  <label htmlFor="add-root" className="text-sm font-medium">
-                    Root folder
-                  </label>
-                  <Select
-                    id="add-root"
-                    className="h-9 w-full"
-                    value={options.rootId}
-                    onChange={(event) => setOptions({ ...options, rootId: event.target.value })}
-                  >
-                    <option value="">Default</option>
-                    {roots.map((root) => (
-                      <option key={root.id || root.path} value={root.id}>
-                        {root.path}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              )}
-              <div className="space-y-2">
-                <label htmlFor="add-tags" className="text-sm font-medium">
-                  Tags
-                </label>
-                <Input
-                  id="add-tags"
-                  value={options.tags}
-                  placeholder="4k, kids"
-                  onChange={(event) => setOptions({ ...options, tags: event.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="add-collection" className="text-sm font-medium">
-                  Collection
-                </label>
-                <Input
-                  id="add-collection"
-                  value={options.collection}
-                  placeholder="The Matrix Collection"
-                  onChange={(event) => setOptions({ ...options, collection: event.target.value })}
-                />
-              </div>
-            </div>
-          )}
-        </section>
+        {error && <Callout tone="danger">{error}</Callout>}
 
-        <section className="space-y-3 border-t border-border pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-heading text-sm font-semibold">Add without searching</h3>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant={other === 'imdb' ? 'default' : 'outline'}
-                aria-pressed={other === 'imdb'}
-                onClick={() => setOther(other === 'imdb' ? null : 'imdb')}
-              >
-                IMDb ID
+        {results === null ? (
+          <EmptyState compact icon={SearchIcon} title="Find the movie you want" description="Results show the poster, year, and rating so you can pick the right one." />
+        ) : results.length === 0 ? (
+          <EmptyState compact icon={SearchIcon} title="No results" description="Try another title, or add the movie without searching below." />
+        ) : (
+          <div className="space-y-3">
+            <RowList>
+              {results.map((candidate) => {
+                const match = catalogMatch(movies, candidate)
+                return (
+                  <li key={`${candidate.imdbId}-${candidate.title}`} className="flex items-center gap-4 px-4 py-3">
+                    <div className="flex min-w-0 flex-1 gap-4">
+                      <Poster title={candidate.title} src={candidate.poster} kind="movie" className={cn(thumbClass, 'aspect-[2/3] w-14 ring-1 ring-white/10')} />
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-semibold">
+                          {candidate.title || 'Untitled'} <span className="font-normal text-muted-foreground">{yearText(candidate.year)}</span>
+                        </p>
+                        <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                          {dotted([
+                            strings(candidate.genres).slice(0, 3).join(', ') || candidate.type || 'Movie',
+                            candidate.rating !== null && candidate.rating > 0 && <Rating value={candidate.rating} />,
+                          ])}
+                        </p>
+                        {candidate.plot && <p className="line-clamp-2 text-xs leading-relaxed text-faint-foreground">{candidate.plot}</p>}
+                        {match && <p className="text-xs text-warning">Already in your library as {match.metadata.title || 'an existing entry'}.</p>}
+                      </div>
+                    </div>
+                    {match ? (
+                      <Button
+                        variant="outline"
+                        className="shrink-0"
+                        onClick={() => {
+                          onClose()
+                          onOpenMovie(match.id)
+                        }}
+                      >
+                        View details
+                      </Button>
+                    ) : (
+                      <Button className="shrink-0" aria-label={`Add ${candidate.title} (${candidate.year})`} disabled={busy !== null} onClick={() => void addResult(candidate)}>
+                        <ButtonIcon busy={busy === 'add'} icon={PlusIcon} />
+                        Add
+                      </Button>
+                    )}
+                  </li>
+                )
+              })}
+            </RowList>
+            <div className="flex items-center justify-between gap-2">
+              <Button variant="outline" size="sm" disabled={page <= 1 || busy !== null} onClick={() => void search(page - 1)}>
+                <ChevronLeftIcon data-icon="inline-start" />
+                Previous
               </Button>
-              <Button
-                size="sm"
-                variant={other === 'manual' ? 'default' : 'outline'}
-                aria-pressed={other === 'manual'}
-                onClick={() => setOther(other === 'manual' ? null : 'manual')}
-              >
-                My own details
+              <span className="text-xs text-muted-foreground tabular-nums">Page {page}</span>
+              <Button variant="outline" size="sm" disabled={results.length === 0 || busy !== null} onClick={() => void search(page + 1)}>
+                Next
+                <ChevronRightIcon data-icon="inline-end" />
               </Button>
             </div>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {other === null
-              ? 'Use these when the movie is missing from search results or no metadata provider is configured.'
-              : other === 'imdb'
-                ? 'Adds by IMDb ID and lets the metadata provider fill in the details.'
-                : 'Details are stored with the movie when no metadata provider is configured.'}
-          </p>
-          {other === 'imdb' && (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                value={imdbId}
-                onChange={(event) => setImdbId(event.target.value)}
-                placeholder="tt0111161"
-                aria-label="IMDb ID"
-                className="sm:max-w-xs"
-              />
-              <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void addByImdb()}>
-                {busy === 'add' ? (
-                  <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <PlusIcon data-icon="inline-start" />
-                )}
-                Add by IMDb ID
-              </Button>
-            </div>
-          )}
-          {other === 'manual' && (
+        )}
+
+        <div className="space-y-3">
+          <Disclosure
+            title="Library options"
+            description={
+              canReadSettings
+                ? "Quality profile, root folder, tags, and collection. Defaults come from the server's settings."
+                : "Tags and collection. Movies use the server's default root folder and quality profile."
+            }
+          >
             <div className="space-y-4">
+              {canReadSettings && roots.length === 0 && (
+                <Callout tone="warning">
+                  No root folder configured. Add one in{' '}
+                  <a href="#storage" className="font-semibold underline underline-offset-4">
+                    Storage & Paths
+                  </a>{' '}
+                  so imports have a destination.
+                </Callout>
+              )}
               <div className="grid gap-4 sm:grid-cols-2">
-                {field('title', 'Title', { required: true })}
-                {field('year', 'Year', { type: 'number', min: 0 })}
-                {field('imdbId', 'IMDb ID')}
-                {field('released', 'Release date')}
-                {field('runtime', 'Runtime (minutes)', { type: 'number', min: 0 })}
-                {field('certification', 'Certification')}
-                {field('genres', 'Genres', { placeholder: 'Action, Sci-Fi' })}
-                {field('directors', 'Directors')}
-                {field('cast', 'Cast')}
-                {field('poster', 'Poster URL', { type: 'url' })}
-                <div className="space-y-2 sm:col-span-2">
-                  <label htmlFor="manual-plot" className="text-sm font-medium">
-                    Plot
-                  </label>
-                  <textarea
-                    id="manual-plot"
-                    rows={3}
-                    value={fields.plot}
-                    onChange={(event) => setFields({ ...fields, plot: event.target.value })}
-                    className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end">
-                <Button size="sm" disabled={busy !== null} onClick={() => void addManual()}>
-                  <PlusIcon data-icon="inline-start" />
-                  Add with my details
-                </Button>
+                {canReadSettings && (
+                  <Field label="Quality profile" htmlFor="add-profile">
+                    <Select id="add-profile" className="w-full" value={options.profileId} onChange={(event) => setOptions({ ...options, profileId: event.target.value })}>
+                      <option value="">Default</option>
+                      {profiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                {canReadSettings && (
+                  <Field label="Root folder" htmlFor="add-root">
+                    <Select id="add-root" className="w-full" value={options.rootId} onChange={(event) => setOptions({ ...options, rootId: event.target.value })}>
+                      <option value="">Default</option>
+                      {roots.map((root) => (
+                        <option key={root.id || root.path} value={root.id}>
+                          {root.path}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                <Field label="Tags" htmlFor="add-tags" hint="Comma separated.">
+                  <Input id="add-tags" value={options.tags} placeholder="4k, kids" onChange={(event) => setOptions({ ...options, tags: event.target.value })} />
+                </Field>
+                <Field label="Collection" htmlFor="add-collection">
+                  <Input id="add-collection" value={options.collection} placeholder="The Matrix Collection" onChange={(event) => setOptions({ ...options, collection: event.target.value })} />
+                </Field>
               </div>
             </div>
-          )}
-        </section>
+          </Disclosure>
+
+          <Disclosure
+            title="Add without searching"
+            description="Use an IMDb ID or your own details when the movie is missing from search results or no metadata provider is configured."
+            defaultOpen={searchFailed}
+          >
+            <div className="space-y-4">
+              <Segmented
+                label="Entry method"
+                value={other}
+                onChange={setOther}
+                options={[
+                  { value: 'imdb', label: 'IMDb ID' },
+                  { value: 'manual', label: 'My own details' },
+                ]}
+              />
+              {other === 'imdb' ? (
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <Field label="IMDb ID" htmlFor="add-imdb" hint="The metadata provider fills in the details." className="sm:max-w-xs sm:flex-1">
+                    <Input id="add-imdb" value={imdbId} onChange={(event) => setImdbId(event.target.value)} placeholder="tt0111161" className="font-mono" />
+                  </Field>
+                  <Button variant="outline" disabled={busy !== null} onClick={() => void addByImdb()}>
+                    <ButtonIcon busy={busy === 'add'} icon={PlusIcon} />
+                    Add by IMDb ID
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <p className="text-xs text-muted-foreground">Details are stored with the movie when no metadata provider is configured.</p>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {field('title', 'Title', { required: true })}
+                    {field('year', 'Year', { type: 'number', min: 0 })}
+                    {field('imdbId', 'IMDb ID')}
+                    {field('released', 'Release date')}
+                    {field('runtime', 'Runtime (minutes)', { type: 'number', min: 0 })}
+                    {field('certification', 'Certification')}
+                    {field('genres', 'Genres', { placeholder: 'Action, Sci-Fi' })}
+                    {field('directors', 'Directors')}
+                    {field('cast', 'Cast')}
+                    {field('poster', 'Poster URL', { type: 'url' })}
+                    <Field label="Plot" htmlFor="manual-plot" className="sm:col-span-2">
+                      <Textarea id="manual-plot" rows={3} value={fields.plot} onChange={(event) => setFields({ ...fields, plot: event.target.value })} />
+                    </Field>
+                  </div>
+                  <div className="flex justify-end">
+                    <Button variant="outline" disabled={busy !== null} onClick={() => void addManual()}>
+                      <PlusIcon data-icon="inline-start" />
+                      Add with my details
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </Disclosure>
+        </div>
       </div>
-    </DialogShell>
+    </MovieDialog>
   )
 }
 
@@ -4022,24 +3441,24 @@ function ScanDialog({
   }
 
   return (
-    <DialogShell
+    <MovieDialog
       title="Scan library"
       description="Scanning is read-only. Matching only preselects a catalog movie; choose Import to link the file."
       onClose={onClose}
       size="xl"
+      footer={
+        <>
+          <p className="mr-auto text-xs text-muted-foreground">Imports follow the configured import mode ({importMode || 'copy'}). Existing files are preserved.</p>
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      }
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-52 flex-1 space-y-2">
-            <label htmlFor="scan-root" className="text-sm font-medium">
-              Root folder
-            </label>
-            <Select
-              id="scan-root"
-              className="h-9 w-full"
-              value={rootId}
-              onChange={(event) => setRootId(event.target.value)}
-            >
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Root folder" htmlFor="scan-root" className="min-w-52 flex-1">
+            <Select id="scan-root" className="w-full" value={rootId} onChange={(event) => setRootId(event.target.value)}>
               {roots.length === 0 && <option value="">No root folders configured</option>}
               {roots.map((root) => (
                 <option key={root.id || root.path} value={root.id}>
@@ -4047,89 +3466,60 @@ function ScanDialog({
                 </option>
               ))}
             </Select>
-          </div>
-          <Button size="sm" disabled={scanning || !rootId} onClick={() => void scan()}>
-            {scanning ? (
-              <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <FolderSearchIcon data-icon="inline-start" />
-            )}
+          </Field>
+          <Button className="max-sm:w-full" disabled={scanning || !rootId} onClick={() => void scan()}>
+            <ButtonIcon busy={scanning} icon={FolderSearchIcon} />
             {scanning ? 'Scanning…' : 'Scan folder'}
           </Button>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          Imports follow the configured import mode ({importMode || 'copy'}). Existing files are preserved.
-        </p>
-
-        {error && (
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-400">
-            <CheckIcon className="mr-2 inline size-4" />
-            {notice}
-          </p>
-        )}
+        {error && <Callout tone="danger">{error}</Callout>}
+        {notice && <Callout tone="success">{notice}</Callout>}
 
         {candidates === null ? (
-          <EmptyState>Choose a root folder and scan to list movie files that are not in the catalog.</EmptyState>
+          <EmptyState
+            icon={FolderSearchIcon}
+            title={scanning ? 'Scanning folder…' : 'Nothing scanned yet'}
+            description="Choose a root folder and scan to list movie files that are not in the catalog."
+          />
         ) : candidates.length === 0 ? (
-          <EmptyState>No movie files found in this folder.</EmptyState>
+          <EmptyState icon={FolderSearchIcon} title="No movie files found" description="This folder has no movie files that are missing from the catalog." />
         ) : (
-          <ul className="space-y-2">
+          <RowList>
             {candidates.map((candidate) => {
               const targetId = matches[candidate.path] ?? candidate.matchedMovieId ?? ''
               const target = movies.find((movie) => movie.id === targetId)
               const imported = isImported(candidate)
               return (
-                <li key={candidate.path} className="space-y-2 rounded-lg border border-border p-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium">
+                <li key={candidate.path} className="space-y-3 px-4 py-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+                    <div className="min-w-0 flex-1 basis-64 space-y-1">
+                      <p className="text-sm font-semibold">
                         {candidate.title || 'Unknown title'}
-                        {candidate.year > 0 ? ` (${candidate.year})` : ''}
+                        {candidate.year > 0 && <span className="font-normal text-muted-foreground"> ({candidate.year})</span>}
                       </p>
-                      <p className="text-xs break-all text-muted-foreground">{candidate.path}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatBytes(candidate.size)}
-                        {candidate.quality ? ` · ${candidate.quality}` : ''}
-                        {candidate.imdbId ? ` · ${candidate.imdbId}` : ''}
+                      <p className="font-mono text-xs break-all text-muted-foreground">{candidate.path}</p>
+                      <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                        {dotted([<span className="font-mono tabular-nums">{formatBytes(candidate.size)}</span>, candidate.quality, candidate.imdbId && <span className="font-mono">{candidate.imdbId}</span>])}
                       </p>
                     </div>
                     {imported ? (
-                      <Badge variant="outline" className="border-emerald-400/25 bg-emerald-400/10 text-emerald-300">
-                        Imported
-                      </Badge>
+                      <Badge variant="success">Imported</Badge>
                     ) : target ? (
-                      <Badge variant="outline">Matches {target.metadata.title}</Badge>
+                      <Badge variant="info">Matches {target.metadata.title}</Badge>
                     ) : (
-                      <Badge variant="outline">Unmatched</Badge>
+                      <Badge variant="warning">Unmatched</Badge>
                     )}
                   </div>
                   {candidate.error && <p className="text-xs text-destructive">{candidate.error}</p>}
-                  {imported && (
-                    <p className="text-xs text-muted-foreground">
-                      This file is already in the catalog under this root. Scan again to refresh the list.
-                    </p>
-                  )}
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div className="min-w-48 flex-1 space-y-1">
-                      <label
-                        htmlFor={`scan-movie-${candidate.path}`}
-                        className="text-xs text-muted-foreground"
-                      >
-                        Match to catalog movie
-                      </label>
+                  {imported && <p className="text-xs text-muted-foreground">This file is already in the catalog under this root. Scan again to refresh the list.</p>}
+                  <div className="flex flex-wrap items-end gap-3">
+                    <Field label="Match to catalog movie" htmlFor={`scan-movie-${candidate.path}`} className="min-w-52 flex-1">
                       <Select
                         id={`scan-movie-${candidate.path}`}
-                        className="h-8 w-full"
+                        className="w-full"
                         value={targetId}
-                        onChange={(event) =>
-                          setMatches({ ...matches, [candidate.path]: event.target.value })
-                        }
+                        onChange={(event) => setMatches({ ...matches, [candidate.path]: event.target.value })}
                       >
                         <option value="">No catalog match</option>
                         {movies.map((movie) => (
@@ -4139,42 +3529,31 @@ function ScanDialog({
                           </option>
                         ))}
                       </Select>
-                    </div>
-                    <div className="min-w-40 space-y-1">
-                      <label htmlFor={`scan-imdb-${candidate.path}`} className="text-xs text-muted-foreground">
-                        IMDb ID
-                      </label>
+                    </Field>
+                    <Field label="IMDb ID" htmlFor={`scan-imdb-${candidate.path}`} className="w-full sm:w-40">
                       <Input
                         id={`scan-imdb-${candidate.path}`}
                         value={imdbIds[candidate.path] ?? candidate.imdbId ?? ''}
                         placeholder="tt0111161"
-                        className="h-8 font-mono text-xs"
+                        className="font-mono text-xs"
                         onChange={(event) => setImdbIds({ ...imdbIds, [candidate.path]: event.target.value })}
                       />
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={importing !== '' || imported}
-                      onClick={() => void importCandidate(candidate)}
-                    >
-                      {importing === candidate.path ? (
-                        <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" />
-                      ) : (
-                        <FileDownIcon data-icon="inline-start" />
-                      )}
+                    </Field>
+                    <Button variant="outline" className="max-sm:w-full" disabled={importing !== '' || imported} onClick={() => void importCandidate(candidate)}>
+                      <ButtonIcon busy={importing === candidate.path} icon={FileDownIcon} />
                       Import
                     </Button>
                   </div>
                 </li>
               )
             })}
-          </ul>
+          </RowList>
         )}
       </div>
-    </DialogShell>
+    </MovieDialog>
   )
 }
+
 type Tab = 'library' | 'wanted' | 'calendar' | 'profiles' | 'watchlists' | 'activity'
 
 export function MoviesPage() {
@@ -4265,6 +3644,21 @@ export function MoviesPage() {
     [],
   )
 
+  // A link such as #movies?open=<id> opens that movie once the catalog has loaded.
+  const loaded = movies !== null
+  useEffect(() => {
+    if (!loaded) return
+    const openRequested = () => {
+      const id = readRouteQuery().get('open')
+      if (!id || !moviesRouteActive()) return
+      clearRouteQuery()
+      setDetailId(id)
+    }
+    openRequested()
+    window.addEventListener('hashchange', openRequested)
+    return () => window.removeEventListener('hashchange', openRequested)
+  }, [loaded])
+
   const watchMovie = useCallback((id: string) => {
     setWatched((previous) => (previous.includes(id) ? previous : [...previous, id]))
     watchTimers.current.push(
@@ -4319,8 +3713,8 @@ export function MoviesPage() {
     [canWrite],
   )
 
-  const live = useMemo(() => (movies ?? []).some((movie) => activeStatuses.has(stateKey(movie))), [movies])
-  const shouldPoll = live || watched.length > 0
+  const activeCount = (movies ?? []).filter((movie) => activeStatuses.has(stateKey(movie))).length
+  const shouldPoll = activeCount > 0 || watched.length > 0
 
   useEffect(() => {
     if (!shouldPoll) return
@@ -4347,107 +3741,81 @@ export function MoviesPage() {
   const detailMovie = detailId ? ((movies ?? []).find((movie) => movie.id === detailId) ?? null) : null
   const releaseMovie = releaseId ? ((movies ?? []).find((movie) => movie.id === releaseId) ?? null) : null
   const wantedCount = (movies ?? []).filter(needsFile).length
+  const downloadedCount = (movies ?? []).filter((movie) => availableFiles(movie).length > 0).length
   const canReadSubtitles = can('subtitles.read')
 
-  const tabs: { id: Tab; label: string; badge?: number }[] = [
-    { id: 'library', label: 'Library' },
-    { id: 'wanted', label: 'Wanted', badge: wantedCount },
-    { id: 'calendar', label: 'Calendar' },
+  const tabs: TabItem<Tab>[] = [
+    { id: 'library', label: 'Library', icon: FilmIcon },
+    { id: 'wanted', label: 'Wanted', icon: CircleDashedIcon, count: wantedCount, tone: 'warning' },
+    { id: 'calendar', label: 'Calendar', icon: CalendarIcon },
   ]
   if (canReadSettings) {
-    tabs.push({ id: 'profiles', label: 'Profiles', badge: profiles.length })
-    tabs.push({ id: 'watchlists', label: 'Watchlists' })
+    tabs.push({ id: 'profiles', label: 'Profiles', icon: SlidersHorizontalIcon, count: profiles.length })
+    tabs.push({ id: 'watchlists', label: 'Watchlists', icon: ListChecksIcon })
   }
-  tabs.push({ id: 'activity', label: 'Activity' })
+  tabs.push({ id: 'activity', label: 'Activity', icon: HistoryIcon })
   // A tab can disappear when permissions change; fall back instead of rendering an empty panel.
   const activeTab = tabs.some((item) => item.id === tab) ? tab : 'library'
-
-  const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-    event.preventDefault()
-    const index = tabs.findIndex((item) => item.id === activeTab)
-    const offset = event.key === 'ArrowRight' ? 1 : -1
-    setTab(tabs[(index + offset + tabs.length) % tabs.length].id)
-  }
+  const panel = (id: Tab, content: ReactNode) => activeTab === id && <div {...tabPanelProps('movies', id, true)}>{content}</div>
 
   return (
     <div ref={rootRef} className="flex flex-col gap-6">
-      <PageHeading
+      <PageHeader
+        eyebrow="Library"
+        icon={FilmIcon}
         title="Movies"
         description="Search, organize, and monitor your movie catalog."
-        action={
-          <div className="flex flex-wrap gap-2">
-            <Button asChild size="sm" variant="outline">
+        meta={
+          movies !== null &&
+          movies.length > 0 && (
+            <>
+              <span className="tabular-nums">{pluralize(movies.length, 'movie')}</span>
+              {downloadedCount > 0 && <StatusDot tone="success">{downloadedCount} downloaded</StatusDot>}
+              {wantedCount > 0 && <StatusDot tone="warning">{wantedCount} wanted</StatusDot>}
+              {activeCount > 0 && <StatusDot tone="info" pulse>{activeCount} in progress</StatusDot>}
+            </>
+          )
+        }
+        actions={
+          <>
+            <Button asChild variant="outline">
               <a href="#usenet">View queue</a>
             </Button>
             {canWrite && (
-              <Button size="sm" onClick={() => setAddOpen(true)}>
+              <Button onClick={() => setAddOpen(true)}>
                 <PlusIcon data-icon="inline-start" />
                 Add movie
               </Button>
             )}
-          </div>
+          </>
         }
       />
 
-      {loadError && movies !== null && (
-        <ErrorNote onRetry={() => void reload()}>
-          Could not refresh the catalog. {loadError}
-        </ErrorNote>
-      )}
-      {setupError && (
-        <ErrorNote onRetry={() => void reload()}>
-          Some movie settings could not be loaded. {setupError}
-        </ErrorNote>
-      )}
+      {loadError && movies !== null && <ErrorNote onRetry={() => void reload()}>Could not refresh the catalog. {loadError}</ErrorNote>}
+      {setupError && <ErrorNote onRetry={() => void reload()}>Some movie settings could not be loaded. {setupError}</ErrorNote>}
 
       {movies === null && !loadError && (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" />
-          Loading movie catalog…
-        </p>
+        <div className="space-y-6">
+          <LoadingState>Loading movie catalog…</LoadingState>
+          <PosterGrid>
+            {Array.from({ length: 12 }, (_, index) => (
+              <div key={index} className="space-y-2.5">
+                <Skeleton className="aspect-[2/3] rounded-xl" />
+                <Skeleton className="h-3.5 w-3/4" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
+            ))}
+          </PosterGrid>
+        </div>
       )}
-      {movies === null && loadError && (
-        <ErrorNote onRetry={() => void reload()}>Could not load the movie catalog. {loadError}</ErrorNote>
-      )}
+      {movies === null && loadError && <ErrorNote onRetry={() => void reload()}>Could not load the movie catalog. {loadError}</ErrorNote>}
 
       {movies !== null && (
         <>
-          <div
-            role="tablist"
-            aria-label="Movie sections"
-            onKeyDown={onTabKeyDown}
-            className="flex flex-wrap gap-1 border-b border-border"
-          >
-            {tabs.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                id={`movies-tab-${item.id}`}
-                aria-selected={activeTab === item.id}
-                aria-controls="movies-panel"
-                tabIndex={activeTab === item.id ? 0 : -1}
-                onClick={() => setTab(item.id)}
-                className={cn(
-                  '-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                  activeTab === item.id
-                    ? 'border-primary text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {item.label}
-                {item.badge !== undefined && item.badge > 0 && (
-                  <span className="rounded-full bg-muted px-1.5 text-[11px] font-semibold tabular-nums">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+          <Tabs label="Movie sections" idBase="movies" items={tabs} value={activeTab} onChange={setTab} />
 
-          <div role="tabpanel" id="movies-panel" aria-labelledby={`movies-tab-${activeTab}`}>
-            <div hidden={activeTab !== 'library'}>
+          <div>
+            <div {...tabPanelProps('movies', 'library', activeTab === 'library')}>
               <LibraryView
                 movies={movies}
                 profiles={profiles}
@@ -4456,23 +3824,15 @@ export function MoviesPage() {
                 canReadSettings={canReadSettings}
                 onOpenMovie={openMovie}
                 onScan={() => setScanOpen(true)}
+                onAdd={() => setAddOpen(true)}
                 onBulkEdit={bulkEdit}
               />
             </div>
-            {activeTab === 'wanted' && (
-              <WantedList
-                movies={movies}
-                canWrite={canWrite}
-                onOpenMovie={openMovie}
-                onChooseRelease={chooseRelease}
-              />
-            )}
-            {activeTab === 'calendar' && <CalendarTab onOpenMovie={openMovie} />}
-            {activeTab === 'profiles' && (
-              <QualityProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void reload()} />
-            )}
-            {activeTab === 'watchlists' && <WatchlistsTab profiles={profiles} roots={roots} canWrite={canWriteSettings} />}
-            {activeTab === 'activity' && <ActivityTab movies={movies} onOpenMovie={openMovie} />}
+            {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onChooseRelease={chooseRelease} />)}
+            {panel('calendar', <CalendarTab onOpenMovie={openMovie} />)}
+            {panel('profiles', <QualityProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void reload()} />)}
+            {panel('watchlists', <WatchlistsTab profiles={profiles} roots={roots} canWrite={canWriteSettings} />)}
+            {panel('activity', <ActivityTab movies={movies} onOpenMovie={openMovie} />)}
           </div>
         </>
       )}
@@ -4519,12 +3879,7 @@ export function MoviesPage() {
       )}
 
       {canWrite && releaseMovie && (
-        <MovieReleaseDialog
-          key={releaseMovie.id}
-          movie={releaseMovie}
-          onClose={() => setReleaseId(null)}
-          onGrabbed={watchMovie}
-        />
+        <MovieReleaseDialog key={releaseMovie.id} movie={releaseMovie} onClose={() => setReleaseId(null)} onGrabbed={watchMovie} />
       )}
     </div>
   )
