@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { LoaderCircle, ShieldCheck } from 'lucide-react'
-import { AuthCard, Field, FormError } from '@/components/auth-gate'
+import { ShieldCheckIcon } from 'lucide-react'
+import { AuthCard, FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
+import { Callout, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -75,12 +77,11 @@ export function AuthSetup() {
             />
           </Field>
         </div>
-        <p className="flex items-start gap-2 rounded-lg border border-border p-3 text-xs text-muted-foreground">
-          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+        <Callout icon={ShieldCheckIcon}>
           This account owns user management, roles, and server settings. You can create more accounts afterwards.
-        </p>
-        <Button type="submit" className="w-full" disabled={busy}>
-          {busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+        </Callout>
+        <Button type="submit" size="lg" className="w-full" disabled={busy}>
+          {busy && <Spinner className="text-current" />}
           {busy ? 'Creating account…' : 'Create administrator account'}
         </Button>
       </form>

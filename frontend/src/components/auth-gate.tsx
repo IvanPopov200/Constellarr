@@ -1,23 +1,40 @@
 import type { ReactNode } from 'react'
-import { LoaderCircle, RotateCcw } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { useAuth } from '@/lib/auth-context'
-import { cn } from 'cn'
+import { RotateCcwIcon } from 'lucide-react'
 import { AuthLogin } from '@/components/auth-login'
 import { AuthSetup } from '@/components/auth-setup'
 import { BrandMark } from '@/components/brand-mark'
-export { BrandMark } from '@/components/brand-mark'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Callout, LoadingState } from '@/components/ui/feedback'
+import { useAuth } from '@/lib/auth-context'
+
+// These screens render outside the app shell, so they bring their own sky.
+function AuthStage({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <div aria-hidden="true" className="app-sky" />
+      <main className="grid min-h-svh place-items-center px-4 py-10">{children}</main>
+    </>
+  )
+}
+
+function BrandTile() {
+  return (
+    <span className="grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-primary/25 to-primary/5 text-primary shadow-[0_0_56px_-8px_color-mix(in_oklab,var(--primary)_60%,transparent)] ring-1 ring-primary/30">
+      <BrandMark className="size-8" />
+    </span>
+  )
+}
 
 export function AuthCard({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-svh items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md">
-        <div className="mb-6 flex items-center justify-center gap-2.5">
-          <BrandMark className="size-7 text-primary" />
-          <span className="font-heading text-lg font-semibold tracking-tight">Constellarr</span>
+    <AuthStage>
+      <div className="w-full max-w-[26rem]">
+        <div className="mb-7 flex flex-col items-center gap-3.5">
+          <BrandTile />
+          <span className="font-heading text-2xl font-extrabold tracking-[-0.03em]">Constellarr</span>
         </div>
-        <Card>
+        <Card className="[--card-spacing:--spacing(6)] shadow-overlay">
           <CardHeader>
             <CardTitle className="text-lg">{title}</CardTitle>
             <CardDescription>{description}</CardDescription>
@@ -25,7 +42,7 @@ export function AuthCard({ title, description, children }: { title: string; desc
           <CardContent>{children}</CardContent>
         </Card>
       </div>
-    </div>
+    </AuthStage>
   )
 }
 
@@ -36,13 +53,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (status === 'loading') {
     return (
-      <div role="status" className="flex min-h-svh flex-col items-center justify-center gap-3 bg-background text-muted-foreground">
-        <BrandMark className="size-8 text-primary" />
-        <p className="flex items-center gap-2 text-sm">
-          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-          Checking your session…
-        </p>
-      </div>
+      <AuthStage>
+        <div className="flex flex-col items-center gap-5">
+          <BrandTile />
+          <LoadingState>Checking your session…</LoadingState>
+        </div>
+      </AuthStage>
     )
   }
 
@@ -52,11 +68,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <AuthCard title="Can’t reach Constellarr" description="The server did not answer the session check.">
         <div className="space-y-4">
-          <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-            {error || 'The backend could not be reached.'}
-          </p>
+          <Callout tone="danger">{error || 'The backend could not be reached.'}</Callout>
           <Button className="w-full" onClick={retry}>
-            <RotateCcw aria-hidden="true" />
+            <RotateCcwIcon data-icon="inline-start" />
             Try again
           </Button>
         </div>
@@ -82,28 +96,7 @@ export function Can({
   return <>{can(permission, mode) ? children : fallback}</>
 }
 
-export function Field({ label, htmlFor, hint, children }: {
-  label: string
-  htmlFor: string
-  hint?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <div className="space-y-1.5">
-      <label htmlFor={htmlFor} className="text-sm font-medium">
-        {label}
-      </label>
-      {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-    </div>
-  )
-}
-
+// Inline form error that renders nothing while the message is empty.
 export function FormError({ message, className }: { message: string; className?: string }) {
-  if (!message) return null
-  return (
-    <p role="alert" className={cn('rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive', className)}>
-      {message}
-    </p>
-  )
+  return message ? <Callout tone="danger" className={className}>{message}</Callout> : null
 }

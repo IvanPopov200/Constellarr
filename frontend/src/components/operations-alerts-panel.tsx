@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
-import { Activity, BellRing, CircleCheck, LoaderCircle, Save, Send, TriangleAlert } from 'lucide-react'
+import type { FormEvent } from 'react'
+import { BellRingIcon, CircleCheckIcon, HistoryIcon, SettingsIcon, TriangleAlertIcon } from 'lucide-react'
+import { CardHeading } from '@/components/settings-shared'
+import { SaveBar } from '@/components/ui/save-bar'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
+import { Switch } from '@/components/ui/checkbox'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, EmptyState, ErrorNote, LoadingState } from '@/components/ui/feedback'
+import { Field, FieldGroup } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Checkbox, EmptyState, ErrorNote, LoadingNote, Notice, Select } from '@/components/tv-ui'
+import { Select } from '@/components/ui/select'
 import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
-import { cn } from 'cn'
 import {
   operationsApi,
   type AlertHistoryEntry,
@@ -22,11 +26,8 @@ import {
 
 const severities: AlertSeverity[] = ['info', 'warning', 'critical']
 
-const severityTones: Record<AlertSeverity, string> = {
-  info: 'border-sky-500/40 text-sky-300',
-  warning: 'border-amber-500/40 text-amber-300',
-  critical: 'border-destructive/40 bg-destructive/10 text-destructive',
-}
+const severityCallouts = { info: 'info', warning: 'warning', critical: 'danger' } as const
+const severityBadges = { info: 'info', warning: 'warning', critical: 'destructive' } as const
 
 const ruleCopy: Record<string, { title: string; description: string }> = {
   filesystem_low_space: {
@@ -53,14 +54,6 @@ const ruleCopy: Record<string, { title: string; description: string }> = {
 
 function ruleTitle(name: string) {
   return ruleCopy[name]?.title ?? name.replace(/_/g, ' ')
-}
-
-function InfoNote({ children }: { children: ReactNode }) {
-  return (
-    <p role="status" className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
-      {children}
-    </p>
-  )
 }
 
 const emptyWebhook: WebhookUpdate = {
@@ -181,7 +174,7 @@ export function AlertsPanel() {
   }
 
   if (loading && !alerts) {
-    return <LoadingNote>Loading alerts…</LoadingNote>
+    return <LoadingState>Loading alerts…</LoadingState>
   }
   if (!alerts) {
     return <ErrorNote>{error || 'Alerts could not be loaded.'}</ErrorNote>
@@ -190,292 +183,250 @@ export function AlertsPanel() {
   const firing = alerts.filter((alert) => alert.firing && alert.enabled)
   const editable = config !== null && draft !== null
   const readOnly = !canWriteSettings
+  const status = error ? <span className="text-destructive">{error}</span> : notice ? <span className="text-success">{notice}</span> : undefined
 
   return (
-    <form onSubmit={save} className="space-y-5">
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {notice && <Notice>{notice}</Notice>}
+    <form onSubmit={save} className="space-y-6">
+      {error && !editable && <ErrorNote>{error}</ErrorNote>}
       {!canReadSettings && (
-        <InfoNote>
-          Alert rules and notifications need the settings permission. Active alerts and history stay visible here.
-        </InfoNote>
+        <Callout tone="info">Alert rules and notifications need the settings permission. Active alerts and history stay visible here.</Callout>
       )}
       {canReadSettings && !canWriteSettings && (
-        <InfoNote>Alert settings are shown read-only. Changing them needs the settings write permission.</InfoNote>
+        <Callout tone="info">Alert settings are shown read-only. Changing them needs the settings write permission.</Callout>
       )}
 
-      <Card className="shadow-none">
-        <CardHeader className="border-b border-border">
-          <CardTitle className="flex items-center gap-2">
-            <BellRing className="size-4 text-muted-foreground" />
-            Active alerts
-            <Badge variant={firing.length > 0 ? 'destructive' : 'outline'}>{firing.length}</Badge>
-          </CardTitle>
-          <CardDescription>Rules that currently need attention, refreshed automatically.</CardDescription>
-        </CardHeader>
+      <Card>
+        <CardHeading
+          icon={BellRingIcon}
+          title="Active alerts"
+          description="Rules that currently need attention, refreshed automatically."
+          action={<Badge variant={firing.length > 0 ? 'destructive' : 'success'}>{firing.length > 0 ? `${firing.length} firing` : 'All clear'}</Badge>}
+        />
         <CardContent className="gap-3">
-          {firing.length === 0 && <EmptyState>No alerts are firing. Rules below stay active in the background.</EmptyState>}
-          <ul className="space-y-2">
-            {firing.map((alert) => (
-              <li key={alert.name} className={cn('rounded-lg border p-3', severityTones[alert.severity])} role="alert">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium">{ruleTitle(alert.name)}</span>
-                  <Badge variant="outline" className={severityTones[alert.severity]}>
-                    {alert.severity}
-                  </Badge>
-                </div>
-                {alert.message && <p className="mt-1 text-sm">{alert.message}</p>}
-                {alert.since && <p className="mt-1 text-xs opacity-80">Firing {formatAge(alert.since)}</p>}
-              </li>
-            ))}
-          </ul>
-        </CardContent>
-      </Card>
-
-      {editable && (
-        <details className="rounded-xl border border-border p-4">
-          <summary className="cursor-pointer text-sm font-medium">Alert rules & notifications</summary>
-        <fieldset disabled={readOnly} className="mt-4 space-y-5">
-          <Card className="shadow-none">
-        <CardHeader className="border-b border-border">
-          <CardTitle className="flex items-center gap-2">
-            <Activity className="size-4 text-muted-foreground" />
-            Alert rules
-          </CardTitle>
-          <CardDescription>Thresholds and severity for each built-in rule.</CardDescription>
-        </CardHeader>
-        <CardContent className="gap-4">
-          {draft.map((rule) => (
-            <div key={rule.name} className="space-y-3 rounded-lg border border-border p-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium">{ruleTitle(rule.name)}</p>
-                  <p className="text-xs text-muted-foreground">{ruleCopy[rule.name]?.description}</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Select
-                    aria-label={`${ruleTitle(rule.name)} severity`}
-                    value={rule.severity}
-                    disabled={!rule.enabled}
-                    onChange={(event) => updateRule(rule.name, { severity: event.target.value as AlertSeverity })}
-                  >
-                    {severities.map((severity) => (
-                      <option key={severity} value={severity}>
-                        {severity}
-                      </option>
-                    ))}
-                  </Select>
-                  <Checkbox
-                    id={`rule-${rule.name}`}
-                    label="Enabled"
-                    checked={rule.enabled}
-                    onChange={(enabled) => updateRule(rule.name, { enabled })}
-                  />
-                </div>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {rule.name === 'filesystem_low_space' && (
-                  <>
-                    <NumberField
-                      id={`${rule.name}-bytes`}
-                      label="Minimum free space (GiB)"
-                      value={rule.thresholds.minimumFreeBytes / 1024 ** 3}
-                      step="0.5"
-                      disabled={!rule.enabled}
-                      onChange={(value) => updateRule(rule.name, { thresholds: { minimumFreeBytes: Math.round(value * 1024 ** 3) } })}
-                    />
-                    <NumberField
-                      id={`${rule.name}-percent`}
-                      label="Minimum free space (%)"
-                      value={rule.thresholds.minimumFreePercent}
-                      step="1"
-                      disabled={!rule.enabled}
-                      onChange={(value) => updateRule(rule.name, { thresholds: { minimumFreePercent: value } })}
-                    />
-                  </>
-                )}
-                {(rule.name === 'provider_failures' || rule.name === 'download_import_failures') && (
-                  <>
-                    <NumberField
-                      id={`${rule.name}-window`}
-                      label="Window (minutes)"
-                      value={rule.thresholds.windowMinutes}
-                      step="5"
-                      disabled={!rule.enabled}
-                      onChange={(value) => updateRule(rule.name, { thresholds: { windowMinutes: value } })}
-                    />
-                    <NumberField
-                      id={`${rule.name}-threshold`}
-                      label="Failures above"
-                      value={rule.thresholds.threshold}
-                      step="1"
-                      disabled={!rule.enabled}
-                      onChange={(value) => updateRule(rule.name, { thresholds: { threshold: value } })}
-                    />
-                  </>
-                )}
-                {rule.name === 'job_stuck' && (
-                  <NumberField
-                    id={`${rule.name}-stuck`}
-                    label="No progress for (minutes)"
-                    value={rule.thresholds.stuckMinutes}
-                    step="5"
-                    disabled={!rule.enabled}
-                    onChange={(value) => updateRule(rule.name, { thresholds: { stuckMinutes: value } })}
-                  />
-                )}
-                {rule.name === 'db_health' && (
-                  <NumberField
-                    id={`${rule.name}-failures`}
-                    label="Failed checks in a row"
-                    value={rule.thresholds.failures}
-                    step="1"
-                    disabled={!rule.enabled}
-                    onChange={(value) => updateRule(rule.name, { thresholds: { failures: value } })}
-                  />
-                )}
-              </div>
-            </div>
+          {firing.length === 0 && (
+            <p className="flex items-center gap-2.5 text-[13px] text-muted-foreground">
+              <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0 text-success" />
+              No alerts are firing. Rules below stay active in the background.
+            </p>
+          )}
+          {firing.map((alert) => (
+            <Callout
+              key={alert.name}
+              tone={severityCallouts[alert.severity]}
+              title={ruleTitle(alert.name)}
+              action={<Badge variant={severityBadges[alert.severity]}>{alert.severity}</Badge>}
+            >
+              {alert.message}
+              {alert.since && <span className="block text-xs opacity-80">Firing {formatAge(alert.since)}</span>}
+            </Callout>
           ))}
         </CardContent>
       </Card>
 
-      <Card className="shadow-none">
-        <CardHeader className="border-b border-border">
-          <CardTitle className="flex items-center gap-2">
-            <Send className="size-4 text-muted-foreground" />
-            Webhook notifications
-          </CardTitle>
-          <CardDescription>
-            Sends one JSON message per alert transition. Failures are logged without the URL or the secret.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="gap-4">
-          <Checkbox
-            id="webhook-enabled"
-            label="Send alert notifications"
-            description="Recovery messages follow the switch below."
-            checked={webhook.enabled}
-            onChange={(enabled) => setWebhook({ ...webhook, enabled })}
-          />
-          <div className="space-y-2">
-            <label htmlFor="webhook-url" className="text-sm font-medium">
-              Webhook URL
-            </label>
-            <Input
-              id="webhook-url"
-              value={webhook.url}
-              placeholder="https://example.com/constellarr"
-              onChange={(event) => setWebhook({ ...webhook, url: event.target.value })}
-            />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
-              <label htmlFor="webhook-header" className="text-sm font-medium">
-                Secret header
-              </label>
-              <Input
-                id="webhook-header"
-                value={webhook.headerName}
-                onChange={(event) => setWebhook({ ...webhook, headerName: event.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="webhook-secret" className="text-sm font-medium">
-                Secret value
-              </label>
-              <Input
-                id="webhook-secret"
-                type="password"
-                autoComplete="new-password"
-                value={webhook.secret ?? ''}
-                placeholder={secretConfigured ? 'Saved secret (leave blank to keep)' : 'Optional shared secret'}
-                onChange={(event) => setWebhook({ ...webhook, secret: event.target.value })}
-              />
-            </div>
-            <NumberField
-              id="webhook-timeout"
-              label="Timeout (seconds)"
-              value={webhook.timeoutSeconds}
-              step="1"
-              onChange={(value) => setWebhook({ ...webhook, timeoutSeconds: value })}
-            />
-            <NumberField
-              id="webhook-interval"
-              label="Minimum seconds between repeats"
-              value={webhook.minimumIntervalSeconds}
-              step="30"
-              onChange={(value) => setWebhook({ ...webhook, minimumIntervalSeconds: value })}
-            />
-          </div>
-          <Checkbox
-            id="webhook-recovery"
-            label="Send recovery notifications"
-            description="A resolved message is delivered when an alert clears."
-            checked={webhook.notifyRecovery}
-            onChange={(notifyRecovery) => setWebhook({ ...webhook, notifyRecovery })}
-          />
-        </CardContent>
-      </Card>
-        </fieldset>
-        </details>
-      )}
+      {editable && (
+        <Disclosure
+          title="Alert rules & notifications"
+          description={dirty ? <span className="text-warning">Unsaved changes</span> : 'Thresholds, severity, and webhook delivery.'}
+          icon={SettingsIcon}
+        >
+          <fieldset disabled={readOnly} className="min-w-0 space-y-6">
+            <FieldGroup title="Alert rules" description="Thresholds and severity for each built-in rule.">
+              <ul className="divide-y divide-border">
+                {draft.map((rule) => (
+                  <li key={rule.name} className="space-y-3 py-4 first:pt-0 last:pb-0">
+                    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+                      <div className="min-w-0 flex-1 basis-56">
+                        <p className="text-sm font-semibold">{ruleTitle(rule.name)}</p>
+                        <p className="text-xs text-muted-foreground">{ruleCopy[rule.name]?.description}</p>
+                      </div>
+                      <div className="flex items-center gap-4">
+                        <Select
+                          aria-label={`${ruleTitle(rule.name)} severity`}
+                          className="w-32"
+                          value={rule.severity}
+                          disabled={!rule.enabled}
+                          onChange={(event) => updateRule(rule.name, { severity: event.target.value as AlertSeverity })}
+                        >
+                          {severities.map((severity) => (
+                            <option key={severity} value={severity}>
+                              {severity}
+                            </option>
+                          ))}
+                        </Select>
+                        <Switch
+                          id={`rule-${rule.name}`}
+                          label="Enabled"
+                          checked={rule.enabled}
+                          onChange={(enabled) => updateRule(rule.name, { enabled })}
+                          className="items-center"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {rule.name === 'filesystem_low_space' && (
+                        <>
+                          <NumberField
+                            id={`${rule.name}-bytes`}
+                            label="Minimum free space (GiB)"
+                            value={rule.thresholds.minimumFreeBytes / 1024 ** 3}
+                            step="0.5"
+                            disabled={!rule.enabled}
+                            onChange={(value) => updateRule(rule.name, { thresholds: { minimumFreeBytes: Math.round(value * 1024 ** 3) } })}
+                          />
+                          <NumberField
+                            id={`${rule.name}-percent`}
+                            label="Minimum free space (%)"
+                            value={rule.thresholds.minimumFreePercent}
+                            step="1"
+                            disabled={!rule.enabled}
+                            onChange={(value) => updateRule(rule.name, { thresholds: { minimumFreePercent: value } })}
+                          />
+                        </>
+                      )}
+                      {(rule.name === 'provider_failures' || rule.name === 'download_import_failures') && (
+                        <>
+                          <NumberField
+                            id={`${rule.name}-window`}
+                            label="Window (minutes)"
+                            value={rule.thresholds.windowMinutes}
+                            step="5"
+                            disabled={!rule.enabled}
+                            onChange={(value) => updateRule(rule.name, { thresholds: { windowMinutes: value } })}
+                          />
+                          <NumberField
+                            id={`${rule.name}-threshold`}
+                            label="Failures above"
+                            value={rule.thresholds.threshold}
+                            step="1"
+                            disabled={!rule.enabled}
+                            onChange={(value) => updateRule(rule.name, { thresholds: { threshold: value } })}
+                          />
+                        </>
+                      )}
+                      {rule.name === 'job_stuck' && (
+                        <NumberField
+                          id={`${rule.name}-stuck`}
+                          label="No progress for (minutes)"
+                          value={rule.thresholds.stuckMinutes}
+                          step="5"
+                          disabled={!rule.enabled}
+                          onChange={(value) => updateRule(rule.name, { thresholds: { stuckMinutes: value } })}
+                        />
+                      )}
+                      {rule.name === 'db_health' && (
+                        <NumberField
+                          id={`${rule.name}-failures`}
+                          label="Failed checks in a row"
+                          value={rule.thresholds.failures}
+                          step="1"
+                          disabled={!rule.enabled}
+                          onChange={(value) => updateRule(rule.name, { thresholds: { failures: value } })}
+                        />
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </FieldGroup>
 
-      <Card className="shadow-none">
-        <CardHeader className="border-b border-border">
-          <CardTitle className="flex items-center gap-2">
-            <CircleCheck className="size-4 text-muted-foreground" />
-            Alert history
-          </CardTitle>
-          <CardDescription>The most recent rule transitions.</CardDescription>
-        </CardHeader>
-        <CardContent className="gap-2">
-          {history.length === 0 && <EmptyState>No alerts have fired yet.</EmptyState>}
-          <ul className="space-y-1 text-sm">
-            {history.slice(0, 20).map((entry) => (
-              <li key={entry.id} className="flex flex-wrap items-center gap-2 border-b border-border/50 pb-1 last:border-0">
-                {entry.firing ? (
-                  <TriangleAlert className={cn('size-3.5', severityTones[entry.severity])} />
-                ) : (
-                  <CircleCheck className="size-3.5 text-emerald-400" />
-                )}
-                <span className="font-medium">{ruleTitle(entry.name)}</span>
-                <span className="text-muted-foreground">{entry.firing ? 'firing' : 'resolved'}</span>
-                {entry.message && <span className="text-muted-foreground">{entry.message}</span>}
-                <span className="ml-auto text-xs text-muted-foreground">{formatAge(entry.at)}</span>
-              </li>
-            ))}
-          </ul>
-        </CardContent>
-      </Card>
-
-      {editable && canWriteSettings && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-          <p className="text-xs text-muted-foreground" role="status">
-            {dirty ? 'You have unsaved alert settings.' : 'Alert settings are saved.'}
-          </p>
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!dirty || busy}
-              onClick={() => {
+            <FieldGroup title="Webhook notifications" description="Sends one JSON message per alert transition. Failures are logged without the URL or the secret.">
+              <Switch
+                id="webhook-enabled"
+                label="Send alert notifications"
+                description="Recovery messages follow the switch below."
+                checked={webhook.enabled}
+                onChange={(enabled) => setWebhook({ ...webhook, enabled })}
+              />
+              <Field label="Webhook URL" htmlFor="webhook-url">
+                <Input
+                  id="webhook-url"
+                  value={webhook.url}
+                  placeholder="https://example.com/constellarr"
+                  onChange={(event) => setWebhook({ ...webhook, url: event.target.value })}
+                />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Secret header" htmlFor="webhook-header">
+                  <Input id="webhook-header" value={webhook.headerName} onChange={(event) => setWebhook({ ...webhook, headerName: event.target.value })} />
+                </Field>
+                <Field label="Secret value" htmlFor="webhook-secret">
+                  <Input
+                    id="webhook-secret"
+                    type="password"
+                    autoComplete="new-password"
+                    value={webhook.secret ?? ''}
+                    placeholder={secretConfigured ? 'Saved secret (leave blank to keep)' : 'Optional shared secret'}
+                    onChange={(event) => setWebhook({ ...webhook, secret: event.target.value })}
+                  />
+                </Field>
+                <NumberField
+                  id="webhook-timeout"
+                  label="Timeout (seconds)"
+                  value={webhook.timeoutSeconds}
+                  step="1"
+                  onChange={(value) => setWebhook({ ...webhook, timeoutSeconds: value })}
+                />
+                <NumberField
+                  id="webhook-interval"
+                  label="Minimum seconds between repeats"
+                  value={webhook.minimumIntervalSeconds}
+                  step="30"
+                  onChange={(value) => setWebhook({ ...webhook, minimumIntervalSeconds: value })}
+                />
+              </div>
+              <Switch
+                id="webhook-recovery"
+                label="Send recovery notifications"
+                description="A resolved message is delivered when an alert clears."
+                checked={webhook.notifyRecovery}
+                onChange={(notifyRecovery) => setWebhook({ ...webhook, notifyRecovery })}
+              />
+            </FieldGroup>
+          </fieldset>
+          {canWriteSettings && (
+            <SaveBar
+              className="mt-6 -mb-2"
+              dirty={dirty}
+              saving={busy}
+              status={status}
+              saveLabel="Save alert settings"
+              onDiscard={() => {
                 setDraft(config.rules)
                 setWebhook(webhookDraft(config.webhook))
                 setError('')
                 setNotice('')
               }}
-            >
-              Discard
-            </Button>
-            <Button type="submit" size="sm" disabled={!dirty || busy}>
-              {busy ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Save />}
-              Save alert settings
-            </Button>
-          </div>
-        </div>
+            />
+          )}
+        </Disclosure>
       )}
+
+      <Card className="gap-0 py-0">
+        <div className="py-5">
+          <CardHeading icon={HistoryIcon} title="Alert history" description="The most recent rule transitions." />
+        </div>
+        {history.length === 0 ? (
+          <CardContent className="pb-5">
+            <EmptyState compact icon={CircleCheckIcon} title="No alerts have fired yet" description="Rule transitions are recorded here when an alert fires or clears." />
+          </CardContent>
+        ) : (
+          <ul className="divide-y divide-border border-t border-border">
+            {history.slice(0, 20).map((entry) => (
+              <li key={entry.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-[13px]">
+                {entry.firing ? (
+                  <TriangleAlertIcon aria-hidden="true" className="size-4 shrink-0 text-warning" />
+                ) : (
+                  <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0 text-success" />
+                )}
+                <span className="font-semibold">{ruleTitle(entry.name)}</span>
+                <Badge variant={entry.firing ? severityBadges[entry.severity] : 'success'}>{entry.firing ? 'Firing' : 'Resolved'}</Badge>
+                {entry.message && <span className="min-w-0 flex-1 basis-48 break-words text-muted-foreground">{entry.message}</span>}
+                <time dateTime={entry.at} title={entry.at} className="ml-auto text-xs text-muted-foreground">{formatAge(entry.at)}</time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
     </form>
   )
 }
@@ -496,20 +447,16 @@ function NumberField({
   onChange: (value: number) => void
 }) {
   return (
-    <div className="space-y-2">
-      <label htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
+    <Field label={label} htmlFor={id}>
       <Input
         id={id}
         type="number"
         min="0"
         step={step}
-        className="max-w-32"
         disabled={disabled}
         value={Number.isFinite(value) ? value : 0}
         onChange={(event) => onChange(Number(event.target.value) || 0)}
       />
-    </div>
+    </Field>
   )
 }

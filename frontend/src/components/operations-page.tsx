@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, AlertTriangle, BellRing, Database, Gauge, HardDrive, LoaderCircle, RefreshCw } from 'lucide-react'
-import { PageHeading } from '@/components/app-shell'
+import { ActivityIcon, AlertTriangleIcon, BellRingIcon, DatabaseIcon, GaugeIcon, HardDriveIcon, RefreshCwIcon } from 'lucide-react'
 import { AlertsPanel } from '@/components/operations-alerts-panel'
+import { CardHeading } from '@/components/settings-shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { EmptyState, ErrorNote, LoadingNote } from '@/components/tv-ui'
+import { Card, CardContent } from '@/components/ui/card'
+import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { PageHeader, StatTile } from '@/components/ui/page'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { cn } from 'cn'
-import { operationsApi, type OperationEvent, type OperationsStatus } from '@/lib/operations-api'
+import { operationsApi, type AlertSeverity, type OperationEvent, type OperationsStatus } from '@/lib/operations-api'
+import { routeIcons } from '@/lib/route-icons'
 
-const severityTones = {
-  info: 'border-sky-500/40 text-sky-300',
-  warning: 'border-amber-500/40 text-amber-300',
-  critical: 'border-destructive/40 bg-destructive/10 text-destructive',
-} as const
+const severityDots: Record<AlertSeverity, string> = {
+  info: 'bg-info',
+  warning: 'bg-warning',
+  critical: 'bg-destructive',
+}
+
+const severityBadges = { info: 'info', warning: 'warning', critical: 'destructive' } as const
 
 const eventKindLabels: Record<string, string> = {
   download_failed: 'Download failed',
@@ -30,6 +34,19 @@ const eventKindLabels: Record<string, string> = {
 
 function eventKindLabel(kind: string) {
   return eventKindLabels[kind] ?? (kind ? kind.replace(/_/g, ' ') : 'Event')
+}
+
+function Figures({ items }: { items: { label: string; value: number; warn?: boolean }[] }) {
+  return (
+    <dl className="grid grid-cols-3 gap-4">
+      {items.map(({ label, value, warn }) => (
+        <div key={label}>
+          <dd className={cn('font-heading text-xl font-bold tabular-nums', warn && value > 0 && 'text-warning')}>{value}</dd>
+          <dt className="text-xs text-muted-foreground">{label}</dt>
+        </div>
+      ))}
+    </dl>
+  )
 }
 
 export function OperationsPage() {
@@ -85,158 +102,127 @@ export function OperationsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeading
-        title="System"
+      <PageHeader
+        eyebrow="Maintenance"
+        icon={routeIcons.system}
+        title="System health"
         description="Check server health, recent activity, and anything that needs attention."
-        action={
+        actions={
           <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
-            {refreshing ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <RefreshCw />}
+            {refreshing ? <Spinner className="text-current" /> : <RefreshCwIcon data-icon="inline-start" />}
             Refresh
           </Button>
         }
       />
 
       {error && <ErrorNote onRetry={() => void refresh()}>{error}</ErrorNote>}
-      {loading && !status && <LoadingNote>Loading server status…</LoadingNote>}
+      {loading && !status && (
+        <div aria-busy="true" role="status" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+          <span className="sr-only">Loading server status…</span>
+          {[0, 1, 2, 3].map((tile) => <Skeleton key={tile} className="h-28 rounded-xl" />)}
+        </div>
+      )}
 
       {status && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatusCard
-              title="Database"
-              icon={<Database className="size-4 text-muted-foreground" />}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <StatTile
+              label="Database"
+              icon={DatabaseIcon}
               value={status.database === 'connected' ? 'Connected' : 'Unavailable'}
-              tone={status.database === 'connected' ? 'ok' : 'bad'}
+              tone={status.database === 'connected' ? 'success' : 'destructive'}
               detail="Pool health checked every 15 seconds"
             />
-            <StatusCard
-              title="Data volume"
-              icon={<HardDrive className="size-4 text-muted-foreground" />}
+            <StatTile
+              label="Data volume"
+              icon={HardDriveIcon}
               value={status.storage.known ? `${formatBytes(status.storage.freeBytes)} free` : 'Unknown'}
-              tone={status.storage.known && status.storage.usedPercent > 90 ? 'warn' : 'ok'}
+              tone={!status.storage.known ? 'default' : status.storage.usedPercent > 90 ? 'warning' : 'success'}
               detail={
                 status.storage.known
                   ? `${status.storage.usedPercent}% of ${formatBytes(status.storage.totalBytes)} used`
                   : 'Storage could not be inspected'
               }
             />
-            <StatusCard
-              title="Queues"
-              icon={<Activity className="size-4 text-muted-foreground" />}
+            <StatTile
+              label="Queues"
+              icon={ActivityIcon}
               value={`${status.downloads.active + status.torrents.active} active`}
-              tone={status.downloads.failed + status.torrents.failed > 0 ? 'warn' : 'ok'}
+              tone={status.downloads.failed + status.torrents.failed > 0 ? 'warning' : 'default'}
               detail={`Usenet ${status.downloads.queued} queued · torrents ${status.torrents.queued} queued · ${status.torrents.seeding} seeding`}
             />
-            <StatusCard
-              title="Alerts"
-              icon={<BellRing className="size-4 text-muted-foreground" />}
+            <StatTile
+              label="Alerts"
+              icon={BellRingIcon}
               value={status.alerts.firing > 0 ? `${status.alerts.firing} firing` : 'All clear'}
-              tone={status.alerts.firing > 0 ? 'warn' : 'ok'}
+              tone={status.alerts.firing > 0 ? 'destructive' : 'success'}
               detail={`${status.alerts.total} rules configured`}
             />
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            <Card className="shadow-none">
-              <CardHeader className="border-b border-border">
-                <CardTitle className="flex items-center gap-2">
-                  <Gauge className="size-4 text-muted-foreground" />
-                  Library
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm">
-                <p>{status.library.movies} movies · {status.library.series} series · {status.library.episodes} episodes</p>
-                <p className="mt-0.5 text-sm">
-                  {status.library.artists} artists · {status.library.albums} albums · {status.library.tracks} tracks
+          <div className="grid gap-4 md:grid-cols-2">
+            <Card>
+              <CardHeading icon={GaugeIcon} title="Library" description="What Constellarr is currently tracking." />
+              <CardContent className="gap-5">
+                <Figures
+                  items={[
+                    { label: 'Movies', value: status.library.movies },
+                    { label: 'Series', value: status.library.series },
+                    { label: 'Episodes', value: status.library.episodes },
+                    { label: 'Artists', value: status.library.artists },
+                    { label: 'Albums', value: status.library.albums },
+                    { label: 'Tracks', value: status.library.tracks },
+                  ]}
+                />
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Prometheus metrics: <code>{status.metricsPath}</code>. Labels exclude titles, paths, and user names.
                 </p>
-                <details className="mt-2 text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">Metrics endpoint</summary>
-                  <p className="mt-1">Prometheus metrics: <code>{status.metricsPath}</code>. Labels exclude titles, paths, and user names.</p>
-                </details>
               </CardContent>
             </Card>
-            <Card className="shadow-none">
-              <CardHeader className="border-b border-border">
-                <CardTitle className="flex items-center gap-2">
-                  <AlertTriangle className="size-4 text-muted-foreground" />
-                  Recorded failures
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm">
-                <p>{status.failures.downloadFailures} downloads · {status.failures.importErrors} imports · {status.failures.providerFailures} providers</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Failures recorded since this database was created; identical failures are stored once.
-                </p>
+            <Card>
+              <CardHeading icon={AlertTriangleIcon} title="Recorded failures" description="Since this database was created." />
+              <CardContent className="gap-5">
+                <Figures
+                  items={[
+                    { label: 'Downloads', value: status.failures.downloadFailures, warn: true },
+                    { label: 'Imports', value: status.failures.importErrors, warn: true },
+                    { label: 'Providers', value: status.failures.providerFailures, warn: true },
+                  ]}
+                />
+                <p className="text-xs leading-relaxed text-muted-foreground">Identical failures are stored once, so a repeating problem counts as one.</p>
               </CardContent>
             </Card>
           </div>
         </>
       )}
 
-      <Card className="shadow-none">
-        <CardHeader className="border-b border-border">
-          <CardTitle className="flex items-center gap-2">
-            <Activity className="size-4 text-muted-foreground" />
-            Recent events
-          </CardTitle>
-          <CardDescription>Download, import, provider, alert, and backup activity recorded by the server.</CardDescription>
-        </CardHeader>
-        <CardContent className="gap-2">
-          {events.length === 0 && <EmptyState>No events have been recorded yet.</EmptyState>}
-          <ul className="space-y-1 text-sm">
-            {events.slice(0, 20).map((event) => (
-              <li key={event.id} className="flex flex-wrap items-center gap-2 border-b border-border/50 pb-1 last:border-0">
-                <Badge variant="outline" className={cn(severityTones[event.severity])}>
-                  {eventKindLabel(event.kind)}
-                </Badge>
-                <span className="min-w-0 flex-1 truncate" title={event.message ?? ''}>
-                  {event.message || event.source || 'No details recorded'}
-                </span>
-                <span className="text-xs text-muted-foreground">{formatAge(event.at)}</span>
-              </li>
-            ))}
-          </ul>
+      <Card>
+        <CardHeading icon={ActivityIcon} title="Recent events" description="Download, import, provider, alert, and backup activity recorded by the server." />
+        <CardContent>
+          {events.length === 0 && (
+            <EmptyState compact icon={ActivityIcon} title="No events yet" description="Downloads, imports, provider errors, alerts, and backups will appear here." />
+          )}
+          {events.length > 0 && (
+            <ol className="ml-[5px] border-l border-border-strong">
+              {events.slice(0, 20).map((event) => (
+                <li key={event.id} className="relative pb-4 pl-6 last:pb-0">
+                  <span aria-hidden="true" className={cn('absolute top-1 -left-[5.5px] size-2.5 rounded-full ring-4 ring-card', severityDots[event.severity])} />
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <Badge variant={severityBadges[event.severity]}>{eventKindLabel(event.kind)}</Badge>
+                    <time dateTime={event.at} title={event.at} className="text-xs text-muted-foreground">{formatAge(event.at)}</time>
+                  </div>
+                  <p className="mt-1 text-[13px] leading-relaxed break-words text-foreground/85">
+                    {event.message || event.source || 'No details recorded'}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )}
+          {events.length > 20 && <p className="text-xs text-muted-foreground">Showing the latest 20 events.</p>}
         </CardContent>
       </Card>
 
       <AlertsPanel />
     </div>
-  )
-}
-
-function StatusCard({
-  title,
-  icon,
-  value,
-  detail,
-  tone,
-}: {
-  title: string
-  icon: React.ReactNode
-  value: string
-  detail: string
-  tone: 'ok' | 'warn' | 'bad'
-}) {
-  return (
-    <Card className="shadow-none">
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-sm font-medium">
-          {icon}
-          {title}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="gap-1">
-        <p
-          className={cn(
-            'text-lg font-semibold',
-            tone === 'bad' && 'text-destructive',
-            tone === 'warn' && 'text-amber-300',
-          )}
-        >
-          {value}
-        </p>
-        <p className="text-xs text-muted-foreground">{detail}</p>
-      </CardContent>
-    </Card>
   )
 }

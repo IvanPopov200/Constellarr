@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIcon, RefreshCwIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { RefreshCwIcon } from 'lucide-react'
 import { cn } from 'cn'
 
 type Health =
@@ -35,12 +26,6 @@ function statusOf(health: Health) {
     case 'error':
       return { label: 'Unreachable', detail: health.detail }
   }
-}
-
-function variantOf(state: Health['state']) {
-  if (state === 'connected') return 'default' as const
-  if (state === 'checking') return 'secondary' as const
-  return 'destructive' as const
 }
 
 const chipTones: Record<Health['state'], string> = {
@@ -121,7 +106,7 @@ export function BackendStatusChip() {
         title={`${status.label}: ${status.detail}`}
         aria-label={`Backend ${status.label.toLowerCase()}. ${status.detail} Activate to re-check.`}
         className={cn(
-          'group inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+          'group inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors max-sm:size-8 max-sm:justify-center max-sm:px-0',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           chipTones[health.state],
         )}
@@ -129,44 +114,16 @@ export function BackendStatusChip() {
         <span
           aria-hidden="true"
           className={cn(
-            'size-1.5 rounded-full bg-current',
+            'size-1.5 rounded-full bg-current max-sm:size-2',
             health.state === 'checking' && 'animate-pulse motion-reduce:animate-none',
           )}
         />
         <span className="hidden sm:inline">{status.label}</span>
         <RefreshCwIcon
           aria-hidden="true"
-          className="size-3 opacity-0 transition-opacity group-hover:opacity-70 motion-reduce:transition-none"
+          className="size-3 opacity-0 transition-opacity group-hover:opacity-70 motion-reduce:transition-none max-sm:hidden"
         />
       </button>
     </div>
-  )
-}
-
-export function BackendStatus() {
-  const { health, status, retry } = useBackendHealth()
-
-  return (
-    <Card className="shadow-none">
-      <CardHeader className="border-b border-border">
-        <CardTitle className="flex items-center gap-2">
-          <ActivityIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-          Backend connection
-        </CardTitle>
-        <CardDescription>Server and database availability.</CardDescription>
-      </CardHeader>
-      <CardContent className="gap-4">
-        <div className="flex flex-wrap items-center gap-3" role="status">
-          <Badge variant={variantOf(health.state)}>{status.label}</Badge>
-          <p className="text-sm text-muted-foreground">{status.detail}</p>
-        </div>
-        <div>
-          <Button type="button" variant="outline" size="sm" onClick={retry}>
-            <RefreshCwIcon data-icon="inline-start" />
-            Retry
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
   )
 }

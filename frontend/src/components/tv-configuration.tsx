@@ -1,26 +1,19 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Folder, HardDrive, Info, LoaderCircle, Plus, Save, Trash2 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { TvIcon } from 'lucide-react'
+import { CardHeading, ImportModeSelect, NamingTokens, RootFolders } from '@/components/settings-shared'
+import { SaveBar } from '@/components/ui/save-bar'
+import { templateTokens } from '@/components/tv-shared'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent } from '@/components/ui/card'
+import { Switch } from '@/components/ui/checkbox'
+import { Callout, ErrorNote, Skeleton } from '@/components/ui/feedback'
+import { Field, FieldGroup } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Checkbox, ErrorNote, Notice, Select } from '@/components/tv-ui'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
-import { templateTokens } from '@/components/tv-shared'
 import { tvApi, type TvConfig } from '@/lib/tv-api'
-
-const importModes = [
-  { value: 'copy', label: 'Copy' },
-  { value: 'hardlink', label: 'Hardlink' },
-  { value: 'move', label: 'Move' },
-]
-
-function optionsWith(current: string, options: { value: string; label: string }[]) {
-  if (!current || options.some((option) => option.value === current)) return options
-  return [...options, { value: current, label: current }]
-}
 
 export function TVConfiguration() {
   const { can } = useAuth()
@@ -85,268 +78,114 @@ export function TVConfiguration() {
 
   if (!canRead) return null
 
-  if (loading && !draft) {
-    return (
-      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-        <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-        Loading TV settings…
-      </p>
-    )
-  }
+  if (loading && !draft) return <Skeleton aria-busy="true" className="h-72 rounded-xl" />
 
   if (!saved || !draft) {
     return (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+      <ErrorNote
+        onRetry={() => {
+          setLoading(true)
+          setReloadKey((current) => current + 1)
+        }}
       >
-        <span>{error || 'Could not load TV settings.'}</span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setLoading(true)
-            setReloadKey((current) => current + 1)
-          }}
-        >
-          Retry
-        </Button>
-      </div>
+        {error || 'Could not load TV settings.'}
+      </ErrorNote>
     )
   }
 
+  const status = error
+    ? <span className="text-destructive">{error}</span>
+    : notice
+      ? <span className="text-success">{notice}</span>
+      : dirty && !rootsValid
+        ? 'Enter a path for each root folder.'
+        : undefined
+
   return (
-    <form onSubmit={save} className="space-y-5">
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {notice && <Notice>{notice}</Notice>}
-
-      <div className="grid items-start gap-5 xl:grid-cols-2">
-        <Card className="shadow-none">
-          <CardHeader className="border-b border-border">
-            <CardTitle className="flex items-center gap-2">
-              <Folder className="size-4 text-muted-foreground" />
-              TV library folders
-            </CardTitle>
-            <CardDescription>Where imported series and episodes are organized on your server.</CardDescription>
-          </CardHeader>
-          <CardContent className="gap-5">
-            <div className="space-y-3">
-              <span className="text-sm font-medium">Root folders</span>
-              {draft.rootFolders.length === 0 && (
-                <p className="rounded-md border border-dashed border-border px-3 py-4 text-sm text-muted-foreground">
-                  No TV root folders yet. Add the folder that holds your shows.
-                </p>
-              )}
-              <ul className="space-y-2">
-                {draft.rootFolders.map((root, index) => (
-                  <li key={`${root.id || 'new'}-${index}`} className="flex items-center gap-2">
-                    <Input
-                      value={root.path}
-                      aria-label={`TV root folder ${index + 1} path`}
-                      placeholder="/media/tv"
-                      className="font-mono text-xs"
-                      onChange={(event) =>
-                        change({
-                          ...draft,
-                          rootFolders: draft.rootFolders.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, path: event.target.value } : item,
-                          ),
-                        })
-                      }
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove root folder ${root.path || index + 1}`}
-                      onClick={() =>
-                        change({
-                          ...draft,
-                          rootFolders: draft.rootFolders.filter((_, itemIndex) => itemIndex !== index),
-                        })
-                      }
-                    >
-                      <Trash2 />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => change({ ...draft, rootFolders: [...draft.rootFolders, { id: '', path: '' }] })}
-              >
-                <Plus />
-                Add TV root folder
-              </Button>
-              <p className="text-xs text-muted-foreground">
-                New folders are registered when you save. Removing a folder only unregisters it here; files on disk are
-                never moved or deleted by saving settings.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <label htmlFor="tv-folder-template" className="text-sm font-medium">
-                Series folder template
-              </label>
-              <Input
-                id="tv-folder-template"
-                value={draft.folderTemplate}
-                placeholder="{title} ({year})"
-                onChange={(event) => change({ ...draft, folderTemplate: event.target.value })}
-              />
-              <p className="text-xs text-muted-foreground">Relative path. Include at least one token.</p>
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="tv-file-template" className="text-sm font-medium">
-                Episode file template
-              </label>
-              <Input
-                id="tv-file-template"
-                value={draft.fileTemplate}
-                placeholder="{title} - S{season}E{episode} - {episodeCode}"
-                onChange={(event) => change({ ...draft, fileTemplate: event.target.value })}
-              />
-              <p className="text-xs text-muted-foreground">
-                Imports keep the source extension. Include {'{episodeCode}'}, {'{episode}'}, or {'{original}'} so
-                episodes never collide inside the season folder.
-              </p>
-            </div>
-
-            <div className="space-y-2 rounded-md border border-border p-3">
-              <p className="flex items-center gap-2 text-xs font-medium">
-                <Info className="size-3.5 text-muted-foreground" />
-                Naming tokens
-              </p>
-              <ul className="grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">
-                {templateTokens.map((token) => (
-                  <li key={token.token}>
-                    <code className="text-foreground">{token.token}</code>: {token.label}
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="space-y-2">
-              <label htmlFor="tv-import-mode" className="text-sm font-medium">
-                Import mode
-              </label>
-              <Select
-                id="tv-import-mode"
-                value={draft.importMode}
-                onChange={(event) => change({ ...draft, importMode: event.target.value })}
-              >
-                {optionsWith(draft.importMode, importModes).map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Hardlink keeps seeding data usable; move relocates the file.
-              </p>
-            </div>
-            <Checkbox
-              id="tv-write-nfo"
-              label="Write NFO sidecars"
-              description="Save series and episode details next to the files for other media tools."
-              checked={draft.writeNFO}
-              onChange={(writeNFO) => change({ ...draft, writeNFO })}
+    <form onSubmit={save} className="space-y-4">
+      <Card>
+        <CardHeading
+          icon={TvIcon}
+          tone="tv"
+          title="TV"
+          description="Where imported series and episodes are organized on your server, how they are named, and when they are searched."
+          action={<Badge variant="neutral">{draft.rootFolders.length} {draft.rootFolders.length === 1 ? 'folder' : 'folders'}</Badge>}
+        />
+        <CardContent className="gap-5">
+          <FieldGroup title="Root folders" description="Removing a folder only unregisters it here. New folders are registered when you save; files on disk are never moved or deleted by saving settings.">
+            <RootFolders
+              label="TV root folder"
+              folders={draft.rootFolders}
+              placeholder="/media/tv"
+              empty="No TV root folders yet. Add the folder that holds your shows."
+              addLabel="Add TV root folder"
+              onChange={(rootFolders) => change({ ...draft, rootFolders })}
             />
-          </CardContent>
-        </Card>
+          </FieldGroup>
 
-        <Card className="shadow-none">
-          <CardHeader className="border-b border-border">
-            <CardTitle className="flex items-center gap-2">
-              <HardDrive className="size-4 text-muted-foreground" />
-              TV automation
-            </CardTitle>
-            <CardDescription>Scheduled searches for series with automatic downloads on, and how failed grabs are handled.</CardDescription>
-          </CardHeader>
-          <CardContent className="gap-5">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Automatic downloads are set per series. Series added with automatic downloads off are never searched here;
-              choose a release from the series details or turn automatic downloads on there.
-            </p>
-            <div className="space-y-2">
-              <label htmlFor="tv-poll-minutes" className="text-sm font-medium">
-                Check indexer feeds every (minutes)
-              </label>
-              <Input
-                id="tv-poll-minutes"
-                type="number"
-                min="1"
-                className="max-w-32"
-                value={draft.pollMinutes}
-                onChange={(event) => change({ ...draft, pollMinutes: Number(event.target.value) || 0 })}
+          <FieldGroup title="Naming and import" description="Imports keep the source extension. Changes apply to future imports.">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Series folder template" htmlFor="tv-folder-template" hint="Relative path. Include at least one token.">
+                <Input id="tv-folder-template" value={draft.folderTemplate} placeholder="{title} ({year})" className="font-mono text-xs" onChange={(event) => change({ ...draft, folderTemplate: event.target.value })} />
+              </Field>
+              <Field label="Episode file template" htmlFor="tv-file-template" hint="Include {episodeCode}, {episode}, or {original} so episodes never collide inside the season folder.">
+                <Input id="tv-file-template" value={draft.fileTemplate} placeholder="{title} - S{season}E{episode} - {episodeCode}" className="font-mono text-xs" onChange={(event) => change({ ...draft, fileTemplate: event.target.value })} />
+              </Field>
+              <Field label="Import mode" htmlFor="tv-import-mode" hint="Hardlink keeps seeding data usable; move relocates the file.">
+                <ImportModeSelect id="tv-import-mode" value={draft.importMode} onChange={(importMode) => change({ ...draft, importMode })} />
+              </Field>
+              <Switch
+                id="tv-write-nfo"
+                label="Write NFO sidecars"
+                description="Save series and episode details next to the files for other media tools."
+                className="sm:mt-6"
+                checked={draft.writeNFO}
+                onChange={(writeNFO) => change({ ...draft, writeNFO })}
               />
-              <p className="text-xs text-muted-foreground">How often indexer feeds are checked for wanted episodes.</p>
             </div>
-            <div className="space-y-2">
-              <label htmlFor="tv-search-hours" className="text-sm font-medium">
-                Search missing episodes every (hours)
-              </label>
-              <Input
-                id="tv-search-hours"
-                type="number"
-                min="1"
-                className="max-w-32"
-                value={draft.searchHours}
-                onChange={(event) => change({ ...draft, searchHours: Number(event.target.value) || 0 })}
-              />
-              <p className="text-xs text-muted-foreground">
-                How often missing monitored episodes are searched automatically.
-              </p>
+            <NamingTokens tokens={templateTokens} />
+          </FieldGroup>
+
+          <FieldGroup title="Automation" description="Automatic downloads are set per series. Series added with them off are never searched here; choose a release from the series details or turn them on there.">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Check indexer feeds every (minutes)" htmlFor="tv-poll-minutes" hint="How often indexer feeds are checked for wanted episodes.">
+                <Input id="tv-poll-minutes" type="number" min="1" value={draft.pollMinutes} onChange={(event) => change({ ...draft, pollMinutes: Number(event.target.value) || 0 })} />
+              </Field>
+              <Field label="Search missing episodes every (hours)" htmlFor="tv-search-hours" hint="How often missing monitored episodes are searched automatically.">
+                <Input id="tv-search-hours" type="number" min="1" value={draft.searchHours} onChange={(event) => change({ ...draft, searchHours: Number(event.target.value) || 0 })} />
+              </Field>
             </div>
-            <Checkbox
+            <Switch
               id="tv-retry-failed"
               label="Retry failed downloads"
               description="Failed releases are blocked, and alternate releases are tried on the next search."
               checked={draft.retryFailed}
               onChange={(retryFailed) => change({ ...draft, retryFailed })}
             />
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Metadata, indexer, Usenet, and Jellyfin connections are shared with movies and are configured under
-              Connections. Quality profiles are shared under Movies → Profiles.
-            </p>
-          </CardContent>
-        </Card>
-      </div>
+          </FieldGroup>
+        </CardContent>
+      </Card>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-        <p className="text-xs text-muted-foreground" role="status">
-          {dirty ? 'You have unsaved TV settings.' : 'TV settings are saved.'}
-        </p>
-        {canWrite ? (
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!dirty || busy}
-              onClick={() => {
-                setDraft(saved)
-                setError('')
-                setNotice('')
-              }}
-            >
-              Discard
-            </Button>
-            <Button type="submit" size="sm" disabled={!dirty || busy || !rootsValid}>
-              {busy ? (
-                <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <Save />
-              )}
-              Save TV settings
-            </Button>
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">Your role can view TV settings but not change them.</p>
-        )}
-      </div>
+      <p className="px-1 text-xs leading-relaxed text-muted-foreground">
+        Metadata, indexer, Usenet, and Jellyfin connections are shared with movies and are configured under Connections. Quality profiles are shared under Movies → Profiles.
+      </p>
+
+      {canWrite ? (
+        <SaveBar
+          dirty={dirty}
+          saving={busy}
+          disabled={!rootsValid}
+          status={status}
+          saveLabel="Save TV settings"
+          onDiscard={() => {
+            setDraft(saved)
+            setError('')
+            setNotice('')
+          }}
+        />
+      ) : (
+        <Callout tone="info">Your role can view TV settings but not change them.</Callout>
+      )}
     </form>
   )
 }

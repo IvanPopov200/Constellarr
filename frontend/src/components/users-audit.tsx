@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
-import { EmptyState, LoadError, LoadingRows } from '@/components/users-shared'
+import { ClipboardListIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
+import { EmptyState, ErrorNote } from '@/components/ui/feedback'
+import { LoadingRows } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, type AuditEntry } from '@/lib/auth-api'
 import { formatAge } from '@/lib/format'
@@ -30,41 +34,52 @@ export function UsersAudit() {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">Administrative actions recorded by the server, newest first.</p>
+      <p className="text-[13px] text-muted-foreground">Administrative actions recorded by the server, newest first.</p>
       {error && (
-        <LoadError
-          message={error}
+        <ErrorNote
           onRetry={() => {
             setError('')
             setAttempt(value => value + 1)
           }}
-        />
+        >
+          {error}
+        </ErrorNote>
       )}
-      {!entries && !error && <LoadingRows label="Loading activity…" />}
+      {!entries && !error && <LoadingRows label="Loading activity…" rows={5} />}
       {entries && entries.length === 0 && (
-        <EmptyState title="No recorded activity" description="Administrative changes will appear here." />
+        <EmptyState icon={ClipboardListIcon} title="No recorded activity" description="Administrative changes will appear here." />
       )}
 
       {entries && entries.length > 0 && (
         <>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-            {entries.map((entry, index) => (
-              <li key={`${entry.at}-${entry.action}-${index}`} className="grid gap-1 bg-card px-4 py-3 sm:grid-cols-[9rem_1fr] sm:gap-3">
-                <time dateTime={entry.at || undefined} title={entry.at} className="text-xs text-muted-foreground">
-                  {entry.at ? formatAge(entry.at) : 'Unknown time'}
-                </time>
-                <div className="min-w-0">
-                  <p className="break-words text-sm">
-                    <span className="font-medium">{entry.actorName || 'System'}</span> {entry.action}
-                    {entry.target && <span className="text-muted-foreground"> · {entry.target}</span>}
-                  </p>
-                  {entry.outcome && entry.outcome !== 'success' && (
-                    <p className="break-words text-xs text-muted-foreground">{entry.outcome}</p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <Card className="gap-0 py-0">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[40rem] border-collapse text-[13px]">
+                <thead>
+                  <tr className="border-b border-border-strong text-left">
+                    {['When', 'Who', 'Action', 'Target', 'Result'].map(heading => (
+                      <th key={heading} scope="col" className="eyebrow px-5 py-3 whitespace-nowrap">{heading}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {entries.map((entry, index) => (
+                    <tr key={`${entry.at}-${entry.action}-${index}`} className="align-top hover:bg-white/[0.02]">
+                      <td className="px-5 py-3 whitespace-nowrap text-muted-foreground">
+                        <time dateTime={entry.at || undefined} title={entry.at}>{entry.at ? formatAge(entry.at) : 'Unknown time'}</time>
+                      </td>
+                      <td className="px-5 py-3 font-semibold whitespace-nowrap">{entry.actorName || 'System'}</td>
+                      <td className="px-5 py-3 font-mono text-xs break-words">{entry.action}</td>
+                      <td className="max-w-64 px-5 py-3 break-words text-muted-foreground">{entry.target || '—'}</td>
+                      <td className="px-5 py-3">
+                        {entry.outcome === 'success' ? <Badge variant="success">Success</Badge> : entry.outcome ? <span className="text-warning break-words">{entry.outcome}</span> : <span className="text-faint-foreground">—</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
           {entries.length >= auditLimit && (
             <p className="text-xs text-muted-foreground">Showing the most recent {auditLimit} events.</p>
           )}

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { Eye, EyeOff, LoaderCircle, LogIn } from 'lucide-react'
-import { AuthCard, Field, FormError } from '@/components/auth-gate'
+import { EyeIcon, EyeOffIcon, LogInIcon } from 'lucide-react'
+import { AuthCard, FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -66,12 +68,12 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
               aria-pressed={visible}
               onClick={() => setVisible(!visible)}
             >
-              {visible ? <EyeOff /> : <Eye />}
+              {visible ? <EyeOffIcon /> : <EyeIcon />}
             </Button>
           </div>
         </Field>
-        <Button type="submit" className="w-full" disabled={busy}>
-          {busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <LogIn aria-hidden="true" />}
+        <Button type="submit" size="lg" className="w-full" disabled={busy}>
+          {busy ? <Spinner className="text-current" /> : <LogInIcon data-icon="inline-start" />}
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>

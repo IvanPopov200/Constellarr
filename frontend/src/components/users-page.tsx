@@ -1,72 +1,54 @@
-import type { ReactNode } from 'react'
-import { Tabs } from 'radix-ui'
-import { PageHeading } from '@/components/app-shell'
+import { useState } from 'react'
+import { ClipboardListIcon, ShieldIcon, UserRoundIcon, UsersIcon } from 'lucide-react'
 import { UsersAudit } from '@/components/users-audit'
 import { UsersPeople } from '@/components/users-people'
 import { UsersRoles } from '@/components/users-roles'
 import { UsersSecurity } from '@/components/users-security'
+import { Callout } from '@/components/ui/feedback'
+import { PageHeader } from '@/components/ui/page'
+import { Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
-import { cn } from 'cn'
 
-function TabTrigger({ value, children }: { value: string; children: ReactNode }) {
-  return (
-    <Tabs.Trigger
-      value={value}
-      className={cn(
-        '-mb-px border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground transition-colors',
-        'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0',
-        'data-[state=active]:border-primary data-[state=active]:text-foreground',
-      )}
-    >
-      {children}
-    </Tabs.Trigger>
-  )
-}
+type Tab = 'users' | 'roles' | 'audit' | 'account'
+
+const idBase = 'access'
 
 export function UsersPage() {
   const { can, user } = useAuth()
   const manage = can(accessPermissions.usersManage)
-  const defaultTab = manage ? 'users' : 'account'
+  const [tab, setTab] = useState<Tab>(manage ? 'users' : 'account')
+  const items: TabItem<Tab>[] = [
+    ...(manage
+      ? [
+          { id: 'users' as const, label: 'Users', icon: UsersIcon },
+          { id: 'roles' as const, label: 'Roles', icon: ShieldIcon },
+          { id: 'audit' as const, label: 'Audit log', icon: ClipboardListIcon },
+        ]
+      : []),
+    { id: 'account', label: 'My account', icon: UserRoundIcon },
+  ]
 
   return (
     <div className="space-y-6">
-      <PageHeading
+      <PageHeader
+        eyebrow="Access"
+        icon={UsersIcon}
         title="Users & Access"
         description="Accounts, roles, personal API tokens, and the administrative audit trail."
       />
       {!manage && (
-        <p className="rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
-          You can manage your own account here. Viewing accounts, roles, and the audit log requires the user management
-          permission.
-        </p>
+        <Callout tone="info">
+          You can manage your own account here. Viewing accounts, roles, and the audit log requires the user management permission.
+        </Callout>
       )}
-      <Tabs.Root key={defaultTab} defaultValue={defaultTab}>
-        <Tabs.List aria-label="Access sections" className="flex flex-wrap items-center gap-1 border-b border-border">
-          {manage && <TabTrigger value="users">Users</TabTrigger>}
-          {manage && <TabTrigger value="roles">Roles</TabTrigger>}
-          {manage && <TabTrigger value="audit">Audit log</TabTrigger>}
-          <TabTrigger value="account">My account</TabTrigger>
-        </Tabs.List>
-        {manage && (
-          <Tabs.Content value="users" className="mt-6">
-            <UsersPeople currentUserId={user?.id ?? ''} />
-          </Tabs.Content>
-        )}
-        {manage && (
-          <Tabs.Content value="roles" className="mt-6">
-            <UsersRoles />
-          </Tabs.Content>
-        )}
-        {manage && (
-          <Tabs.Content value="audit" className="mt-6">
-            <UsersAudit />
-          </Tabs.Content>
-        )}
-        <Tabs.Content value="account" className="mt-6">
-          <UsersSecurity />
-        </Tabs.Content>
-      </Tabs.Root>
+      <Tabs label="Access sections" items={items} value={tab} onChange={setTab} idBase={idBase} />
+      <div {...tabPanelProps(idBase, tab, true)}>
+        {tab === 'users' && <UsersPeople currentUserId={user?.id ?? ''} />}
+        {tab === 'roles' && <UsersRoles />}
+        {tab === 'audit' && <UsersAudit />}
+        {tab === 'account' && <UsersSecurity />}
+      </div>
     </div>
   )
 }

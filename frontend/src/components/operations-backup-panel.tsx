@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { DatabaseBackup, Download, HardDriveDownload, LoaderCircle, RefreshCw, RotateCcw, Save, ShieldAlert, Trash2, Upload } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { DatabaseBackupIcon, DownloadIcon, HardDriveDownloadIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon, UploadIcon } from 'lucide-react'
+import { CardHeading, IconTile } from '@/components/settings-shared'
+import { SaveBar } from '@/components/ui/save-bar'
+import { Badge, StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
+import { Switch } from '@/components/ui/checkbox'
+import { DialogShell } from '@/components/ui/dialog'
+import { Callout, EmptyState, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Checkbox, DialogShell, EmptyState, ErrorNote, LoadingNote, Notice } from '@/components/tv-ui'
 import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
@@ -23,6 +28,29 @@ type DialogState =
   | { kind: 'delete'; backup: Backup }
   | { kind: 'restore'; backup: Backup }
   | null
+
+function BulletList({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div>
+      <p className="text-[13px] font-semibold">{title}</p>
+      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+        {items.map((entry) => (
+          <li key={entry}>{entry}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function PlanRow({ ok, label, warn }: { ok: boolean; label: string; warn?: boolean }) {
+  return (
+    <li>
+      <StatusDot tone={ok ? (warn ? 'warning' : 'success') : 'destructive'} className={ok ? 'text-[13px] font-normal' : 'text-[13px] font-normal text-destructive'}>
+        {label}
+      </StatusDot>
+    </li>
+  )
+}
 
 export function BackupPanel() {
   const [backups, setBackups] = useState<Backup[] | null>(null)
@@ -191,118 +219,89 @@ export function BackupPanel() {
   }
 
   if (loading && !backups) {
-    return <LoadingNote>Loading backups…</LoadingNote>
+    return <LoadingState>Loading backups…</LoadingState>
   }
   if (!backups || !config || !draft) {
     return <ErrorNote>{error || 'Backups could not be loaded.'}</ErrorNote>
   }
   const dirty = JSON.stringify(draft) !== JSON.stringify(config)
+  const closeDialog = () => setDialog(null)
+  const restoreReady = plan !== null && plan.checksumVerified && plan.schemaCompatible && plan.liveRestoreEnabled && plan.quiesceConfigured
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {error && <ErrorNote onRetry={() => void refresh()}>{error}</ErrorNote>}
-      {notice && <Notice>{notice}</Notice>}
+      {notice && <Callout tone="success">{notice}</Callout>}
       {!canRestore && (
-        <Notice>
-          Restoring a backup replaces accounts, sessions, and stored credentials, so this server requires full
-          administration ({canManageBackups ? 'users.manage is missing' : 'backups.manage is missing'}) and a signed-in
-          browser session. The buttons below stay read-only until then.
-        </Notice>
+        <Callout tone="info">
+          Restoring a backup replaces accounts, sessions, and stored credentials, so this server requires full administration (
+          {canManageBackups ? 'users.manage is missing' : 'backups.manage is missing'}) and a signed-in browser session. The restore buttons stay disabled until then.
+        </Callout>
       )}
       {reconnecting && (
-        <p role="status" className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
-          <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+        <Callout tone="warning" icon={RotateCcwIcon}>
           The server is restarting after the restore. Waiting for it to reconnect…
-        </p>
+        </Callout>
       )}
 
-      <form onSubmit={saveConfig}>
-        <Card className="shadow-none">
-          <CardHeader className="border-b border-border">
-            <CardTitle className="flex items-center gap-2">
-              <DatabaseBackup className="size-4 text-muted-foreground" />
-              Backup schedule
-            </CardTitle>
-            <CardDescription>
-              Backups contain the PostgreSQL database, including settings and stored credentials, plus configuration
-              files. Media, downloads, and posters are excluded.
-            </CardDescription>
-          </CardHeader>
+      <form onSubmit={saveConfig} className="space-y-4">
+        <Card>
+          <CardHeading
+            icon={DatabaseBackupIcon}
+            title="Backup schedule"
+            description="Backups contain the PostgreSQL database, including settings and stored credentials, plus configuration files. Media, downloads, and posters are excluded."
+            action={<Badge variant={draft.scheduleEnabled ? 'success' : 'neutral'}>{draft.scheduleEnabled ? 'Automatic' : 'Manual only'}</Badge>}
+          />
           <CardContent className="gap-4">
-            <Checkbox
+            <Switch
               id="backup-schedule"
               label="Create backups automatically"
               description="One backup per interval; older automatic and manual backups are removed by retention."
               checked={draft.scheduleEnabled}
               onChange={(scheduleEnabled) => setDraft({ ...draft, scheduleEnabled })}
             />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
-                <label htmlFor="backup-interval" className="text-sm font-medium">
-                  Interval (hours)
-                </label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Interval (hours)" htmlFor="backup-interval">
                 <Input
                   id="backup-interval"
                   type="number"
                   min="1"
                   max="8760"
-                  className="max-w-32"
                   value={draft.intervalHours}
                   onChange={(event) => setDraft({ ...draft, intervalHours: Number(event.target.value) || 0 })}
                 />
-              </div>
-              <div className="space-y-2">
-                <label htmlFor="backup-retention" className="text-sm font-medium">
-                  Keep backups
-                </label>
+              </Field>
+              <Field label="Keep backups" htmlFor="backup-retention" hint="Rollback copies are never removed automatically.">
                 <Input
                   id="backup-retention"
                   type="number"
                   min="1"
                   max="200"
-                  className="max-w-32"
                   value={draft.retentionCount}
                   onChange={(event) => setDraft({ ...draft, retentionCount: Number(event.target.value) || 0 })}
                 />
-                <p className="text-xs text-muted-foreground">Rollback copies are never removed automatically.</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" size="sm" disabled={!dirty || busy !== null}>
-                {busy === 'config' ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Save />}
-                Save schedule
-              </Button>
+              </Field>
             </div>
           </CardContent>
         </Card>
+        <SaveBar dirty={dirty} saving={busy === 'config'} disabled={busy !== null && busy !== 'config'} saveLabel="Save schedule" onDiscard={() => setDraft(config)} />
       </form>
 
-      <Card className="shadow-none">
-        <CardHeader className="border-b border-border">
-          <CardTitle className="flex items-center gap-2">
-            <HardDriveDownload className="size-4 text-muted-foreground" />
-            Backups
-            <Badge variant="outline">{backups.length}</Badge>
-          </CardTitle>
-          <CardDescription>
-            Each backup stores a consistent PostgreSQL dump with a checksummed manifest. Restoring validates the archive,
-            keeps a rollback copy, and recovers the database and saved application settings.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="gap-4">
-          <div className="flex flex-wrap gap-2">
+      <Card className="gap-0 py-0">
+        <div className="space-y-4 py-5">
+          <CardHeading
+            icon={HardDriveDownloadIcon}
+            title="Backups"
+            description="Each backup stores a consistent PostgreSQL dump with a checksummed manifest. Restoring validates the archive, keeps a rollback copy, and recovers the database and saved application settings."
+            action={<Badge variant="neutral">{backups.length}</Badge>}
+          />
+          <div className="flex flex-wrap items-center gap-2 px-5">
             <Button size="sm" disabled={busy !== null} onClick={() => setDialog({ kind: 'create' })}>
-              {busy === 'create' ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <DatabaseBackup />}
+              {busy === 'create' ? <Spinner className="text-current" /> : <DatabaseBackupIcon data-icon="inline-start" />}
               Create backup now
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy !== null}
-              onClick={() => fileInput.current?.click()}
-            >
-              {busy === 'import' ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Upload />}
+            <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()}>
+              {busy === 'import' ? <Spinner className="text-current" /> : <UploadIcon data-icon="inline-start" />}
               Import archive
             </Button>
             <input
@@ -316,44 +315,46 @@ export function BackupPanel() {
                 if (file) void importBackupFile(file)
               }}
             />
-            <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => void refresh()}>
-              <RefreshCw />
+            <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => void refresh()}>
+              <RefreshCwIcon data-icon="inline-start" />
               Refresh
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Uploads up to {formatBytes(maxUploadBytes)} are validated as tar, zip, or gzip archives: entries, checksums,
-            manifest version, and dump format are all checked before anything is stored.
+          <p className="px-5 text-xs leading-relaxed text-muted-foreground">
+            Uploads up to {formatBytes(maxUploadBytes)} are validated as tar, zip, or gzip archives: entries, checksums, manifest version, and dump format are all checked before anything is stored.
           </p>
+        </div>
 
-          {backups.length === 0 && <EmptyState>No backups yet. Create one before changing settings or restoring.</EmptyState>}
-          <ul className="space-y-2">
+        {backups.length === 0 ? (
+          <CardContent className="border-t border-border pt-5 pb-5">
+            <EmptyState compact icon={DatabaseBackupIcon} title="No backups yet" description="Create one before changing settings or restoring." />
+          </CardContent>
+        ) : (
+          <ul className="divide-y divide-border border-t border-border">
             {backups.map((backup) => (
-              <li key={backup.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3">
-                <div className="min-w-48 flex-1">
+              <li key={backup.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
+                <IconTile icon={DatabaseBackupIcon} className="hidden sm:grid" />
+                <div className="min-w-0 flex-1 basis-64">
                   <div className="flex flex-wrap items-center gap-2">
-                    <code className="text-xs">{backup.id}</code>
+                    <code className="max-w-full truncate text-[13px] font-semibold" title={backup.id}>{backup.id}</code>
                     <Badge variant="outline">{originLabels[backup.origin]}</Badge>
                     {backup.problem ? (
                       <Badge variant="destructive">Damaged</Badge>
                     ) : (
-                      <Badge variant="outline" className="border-emerald-500/30 text-emerald-400">
-                        {backup.verified ? 'Verified' : 'Stored'}
-                      </Badge>
+                      <Badge variant="success">{backup.verified ? 'Verified' : 'Stored'}</Badge>
                     )}
                     {backup.rollbackFor && <Badge variant="outline">for {backup.rollbackFor}</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {new Date(backup.createdAt).toLocaleString()} · {formatBytes(backup.bytes)} · database schema{' '}
-                    {backup.schemaVersion}
+                    {new Date(backup.createdAt).toLocaleString()} · <span className="tabular-nums">{formatBytes(backup.bytes)}</span> · database schema {backup.schemaVersion}
                     {backup.serverVersion ? ` · PostgreSQL ${backup.serverVersion}` : ''}
                   </p>
                   {backup.problem && <p className="mt-1 text-xs text-destructive">{backup.problem}</p>}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button asChild size="sm" variant="outline">
                     <a href={operationsApi.downloadUrl(backup.id)} download={`${backup.id}.tar`}>
-                      <Download />
+                      <DownloadIcon data-icon="inline-start" />
                       Download
                     </a>
                   </Button>
@@ -364,91 +365,102 @@ export function BackupPanel() {
                     title={canRestore ? undefined : 'Restoring needs full administration: backups.manage and users.manage'}
                     onClick={() => void openRestore(backup)}
                   >
-                    <RotateCcw />
+                    <RotateCcwIcon data-icon="inline-start" />
                     Restore
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    disabled={busy !== null}
-                    onClick={() => setDialog({ kind: 'delete', backup })}
-                  >
-                    <Trash2 />
+                  <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy !== null} onClick={() => setDialog({ kind: 'delete', backup })}>
+                    <Trash2Icon data-icon="inline-start" />
                     Delete
                   </Button>
                 </div>
               </li>
             ))}
           </ul>
-        </CardContent>
+        )}
       </Card>
 
       <DialogShell
-        active={dialog?.kind === 'create'}
+        open={dialog?.kind === 'create'}
+        onClose={closeDialog}
         title="Create a backup now"
         description="The backup is stored in the managed backup directory on the server."
-        onClose={() => setDialog(null)}
-      >
-        <div className="space-y-4 text-sm">
-          <p>The archive contains:</p>
-          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-            <li>PostgreSQL database: catalogs, configuration, permissions, task history, and stored credentials</li>
-            <li>Configuration files from the data directory</li>
-          </ul>
-          <p>It never contains:</p>
-          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-            <li>Media files and library roots</li>
-            <li>Downloads, posters, and probe caches</li>
-          </ul>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setDialog(null)}>
+        size="sm"
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={closeDialog}>
               Cancel
             </Button>
-            <Button type="button" size="sm" disabled={busy !== null} onClick={() => void createBackup()}>
-              {busy === 'create' ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <DatabaseBackup />}
+            <Button type="button" disabled={busy !== null} onClick={() => void createBackup()}>
+              {busy === 'create' ? <Spinner className="text-current" /> : <DatabaseBackupIcon data-icon="inline-start" />}
               Create backup
             </Button>
-          </div>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <BulletList
+            title="The archive contains"
+            items={['PostgreSQL database: catalogs, configuration, permissions, task history, and stored credentials', 'Configuration files from the data directory']}
+          />
+          <BulletList title="It never contains" items={['Media files and library roots', 'Downloads, posters, and probe caches']} />
         </div>
       </DialogShell>
 
       <DialogShell
-        active={dialog?.kind === 'delete'}
+        open={dialog?.kind === 'delete'}
+        onClose={closeDialog}
         title="Delete this backup?"
-        description={dialog?.kind === 'delete' ? `Backup ${dialog.backup.id} is removed from the server.` : ''}
-        onClose={() => setDialog(null)}
+        description={dialog?.kind === 'delete' ? `Backup ${dialog.backup.id} is removed from the server.` : undefined}
+        size="sm"
+        footer={
+          <>
+            <Button type="button" variant="outline" onClick={closeDialog}>
+              Keep backup
+            </Button>
+            <Button type="button" variant="destructive" disabled={busy !== null} onClick={() => dialog?.kind === 'delete' && void deleteBackup(dialog.backup)}>
+              {busy === 'delete' ? <Spinner className="text-current" /> : <Trash2Icon data-icon="inline-start" />}
+              Delete backup
+            </Button>
+          </>
+        }
       >
         {dialog?.kind === 'delete' && (
-          <div className="space-y-4 text-sm">
-            <p>
-              <code>{dialog.backup.id}</code> was created {new Date(dialog.backup.createdAt).toLocaleString()} and holds{' '}
-              {formatBytes(dialog.backup.bytes)}. Deleting it cannot be undone.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => setDialog(null)}>
-                Keep backup
-              </Button>
-              <Button type="button" variant="destructive" size="sm" disabled={busy !== null} onClick={() => void deleteBackup(dialog.backup)}>
-                {busy === 'delete' ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Trash2 />}
-                Delete {dialog.backup.id}
-              </Button>
-            </div>
-          </div>
+          <Callout tone="warning">
+            <code>{dialog.backup.id}</code> was created {new Date(dialog.backup.createdAt).toLocaleString()} and holds {formatBytes(dialog.backup.bytes)}. Deleting it cannot be undone.
+          </Callout>
         )}
       </DialogShell>
 
       <DialogShell
-        active={dialog?.kind === 'restore'}
+        open={dialog?.kind === 'restore'}
+        onClose={closeDialog}
         title="Restore the database"
-        description={dialog?.kind === 'restore' ? `Replaces the live database with backup ${dialog.backup.id}.` : ''}
-        onClose={() => setDialog(null)}
+        description={dialog?.kind === 'restore' ? `Replaces the live database with backup ${dialog.backup.id}.` : undefined}
+        size="md"
+        footer={
+          dialog?.kind === 'restore' && plan && !result && canRestore ? (
+            <>
+              <Button type="button" variant="outline" onClick={closeDialog}>
+                Cancel
+              </Button>
+              <Button type="button" variant="destructive" disabled={busy !== null || confirm !== dialog.backup.id || !restoreReady} onClick={() => void restoreBackup(dialog.backup)}>
+                {busy === 'restore' ? <Spinner className="text-current" /> : <RotateCcwIcon data-icon="inline-start" />}
+                Restore database
+              </Button>
+            </>
+          ) : (
+            <Button type="button" variant="outline" onClick={closeDialog}>
+              Close
+            </Button>
+          )
+        }
       >
         {dialog?.kind === 'restore' && (
-          <div className="space-y-4 text-sm">
-            {busy === 'plan' && <LoadingNote>Validating the backup…</LoadingNote>}
+          <div className="space-y-4 text-[13px]">
+            {busy === 'plan' && <LoadingState>Validating the backup…</LoadingState>}
             {plan && (
               <>
-                <ul className="space-y-1">
+                <ul className="well space-y-2 p-4">
                   <PlanRow ok={plan.checksumVerified} label="Archive checksums verified" />
                   <PlanRow ok={plan.schemaCompatible} label={`Schema version ${plan.backup.schemaVersion} fits this server (${plan.currentSchemaVersion})`} />
                   <PlanRow ok={plan.willCreateRollbackBackup} label="A rollback copy of the current database is created first" />
@@ -456,110 +468,51 @@ export function BackupPanel() {
                   <PlanRow ok={plan.quiesceConfigured} label="Automation can be paused during the restore" />
                   <PlanRow
                     ok={plan.requiresRestart}
-                    label={
-                      plan.autoRestart
-                        ? 'The server restarts and reconnects automatically afterwards'
-                        : 'A server restart is required afterwards'
-                    }
+                    label={plan.autoRestart ? 'The server restarts and reconnects automatically afterwards' : 'A server restart is required afterwards'}
                     warn={!plan.autoRestart}
                   />
                 </ul>
                 {plan.warnings && plan.warnings.length > 0 && (
-                  <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <Callout tone="warning">
                     {plan.warnings.map((warning) => (
                       <p key={warning}>{warning}</p>
                     ))}
-                  </div>
+                  </Callout>
                 )}
-                <div className="rounded-md border border-border p-3 text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">Included in this archive</p>
-                  <ul className="mt-1 list-disc space-y-1 pl-4">
-                    {plan.backup.included.map((entry) => (
-                      <li key={entry}>{entry}</li>
-                    ))}
-                  </ul>
-                  <p className="mt-2 font-medium text-foreground">Not included</p>
-                  <ul className="mt-1 list-disc space-y-1 pl-4">
-                    {plan.backup.excluded.map((entry) => (
-                      <li key={entry}>{entry}</li>
-                    ))}
-                  </ul>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <BulletList title="Included in this archive" items={plan.backup.included} />
+                  <BulletList title="Not included" items={plan.backup.excluded} />
                 </div>
                 {result ? (
-                  <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
-                    <p className="font-medium text-emerald-300">Restore finished in {result.durationSeconds.toFixed(1)}s</p>
-                    {result.rollbackBackupId && (
-                      <p>
-                        Rollback copy: <code>{result.rollbackBackupId}</code>
-                      </p>
-                    )}
+                  <Callout tone="success" title={`Restore finished in ${result.durationSeconds.toFixed(1)}s`}>
+                    {result.rollbackBackupId && <p>Rollback copy: <code>{result.rollbackBackupId}</code></p>}
                     {(result.notes ?? []).map((note) => (
-                      <p key={note} className="text-muted-foreground">
-                        {note}
-                      </p>
+                      <p key={note}>{note}</p>
                     ))}
                     {result.autoRestart && reconnecting && (
-                      <p className="flex items-center gap-2 text-amber-200">
-                        <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                      <p className="flex items-center gap-2">
+                        <Spinner className="text-current" />
                         Waiting for the restarted server to reconnect…
                       </p>
                     )}
-                  </div>
+                  </Callout>
                 ) : !canRestore ? (
-                  <p className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
-                    <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-                    Restoring needs full administration (backups.manage and users.manage) in a signed-in browser
-                    session, because it replaces accounts, sessions, and stored credentials.
-                  </p>
+                  <Callout tone="warning">
+                    Restoring needs full administration (backups.manage and users.manage) in a signed-in browser session, because it replaces accounts, sessions, and stored credentials.
+                  </Callout>
                 ) : (
                   <>
-                    <p className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-destructive">
-                      <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                    <Callout tone="danger" title="This replaces the live database">
                       {plan.autoRestart
-                        ? 'This replaces the live database. The server restarts and reconnects automatically; sessions that were created after this backup are signed out.'
-                        : 'This replaces the live database. Every service must be restarted afterwards.'}
-                    </p>
-                    <p className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-                      Restore only backups from a server you trust. This replaces accounts, sessions, API tokens,
-                      and provider credentials, and executes the database commands in the archive.
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Application settings are restored from the database. Extra configuration files in the archive
-                      are available for manual recovery and are not written over files on this server.
-                    </p>
-                    <div className="space-y-2">
-                      <label htmlFor="restore-confirm" className="text-sm font-medium">
-                        Type <code>{dialog.backup.id}</code> to confirm
-                      </label>
-                      <Input
-                        id="restore-confirm"
-                        value={confirm}
-                        autoComplete="off"
-                        onChange={(event) => setConfirm(event.target.value)}
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <Button type="button" variant="outline" size="sm" onClick={() => setDialog(null)}>
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        disabled={
-                          busy !== null ||
-                          confirm !== dialog.backup.id ||
-                          !plan.checksumVerified ||
-                          !plan.schemaCompatible ||
-                          !plan.liveRestoreEnabled ||
-                          !plan.quiesceConfigured
-                        }
-                        onClick={() => void restoreBackup(dialog.backup)}
-                      >
-                        {busy === 'restore' ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <RotateCcw />}
-                        Restore database
-                      </Button>
-                    </div>
+                        ? 'The server restarts and reconnects automatically; sessions that were created after this backup are signed out.'
+                        : 'Every service must be restarted afterwards.'}
+                    </Callout>
+                    <Callout tone="warning">
+                      Restore only backups from a server you trust. This replaces accounts, sessions, API tokens, and provider credentials, and executes the database commands in the archive. Application settings are restored from the database; extra configuration files in the archive are available for manual recovery and are not written over files on this server.
+                    </Callout>
+                    <Field label={<>Type <code>{dialog.backup.id}</code> to confirm</>} htmlFor="restore-confirm">
+                      <Input id="restore-confirm" value={confirm} autoComplete="off" className="font-mono text-xs" onChange={(event) => setConfirm(event.target.value)} />
+                    </Field>
                   </>
                 )}
               </>
@@ -568,23 +521,5 @@ export function BackupPanel() {
         )}
       </DialogShell>
     </div>
-  )
-}
-
-function PlanRow({ ok, label, warn }: { ok: boolean; label: string; warn?: boolean }) {
-  return (
-    <li className="flex items-center gap-2">
-      <span
-        aria-hidden="true"
-        className={
-          ok
-            ? warn
-              ? 'size-2 rounded-full bg-amber-400'
-              : 'size-2 rounded-full bg-emerald-400'
-            : 'size-2 rounded-full bg-destructive'
-        }
-      />
-      <span className={ok ? '' : 'text-destructive'}>{label}</span>
-    </li>
   )
 }
