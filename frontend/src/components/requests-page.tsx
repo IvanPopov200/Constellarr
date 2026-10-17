@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ExternalLink, Inbox, LoaderCircle, Plus, RefreshCw, Search, ThumbsUp } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { ExternalLink, Inbox, Plus, RefreshCw, Search, SearchX, ThumbsUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { Callout, EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
-import { DeliveryProgress, EmptyNote, ErrorNote, LoadingNote, MediaBadge, Notice, RequestStatusBadge, Choice } from '@/components/requests-shared'
+import { PageHeader, Toolbar } from '@/components/ui/page'
+import { Poster } from '@/components/ui/poster'
+import { Segmented } from '@/components/ui/tabs'
+import { Select } from '@/components/ui/select'
+import { DeliveryProgress, MediaBadge, RequestStatusBadge } from '@/components/requests-shared'
+import { libraryHref, posterAspect } from '@/components/requests-media'
 import { NewRequestDialog } from '@/components/requests-new-dialog'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import {
-  catalogHref,
   catalogLabel,
   discoveryApi,
   displayName,
@@ -19,18 +23,24 @@ import {
   type MediaRequest,
   type RequestList,
 } from '@/lib/discovery-api'
+import { cn } from 'cn'
 
 const statusFilters = [
   { value: 'open', label: 'Open' },
-  { value: 'all', label: 'All' },
-  { value: 'pending', label: 'Pending' },
   { value: 'approved', label: 'Approved' },
   { value: 'available', label: 'Available' },
   { value: 'rejected', label: 'Rejected' },
-  { value: 'cancelled', label: 'Cancelled' },
-]
+  { value: 'all', label: 'All' },
+] as const
+
+type StatusFilter = (typeof statusFilters)[number]['value']
 
 const openStatuses = new Set(['pending', 'approving', 'approved'])
+
+function inFilter(status: string, filter: StatusFilter) {
+  if (filter === 'all') return true
+  return filter === 'open' ? openStatuses.has(status) : status === filter
+}
 
 export function RequestsPage() {
   const { user } = useAuth()
@@ -42,7 +52,7 @@ export function RequestsPage() {
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [approving, setApproving] = useState('')
-  const [statusFilter, setStatusFilter] = useState('open')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('open')
   const [typeFilter, setTypeFilter] = useState('')
   const [query, setQuery] = useState('')
 
@@ -79,11 +89,12 @@ export function RequestsPage() {
   const types = useMemo(() => list?.types ?? [], [list])
   const canApprove = Boolean(list?.canApprove)
   const permissions = list?.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false }
+  const canCreate = types.length > 0 && permissions.requestsWrite
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return requests.filter((request) => {
-      if (statusFilter === 'open' ? !openStatuses.has(request.status) : statusFilter !== 'all' && request.status !== statusFilter) return false
+      if (!inFilter(request.status, statusFilter)) return false
       if (typeFilter && request.mediaType !== typeFilter) return false
       if (!needle) return true
       const requester = displayName(request.userId, request.userName, currentUserId, 'Unknown user')
@@ -94,15 +105,14 @@ export function RequestsPage() {
     })
   }, [requests, statusFilter, typeFilter, query, currentUserId])
 
-  const counts = useMemo(() => {
-    const summary = { open: 0, available: 0, rejected: 0 }
-    for (const request of requests) {
-      if (openStatuses.has(request.status)) summary.open++
-      if (request.status === 'available') summary.available++
-      if (request.status === 'rejected') summary.rejected++
-    }
-    return summary
-  }, [requests])
+  const filterOptions = useMemo(
+    () =>
+      statusFilters.map(({ value, label }) => {
+        const count = requests.filter((request) => inFilter(request.status, value)).length
+        return { value, label, count }
+      }),
+    [requests],
+  )
 
   async function quickApprove(request: MediaRequest) {
     setApproving(request.id)
@@ -120,156 +130,120 @@ export function RequestsPage() {
     }
   }
 
+  function clearFilters() {
+    setStatusFilter('all')
+    setTypeFilter('')
+    setQuery('')
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Requests</h1>
-          <p className="text-sm text-muted-foreground">
-            {canApprove
-              ? 'Review every request, then approve with the library destination or reject with a reason.'
-              : 'Ask for a movie, show, or album and follow it until it is available in the library.'}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => void reload()} disabled={loading}>
-            {loading ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-            Refresh
-          </Button>
-          <Button size="sm" onClick={() => setCreating(true)} disabled={types.length === 0 || !permissions.requestsWrite}>
-            <Plus />
-            New request
-          </Button>
-        </div>
-      </header>
-
-      {error && <ErrorNote onRetry={() => void reload()}>{error}</ErrorNote>}
-      {notice && <Notice>{notice}</Notice>}
-
-      {types.length === 0 && !loading && !error && (
-        <EmptyNote>No media type is configured yet. Connect a metadata provider or the music library first.</EmptyNote>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
-          <Badge variant="outline">{counts.open} open</Badge>
-          <Badge variant="outline" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
-            {counts.available} available
-          </Badge>
-          {counts.rejected > 0 && <Badge variant="outline">{counts.rejected} rejected</Badge>}
-        </span>
-        <span className="flex flex-1 flex-wrap items-center justify-end gap-2">
-          <Choice value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by status">
-            {statusFilters.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </Choice>
-          <Choice value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filter by media type">
-            <option value="">All media</option>
-            {types.map((type) => (
-              <option key={type} value={type}>
-                {mediaTypeLabel(type)}
-              </option>
-            ))}
-          </Choice>
-          <div className="relative">
-            <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search requests"
-              aria-label="Search requests"
-              className="w-56 pl-8"
-            />
-          </div>
-        </span>
-      </div>
-
-      {loading && requests.length === 0 && <LoadingNote>Loading requests…</LoadingNote>}
-      {!loading && !error && requests.length === 0 && (
-        <Card className="shadow-none">
-          <CardContent className="items-start gap-3 py-6">
-            <Inbox className="size-5 text-muted-foreground" aria-hidden="true" />
-            <p className="text-sm text-muted-foreground">
-              Nothing requested yet. Search for a title and the approver queue takes it from there.
-            </p>
-            <Button size="sm" variant="outline" onClick={() => setCreating(true)} disabled={types.length === 0 || !permissions.requestsWrite}>
-              <Plus />
+      <PageHeader
+        eyebrow="Discover"
+        icon={Inbox}
+        title="Requests"
+        description={
+          canApprove
+            ? 'Review every request, then approve with the library destination or reject with a reason.'
+            : 'Ask for a movie, show, or album and follow it until it is available in the library.'
+        }
+        actions={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={loading}>
+              {loading ? <Spinner className="text-current" /> : <RefreshCw data-icon="inline-start" />}
+              Refresh
+            </Button>
+            <Button size="sm" onClick={() => setCreating(true)} disabled={!canCreate}>
+              <Plus data-icon="inline-start" />
               New request
             </Button>
-          </CardContent>
+          </>
+        }
+      />
+
+      {error && <ErrorNote onRetry={() => void reload()}>{error}</ErrorNote>}
+      {notice && <Callout tone="success">{notice}</Callout>}
+      {types.length === 0 && !loading && !error && (
+        <Callout tone="warning">No media type is configured yet. Connect a metadata provider or the music library first.</Callout>
+      )}
+
+      {(loading || requests.length > 0) && (
+        <Toolbar className="gap-x-3 gap-y-2.5">
+          <Segmented
+            label="Filter by status"
+            options={filterOptions}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            className="scrollbar-none max-w-full overflow-x-auto"
+          />
+          <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filter by media type" className="w-full sm:w-36">
+              <option value="">All media</option>
+              {types.map((type) => (
+                <option key={type} value={type}>
+                  {mediaTypeLabel(type)}
+                </option>
+              ))}
+            </Select>
+            <div className="relative w-full sm:w-56">
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search requests"
+                aria-label="Search requests"
+                className="pl-9"
+              />
+            </div>
+          </div>
+        </Toolbar>
+      )}
+
+      {loading && requests.length === 0 && <RowsSkeleton />}
+      {!loading && !error && requests.length === 0 && (
+        <EmptyState
+          icon={Inbox}
+          title="No requests yet"
+          description="Search for a title and the approver queue takes it from there."
+          action={
+            <Button size="sm" onClick={() => setCreating(true)} disabled={!canCreate}>
+              <Plus data-icon="inline-start" />
+              New request
+            </Button>
+          }
+        />
+      )}
+      {!loading && requests.length > 0 && filtered.length === 0 && (
+        <EmptyState
+          compact
+          icon={SearchX}
+          title="No requests match these filters"
+          action={
+            <Button size="sm" variant="outline" onClick={clearFilters}>
+              Show all requests
+            </Button>
+          }
+        />
+      )}
+
+      {filtered.length > 0 && (
+        <Card className="gap-0 py-0">
+          <ul className="divide-y divide-border">
+            {filtered.map((request) => (
+              <RequestRow
+                key={request.id}
+                request={request}
+                requester={displayName(request.userId, request.userName, currentUserId, 'Unknown user')}
+                decider={displayName(request.decidedBy, request.decidedByName, currentUserId, 'Unknown user')}
+                canApprove={canApprove}
+                approving={approving === request.id}
+                onOpen={() => setSelected(request.id)}
+                onApprove={() => void quickApprove(request)}
+              />
+            ))}
+          </ul>
         </Card>
       )}
-      {!loading && requests.length > 0 && filtered.length === 0 && <EmptyNote>No requests match these filters.</EmptyNote>}
-
-      <ul className="space-y-3">
-        {filtered.map((request) => {
-          const catalog = catalogHref(request.mediaType, request.libraryId)
-          return (
-            <li key={request.id}>
-              <Card className="shadow-none">
-                <CardContent className="gap-3">
-                  <div className="flex flex-wrap items-start gap-3">
-                    {request.poster ? (
-                      <img src={request.poster} alt="" loading="lazy" className="h-20 w-14 shrink-0 rounded object-cover" />
-                    ) : (
-                      <span className="h-20 w-14 shrink-0 rounded bg-muted" aria-hidden="true" />
-                    )}
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">{request.title}</span>
-                        {request.year > 0 && <span className="text-xs text-muted-foreground">{request.year}</span>}
-                        <RequestStatusBadge status={request.status} />
-                        <MediaBadge type={request.mediaType} />
-                      </div>
-                      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        <span>{displayName(request.userId, request.userName, currentUserId, 'Unknown user')}</span>
-                        <span>{relativeAge(request.createdAt)}</span>
-                      </p>
-                      {request.message && <p className="text-sm">{request.message}</p>}
-                      {request.decisionNote && (
-                        <p className="text-xs text-muted-foreground">
-                          {request.decidedBy
-                            ? `${displayName(request.decidedBy, request.decidedByName, currentUserId, 'Unknown user')}: `
-                            : ''}
-                          {request.decisionNote}
-                        </p>
-                      )}
-                      {(request.status === 'approved' || request.status === 'available') && <DeliveryProgress delivery={request.delivery} />}
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {catalog && (
-                        <Button asChild size="sm" variant="ghost">
-                          <a href={catalog}>
-                            <ExternalLink data-icon="inline-start" />
-                            {catalogLabel(request.mediaType)}
-                          </a>
-                        </Button>
-                      )}
-                      <Button size="sm" variant="outline" onClick={() => setSelected(request.id)}>
-                        Details
-                      </Button>
-                      {canApprove && request.status === 'pending' && (
-                        <Button
-                          size="sm"
-                          title="Approve with monitoring; use Details to pick a profile, root folder, or turn monitoring off."
-                          disabled={approving === request.id}
-                          onClick={() => void quickApprove(request)}
-                        >
-                          {approving === request.id ? <LoaderCircle className="animate-spin" /> : <ThumbsUp />}
-                          Approve
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </li>
-          )
-        })}
-      </ul>
 
       {creating && permissions.requestsWrite && (
         <NewRequestDialog
@@ -293,5 +267,104 @@ export function RequestsPage() {
         />
       )}
     </div>
+  )
+}
+
+function RequestRow({ request, requester, decider, canApprove, approving, onOpen, onApprove }: {
+  request: MediaRequest
+  requester: string
+  decider: string
+  canApprove: boolean
+  approving: boolean
+  onOpen: () => void
+  onApprove: () => void
+}) {
+  const library = libraryHref(request.mediaType, request.libraryId)
+  const showApprove = canApprove && request.status === 'pending'
+  return (
+    <li className="relative flex gap-3.5 px-4 py-3.5 transition-colors hover:bg-white/[0.025] sm:gap-4 sm:px-5">
+      <Poster
+        src={request.poster}
+        title={request.title}
+        kind={request.mediaType}
+        className={cn('w-12 shrink-0 self-start rounded-md ring-1 ring-white/[0.08] sm:w-14', posterAspect(request.mediaType))}
+      />
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-[14.5px] leading-snug font-semibold">
+              <button
+                type="button"
+                onClick={onOpen}
+                className="text-left outline-none after:absolute after:inset-0 hover:underline hover:decoration-white/30 hover:underline-offset-4 focus-visible:after:ring-2 focus-visible:after:ring-ring/60 focus-visible:after:ring-inset"
+              >
+                {request.title}
+                {request.year > 0 && <span className="ml-2 font-normal text-muted-foreground tabular-nums">{request.year}</span>}
+              </button>
+            </h3>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+              <MediaBadge type={request.mediaType} />
+              <span aria-hidden="true">·</span>
+              <span>{requester}</span>
+              <span aria-hidden="true">·</span>
+              <span>{relativeAge(request.createdAt)}</span>
+            </p>
+          </div>
+          <RequestStatusBadge status={request.status} />
+        </div>
+        {request.message && <p className="line-clamp-2 text-[13px] leading-relaxed text-foreground/80">{request.message}</p>}
+        {request.decisionNote && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {decider && <span className="font-semibold text-foreground/80">{decider}: </span>}
+            {request.decisionNote}
+          </p>
+        )}
+        {(request.status === 'approved' || request.status === 'available') && <DeliveryProgress delivery={request.delivery} className="max-w-md" />}
+        {(showApprove || library) && (
+          <div className="relative z-10 flex flex-wrap items-center gap-2 pt-1">
+            {showApprove && (
+              <Button
+                size="sm"
+                variant="outline"
+                title="Approve with monitoring; open the request to pick a profile, root folder, or turn monitoring off."
+                disabled={approving}
+                onClick={onApprove}
+              >
+                {approving ? <Spinner className="text-current" /> : <ThumbsUp data-icon="inline-start" />}
+                Approve
+              </Button>
+            )}
+            {library && (
+              <Button asChild size="sm" variant="ghost" className={cn(!showApprove && '-ml-3')}>
+                <a href={library}>
+                  <ExternalLink data-icon="inline-start" />
+                  {catalogLabel(request.mediaType)}
+                </a>
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function RowsSkeleton() {
+  return (
+    <Card className="gap-0 py-0" aria-busy="true">
+      <p role="status" className="sr-only">Loading requests…</p>
+      <ul className="divide-y divide-border">
+        {[0, 1, 2].map((row) => (
+          <li key={row} className="flex gap-4 px-5 py-3.5">
+            <Skeleton className="aspect-[2/3] w-14 shrink-0 rounded-md" />
+            <div className="flex-1 space-y-2.5 pt-1">
+              <Skeleton className="h-4 w-48 max-w-full" />
+              <Skeleton className="h-3 w-64 max-w-full" />
+              <Skeleton className="h-3 w-40 max-w-full" />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card>
   )
 }

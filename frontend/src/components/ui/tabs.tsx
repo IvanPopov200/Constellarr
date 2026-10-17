@@ -148,7 +148,7 @@ function Segmented<T extends string>({
   className,
 }: {
   label: string
-  options: { value: T; label: string; icon?: LucideIcon; iconOnly?: boolean }[]
+  options: { value: T; label: string; icon?: LucideIcon; iconOnly?: boolean; count?: number }[]
   value: T
   onChange: (value: T) => void
   size?: "default" | "sm"
@@ -184,6 +184,7 @@ function Segmented<T extends string>({
           >
             {Icon && <Icon aria-hidden="true" className="size-3.5" />}
             {!option.iconOnly && option.label}
+            {option.count !== undefined && option.count > 0 && <Count value={option.count} active={active} />}
           </button>
         )
       })}

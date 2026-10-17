@@ -4,7 +4,7 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/feedback"
 
-// Sticky footer for settings forms. It lifts and highlights when there are unsaved changes.
+// Footer for settings forms. It sticks to the viewport and highlights only while there are unsaved changes.
 function SaveBar({
   dirty,
   saving = false,
@@ -29,8 +29,8 @@ function SaveBar({
   return (
     <div
       className={cn(
-        "sticky bottom-[calc(96px+env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 transition-[background-color,border-color,box-shadow] duration-200 lg:bottom-4",
-        dirty ? "border-primary/30 bg-popover/95 shadow-overlay backdrop-blur-md" : "border-transparent bg-transparent",
+        "z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 transition-[background-color,border-color,box-shadow] duration-200",
+        dirty ? "sticky bottom-[calc(96px+env(safe-area-inset-bottom))] border-primary/30 bg-popover/95 shadow-overlay backdrop-blur-md lg:bottom-4" : "border-transparent bg-transparent",
         className,
       )}
     >
