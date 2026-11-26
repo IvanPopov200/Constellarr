@@ -6,7 +6,7 @@ import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { musicApi, type Album, type MusicRelease } from '@/lib/music-api'
 import { isActive, useReturnFocus } from '@/components/music-shared'
-import { BusyButton, SourceError } from '@/components/music-ui'
+import { SourceError } from '@/components/music-ui'
 
 function describe(release: MusicRelease) {
   const { decision } = release
@@ -104,7 +104,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
                     )}
                   </div>
                   {canWrite && (
-                    <BusyButton
+                    <Button
                       size="sm"
                       variant={confirm ? 'destructive' : isBest ? 'default' : 'outline'}
                       className="min-w-24 shrink-0 self-start"
@@ -114,7 +114,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
                       onClick={() => void grab(release)}
                     >
                       {confirm ? 'Confirm' : 'Download'}
-                    </BusyButton>
+                    </Button>
                   )}
                 </li>
               )

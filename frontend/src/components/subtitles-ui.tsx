@@ -1,9 +1,8 @@
 /* eslint-disable react-refresh/only-export-components -- shared subtitle labels and helpers live beside the shared subtitle components. */
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { ChevronRightIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/feedback'
 import { Poster } from '@/components/ui/poster'
 import { ProgressBar } from '@/components/ui/progress'
 import {
@@ -144,15 +143,6 @@ export function languageOptions(extra: string[] = []) {
 }
 
 // Swaps the label for a centred spinner while busy, so the button keeps its width and its accessible name.
-export function BusyButton({ busy, children, disabled, ...props }: ComponentProps<typeof Button> & { busy: boolean }) {
-  return (
-    <Button {...props} disabled={disabled || busy} aria-busy={busy || undefined}>
-      <span className={cn('inline-flex items-center gap-[inherit]', busy && 'opacity-0')}>{children}</span>
-      {busy && <Spinner className="absolute inset-0 m-auto text-current" />}
-    </Button>
-  )
-}
-
 export function Thumb({ video, className }: { video: SubtitleVideo; className?: string }) {
   return (
     <Poster

@@ -224,8 +224,7 @@ export function MovieDetail({
               Unsaved changes
             </p>
             <Button variant="ghost" disabled={saving} onClick={() => setForm(formOf(movie))}>Discard</Button>
-            <Button disabled={saving} onClick={() => void save()}>
-              {saving && <Spinner className="text-current" />}
+            <Button onClick={() => void save()} busy={saving}>
               Save
             </Button>
           </>
@@ -383,13 +382,11 @@ export function MovieDetail({
               {present && (
                 <FieldGroup title="File names">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" variant="outline" size="sm" disabled={renaming !== null} onClick={() => void runRename(true)}>
-                      {renaming === 'preview' && <Spinner className="text-current" />}
+                    <Button type="button" variant="outline" size="sm" disabled={renaming !== null} onClick={() => void runRename(true)} busy={renaming === 'preview'}>
                       Preview rename
                     </Button>
                     {rename && !rename.applied && rename.files.length > 0 && (
-                      <Button type="button" size="sm" disabled={renaming !== null} onClick={() => void runRename(false)}>
-                        {renaming === 'apply' && <Spinner className="text-current" />}
+                      <Button type="button" size="sm" disabled={renaming !== null} onClick={() => void runRename(false)} busy={renaming === 'apply'}>
                         Rename {pluralize(rename.files.length, 'file')}
                       </Button>
                     )}

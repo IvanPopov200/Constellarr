@@ -12,7 +12,7 @@ import { Segmented, Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { SubtitleDetailDialog } from '@/components/subtitles-detail'
 import { SubtitleSettings } from '@/components/subtitles-settings'
-import { BusyButton, HistoryRow, JobLine, Thumb, VideoRow, activeJob, jobKindLabel, languageList, plural, variantText, videoTitle } from '@/components/subtitles-ui'
+import { HistoryRow, JobLine, Thumb, VideoRow, activeJob, jobKindLabel, languageList, plural, variantText, videoTitle } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import {
   relativeTime,
@@ -246,9 +246,9 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
         title="Subtitles"
         actions={
           canWrite && (
-            <BusyButton variant="outline" busy={scanning} onClick={scan}>
+            <Button variant="outline" busy={scanning} onClick={scan}>
               Scan library
-            </BusyButton>
+            </Button>
           )
         }
       />
@@ -326,7 +326,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
                 <EmptyState
                   title="No videos yet"
                   description="Imported movies and episodes appear here."
-                  action={canWrite && <BusyButton size="sm" variant="outline" busy={scanning} onClick={scan}>Scan library</BusyButton>}
+                  action={canWrite && <Button size="sm" variant="outline" busy={scanning} onClick={scan}>Scan library</Button>}
                 />
               )
             ) : (

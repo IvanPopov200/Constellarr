@@ -3,7 +3,7 @@ import type { Resource, ServiceResult, SettingsDocument } from '@/components/set
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Callout, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { SaveBar } from '@/components/ui/save-bar'
 
 // The form for one settings page: Enter saves, the save bar appears only with unsaved changes, and leaving asks first.
@@ -106,13 +106,12 @@ function LeaveGuard({ doc, active }: { doc: SettingsDocument; active: boolean })
           <Button type="button" variant="outline" autoFocus onClick={() => close('origin')}>Keep editing</Button>
           <Button
             type="button"
-            disabled={doc.saving}
+            busy={doc.saving}
             onClick={async () => {
               if (await doc.save()) go()
               else close('error')
             }}
           >
-            {doc.saving && <Spinner className="text-current" />}
             Save
           </Button>
         </>
@@ -169,10 +168,9 @@ export function ServiceStatus<S, D>({ doc, service, resource, fields, configured
           size="sm"
           disabled={doc.testing !== '' || doc.saving}
           onClick={() => doc.test(service, run, dirty ? () => resource.commit(fields) : undefined)}
-          className="relative"
+          busy={busy}
         >
-          <span className={busy ? 'invisible' : undefined}>{dirty ? 'Save and test' : 'Test'}</span>
-          {busy && <Spinner className="absolute text-current" />}
+          {dirty ? 'Save and test' : 'Test'}
         </Button>
       )}
     </div>

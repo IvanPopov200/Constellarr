@@ -16,7 +16,7 @@ import { SaveBar } from '@/components/ui/save-bar'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
-import { BusyButton, languageName, languageOptions, plural } from '@/components/subtitles-ui'
+import { languageName, languageOptions, plural } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import {
@@ -109,9 +109,9 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <BusyButton type="submit" form="subtitle-profile-form" busy={saving} disabled={!draft.name.trim() || languages.length === 0 || !draft.cutoff}>
+          <Button type="submit" form="subtitle-profile-form" busy={saving} disabled={!draft.name.trim() || languages.length === 0 || !draft.cutoff}>
             Save profile
-          </BusyButton>
+          </Button>
         </>
       }
     >
@@ -407,9 +407,9 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
               <PlusIcon data-icon="inline-start" />
               Add provider
             </Button>
-            <BusyButton variant="outline" size="sm" busy={testing} disabled={providers.length === 0 || saving || invalid.length > 0} onClick={test}>
+            <Button variant="outline" size="sm" busy={testing} disabled={providers.length === 0 || saving || invalid.length > 0} onClick={test}>
               {dirty ? 'Save and test' : 'Test connection'}
-            </BusyButton>
+            </Button>
           </div>
         </SettingsSection>
 

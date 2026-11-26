@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { SearchInput } from '@/components/ui/search-input'
 import { toast } from '@/components/ui/toast'
 import { pluralize } from '@/components/movies-model'
@@ -65,8 +65,7 @@ export function ReleaseSearch({ jobs, onDownload }: { jobs: Job[]; onDownload: (
         }}
       >
         <SearchInput aria-label="Release name" value={query} onValueChange={setQuery} placeholder="Release name or keywords" autoComplete="off" spellCheck={false} maxLength={256} className="min-w-0 flex-1" />
-        <Button type="submit" variant="outline" className="w-[92px]" disabled={!query.trim() || loading}>
-          {loading && <Spinner className="text-current" />}
+        <Button type="submit" variant="outline" className="w-[92px]" disabled={!query.trim() || loading} busy={loading}>
           Search
         </Button>
       </form>

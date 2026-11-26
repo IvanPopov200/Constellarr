@@ -10,7 +10,7 @@ import { NumberInput } from '@/components/ui/number-input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { ToggleChip } from '@/components/ui/toggle-chip'
-import { BusyButton, JobLine, languageName, languageOptions, plural, variantText } from '@/components/subtitles-ui'
+import { JobLine, languageName, languageOptions, plural, variantText } from '@/components/subtitles-ui'
 import { CueTable, OutputList, cueSummary, pairCues, parseCues, useSubtitleText } from '@/components/subtitles-review'
 import { errorMessage } from '@/lib/api'
 import {
@@ -71,9 +71,9 @@ function replacing(earlier: SubtitleOutput[]) {
 // Starts the job directly while reviewing; asks first when the result would overwrite the file.
 function RunButton({ review, file, label, busy, disabled, onRun }: { review: boolean; file: string; label: string; busy: boolean; disabled: boolean; onRun: () => void }) {
   const button = (
-    <BusyButton busy={busy} disabled={disabled} onClick={review ? onRun : undefined}>
+    <Button busy={busy} disabled={disabled} onClick={review ? onRun : undefined}>
       {review ? label : `${label} and save`}
-    </BusyButton>
+    </Button>
   )
   if (review) return button
   return (
@@ -193,9 +193,9 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
               </option>
             ))}
           </Select>
-          <BusyButton size="sm" className="ml-auto pointer-coarse:h-11" busy={searching} disabled={languages.length === 0 || providerReady === false} onClick={search}>
+          <Button size="sm" className="ml-auto pointer-coarse:h-11" busy={searching} disabled={languages.length === 0 || providerReady === false} onClick={search}>
             {results === null ? 'Search' : 'Search again'}
-          </BusyButton>
+          </Button>
         </div>
       </div>
       {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
@@ -234,7 +234,7 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
                   <span title="Match score" className="figures w-9 shrink-0 text-right text-[13px] text-muted-foreground">
                     {result.score}
                   </span>
-                  <BusyButton
+                  <Button
                     size="sm"
                     variant="outline"
                     className="pointer-coarse:h-11"
@@ -256,7 +256,7 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
                     }}
                   >
                     Download
-                  </BusyButton>
+                  </Button>
                 </li>
               )
             })}
@@ -509,13 +509,13 @@ export function TranslatePanel({
       </div>
       <p className="text-[13px] text-muted-foreground">Timing is kept; every translated line waits for your review.</p>
       <TaskFooter task="translate" ctx={ctx}>
-        <BusyButton
+        <Button
           busy={ctx.job?.task === 'translate'}
           disabled={Boolean(reason) || ctx.job !== null}
           onClick={() => ctx.run('translate', 'Translation', () => subtitlesApi.translate(ctx.kind, ctx.id, { path, language: target, sourceLanguage: source?.language }), earlier)}
         >
           {earlier.length > 0 ? 'Replace result' : 'Translate'}
-        </BusyButton>
+        </Button>
         <Reason>{reason || replacing(earlier)}</Reason>
       </TaskFooter>
     </div>

@@ -76,8 +76,7 @@ export function AddTorrentDialog({ open, onClose, onAdded }: { open: boolean; on
           <Button type="button" variant="ghost" onClick={close} disabled={busy !== null}>
             Cancel
           </Button>
-          <Button type="submit" form="add-torrent" disabled={busy !== null || !magnet.trim()}>
-            {busy === 'magnet' && <Spinner className="text-current" />}
+          <Button type="submit" form="add-torrent" disabled={busy !== null || !magnet.trim()} busy={busy === 'magnet'}>
             Add magnet
           </Button>
         </>

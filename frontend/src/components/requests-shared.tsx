@@ -1,6 +1,4 @@
-import type * as React from 'react'
 import { cn } from 'cn'
-import { Spinner } from '@/components/ui/feedback'
 import { Poster } from '@/components/ui/poster'
 import { mediaStyles, posterAspect } from '@/components/requests-media'
 import { mediaTypeLabel, type MediaType } from '@/lib/discovery-api'
@@ -12,16 +10,6 @@ export function MediaKind({ type, label = mediaTypeLabel(type), className }: { t
       <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', mediaStyles[type].dot)} />
       <span className="truncate">{label}</span>
     </span>
-  )
-}
-
-// Keeps a button's width while its action runs by overlaying the spinner on the hidden label.
-export function BusyLabel({ busy, children }: { busy: boolean; children: React.ReactNode }) {
-  return (
-    <>
-      {busy && <Spinner className="absolute text-current" />}
-      <span className={cn('inline-flex items-center gap-[inherit]', busy && 'invisible')}>{children}</span>
-    </>
   )
 }
 

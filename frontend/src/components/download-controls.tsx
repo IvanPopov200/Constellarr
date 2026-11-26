@@ -377,8 +377,7 @@ function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: Download
         {canEdit ? 'Cancel' : 'Close'}
       </Button>
       {canEdit && (
-        <Button type="submit" form="download-policy-editor" disabled={saving || !dirty}>
-          {saving && <Spinner className="text-current" />}
+        <Button type="submit" form="download-policy-editor" disabled={saving || !dirty} busy={saving}>
           Save
         </Button>
       )}

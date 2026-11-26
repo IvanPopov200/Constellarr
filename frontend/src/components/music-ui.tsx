@@ -1,8 +1,7 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
-import { cn } from 'cn'
+import { useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, Spinner } from '@/components/ui/feedback'
+import { Callout } from '@/components/ui/feedback'
 import { PosterCard } from '@/components/ui/media'
 import { StatusLabel } from '@/components/ui/status'
 import { errorMessage } from '@/lib/api'
@@ -25,16 +24,6 @@ export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle:
       meta={<span className="truncate">{subtitle}</span>}
       footer={state && !state.live && !state.missing && <StatusLabel state={state} className="-mt-1 flex text-xs" />}
     />
-  )
-}
-
-// Keeps its width while busy: the label turns invisible and a spinner sits on top.
-export function BusyButton({ busy = false, disabled, children, className, ...props }: ComponentProps<typeof Button> & { busy?: boolean }) {
-  return (
-    <Button {...props} disabled={busy || disabled} aria-busy={busy || undefined} className={cn('aria-busy:opacity-100', className)}>
-      <span className={cn('contents', busy && 'invisible')}>{children}</span>
-      {busy && <Spinner className="absolute inset-0 m-auto text-current" />}
-    </Button>
   )
 }
 
@@ -83,9 +72,9 @@ export function MusicConfirm({
           <Button variant="ghost" disabled={busy} onClick={onClose} autoFocus={destructive}>
             Cancel
           </Button>
-          <BusyButton variant={destructive ? 'destructive' : 'default'} busy={busy} onClick={() => void confirm()} autoFocus={!destructive}>
+          <Button variant={destructive ? 'destructive' : 'default'} busy={busy} onClick={() => void confirm()} autoFocus={!destructive}>
             {confirmLabel}
-          </BusyButton>
+          </Button>
         </>
       }
     >

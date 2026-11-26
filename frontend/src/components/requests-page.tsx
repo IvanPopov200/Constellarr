@@ -10,7 +10,7 @@ import { ProgressBar } from '@/components/ui/progress'
 import { Select } from '@/components/ui/select'
 import { Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { BusyLabel, MediaKind, Thumb } from '@/components/requests-shared'
+import { MediaKind, Thumb } from '@/components/requests-shared'
 import { StatusLabel } from '@/components/ui/status'
 import { NewRequestDialog } from '@/components/requests-new-dialog'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
@@ -304,8 +304,8 @@ function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, 
         {canApprove && (
           <div className="relative z-10 flex shrink-0 justify-end empty:max-sm:hidden sm:w-24">
             {(action || approving) && (
-              <Button variant="outline" size="sm" disabled={approving} onClick={onApprove} className="w-24 pointer-coarse:h-11">
-                <BusyLabel busy={approving}>{request.status === 'approving' ? 'Retry' : 'Approve'}</BusyLabel>
+              <Button variant="outline" size="sm" onClick={onApprove} className="w-24 pointer-coarse:h-11" busy={approving}>
+                {request.status === 'approving' ? 'Retry' : 'Approve'}
               </Button>
             )}
           </div>

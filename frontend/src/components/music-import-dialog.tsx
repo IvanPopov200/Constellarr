@@ -9,7 +9,6 @@ import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import { musicApi, type Album, type Candidate, type MusicConfig } from '@/lib/music-api'
 import { plural, useReturnFocus } from '@/components/music-shared'
-import { BusyButton } from '@/components/music-ui'
 
 // Scanning is read-only, so it runs as soon as the dialog opens; nothing moves until Import.
 export function ImportDialog({ config, albums, onClose, onChanged, onFind }: { config: MusicConfig; albums: Map<string, Album>; onClose: () => void; onChanged: () => void; onFind: (query: string) => void }) {
@@ -115,9 +114,9 @@ export function ImportDialog({ config, albums, onClose, onChanged, onFind }: { c
                         In library
                       </span>
                     ) : candidate.matchedAlbumId ? (
-                      <BusyButton size="sm" variant="outline" className="min-w-24 shrink-0" busy={busy === candidate.path} disabled={busy !== ''} aria-label={`Import ${name}`} onClick={() => void importCandidate(candidate)}>
+                      <Button size="sm" variant="outline" className="min-w-24 shrink-0" busy={busy === candidate.path} disabled={busy !== ''} aria-label={`Import ${name}`} onClick={() => void importCandidate(candidate)}>
                         Import
-                      </BusyButton>
+                      </Button>
                     ) : (
                       <Button size="sm" variant="ghost" className="min-w-24 shrink-0" aria-label={`Find ${name} on MusicBrainz`} onClick={() => onFind([candidate.artist, candidate.album].filter(Boolean).join(' '))}>
                         Find album

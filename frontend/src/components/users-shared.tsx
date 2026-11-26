@@ -4,7 +4,6 @@ import { FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
-import { Spinner } from '@/components/ui/feedback'
 import { useReturnFocus } from '@/components/users-data'
 import { cn } from 'cn'
 import { expiryLabel, expiryTone } from '@/lib/companion'
@@ -64,9 +63,8 @@ export function FormDialog({ id, title, description, size = 'sm', busy, error, s
             {readOnly ? 'Close' : 'Cancel'}
           </Button>
           {!readOnly && (
-            <Button type="submit" form={id} variant={destructive ? 'destructive' : 'default'} disabled={busy || !canSubmit} className="relative">
-              <span className={busy ? 'invisible' : undefined}>{submitLabel}</span>
-              {busy && <Spinner className="absolute text-current" />}
+            <Button type="submit" form={id} variant={destructive ? 'destructive' : 'default'} disabled={busy || !canSubmit} busy={busy}>
+              {submitLabel}
             </Button>
           )}
         </>

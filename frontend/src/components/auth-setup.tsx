@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { AuthCard, FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { errorMessage } from '@/lib/api'
@@ -60,9 +59,8 @@ export function AuthSetup() {
           <Input id="setup-confirm" type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} autoComplete="new-password" className="h-10" />
         </Field>
         <FormError message={error} />
-        <Button type="submit" size="lg" className="mt-2 w-full" disabled={busy}>
-          <span className={busy ? 'invisible' : undefined}>Create account</span>
-          {busy && <Spinner className="absolute text-current" />}
+        <Button type="submit" size="lg" className="mt-2 w-full" busy={busy}>
+          Create account
         </Button>
       </form>
     </AuthCard>

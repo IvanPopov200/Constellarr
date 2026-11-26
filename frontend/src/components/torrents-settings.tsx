@@ -89,8 +89,7 @@ function SourceDialog({ source, open, onClose, onSaved }: { source: TorrentSourc
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="torznab-source" disabled={busy}>
-            {busy && <Spinner className="text-current" />}
+          <Button type="submit" form="torznab-source" busy={busy}>
             {source ? 'Save' : 'Add source'}
           </Button>
         </>

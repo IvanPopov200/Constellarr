@@ -13,7 +13,6 @@ import { SectionHeader } from '@/components/ui/page'
 import { ProgressBar } from '@/components/ui/progress'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
-import { BusyLabel } from '@/components/requests-shared'
 import { StatusLabel } from '@/components/ui/status'
 import { libraryHref, providerLink } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
@@ -189,8 +188,8 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
           <Button variant="ghost" disabled={busy !== null} onClick={() => setRejecting(false)}>
             Back
           </Button>
-          <Button variant="destructive" disabled={busy !== null || !reason.trim()} onClick={() => void decide('reject')}>
-            <BusyLabel busy={busy === 'reject'}>Decline request</BusyLabel>
+          <Button variant="destructive" disabled={busy !== null || !reason.trim()} onClick={() => void decide('reject')} busy={busy === 'reject'}>
+            Decline request
           </Button>
         </>
       ) : (
@@ -205,8 +204,8 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
           >
             Decline
           </Button>
-          <Button disabled={busy !== null} onClick={() => void decide('approve')}>
-            <BusyLabel busy={busy === 'approve'}>{request.status === 'approving' ? 'Retry approval' : 'Approve'}</BusyLabel>
+          <Button disabled={busy !== null} onClick={() => void decide('approve')} busy={busy === 'approve'}>
+            {request.status === 'approving' ? 'Retry approval' : 'Approve'}
           </Button>
         </>
       )}
@@ -381,8 +380,8 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
                 />
                 {commentError && <p role="alert" className="text-xs text-destructive">{commentError}</p>}
               </div>
-              <Button type="submit" variant="outline" disabled={sending !== null || !comment.trim()} className="pointer-coarse:h-11">
-                <BusyLabel busy={sending !== null}>Send</BusyLabel>
+              <Button type="submit" variant="outline" disabled={sending !== null || !comment.trim()} className="pointer-coarse:h-11" busy={sending !== null}>
+                Send
               </Button>
             </form>
           ) : (

@@ -128,8 +128,7 @@ function BulkBar({
           <Button variant="ghost" size="sm" className="lg:hidden" aria-expanded={open} aria-controls="tv-bulk-fields" onClick={() => setOpen(!open)}>
             {open ? 'Hide changes' : 'Choose changes'}
           </Button>
-          <Button size="sm" disabled={busy || changes === 0} onClick={() => void apply()} className="min-w-28">
-            {busy && <Spinner className="text-current" />}
+          <Button size="sm" disabled={busy || changes === 0} onClick={() => void apply()} className="min-w-28" busy={busy}>
             Apply to {count}
           </Button>
         </div>
@@ -608,8 +607,7 @@ function WantedTab({
                     </span>
                   </button>
                   {canWrite && !monitored && (
-                    <Button variant="outline" size="sm" className="min-w-32" disabled={monitoring !== ''} aria-label={`Monitor missing episodes of ${item.metadata.title}`} onClick={() => void monitorMissing(item)}>
-                      {monitoring === item.id && <Spinner className="text-current" />}
+                    <Button variant="outline" size="sm" className="min-w-32" disabled={monitoring !== ''} aria-label={`Monitor missing episodes of ${item.metadata.title}`} onClick={() => void monitorMissing(item)} busy={monitoring === item.id}>
                       Monitor missing
                     </Button>
                   )}

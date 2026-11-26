@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
-import { EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input, Textarea } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
@@ -70,8 +70,7 @@ export function WatchlistsTab({ profiles, roots, canWrite, onCatalogChanged }: {
                 chevron={canWrite}
                 trailing={
                   canWrite && (
-                    <Button variant="ghost" size="sm" className="w-[84px]" disabled={syncing !== ''} onClick={() => void sync(list)}>
-                      {syncing === list.id && <Spinner className="text-current" />}
+                    <Button variant="ghost" size="sm" className="w-[84px]" disabled={syncing !== ''} onClick={() => void sync(list)} busy={syncing === list.id}>
                       {list.error ? 'Retry' : 'Sync'}
                     </Button>
                   )
@@ -141,8 +140,7 @@ function WatchlistDialog({ list, profiles, roots, onClose, onSaved }: { list: Wa
             />
           )}
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button disabled={busy} onClick={() => void save()}>
-            {busy && <Spinner className="text-current" />}
+          <Button onClick={() => void save()} busy={busy}>
             Save
           </Button>
         </>

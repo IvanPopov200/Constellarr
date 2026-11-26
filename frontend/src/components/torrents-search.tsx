@@ -136,8 +136,7 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onConf
             ))}
           </Select>
         )}
-        <Button type="submit" disabled={busy || !query.trim()} className="w-[92px]">
-          {busy && <Spinner className="text-current" />}
+        <Button type="submit" disabled={busy || !query.trim()} className="w-[92px]" busy={busy}>
           Search
         </Button>
       </form>

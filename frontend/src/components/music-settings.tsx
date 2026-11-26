@@ -14,7 +14,7 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { musicApi, type Album, type Artist, type MusicConfig, type QualityProfile } from '@/lib/music-api'
 import { plural, useReturnFocus } from '@/components/music-shared'
-import { BusyButton, MusicConfirm } from '@/components/music-ui'
+import { MusicConfirm } from '@/components/music-ui'
 
 const knownFormats = ['flac', 'alac', 'wav', 'aiff', 'ape', 'dsd', 'wavpack', 'opus', 'vorbis', 'aac', 'mp3', 'wma']
 const limits = { pollMinutes: [1, 1440], searchHours: [1, 8760] } as const
@@ -210,9 +210,9 @@ function ProfileDialog({ profile, config, usage, onClose, onSaved }: { profile: 
           <Button variant="ghost" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <BusyButton type="submit" form="music-profile" busy={saving} disabled={!name || nameTaken}>
+          <Button type="submit" form="music-profile" busy={saving} disabled={!name || nameTaken}>
             {profile ? 'Save' : 'Add profile'}
-          </BusyButton>
+          </Button>
         </>
       }
     >

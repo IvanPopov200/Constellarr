@@ -6,7 +6,7 @@ import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
-import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { MediaHero, Rating } from '@/components/ui/media'
 import { Menu, MenuItem } from '@/components/ui/menu'
@@ -251,8 +251,7 @@ function RenameDialog({ open, seriesId, onClose, onRenamed }: { open: boolean; s
             {preview && files.length === 0 ? 'Close' : 'Cancel'}
           </Button>
           {(preview === null || files.length > 0) && (
-            <Button disabled={applying || files.length === 0} onClick={() => void apply()} className="min-w-32">
-              {applying && <Spinner className="text-current" />}
+            <Button disabled={applying || files.length === 0} onClick={() => void apply()} className="min-w-32" busy={applying}>
               {files.length > 0 ? `Rename ${files.length} file${files.length === 1 ? '' : 's'}` : 'Rename'}
             </Button>
           )}
@@ -557,8 +556,7 @@ export function SeriesDetailDialog({
                 <NumberInput aria-label="Episode" placeholder="Episode" min={1} value={manual.number} onChange={(number) => setManual({ ...manual, number })} />
                 <Input aria-label="Episode title" placeholder="Title (optional)" className="col-span-2 sm:col-span-1" value={manual.title} onChange={(event) => setManual({ ...manual, title: event.target.value })} />
                 <Input aria-label="Air date" type="date" className="col-span-2 sm:col-span-1" value={manual.airDate} onChange={(event) => setManual({ ...manual, airDate: event.target.value })} />
-                <Button type="submit" variant="outline" className="col-span-2 min-w-20 sm:col-span-1" disabled={manualBusy}>
-                  {manualBusy && <Spinner className="text-current" />}
+                <Button type="submit" variant="outline" className="col-span-2 min-w-20 sm:col-span-1" busy={manualBusy}>
                   Add
                 </Button>
                 {manualError && <p role="alert" className="col-span-full text-xs text-destructive">{manualError}</p>}
@@ -678,8 +676,7 @@ export function SeriesDetailDialog({
 
         {canWrite && (
           <section className="flex flex-wrap gap-2 border-t border-border pt-6">
-            <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()} className="min-w-38">
-              {refreshing && <Spinner className="text-current" />}
+            <Button variant="outline" size="sm" onClick={() => void refresh()} className="min-w-38" busy={refreshing}>
               Refresh metadata
             </Button>
             <Button variant="outline" size="sm" onClick={() => showRename(true)}>

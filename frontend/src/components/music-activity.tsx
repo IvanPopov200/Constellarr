@@ -9,7 +9,6 @@ import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type HistoryEntry } from '@/lib/music-api'
 import { albumCover, albumState, collapseEvents, eventLabel, formatDay, isFailure, plural, typeLabel } from '@/components/music-shared'
-import { BusyButton } from '@/components/music-ui'
 import { Avatar } from '@/components/ui/avatar'
 import { StatusLabel } from '@/components/ui/status'
 
@@ -55,9 +54,9 @@ export function WantedList({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted-foreground">{searchHours ? `Searched automatically every ${plural(searchHours, 'hour')}.` : 'Searched automatically on a schedule.'}</p>
         {canWrite && (
-          <BusyButton size="sm" variant="outline" busy={busy} onClick={() => void searchAll()}>
+          <Button size="sm" variant="outline" busy={busy} onClick={() => void searchAll()}>
             Search all now
-          </BusyButton>
+          </Button>
         )}
       </div>
       <List>

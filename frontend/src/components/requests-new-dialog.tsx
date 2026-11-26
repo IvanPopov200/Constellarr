@@ -8,7 +8,7 @@ import { Field } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/input'
 import { Poster } from '@/components/ui/poster'
 import { Segmented } from '@/components/ui/tabs'
-import { BusyLabel, MediaKind, Thumb } from '@/components/requests-shared'
+import { MediaKind, Thumb } from '@/components/requests-shared'
 import { posterAspect } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -85,8 +85,8 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
             <Button variant="ghost" disabled={submitting} onClick={() => setSelected(null)}>
               Back
             </Button>
-            <Button type="submit" form="new-request" disabled={submitting}>
-              <BusyLabel busy={submitting}>Request {mediaTypeLabel(selected.mediaType).toLowerCase()}</BusyLabel>
+            <Button type="submit" form="new-request" busy={submitting}>
+              Request {mediaTypeLabel(selected.mediaType).toLowerCase()}
             </Button>
           </>
         )

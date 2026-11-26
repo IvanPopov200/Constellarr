@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
-import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { NumberInput } from '@/components/ui/number-input'
 import { MetaRow } from '@/components/ui/page'
@@ -63,8 +63,7 @@ function SeedLimits({ job, canWrite, onSaved }: { job: TorrentJob; canWrite: boo
         <NumberInput value={minutes} onChange={setMinutes} min={0} step={1} suffix="min" disabled={!canWrite} />
       </Field>
       {canWrite && (
-        <Button type="submit" variant="outline" disabled={saving || !dirty} className="col-span-2 sm:col-span-1 sm:mt-[26px]">
-          {saving && <Spinner className="text-current" />}
+        <Button type="submit" variant="outline" disabled={saving || !dirty} className="col-span-2 sm:col-span-1 sm:mt-[26px]" busy={saving}>
           Save
         </Button>
       )}

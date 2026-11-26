@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { CheckIcon, CircleAlertIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, Rail, railCard, RecentlyAdded, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { Button } from '@/components/ui/button'
-import { EmptyState, Skeleton, Spinner } from '@/components/ui/feedback'
+import { EmptyState, Skeleton } from '@/components/ui/feedback'
 import { List, ListRow } from '@/components/ui/list'
 import { PosterCard } from '@/components/ui/media'
 import { PageHeader, SectionHeader } from '@/components/ui/page'
@@ -137,9 +137,8 @@ function RetryButton({ job, title, onRetry }: { job: Job; title: string; onRetry
     }
   }
   return (
-    <Button size="sm" variant="outline" disabled={busy} onClick={() => void retry()} aria-label={`Retry ${title}`}>
-      <span className={cn(busy && 'invisible')}>Retry</span>
-      {busy && <Spinner className="absolute text-current" />}
+    <Button size="sm" variant="outline" onClick={() => void retry()} aria-label={`Retry ${title}`} busy={busy}>
+      Retry
     </Button>
   )
 }

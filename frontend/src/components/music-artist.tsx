@@ -14,7 +14,7 @@ import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type Artist, type HistoryEntry, type MusicConfig } from '@/lib/music-api'
 import { AlbumView } from '@/components/music-album'
 import { collapseEvents, eventLabel, isFailure, monitorOptions, plural, regionName, usePoll, useReturnFocus } from '@/components/music-shared'
-import { AlbumTile, BusyButton, MusicConfirm } from '@/components/music-ui'
+import { AlbumTile, MusicConfirm } from '@/components/music-ui'
 import { Menu, MenuItem } from '@/components/ui/menu'
 
 const groups = [
@@ -250,9 +250,9 @@ function ArtistView({
           action={
             canWrite &&
             artist.musicBrainzId && (
-              <BusyButton size="sm" variant="outline" busy={busy === 'refresh'} onClick={() => void refresh()}>
+              <Button size="sm" variant="outline" busy={busy === 'refresh'} onClick={() => void refresh()}>
                 Refresh metadata
-              </BusyButton>
+              </Button>
             )
           }
         />

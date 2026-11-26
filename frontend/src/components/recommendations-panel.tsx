@@ -12,7 +12,7 @@ import { SectionHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { BusyLabel, MediaKind, Thumb } from '@/components/requests-shared'
+import { MediaKind, Thumb } from '@/components/requests-shared'
 import { libraryHref } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -206,8 +206,8 @@ export function RecommendationsPanel() {
           </Disclosure>
         )}
         <div className="space-y-2">
-          <Button type="submit" className="w-full pointer-coarse:h-11" disabled={generating}>
-            <BusyLabel busy={generating}>Suggest titles</BusyLabel>
+          <Button type="submit" className="w-full pointer-coarse:h-11" busy={generating}>
+            Suggest titles
           </Button>
           {generateError && <p role="alert" className="text-[13px] text-destructive">{generateError}</p>}
         </div>
@@ -304,12 +304,12 @@ function CandidateRow({ candidate, permissions, outcome, busy, disabled, onAccep
             ) : (
               primary && (
                 <>
-                  <Button size="sm" variant="outline" disabled={disabled} onClick={() => onAccept(primary)} className="pointer-coarse:h-11">
-                    <BusyLabel busy={busy === primary}>{primary === 'add' ? 'Add to library' : 'Request'}</BusyLabel>
+                  <Button size="sm" variant="outline" disabled={disabled} onClick={() => onAccept(primary)} className="pointer-coarse:h-11" busy={busy === primary}>
+                    {primary === 'add' ? 'Add to library' : 'Request'}
                   </Button>
                   {primary === 'add' && permissions.requestsWrite && (
-                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onAccept('request')} className="pointer-coarse:h-11">
-                      <BusyLabel busy={busy === 'request'}>Request instead</BusyLabel>
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onAccept('request')} className="pointer-coarse:h-11" busy={busy === 'request'}>
+                      Request instead
                     </Button>
                   )}
                 </>

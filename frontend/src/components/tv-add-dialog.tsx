@@ -3,7 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
-import { Callout, EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { Callout, EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { SearchInput } from '@/components/ui/search-input'
@@ -163,8 +163,7 @@ export function AddSeriesDialog({
         }}
       >
         <SearchInput autoFocus enterKeyHint="search" value={query} onValueChange={setQuery} placeholder="Series title" aria-label="Search series" className="min-w-0 flex-1" />
-        <Button type="submit" disabled={!query.trim() || searching} className="min-w-26">
-          {searching && <Spinner className="text-current" />}
+        <Button type="submit" disabled={!query.trim() || searching} className="min-w-26" busy={searching}>
           Search
         </Button>
       </form>
@@ -261,10 +260,10 @@ export function AddSeriesDialog({
                         variant="outline"
                         className="min-w-20"
                         disabled={adding !== ''}
+                        busy={adding === key}
                         aria-label={`Add ${candidate.title || 'series'}`}
                         onClick={() => void add(candidate.imdbId ? { imdbId: candidate.imdbId, ...base } : { metadata: candidate, ...base }, key)}
                       >
-                        {adding === key && <Spinner className="text-current" />}
                         Add
                       </Button>
                     )}
@@ -299,8 +298,7 @@ export function AddSeriesDialog({
             }}
           >
             <Input value={imdbId} onChange={(event) => setImdbId(event.target.value)} placeholder="tt0944947" aria-label="IMDb ID" className="font-mono sm:max-w-xs" />
-            <Button type="submit" variant="outline" disabled={adding !== '' || !imdbId.trim()}>
-              {adding === 'imdb' && <Spinner className="text-current" />}
+            <Button type="submit" variant="outline" disabled={adding !== '' || !imdbId.trim()} busy={adding === 'imdb'}>
               Add by IMDb ID
             </Button>
           </form>
@@ -328,8 +326,7 @@ export function AddSeriesDialog({
             ))}
             {rowError?.key === 'offline' && <p role="alert" className="text-xs text-destructive sm:col-span-2">{rowError.message}</p>}
             <div className="flex justify-end sm:col-span-2">
-              <Button type="submit" variant="outline" disabled={adding !== '' || !fields.title.trim()}>
-                {adding === 'offline' && <Spinner className="text-current" />}
+              <Button type="submit" variant="outline" disabled={adding !== '' || !fields.title.trim()} busy={adding === 'offline'}>
                 Add offline series
               </Button>
             </div>

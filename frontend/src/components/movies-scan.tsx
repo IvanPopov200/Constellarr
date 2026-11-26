@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -141,8 +141,7 @@ export function ScanDialog({
               {roots.map((root) => <option key={root.id || root.path} value={root.id}>{root.path}</option>)}
             </Select>
           </Field>
-          <Button type="submit" disabled={scanning || !rootId} className="w-[104px] max-sm:flex-1">
-            {scanning && <Spinner className="text-current" />}
+          <Button type="submit" disabled={scanning || !rootId} className="w-[104px] max-sm:flex-1" busy={scanning}>
             {scan ? 'Rescan' : 'Scan'}
           </Button>
         </form>
@@ -172,8 +171,7 @@ export function ScanDialog({
                 {pluralize(shown.length, 'file')} to import{known > 0 && `, ${known} already in the catalog`}
               </p>
               {ready.length > 1 && (
-                <Button size="sm" disabled={importing.length > 0} onClick={() => void importMany(ready)}>
-                  {importing.length > 1 && <Spinner className="text-current" />}
+                <Button size="sm" disabled={importing.length > 0} onClick={() => void importMany(ready)} busy={importing.length > 1}>
                   Import {ready.length} matched
                 </Button>
               )}
@@ -220,8 +218,7 @@ export function ScanDialog({
                           value={movie ? '' : (imdbIds[candidate.path] ?? candidate.imdbId ?? '')}
                           onChange={(event) => setImdbIds({ ...imdbIds, [candidate.path]: event.target.value })}
                         />
-                        <Button variant="outline" className="w-[92px]" disabled={importing.length > 0 || !(movie || imdbOf(candidate))} onClick={() => void importMany([candidate])}>
-                          {busy && <Spinner className="text-current" />}
+                        <Button variant="outline" className="w-[92px]" disabled={importing.length > 0 || !(movie || imdbOf(candidate))} onClick={() => void importMany([candidate])} busy={busy}>
                           Import
                         </Button>
                       </div>

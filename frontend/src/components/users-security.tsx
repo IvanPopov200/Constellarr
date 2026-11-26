@@ -5,7 +5,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { Callout, EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
@@ -62,9 +62,8 @@ function ChangePassword() {
         </Field>
       </div>
       <FormError message={error} />
-      <Button type="submit" variant="outline" size="sm" disabled={busy || !current || !next} className="relative">
-        <span className={busy ? 'invisible' : undefined}>Change password</span>
-        {busy && <Spinner className="absolute text-current" />}
+      <Button type="submit" variant="outline" size="sm" disabled={busy || !current || !next} busy={busy}>
+        Change password
       </Button>
     </form>
   )

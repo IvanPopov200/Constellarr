@@ -117,9 +117,8 @@ function ConnectStep() {
           {wizard.previewError || connectionSummary(selected, wizard.tests)}
         </p>
         <div className="ml-auto flex items-center gap-2">
-          <Button type="button" variant="ghost" disabled={selected.length === 0 || testing || wizard.previewing} onClick={() => void testAll()}>
-            <span className={cn(testing && 'invisible')}>Test all</span>
-            {testing && <Spinner className="absolute text-current" />}
+          <Button type="button" variant="ghost" disabled={selected.length === 0 || testing || wizard.previewing} onClick={() => void testAll()} busy={testing}>
+            Test all
           </Button>
           <Button type="submit" disabled={selected.length === 0 || wizard.previewing}>
             Preview

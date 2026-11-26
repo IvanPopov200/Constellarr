@@ -1,5 +1,6 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
+import { LoaderCircleIcon } from "lucide-react"
 import { cn } from "cn"
 import { Slot } from "radix-ui"
 
@@ -34,15 +35,20 @@ const buttonVariants = cva(
   }
 )
 
+// While busy the label turns invisible under a spinner, so the button keeps its width.
 function Button({
   className,
   variant = "default",
   size = "default",
   asChild = false,
+  busy = false,
+  disabled,
+  children,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
+    busy?: boolean
   }) {
   const Comp = asChild ? Slot.Root : "button"
 
@@ -51,9 +57,20 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      disabled={busy || disabled}
+      aria-busy={busy || undefined}
+      className={cn(buttonVariants({ variant, size, className }), busy && "disabled:opacity-100")}
       {...props}
-    />
+    >
+      {busy ? (
+        <>
+          <span className="invisible contents">{children}</span>
+          <LoaderCircleIcon aria-hidden="true" className="absolute inset-0 m-auto size-4 animate-spin motion-reduce:animate-none" />
+        </>
+      ) : (
+        children
+      )}
+    </Comp>
   )
 }
 

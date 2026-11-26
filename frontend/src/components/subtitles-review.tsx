@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { SectionHeader } from '@/components/ui/page'
 import { TableCell, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { BusyButton, plural, signed, variantText } from '@/components/subtitles-ui'
+import { plural, signed, variantText } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import { absoluteTime, relativeTime, subtitlesApi, type SubtitleOutput, type SubtitleSidecar } from '@/lib/subtitles-api'
 
@@ -279,9 +279,9 @@ function OutputReview({
             <Button size="sm" variant="ghost" disabled={saving} onClick={onDiscard} className="pointer-coarse:h-11">
               Discard
             </Button>
-            <BusyButton size="sm" variant={primary || open ? 'default' : 'outline'} busy={saving} onClick={save} className="pointer-coarse:h-11">
+            <Button size="sm" variant={primary || open ? 'default' : 'outline'} busy={saving} onClick={save} className="pointer-coarse:h-11">
               Save
-            </BusyButton>
+            </Button>
           </div>
         )}
       </div>

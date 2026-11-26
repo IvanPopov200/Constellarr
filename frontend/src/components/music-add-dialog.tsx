@@ -8,7 +8,7 @@ import { Segmented } from '@/components/ui/tabs'
 import { errorMessage } from '@/lib/api'
 import { musicApi, type Album, type AlbumResult, type Artist, type ArtistResult, type MusicConfig } from '@/lib/music-api'
 import { monitorOptions, regionName, typeLabel, useReturnFocus } from '@/components/music-shared'
-import { BusyButton, SourceError } from '@/components/music-ui'
+import { SourceError } from '@/components/music-ui'
 
 // MusicBrainz search pages hold up to this many results per kind.
 const pageSize = 20
@@ -141,9 +141,9 @@ export function AddMusicDialog({
             <span className="min-w-20 shrink-0 text-center text-xs text-muted-foreground">In library</span>
           )
         ) : (
-          <BusyButton size="sm" variant="outline" className="min-w-20 shrink-0" busy={busy === id} disabled={busy !== ''} onClick={onAdd} aria-label={`Add ${title}`}>
+          <Button size="sm" variant="outline" className="min-w-20 shrink-0" busy={busy === id} disabled={busy !== ''} onClick={onAdd} aria-label={`Add ${title}`}>
             Add
-          </BusyButton>
+          </Button>
         )}
       </li>
     )
@@ -235,9 +235,9 @@ export function AddMusicDialog({
               </ul>
             )}
             {results.more && (
-              <BusyButton variant="outline" size="sm" className="self-start" busy={searching} onClick={() => void search(searched, page + 1)}>
+              <Button variant="outline" size="sm" className="self-start" busy={searching} onClick={() => void search(searched, page + 1)}>
                 Show more
-              </BusyButton>
+              </Button>
             )}
           </>
         )}

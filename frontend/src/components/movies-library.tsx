@@ -3,7 +3,7 @@ import { ArrowDownIcon, ArrowUpIcon, LayoutGridIcon, ListIcon, ListFilterIcon, X
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
-import { Callout, EmptyState, Spinner } from '@/components/ui/feedback'
+import { Callout, EmptyState } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { SearchInput } from '@/components/ui/search-input'
@@ -421,12 +421,10 @@ export function LibraryView({
               Select all<span className="max-sm:hidden"> {visible.length}</span>
             </Button>
           )}
-          <Button variant="ghost" size="sm" className="max-sm:hidden" disabled={bulkBusy !== null} onClick={() => void quickMonitor(true)}>
-            {bulkBusy === 'monitor' && <Spinner className="text-current" />}
+          <Button variant="ghost" size="sm" className="max-sm:hidden" disabled={bulkBusy !== null} onClick={() => void quickMonitor(true)} busy={bulkBusy === 'monitor'}>
             Monitor
           </Button>
-          <Button variant="ghost" size="sm" className="max-sm:hidden" disabled={bulkBusy !== null} onClick={() => void quickMonitor(false)}>
-            {bulkBusy === 'unmonitor' && <Spinner className="text-current" />}
+          <Button variant="ghost" size="sm" className="max-sm:hidden" disabled={bulkBusy !== null} onClick={() => void quickMonitor(false)} busy={bulkBusy === 'unmonitor'}>
             Unmonitor
           </Button>
           <Button size="sm" onClick={() => setEditOpen(true)}>
@@ -558,8 +556,7 @@ function BulkEditDialog({
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button disabled={empty || busy} onClick={() => void apply()}>
-            {busy && <Spinner className="text-current" />}
+          <Button disabled={empty || busy} onClick={() => void apply()} busy={busy}>
             Apply
           </Button>
         </>

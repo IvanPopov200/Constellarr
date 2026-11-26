@@ -3,7 +3,7 @@ import { CheckIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
-import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
@@ -149,8 +149,7 @@ export function ScanDialog({
       bodyClassName="space-y-5"
       footer={
         ready.length > 0 && (
-          <Button disabled={importing.size > 0} onClick={() => void importReady()} className="min-w-48 max-sm:w-full">
-            {importingAll && <Spinner className="text-current" />}
+          <Button disabled={importing.size > 0} onClick={() => void importReady()} className="min-w-48 max-sm:w-full" busy={importingAll}>
             Import {ready.length} matched
           </Button>
         )
@@ -173,8 +172,7 @@ export function ScanDialog({
               </option>
             ))}
           </Select>
-          <Button type="submit" variant={candidates === null ? 'default' : 'outline'} disabled={scanning || !rootId} className="min-w-28">
-            {scanning && <Spinner className="text-current" />}
+          <Button type="submit" variant={candidates === null ? 'default' : 'outline'} disabled={scanning || !rootId} className="min-w-28" busy={scanning}>
             {candidates === null ? 'Scan' : 'Scan again'}
           </Button>
         </form>
@@ -219,8 +217,7 @@ export function ScanDialog({
                       Imported
                     </p>
                   ) : (
-                    <Button size="sm" variant="outline" className="min-w-22 shrink-0" disabled={busy || importingAll} aria-label={`Import ${fileName(candidate.path)}`} onClick={() => void importOne(candidate)}>
-                      {busy && <Spinner className="text-current" />}
+                    <Button size="sm" variant="outline" className="min-w-22 shrink-0" disabled={busy || importingAll} aria-label={`Import ${fileName(candidate.path)}`} onClick={() => void importOne(candidate)} busy={busy}>
                       Import
                     </Button>
                   )}

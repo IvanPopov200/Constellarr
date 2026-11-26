@@ -259,8 +259,7 @@ export function AddMovieDialog({
         )}
         {results && results.items.length === 0 && !searching && <p className="text-[13px] text-muted-foreground">No matches for “{results.query}”. Check the spelling or add it with your own details below.</p>}
         {results?.more && (
-          <Button variant="ghost" size="sm" className="w-full" disabled={searching !== null} onClick={() => void search(results.query, results.page + 1)}>
-            {searching === 'more' && <Spinner className="text-current" />}
+          <Button variant="ghost" size="sm" className="w-full" disabled={searching !== null} onClick={() => void search(results.query, results.page + 1)} busy={searching === 'more'}>
             Show more results
           </Button>
         )}

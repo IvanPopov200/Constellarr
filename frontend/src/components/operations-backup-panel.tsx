@@ -372,9 +372,8 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
                     : plan && error}
             </p>
             <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-            <Button type="submit" form="restore-form" variant="destructive" disabled={!plan || Boolean(blocked) || busy || phrase.trim().toLowerCase() !== 'restore'}>
-              <span className={cn(busy && 'invisible')}>Restore database</span>
-              {busy && <Spinner className="absolute text-current" />}
+            <Button type="submit" form="restore-form" variant="destructive" disabled={!plan || Boolean(blocked) || busy || phrase.trim().toLowerCase() !== 'restore'} busy={busy}>
+              Restore database
             </Button>
           </>
         )

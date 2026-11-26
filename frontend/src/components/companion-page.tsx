@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { Disclosure } from '@/components/ui/disclosure'
-import { Callout, EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { Callout, EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
@@ -208,9 +208,8 @@ export function CompanionPage() {
                 </ul>
               </div>
               <FormError message={createError} />
-              <Button type="submit" disabled={busy || !usable || !deviceName.trim()} className="relative">
-                <span className={busy ? 'invisible' : undefined}>Create device access</span>
-                {busy && <Spinner className="absolute text-current" />}
+              <Button type="submit" disabled={busy || !usable || !deviceName.trim()} busy={busy}>
+                Create device access
               </Button>
             </form>
           )}

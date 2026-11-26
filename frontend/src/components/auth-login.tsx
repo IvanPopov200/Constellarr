@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { EyeIcon, EyeOffIcon } from 'lucide-react'
 import { AuthCard, FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
-import { Callout, Spinner } from '@/components/ui/feedback'
+import { Callout } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { errorMessage } from '@/lib/api'
@@ -92,9 +92,8 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
           </div>
         </Field>
         <FormError message={error} />
-        <Button type="submit" size="lg" className="mt-2 w-full" disabled={busy}>
-          <span className={busy ? 'invisible' : undefined}>Sign in</span>
-          {busy && <Spinner className="absolute text-current" />}
+        <Button type="submit" size="lg" className="mt-2 w-full" busy={busy}>
+          Sign in
         </Button>
         {error && <p className="text-[13px] leading-relaxed text-muted-foreground">Forgot your password? Another administrator can reset it in Users & access.</p>}
       </form>

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { Disclosure } from '@/components/ui/disclosure'
-import { ErrorNote, Spinner } from '@/components/ui/feedback'
+import { ErrorNote } from '@/components/ui/feedback'
 import { FieldGroup } from '@/components/ui/field'
 import { List, ListRow } from '@/components/ui/list'
 import { ProgressBar } from '@/components/ui/progress'
@@ -147,8 +147,7 @@ export function MigrationImport() {
             </Button>
           </>
         ) : started ? (
-          <Button className="min-w-36" disabled={running} onClick={() => void runImport()}>
-            {running && <Spinner className="text-current" />}
+          <Button className="min-w-36" onClick={() => void runImport()} busy={running}>
             Continue import
           </Button>
         ) : (
