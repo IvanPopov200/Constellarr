@@ -10,7 +10,6 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import { fileName, folderLabel, splitList } from '@/components/tv-shared'
-import { useReturnFocus } from '@/components/tv-dialog'
 import { tvApi, type RootFolder, type ScanCandidate, type Series } from '@/lib/tv-api'
 import { cn } from 'cn'
 
@@ -79,7 +78,6 @@ export function ScanDialog({
 
   const [importingAll, setImportingAll] = useState(false)
   useEffect(() => () => controller.current?.abort(), [])
-  useReturnFocus(open)
 
   const scan = async () => {
     controller.current?.abort()

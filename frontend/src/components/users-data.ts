@@ -42,20 +42,6 @@ export function permissionSummary(keys: string[]) {
 
 export const roleName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
 
-// Radix returns focus only to a Dialog.Trigger; dialogs opened from rows and buttons put it back when it would fall to the page.
-export function useReturnFocus() {
-  const [origin] = useState(() => document.activeElement)
-  useEffect(
-    () => () => {
-      window.setTimeout(() => {
-        if (document.activeElement && document.activeElement !== document.body) return
-        if (origin instanceof HTMLElement && origin.isConnected) origin.focus()
-      })
-    },
-    [origin],
-  )
-}
-
 // After a row is removed, focus moves to the next row's first button, or to the fallback when the list is empty.
 export function useRowFocus<F extends HTMLElement = HTMLButtonElement>(rows: unknown) {
   const list = useRef<HTMLUListElement>(null)

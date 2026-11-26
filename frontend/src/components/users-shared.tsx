@@ -4,7 +4,6 @@ import { FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
-import { useReturnFocus } from '@/components/users-data'
 import { cn } from 'cn'
 import { expiryLabel, expiryTone } from '@/lib/companion'
 
@@ -48,7 +47,6 @@ export function FormDialog({ id, title, description, size = 'sm', busy, error, s
   onClose: () => void
   children: ReactNode
 }) {
-  useReturnFocus()
   return (
     <DialogShell
       open

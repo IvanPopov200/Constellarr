@@ -7,7 +7,7 @@ import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { errorMessage } from '@/lib/api'
 import { musicApi, type Album, type AlbumResult, type Artist, type ArtistResult, type MusicConfig } from '@/lib/music-api'
-import { monitorOptions, regionName, typeLabel, useReturnFocus } from '@/components/music-shared'
+import { monitorOptions, regionName, typeLabel } from '@/components/music-shared'
 import { SourceError } from '@/components/music-ui'
 
 // MusicBrainz search pages hold up to this many results per kind.
@@ -55,7 +55,6 @@ export function AddMusicDialog({
   const libraryArtist = (musicBrainzId: string) => added[musicBrainzId] ?? knownArtists.find((artist) => artist.musicBrainzId === musicBrainzId)?.id
   const libraryAlbum = (musicBrainzId: string) => added[musicBrainzId] ?? knownAlbums.find((album) => album.musicBrainzId === musicBrainzId)?.id
   const pending = useRef<AbortController>(null)
-  useReturnFocus()
 
   const search = async (text: string, nextPage = 1) => {
     if (!text.trim()) return

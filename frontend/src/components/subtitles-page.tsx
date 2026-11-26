@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { useAuth } from '@/lib/auth-context'
 import { StatusDot } from '@/components/ui/badge'
@@ -109,7 +109,6 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
   const [scanning, setScanning] = useState(false)
   const [selected, setSelected] = useState<Target | null>(null)
   const [dismissed, setDismissed] = useState('')
-  const opener = useRef<HTMLElement | null>(null)
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -176,16 +175,10 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
   const providerReady = settings ? settings.providers.some((provider) => provider.configured && provider.enabled) : undefined
   const externalKey = target?.kind && target.id ? `${target.kind}:${target.id}` : ''
   const activeTarget = selected ?? (externalKey && externalKey !== dismissed && target ? { kind: target.kind, id: target.id, mode: target.mode ?? 'search' } : null)
-  const open = (item: { kind: string; id: string }, mode: Target['mode'] = 'detail') => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setSelected({ kind: item.kind, id: item.id, mode })
-  }
+  const open = (item: { kind: string; id: string }, mode: Target['mode'] = 'detail') => setSelected({ kind: item.kind, id: item.id, mode })
 
-  // The sheet has no trigger of its own, so focus goes back by hand to the row that opened it.
-  const closeSheet = (restoreFocus = true) => {
+  const closeSheet = () => {
     setSelected(null)
-    const element = opener.current
-    if (restoreFocus && element) window.setTimeout(() => element.focus({ preventScroll: true }), 0)
     if (!externalKey) return
     setDismissed(externalKey)
     // Drop the deep-link query so a reload does not reopen the sheet.
@@ -476,12 +469,12 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
         providerReady={providerReady}
         translationEnabled={settings?.config.ai.enabled}
         canWrite={canWrite}
-        onClose={() => closeSheet()}
+        onClose={closeSheet}
         onChanged={() => void load()}
         onOpenSettings={
           canSettingsRead
             ? () => {
-                closeSheet(false)
+                closeSheet()
                 setTab('settings')
               }
             : undefined

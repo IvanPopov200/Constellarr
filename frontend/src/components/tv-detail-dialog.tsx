@@ -15,7 +15,7 @@ import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { StatusLabel } from '@/components/ui/status'
-import { useDialog, useReturnFocus } from '@/components/tv-dialog'
+import { useDialog } from '@/components/tv-dialog'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { errorMessage } from '@/lib/api'
@@ -237,7 +237,6 @@ function RenameDialog({ open, seriesId, onClose, onRenamed }: { open: boolean; s
     }
   }
 
-  useReturnFocus(open)
   const files = preview ? changed(preview) : []
   return (
     <DialogShell
@@ -329,7 +328,6 @@ export function SeriesDetailDialog({
   const [historyAll, setHistoryAll] = useState(false)
   const [historyKey, setHistoryKey] = useState(0)
   const [pinned, setPinned] = useState(false)
-  useReturnFocus(open)
 
   // Optimistic edits stay on screen until the saved series or reloaded episodes replace them.
   const series = { ...stored, ...pending }

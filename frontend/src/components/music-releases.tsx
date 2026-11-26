@@ -5,7 +5,7 @@ import { Callout, EmptyState, SkeletonRows } from '@/components/ui/feedback'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { musicApi, type Album, type MusicRelease } from '@/lib/music-api'
-import { isActive, useReturnFocus } from '@/components/music-shared'
+import { isActive } from '@/components/music-shared'
 import { SourceError } from '@/components/music-ui'
 
 function describe(release: MusicRelease) {
@@ -27,7 +27,6 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
   const [busy, setBusy] = useState('')
   const [confirming, setConfirming] = useState('')
   const [grabError, setGrabError] = useState({ id: '', message: '' })
-  useReturnFocus()
 
   useEffect(() => {
     const controller = new AbortController()

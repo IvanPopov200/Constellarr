@@ -13,7 +13,6 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { folderLabel, monitorLabel, monitorModes, splitList, strings } from '@/components/tv-shared'
-import { useReturnFocus } from '@/components/tv-dialog'
 import { cn } from 'cn'
 import { tvApi, type AddSeriesInput, type MovieProfile, type RootFolder, type Series, type SeriesTitle } from '@/lib/tv-api'
 
@@ -89,7 +88,6 @@ export function AddSeriesDialog({
   const inLibrary = new Map(library.filter((item) => item.metadata.imdbId).map((item) => [item.metadata.imdbId, item.id]))
 
   useEffect(() => () => controller.current?.abort(), [])
-  useReturnFocus(open)
 
   const chooseMonitor = (value: string) => {
     setMonitor(value)

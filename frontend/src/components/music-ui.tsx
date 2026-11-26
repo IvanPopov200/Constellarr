@@ -8,7 +8,7 @@ import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import type { Album } from '@/lib/music-api'
-import { albumCover, albumState, useReturnFocus } from '@/components/music-shared'
+import { albumCover, albumState } from '@/components/music-shared'
 
 // Missing stays off the art wall; the Wanted tab already counts those albums.
 export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle: ReactNode; onOpen: () => void }) {
@@ -47,7 +47,6 @@ export function MusicConfirm({
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useReturnFocus()
   const confirm = async () => {
     setBusy(true)
     setError('')

@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import { musicApi, type Album, type Candidate, type MusicConfig } from '@/lib/music-api'
-import { plural, useReturnFocus } from '@/components/music-shared'
+import { plural } from '@/components/music-shared'
 
 // Scanning is read-only, so it runs as soon as the dialog opens; nothing moves until Import.
 export function ImportDialog({ config, albums, onClose, onChanged, onFind }: { config: MusicConfig; albums: Map<string, Album>; onClose: () => void; onChanged: () => void; onFind: (query: string) => void }) {
@@ -20,7 +20,6 @@ export function ImportDialog({ config, albums, onClose, onChanged, onFind }: { c
   const [busy, setBusy] = useState('')
   const [rowError, setRowError] = useState({ path: '', message: '' })
   const root = config.rootFolders.find((item) => item.id === rootId)
-  useReturnFocus()
   // Scans list every album folder; matches that already have files are in the library.
   const isDone = (candidate: Candidate) => imported[candidate.path] !== undefined || (albums.get(candidate.matchedAlbumId ?? '')?.size ?? 0) > 0
   // Folders still to import sort first once per scan, so rows don't jump as they are imported.

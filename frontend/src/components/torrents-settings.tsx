@@ -14,7 +14,7 @@ import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
 import { errorMessage, kibPerSecondToMib, mibPerSecondToKib } from '@/lib/api'
 import { torrentsApi, type TorrentSettings, type TorrentSource, type TorrentSourceInput } from '@/lib/torrents-api'
-import { holdFocus, returnFocus, usePoll, useRowAction } from '@/lib/use-downloads'
+import { holdFocus, usePoll, useRowAction } from '@/lib/use-downloads'
 import { RowAction } from '@/components/download-row'
 import { parseCategories, sentence } from '@/components/torrents-shared'
 
@@ -175,12 +175,9 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
   const [draft, setDraft] = useState<Draft | null>(null)
   const [attempted, setAttempted] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [editing, setEditing] = useState<{ source: TorrentSource | null; open: boolean; key: number; restore: () => void } | null>(null)
-  // The dialog stays mounted while closing so it animates out; focus goes back to the button that opened it.
-  const edit = (source: TorrentSource | null) => {
-    const restore = returnFocus()
-    setEditing((current) => ({ source, open: true, key: (current?.key ?? 0) + 1, restore }))
-  }
+  const [editing, setEditing] = useState<{ source: TorrentSource | null; open: boolean; key: number } | null>(null)
+  // The dialog stays mounted while closing so it animates out.
+  const edit = (source: TorrentSource | null) => setEditing((current) => ({ source, open: true, key: (current?.key ?? 0) + 1 }))
 
   const dirty = Boolean(base && draft && !same(draft, draftOf(base)))
   // Adopt fresh server values unless the form holds unsaved edits.
@@ -292,10 +289,7 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
         )}
       </SettingsSection>
 
-      {editing && <SourceDialog key={editing.key} source={editing.source} open={editing.open} onClose={() => {
-            editing.restore()
-            setEditing({ ...editing, open: false })
-          }} onSaved={onSourcesChanged} />}
+      {editing && <SourceDialog key={editing.key} source={editing.source} open={editing.open} onClose={() => setEditing({ ...editing, open: false })} onSaved={onSourcesChanged} />}
     </div>
   )
 }

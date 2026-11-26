@@ -13,7 +13,7 @@ import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type Artist, type HistoryEntry, type MusicConfig } from '@/lib/music-api'
 import { AlbumView } from '@/components/music-album'
-import { collapseEvents, eventLabel, isFailure, monitorOptions, plural, regionName, usePoll, useReturnFocus } from '@/components/music-shared'
+import { collapseEvents, eventLabel, isFailure, monitorOptions, plural, regionName, usePoll } from '@/components/music-shared'
 import { AlbumTile, MusicConfirm } from '@/components/music-ui'
 import { Menu, MenuItem } from '@/components/ui/menu'
 
@@ -49,7 +49,6 @@ export function ArtistSheet({
   const lastAlbum = useRef('')
   const album = albums.find((item) => item.id === albumId)
   const [scrolled, setScrolled] = useState(false)
-  useReturnFocus()
 
   useLayoutEffect(() => {
     if (albumId) lastAlbum.current = albumId

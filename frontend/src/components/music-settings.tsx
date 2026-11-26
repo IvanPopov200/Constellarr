@@ -13,7 +13,7 @@ import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { musicApi, type Album, type Artist, type MusicConfig, type QualityProfile } from '@/lib/music-api'
-import { plural, useReturnFocus } from '@/components/music-shared'
+import { plural } from '@/components/music-shared'
 import { MusicConfirm } from '@/components/music-ui'
 
 const knownFormats = ['flac', 'alac', 'wav', 'aiff', 'ape', 'dsd', 'wavpack', 'opus', 'vorbis', 'aac', 'mp3', 'wma']
@@ -159,7 +159,6 @@ function ProfileDialog({ profile, config, usage, onClose, onSaved }: { profile: 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
-  useReturnFocus()
   const set = (patch: Partial<QualityProfile>) => setDraft((current) => ({ ...current, ...patch }))
   const name = draft.name.trim()
   const nameTaken = config.qualityProfiles.some((other) => other.id !== draft.id && other.name.trim().toLowerCase() === name.toLowerCase())

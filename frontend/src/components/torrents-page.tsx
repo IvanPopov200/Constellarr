@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { isActiveTorrent, torrentsApi, type TorrentJob } from '@/lib/torrents-api'
-import { holdFocus, queueOrder, returnFocus, usePoll } from '@/lib/use-downloads'
+import { holdFocus, queueOrder, usePoll } from '@/lib/use-downloads'
 import { QueueSection, QueueSkeletonRows } from '@/components/download-row'
 import { DownloadActions } from '@/components/download-controls'
 import { formatRate, isFinishedTorrent } from '@/components/torrents-shared'
@@ -45,7 +45,7 @@ export function TorrentsPage() {
   const canWriteSettings = can(accessPermissions.settingsWrite)
 
   const requested = useSyncExternalStore(subscribeToHash, readView)
-  const [adding, setAdding] = useState<(() => void) | null>(null)
+  const [adding, setAdding] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
 
@@ -104,10 +104,7 @@ export function TorrentsPage() {
         {view === 'transfers' && canWriteQueue && (
           <Button
             size="sm"
-            onClick={() => {
-              const restore = returnFocus()
-              setAdding(() => restore)
-            }}
+            onClick={() => setAdding(true)}
           >
             <PlusIcon data-icon="inline-start" aria-hidden="true" />
             Add torrent
@@ -199,11 +196,8 @@ export function TorrentsPage() {
       {view === 'settings' && <TorrentSettingsCard sources={sources.data} sourcesError={sources.error} canWrite={canWriteSettings} onSourcesChanged={sources.refresh} />}
 
       <AddTorrentDialog
-        open={adding !== null}
-        onClose={() => {
-          adding?.()
-          setAdding(null)
-        }}
+        open={adding}
+        onClose={() => setAdding(false)}
         onAdded={replace}
       />
       {detailId && (

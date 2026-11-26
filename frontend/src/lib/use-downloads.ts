@@ -55,12 +55,6 @@ function afterDialogs(restore: () => void) {
   window.setTimeout(check, 100)
 }
 
-// Remember the focused control now; calling the result returns lost focus to it.
-export function returnFocus() {
-  const opener = document.activeElement
-  return () => afterDialogs(() => (opener instanceof HTMLElement && opener.isConnected ? opener : document.getElementById('main-content'))?.focus())
-}
-
 // Snapshot a row's neighbours before an action that may move, swap or remove its controls.
 // Calling the result returns lost focus to that row's first action (or prefer), a neighbour, or the page.
 export function holdFocus(key: string, prefer = '[data-actions] button:not(:disabled)') {

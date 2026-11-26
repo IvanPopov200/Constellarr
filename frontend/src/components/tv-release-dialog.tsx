@@ -11,7 +11,6 @@ import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
 import { formatEpisodeCode, queueHref, strings } from '@/components/tv-shared'
-import { useReturnFocus } from '@/components/tv-dialog'
 import { tvApi, type Target, type TvRelease } from '@/lib/tv-api'
 import { cn } from 'cn'
 
@@ -72,7 +71,6 @@ export function ReleaseDialog({
   const { can } = useAuth()
   // The queue pages need downloads.read; without it the link would only redirect to the overview.
   const canReadQueue = can(accessPermissions.downloadsRead)
-  useReturnFocus(open)
 
   const search = () => {
     setSearching(true)

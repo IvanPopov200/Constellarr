@@ -11,7 +11,15 @@ const sizes = {
   xl: "max-w-6xl",
 }
 
+// The control that opened a dialog; a menu item stands in for its menu's button, which outlives it.
+function currentOpener() {
+  const active = document.activeElement
+  const menu = active?.closest('[role="menu"]')
+  return menu ? document.querySelector(`[aria-controls="${menu.id}"]`) : active
+}
+
 // Modal for focused tasks (center) or a slide-over panel for inspecting an item (sheet).
+// Dialogs open from state rather than a Radix trigger, so closing returns focus to whatever opened them, or to the page.
 function DialogShell({
   open,
   onClose,
@@ -38,11 +46,18 @@ function DialogShell({
   children: React.ReactNode
 }) {
   const sheet = variant === "sheet"
+  const [opener, setOpener] = React.useState<{ open: boolean; element: Element | null }>({ open: false, element: null })
+  if (opener.open !== open) setOpener({ open, element: open ? currentOpener() : opener.element })
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
         <Dialog.Content
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            const target = opener.element instanceof HTMLElement && opener.element.isConnected ? opener.element : document.getElementById("main-content")
+            target?.focus({ preventScroll: true })
+          }}
           className={cn(
             "fixed z-50 flex flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-overlay outline-none motion-reduce:animate-none",
             sheet

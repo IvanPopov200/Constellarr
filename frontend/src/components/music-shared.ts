@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
 import type { Status } from '@/components/ui/status'
 import { musicApi, type Album, type HistoryEntry } from '@/lib/music-api'
 
@@ -42,24 +42,6 @@ export const collapseEvents = (entries: HistoryEntry[]) =>
     const newer = entries[index - 1]
     return !newer || !['monitor', 'refreshed'].includes(entry.type) || newer.type !== entry.type || newer.albumId !== entry.albumId || newer.artistId !== entry.artistId
   })
-
-// DialogShell has no trigger to hand focus back to, so music dialogs return it to whatever opened them.
-export function useReturnFocus() {
-  // A menu item disappears with its menu, so the menu's button stands in for it.
-  const [opener] = useState(() => (document.activeElement?.closest('[role="menu"]') ? document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]') : document.activeElement))
-  const pending = useRef(0)
-  useEffect(() => {
-    window.clearTimeout(pending.current)
-    return () => {
-      pending.current = window.setTimeout(() => {
-        if (document.activeElement && document.activeElement !== document.body) return
-        const fallback = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].pop() ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-        const target = opener instanceof HTMLElement && opener.isConnected && opener !== document.body ? opener : fallback
-        target?.focus({ preventScroll: true })
-      })
-    }
-  }, [opener])
-}
 
 export const isActive = (album: Album) => album.status === 'downloading' || album.status === 'importing'
 

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
@@ -50,7 +50,6 @@ export function RequestsPage() {
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [approving, setApproving] = useState<Set<string>>(new Set())
-  const opener = useRef<HTMLElement | null>(null)
 
   const requests = useMemo(() => data?.requests ?? [], [data])
   const types = data?.types ?? []
@@ -78,16 +77,6 @@ export function RequestsPage() {
     return [...matches.filter(failed), ...matches.filter((request) => !failed(request))]
   }, [requests, active, typeFilter, query, canApprove])
 
-  // Dialogs unmount on close, so focus goes back to whatever opened them by hand.
-  function open(show: () => void) {
-    opener.current = document.activeElement as HTMLElement | null
-    show()
-  }
-  function close(hide: () => void) {
-    hide()
-    window.setTimeout(() => opener.current?.focus())
-  }
-
   async function approve(request: MediaRequest) {
     setApproving((current) => new Set(current).add(request.id))
     try {
@@ -107,7 +96,7 @@ export function RequestsPage() {
   }
 
   function created(request: MediaRequest, existing: boolean) {
-    close(() => setCreating(false))
+    setCreating(false)
     update((list) => ({ ...list, requests: [request, ...(list.requests ?? []).filter((item) => item.id !== request.id)] }))
     reload()
     const message = !existing
@@ -115,7 +104,7 @@ export function RequestsPage() {
       : request.status === 'available'
         ? `${request.title} is already in the library`
         : `${request.title} was already requested`
-    toast(message, { tone: existing ? 'default' : 'success', action: { label: 'View', run: () => open(() => setSelected(request.id)) } })
+    toast(message, { tone: existing ? 'default' : 'success', action: { label: 'View', run: () => setSelected(request.id) } })
   }
 
   const empty = !loading && !error && requests.length === 0
@@ -127,7 +116,7 @@ export function RequestsPage() {
         title="Requests"
         actions={
           canCreate && !empty && (
-            <Button onClick={() => open(() => setCreating(true))}>
+            <Button onClick={() => setCreating(true)}>
               <Plus data-icon="inline-start" />
               New request
             </Button>
@@ -154,7 +143,7 @@ export function RequestsPage() {
               )
             ) : (
               canCreate && (
-                <Button onClick={() => open(() => setCreating(true))}>
+                <Button onClick={() => setCreating(true)}>
                   <Plus data-icon="inline-start" />
                   New request
                 </Button>
@@ -225,7 +214,7 @@ export function RequestsPage() {
                   canApprove={canApprove}
                   approving={approving.has(request.id)}
                   quiet={(active === 'review' && request.status === 'pending') || (active === 'available' && request.status === 'available')}
-                  onOpen={() => open(() => setSelected(request.id))}
+                  onOpen={() => setSelected(request.id)}
                   onApprove={() => void approve(request)}
                 />
               ))}
@@ -238,7 +227,7 @@ export function RequestsPage() {
         <NewRequestDialog
           types={types}
           requests={requests}
-          onClose={() => close(() => setCreating(false))}
+          onClose={() => setCreating(false)}
           onCreated={created}
           onOpenExisting={(id) => {
             setCreating(false)
@@ -252,7 +241,7 @@ export function RequestsPage() {
           initial={requests.find((request) => request.id === selected)}
           canApprove={canApprove}
           permissions={permissions}
-          onClose={() => close(() => setSelected(null))}
+          onClose={() => setSelected(null)}
           onChanged={reload}
         />
       )}
