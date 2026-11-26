@@ -60,7 +60,3 @@ export function AIProviderSection({ doc, ai }: { doc: SettingsDocument; ai: Reso
   )
 }
 
-// Settings › Connections renders the AI provider itself; App.tsx still mounts this export until the shell stops.
-export function AISettings() {
-  return null
-}

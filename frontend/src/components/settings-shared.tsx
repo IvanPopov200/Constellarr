@@ -1,9 +1,7 @@
-import { useRef, useState, type ReactNode } from 'react'
-import { CheckIcon, EyeIcon, EyeOffIcon, PlusIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { cn } from 'cn'
+import { useRef, useState } from 'react'
+import { EyeIcon, EyeOffIcon, PlusIcon, XIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Disclosure } from '@/components/ui/disclosure'
 import { Callout } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
@@ -37,39 +35,8 @@ export function ImportModeSelect(props: { id: string; value: string; onChange: (
   return <ChoiceSelect {...props} options={importModes} />
 }
 
-const tileTones = {
-  section: 'bg-section/10 text-section ring-section/25',
-  movies: 'bg-hue-movies/10 text-hue-movies ring-hue-movies/25',
-  tv: 'bg-hue-tv/10 text-hue-tv ring-hue-tv/25',
-  downloads: 'bg-hue-downloads/10 text-hue-downloads ring-hue-downloads/25',
-}
 
-export function IconTile({ icon: Icon, tone = 'section', className }: { icon: LucideIcon; tone?: keyof typeof tileTones; className?: string }) {
-  return (
-    <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset', tileTones[tone], className)}>
-      <Icon aria-hidden="true" className="size-[18px]" />
-    </span>
-  )
-}
 
-// Card header with a title, one-line description, and an optional status. icon and tone are accepted for older callers but not drawn.
-export function CardHeading({ title, description, action }: {
-  icon?: LucideIcon
-  tone?: keyof typeof tileTones
-  title: ReactNode
-  description?: ReactNode
-  action?: ReactNode
-}) {
-  return (
-    <CardHeader>
-      <div className="min-w-0">
-        <CardTitle>{title}</CardTitle>
-        {description && <CardDescription className="mt-0.5">{description}</CardDescription>}
-      </div>
-      {action && <CardAction>{action}</CardAction>}
-    </CardHeader>
-  )
-}
 
 // Optional services show a neutral badge instead of a warning while they are unset.
 export function ConfiguredBadge({ configured, optional = false }: { configured: boolean; optional?: boolean }) {
@@ -208,17 +175,4 @@ export function NamingTokens({ tokens }: { tokens: { token: string; label: strin
   )
 }
 
-const stepTones = {
-  done: 'bg-success/12 text-success ring-success/30',
-  current: 'bg-section/12 text-section ring-section/30',
-  todo: 'bg-white/[0.04] text-faint-foreground ring-border-strong',
-}
 
-// Numbered circle for step-by-step flows; completed steps show a check.
-export function StepMarker({ step, state }: { step: number; state: keyof typeof stepTones }) {
-  return (
-    <span className={cn('grid size-8 shrink-0 place-items-center rounded-full text-[13px] font-bold tabular-nums ring-1 ring-inset', stepTones[state])}>
-      {state === 'done' ? <CheckIcon aria-label="Done" className="size-4" /> : step}
-    </span>
-  )
-}
