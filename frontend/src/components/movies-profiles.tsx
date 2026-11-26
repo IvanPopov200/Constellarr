@@ -186,8 +186,8 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
               <Field label="Name" htmlFor={`${fieldId}-name`} error={error}>
                 <Input id={`${fieldId}-name`} value={draft.name} placeholder="HD Bluray" onChange={(event) => change({ name: event.target.value })} />
               </Field>
-              <Field label="Language" htmlFor={`${fieldId}-language`} hint="Empty accepts any language.">
-                <Input id={`${fieldId}-language`} value={draft.language} placeholder="English" onChange={(event) => change({ language: event.target.value })} />
+              <Field label="Language" htmlFor={`${fieldId}-language`}>
+                <Input id={`${fieldId}-language`} value={draft.language} placeholder="Any language" onChange={(event) => change({ language: event.target.value })} />
               </Field>
             </div>
             <Switch id={`${fieldId}-upgrade`} label="Upgrade files" description="Replace a file when a better release appears, up to the cutoff." checked={draft.upgrade} onChange={(upgrade) => change({ upgrade })} />

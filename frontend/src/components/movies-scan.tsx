@@ -11,6 +11,12 @@ import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import { moviesApi, type Movie, type RootFolder, type ScanCandidate } from '@/lib/movies-api'
 
+const importNotes: Record<string, string> = {
+  copy: 'Files are copied; originals stay in place.',
+  hardlink: 'Files are hard-linked; originals stay in place.',
+  move: 'Files are moved out of this folder.',
+}
+
 const label = (movie: Movie) => `${movie.metadata.title || 'Untitled'}${movie.metadata.year > 0 ? ` (${movie.metadata.year})` : ''}`
 
 export function ScanDialog({
@@ -107,7 +113,7 @@ export function ScanDialog({
       size="lg"
       footer={
         <>
-          <p className="mr-auto text-[12.5px] text-muted-foreground">Imports use {importMode || 'copy'}; originals stay in place.</p>
+          <p className={importMode === 'move' ? 'mr-auto text-[12.5px] text-signal' : 'mr-auto text-[12.5px] text-muted-foreground'}>{importNotes[importMode] ?? importNotes.copy}</p>
           <Button variant="ghost" onClick={onClose}>Done</Button>
         </>
       }

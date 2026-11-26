@@ -44,9 +44,9 @@ export function MovieDialog({ open = true, ...props }: Omit<ComponentProps<typeo
 }
 
 // Profile and root folder pickers; an empty value means the server default.
-export function ProfileSelect({ id, value, profiles, onChange, empty = 'Default profile', className }: { id?: string; value: string; profiles: MovieProfile[]; onChange: (value: string) => void; empty?: string; className?: string }) {
+export function ProfileSelect({ value, profiles, onChange, empty = 'Default profile', className, ...props }: { value: string; profiles: MovieProfile[]; onChange: (value: string) => void; empty?: string } & Pick<ComponentProps<'select'>, 'id' | 'aria-label' | 'className'>) {
   return (
-    <Select id={id} className={cn('w-full', className)} value={value} onChange={(event) => onChange(event.target.value)}>
+    <Select {...props} className={cn('w-full', className)} value={value} onChange={(event) => onChange(event.target.value)}>
       <option value="">{empty}</option>
       {profiles.map((profile) => (
         <option key={profile.id} value={profile.id}>{profile.name}</option>
@@ -55,9 +55,9 @@ export function ProfileSelect({ id, value, profiles, onChange, empty = 'Default 
   )
 }
 
-export function RootSelect({ id, value, roots, onChange, empty = 'Default folder', className }: { id?: string; value: string; roots: RootFolder[]; onChange: (value: string) => void; empty?: string; className?: string }) {
+export function RootSelect({ value, roots, onChange, empty = 'Default folder', className, ...props }: { value: string; roots: RootFolder[]; onChange: (value: string) => void; empty?: string } & Pick<ComponentProps<'select'>, 'id' | 'aria-label' | 'className'>) {
   return (
-    <Select id={id} className={cn('w-full', className)} value={value} onChange={(event) => onChange(event.target.value)}>
+    <Select {...props} className={cn('w-full', className)} value={value} onChange={(event) => onChange(event.target.value)}>
       <option value="">{empty}</option>
       {roots.map((root) => (
         <option key={root.id || root.path} value={root.id}>{root.path}</option>
