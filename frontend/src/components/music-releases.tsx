@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Callout, EmptyState, SkeletonRows } from '@/components/ui/feedback'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { musicApi, type Album, type MusicRelease } from '@/lib/music-api'
-import { isActive } from '@/components/music-shared'
+import { isActive, useReturnFocus } from '@/components/music-shared'
 import { BusyButton, SourceError } from '@/components/music-ui'
 
 function describe(release: MusicRelease) {
@@ -26,6 +27,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
   const [busy, setBusy] = useState('')
   const [confirming, setConfirming] = useState('')
   const [grabError, setGrabError] = useState({ id: '', message: '' })
+  useReturnFocus()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -47,6 +49,12 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
     }
   }
 
+  const retry = () => {
+    setError('')
+    setReleases(null)
+    setAttempt((current) => current + 1)
+  }
+
   const best = releases?.find((release) => release.decision.allowed)
   const downloading = isActive(album)
 
@@ -55,19 +63,20 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
       <div className="flex flex-col gap-4">
         {downloading && <Callout tone="warning">This album is already downloading. Choosing another release starts a second download.</Callout>}
         {error ? (
-          <SourceError
-            service="your indexers"
-            message={error}
-            onRetry={() => {
-              setError('')
-              setReleases(null)
-              setAttempt((current) => current + 1)
-            }}
-          />
+          <SourceError service="your indexers" message={error} onRetry={retry} />
         ) : releases === null ? (
           <SkeletonRows rows={4} label="Searching indexers" />
         ) : releases.length === 0 ? (
-          <EmptyState compact title="No releases found" description="No indexer has this album yet. Monitored albums are searched again automatically." />
+          <EmptyState
+            compact
+            title="No releases found"
+            description="No indexer has this album yet. Monitored albums are searched again automatically."
+            action={
+              <Button size="sm" variant="outline" onClick={retry}>
+                Search again
+              </Button>
+            }
+          />
         ) : (
           <ul className="-my-1 divide-y divide-border">
             {releases.map((release) => {

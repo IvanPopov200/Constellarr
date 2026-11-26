@@ -2,7 +2,7 @@ import { useCallback, useState, type Ref } from 'react'
 import { SearchIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
-import { Checkbox, Switch } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/checkbox'
 import { ErrorNote } from '@/components/ui/feedback'
 import { MetaRow } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
@@ -13,7 +13,7 @@ import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
 import { musicApi, type Album, type HistoryEntry, type MusicConfig, type RenameResult } from '@/lib/music-api'
-import { albumCover, albumState, formatDay, formatDuration, isActive, plural, usePoll } from '@/components/music-shared'
+import { albumCover, albumState, collapseEvents, eventLabel, formatDay, formatDuration, isActive, isFailure, plural, typeLabel, usePoll } from '@/components/music-shared'
 import { ReleaseDialog } from '@/components/music-releases'
 import { MusicConfirm, MusicMenu, StateLabel } from '@/components/music-ui'
 
@@ -129,7 +129,7 @@ export function AlbumView({
       <header className="flex flex-col items-start gap-5 sm:flex-row sm:items-end sm:gap-7">
         <Poster src={albumCover(album)} title={album.title} kind="music" eager className="aspect-square w-40 shrink-0 rounded-lg ring-1 ring-foreground/10 sm:w-52" />
         <div className="min-w-0 flex-1">
-          <p className="eyebrow capitalize">{[album.type || 'album', album.year || ''].filter(Boolean).join(' · ')}</p>
+          <p className="eyebrow">{[typeLabel(album.type), album.year || ''].filter(Boolean).join(' · ')}</p>
           <h2 ref={headingRef} tabIndex={-1} className="mt-1 font-display text-[26px] leading-tight break-words outline-none sm:text-[32px]">
             {album.title}
           </h2>
@@ -225,9 +225,9 @@ export function AlbumView({
         <section>
           <h3 className="text-[14px] font-semibold">Activity</h3>
           <ul className="mt-1 divide-y divide-border">
-            {history.slice(0, 8).map((entry) => (
-              <li key={entry.id} className="flex items-baseline justify-between gap-4 py-2.5 text-[13px]">
-                <span className={cn('min-w-0 break-words', /fail|error/.test(entry.type) && 'text-destructive')}>{entry.message}</span>
+            {collapseEvents(history).slice(0, 8).map((entry) => (
+              <li key={entry.id} className="flex items-baseline justify-between gap-4 py-2.5 text-[13px]" title={entry.message}>
+                <span className={cn('min-w-0 break-words', isFailure(entry) && 'text-destructive')}>{eventLabel(entry)}</span>
                 <time dateTime={entry.createdAt} title={new Date(entry.createdAt).toLocaleString()} className="figures shrink-0 text-xs text-muted-foreground">
                   {formatAge(entry.createdAt)}
                 </time>
@@ -263,7 +263,7 @@ export function AlbumView({
             onRemoved()
           }}
         >
-          {files.length > 0 && <Checkbox label="Also move its files to .recycle" checked={recycle} onChange={setRecycle} />}
+          {files.length > 0 && <Switch label="Also move its files to .recycle" checked={recycle} onChange={setRecycle} />}
         </MusicConfirm>
       )}
       {rename && (

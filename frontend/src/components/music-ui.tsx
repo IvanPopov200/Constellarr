@@ -10,7 +10,7 @@ import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import type { Album } from '@/lib/music-api'
-import { albumCover, albumState, toneText, type AlbumState } from '@/components/music-shared'
+import { albumCover, albumState, toneText, useReturnFocus, type AlbumState } from '@/components/music-shared'
 
 export function StateLabel({ state, className }: { state: AlbumState; className?: string }) {
   return (
@@ -21,6 +21,7 @@ export function StateLabel({ state, className }: { state: AlbumState; className?
   )
 }
 
+// Missing stays off the art wall; the Wanted tab already counts those albums.
 export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle: ReactNode; onOpen: () => void }) {
   const state = albumState(album)
   return (
@@ -32,7 +33,7 @@ export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle:
       onOpen={onOpen}
       progress={state?.live ? { value: null, label: `${state.label} ${album.title}` } : undefined}
       meta={<span className="truncate">{subtitle}</span>}
-      footer={state && !state.live && <StateLabel state={state} className="-mt-1 flex text-xs" />}
+      footer={state && !state.live && !state.missing && <StateLabel state={state} className="-mt-1 flex text-xs" />}
     />
   )
 }
@@ -45,24 +46,11 @@ const initials = (name: string) =>
     .map((word) => word[0].toUpperCase())
     .join('')
 
-// Circular artist artwork; the initials stay underneath until the cover loads or when it is missing.
-export function ArtistAvatar({ name, src, className }: { name: string; src: string | null; className?: string }) {
-  const [loaded, setLoaded] = useState<string | null>(null)
-  const [failed, setFailed] = useState<string | null>(null)
+// Monogram until there is real artist imagery; a cropped album cover would pose as an artist photo.
+export function ArtistAvatar({ name, className }: { name: string; className?: string }) {
   return (
-    <div className={cn('@container relative grid aspect-square shrink-0 place-items-center overflow-hidden rounded-full bg-raised ring-1 ring-foreground/[0.06]', className)}>
-      <span aria-hidden="true" className="text-[30cqw] font-semibold tracking-[-0.02em] text-faint-foreground">{initials(name)}</span>
-      {src && failed !== src && (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          onLoad={() => setLoaded(src)}
-          onError={() => setFailed(src)}
-          className={cn('absolute inset-0 size-full object-cover transition-opacity duration-300', loaded === src ? 'opacity-100' : 'opacity-0')}
-        />
-      )}
+    <div aria-hidden="true" className={cn('@container grid aspect-square shrink-0 place-items-center rounded-full bg-raised ring-1 ring-foreground/[0.06]', className)}>
+      <span className="text-[34cqw] font-medium tracking-[-0.02em] text-muted-foreground">{initials(name)}</span>
     </div>
   )
 }
@@ -133,6 +121,7 @@ export function MusicConfirm({
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useReturnFocus()
   const confirm = async () => {
     setBusy(true)
     setError('')

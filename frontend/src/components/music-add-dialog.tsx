@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { SearchIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { errorMessage } from '@/lib/api'
-import { musicApi, type AlbumResult, type Artist, type ArtistResult, type MusicConfig } from '@/lib/music-api'
-import { monitorOptions } from '@/components/music-shared'
+import { musicApi, type Album, type AlbumResult, type Artist, type ArtistResult, type MusicConfig } from '@/lib/music-api'
+import { monitorOptions, regionName, typeLabel, useReturnFocus } from '@/components/music-shared'
 import { BusyButton, SourceError } from '@/components/music-ui'
 
 // MusicBrainz search pages hold up to this many results per kind.
@@ -24,40 +25,48 @@ function merge<T>(current: T[], next: T[] | null, key: (item: T) => string) {
 export function AddMusicDialog({
   config,
   knownArtists,
+  knownAlbums,
   initialQuery = '',
   onClose,
   onChanged,
-  onOpenArtist,
+  onOpen,
 }: {
   config: MusicConfig | null
   knownArtists: Artist[]
+  knownAlbums: Album[]
   initialQuery?: string
   onClose: () => void
   onChanged: () => void
-  onOpenArtist: (id: string) => void
+  onOpen: (artistId: string, albumId?: string) => void
 }) {
   const [query, setQuery] = useState(initialQuery)
   const [searched, setSearched] = useState('')
   const [page, setPage] = useState(1)
   const [results, setResults] = useState<Results | null>(null)
   const [view, setView] = useState<'artists' | 'albums'>('artists')
-  const [monitor, setMonitor] = useState('none')
+  const [monitor, setMonitor] = useState('all')
+  const [monitorAlbum, setMonitorAlbum] = useState(true)
   const [profileId, setProfileId] = useState(config?.defaultProfileId ?? '')
   const [rootId, setRootId] = useState(config?.rootFolders[0]?.id ?? '')
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [rowError, setRowError] = useState({ id: '', message: '' })
-  // Artists added during this dialog, so a quick album add reuses them before the library refresh lands.
+  // Artists and albums added during this dialog, by MusicBrainz ID, so they can be opened before the library refresh lands.
   const [added, setAdded] = useState<Record<string, string>>({})
   const libraryArtist = (musicBrainzId: string) => added[musicBrainzId] ?? knownArtists.find((artist) => artist.musicBrainzId === musicBrainzId)?.id
+  const libraryAlbum = (musicBrainzId: string) => added[musicBrainzId] ?? knownAlbums.find((album) => album.musicBrainzId === musicBrainzId)?.id
+  const pending = useRef<AbortController>(null)
+  useReturnFocus()
 
   const search = async (text: string, nextPage = 1) => {
     if (!text.trim()) return
+    pending.current?.abort()
+    const controller = (pending.current = new AbortController())
     setSearching(true)
     setError('')
     try {
-      const found = await musicApi.discover(text.trim(), nextPage)
+      const found = await musicApi.discover(text.trim(), nextPage, controller.signal)
       const more = (found.artists?.length ?? 0) >= pageSize || (found.albums?.length ?? 0) >= pageSize
       setResults((current) =>
         nextPage === 1 || !current
@@ -67,9 +76,10 @@ export function AddMusicDialog({
       if (nextPage === 1 && !found.artists?.length && found.albums?.length) setView('albums')
       setSearched(text.trim())
       setPage(nextPage)
+      setSearching(false)
     } catch (cause) {
+      if (controller.signal.aborted) return
       setError(errorMessage(cause))
-    } finally {
       setSearching(false)
     }
   }
@@ -109,12 +119,14 @@ export function AddMusicDialog({
         artistId = created.id
         setAdded((current) => ({ ...current, [album.artistId]: created.id }))
       }
-      await musicApi.addAlbum({ artistId, musicBrainzId: album.musicBrainzId, title: album.title, year: album.year, monitored: monitor !== 'none', profileId, rootId })
+      const created = await musicApi.addAlbum({ artistId, musicBrainzId: album.musicBrainzId, title: album.title, year: album.year, monitored: monitorAlbum, profileId, rootId })
+      setAdded((current) => ({ ...current, [album.musicBrainzId]: created.id }))
       setResults((current) => current && { ...current, albums: current.albums.map((item) => (item.musicBrainzId === album.musicBrainzId ? { ...item, inLibrary: true } : item)) })
     })
 
   const row = (id: string, title: string, detail: string, inLibrary: boolean, artistMbid: string, onAdd: () => void) => {
     const libraryId = inLibrary || added[id] ? libraryArtist(artistMbid) : undefined
+    const albumId = id === artistMbid ? '' : libraryAlbum(id)
     return (
       <li key={id} className="flex min-h-14 items-center gap-3 py-2.5">
         <div className="min-w-0 flex-1">
@@ -124,7 +136,7 @@ export function AddMusicDialog({
         </div>
         {inLibrary || added[id] ? (
           libraryId ? (
-            <Button size="sm" variant="ghost" className="min-w-20 shrink-0" onClick={() => onOpenArtist(libraryId)} aria-label={`Open ${title}`}>
+            <Button size="sm" variant="ghost" className="min-w-20 shrink-0" onClick={() => onOpen(libraryId, albumId)} aria-label={`Open ${title}`}>
               Open
             </Button>
           ) : (
@@ -148,19 +160,23 @@ export function AddMusicDialog({
       size="md"
       title="Add music"
       footer={
-        <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground">
-          <label className="flex items-center gap-2">
-            Monitor
-            <Select className="w-36 text-foreground" value={monitor} onChange={(event) => setMonitor(event.target.value)}>
-              {monitorOptions.map((item) => (
-                <option key={item.value} value={item.value}>{item.label}</option>
-              ))}
-            </Select>
-          </label>
+        <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-[13px] text-muted-foreground sm:flex sm:flex-wrap sm:gap-x-5">
+          {view === 'albums' && results ? (
+            <Switch label="Monitor" className="col-span-2 items-center justify-start gap-2.5 [&_label]:font-normal [&_label]:text-muted-foreground" checked={monitorAlbum} onChange={setMonitorAlbum} />
+          ) : (
+            <label className="contents sm:flex sm:items-center sm:gap-2">
+              Monitor
+              <Select className="text-foreground sm:w-36" value={monitor} onChange={(event) => setMonitor(event.target.value)}>
+                {monitorOptions.map((item) => (
+                  <option key={item.value} value={item.value}>{item.label}</option>
+                ))}
+              </Select>
+            </label>
+          )}
           {config && config.qualityProfiles.length > 1 && (
-            <label className="flex items-center gap-2">
+            <label className="contents sm:flex sm:items-center sm:gap-2">
               Quality
-              <Select className="w-36 text-foreground" value={profileId} onChange={(event) => setProfileId(event.target.value)}>
+              <Select className="text-foreground sm:w-36" value={profileId} onChange={(event) => setProfileId(event.target.value)}>
                 {config.qualityProfiles.map((item) => (
                   <option key={item.id} value={item.id}>{item.name}</option>
                 ))}
@@ -168,9 +184,9 @@ export function AddMusicDialog({
             </label>
           )}
           {config && config.rootFolders.length > 1 && (
-            <label className="flex items-center gap-2">
+            <label className="contents sm:flex sm:items-center sm:gap-2">
               Folder
-              <Select className="w-44 text-foreground" value={rootId} onChange={(event) => setRootId(event.target.value)}>
+              <Select className="text-foreground sm:w-44" value={rootId} onChange={(event) => setRootId(event.target.value)}>
                 {config.rootFolders.map((item) => (
                   <option key={item.id} value={item.id}>{item.path}</option>
                 ))}
@@ -225,10 +241,10 @@ export function AddMusicDialog({
               <ul aria-label={view === 'artists' ? 'Artists' : 'Albums'} className="-mt-1 divide-y divide-border">
                 {view === 'artists'
                   ? results.artists.map((artist) =>
-                      row(artist.musicBrainzId, artist.name, [artist.disambiguation, artist.type, artist.country].filter(Boolean).join(' · ') || 'Artist', Boolean(artist.inLibrary), artist.musicBrainzId, () => void addArtist(artist)),
+                      row(artist.musicBrainzId, artist.name, [artist.disambiguation, artist.type, artist.country && regionName(artist.country)].filter(Boolean).join(' · ') || 'Artist', Boolean(artist.inLibrary), artist.musicBrainzId, () => void addArtist(artist)),
                     )
                   : results.albums.map((album) =>
-                      row(album.musicBrainzId, album.title, [album.artistName, album.year || '', album.type && album.type[0].toUpperCase() + album.type.slice(1)].filter(Boolean).join(' · '), Boolean(album.inLibrary), album.artistId, () => void addAlbum(album)),
+                      row(album.musicBrainzId, album.title, [album.artistName, album.year || '', typeLabel(album.type)].filter(Boolean).join(' · '), Boolean(album.inLibrary), album.artistId, () => void addAlbum(album)),
                     )}
               </ul>
             )}

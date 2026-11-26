@@ -30,12 +30,12 @@ function readPlace(): Place {
   return { tab: tabIds.includes(tab) ? tab : 'library', artist: query.get('artist') ?? query.get('open') ?? '', album: query.get('album') ?? '' }
 }
 
-function writePlace(place: Place) {
+function placeUrl(place: Place) {
   const query = new URLSearchParams()
   if (place.tab !== 'library') query.set('tab', place.tab)
   if (place.artist) query.set('artist', place.artist)
   if (place.album) query.set('album', place.album)
-  window.history.replaceState(null, '', `#music${query.size ? `?${query}` : ''}`)
+  return `#music${query.size ? `?${query}` : ''}`
 }
 
 export function MusicPage() {
@@ -53,18 +53,32 @@ export function MusicPage() {
   const [configError, setConfigError] = useState('')
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
-  const [dialog, setDialog] = useState<{ kind: 'add'; query?: string } | { kind: 'import' } | null>(null)
+  const [tabError, setTabError] = useState('')
+  const [dialog, setDialog] = useState<{ kind: 'add'; query?: string; fromImport?: boolean } | { kind: 'import' } | null>(null)
 
+  // Opening an artist or album adds a history entry, so Back closes the album, then the sheet.
   const go = (next: Partial<Place>) => {
     const merged = { ...place, ...next }
-    writePlace(merged)
+    const url = placeUrl(merged)
+    const state = window.history.state as { parent?: string; depth?: number } | null
+    if (url === state?.parent) return window.history.back()
+    if (!merged.artist && !merged.album && state?.depth) return window.history.go(-state.depth)
+    if ((merged.artist && merged.artist !== place.artist) || (merged.album && merged.album !== place.album)) {
+      window.history.pushState({ parent: placeUrl(place), depth: (state?.depth ?? 0) + 1 }, '', url)
+    } else {
+      window.history.replaceState(state, '', url)
+    }
     setPlace(merged)
   }
 
   useEffect(() => {
     const sync = () => routeOf(window.location.hash) === 'music' && setPlace(readPlace())
     window.addEventListener('hashchange', sync)
-    return () => window.removeEventListener('hashchange', sync)
+    window.addEventListener('popstate', sync)
+    return () => {
+      window.removeEventListener('hashchange', sync)
+      window.removeEventListener('popstate', sync)
+    }
   }, [])
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -100,12 +114,13 @@ export function MusicPage() {
   }, [canReadSettings, loadConfig])
 
   const loadTab = useCallback(
-    async (signal: AbortSignal) => {
+    async (signal?: AbortSignal) => {
       try {
         if (place.tab === 'calendar') setCalendar(await musicApi.calendar(signal))
         if (place.tab === 'history') setHistory(await musicApi.history(signal))
+        setTabError('')
       } catch (cause) {
-        if (!signal.aborted) setError(errorMessage(cause))
+        if (!signal?.aborted) setTabError(errorMessage(cause))
       }
     },
     [place.tab],
@@ -183,9 +198,22 @@ export function MusicPage() {
           />
         )}
         {place.tab === 'wanted' && <WantedList wanted={wanted} loaded={loaded} canWrite={canWrite} searchHours={config?.searchHours} onOpen={openAlbum} onChanged={refresh} />}
-        {place.tab === 'calendar' && <CalendarList entries={calendar} loaded={calendar !== null} onOpen={openAlbum} />}
-        {place.tab === 'history' && (
-          <HistoryList entries={history} loaded={history !== null} albums={albumsById} artistNames={artistNames} onOpen={(entry) => go({ artist: entry.artistId, album: albumsById.has(entry.albumId) ? entry.albumId : '' })} />
+        {(place.tab === 'calendar' || place.tab === 'history') && tabError && (place.tab === 'calendar' ? !calendar : !history) ? (
+          <ErrorNote onRetry={() => void loadTab()}>{tabError}</ErrorNote>
+        ) : place.tab === 'calendar' ? (
+          <CalendarList entries={calendar} onOpen={openAlbum} />
+        ) : (
+          place.tab === 'history' && (
+            <HistoryList
+              entries={history}
+              albums={albumsById}
+              artistNames={artistNames}
+              onOpen={(entry) => {
+                const album = albumsById.get(entry.albumId)
+                go({ artist: album?.artistId ?? entry.artistId, album: album?.id ?? '' })
+              }}
+            />
+          )
         )}
         {place.tab === 'settings' &&
           canReadSettings &&
@@ -214,16 +242,17 @@ export function MusicPage() {
         <AddMusicDialog
           config={config}
           knownArtists={artists}
+          knownAlbums={albums}
           initialQuery={dialog.query}
-          onClose={() => setDialog(null)}
+          onClose={() => setDialog(dialog.fromImport ? { kind: 'import' } : null)}
           onChanged={refresh}
-          onOpenArtist={(id) => {
+          onOpen={(artist, album = '') => {
             setDialog(null)
-            go({ artist: id, album: '' })
+            go({ artist, album })
           }}
         />
       )}
-      {dialog?.kind === 'import' && config && <ImportDialog config={config} albums={albumsById} onClose={() => setDialog(null)} onChanged={refresh} onFind={(query) => setDialog({ kind: 'add', query })} />}
+      {dialog?.kind === 'import' && config && <ImportDialog config={config} albums={albumsById} onClose={() => setDialog(null)} onChanged={refresh} onFind={(query) => setDialog({ kind: 'add', query, fromImport: true })} />}
     </div>
   )
 }

@@ -1,8 +1,8 @@
-import { useEffect } from 'react'
-import { musicApi, type Album } from '@/lib/music-api'
+import { useEffect, useRef, useState } from 'react'
+import { musicApi, type Album, type HistoryEntry } from '@/lib/music-api'
 
 export type Tone = 'signal' | 'info' | 'destructive' | 'faint' | 'neutral'
-export type AlbumState = { label: string; tone: Tone; live?: boolean }
+export type AlbumState = { label: string; tone: Tone; live?: boolean; missing?: boolean }
 
 export const toneText: Record<Tone, string> = {
   signal: 'text-signal',
@@ -20,6 +20,54 @@ export const monitorOptions = [
 ]
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+const typeLabels: Record<string, string> = { album: 'Album', ep: 'EP', single: 'Single', live: 'Live', compilation: 'Compilation', soundtrack: 'Soundtrack', broadcast: 'Broadcast', other: 'Other' }
+export const typeLabel = (type: string) => typeLabels[type.toLowerCase()] ?? (type ? type[0].toUpperCase() + type.slice(1) : 'Album')
+
+const regionNames = new Intl.DisplayNames(undefined, { type: 'region' })
+export const regionName = (code: string) => {
+  try {
+    return regionNames.of(code) ?? code
+  } catch {
+    return code
+  }
+}
+
+export const isFailure = (entry: HistoryEntry) => /fail|error/.test(entry.type)
+
+// Turns backend event messages such as "Monitoring set to true" or "Imported 3 file(s)" into short labels.
+export function eventLabel(entry: HistoryEntry) {
+  if (entry.type === 'monitor') return entry.message.endsWith('true') ? 'Monitored' : 'Stopped monitoring'
+  if (entry.type === 'grabbed') return 'Download started'
+  if (entry.type === 'added') return entry.albumId ? 'Added to library' : 'Added artist'
+  if (entry.type === 'refreshed' && !/Added [1-9]/.test(entry.message)) return 'Metadata refreshed'
+  return entry.message.replace(/(\d+) (?:monitored )?(\w+)\(s\)/g, (_, count: string, word: string) => plural(Number(count), word))
+}
+
+// Repeated toggles and refreshes of the same item collapse to the newest one.
+export const collapseEvents = (entries: HistoryEntry[]) =>
+  entries.filter((entry, index) => {
+    const newer = entries[index - 1]
+    return !newer || !['monitor', 'refreshed'].includes(entry.type) || newer.type !== entry.type || newer.albumId !== entry.albumId || newer.artistId !== entry.artistId
+  })
+
+// DialogShell has no trigger to hand focus back to, so music dialogs return it to whatever opened them.
+export function useReturnFocus() {
+  // A menu item disappears with its menu, so the menu's button stands in for it.
+  const [opener] = useState(() => (document.activeElement?.closest('[role="menu"]') ? document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]') : document.activeElement))
+  const pending = useRef(0)
+  useEffect(() => {
+    window.clearTimeout(pending.current)
+    return () => {
+      pending.current = window.setTimeout(() => {
+        if (document.activeElement && document.activeElement !== document.body) return
+        const fallback = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].pop() ?? document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        const target = opener instanceof HTMLElement && opener.isConnected && opener !== document.body ? opener : fallback
+        target?.focus({ preventScroll: true })
+      })
+    }
+  }, [opener])
+}
 
 export const isActive = (album: Album) => album.status === 'downloading' || album.status === 'importing'
 
@@ -43,7 +91,7 @@ export function albumState(album: Album): AlbumState | null {
     case 'wanted':
       return album.releaseDate && Date.parse(album.releaseDate) > Date.now()
         ? { label: `Coming ${formatDay(album.releaseDate)}`, tone: 'neutral' }
-        : { label: 'Missing', tone: 'signal' }
+        : { label: 'Missing', tone: 'signal', missing: true }
     case 'cutoff-unmet':
       return { label: 'Upgrade wanted', tone: 'info' }
     case 'failed':
@@ -57,14 +105,6 @@ export function albumState(album: Album): AlbumState | null {
     default:
       return null
   }
-}
-
-// Artist artwork is the newest studio album's cover, falling back to any release with a MusicBrainz ID.
-export function artistCover(albums: Album[]) {
-  const withIds = albums.filter((album) => album.musicBrainzId)
-  const studio = withIds.filter((album) => album.type === 'album')
-  const best = (studio.length ? studio : withIds).reduce<Album | undefined>((top, album) => (!top || album.year > top.year ? album : top), undefined)
-  return best ? musicApi.coverUrl(best.id) : null
 }
 
 export const albumCover = (album: Album) => (album.musicBrainzId ? musicApi.coverUrl(album.id) : null)

@@ -8,7 +8,7 @@ import { Toolbar } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import type { Album, Artist } from '@/lib/music-api'
-import { artistCover, isActive, plural, readStored, store } from '@/components/music-shared'
+import { isActive, plural, readStored, store } from '@/components/music-shared'
 import { AlbumTile, ArtistAvatar, StateLabel } from '@/components/music-ui'
 
 const views = ['albums', 'artists'] as const
@@ -140,7 +140,6 @@ export function MusicLibrary({
                 >
                   <ArtistAvatar
                     name={artist.name}
-                    src={artistCover(list)}
                     className="w-full transition-transform duration-200 ease-out group-hover/artist:scale-[1.03] group-active/artist:scale-[0.98] motion-reduce:transform-none"
                   />
                   <span className="w-full min-w-0">

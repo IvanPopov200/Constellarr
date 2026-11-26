@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { ChevronLeftIcon, XIcon } from 'lucide-react'
+import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/checkbox'
 import { DialogClose, DialogDescription, DialogShell, DialogTitle } from '@/components/ui/dialog'
 import { EmptyState } from '@/components/ui/feedback'
 import { PosterGrid } from '@/components/ui/media'
@@ -11,7 +12,7 @@ import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type Artist, type HistoryEntry, type MusicConfig } from '@/lib/music-api'
 import { AlbumView } from '@/components/music-album'
-import { artistCover, monitorOptions, plural, usePoll } from '@/components/music-shared'
+import { collapseEvents, eventLabel, isFailure, monitorOptions, plural, regionName, usePoll, useReturnFocus } from '@/components/music-shared'
 import { AlbumTile, ArtistAvatar, BusyButton, MusicConfirm, MusicMenu } from '@/components/music-ui'
 
 const groups = [
@@ -19,15 +20,6 @@ const groups = [
   { title: 'Singles & EPs', match: (album: Album) => album.type === 'single' || album.type === 'ep' },
   { title: 'Live, compilations & more', match: (album: Album) => !['album', 'single', 'ep', ''].includes(album.type) },
 ]
-
-const regionNames = new Intl.DisplayNames(undefined, { type: 'region' })
-const regionName = (code: string) => {
-  try {
-    return regionNames.of(code) ?? code
-  } catch {
-    return code
-  }
-}
 
 // One sheet per artist; opening an album drills in, and Back returns to the same scroll position.
 export function ArtistSheet({
@@ -54,6 +46,8 @@ export function ArtistSheet({
   const artistScroll = useRef(0)
   const lastAlbum = useRef('')
   const album = albums.find((item) => item.id === albumId)
+  const [scrolled, setScrolled] = useState(false)
+  useReturnFocus()
 
   useLayoutEffect(() => {
     if (albumId) lastAlbum.current = albumId
@@ -73,6 +67,17 @@ export function ArtistSheet({
     return () => cancelAnimationFrame(frame)
   }, [albumId])
 
+  // The dialog body mounts after this component, so the scroll listener and first focus attach when it appears.
+  const attach = useCallback((node: HTMLDivElement | null) => {
+    rootRef.current = node
+    const scroller = node?.parentElement
+    if (!scroller) return
+    headingRef.current?.focus({ preventScroll: true })
+    const onScroll = () => setScrolled(scroller.scrollTop > 0)
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [])
+
   const open = (id: string) => {
     artistScroll.current = rootRef.current?.parentElement?.scrollTop ?? 0
     onOpenAlbum(id)
@@ -80,8 +85,14 @@ export function ArtistSheet({
 
   return (
     <DialogShell open onClose={onClose} variant="sheet" size="lg" title={artist.name} header={<></>} bodyClassName="p-0">
-      <div ref={rootRef}>
-        <div className="sticky top-0 z-10 flex h-14 items-center justify-between gap-2 bg-popover px-3 sm:px-4">
+      <div ref={attach}>
+        <div
+          className={cn(
+            'sticky top-0 z-10 flex h-14 items-center justify-between gap-2 px-3 transition-colors duration-200 sm:px-4',
+            // The artist view floats its close button over the header; the album view keeps a bar for the way back.
+            album ? cn('border-b bg-popover', scrolled ? 'border-border' : 'border-transparent') : 'pointer-events-none -mb-14',
+          )}
+        >
           {album ? (
             <Button variant="ghost" size="sm" className="-ml-1 max-w-[70%] text-foreground" onClick={() => onOpenAlbum('')}>
               <ChevronLeftIcon data-icon="inline-start" />
@@ -90,7 +101,7 @@ export function ArtistSheet({
           ) : (
             <span />
           )}
-          <DialogClose asChild>
+          <DialogClose asChild className="pointer-events-auto">
             <Button variant="ghost" size="icon-sm" aria-label="Close">
               <XIcon />
             </Button>
@@ -98,7 +109,7 @@ export function ArtistSheet({
         </div>
         <DialogTitle className="sr-only">{album ? `${album.title} by ${artist.name}` : artist.name}</DialogTitle>
         <DialogDescription className="sr-only">{album ? 'Album details and tracks' : 'Artist and discography'}</DialogDescription>
-        <div className="px-5 pt-2 pb-10 sm:px-8">
+        <div className={cn('px-5 pb-10 sm:px-8', album ? 'pt-2' : 'pt-8 sm:pt-10')}>
           {album ? (
             <AlbumView
               key={album.id}
@@ -116,7 +127,7 @@ export function ArtistSheet({
               }}
             />
           ) : (
-            <ArtistView artist={artist} albums={albums} canWrite={canWrite} onOpen={open} onClose={onClose} onChanged={onChanged} />
+            <ArtistView artist={artist} albums={albums} canWrite={canWrite} headingRef={headingRef} onOpen={open} onClose={onClose} onChanged={onChanged} />
           )}
         </div>
       </div>
@@ -128,6 +139,7 @@ function ArtistView({
   artist,
   albums,
   canWrite,
+  headingRef,
   onOpen,
   onClose,
   onChanged,
@@ -135,11 +147,14 @@ function ArtistView({
   artist: Artist
   albums: Album[]
   canWrite: boolean
+  headingRef: Ref<HTMLHeadingElement>
   onOpen: (id: string) => void
   onClose: () => void
   onChanged: () => void
 }) {
-  const [option, setOption] = useState<string | null>(null)
+  const saved = artist.monitored ? artist.monitorOption || 'all' : 'none'
+  // The chosen option shows until the refreshed artist differs from the value it replaced.
+  const [option, setOption] = useState<{ value: string; replaced: string } | null>(null)
   const [busy, setBusy] = useState('')
   const [removing, setRemoving] = useState(false)
   const [recycle, setRecycle] = useState(false)
@@ -155,10 +170,11 @@ function ArtistView({
   )
   usePoll(loadHistory, 30000)
 
-  const current = option ?? (artist.monitored && artist.monitorOption !== 'none' ? artist.monitorOption : 'none')
+  const current = option && option.replaced === saved ? option.value : saved
   const monitoredAlbums = albums.filter((album) => album.monitored).length
   const owned = albums.filter((album) => album.size > 0).length
   const titles = new Map(albums.map((album) => [album.id, album.title]))
+  const events = collapseEvents(history).slice(0, 6)
 
   const run = async (name: string, action: () => Promise<unknown>, done?: string) => {
     setBusy(name)
@@ -166,17 +182,18 @@ function ArtistView({
       await action()
       if (done) toast(done, { tone: 'success' })
       onChanged()
+      return true
     } catch (cause) {
       toast(errorMessage(cause), { tone: 'error' })
+      return false
     } finally {
       setBusy('')
     }
   }
 
   const changeMonitoring = async (next: string) => {
-    setOption(next)
-    await run('monitor', () => musicApi.monitorArtist(artist.id, next !== 'none', next))
-    setOption(null)
+    setOption({ value: next, replaced: saved })
+    if (!(await run('monitor', () => musicApi.monitorArtist(artist.id, next !== 'none', next)))) setOption(null)
   }
 
   const refresh = () => run('refresh', () => musicApi.refreshArtist(artist.id), `Refreshed ${artist.name}`)
@@ -184,9 +201,9 @@ function ArtistView({
   return (
     <div className="flex flex-col gap-10">
       <header className="flex flex-col items-start gap-5 sm:flex-row sm:items-end sm:gap-7">
-        <ArtistAvatar name={artist.name} src={artistCover(albums)} className="w-32 sm:w-44" />
+        <ArtistAvatar name={artist.name} className="w-28 sm:w-40" />
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-[30px] leading-tight break-words sm:text-[38px]">{artist.name}</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="font-display text-[30px] leading-tight break-words outline-none sm:text-[38px]">{artist.name}</h2>
           <p className="mt-1.5 flex flex-wrap gap-x-2 text-[13px] text-muted-foreground [&>*+*]:before:mr-2 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">
             {artist.type && artist.type !== 'Person' && <span>{artist.type}</span>}
             {artist.country && <span>{regionName(artist.country)}</span>}
@@ -254,15 +271,15 @@ function ArtistView({
         })
       )}
 
-      {history.length > 0 && (
+      {events.length > 0 && (
         <section>
           <h3 className="text-[14px] font-semibold">Activity</h3>
           <ul className="mt-1 divide-y divide-border">
-            {history.slice(0, 6).map((entry) => (
-              <li key={entry.id} className="flex items-baseline justify-between gap-4 py-2.5 text-[13px]">
+            {events.map((entry) => (
+              <li key={entry.id} className="flex items-baseline justify-between gap-4 py-2.5 text-[13px]" title={entry.message}>
                 <span className="min-w-0">
-                  <span className={/fail|error/.test(entry.type) ? 'text-destructive' : undefined}>{entry.message}</span>
-                  {titles.get(entry.albumId) && <span className="text-muted-foreground"> · {titles.get(entry.albumId)}</span>}
+                  {titles.get(entry.albumId) && <span>{titles.get(entry.albumId)} · </span>}
+                  <span className={isFailure(entry) ? 'text-destructive' : 'text-muted-foreground'}>{eventLabel(entry)}</span>
                 </span>
                 <time dateTime={entry.createdAt} title={new Date(entry.createdAt).toLocaleString()} className="figures shrink-0 text-xs text-muted-foreground">
                   {formatAge(entry.createdAt)}
@@ -286,7 +303,7 @@ function ArtistView({
             onChanged()
           }}
         >
-          {owned > 0 && <Checkbox label="Also move downloaded files to .recycle" checked={recycle} onChange={setRecycle} />}
+          {owned > 0 && <Switch label="Also move downloaded files to .recycle" checked={recycle} onChange={setRecycle} />}
         </MusicConfirm>
       )}
     </div>

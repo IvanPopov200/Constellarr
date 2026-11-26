@@ -8,8 +8,8 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type HistoryEntry } from '@/lib/music-api'
-import { albumCover, albumState, formatDay, plural } from '@/components/music-shared'
-import { BusyButton, StateLabel } from '@/components/music-ui'
+import { albumCover, albumState, collapseEvents, eventLabel, formatDay, isFailure, plural, typeLabel } from '@/components/music-shared'
+import { ArtistAvatar, BusyButton, StateLabel } from '@/components/music-ui'
 
 export type CalendarEntry = Awaited<ReturnType<typeof musicApi.calendar>>[number]
 
@@ -60,17 +60,25 @@ export function WantedList({
       </div>
       <List>
         {wanted.map((album) => {
+          // Missing is what this tab lists, so only other states earn a label.
           const state = albumState(album)
+          const label = state && !state.missing && <StateLabel state={state} />
+          const searched = album.lastSearchAt ? `Searched ${formatAge(album.lastSearchAt)}` : 'Not searched yet'
           return (
             <ListRow
               key={album.id}
               leading={<Thumb title={album.title} cover={albumCover(album)} />}
               title={album.title}
-              subtitle={[album.artistName, album.year || ''].filter(Boolean).join(' · ')}
+              subtitle={
+                <>
+                  {[album.artistName, album.year || ''].filter(Boolean).join(' · ')}
+                  <span className="sm:hidden"> · {label || searched}</span>
+                </>
+              }
               trailing={
-                <span className="flex flex-col items-end gap-0.5 text-xs">
-                  {state && <StateLabel state={state} />}
-                  <span className="text-faint-foreground">{album.lastSearchAt ? `Searched ${formatAge(album.lastSearchAt)}` : 'Not searched yet'}</span>
+                <span className="hidden flex-col items-end gap-0.5 text-xs sm:flex">
+                  {label}
+                  <span className="text-faint-foreground">{searched}</span>
                 </span>
               }
               onClick={() => onOpen(album)}
@@ -83,8 +91,8 @@ export function WantedList({
   )
 }
 
-export function CalendarList({ entries, loaded, onOpen }: { entries: CalendarEntry[] | null; loaded: boolean; onOpen: (entry: CalendarEntry) => void }) {
-  if (!loaded || !entries) return <SkeletonRows rows={4} label="Loading release dates" />
+export function CalendarList({ entries, onOpen }: { entries: CalendarEntry[] | null; onOpen: (entry: CalendarEntry) => void }) {
+  if (!entries) return <SkeletonRows rows={4} label="Loading release dates" />
   if (entries.length === 0) return <EmptyState title="No release dates" description="Albums from your artists released in the last month or due this year appear here." />
   const today = new Date().toLocaleDateString('en-CA')
   const sections = [
@@ -104,7 +112,7 @@ export function CalendarList({ entries, loaded, onOpen }: { entries: CalendarEnt
                     key={entry.id}
                     leading={<Thumb id={entry.albumId} title={entry.title} />}
                     title={entry.title}
-                    subtitle={[entry.artistName, entry.type].filter(Boolean).join(' · ')}
+                    subtitle={`${entry.artistName} · ${typeLabel(entry.type)}`}
                     trailing={<span className="figures">{entry.releaseDate === today ? 'Today' : formatDay(entry.releaseDate, entry.releaseDate.slice(0, 4) !== today.slice(0, 4))}</span>}
                     onClick={() => onOpen(entry)}
                     chevron
@@ -129,22 +137,21 @@ function dayHeading(iso: string) {
 
 export function HistoryList({
   entries,
-  loaded,
   albums,
   artistNames,
   onOpen,
 }: {
   entries: HistoryEntry[] | null
-  loaded: boolean
   albums: Map<string, Album>
   artistNames: Map<string, string>
   onOpen: (entry: HistoryEntry) => void
 }) {
   const [limit, setLimit] = useState(50)
-  if (!loaded || !entries) return <SkeletonRows rows={6} label="Loading activity" />
+  if (!entries) return <SkeletonRows rows={6} label="Loading activity" />
   if (entries.length === 0) return <EmptyState title="No activity yet" description="Downloads, imports, renames, and failures are recorded here." />
+  const visible = collapseEvents(entries)
   const days = new Map<string, HistoryEntry[]>()
-  for (const entry of entries.slice(0, limit)) {
+  for (const entry of visible.slice(0, limit)) {
     const heading = dayHeading(entry.createdAt)
     days.set(heading, [...(days.get(heading) ?? []), entry])
   }
@@ -156,28 +163,31 @@ export function HistoryList({
           <List>
             {rows.map((entry) => {
               const album = albums.get(entry.albumId)
-              const failed = /fail|error/.test(entry.type)
+              const artistName = album?.artistName ?? artistNames.get(entry.artistId)
               return (
                 <ListRow
                   key={entry.id}
-                  title={entry.message}
-                  subtitle={album ? `${album.artistName} · ${album.title}` : artistNames.get(entry.artistId)}
-                  trailing={
-                    <>
-                      {failed && <span className="text-xs text-destructive">Failed</span>}
-                      <time dateTime={entry.createdAt} className="figures text-xs">
-                        {new Date(entry.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-                      </time>
-                    </>
+                  leading={album ? <Thumb title={album.title} cover={albumCover(album)} /> : <ArtistAvatar name={artistName ?? ''} className="size-10" />}
+                  title={album?.title ?? artistName ?? 'Removed from library'}
+                  subtitle={
+                    <span title={entry.message}>
+                      <span className={isFailure(entry) ? 'text-destructive' : undefined}>{eventLabel(entry)}</span>
+                      {album && ` · ${album.artistName}`}
+                    </span>
                   }
-                  onClick={artistNames.has(entry.artistId) ? () => onOpen(entry) : undefined}
+                  trailing={
+                    <time dateTime={entry.createdAt} className="figures text-xs">
+                      {new Date(entry.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                    </time>
+                  }
+                  onClick={artistName ? () => onOpen(entry) : undefined}
                 />
               )
             })}
           </List>
         </section>
       ))}
-      {entries.length > limit && (
+      {visible.length > limit && (
         <Button variant="outline" className="self-start" onClick={() => setLimit((current) => current + 50)}>
           Show earlier activity
         </Button>
