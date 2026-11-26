@@ -86,11 +86,12 @@ function useActions(): Entry[] {
   if (canPause && paused !== false) action('resume-all', 'Resume all downloads', PlayIcon, () => api.resumeAllDownloads().then(() => toast('Downloads resumed')), 'start continue queue usenet torrents')
   if (can('settings.write')) {
     action('test-sources', 'Test indexer and Usenet', PlugZapIcon, async () => {
-      toast('Testing indexer and Usenet…')
-      const result = await api.testSources()
+      const id = toast('Testing indexer and Usenet…', { tone: 'pending' })
+      const result = await api.testSources().catch((cause) => void toast(errorMessage(cause), { tone: 'error', id }))
+      if (!result) return
       const failures = [result.indexer.ok ? '' : `Indexer: ${result.indexer.error ?? 'failed'}`, result.usenet.ok ? '' : `Usenet: ${result.usenet.error ?? 'failed'}`].filter(Boolean)
-      if (failures.length) toast(failures.join(' · '), { tone: 'error' })
-      else toast('Indexer and Usenet both answered', { tone: 'success' })
+      if (failures.length) toast(failures.join(' · '), { tone: 'error', id })
+      else toast('Indexer and Usenet both answered', { tone: 'success', id })
     }, 'check connections sources nzbgeek')
   }
   action('sign-out', 'Sign out', LogOutIcon, () => logout(), 'log out logout account')

@@ -1,28 +1,34 @@
 import * as React from "react"
 import { CircleAlertIcon, CircleCheckIcon, XIcon } from "lucide-react"
 import { cn } from "cn"
+import { Spinner } from "@/components/ui/feedback"
 
-type Toast = { id: number; message: string; tone: "default" | "success" | "error"; action?: { label: string; run: () => void } }
+type Toast = { id: number; message: string; tone: "default" | "success" | "error" | "pending"; action?: { label: string; run: () => void } }
 
 let nextId = 1
 let toasts: Toast[] = []
 const listeners = new Set<() => void>()
+const timers = new Map<number, number>()
 
 function emit() {
   for (const listener of listeners) listener()
 }
 
 function dismiss(id: number) {
+  window.clearTimeout(timers.get(id))
+  timers.delete(id)
   toasts = toasts.filter((item) => item.id !== id)
   emit()
 }
 
-// Brief confirmation that an action happened, or why it did not. Errors stay until dismissed.
-function toast(message: string, options: { tone?: Toast["tone"]; action?: Toast["action"] } = {}) {
-  const item: Toast = { id: nextId++, message, tone: options.tone ?? "default", action: options.action }
-  toasts = [...toasts.slice(-2), item]
+// Brief confirmation that an action happened, or why it did not. Errors and pending work stay until dismissed.
+// Passing the id of an earlier toast replaces it in place, so "Testing…" can turn into its result.
+function toast(message: string, options: { tone?: Toast["tone"]; action?: Toast["action"]; id?: number } = {}) {
+  const item: Toast = { id: options.id ?? nextId++, message, tone: options.tone ?? "default", action: options.action }
+  window.clearTimeout(timers.get(item.id))
+  toasts = toasts.some((current) => current.id === item.id) ? toasts.map((current) => (current.id === item.id ? item : current)) : [...toasts.slice(-2), item]
   emit()
-  if (item.tone !== "error") window.setTimeout(() => dismiss(item.id), item.action ? 6000 : 3500)
+  if (item.tone !== "error" && item.tone !== "pending") timers.set(item.id, window.setTimeout(() => dismiss(item.id), item.action ? 6000 : 3500))
   return item.id
 }
 
@@ -43,6 +49,7 @@ function Toaster() {
         >
           {item.tone === "success" && <CircleCheckIcon aria-hidden="true" className="size-4 shrink-0 text-success" />}
           {item.tone === "error" && <CircleAlertIcon aria-hidden="true" className="size-4 shrink-0 text-destructive" />}
+          {item.tone === "pending" && <Spinner className="shrink-0" />}
           <span className="min-w-0 flex-1">{item.message}</span>
           {item.action && (
             <button
