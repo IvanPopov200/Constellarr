@@ -1,20 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { DatabaseBackupIcon, DownloadIcon, HardDriveDownloadIcon, RefreshCwIcon, RotateCcwIcon, Trash2Icon, UploadIcon } from 'lucide-react'
-import { CardHeading, IconTile } from '@/components/settings-shared'
-import { SaveBar } from '@/components/ui/save-bar'
-import { Badge, StatusDot } from '@/components/ui/badge'
+import { CheckIcon, CircleCheckIcon, DatabaseBackupIcon, DownloadIcon, LoaderCircleIcon, Trash2Icon, UploadIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Switch } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, EmptyState, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, EmptyState, ErrorNote, Skeleton, SkeletonRows, Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { List, ListRow } from '@/components/ui/list'
+import { NumberInput } from '@/components/ui/number-input'
+import { SaveBar } from '@/components/ui/save-bar'
+import { SettingsSection } from '@/components/ui/settings-section'
+import { toast } from '@/components/ui/toast'
 import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
-import { maxUploadBytes, operationsApi, type Backup, type BackupConfig, type RestorePlan, type RestoreResult } from '@/lib/operations-api'
+import { cn } from 'cn'
+import { operationsApi, type Backup, type BackupConfig, type RestorePlan, type RestoreResult } from '@/lib/operations-api'
 
 const originLabels: Record<Backup['origin'], string> = {
   manual: 'Manual',
@@ -23,503 +27,413 @@ const originLabels: Record<Backup['origin'], string> = {
   imported: 'Imported',
 }
 
-type DialogState =
-  | { kind: 'create' }
-  | { kind: 'delete'; backup: Backup }
-  | { kind: 'restore'; backup: Backup }
-  | null
+function formatDate(iso: string) {
+  const date = new Date(iso)
+  const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  return date.toLocaleString([], { year, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
 
-function BulletList({ title, items }: { title: string; items: string[] }) {
+type Draft = { scheduleEnabled: boolean; intervalHours: number | null; retentionCount: number | null }
+
+const Saving = () => <span className="inline-flex items-center gap-2"><Spinner className="size-3.5" />Saving…</span>
+
+export function BackupPanel() {
+  const { can } = useAuth()
+  // Restoring replaces accounts, sessions and stored credentials, so it needs full administration.
+  const canRestore = can('backups.manage') && can('users.manage')
+  const [backups, setBackups] = useState<Backup[] | null>(null)
+  const [config, setConfig] = useState<BackupConfig | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [configError, setConfigError] = useState('')
+  const [attempt, setAttempt] = useState({ list: 0, config: 0 })
+  const [busy, setBusy] = useState<'create' | 'import' | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [restoring, setRestoring] = useState<Backup | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    operationsApi
+      .backups(controller.signal)
+      .then((list) => {
+        setBackups(list)
+        setLoadError('')
+      })
+      .catch((cause) => !controller.signal.aborted && setLoadError(errorMessage(cause)))
+    return () => controller.abort()
+  }, [attempt.list])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    operationsApi
+      .backupConfig(controller.signal)
+      .then((saved) => {
+        setConfig(saved)
+        setDraft(saved)
+        setConfigError('')
+      })
+      .catch((cause) => !controller.signal.aborted && setConfigError(errorMessage(cause)))
+    return () => controller.abort()
+  }, [attempt.config])
+
+  const refreshList = () =>
+    operationsApi.backups().then(setBackups, (cause) => toast(`Couldn't refresh the backup list. ${errorMessage(cause)}`, { tone: 'error' }))
+
+  async function run(action: 'create' | 'import', task: () => Promise<Backup>, done: string) {
+    setBusy(action)
+    try {
+      const backup = await task()
+      setBackups((current) => [backup, ...(current ?? []).filter((entry) => entry.id !== backup.id)])
+      toast(`${done} · ${formatBytes(backup.bytes)}`, { tone: 'success' })
+      // Retention may have removed older backups on the server.
+      void refreshList()
+    } catch (cause) {
+      toast(errorMessage(cause), { tone: 'error' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function saveSchedule(event: FormEvent) {
+    event.preventDefault()
+    if (!draft || draft.intervalHours === null || draft.retentionCount === null || saving) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      const saved = await operationsApi.saveBackupConfig({ ...draft, intervalHours: draft.intervalHours, retentionCount: draft.retentionCount })
+      setConfig(saved)
+      setDraft(saved)
+      toast('Backup schedule saved', { tone: 'success' })
+    } catch (cause) {
+      setSaveError(errorMessage(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!backups) {
+    return loadError ? <ErrorNote onRetry={() => setAttempt({ ...attempt, list: attempt.list + 1 })}>{loadError}</ErrorNote> : <SkeletonRows rows={3} label="Loading backups" />
+  }
+
+  const incomplete = draft !== null && (draft.intervalHours === null || draft.retentionCount === null)
+  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(config)
+
   return (
-    <div>
-      <p className="text-[13px] font-semibold">{title}</p>
-      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-        {items.map((entry) => (
-          <li key={entry}>{entry}</li>
-        ))}
-      </ul>
+    <div className="flex flex-col gap-10">
+      <section aria-label="Backups" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={busy !== null} onClick={() => void run('create', operationsApi.createBackup, 'Backup created')}>
+            {busy === 'create' ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <DatabaseBackupIcon data-icon="inline-start" />}
+            Back up now
+          </Button>
+          <Button variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()}>
+            {busy === 'import' ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <UploadIcon data-icon="inline-start" />}
+            Import archive
+          </Button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".tar,.zip,.gz,application/x-tar,application/zip,application/gzip"
+            className="hidden"
+            aria-label="Import a backup archive"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) void run('import', () => operationsApi.importBackup(file), `Imported ${file.name}`)
+            }}
+          />
+          {backups.length > 0 && (
+            <span className="figures ml-auto text-xs text-muted-foreground max-sm:hidden">
+              {backups.length} {backups.length === 1 ? 'backup' : 'backups'} · {formatBytes(backups.reduce((total, backup) => total + backup.bytes, 0))}
+            </span>
+          )}
+        </div>
+
+        {backups.length === 0 && busy !== 'create' ? (
+          <EmptyState compact title="No backups yet" description="Back up before you change settings, restore, or migrate from another app." />
+        ) : (
+          <List>
+            {busy === 'create' && (
+              <ListRow
+                className="animate-in fade-in-0 duration-200 motion-reduce:animate-none"
+                title="Backing up…"
+                subtitle="Writing the database dump and checksums"
+                trailing={<Spinner />}
+              />
+            )}
+            {backups.map((backup) => (
+              <BackupRow
+                key={backup.id}
+                backup={backup}
+                canRestore={canRestore}
+                disabled={busy !== null}
+                onRestore={() => setRestoring(backup)}
+                onDeleted={() => setBackups((current) => current?.filter((entry) => entry.id !== backup.id) ?? null)}
+              />
+            ))}
+          </List>
+        )}
+        <p className="text-xs leading-relaxed text-faint-foreground">
+          A backup holds the database and configuration files, including accounts and stored credentials. Media, downloads and artwork are not included.
+          {!canRestore && ' Restoring needs full administration.'}
+        </p>
+      </section>
+
+      {draft && config ? (
+        // Focused fields scroll clear of the sticky SaveBar and the phone tab bar.
+        <form onSubmit={saveSchedule} className="[&_input]:scroll-mb-44">
+          <SettingsSection title="Schedule" description={config.scheduleEnabled ? `Every ${config.intervalHours} hours.` : 'Off. Back up manually.'}>
+            <Switch
+              id="backup-schedule"
+              label="Back up automatically"
+              checked={draft.scheduleEnabled}
+              onChange={(scheduleEnabled) => setDraft({ ...draft, scheduleEnabled })}
+            />
+            <fieldset disabled={!draft.scheduleEnabled} className="grid min-w-0 grid-cols-2 gap-4">
+              <Field label="Every" htmlFor="backup-interval" error={draft.intervalHours === null ? 'Enter a number' : undefined}>
+                <NumberInput id="backup-interval" suffix="hours" min={1} max={8760} value={draft.intervalHours} onChange={(intervalHours) => setDraft({ ...draft, intervalHours })} />
+              </Field>
+              <Field label="Keep" htmlFor="backup-retention" error={draft.retentionCount === null ? 'Enter a number' : undefined}>
+                <NumberInput id="backup-retention" suffix="backups" min={1} max={200} value={draft.retentionCount} onChange={(retentionCount) => setDraft({ ...draft, retentionCount })} />
+              </Field>
+            </fieldset>
+            <p className="text-xs text-muted-foreground">Older manual and scheduled backups are removed beyond this count. Rollback copies are kept.</p>
+          </SettingsSection>
+          <SaveBar
+            dirty={dirty}
+            disabled={incomplete || saving}
+            // SaveBar's own spinner widens the Save button, so the busy state goes in the status line.
+            status={saving ? <Saving /> : saveError ? <span role="alert" className="text-destructive">{saveError}</span> : dirty ? 'Unsaved changes' : undefined}
+            saveLabel="Save schedule"
+            onDiscard={() => {
+              setDraft(config)
+              setSaveError('')
+            }}
+          />
+        </form>
+      ) : (
+        <SettingsSection title="Schedule">
+          {configError ? (
+            <ErrorNote onRetry={() => setAttempt({ ...attempt, config: attempt.config + 1 })}>Couldn't load the backup schedule. {configError}</ErrorNote>
+          ) : (
+            <div role="status" aria-busy="true" className="space-y-4">
+              <span className="sr-only">Loading the backup schedule</span>
+              <Skeleton className="h-5 w-48" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          )}
+        </SettingsSection>
+      )}
+
+      {restoring && <RestoreDialog backup={restoring} onClose={() => setRestoring(null)} onRestored={() => void refreshList()} />}
     </div>
   )
 }
 
-function PlanRow({ ok, label, warn }: { ok: boolean; label: string; warn?: boolean }) {
+function BackupRow({ backup, canRestore, disabled, onRestore, onDeleted }: { backup: Backup; canRestore: boolean; disabled: boolean; onRestore: () => void; onDeleted: () => void }) {
+  const details = [originLabels[backup.origin], formatBytes(backup.bytes), backup.verified && 'verified'].filter(Boolean).join(' · ')
   return (
-    <li>
-      <StatusDot tone={ok ? (warn ? 'warning' : 'success') : 'destructive'} className={ok ? 'text-[13px] font-normal' : 'text-[13px] font-normal text-destructive'}>
-        {label}
-      </StatusDot>
-    </li>
+    <ListRow
+      className={cn(backup.problem && '[&_.truncate]:whitespace-normal')}
+      title={<span className="figures">{formatDate(backup.createdAt)}</span>}
+      subtitle={
+        backup.problem ? (
+          <span className="text-destructive">Damaged: {backup.problem}</span>
+        ) : (
+          <span className="figures" title={backup.id}>{details}</span>
+        )
+      }
+      trailing={
+        <>
+          <Button size="sm" variant="outline" className="pointer-coarse:h-11" disabled={disabled || !canRestore || Boolean(backup.problem)} title={canRestore ? undefined : 'Restoring needs full administration'} onClick={onRestore}>
+            Restore
+          </Button>
+          <Button asChild size="icon-sm" variant="ghost" className="pointer-coarse:size-11">
+            <a href={operationsApi.downloadUrl(backup.id)} download={`${backup.id}.tar`} aria-label={`Download backup from ${formatDate(backup.createdAt)}`} title="Download">
+              <DownloadIcon />
+            </a>
+          </Button>
+          <ConfirmDialog
+            title="Delete this backup?"
+            description={`The ${formatDate(backup.createdAt)} backup (${formatBytes(backup.bytes)}) is removed from the server. This can't be undone.`}
+            confirmLabel="Delete backup"
+            onConfirm={async () => {
+              await operationsApi.deleteBackup(backup.id)
+              onDeleted()
+              toast('Backup deleted')
+            }}
+            trigger={
+              <Button size="icon-sm" variant="ghost" className="hover:text-destructive pointer-coarse:size-11" disabled={disabled} aria-label={`Delete backup from ${formatDate(backup.createdAt)}`} title="Delete">
+                <Trash2Icon />
+              </Button>
+            }
+          />
+        </>
+      }
+    />
   )
 }
 
-export function BackupPanel() {
-  const [backups, setBackups] = useState<Backup[] | null>(null)
-  const [config, setConfig] = useState<BackupConfig | null>(null)
-  const [draft, setDraft] = useState<BackupConfig | null>(null)
-  const [dialog, setDialog] = useState<DialogState>(null)
+function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClose: () => void; onRestored: () => void }) {
+  const { refresh: refreshAuth } = useAuth()
   const [plan, setPlan] = useState<RestorePlan | null>(null)
-  const [result, setResult] = useState<RestoreResult | null>(null)
-  const [confirm, setConfirm] = useState('')
-  const [busy, setBusy] = useState<'create' | 'import' | 'config' | 'delete' | 'restore' | 'plan' | null>(null)
-  const [reconnecting, setReconnecting] = useState(false)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const fileInput = useRef<HTMLInputElement>(null)
-  const { can, refresh: refreshAuth } = useAuth()
-  const canManageBackups = can('backups.manage')
-  // Restoring replaces accounts, sessions and stored credentials, so it needs full administration.
-  const canRestore = canManageBackups && can('users.manage')
-
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    const [list, settings] = await Promise.all([operationsApi.backups(signal), operationsApi.backupConfig(signal)])
-    if (signal?.aborted) return
-    setBackups(list)
-    setConfig(settings)
-    setDraft(settings)
-  }, [])
+  const [attempt, setAttempt] = useState(0)
+  const [phrase, setPhrase] = useState('')
+  const [phase, setPhase] = useState<'confirm' | 'restoring' | 'reconnecting' | 'done'>('confirm')
+  const [result, setResult] = useState<RestoreResult | null>(null)
 
   useEffect(() => {
-    const controller = new AbortController()
-    Promise.all([operationsApi.backups(controller.signal), operationsApi.backupConfig(controller.signal)])
-      .then(([list, settings]) => {
-        if (controller.signal.aborted) return
-        setBackups(list)
-        setConfig(settings)
-        setDraft(settings)
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [])
-
-  async function run(action: 'create' | 'import' | 'config' | 'delete', task: () => Promise<void>) {
-    setBusy(action)
-    setError('')
-    setNotice('')
-    try {
-      await task()
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setBusy(null)
+    let current = true
+    operationsApi
+      .previewRestore(backup.id)
+      .then((preview) => current && setPlan(preview))
+      .catch((cause) => current && setError(errorMessage(cause)))
+    return () => {
+      current = false
     }
-  }
+  }, [backup.id, attempt])
 
-  async function createBackup() {
-    await run('create', async () => {
-      const backup = await operationsApi.createBackup()
-      setDialog(null)
-      setNotice(`Backup ${backup.id} created with ${formatBytes(backup.bytes)}.`)
-      await refresh()
-    })
-  }
-
-  async function deleteBackup(backup: Backup) {
-    await run('delete', async () => {
-      await operationsApi.deleteBackup(backup.id)
-      setDialog(null)
-      setNotice(`Backup ${backup.id} deleted.`)
-      await refresh()
-    })
-  }
-
-  async function importBackupFile(file: File) {
-    await run('import', async () => {
-      const backup = await operationsApi.importBackup(file)
-      setNotice(`Backup ${backup.id} imported and validated.`)
-      await refresh()
-    })
-    if (fileInput.current) fileInput.current.value = ''
-  }
-
-  async function saveConfig(event: FormEvent) {
-    event.preventDefault()
-    if (!draft) return
-    await run('config', async () => {
-      const saved = await operationsApi.saveBackupConfig(draft)
-      setConfig(saved)
-      setDraft(saved)
-      setNotice('Backup schedule saved.')
-    })
-  }
-
-  async function openRestore(backup: Backup) {
-    setDialog({ kind: 'restore', backup })
-    setPlan(null)
-    setResult(null)
-    setConfirm('')
-    setBusy('plan')
-    setError('')
-    try {
-      setPlan(await operationsApi.previewRestore(backup.id))
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  // waitForReconnect polls until the restarted server answers, then reloads the session and data.
-  async function waitForReconnect() {
-    setReconnecting(true)
+  // Polls until the restarted server answers, then reloads the session and the list.
+  async function reconnect() {
+    setPhase('reconnecting')
     const deadline = Date.now() + 120_000
     while (Date.now() < deadline) {
       await new Promise((resolve) => window.setTimeout(resolve, 2000))
       try {
         await operationsApi.status()
         await refreshAuth()
-        await refresh()
-        setReconnecting(false)
-        setNotice('The server is back online and the interface reconnected.')
+        onRestored()
+        setError('')
+        setPhase('done')
         return
       } catch {
-        // The server is still restarting; keep waiting until the deadline.
+        // Still restarting.
       }
     }
-    setReconnecting(false)
-    setError('The server did not come back yet. Reload this page once it is available.')
+    setError('The server has not come back yet. Reload this page once it is available.')
+    setPhase('done')
   }
 
-  async function restoreBackup(backup: Backup) {
-    if (!canRestore) {
-      setError('Restoring needs full administration: backups.manage and users.manage.')
-      return
-    }
-    setBusy('restore')
+  async function restore(event: FormEvent) {
+    event.preventDefault()
+    if (!plan || blocked || phrase.trim().toLowerCase() !== 'restore') return
+    setPhase('restoring')
     setError('')
-    setNotice('')
+    const startedAt = () => operationsApi.status().then((status) => status.startedAt, () => null)
+    const before = await startedAt()
     try {
       const restored = await operationsApi.restore(backup.id)
       setResult(restored)
-      if (restored.autoRestart) {
-        setNotice(`Database restored from ${restored.backupId}. The server is restarting and reconnecting.`)
-        await waitForReconnect()
-        return
-      }
-      setNotice(`Database restored from ${restored.backupId}. Restart the server to reconnect every service.`)
-      await refresh()
+      if (restored.autoRestart) return await reconnect()
+      onRestored()
+      setPhase('done')
     } catch (cause) {
+      // The automatic restart can swallow the response; a server that is gone or started again means the restore went through.
+      const after = await startedAt()
+      if (plan.autoRestart && (after === null || after !== before)) return await reconnect()
       setError(errorMessage(cause))
-      // A failure after submission may be the automatic restart; wait only when the server is really gone.
-      if (plan?.autoRestart) {
-        try {
-          await operationsApi.status()
-        } catch {
-          await waitForReconnect()
-        }
-      }
-    } finally {
-      setBusy(null)
+      setPhase('confirm')
     }
   }
 
-  if (loading && !backups) {
-    return <LoadingState>Loading backups…</LoadingState>
-  }
-  if (!backups || !config || !draft) {
-    return <ErrorNote>{error || 'Backups could not be loaded.'}</ErrorNote>
-  }
-  const dirty = JSON.stringify(draft) !== JSON.stringify(config)
-  const closeDialog = () => setDialog(null)
-  const restoreReady = plan !== null && plan.checksumVerified && plan.schemaCompatible && plan.liveRestoreEnabled && plan.quiesceConfigured
+  const checks: [boolean, string][] = plan
+    ? [
+        [plan.checksumVerified, plan.checksumVerified ? 'Archive checksums match' : 'Archive checksums do not match'],
+        [plan.schemaCompatible, plan.schemaCompatible ? `Schema ${plan.backup.schemaVersion} fits this server` : `Schema ${plan.backup.schemaVersion} does not fit this server (${plan.currentSchemaVersion})`],
+        [plan.liveRestoreEnabled, plan.liveRestoreEnabled ? 'Live restores are enabled' : 'Live restores are turned off on this server'],
+        [plan.quiesceConfigured, plan.quiesceConfigured ? 'Automation pauses during the restore' : 'Automation cannot be paused for the restore'],
+      ]
+    : []
+  const blocked = checks.find(([ok]) => !ok)?.[1]
+  const busy = phase === 'restoring' || phase === 'reconnecting'
 
   return (
-    <div className="space-y-6">
-      {error && <ErrorNote onRetry={() => void refresh()}>{error}</ErrorNote>}
-      {notice && <Callout tone="success">{notice}</Callout>}
-      {!canRestore && (
-        <Callout tone="info">
-          Restoring a backup replaces accounts, sessions, and stored credentials, so this server requires full administration (
-          {canManageBackups ? 'users.manage is missing' : 'backups.manage is missing'}) and a signed-in browser session. The restore buttons stay disabled until then.
-        </Callout>
-      )}
-      {reconnecting && (
-        <Callout tone="warning" icon={RotateCcwIcon}>
-          The server is restarting after the restore. Waiting for it to reconnect…
-        </Callout>
-      )}
-
-      <form onSubmit={saveConfig} className="space-y-4">
-        <Card>
-          <CardHeading
-            icon={DatabaseBackupIcon}
-            title="Backup schedule"
-            description="Backups contain the PostgreSQL database, including settings and stored credentials, plus configuration files. Media, downloads, and posters are excluded."
-            action={<Badge variant={draft.scheduleEnabled ? 'success' : 'neutral'}>{draft.scheduleEnabled ? 'Automatic' : 'Manual only'}</Badge>}
-          />
-          <CardContent className="gap-4">
-            <Switch
-              id="backup-schedule"
-              label="Create backups automatically"
-              description="One backup per interval; older automatic and manual backups are removed by retention."
-              checked={draft.scheduleEnabled}
-              onChange={(scheduleEnabled) => setDraft({ ...draft, scheduleEnabled })}
-            />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Interval (hours)" htmlFor="backup-interval">
-                <Input
-                  id="backup-interval"
-                  type="number"
-                  min="1"
-                  max="8760"
-                  value={draft.intervalHours}
-                  onChange={(event) => setDraft({ ...draft, intervalHours: Number(event.target.value) || 0 })}
-                />
-              </Field>
-              <Field label="Keep backups" htmlFor="backup-retention" hint="Rollback copies are never removed automatically.">
-                <Input
-                  id="backup-retention"
-                  type="number"
-                  min="1"
-                  max="200"
-                  value={draft.retentionCount}
-                  onChange={(event) => setDraft({ ...draft, retentionCount: Number(event.target.value) || 0 })}
-                />
-              </Field>
-            </div>
-          </CardContent>
-        </Card>
-        <SaveBar dirty={dirty} saving={busy === 'config'} disabled={busy !== null && busy !== 'config'} saveLabel="Save schedule" onDiscard={() => setDraft(config)} />
-      </form>
-
-      <Card className="gap-0 py-0">
-        <div className="space-y-4 py-5">
-          <CardHeading
-            icon={HardDriveDownloadIcon}
-            title="Backups"
-            description="Each backup stores a consistent PostgreSQL dump with a checksummed manifest. Restoring validates the archive, keeps a rollback copy, and recovers the database and saved application settings."
-            action={<Badge variant="neutral">{backups.length}</Badge>}
-          />
-          <div className="flex flex-wrap items-center gap-2 px-5">
-            <Button size="sm" disabled={busy !== null} onClick={() => setDialog({ kind: 'create' })}>
-              {busy === 'create' ? <Spinner className="text-current" /> : <DatabaseBackupIcon data-icon="inline-start" />}
-              Create backup now
-            </Button>
-            <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()}>
-              {busy === 'import' ? <Spinner className="text-current" /> : <UploadIcon data-icon="inline-start" />}
-              Import archive
-            </Button>
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".tar,.zip,.gz,application/x-tar,application/zip,application/gzip"
-              className="hidden"
-              aria-label="Import a backup archive"
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                if (file) void importBackupFile(file)
-              }}
-            />
-            <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => void refresh()}>
-              <RefreshCwIcon data-icon="inline-start" />
-              Refresh
-            </Button>
-          </div>
-          <p className="px-5 text-xs leading-relaxed text-muted-foreground">
-            Uploads up to {formatBytes(maxUploadBytes)} are validated as tar, zip, or gzip archives: entries, checksums, manifest version, and dump format are all checked before anything is stored.
-          </p>
-        </div>
-
-        {backups.length === 0 ? (
-          <CardContent className="border-t border-border pt-5 pb-5">
-            <EmptyState compact icon={DatabaseBackupIcon} title="No backups yet" description="Create one before changing settings or restoring." />
-          </CardContent>
+    <DialogShell
+      open
+      onClose={busy ? () => undefined : onClose}
+      size="sm"
+      title={phase !== 'done' ? 'Restore this backup?' : error ? 'Server is not back yet' : result ? 'Database restored' : 'Server restarted'}
+      description={`${formatDate(backup.createdAt)} · ${originLabels[backup.origin]} · ${formatBytes(backup.bytes)}`}
+      footer={
+        phase === 'done' ? (
+          <Button onClick={onClose}>Done</Button>
         ) : (
-          <ul className="divide-y divide-border border-t border-border">
-            {backups.map((backup) => (
-              <li key={backup.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
-                <IconTile icon={DatabaseBackupIcon} className="hidden sm:grid" />
-                <div className="min-w-0 flex-1 basis-64">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <code className="max-w-full truncate text-[13px] font-semibold" title={backup.id}>{backup.id}</code>
-                    <Badge variant="outline">{originLabels[backup.origin]}</Badge>
-                    {backup.problem ? (
-                      <Badge variant="destructive">Damaged</Badge>
-                    ) : (
-                      <Badge variant="success">{backup.verified ? 'Verified' : 'Stored'}</Badge>
-                    )}
-                    {backup.rollbackFor && <Badge variant="outline">for {backup.rollbackFor}</Badge>}
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {new Date(backup.createdAt).toLocaleString()} · <span className="tabular-nums">{formatBytes(backup.bytes)}</span> · database schema {backup.schemaVersion}
-                    {backup.serverVersion ? ` · PostgreSQL ${backup.serverVersion}` : ''}
-                  </p>
-                  {backup.problem && <p className="mt-1 text-xs text-destructive">{backup.problem}</p>}
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button asChild size="sm" variant="outline">
-                    <a href={operationsApi.downloadUrl(backup.id)} download={`${backup.id}.tar`}>
-                      <DownloadIcon data-icon="inline-start" />
-                      Download
-                    </a>
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy !== null || !canRestore}
-                    title={canRestore ? undefined : 'Restoring needs full administration: backups.manage and users.manage'}
-                    onClick={() => void openRestore(backup)}
-                  >
-                    <RotateCcwIcon data-icon="inline-start" />
-                    Restore
-                  </Button>
-                  <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy !== null} onClick={() => setDialog({ kind: 'delete', backup })}>
-                    <Trash2Icon data-icon="inline-start" />
-                    Delete
-                  </Button>
-                </div>
+          <>
+            <p role={error ? 'alert' : 'status'} className={cn('mr-auto min-h-5 min-w-0 basis-full text-[13px] sm:basis-auto sm:flex-1', blocked || error ? 'text-destructive' : 'text-muted-foreground')}>
+              {blocked
+                ? `Can't restore: ${blocked.charAt(0).toLowerCase() + blocked.slice(1)}.`
+                : phase === 'restoring'
+                  ? 'Restoring…'
+                  : phase === 'reconnecting'
+                    ? 'Waiting for the server to restart…'
+                    : plan && error}
+            </p>
+            <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button type="submit" form="restore-form" variant="destructive" disabled={!plan || Boolean(blocked) || busy || phrase.trim().toLowerCase() !== 'restore'}>
+              <span className={cn(busy && 'invisible')}>Restore database</span>
+              {busy && <Spinner className="absolute text-current" />}
+            </Button>
+          </>
+        )
+      }
+    >
+      {phase === 'done' ? (
+        <div className="space-y-3 text-[13.5px]" role="status">
+          {result && (
+            <p className="flex items-start gap-2.5">
+              <CircleCheckIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
+              <span>
+                Restored in <span className="figures">{result.durationSeconds.toFixed(1)}s</span>.
+                {result.rollbackBackupId && ' The previous database was saved as a rollback copy in the list.'}
+                {!result.autoRestart && ' Restart the server so every service picks up the restored data.'}
+              </span>
+            </p>
+          )}
+          {!result && !error && <p>The server restarted before it answered, so the restore most likely finished. Check your library, and restore the rollback copy from the list if something is wrong.</p>}
+          {(result?.notes ?? []).map((note) => <p key={note} className="text-muted-foreground">{note}</p>)}
+          {error && <ErrorNote>{error}</ErrorNote>}
+        </div>
+      ) : !plan ? (
+        error ? (
+          <ErrorNote onRetry={() => { setError(''); setAttempt((value) => value + 1) }}>{error}</ErrorNote>
+        ) : (
+          <div role="status" aria-busy="true" className="space-y-3">
+            <span className="sr-only">Checking the backup</span>
+            {[0, 1, 2, 3].map((row) => <Skeleton key={row} className="h-4 w-3/4" />)}
+            <Skeleton className="mt-5 h-16 w-full" />
+          </div>
+        )
+      ) : (
+        <form id="restore-form" onSubmit={restore} className="space-y-5 text-[13.5px]">
+          <ul className="space-y-1.5" aria-label="Checks">
+            {checks.map(([ok, label]) => (
+              <li key={label} className={cn('flex items-center gap-2', ok ? 'text-muted-foreground' : 'text-destructive')}>
+                {ok ? <CheckIcon aria-hidden="true" className="size-4 text-success" /> : <XIcon aria-hidden="true" className="size-4" />}
+                {label}
               </li>
             ))}
           </ul>
-        )}
-      </Card>
-
-      <DialogShell
-        open={dialog?.kind === 'create'}
-        onClose={closeDialog}
-        title="Create a backup now"
-        description="The backup is stored in the managed backup directory on the server."
-        size="sm"
-        footer={
-          <>
-            <Button type="button" variant="outline" onClick={closeDialog}>
-              Cancel
-            </Button>
-            <Button type="button" disabled={busy !== null} onClick={() => void createBackup()}>
-              {busy === 'create' ? <Spinner className="text-current" /> : <DatabaseBackupIcon data-icon="inline-start" />}
-              Create backup
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <BulletList
-            title="The archive contains"
-            items={['PostgreSQL database: catalogs, configuration, permissions, task history, and stored credentials', 'Configuration files from the data directory']}
-          />
-          <BulletList title="It never contains" items={['Media files and library roots', 'Downloads, posters, and probe caches']} />
-        </div>
-      </DialogShell>
-
-      <DialogShell
-        open={dialog?.kind === 'delete'}
-        onClose={closeDialog}
-        title="Delete this backup?"
-        description={dialog?.kind === 'delete' ? `Backup ${dialog.backup.id} is removed from the server.` : undefined}
-        size="sm"
-        footer={
-          <>
-            <Button type="button" variant="outline" onClick={closeDialog}>
-              Keep backup
-            </Button>
-            <Button type="button" variant="destructive" disabled={busy !== null} onClick={() => dialog?.kind === 'delete' && void deleteBackup(dialog.backup)}>
-              {busy === 'delete' ? <Spinner className="text-current" /> : <Trash2Icon data-icon="inline-start" />}
-              Delete backup
-            </Button>
-          </>
-        }
-      >
-        {dialog?.kind === 'delete' && (
-          <Callout tone="warning">
-            <code>{dialog.backup.id}</code> was created {new Date(dialog.backup.createdAt).toLocaleString()} and holds {formatBytes(dialog.backup.bytes)}. Deleting it cannot be undone.
-          </Callout>
-        )}
-      </DialogShell>
-
-      <DialogShell
-        open={dialog?.kind === 'restore'}
-        onClose={closeDialog}
-        title="Restore the database"
-        description={dialog?.kind === 'restore' ? `Replaces the live database with backup ${dialog.backup.id}.` : undefined}
-        size="md"
-        footer={
-          dialog?.kind === 'restore' && plan && !result && canRestore ? (
-            <>
-              <Button type="button" variant="outline" onClick={closeDialog}>
-                Cancel
-              </Button>
-              <Button type="button" variant="destructive" disabled={busy !== null || confirm !== dialog.backup.id || !restoreReady} onClick={() => void restoreBackup(dialog.backup)}>
-                {busy === 'restore' ? <Spinner className="text-current" /> : <RotateCcwIcon data-icon="inline-start" />}
-                Restore database
-              </Button>
-            </>
-          ) : (
-            <Button type="button" variant="outline" onClick={closeDialog}>
-              Close
-            </Button>
-          )
-        }
-      >
-        {dialog?.kind === 'restore' && (
-          <div className="space-y-4 text-[13px]">
-            {busy === 'plan' && <LoadingState>Validating the backup…</LoadingState>}
-            {plan && (
-              <>
-                <ul className="well space-y-2 p-4">
-                  <PlanRow ok={plan.checksumVerified} label="Archive checksums verified" />
-                  <PlanRow ok={plan.schemaCompatible} label={`Schema version ${plan.backup.schemaVersion} fits this server (${plan.currentSchemaVersion})`} />
-                  <PlanRow ok={plan.willCreateRollbackBackup} label="A rollback copy of the current database is created first" />
-                  <PlanRow ok={plan.liveRestoreEnabled} label="Live restores are enabled on this server" />
-                  <PlanRow ok={plan.quiesceConfigured} label="Automation can be paused during the restore" />
-                  <PlanRow
-                    ok={plan.requiresRestart}
-                    label={plan.autoRestart ? 'The server restarts and reconnects automatically afterwards' : 'A server restart is required afterwards'}
-                    warn={!plan.autoRestart}
-                  />
-                </ul>
-                {plan.warnings && plan.warnings.length > 0 && (
-                  <Callout tone="warning">
-                    {plan.warnings.map((warning) => (
-                      <p key={warning}>{warning}</p>
-                    ))}
-                  </Callout>
-                )}
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <BulletList title="Included in this archive" items={plan.backup.included} />
-                  <BulletList title="Not included" items={plan.backup.excluded} />
-                </div>
-                {result ? (
-                  <Callout tone="success" title={`Restore finished in ${result.durationSeconds.toFixed(1)}s`}>
-                    {result.rollbackBackupId && <p>Rollback copy: <code>{result.rollbackBackupId}</code></p>}
-                    {(result.notes ?? []).map((note) => (
-                      <p key={note}>{note}</p>
-                    ))}
-                    {result.autoRestart && reconnecting && (
-                      <p className="flex items-center gap-2">
-                        <Spinner className="text-current" />
-                        Waiting for the restarted server to reconnect…
-                      </p>
-                    )}
-                  </Callout>
-                ) : !canRestore ? (
-                  <Callout tone="warning">
-                    Restoring needs full administration (backups.manage and users.manage) in a signed-in browser session, because it replaces accounts, sessions, and stored credentials.
-                  </Callout>
-                ) : (
-                  <>
-                    <Callout tone="danger" title="This replaces the live database">
-                      {plan.autoRestart
-                        ? 'The server restarts and reconnects automatically; sessions that were created after this backup are signed out.'
-                        : 'Every service must be restarted afterwards.'}
-                    </Callout>
-                    <Callout tone="warning">
-                      Restore only backups from a server you trust. This replaces accounts, sessions, API tokens, and provider credentials, and executes the database commands in the archive. Application settings are restored from the database; extra configuration files in the archive are available for manual recovery and are not written over files on this server.
-                    </Callout>
-                    <Field label={<>Type <code>{dialog.backup.id}</code> to confirm</>} htmlFor="restore-confirm">
-                      <Input id="restore-confirm" value={confirm} autoComplete="off" className="font-mono text-xs" onChange={(event) => setConfirm(event.target.value)} />
-                    </Field>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </DialogShell>
-    </div>
+          <ul className="list-disc space-y-1.5 pl-4 leading-relaxed marker:text-faint-foreground">
+            <li>Accounts, sessions, API tokens and stored credentials are replaced with the ones in this backup.</li>
+            {plan.willCreateRollbackBackup && <li>The current database is saved as a rollback copy first.</li>}
+            <li>{plan.autoRestart ? 'The server restarts and this page reconnects on its own.' : 'Restart the server afterwards so every service picks up the restored data.'}</li>
+            <li>Only restore backups from a server you trust; the archive's database commands run as they are.</li>
+          </ul>
+          {(plan.warnings ?? []).length > 0 && <Callout tone="warning">{plan.warnings?.map((warning) => <p key={warning}>{warning}</p>)}</Callout>}
+          <Disclosure title="What this backup contains" className="text-[13px]">
+            <p className="text-muted-foreground">{plan.backup.included.join(', ')}.</p>
+            {plan.backup.excluded.length > 0 && <p className="mt-1.5 text-faint-foreground">Not included: {plan.backup.excluded.join(', ')}.</p>}
+          </Disclosure>
+          {!blocked && (
+            <Field label={<>Type <span className="font-mono text-foreground">restore</span> to confirm</>} htmlFor="restore-confirm">
+              <Input id="restore-confirm" autoFocus value={phrase} autoComplete="off" autoCapitalize="off" spellCheck={false} disabled={busy} onChange={(event) => setPhrase(event.target.value)} />
+            </Field>
+          )}
+        </form>
+      )}
+    </DialogShell>
   )
 }
