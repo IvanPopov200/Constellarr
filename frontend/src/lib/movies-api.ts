@@ -196,6 +196,7 @@ async function requestArray<T>(path: string, options: RequestOptions = {}): Prom
 
 export const moviesApi = {
   list: (signal?: AbortSignal) => requestArray<Movie>('/movies', { signal }),
+  get: (id: string, signal?: AbortSignal) => request<Movie>(moviePath(id), { signal }),
   discover: (query: string, page = 1, signal?: AbortSignal) =>
     requestArray<Title>(`/movies/discover?q=${encodeURIComponent(query)}&page=${page}`, { signal }),
   add: (input: AddMovieInput) => request<Movie>('/movies', { method: 'POST', body: input }),
