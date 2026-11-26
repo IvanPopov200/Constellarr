@@ -153,6 +153,7 @@ export const torrentsApi = {
   add: (input: TorrentAddInput) => request<TorrentJob>('/torrents', { method: 'POST', body: input }),
   pause: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
   resume: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
+  cancel: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   recheck: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/recheck`, { method: 'POST' }),
   setLimits: (id: string, seedRatioLimit: number, seedTimeLimitMinutes: number) =>
     request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/limits`, {

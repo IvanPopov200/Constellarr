@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { CalendarClockIcon, GaugeIcon, PauseIcon, PlayIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { GaugeIcon, PauseIcon, PlayIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { cn } from 'cn'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { Callout, ErrorNote, Spinner } from '@/components/ui/feedback'
 import { Field, FieldGroup } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
+import { NumberInput } from '@/components/ui/number-input'
 import { Segmented } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/toast'
 import {
   api,
   errorMessage,
@@ -28,35 +29,31 @@ import {
 } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
+import { usePolicy } from '@/lib/use-downloads'
 
-const pollIntervalMs = 5000
-
-const limitModes: { value: DownloadLimitMode; label: string; hint: string }[] = [
-  { value: 'unlimited', label: 'No limit', hint: 'Use the full available speed.' },
-  { value: 'kbps', label: 'Fixed speed', hint: 'Cap the combined speed of all downloads.' },
-  { value: 'percent', label: 'Percentage', hint: 'Use a share of the connection speed you enter below.' },
+const limitModes: { value: DownloadLimitMode; label: string }[] = [
+  { value: 'unlimited', label: 'No limit' },
+  { value: 'kbps', label: 'Fixed speed' },
+  { value: 'percent', label: 'Share of line' },
 ]
 
 const windowActions: { value: DownloadWindowAction; label: string }[] = [
   { value: 'full', label: 'Full speed' },
-  { value: 'limited', label: 'Limited speed' },
-  { value: 'paused', label: 'Paused (stays queued)' },
+  { value: 'limited', label: 'Limited' },
+  { value: 'paused', label: 'Paused' },
 ]
 
-const outsideOptions: { value: 'normal' | 'paused'; label: string; hint: string }[] = [
-  { value: 'normal', label: 'Download normally', hint: 'Keep downloading, still subject to the speed cap.' },
-  { value: 'paused', label: 'Pause', hint: 'Downloads stay queued until the next window.' },
+const windowLimitModes: { value: 'kbps' | 'percent'; label: string }[] = [
+  { value: 'kbps', label: 'MB/s' },
+  { value: 'percent', label: '% of line' },
 ]
 
-const weekdays = [
-  { short: 'S', long: 'Sunday' },
-  { short: 'M', long: 'Monday' },
-  { short: 'T', long: 'Tuesday' },
-  { short: 'W', long: 'Wednesday' },
-  { short: 'T', long: 'Thursday' },
-  { short: 'F', long: 'Friday' },
-  { short: 'S', long: 'Saturday' },
+const outsideOptions: { value: 'normal' | 'paused'; label: string }[] = [
+  { value: 'normal', label: 'Download normally' },
+  { value: 'paused', label: 'Pause' },
 ]
+
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 const dayGroups = [
   { label: 'Weekdays', days: [1, 2, 3, 4, 5] },
@@ -64,210 +61,19 @@ const dayGroups = [
   { label: 'Every day', days: [0, 1, 2, 3, 4, 5, 6] },
 ]
 
-const timezoneSuggestions = [
-  'UTC',
-  'Europe/London',
-  'Europe/Berlin',
-  'Europe/Madrid',
-  'Europe/Warsaw',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-  'Asia/Tokyo',
-  'Australia/Sydney',
-]
+const timezoneSuggestions = ['UTC', 'Europe/London', 'Europe/Berlin', 'Europe/Madrid', 'Europe/Warsaw', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Asia/Tokyo', 'Australia/Sydney']
 
-const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/
+const everyDay = [0, 1, 2, 3, 4, 5, 6]
 const unlimited: DownloadLimit = { mode: 'unlimited', value: 0 }
+const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/
 
-type LimitFields = { speedMib: string; percent: string }
-
-type EditorFields = { mbps: string; limit: LimitFields; windows: Record<string, LimitFields> }
-
-type WindowIssues = { days?: string; time?: string; speed?: string }
-
-type Issues = {
-  speed?: string
-  share?: string
-  connection?: string
-  timezone?: string
-  windows: Record<string, WindowIssues>
-}
+type LimitFields = { speedMib: number | null; percent: number | null }
+type EditorFields = { mbps: number | null; limit: LimitFields; windows: Record<string, LimitFields> }
+type WindowIssues = { days?: string; start?: string; end?: string; speed?: string }
+type Issues = { speed?: string; share?: string; connection?: string; timezone?: string; windows: Record<string, WindowIssues> }
 
 let windowCounter = 0
-
-function newWindowId() {
-  windowCounter += 1
-  return `window-${Date.now().toString(36)}-${windowCounter}`
-}
-
-function cloneConfig(config: DownloadPolicyConfig): DownloadPolicyConfig {
-  return {
-    ...config,
-    limit: { ...config.limit },
-    windows: config.windows.map((window) => ({
-      ...window,
-      days: [...window.days],
-      limit: { ...window.limit },
-    })),
-  }
-}
-
-function limitFields(limit: DownloadLimit): LimitFields {
-  return {
-    speedMib:
-      limit.mode === 'kbps' && limit.value > 0
-        ? String(Number(kibPerSecondToMib(limit.value).toFixed(3)))
-        : '2',
-    percent: limit.mode === 'percent' && limit.value > 0 ? String(limit.value) : '50',
-  }
-}
-
-function editorFields(config: DownloadPolicyConfig): EditorFields {
-  return {
-    mbps: config.connectionMbps > 0 ? String(config.connectionMbps) : '',
-    limit: limitFields(config.limit),
-    windows: Object.fromEntries(config.windows.map((window) => [window.id, limitFields(window.limit)])),
-  }
-}
-
-function limitFrom(fields: LimitFields, mode: DownloadLimitMode): DownloadLimit {
-  if (mode === 'kbps') return { mode, value: mibPerSecondToKib(Number(fields.speedMib) || 0) }
-  if (mode === 'percent') return { mode, value: Math.round(Number(fields.percent) || 0) }
-  return { mode: 'unlimited', value: 0 }
-}
-
-function configFrom(draft: DownloadPolicyConfig, fields: EditorFields): DownloadPolicyConfig {
-  return {
-    ...draft,
-    timezone: draft.timezone.trim(),
-    connectionMbps: Number(fields.mbps) || 0,
-    limit: limitFrom(fields.limit, draft.limit.mode),
-    windows: draft.windows.map((window) => ({
-      ...window,
-      name: window.name.trim(),
-      days: [...window.days].sort((a, b) => a - b),
-      limit: limitFrom(
-        fields.windows[window.id] ?? limitFields(window.limit),
-        window.action === 'limited'
-          ? window.limit.mode === 'percent'
-            ? 'percent'
-            : 'kbps'
-          : 'unlimited',
-      ),
-    })),
-  }
-}
-
-function percentageCap(percent: number, mbps: number) {
-  return (mbpsToKibPerSecond(mbps) * percent) / 100
-}
-
-const shareRange = (value: number) => value >= 1 && value <= 100
-
-function usesPercentage(config: DownloadPolicyConfig) {
-  return (
-    config.limit.mode === 'percent' ||
-    (config.scheduleEnabled && config.windows.some((window) => window.action === 'limited' && window.limit.mode === 'percent'))
-  )
-}
-
-function policyIssues(config: DownloadPolicyConfig): Issues {
-  const issues: Issues = { windows: {} }
-  if (usesPercentage(config) && !(config.connectionMbps > 0)) {
-    issues.connection = 'Enter your connection speed so the percentage can be calculated.'
-  }
-  if (config.limit.mode === 'percent' && !shareRange(config.limit.value)) {
-    issues.share = 'Enter a share between 1 and 100 percent.'
-  }
-  if (config.limit.mode === 'kbps' && !(config.limit.value > 0)) {
-    issues.speed = 'Enter a speed above zero, or choose no limit.'
-  }
-  if (!config.scheduleEnabled) return issues
-  if (!likelyTimeZone(config.timezone)) issues.timezone = 'Enter a timezone such as Europe/Berlin.'
-  for (const window of config.windows) {
-    const found: WindowIssues = {}
-    if (window.days.length === 0) found.days = 'Pick at least one day.'
-    if (!timePattern.test(window.start) || !timePattern.test(window.end)) found.time = 'Enter a start and end time.'
-    if (window.action === 'limited') {
-      if (window.limit.mode === 'percent' ? !shareRange(window.limit.value) : !(window.limit.value > 0)) {
-        found.speed = window.limit.mode === 'percent' ? 'Enter a share between 1 and 100 percent.' : 'Enter a speed above zero.'
-      }
-    }
-    if (Object.keys(found).length > 0) issues.windows[window.id] = found
-  }
-  return issues
-}
-
-function hasIssues(issues: Issues) {
-  return Boolean(issues.speed || issues.share || issues.connection || issues.timezone || Object.keys(issues.windows).length > 0)
-}
-
-function newWindow(): DownloadWindow {
-  return {
-    id: newWindowId(),
-    name: 'New window',
-    days: [1, 2, 3, 4, 5],
-    start: '09:00',
-    end: '17:00',
-    action: 'limited',
-    limit: { mode: 'kbps', value: mibPerSecondToKib(1) },
-  }
-}
-
-function timingHint(window: DownloadWindow) {
-  if (window.start === window.end) return 'Runs all 24 hours on the selected days.'
-  if (window.end < window.start) return `Runs overnight, from ${window.start} until ${window.end} the next day.`
-  return null
-}
-
-function nextChangeLabel(value: string) {
-  const at = new Date(value)
-  if (Number.isNaN(at.getTime())) return value
-  const clock = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  const minutes = Math.round((at.getTime() - Date.now()) / 60_000)
-  if (minutes <= 0) return `at ${clock}`
-  if (minutes < 60) return `in ${minutes} min (${clock})`
-  const hours = Math.round(minutes / 60)
-  return hours < 24 ? `in ${hours} h (${clock})` : `in ${Math.round(hours / 24)} d (${clock})`
-}
-
-function dateTimeTitle(value: string) {
-  const at = new Date(value)
-  return Number.isNaN(at.getTime()) ? value : at.toLocaleString()
-}
-
-const sentence = (text: string) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : text)
-
-function describeState({ config, effective }: DownloadPolicySnapshot) {
-  const scheduled = /^(window|outside schedule)/.test(effective.reason)
-  if (effective.paused) {
-    return {
-      tone: 'warning' as const,
-      label: 'Paused',
-      detail: effective.reason === 'paused manually' ? 'Paused manually. Queued downloads wait until you resume.' : sentence(effective.reason) || 'Downloads are paused.',
-    }
-  }
-  if (effective.limitBytesPerSecond <= 0) {
-    return { tone: 'success' as const, label: 'Full speed', detail: scheduled ? sentence(effective.reason) : 'No speed cap' }
-  }
-  const share =
-    config.limit.mode === 'percent' && config.connectionMbps > 0 && !effective.reason.startsWith('window ')
-      ? `${config.limit.value}% of ${config.connectionMbps} Mbps`
-      : ''
-  return {
-    tone: 'info' as const,
-    label: `Capped at ${formatSpeedLimit(effective.limitBytesPerSecond / 1024)}`,
-    detail: scheduled ? sentence(effective.reason) : share,
-  }
-}
-
-function scheduleSummary(config: DownloadPolicyConfig) {
-  if (!config.scheduleEnabled) return 'No schedule'
-  const count = config.windows.length
-  return `Schedule on · ${count} ${count === 1 ? 'window' : 'windows'}${config.timezone ? ` · ${config.timezone}` : ''}`
-}
+const newWindowId = () => `window-${Date.now().toString(36)}-${++windowCounter}`
 
 const deviceTimezone = (() => {
   try {
@@ -277,26 +83,135 @@ const deviceTimezone = (() => {
   }
 })()
 
-function DayChips({ days, onChange }: { days: number[]; onChange: (days: number[]) => void }) {
+const presets: { label: string; outside: 'normal' | 'paused'; window: Omit<DownloadWindow, 'id'> }[] = [
+  { label: 'Full speed overnight, paused by day', outside: 'paused', window: { name: 'Overnight', days: everyDay, start: '22:00', end: '07:00', action: 'full', limit: unlimited } },
+  { label: 'Pause overnight', outside: 'normal', window: { name: 'Quiet hours', days: everyDay, start: '23:00', end: '07:00', action: 'paused', limit: unlimited } },
+  { label: 'Limit during work hours', outside: 'normal', window: { name: 'Work hours', days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00', action: 'limited', limit: { mode: 'kbps', value: mibPerSecondToKib(2) } } },
+]
+
+function cloneConfig(config: DownloadPolicyConfig): DownloadPolicyConfig {
+  return { ...config, limit: { ...config.limit }, windows: config.windows.map((window) => ({ ...window, days: [...window.days], limit: { ...window.limit } })) }
+}
+
+function limitFields(limit: DownloadLimit): LimitFields {
+  return {
+    speedMib: limit.mode === 'kbps' && limit.value > 0 ? Number(kibPerSecondToMib(limit.value).toFixed(2)) : 2,
+    percent: limit.mode === 'percent' && limit.value > 0 ? limit.value : 50,
+  }
+}
+
+function editorFields(config: DownloadPolicyConfig): EditorFields {
+  return {
+    mbps: config.connectionMbps > 0 ? config.connectionMbps : null,
+    limit: limitFields(config.limit),
+    windows: Object.fromEntries(config.windows.map((window) => [window.id, limitFields(window.limit)])),
+  }
+}
+
+function limitFrom(fields: LimitFields, mode: DownloadLimitMode): DownloadLimit {
+  if (mode === 'kbps') return { mode, value: mibPerSecondToKib(fields.speedMib ?? 0) }
+  if (mode === 'percent') return { mode, value: Math.round(fields.percent ?? 0) }
+  return unlimited
+}
+
+function configFrom(draft: DownloadPolicyConfig, fields: EditorFields): DownloadPolicyConfig {
+  return {
+    ...draft,
+    timezone: draft.timezone.trim(),
+    connectionMbps: fields.mbps ?? 0,
+    limit: limitFrom(fields.limit, draft.limit.mode),
+    windows: draft.windows.map((window) => ({
+      ...window,
+      name: window.name.trim(),
+      days: [...window.days].sort((a, b) => a - b),
+      limit: limitFrom(fields.windows[window.id] ?? limitFields(window.limit), window.action === 'limited' ? (window.limit.mode === 'percent' ? 'percent' : 'kbps') : 'unlimited'),
+    })),
+  }
+}
+
+const shareRange = (value: number) => value >= 1 && value <= 100
+
+function usesPercentage(config: DownloadPolicyConfig) {
+  return config.limit.mode === 'percent' || (config.scheduleEnabled && config.windows.some((window) => window.action === 'limited' && window.limit.mode === 'percent'))
+}
+
+function policyIssues(config: DownloadPolicyConfig): Issues {
+  const issues: Issues = { windows: {} }
+  if (usesPercentage(config) && !(config.connectionMbps > 0)) issues.connection = 'Enter your connection speed.'
+  if (config.limit.mode === 'percent' && !shareRange(config.limit.value)) issues.share = 'Enter 1 to 100.'
+  if (config.limit.mode === 'kbps' && !(config.limit.value > 0)) issues.speed = 'Enter a speed above zero.'
+  if (!config.scheduleEnabled) return issues
+  if (!likelyTimeZone(config.timezone)) issues.timezone = 'Enter a timezone such as Europe/Berlin.'
+  for (const window of config.windows) {
+    const found: WindowIssues = {}
+    if (window.days.length === 0) found.days = 'Pick at least one day.'
+    if (!timePattern.test(window.start)) found.start = 'Enter a start time.'
+    if (!timePattern.test(window.end)) found.end = 'Enter an end time.'
+    if (window.action === 'limited' && (window.limit.mode === 'percent' ? !shareRange(window.limit.value) : !(window.limit.value > 0))) {
+      found.speed = window.limit.mode === 'percent' ? 'Enter 1 to 100.' : 'Enter a speed above zero.'
+    }
+    if (Object.keys(found).length > 0) issues.windows[window.id] = found
+  }
+  return issues
+}
+
+const hasIssues = (issues: Issues) => Boolean(issues.speed || issues.share || issues.connection || issues.timezone || Object.keys(issues.windows).length > 0)
+
+// Every time on screen goes through the locale's own clock so it matches the native time inputs.
+const timeFormat = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
+
+function wallClock(value: string) {
+  const [hours, minutes] = value.split(':').map(Number)
+  return timeFormat.format(new Date(2000, 0, 1, hours, minutes))
+}
+
+function timingHint(window: DownloadWindow) {
+  if (window.start === window.end) return 'Runs all day on the selected days.'
+  if (window.end < window.start && timePattern.test(window.end)) return `Runs overnight, until ${wallClock(window.end)} the next day.`
+  return null
+}
+
+// "7:00 AM" today or tomorrow morning, "Mon 7:00 AM" further out.
+function clock(value: string) {
+  const at = new Date(value)
+  if (Number.isNaN(at.getTime())) return value
+  const time = timeFormat.format(at)
+  return at.getTime() - Date.now() < 20 * 3600_000 ? time : `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`
+}
+
+function describeState({ config, effective }: DownloadPolicySnapshot) {
+  const next = effective.nextChange && clock(effective.nextChange)
+  const window = /^window "(.+?)"/.exec(effective.reason)?.[1]
+  if (config.paused) return { tone: 'warning' as const, label: 'Paused', detail: 'Downloads wait until you resume.' }
+  if (effective.paused) return { tone: 'warning' as const, label: 'Paused by schedule', detail: [window ?? 'Outside download hours', next && `resumes ${next}`] }
+  if (effective.limitBytesPerSecond > 0) {
+    return { tone: 'info' as const, label: `Limited to ${formatSpeedLimit(effective.limitBytesPerSecond / 1024)}`, detail: [window, next && `changes ${next}`] }
+  }
+  return null
+}
+
+function DayToggles({ days, invalid, onChange }: { days: number[]; invalid: boolean; onChange: (days: number[]) => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="flex w-full gap-1 sm:w-auto">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex w-full gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5 sm:w-auto">
         {weekdays.map((day, index) => {
           const selected = days.includes(index)
           return (
             <button
-              key={day.long}
+              key={day}
               type="button"
               aria-pressed={selected}
-              aria-label={day.long}
-              title={day.long}
+              aria-label={day}
+              aria-invalid={invalid || undefined}
+              title={day}
               onClick={() => onChange(selected ? days.filter((value) => value !== index) : [...days, index].sort((a, b) => a - b))}
               className={cn(
-                'grid h-11 flex-1 place-items-center rounded-lg border text-[13px] font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50 sm:size-8 sm:flex-none',
-                selected ? 'border-primary/40 bg-primary/15 text-primary' : 'border-border bg-inset text-muted-foreground hover:text-foreground',
+                'grid h-7 flex-1 place-items-center rounded-md text-[13px] font-medium transition-[background-color,color] duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-10 sm:w-8 sm:flex-none',
+                selected ? 'bg-foreground/[0.14] text-foreground shadow-[0_1px_2px_rgb(0_0_0/40%)]' : 'text-faint-foreground hover:text-foreground',
+                invalid && 'ring-1 ring-destructive/60',
               )}
             >
-              {day.short}
+              {day[0]}
             </button>
           )
         })}
@@ -316,33 +231,29 @@ type WindowRowProps = {
   window: DownloadWindow
   index: number
   entry: LimitFields
-  preview: string | null
+  mbps: number | null
   issues: WindowIssues | undefined
-  canEdit: boolean
   onChange: (patch: Partial<DownloadWindow>) => void
   onFields: (patch: Partial<LimitFields>) => void
   onRemove: () => void
 }
 
-function WindowRow({ window, index, entry, preview, issues, canEdit, onChange, onFields, onRemove }: WindowRowProps) {
+function WindowRow({ window, index, entry, mbps, issues, onChange, onFields, onRemove }: WindowRowProps) {
   const label = window.name.trim() || `Window ${index + 1}`
-  const hours = timingHint(window)
   const percent = window.limit.mode === 'percent'
-
+  const preview = percent && mbps && entry.percent ? `About ${formatSpeedLimit((mbpsToKibPerSecond(mbps) * entry.percent) / 100)}` : undefined
   return (
-    <li className="space-y-4 py-4">
-      <div className="flex items-end gap-2">
-        <Field label="Name" className="flex-1">
-          <Input value={window.name} placeholder={`Window ${index + 1}`} onChange={(event) => onChange({ name: event.target.value })} />
-        </Field>
-        <Button type="button" variant="ghost" size="icon" disabled={!canEdit} aria-label={`Remove ${label}`} title={`Remove ${label}`} onClick={onRemove}>
+    <li className="space-y-4 py-5 first:pt-1">
+      <div className="flex items-center gap-2">
+        <Input aria-label="Window name" value={window.name} placeholder={`Window ${index + 1}`} onChange={(event) => onChange({ name: event.target.value })} className="h-9 flex-1 font-medium" />
+        <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${label}`} title={`Remove ${label}`} onClick={onRemove} className="hover:bg-destructive/10 hover:text-destructive">
           <Trash2Icon aria-hidden="true" />
         </Button>
       </div>
 
       <fieldset className="space-y-1.5">
-        <legend className="text-[13px] font-semibold text-foreground/90">Days</legend>
-        <DayChips days={window.days} onChange={(days) => onChange({ days })} />
+        <legend className="mb-1.5 text-[13px] font-medium text-foreground/90">Days</legend>
+        <DayToggles days={window.days} invalid={Boolean(issues?.days)} onChange={(days) => onChange({ days })} />
         {issues?.days && (
           <p role="alert" className="text-xs font-medium text-destructive">
             {issues.days}
@@ -350,203 +261,88 @@ function WindowRow({ window, index, entry, preview, issues, canEdit, onChange, o
         )}
       </fieldset>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="From" error={issues?.time}>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="From" error={issues?.start}>
           <Input type="time" value={window.start} onChange={(event) => onChange({ start: event.target.value })} />
         </Field>
-        <Field label="To">
+        <Field label="Until" error={issues?.end} hint={timingHint(window)}>
           <Input type="time" value={window.end} onChange={(event) => onChange({ end: event.target.value })} />
-        </Field>
-        <Field label="During this window">
-          <Select
-            className="w-full"
-            value={window.action}
-            onChange={(event) =>
-              onChange({
-                action: event.target.value as DownloadWindowAction,
-                limit:
-                  event.target.value === 'limited' && window.limit.mode === 'unlimited'
-                    ? { mode: 'kbps', value: mibPerSecondToKib(1) }
-                    : window.limit,
-              })
-            }
-          >
-            {windowActions.map((action) => (
-              <option key={action.value} value={action.value}>
-                {action.label}
-              </option>
-            ))}
-          </Select>
         </Field>
       </div>
 
-      {window.action === 'limited' && (
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Limit type">
-            <Select
-              className="w-full"
-              value={percent ? 'percent' : 'kbps'}
-              onChange={(event) => onChange({ limit: { ...window.limit, mode: event.target.value as DownloadLimitMode } })}
-            >
-              <option value="kbps">Fixed speed</option>
-              <option value="percent">Percentage of connection</option>
-            </Select>
-          </Field>
-          <Field label={percent ? 'Share (%)' : 'Speed (MiB/s)'} error={issues?.speed} hint={issues?.speed ? undefined : preview}>
-            <Input
-              inputMode={percent ? 'numeric' : 'decimal'}
-              value={percent ? entry.percent : entry.speedMib}
-              onChange={(event) => onFields(percent ? { percent: event.target.value } : { speedMib: event.target.value })}
-            />
-          </Field>
-        </div>
-      )}
-
-      {hours && <p className="text-xs text-muted-foreground">{hours}</p>}
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <Segmented
+          label={`${label}: downloads`}
+          options={windowActions}
+          value={window.action}
+          onChange={(action) => onChange({ action, limit: action === 'limited' && window.limit.mode === 'unlimited' ? { mode: 'kbps', value: mibPerSecondToKib(2) } : window.limit })}
+        />
+        {window.action === 'limited' && (
+          <div className="flex min-w-0 flex-1 basis-56 items-start gap-2">
+            <Field label={percent ? 'Share' : 'Speed'} error={issues?.speed} hint={preview} className="min-w-0 flex-1 [&>span:first-child]:sr-only">
+              <NumberInput
+                value={percent ? entry.percent : entry.speedMib}
+                onChange={(value) => onFields(percent ? { percent: value } : { speedMib: value })}
+                min={0}
+                max={percent ? 100 : undefined}
+                step={percent ? 1 : 0.1}
+                className="h-8"
+              />
+            </Field>
+            <Segmented size="sm" label={`${label}: limit unit`} options={windowLimitModes} value={percent ? 'percent' : 'kbps'} onChange={(mode) => onChange({ limit: { ...window.limit, mode } })} className="mt-px" />
+          </div>
+        )}
+      </div>
     </li>
   )
 }
 
-export function DownloadControls() {
-  const { can } = useAuth()
-  const canRead = can(accessPermissions.downloadsRead)
-  const canControl = can(accessPermissions.downloadsWrite)
-  const canEdit = can(accessPermissions.settingsWrite)
-  const canViewPolicy = can(accessPermissions.settingsRead) || canEdit
+// Start on the first decision rather than the close button; runs after Radix has placed its own focus.
+const focusSpeedCap = (form: HTMLFormElement | null) => {
+  if (form) requestAnimationFrame(() => form.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus())
+}
 
-  const [snapshot, setSnapshot] = useState<DownloadPolicySnapshot | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [reloadKey, setReloadKey] = useState(0)
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState<DownloadPolicyConfig | null>(null)
-  const [fields, setFields] = useState<EditorFields>(() => ({
-    mbps: '',
-    limit: { speedMib: '2', percent: '50' },
-    windows: {},
-  }))
+function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: DownloadPolicySnapshot; canEdit: boolean; open: boolean; onClose: () => void }) {
+  const { apply } = usePolicy(false)
+  const [draft, setDraft] = useState(() => cloneConfig(snapshot.config))
+  const [fields, setFields] = useState(() => editorFields(snapshot.config))
   const [dirty, setDirty] = useState(false)
+  const [attempted, setAttempted] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [controlling, setControlling] = useState(false)
-  const [controlError, setControlError] = useState<string | null>(null)
-  const dirtyRef = useRef(false)
-  const openRef = useRef(false)
 
-  const applySnapshot = useCallback((next: DownloadPolicySnapshot) => {
-    setSnapshot(next)
-    if (dirtyRef.current) {
-      setDraft((current) => current && { ...current, paused: next.config.paused })
-      return
-    }
-    setDraft((current) => (current === null ? null : cloneConfig(next.config)))
-    if (openRef.current) setFields(editorFields(next.config))
-  }, [])
-
-  useEffect(() => {
-    if (!canRead) return
-    const controller = new AbortController()
-    let stopped = false
-    const tick = async () => {
-      try {
-        const next = await api.getDownloadPolicy(controller.signal)
-        if (stopped) return
-        applySnapshot(next)
-        setLoadError(null)
-      } catch (cause) {
-        if (stopped || controller.signal.aborted) return
-        setLoadError(errorMessage(cause))
-      }
-    }
-    void tick()
-    const timer = window.setInterval(() => void tick(), pollIntervalMs)
-    return () => {
-      stopped = true
-      controller.abort()
-      window.clearInterval(timer)
-    }
-  }, [canRead, applySnapshot, reloadKey])
-
-  const markDirty = () => {
-    dirtyRef.current = true
-    setDirty(true)
-    setNotice(null)
-  }
+  const issues = policyIssues(configFrom(draft, fields))
+  const shown: Issues = attempted ? issues : { windows: {} }
+  const invalid = hasIssues(issues)
 
   const change = (next: DownloadPolicyConfig) => {
     setDraft(next)
-    markDirty()
+    setDirty(true)
+    setConfirmDiscard(false)
   }
-
   const editFields = (update: (current: EditorFields) => EditorFields) => {
     setFields(update)
-    markDirty()
+    setDirty(true)
   }
-
-  const openEditor = () => {
-    if (!snapshot) return
-    setDraft(cloneConfig(snapshot.config))
-    setFields(editorFields(snapshot.config))
-    dirtyRef.current = false
-    openRef.current = true
-    setDirty(false)
-    setConfirmDiscard(false)
-    setSaveError(null)
-    setNotice(null)
-    setOpen(true)
-  }
-
-  const closeEditor = () => {
-    setOpen(false)
-    dirtyRef.current = false
-    openRef.current = false
-    setDirty(false)
-    setConfirmDiscard(false)
-    setSaveError(null)
-  }
-
-  const requestClose = () => {
-    if (dirty) {
-      setConfirmDiscard(true)
-      return
-    }
-    closeEditor()
-  }
-
-  const togglePaused = async () => {
-    if (!snapshot) return
-    setControlling(true)
-    setControlError(null)
-    try {
-      const next = snapshot.config.paused ? await api.resumeAllDownloads() : await api.pauseAllDownloads()
-      applySnapshot(next)
-    } catch (cause) {
-      setControlError(errorMessage(cause))
-    } finally {
-      setControlling(false)
-    }
-  }
+  // Esc on the discard prompt means keep editing, so every press does something.
+  const requestClose = () => (confirmDiscard ? setConfirmDiscard(false) : dirty ? setConfirmDiscard(true) : onClose())
+  // A schedule left at the server's UTC default most likely means the owner never chose one.
+  const timezone = !draft.timezone || (draft.timezone === 'UTC' && !snapshot.config.scheduleEnabled) ? deviceTimezone || draft.timezone : draft.timezone
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
-    if (!draft) return
-    const candidate = configFrom(draft, fields)
-    if (hasIssues(policyIssues(candidate))) {
-      setSaveError('Fix the highlighted fields before saving.')
+    if (invalid) {
+      setAttempted(true)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('#download-policy-editor [aria-invalid="true"]')?.focus())
       return
     }
     setSaving(true)
     setSaveError(null)
-    setNotice(null)
     try {
-      const saved = await api.saveDownloadPolicy(candidate)
-      setSnapshot(saved)
-      setDraft(cloneConfig(saved.config))
-      setFields(editorFields(saved.config))
-      dirtyRef.current = false
-      setDirty(false)
-      setNotice('Saved. The new speed cap and schedule apply within a few seconds.')
+      apply(await api.saveDownloadPolicy({ ...configFrom(draft, fields), paused: snapshot.config.paused }))
+      toast('Speed and schedule saved', { tone: 'success' })
+      onClose()
     } catch (cause) {
       setSaveError(errorMessage(cause))
     } finally {
@@ -554,355 +350,236 @@ export function DownloadControls() {
     }
   }
 
-  const updateWindow = (id: string, patch: Partial<DownloadWindow>) => {
-    if (!draft) return
-    change({ ...draft, windows: draft.windows.map((window) => (window.id === id ? { ...window, ...patch } : window)) })
+  const updateWindow = (id: string, patch: Partial<DownloadWindow>) => change({ ...draft, windows: draft.windows.map((window) => (window.id === id ? { ...window, ...patch } : window)) })
+  const addWindows = (windows: DownloadWindow[], outsideSchedule = draft.outsideSchedule) => {
+    editFields((current) => ({ ...current, windows: { ...current.windows, ...Object.fromEntries(windows.map((window) => [window.id, limitFields(window.limit)])) } }))
+    change({ ...draft, timezone, outsideSchedule, windows: [...draft.windows, ...windows] })
   }
-
-  const updateWindowFields = (id: string, patch: Partial<LimitFields>) => {
-    editFields((current) => ({
-      ...current,
-      windows: {
-        ...current.windows,
-        [id]: { ...(current.windows[id] ?? { speedMib: '1', percent: '50' }), ...patch },
-      },
-    }))
-  }
-
-  const addWindow = () => {
-    if (!draft) return
-    const next = newWindow()
-    editFields((current) => ({ ...current, windows: { ...current.windows, [next.id]: limitFields(next.limit) } }))
-    change({ ...draft, windows: [...draft.windows, next] })
-  }
-
-  const applyPreset = (windows: DownloadWindow[], outsideSchedule: 'normal' | 'paused') => {
-    if (!draft) return
-    editFields((current) => ({
-      ...current,
-      windows: Object.fromEntries(windows.map((window) => [window.id, limitFields(window.limit)])),
-    }))
-    change({ ...draft, scheduleEnabled: true, timezone: draft.timezone || deviceTimezone, outsideSchedule, windows })
-  }
-
-  if (!canRead) return null
-
-  const config = snapshot?.config
-  const state = snapshot ? describeState(snapshot) : null
-  const nextChange = snapshot?.effective.nextChange
-  const issues = draft ? policyIssues(configFrom(draft, fields)) : null
-  const invalid = issues ? hasIssues(issues) : false
-
-  const basicCapPreview = () => {
-    if (!draft) return null
-    if (draft.limit.mode === 'kbps') {
-      const kib = mibPerSecondToKib(Number(fields.limit.speedMib) || 0)
-      return kib > 0 ? `Cap of about ${formatSpeedLimit(kib)}.` : null
-    }
-    if (draft.limit.mode === 'percent') {
-      const mbps = Number(fields.mbps) || 0
-      const percent = Number(fields.limit.percent) || 0
-      return mbps > 0 && percent > 0 ? `Cap of about ${formatSpeedLimit(percentageCap(percent, mbps))} while this limit applies.` : null
-    }
-    return null
-  }
-
-  const windowCapPreview = (window: DownloadWindow) => {
-    if (window.action !== 'limited') return null
-    const entry = fields.windows[window.id] ?? limitFields(window.limit)
-    if (window.limit.mode === 'percent') {
-      const mbps = Number(fields.mbps) || 0
-      const percent = Number(entry.percent) || 0
-      return mbps > 0 && percent > 0 ? `Cap of about ${formatSpeedLimit(percentageCap(percent, mbps))}.` : null
-    }
-    const kib = mibPerSecondToKib(Number(entry.speedMib) || 0)
-    return kib > 0 ? `Cap of about ${formatSpeedLimit(kib)}.` : null
-  }
-
-  const footerStatus = saveError ? (
-    <p role="alert" className="mr-auto text-[13px] font-medium text-destructive">
-      {saveError}
-    </p>
-  ) : dirty && invalid ? (
-    <p role="status" className="mr-auto text-[13px] text-warning">
-      Fix the highlighted fields to save.
-    </p>
-  ) : dirty ? (
-    <p role="status" className="mr-auto flex items-center gap-2 text-[13px] text-muted-foreground">
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-      You have unsaved changes.
-    </p>
-  ) : notice ? (
-    <p role="status" className="mr-auto text-[13px] text-success">
-      {notice}
-    </p>
-  ) : (
-    <span className="mr-auto" />
-  )
 
   const footer = confirmDiscard ? (
     <>
-      <p role="alert" className="mr-auto text-[13px] font-medium text-warning">
-        Discard your unsaved changes?
+      <p role="alert" className="mr-auto text-[13px] font-medium">
+        Discard your changes?
       </p>
       <Button type="button" variant="ghost" autoFocus onClick={() => setConfirmDiscard(false)}>
         Keep editing
       </Button>
-      <Button type="button" variant="destructive" onClick={closeEditor}>
-        Discard changes
+      <Button type="button" variant="destructive" onClick={onClose}>
+        Discard
       </Button>
     </>
   ) : (
     <>
-      {footerStatus}
+      <p role={saveError ? 'alert' : 'status'} className={cn('mr-auto min-w-0 text-[13px]', saveError || (attempted && invalid) ? 'text-destructive' : 'text-muted-foreground')}>
+        {saveError ?? (attempted && invalid ? 'Fix the highlighted fields.' : dirty ? 'Unsaved changes' : '')}
+      </p>
       <Button type="button" variant="ghost" onClick={requestClose}>
-        {dirty ? 'Cancel' : 'Close'}
+        {canEdit ? 'Cancel' : 'Close'}
       </Button>
       {canEdit && (
-        <Button type="submit" form="download-policy-editor" disabled={saving || !dirty || invalid}>
+        <Button type="submit" form="download-policy-editor" disabled={saving || !dirty}>
           {saving && <Spinner className="text-current" />}
-          {saving ? 'Saving…' : 'Save changes'}
+          Save
         </Button>
       )}
     </>
   )
 
   return (
-    <div className="flex flex-col gap-3">
-      <section
-        aria-label="Download controls"
-        className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-border bg-card px-4 py-3 shadow-raised"
-      >
-        {state ? (
-          <>
-            <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-x-3 gap-y-0.5">
-              <StatusDot tone={state.tone} className="text-sm font-semibold text-foreground">
-                {state.label}
-              </StatusDot>
-              {state.detail && <span className="text-[13px] text-muted-foreground">{state.detail}</span>}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1.5">
-                <CalendarClockIcon aria-hidden="true" className="size-3.5" />
-                {config && scheduleSummary(config)}
-              </span>
-              {nextChange && (
-                <span>
-                  Next change{' '}
-                  <time dateTime={nextChange} title={dateTimeTitle(nextChange)}>
-                    {nextChangeLabel(nextChange)}
-                  </time>
-                </span>
-              )}
-            </div>
-          </>
-        ) : (
-          <LoadingState className="flex-1">Loading the current download state…</LoadingState>
-        )}
+    <DialogShell open={open} onClose={requestClose} size="md" title="Speed & schedule" description="Applies to Usenet and torrents together." footer={footer}>
+      <form id="download-policy-editor" ref={focusSpeedCap} onSubmit={save} noValidate>
+        {!canEdit && <Callout className="mb-5">Your role can view these settings but not change them.</Callout>}
+        <fieldset disabled={!canEdit} className="flex min-w-0 flex-col gap-6">
+          <FieldGroup title="Speed cap">
+            <Segmented label="Speed cap" options={limitModes} value={draft.limit.mode} onChange={(mode) => change({ ...draft, limit: { ...draft.limit, mode } })} className="justify-self-start" />
+            {(draft.limit.mode !== 'unlimited' || usesPercentage(draft)) && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {draft.limit.mode === 'kbps' && (
+                  <Field label="Combined speed" error={shown.speed}>
+                    <NumberInput value={fields.limit.speedMib} onChange={(speedMib) => editFields((current) => ({ ...current, limit: { ...current.limit, speedMib } }))} min={0} step={0.1} suffix="MB/s" />
+                  </Field>
+                )}
+                {draft.limit.mode === 'percent' && (
+                  <Field
+                    label="Share of your line"
+                    error={shown.share}
+                    hint={fields.mbps && fields.limit.percent ? `About ${formatSpeedLimit((mbpsToKibPerSecond(fields.mbps) * fields.limit.percent) / 100)}` : undefined}
+                  >
+                    <NumberInput value={fields.limit.percent} onChange={(percent) => editFields((current) => ({ ...current, limit: { ...current.limit, percent } }))} min={0} max={100} step={1} suffix="%" />
+                  </Field>
+                )}
+                {usesPercentage(draft) && (
+                  <Field label="Your line speed" error={shown.connection} hint="As sold by your provider.">
+                    <NumberInput value={fields.mbps} onChange={(mbps) => editFields((current) => ({ ...current, mbps }))} min={0} step={1} suffix="Mbps" />
+                  </Field>
+                )}
+              </div>
+            )}
+          </FieldGroup>
 
-        <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
-          {canControl && (
-            <Button
-              size="sm"
-              variant={config?.paused ? 'default' : 'outline'}
-              disabled={!snapshot || controlling}
-              onClick={() => void togglePaused()}
-              className="max-sm:flex-1"
-            >
-              {controlling ? <Spinner className="text-current" /> : config?.paused ? <PlayIcon data-icon="inline-start" aria-hidden="true" /> : <PauseIcon data-icon="inline-start" aria-hidden="true" />}
-              {config?.paused ? 'Resume all' : 'Pause all'}
-            </Button>
-          )}
-          {canViewPolicy && (
-            <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!snapshot} onClick={openEditor} className="max-sm:flex-1">
-              <GaugeIcon data-icon="inline-start" aria-hidden="true" />
-              Speed &amp; schedule
-            </Button>
-          )}
-        </div>
-      </section>
+          <FieldGroup>
+            <Switch
+              label="Weekly schedule"
+              description="Pause or limit downloads at set times."
+              checked={draft.scheduleEnabled}
+              onChange={(scheduleEnabled) => change({ ...draft, scheduleEnabled, timezone: scheduleEnabled ? timezone : draft.timezone })}
+            />
 
-      {loadError && (
-        <ErrorNote onRetry={() => setReloadKey((current) => current + 1)}>Could not load the download state. {loadError}</ErrorNote>
-      )}
-      {controlError && <ErrorNote>{controlError}</ErrorNote>}
-
-      <DialogShell
-        open={open && draft !== null}
-        onClose={requestClose}
-        size="lg"
-        title="Speed & schedule"
-        description="Limits and schedules apply to Usenet and torrents together."
-        footer={footer}
-      >
-        {draft && issues && (
-          <form id="download-policy-editor" className="flex flex-col gap-6" onSubmit={save}>
-            {!canEdit && <Callout>Your role can view these settings but not change them.</Callout>}
-            <fieldset disabled={!canEdit} className="flex flex-col gap-6">
-              <FieldGroup title="Speed cap" description="Applies whenever the schedule below is not limiting downloads.">
-                <div className="space-y-2">
-                  <Segmented
-                    label="Speed cap mode"
-                    options={limitModes}
-                    value={draft.limit.mode}
-                    onChange={(mode) => change({ ...draft, limit: { ...draft.limit, mode } })}
-                  />
-                  <p className="text-xs text-muted-foreground">{limitModes.find((mode) => mode.value === draft.limit.mode)?.hint}</p>
+            {draft.scheduleEnabled && (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field
+                    label="Timezone"
+                    htmlFor="download-policy-timezone"
+                    error={shown.timezone}
+                    aside={
+                      deviceTimezone &&
+                      draft.timezone !== deviceTimezone && (
+                        <button type="button" onClick={() => change({ ...draft, timezone: deviceTimezone })} className="rounded-sm text-xs text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                          Use {deviceTimezone}
+                        </button>
+                      )
+                    }
+                  >
+                    <Input id="download-policy-timezone" list="download-policy-timezones" value={draft.timezone} placeholder="Europe/Berlin" spellCheck={false} onChange={(event) => change({ ...draft, timezone: event.target.value })} />
+                  </Field>
+                  <datalist id="download-policy-timezones">
+                    {timezoneSuggestions.map((zone) => (
+                      <option key={zone} value={zone} />
+                    ))}
+                  </datalist>
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[13px] font-medium text-foreground/90">Outside these windows</span>
+                    <Segmented label="Outside these windows" options={outsideOptions} value={draft.outsideSchedule} onChange={(outsideSchedule) => change({ ...draft, outsideSchedule })} className="self-start" />
+                  </div>
                 </div>
 
-                {(draft.limit.mode !== 'unlimited' || usesPercentage(draft)) && (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    {draft.limit.mode === 'kbps' && (
-                      <Field label="Speed cap (MiB/s)" error={issues.speed} hint={issues.speed ? undefined : basicCapPreview()}>
-                        <Input
-                          inputMode="decimal"
-                          value={fields.limit.speedMib}
-                          onChange={(event) => editFields((current) => ({ ...current, limit: { ...current.limit, speedMib: event.target.value } }))}
-                        />
-                      </Field>
-                    )}
-                    {draft.limit.mode === 'percent' && (
-                      <Field label="Share of connection (%)" error={issues.share} hint={issues.share ? undefined : basicCapPreview()}>
-                        <Input
-                          inputMode="numeric"
-                          value={fields.limit.percent}
-                          onChange={(event) => editFields((current) => ({ ...current, limit: { ...current.limit, percent: event.target.value } }))}
-                        />
-                      </Field>
-                    )}
-                    {usesPercentage(draft) && (
-                      <Field
-                        label="Your connection speed (Mbps)"
-                        error={issues.connection}
-                        hint="Enter the speed you expect from your line; Constellarr does not measure it."
-                      >
-                        <Input
-                          inputMode="decimal"
-                          value={fields.mbps}
-                          onChange={(event) => editFields((current) => ({ ...current, mbps: event.target.value }))}
-                        />
-                      </Field>
-                    )}
+                {draft.windows.length === 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-[13px] text-muted-foreground">Start from a common schedule, or add your own window.</p>
+                    <div className="flex flex-wrap gap-2">
+                      {presets.map((preset) => (
+                        <Button key={preset.label} type="button" size="sm" variant="outline" onClick={() => addWindows([{ ...preset.window, id: newWindowId(), days: [...preset.window.days] }], preset.outside)}>
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
+                ) : (
+                  <ul className="divide-y divide-border border-y border-border">
+                    {draft.windows.map((window, index) => (
+                      <WindowRow
+                        key={window.id}
+                        window={window}
+                        index={index}
+                        entry={fields.windows[window.id] ?? limitFields(window.limit)}
+                        mbps={fields.mbps}
+                        issues={shown.windows[window.id]}
+                        onChange={(patch) => updateWindow(window.id, patch)}
+                        onFields={(patch) => editFields((current) => ({ ...current, windows: { ...current.windows, [window.id]: { ...(current.windows[window.id] ?? limitFields(window.limit)), ...patch } } }))}
+                        onRemove={() => change({ ...draft, windows: draft.windows.filter((item) => item.id !== window.id) })}
+                      />
+                    ))}
+                  </ul>
                 )}
-              </FieldGroup>
 
-              <FieldGroup title="Weekly schedule" description="Choose when downloads may run, are limited, or pause.">
-                <Switch
-                  label="Limit downloads on a weekly schedule"
-                  checked={draft.scheduleEnabled}
-                  onChange={(checked) =>
-                    change({
-                      ...draft,
-                      scheduleEnabled: checked,
-                      timezone: checked && !draft.timezone ? deviceTimezone : draft.timezone,
-                      windows: checked && draft.windows.length === 0 ? [newWindow()] : draft.windows,
-                    })
-                  }
-                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="-ml-3 justify-self-start"
+                  onClick={() => addWindows([{ id: newWindowId(), name: '', days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00', action: 'paused', limit: unlimited }])}
+                >
+                  <PlusIcon data-icon="inline-start" aria-hidden="true" />
+                  Add window
+                </Button>
+              </>
+            )}
+          </FieldGroup>
+        </fieldset>
+      </form>
+    </DialogShell>
+  )
+}
 
-                {draft.scheduleEnabled && (
-                  <>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <Field label="Timezone" htmlFor="download-policy-timezone" error={issues.timezone}>
-                          <Input
-                            id="download-policy-timezone"
-                            list="download-policy-timezones"
-                            value={draft.timezone}
-                            placeholder="Europe/Berlin"
-                            spellCheck={false}
-                            onChange={(event) => change({ ...draft, timezone: event.target.value })}
-                          />
-                        </Field>
-                        {deviceTimezone && draft.timezone !== deviceTimezone && (
-                          <Button type="button" size="xs" variant="ghost" onClick={() => change({ ...draft, timezone: deviceTimezone })}>
-                            Use this device’s timezone ({deviceTimezone})
-                          </Button>
-                        )}
-                      </div>
-                      <datalist id="download-policy-timezones">
-                        {timezoneSuggestions.map((zone) => (
-                          <option key={zone} value={zone} />
-                        ))}
-                      </datalist>
+// A status line above the queues, shown only while downloads are paused or limited.
+export function DownloadControls() {
+  const { can } = useAuth()
+  const canRead = can(accessPermissions.downloadsRead)
+  const { snapshot, error, reload } = usePolicy(canRead)
 
-                      <div className="space-y-2">
-                        <span className="block text-[13px] font-semibold text-foreground/90">Outside these windows</span>
-                        <Segmented
-                          label="Outside these windows"
-                          options={outsideOptions}
-                          value={draft.outsideSchedule}
-                          onChange={(outsideSchedule) => change({ ...draft, outsideSchedule })}
-                        />
-                        <p className="text-xs text-muted-foreground">{outsideOptions.find((option) => option.value === draft.outsideSchedule)?.hint}</p>
-                      </div>
-                    </div>
+  if (!canRead) return null
+  if (!snapshot) return error ? <ErrorNote onRetry={() => void reload()}>Could not load the download state. {error}</ErrorNote> : null
+  const state = describeState(snapshot)
+  if (!state) return null
+  const detail = Array.isArray(state.detail) ? state.detail.filter(Boolean).join(' · ') : state.detail
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-muted-foreground">Quick presets</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          applyPreset(
-                            [{ id: newWindowId(), name: 'Overnight full speed', days: [0, 1, 2, 3, 4, 5, 6], start: '22:00', end: '07:00', action: 'full', limit: { ...unlimited } }],
-                            'paused',
-                          )
-                        }
-                      >
-                        Full speed 22:00–07:00, paused by day
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          applyPreset(
-                            [{ id: newWindowId(), name: 'Quiet hours', days: [0, 1, 2, 3, 4, 5, 6], start: '23:00', end: '07:00', action: 'paused', limit: { ...unlimited } }],
-                            'normal',
-                          )
-                        }
-                      >
-                        Pause 23:00–07:00
-                      </Button>
-                    </div>
+  return (
+    <p role="status" className="-mb-2 flex min-w-0 flex-col gap-x-2 text-[13.5px] sm:flex-row sm:items-baseline">
+      <StatusDot tone={state.tone} className="shrink-0 text-[13.5px] font-medium text-foreground">
+        {state.label}
+      </StatusDot>
+      {detail && <span className="min-w-0 truncate pl-3.5 text-[12.5px] text-muted-foreground sm:pl-0 sm:text-[13.5px]">{detail}</span>}
+      {error && <span className="shrink-0 text-xs text-destructive">· not refreshing</span>}
+    </p>
+  )
+}
 
-                    {draft.windows.length === 0 ? (
-                      <p className="text-[13px] text-muted-foreground">Add a window to say when downloads may run.</p>
-                    ) : (
-                      <ul className="divide-y divide-border border-y border-border sm:well sm:border-0 sm:px-4">
-                        {draft.windows.map((window, index) => (
-                          <WindowRow
-                            key={window.id}
-                            window={window}
-                            index={index}
-                            entry={fields.windows[window.id] ?? limitFields(window.limit)}
-                            preview={windowCapPreview(window)}
-                            issues={issues.windows[window.id]}
-                            canEdit={canEdit}
-                            onChange={(patch) => updateWindow(window.id, patch)}
-                            onFields={(patch) => updateWindowFields(window.id, patch)}
-                            onRemove={() => change({ ...draft, windows: draft.windows.filter((item) => item.id !== window.id) })}
-                          />
-                        ))}
-                      </ul>
-                    )}
+// Pause or resume everything and open the speed and schedule editor; sits beside the Active heading of each queue.
+export function DownloadActions() {
+  const { can } = useAuth()
+  const canControl = can(accessPermissions.downloadsWrite)
+  const canEdit = can(accessPermissions.settingsWrite)
+  const canViewPolicy = can(accessPermissions.settingsRead) || canEdit
+  const { snapshot, apply } = usePolicy(can(accessPermissions.downloadsRead))
+  const [editing, setEditing] = useState(false)
+  const [editorKey, setEditorKey] = useState(0)
+  const [toggling, setToggling] = useState(false)
 
-                    <div>
-                      <Button type="button" size="sm" variant="outline" disabled={!canEdit} onClick={addWindow}>
-                        <PlusIcon data-icon="inline-start" aria-hidden="true" />
-                        Add window
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </FieldGroup>
-            </fieldset>
-          </form>
-        )}
-      </DialogShell>
+  if (!snapshot) return null
+  const manual = snapshot.config.paused
+  const scheduled = !manual && snapshot.effective.paused
+  const toggle = async () => {
+    setToggling(true)
+    try {
+      const next = manual ? await api.resumeAllDownloads() : await api.pauseAllDownloads()
+      apply(next)
+      toast(manual ? (next.effective.paused ? 'Resumed, but the schedule keeps downloads paused for now' : 'Downloads resumed') : scheduled ? 'Downloads stay paused until you resume them' : 'All downloads paused')
+    } catch (cause) {
+      toast(errorMessage(cause), { tone: 'error' })
+    } finally {
+      setToggling(false)
+    }
+  }
+  // A 44px tap area on touch screens without making the heading row taller.
+  const hit = "pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1.5 pointer-coarse:before:content-['']"
+
+  return (
+    <div className="-mr-2 flex shrink-0 items-center">
+      {canControl && (
+        <Button size="sm" variant="ghost" className={cn(hit, manual && 'text-signal hover:text-signal')} disabled={toggling} onClick={() => void toggle()}>
+          {toggling ? <Spinner className="size-[15px] text-current" /> : manual ? <PlayIcon data-icon="inline-start" aria-hidden="true" /> : <PauseIcon data-icon="inline-start" aria-hidden="true" />}
+          {manual ? 'Resume all' : scheduled ? 'Keep paused' : 'Pause all'}
+        </Button>
+      )}
+      {canViewPolicy && (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-haspopup="dialog"
+          aria-label="Speed & schedule"
+          title="Speed & schedule"
+          className={cn(hit, 'max-sm:w-8 max-sm:px-0')}
+          onClick={() => {
+            setEditorKey((current) => current + 1)
+            setEditing(true)
+          }}
+        >
+          <GaugeIcon aria-hidden="true" className="sm:hidden" />
+          <span className="max-sm:hidden">Speed &amp; schedule</span>
+        </Button>
+      )}
+      {canViewPolicy && <PolicyEditor key={editorKey} snapshot={snapshot} canEdit={canEdit} open={editing} onClose={() => setEditing(false)} />}
     </div>
   )
 }

@@ -1,50 +1,52 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { RotateCwIcon, SquareIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { MetaRow, SectionHeader } from '@/components/ui/page'
+import { NumberInput } from '@/components/ui/number-input'
+import { MetaRow } from '@/components/ui/page'
 import { ProgressBar } from '@/components/ui/progress'
+import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
-import { torrentsApi, type TorrentDetail, type TorrentJob } from '@/lib/torrents-api'
+import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
+import { usePoll } from '@/lib/use-downloads'
+import { CopyButton, ReleaseName, StageMeta } from '@/components/download-row'
+import { TorrentActions } from '@/components/torrents-queue-row'
 import {
   displayStatus,
-  formatETA,
   formatRate,
   formatRatio,
-  formatSeedLimit,
+  isFinishedTorrent,
   progressPercent,
   sourceLabels,
-  stageStyles,
+  stageTones,
   statusLabels,
+  torrentError,
+  torrentName,
+  torrentParts,
 } from '@/components/torrents-shared'
 
-type Props = { id: string; open: boolean; canWrite: boolean; onClose: () => void; onChanged: () => void }
+type Props = { id: string; open: boolean; canWrite: boolean; onClose: () => void; onChanged: (job: TorrentJob) => void; onRemoved: (id: string) => void }
 
-function SeedLimits({ job, canWrite, onSaved }: { job: TorrentJob; canWrite: boolean; onSaved: () => void }) {
-  const [ratio, setRatio] = useState(String(job.seedRatioLimit))
-  const [minutes, setMinutes] = useState(String(job.seedTimeLimitMinutes))
+function SeedLimits({ job, canWrite, onSaved }: { job: TorrentJob; canWrite: boolean; onSaved: (job: TorrentJob) => void }) {
+  const [ratio, setRatio] = useState<number | null>(job.seedRatioLimit)
+  const [minutes, setMinutes] = useState<number | null>(job.seedTimeLimitMinutes)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const dirty = ratio !== job.seedRatioLimit || minutes !== job.seedTimeLimitMinutes
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const parsedRatio = Number(ratio)
-    const parsedMinutes = Number(minutes)
-    if (!Number.isFinite(parsedRatio) || parsedRatio < 0 || !Number.isInteger(parsedMinutes) || parsedMinutes < 0) {
-      setError('Enter a ratio of 0 or more and whole minutes.')
-      return
-    }
+    if (ratio === null || minutes === null || !Number.isInteger(minutes)) return setError('Enter a ratio and whole minutes, 0 or more.')
     setSaving(true)
     setError(null)
     try {
-      await torrentsApi.setLimits(job.id, parsedRatio, parsedMinutes)
-      onSaved()
+      onSaved(await torrentsApi.setLimits(job.id, ratio, minutes))
+      toast('Seeding limits saved', { tone: 'success' })
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
@@ -53,68 +55,45 @@ function SeedLimits({ job, canWrite, onSaved }: { job: TorrentJob; canWrite: boo
   }
 
   return (
-    <section className="space-y-3">
-      <SectionHeader
-        as="h3"
-        title="Seeding limits"
-        description={`Seeding stops at the first limit reached. Current: ${formatSeedLimit(job.seedRatioLimit, job.seedTimeLimitMinutes)}.`}
-      />
+    <form className="grid grid-cols-2 items-start gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}>
+      <Field label="Stop at ratio" hint="0 stops when the download completes." error={error}>
+        <NumberInput value={ratio} onChange={setRatio} min={0} step={0.1} disabled={!canWrite} />
+      </Field>
+      <Field label="Or after" hint="0 means no time limit.">
+        <NumberInput value={minutes} onChange={setMinutes} min={0} step={1} suffix="min" disabled={!canWrite} />
+      </Field>
       {canWrite && (
-        <form className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end" onSubmit={submit}>
-          <Field label="Seed ratio" hint="0 stops once the download completes.">
-            <Input inputMode="decimal" value={ratio} aria-label={`${job.name} seed ratio limit`} onChange={(event) => setRatio(event.target.value)} />
-          </Field>
-          <Field label="Seed minutes" hint="0 means no time limit.">
-            <Input inputMode="numeric" value={minutes} aria-label={`${job.name} seed time limit in minutes`} onChange={(event) => setMinutes(event.target.value)} />
-          </Field>
-          <Button type="submit" variant="outline" disabled={saving} className="sm:mb-6">
-            {saving && <Spinner className="text-current" />}
-            Save limits
-          </Button>
-        </form>
+        <Button type="submit" variant="outline" disabled={saving || !dirty} className="col-span-2 sm:col-span-1 sm:mt-[26px]">
+          {saving && <Spinner className="text-current" />}
+          Save
+        </Button>
       )}
-      {error && <ErrorNote>{error}</ErrorNote>}
-    </section>
+    </form>
   )
 }
 
-export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged }: Props) {
-  const [detail, setDetail] = useState<TorrentDetail | null>(null)
-  const [error, setError] = useState<string | null>(null)
+function Heading({ children }: { children: string }) {
+  return <h3 className="mb-2 text-[13.5px] font-semibold">{children}</h3>
+}
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      try {
-        setDetail(await torrentsApi.detail(id, signal))
-        setError(null)
-      } catch (cause) {
-        if (signal?.aborted) return
-        setError(errorMessage(cause))
-      }
-    },
-    [id],
+export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, onRemoved }: Props) {
+  const { data: detail, setData, error, refresh } = usePoll(
+    (signal) => torrentsApi.detail(id, signal),
+    (detail) => (isFinishedTorrent(detail.job) ? 10_000 : 1500),
+    open,
   )
-
-  useEffect(() => {
-    if (!open) return
-    const controller = new AbortController()
-    const tick = () => void load(controller.signal)
-    const first = window.setTimeout(tick, 0)
-    const timer = window.setInterval(tick, 1500)
-    return () => {
-      controller.abort()
-      window.clearTimeout(first)
-      window.clearInterval(timer)
-    }
-  }, [load, open])
-
   const job = detail?.job
   const status = job ? displayStatus(job) : null
-  const stage = status ? stageStyles[status] : null
-  const percent = job ? progressPercent(job) : 0
+  const live = status === 'downloading' || status === 'seeding'
 
-  const run = (action: Promise<unknown>) => {
-    void action.then(onChanged).then(() => load()).catch((cause) => setError(errorMessage(cause)))
+  const changed = (next: TorrentJob) => {
+    setData((current) => current && { ...current, job: next })
+    onChanged(next)
+    refresh()
+  }
+  const action = (call: (id: string) => Promise<TorrentJob>, done: string) => async () => {
+    changed(await call(id))
+    toast(done)
   }
 
   return (
@@ -123,137 +102,163 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged }: 
       onClose={onClose}
       variant="sheet"
       size="md"
-      title={job?.name || 'Torrent'}
-      description={job ? <span className="font-mono text-xs break-all">{job.infoHash}</span> : 'Loading torrent details'}
+      title={job ? <ReleaseName text={torrentName(job)} /> : 'Torrent'}
+      description={job && status ? <StageMeta stage={statusLabels[status]} tone={stageTones[status]} parts={torrentParts(job)} /> : 'Loading'}
       footer={
         canWrite && job ? (
-          <>
-            <Button type="button" variant="outline" onClick={() => run(torrentsApi.recheck(job.id))}>
-              <RotateCwIcon data-icon="inline-start" aria-hidden="true" />
-              Recheck
-            </Button>
-            <Button type="button" variant="outline" onClick={() => run(torrentsApi.setLimits(job.id, 0, 0))}>
-              <SquareIcon data-icon="inline-start" aria-hidden="true" />
-              Stop seeding
-            </Button>
-          </>
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <TorrentActions
+              job={job}
+              labelled
+              onChanged={changed}
+              onRemoved={(removed) => {
+                onRemoved(removed)
+                onClose()
+              }}
+            />
+            {job.status === 'seeding' && (
+              <ConfirmDialog
+                trigger={<Button variant="outline" size="sm">Stop seeding</Button>}
+                title="Stop seeding now?"
+                description="The seed limits drop to zero, so this torrent finishes and frees its upload."
+                confirmLabel="Stop seeding"
+                tone="default"
+                onConfirm={action((torrent) => torrentsApi.setLimits(torrent, 0, 0), 'Seeding stopped')}
+              />
+            )}
+            {job.status !== 'cancelled' && job.status !== 'metadata' && (
+              <ConfirmDialog
+                trigger={
+                  <Button variant="ghost" size="sm" className="ml-auto">
+                    Recheck
+                  </Button>
+                }
+                title="Recheck the downloaded data?"
+                description="Every piece is verified again from disk. The torrent is queued and picks up any missing pieces."
+                confirmLabel="Recheck"
+                tone="default"
+                onConfirm={action(torrentsApi.recheck, 'Recheck started')}
+              />
+            )}
+          </div>
         ) : undefined
       }
     >
-      <div className="space-y-6">
-        {error && <ErrorNote onRetry={() => void load()}>{error}</ErrorNote>}
-        {!job && !error && <LoadingState>Loading details…</LoadingState>}
+      <div className="space-y-7">
+        {error && <ErrorNote onRetry={refresh}>{error}</ErrorNote>}
+        {!job && !error && (
+          <div role="status" aria-busy="true" className="space-y-3">
+            <span className="sr-only">Loading torrent</span>
+            <Skeleton className="h-1 w-full rounded-full" />
+            {[0, 1, 2, 3, 4].map((index) => (
+              <Skeleton key={index} className="h-4 w-3/4" />
+            ))}
+          </div>
+        )}
 
-        {job && status && stage && (
+        {job && status && (
           <>
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant={stage.badge}>{statusLabels[status]}</Badge>
-                <Badge variant="neutral">{sourceLabels[job.source]}</Badge>
-                {job.private && <Badge variant="outline">Private</Badge>}
-              </div>
-              <div className="flex items-center gap-3">
-                <ProgressBar value={job.status === 'metadata' ? null : percent} label={`${job.name} progress`} tone={stage.bar} className="flex-1" />
-                <span className="w-9 text-right text-xs font-medium text-muted-foreground tabular-nums">{job.status === 'metadata' ? '' : `${percent}%`}</span>
-              </div>
-            </section>
-
-            {job.error && <Callout tone="danger">{job.error}</Callout>}
-            {job.processing?.state === 'failed' && <Callout tone="danger">{job.processing.error || 'The download could not be prepared for import.'}</Callout>}
-            {(job.processing?.state === 'pending' || job.processing?.state === 'running') && (
-              <Callout>Preparing the download for import; the original files keep seeding.</Callout>
+            {!isFinishedTorrent(job) && status !== 'seeding' && (
+              <ProgressBar value={status === 'metadata' || status === 'extracting' ? null : progressPercent(job)} label={`${torrentName(job)} progress`} />
             )}
+            {torrentError(job) && <ErrorNote>{torrentError(job)}</ErrorNote>}
 
-            <dl className="divide-y divide-border tabular-nums">
-              <MetaRow label="Size">{job.bytesTotal > 0 ? `${formatBytes(job.bytesDone)} of ${formatBytes(job.bytesTotal)}` : 'Unknown until metadata arrives'}</MetaRow>
-              <MetaRow label="Speed">
-                ↓ {formatRate(job.downloadRate)} · ↑ {formatRate(job.uploadRate)}
-              </MetaRow>
-              <MetaRow label="ETA">{job.status === 'downloading' ? formatETA(job.etaSeconds) : '—'}</MetaRow>
-              <MetaRow label="Ratio">
-                {formatRatio(job.ratio)} · {formatBytes(job.uploaded)} uploaded
-              </MetaRow>
-              <MetaRow label="Peers">
-                {job.peers.toLocaleString()} connected · {job.seeds.toLocaleString()} seeds
-              </MetaRow>
+            <dl className="figures divide-y divide-border">
+              <MetaRow label="Size">{job.bytesTotal > 0 ? `${formatBytes(job.bytesDone)} of ${formatBytes(job.bytesTotal)}` : 'Known once metadata arrives'}</MetaRow>
+              {live && (
+                <MetaRow label="Speed">
+                  ↓ {formatRate(job.downloadRate)} · ↑ {formatRate(job.uploadRate)}
+                </MetaRow>
+              )}
+              {job.uploaded > 0 && (
+                <MetaRow label="Ratio">
+                  {formatRatio(job.ratio)} · {formatBytes(job.uploaded)} uploaded
+                </MetaRow>
+              )}
+              {live && (
+                <MetaRow label="Peers">
+                  {job.peers.toLocaleString()} connected · {job.seeds.toLocaleString()} seeds
+                </MetaRow>
+              )}
               <MetaRow label="Pieces">
                 {job.piecesDone.toLocaleString()} of {job.piecesTotal.toLocaleString()}
               </MetaRow>
-              <MetaRow label="Added">{formatAge(job.addedAt)}</MetaRow>
-              {job.status === 'seeding' && <MetaRow label="Seeding for">{Math.round(job.seedingElapsedSeconds / 60)} min</MetaRow>}
+              <MetaRow label="Added">
+                {formatAge(job.addedAt)} · {sourceLabels[job.source]}
+                {job.private && ' · private'}
+              </MetaRow>
+              <MetaRow label="Info hash">
+                <span className="flex items-start gap-2">
+                  <span className="min-w-0 font-mono text-xs break-all">{job.infoHash}</span>
+                  <CopyButton value={job.infoHash} label="Copy info hash" />
+                </span>
+              </MetaRow>
             </dl>
 
-            <section className="space-y-3">
-              <SectionHeader as="h3" title="Files" />
+            <section>
+              <Heading>Seeding limits</Heading>
+              <SeedLimits key={`${job.seedRatioLimit}-${job.seedTimeLimitMinutes}`} job={job} canWrite={canWrite} onSaved={changed} />
+            </section>
+
+            <section>
+              <Heading>Files</Heading>
               {job.files.length === 0 ? (
-                <p className="text-[13px] text-muted-foreground">No file list is available yet.</p>
+                <p className="text-[13px] text-muted-foreground">The file list arrives with the metadata.</p>
               ) : (
-                <ul className="well divide-y divide-border">
+                <ul className="divide-y divide-border border-y border-border">
                   {job.files.map((file) => (
-                    <li key={file.name} className="space-y-1.5 px-3.5 py-2.5">
+                    <li key={file.name} className="space-y-1.5 py-2.5">
                       <div className="flex items-start justify-between gap-3 text-[13px]">
                         {file.url ? (
-                          <a href={file.url} download className="min-w-0 break-all text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none">
+                          <a href={file.url} download className="min-w-0 rounded-sm break-all underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
                             {file.name}
                           </a>
                         ) : (
                           <span className="min-w-0 break-all">{file.name}</span>
                         )}
-                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                          {formatBytes(file.done)} / {formatBytes(file.size)}
+                        <span className="figures shrink-0 text-xs text-muted-foreground">
+                          {file.done < file.size ? `${formatBytes(file.done)} of ${formatBytes(file.size)}` : formatBytes(file.size)}
                         </span>
                       </div>
-                      <ProgressBar
-                        size="sm"
-                        value={file.size > 0 ? Math.round((file.done / file.size) * 100) : 0}
-                        label={`${file.name} progress`}
-                        tone={file.size > 0 && file.done >= file.size ? 'success' : 'primary'}
-                      />
+                      {file.done < file.size && <ProgressBar size="sm" value={file.size > 0 ? Math.floor((file.done / file.size) * 100) : 0} label={`${file.name} progress`} />}
                     </li>
                   ))}
                 </ul>
               )}
             </section>
 
-            <section className="space-y-3">
-              <SectionHeader as="h3" title="Peers" />
-              {detail && detail.peers.length > 0 ? (
-                <div className="well overflow-x-auto">
-                  <table className="w-full min-w-[28rem] text-left text-xs">
-                    <thead className="text-muted-foreground">
+            {(live || detail.peers.length > 0) && (
+              <section>
+                <Heading>Peers</Heading>
+                {detail.peers.length > 0 ? (
+                  <Table className="text-[13px]">
+                    <TableHead>
                       <tr>
-                        <th scope="col" className="px-3.5 py-2 font-medium">Address</th>
-                        <th scope="col" className="py-2 font-medium">Client</th>
-                        <th scope="col" className="py-2 font-medium">Direction</th>
-                        <th scope="col" className="px-3.5 py-2 text-right font-medium">Progress</th>
+                        <TableHeader scope="col">Address</TableHeader>
+                        <TableHeader scope="col">Client</TableHeader>
+                        <TableHeader scope="col" className="text-right">
+                          Has
+                        </TableHeader>
                       </tr>
-                    </thead>
+                    </TableHead>
                     <tbody>
                       {detail.peers.map((peer) => (
-                        <tr key={`${peer.address}-${peer.direction}`} className="border-t border-border">
-                          <td className="px-3.5 py-2 font-mono">{peer.address}</td>
-                          <td className="py-2">{peer.client || '—'}</td>
-                          <td className="py-2">{peer.direction}</td>
-                          <td className="px-3.5 py-2 text-right tabular-nums">{Math.round(peer.progress * 100)}%</td>
-                        </tr>
+                        <TableRow key={`${peer.address}-${peer.direction}`}>
+                          <TableCell className="font-mono text-xs">
+                            {peer.address}
+                            <span className="ml-2 font-sans text-faint-foreground">{peer.direction === 'incoming' ? 'in' : 'out'}</span>
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">{peer.client || '—'}</TableCell>
+                          <TableCell className="figures text-right">{Math.round(peer.progress * 100)}%</TableCell>
+                        </TableRow>
                       ))}
                     </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="text-[13px] text-muted-foreground">No peers are connected.</p>
-              )}
-            </section>
-
-            <SeedLimits
-              key={job.id}
-              job={job}
-              canWrite={canWrite}
-              onSaved={() => {
-                onChanged()
-                void load()
-              }}
-            />
+                  </Table>
+                ) : (
+                  <p className="text-[13px] text-muted-foreground">No peers connected.</p>
+                )}
+              </section>
+            )}
           </>
         )}
       </div>
