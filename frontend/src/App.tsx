@@ -1,33 +1,45 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import { AppShell, DownloadsFrame, SettingsFrame } from '@/components/app-shell'
 import { canAccess, routeOf, routes, settingsItem, type NavBadge, type Route } from '@/lib/navigation'
 import { useAuth } from '@/lib/auth-context'
-import { UsersPage } from '@/components/users-page'
-import { CompanionPage } from '@/components/companion-page'
-import { RequestsPage } from '@/components/requests-page'
-import { CalendarPage } from '@/components/calendar-page'
-import { RecommendationsPanel } from '@/components/recommendations-panel'
-import { MigrationPage } from '@/components/migration-page'
-import { DownloadQueue } from '@/components/download-queue'
-import { DownloadControls } from '@/components/download-controls'
 import { Overview } from '@/components/overview'
-import { ReleaseSearch } from '@/components/release-search'
-import { MoviesPage } from '@/components/movies-page'
-import { TVPage } from '@/components/tv-page'
-import { MusicPage } from '@/components/music-page'
-import { SubtitlesPage } from '@/components/subtitles-page'
-import { TorrentsPage } from '@/components/torrents-page'
-import { OperationsPage } from '@/components/operations-page'
-import { BackupPanel } from '@/components/operations-backup-panel'
-import { SettingsPage } from '@/components/settings-page'
 import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/disclosure'
-import { EmptyState } from '@/components/ui/feedback'
+import { EmptyState, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { isActiveJob } from '@/lib/api'
 import { isActiveTorrent, torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { useDownloads } from '@/lib/use-downloads'
+
+// Pages other than Home load on first visit so the first paint does not wait for every area.
+const UsersPage = lazy(() => import('@/components/users-page').then((module) => ({ default: module.UsersPage })))
+const CompanionPage = lazy(() => import('@/components/companion-page').then((module) => ({ default: module.CompanionPage })))
+const RequestsPage = lazy(() => import('@/components/requests-page').then((module) => ({ default: module.RequestsPage })))
+const CalendarPage = lazy(() => import('@/components/calendar-page').then((module) => ({ default: module.CalendarPage })))
+const RecommendationsPanel = lazy(() => import('@/components/recommendations-panel').then((module) => ({ default: module.RecommendationsPanel })))
+const MigrationPage = lazy(() => import('@/components/migration-page').then((module) => ({ default: module.MigrationPage })))
+const DownloadQueue = lazy(() => import('@/components/download-queue').then((module) => ({ default: module.DownloadQueue })))
+const DownloadControls = lazy(() => import('@/components/download-controls').then((module) => ({ default: module.DownloadControls })))
+const ReleaseSearch = lazy(() => import('@/components/release-search').then((module) => ({ default: module.ReleaseSearch })))
+const MoviesPage = lazy(() => import('@/components/movies-page').then((module) => ({ default: module.MoviesPage })))
+const TVPage = lazy(() => import('@/components/tv-page').then((module) => ({ default: module.TVPage })))
+const MusicPage = lazy(() => import('@/components/music-page').then((module) => ({ default: module.MusicPage })))
+const SubtitlesPage = lazy(() => import('@/components/subtitles-page').then((module) => ({ default: module.SubtitlesPage })))
+const TorrentsPage = lazy(() => import('@/components/torrents-page').then((module) => ({ default: module.TorrentsPage })))
+const OperationsPage = lazy(() => import('@/components/operations-page').then((module) => ({ default: module.OperationsPage })))
+const BackupPanel = lazy(() => import('@/components/operations-backup-panel').then((module) => ({ default: module.BackupPanel })))
+const SettingsPage = lazy(() => import('@/components/settings-page').then((module) => ({ default: module.SettingsPage })))
+
+// Stands in for a page while its code loads: a title and rows where the page will draw them.
+function PageSkeleton() {
+  return (
+    <div role="status" aria-label="Loading" className="flex flex-col gap-6">
+      <Skeleton className="h-8 w-48" />
+      <SkeletonRows rows={6} />
+    </div>
+  )
+}
 
 // Dark is the only theme; mark the document so dark: utilities apply before first paint.
 document.documentElement.classList.add('dark')
@@ -169,7 +181,9 @@ function App() {
       >
         Skip to content
       </a>
-      <AppShell route={known ? route : null} badges={badges}>{page}</AppShell>
+      <AppShell route={known ? route : null} badges={badges}>
+        <Suspense fallback={<PageSkeleton />}>{page}</Suspense>
+      </AppShell>
     </>
   )
 }
