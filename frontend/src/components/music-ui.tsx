@@ -1,6 +1,4 @@
 import { useState, type ComponentProps, type ReactNode } from 'react'
-import { DropdownMenu } from 'radix-ui'
-import { EllipsisIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
@@ -54,42 +52,6 @@ export function BusyButton({ busy = false, disabled, children, className, ...pro
       <span className={cn('contents', busy && 'invisible')}>{children}</span>
       {busy && <Spinner className="absolute inset-0 m-auto text-current" />}
     </Button>
-  )
-}
-
-export type MenuItem = { label: string; onSelect: () => void; disabled?: boolean; destructive?: boolean }
-
-export function MusicMenu({ label, items, className }: { label: string; items: MenuItem[]; className?: string }) {
-  return (
-    <DropdownMenu.Root modal={false}>
-      <DropdownMenu.Trigger asChild>
-        <Button variant="outline" size="icon" aria-label={label} className={className}>
-          <EllipsisIcon />
-        </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          align="end"
-          sideOffset={6}
-          collisionPadding={12}
-          className="z-50 min-w-52 rounded-xl border border-border bg-popover p-1 shadow-overlay outline-none duration-150 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none"
-        >
-          {items.map((item) => (
-            <DropdownMenu.Item
-              key={item.label}
-              disabled={item.disabled}
-              onSelect={item.onSelect}
-              className={cn(
-                'flex h-9 cursor-default items-center rounded-lg px-3 text-[13.5px] outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-foreground/[0.08] pointer-coarse:h-11',
-                item.destructive && 'text-destructive',
-              )}
-            >
-              {item.label}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
   )
 }
 

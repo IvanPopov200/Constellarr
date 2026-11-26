@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type Ref } from 'react'
-import { ChevronLeftIcon, XIcon } from 'lucide-react'
+import { ChevronLeftIcon, EllipsisIcon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
@@ -13,7 +13,8 @@ import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type Artist, type HistoryEntry, type MusicConfig } from '@/lib/music-api'
 import { AlbumView } from '@/components/music-album'
 import { collapseEvents, eventLabel, isFailure, monitorOptions, plural, regionName, usePoll, useReturnFocus } from '@/components/music-shared'
-import { AlbumTile, ArtistAvatar, BusyButton, MusicConfirm, MusicMenu } from '@/components/music-ui'
+import { AlbumTile, ArtistAvatar, BusyButton, MusicConfirm } from '@/components/music-ui'
+import { Menu, MenuItem } from '@/components/ui/menu'
 
 const groups = [
   { title: 'Albums', match: (album: Album) => album.type === 'album' || !album.type },
@@ -220,13 +221,16 @@ function ArtistView({
                   ))}
                 </Select>
               </label>
-              <MusicMenu
-                label={`More actions for ${artist.name}`}
-                items={[
-                  { label: 'Refresh metadata', disabled: busy !== '' || !artist.musicBrainzId, onSelect: () => void refresh() },
-                  { label: 'Remove artist…', destructive: true, onSelect: () => setRemoving(true) },
-                ]}
-              />
+              <Menu
+                trigger={
+                  <Button variant="outline" size="icon" aria-label={`More actions for ${artist.name}`}>
+                    <EllipsisIcon />
+                  </Button>
+                }
+              >
+                <MenuItem disabled={busy !== '' || !artist.musicBrainzId} onSelect={() => void refresh()}>Refresh metadata</MenuItem>
+                <MenuItem destructive onSelect={() => setRemoving(true)}>Remove artist…</MenuItem>
+              </Menu>
             </div>
           ) : (
             <p className="mt-3 text-[13px] text-muted-foreground">Monitoring {monitorOptions.find((item) => item.value === current)?.label.toLowerCase()}</p>

@@ -1,5 +1,5 @@
 import { useCallback, useState, type Ref } from 'react'
-import { SearchIcon } from 'lucide-react'
+import { EllipsisIcon, SearchIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
@@ -15,7 +15,8 @@ import { formatAge, formatBytes } from '@/lib/format'
 import { musicApi, type Album, type HistoryEntry, type MusicConfig, type RenameResult } from '@/lib/music-api'
 import { albumCover, albumState, collapseEvents, eventLabel, formatDay, formatDuration, isActive, isFailure, plural, typeLabel, usePoll } from '@/components/music-shared'
 import { ReleaseDialog } from '@/components/music-releases'
-import { MusicConfirm, MusicMenu } from '@/components/music-ui'
+import { MusicConfirm } from '@/components/music-ui'
+import { Menu, MenuItem } from '@/components/ui/menu'
 import { StatusLabel } from '@/components/ui/status'
 
 type Row = { key: string; disc: number; number: number; title: string; artist: string; durationMs: number; missing: boolean }
@@ -152,14 +153,17 @@ export function AlbumView({
             </Button>
             {canWrite && (
               <>
-                <MusicMenu
-                  label="More album actions"
-                  items={[
-                    { label: 'Refresh metadata', disabled: busy !== '' || !album.musicBrainzId, onSelect: () => void run('refresh', () => musicApi.refreshAlbum(album.id), 'Metadata refreshed') },
-                    { label: 'Rename files…', disabled: busy !== '' || files.length === 0, onSelect: () => void previewRename() },
-                    { label: 'Remove from library…', destructive: true, onSelect: () => setDialog('remove') },
-                  ]}
-                />
+                <Menu
+                  trigger={
+                    <Button variant="outline" size="icon" aria-label="More album actions">
+                      <EllipsisIcon />
+                    </Button>
+                  }
+                >
+                  <MenuItem disabled={busy !== '' || !album.musicBrainzId} onSelect={() => void run('refresh', () => musicApi.refreshAlbum(album.id), 'Metadata refreshed')}>Refresh metadata</MenuItem>
+                  <MenuItem disabled={busy !== '' || files.length === 0} onSelect={() => void previewRename()}>Rename files…</MenuItem>
+                  <MenuItem destructive onSelect={() => setDialog('remove')}>Remove from library…</MenuItem>
+                </Menu>
                 <Switch label="Monitor" className="ml-auto items-center gap-2.5 sm:ml-3" checked={monitored ?? album.monitored} disabled={busy === 'monitor'} onChange={(next) => void toggleMonitored(next)} />
               </>
             )}

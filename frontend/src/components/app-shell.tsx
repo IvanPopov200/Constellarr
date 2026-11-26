@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FocusEvent, MouseEvent, ReactNode } from 'react'
-import { DropdownMenu } from 'radix-ui'
 import { ChevronsUpDownIcon, LogOutIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon } from 'lucide-react'
 import { BrandMark } from '@/components/brand-mark'
 import { MobileNavigation } from '@/components/mobile-navigation'
 import { BackendStatusBanner } from '@/components/backend-status'
 import { CommandPalette, ShortcutHint } from '@/components/command-palette'
 import { Button } from '@/components/ui/button'
+import { Menu, MenuItem, MenuLabel } from '@/components/ui/menu'
 import { PageHeader } from '@/components/ui/page'
 import { TabLinks } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
@@ -77,37 +77,34 @@ function AccountMenu({ collapsed }: { collapsed: boolean }) {
   const { user, logout } = useAuth()
   const initial = (user?.name ?? '?').slice(0, 1).toUpperCase()
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger
-        aria-label={`Account: ${user?.name ?? ''}`}
-        className={cn(
-          'flex h-10 w-full items-center gap-2.5 rounded-md px-1.5 text-left outline-none transition-colors duration-150 hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.07] data-[state=open]:bg-foreground/[0.07]',
-          collapsed && 'justify-center px-0',
-        )}
-      >
-        <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold">{initial}</span>
-        {!collapsed && (
-          <>
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{user?.name}</span>
-            <ChevronsUpDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
-          </>
-        )}
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          side="top"
-          align="start"
-          sideOffset={6}
-          className="z-50 min-w-52 rounded-xl border border-border bg-popover p-1 shadow-overlay outline-none duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none"
+    <Menu
+      side="top"
+      align="start"
+      trigger={
+        <button
+          type="button"
+          aria-label={`Account: ${user?.name ?? ''}`}
+          className={cn(
+            'flex h-10 w-full items-center gap-2.5 rounded-md px-1.5 text-left outline-none transition-colors duration-150 hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.07] data-[state=open]:bg-foreground/[0.07]',
+            collapsed && 'justify-center px-0',
+          )}
         >
-          <DropdownMenu.Label className="truncate px-2.5 pt-1.5 pb-1 text-xs text-muted-foreground">Signed in as {user?.name}</DropdownMenu.Label>
-          <DropdownMenu.Item onSelect={() => void logout().catch((cause) => toast(`Couldn’t sign out: ${errorMessage(cause)}`, { tone: 'error' }))} className="flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-[13.5px] outline-none transition-colors data-highlighted:bg-foreground/[0.07]">
-            <LogOutIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-            Sign out
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+          <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold">{initial}</span>
+          {!collapsed && (
+            <>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{user?.name}</span>
+              <ChevronsUpDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
+            </>
+          )}
+        </button>
+      }
+    >
+      <MenuLabel>Signed in as {user?.name}</MenuLabel>
+      <MenuItem onSelect={() => void logout().catch((cause) => toast(`Couldn’t sign out: ${errorMessage(cause)}`, { tone: 'error' }))}>
+        <LogOutIcon aria-hidden="true" />
+        Sign out
+      </MenuItem>
+    </Menu>
   )
 }
 

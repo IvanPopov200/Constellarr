@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Dialog } from 'radix-ui'
-import { CaptionsIcon, ChevronRightIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, XIcon } from 'lucide-react'
+import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -9,11 +9,11 @@ import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { MediaHero, Rating } from '@/components/ui/media'
+import { Menu, MenuItem } from '@/components/ui/menu'
 import { NumberInput } from '@/components/ui/number-input'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
-import { RowMenu, RowMenuItem } from '@/components/tv-ui'
 import { StatusLabel } from '@/components/ui/status'
 import { useDialog, useReturnFocus } from '@/components/tv-dialog'
 import { List, ListRow } from '@/components/ui/list'
@@ -112,24 +112,30 @@ function EpisodeRow({
       </div>
       {showState && <StatusLabel state={state} className="w-32 shrink-0 text-xs font-medium max-sm:hidden" />}
       {file ? (
-        <RowMenu label={`Actions for ${name}`}>
+        <Menu
+          trigger={
+            <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} title="More actions">
+              <EllipsisIcon />
+            </Button>
+          }
+        >
           {canWrite && (
-            <RowMenuItem onSelect={onSearch}>
+            <MenuItem onSelect={onSearch}>
               <SearchIcon />
               Search releases
-            </RowMenuItem>
+            </MenuItem>
           )}
-          <RowMenuItem href={tvApi.fileUrl(seriesId, file.path)} download>
+          <MenuItem href={tvApi.fileUrl(seriesId, file.path)} download>
             <FileDownIcon />
             Download file
-          </RowMenuItem>
+          </MenuItem>
           {canReadSubtitles && (
-            <RowMenuItem href={episodeSubtitleHref(episode.id)}>
+            <MenuItem href={episodeSubtitleHref(episode.id)}>
               <CaptionsIcon />
               Subtitles
-            </RowMenuItem>
+            </MenuItem>
           )}
-        </RowMenu>
+        </Menu>
       ) : canWrite ? (
         <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${name}`} title="Search releases" onClick={onSearch}>
           <SearchIcon />
