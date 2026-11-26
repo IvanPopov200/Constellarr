@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
@@ -9,12 +9,11 @@ import { Field } from '@/components/ui/field'
 import { fieldControl } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
 import { SectionHeader } from '@/components/ui/page'
-import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { BusyLabel, MediaKind } from '@/components/requests-shared'
-import { libraryHref, posterAspect } from '@/components/requests-media'
+import { BusyLabel, MediaKind, Thumb } from '@/components/requests-shared'
+import { libraryHref } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import {
@@ -30,7 +29,7 @@ import {
 
 const noPermissions = { approve: false, requestsWrite: false, libraryWrite: false }
 const noOptions = { profiles: [], movieRoots: [], tvRoots: [] }
-const kindLabels: Record<string, string> = { any: 'Any', movie: 'Movies', tv: 'TV', music: 'Music' }
+const kindLabels: Record<string, string> = { any: 'All types', movie: 'Movies', tv: 'TV', music: 'Music' }
 
 type Outcome = { action: 'request' | 'add'; href: string }
 
@@ -55,10 +54,13 @@ export function RecommendationsPanel() {
   const [shown, setShown] = useState<Recommendation | null>(null)
   const [accepting, setAccepting] = useState('')
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({})
+  const results = useRef<HTMLDivElement>(null)
 
   const history = runs.data?.recommendations ?? []
   const types = runs.data?.types?.length ? runs.data.types : ['movie', 'tv']
-  const configured = !canReadSettings || (ai.data ? Boolean(ai.data.baseURL && ai.data.model) : null)
+  // A failed config read counts as configured; asking for suggestions then reports the provider error next to the button.
+  const configured = !canReadSettings || ai.error ? true : ai.data ? Boolean(ai.data.baseURL && ai.data.model) : null
+  const motion = () => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -69,6 +71,8 @@ export function RecommendationsPanel() {
     const genreList = [...genres, ...pending('genre').split(',')].map((value) => value.trim()).filter(Boolean)
     setGenerating(true)
     setGenerateError('')
+    // Below the two-column layout the results sit under a tall form, so bring them into view.
+    if (!window.matchMedia('(min-width: 64rem)').matches) results.current?.scrollIntoView({ block: 'start', behavior: motion() })
     try {
       const recommendation = await discoveryApi.generate({ mediaType, useHistory, titles: titleList, genres: genreList, count: Number(count) })
       setTitles(titleList)
@@ -110,7 +114,8 @@ export function RecommendationsPanel() {
     setTitles(recommendation.input.titles ?? [])
     setGenres(recommendation.input.genres ?? [])
     setUseHistory(recommendation.input.useHistory)
-    window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    setCount(String(recommendation.input.count))
+    window.scrollTo({ top: 0, behavior: motion() })
   }
 
   if (runs.error && !runs.data) return <ErrorNote onRetry={runs.reload}>{runs.error}</ErrorNote>
@@ -208,13 +213,13 @@ export function RecommendationsPanel() {
         </div>
       </form>
 
-      <div className="min-w-0 space-y-10">
+      <div ref={results} className="min-w-0 scroll-mt-20 space-y-10">
         {generating ? (
           <ResultsSkeleton />
         ) : shown ? (
           <section className="space-y-3">
             <SectionHeader title="Suggestions" action={<span className="text-[12.5px] text-muted-foreground">{shown.model} · {relativeAge(shown.createdAt)}</span>} />
-            {(shown.warnings ?? []).length > 0 && <Callout tone="warning">{shown.warnings?.join(' ')}</Callout>}
+            {looseWarnings(shown).length > 0 && <Callout tone="warning">{looseWarnings(shown).join(' ')}</Callout>}
             {(shown.candidates ?? []).length === 0 ? (
               <EmptyState compact title="No usable suggestions" description="Nothing the model returned matched a real title. Add a few more titles you like and try again." />
             ) : (
@@ -242,6 +247,13 @@ export function RecommendationsPanel() {
   )
 }
 
+// Provider warnings already shown on an unverified row, or explained by the empty state, are not repeated above the list.
+function looseWarnings(recommendation: Recommendation) {
+  const candidates = recommendation.candidates ?? []
+  if (candidates.length === 0) return []
+  return (recommendation.warnings ?? []).filter((warning) => !candidates.some((candidate) => !candidate.verified && candidate.verification === warning))
+}
+
 function summary(recommendation: Recommendation) {
   const parts = [...(recommendation.input.titles ?? []), ...(recommendation.input.genres ?? [])]
   return parts.length > 0 ? parts.join(', ') : 'From request history'
@@ -265,7 +277,7 @@ function CandidateRow({ candidate, permissions, outcome, busy, disabled, onAccep
   const primary = permissions.libraryWrite ? 'add' : permissions.requestsWrite ? 'request' : null
   return (
     <li className="flex gap-4 px-4 py-4">
-      <Poster src={candidatePoster(candidate)} title={candidate.title} kind={candidate.mediaType} className={cn('w-14 shrink-0 self-start rounded-md', posterAspect(candidate.mediaType))} />
+      <Thumb src={candidatePoster(candidate)} title={candidate.title} kind={candidate.mediaType} className="w-14 self-start rounded-md text-[18px]" />
       <div className="min-w-0 flex-1">
         <p className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-[14px] font-medium">{candidate.title}</span>
@@ -274,13 +286,13 @@ function CandidateRow({ candidate, permissions, outcome, busy, disabled, onAccep
         <MediaKind type={candidate.mediaType} className="mt-0.5 text-[12.5px] text-muted-foreground" />
         {candidate.reason && <p className="mt-1.5 max-w-prose text-[13px] leading-relaxed text-foreground/75">{candidate.reason}</p>}
         {!candidate.verified && (
-          <p className="mt-1.5 text-[12.5px] text-faint-foreground">Not found in the metadata catalog{candidate.verification ? `: ${candidate.verification}` : ''}. Search for it manually from Requests.</p>
+          <p className="mt-1.5 text-[12.5px] text-faint-foreground">{candidate.verification || 'Not found in the metadata catalog'}. Search for it from Requests.</p>
         )}
         {candidate.verified && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {outcome ? (
               <span className="flex items-center gap-2 text-[13px] text-success">
-                {outcome.action === 'add' ? 'Added to the library' : 'Requested'}
+                {outcome.action === 'add' ? 'Added without monitoring' : 'Requested'}
                 {outcome.href && (
                   <a href={outcome.href} className="rounded-sm font-medium text-foreground underline decoration-foreground/30 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring">
                     {outcome.action === 'add' ? 'Open' : 'View'}
