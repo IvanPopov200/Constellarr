@@ -1,7 +1,6 @@
 import { Fragment, useState, type FormEvent } from 'react'
 import { CheckIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { Disclosure } from '@/components/ui/disclosure'
 import { ErrorNote, SkeletonRows } from '@/components/ui/feedback'
@@ -11,8 +10,8 @@ import { List, ListRow } from '@/components/ui/list'
 import { Toolbar } from '@/components/ui/page'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { useLoad } from '@/components/users-data'
-import { FormDialog } from '@/components/users-shared'
+import { roleName, useLoad, useRowFocus } from '@/components/users-data'
+import { Check, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionGroup, permissionLabel, type Role } from '@/lib/auth-api'
 
@@ -47,7 +46,7 @@ function Permissions({ catalog, selected, readOnly, onChange }: { catalog: strin
                   {actionLabel(key)}
                 </p>
               ) : (
-                <Checkbox key={key} label={actionLabel(key)} checked={selected.includes(key)} onChange={() => onChange(selected.includes(key) ? selected.filter(item => item !== key) : [...selected, key])} />
+                <Check key={key} label={actionLabel(key)} checked={selected.includes(key)} onChange={() => onChange(selected.includes(key) ? selected.filter(item => item !== key) : [...selected, key])} />
               ),
             )}
           </div>
@@ -87,7 +86,7 @@ function RoleDialog({ role, catalog, onClose, onSaved, onDeleted }: {
   return (
     <FormDialog
       id="role-form"
-      title={role ? role.name.charAt(0).toUpperCase() + role.name.slice(1) : 'New role'}
+      title={role ? roleName(role.name) : 'New role'}
       description={readOnly ? 'Built-in roles cannot be changed.' : undefined}
       size="md"
       busy={busy}
@@ -97,7 +96,7 @@ function RoleDialog({ role, catalog, onClose, onSaved, onDeleted }: {
       footerStart={role && !readOnly && (
         <ConfirmDialog
           trigger={<Button type="button" variant="ghost" className="text-destructive hover:text-destructive">Delete role</Button>}
-          title={`Delete ${role.name}?`}
+          title={`Delete ${roleName(role.name)}?`}
           description="Accounts that use this role must be moved to another role first."
           confirmLabel="Delete"
           onConfirm={async () => {
@@ -126,7 +125,7 @@ function RoleMatrix({ roles, catalog }: { roles: Role[]; catalog: string[] }) {
       <TableHead>
         <tr>
           <TableHeader>Permission</TableHeader>
-          {roles.map(role => <TableHeader key={role.id} className="text-center capitalize">{role.name}</TableHeader>)}
+          {roles.map(role => <TableHeader key={role.id} className="text-center">{roleName(role.name)}</TableHeader>)}
         </tr>
       </TableHead>
       <tbody>
@@ -158,6 +157,7 @@ export function UsersRoles() {
   const { data, setData, error, retry } = useLoad(loadRoles)
   const [editing, setEditing] = useState<Role | 'new' | null>(null)
   const [roles, catalog] = data ?? [null, []]
+  const { list: listRef, fallback: fallbackRef, removing } = useRowFocus(roles)
 
   function apply(next: (list: Role[]) => Role[]) {
     setData(current => (current ? [next(current[0]), current[1]] : current))
@@ -167,7 +167,7 @@ export function UsersRoles() {
     <div className="space-y-4">
       <Toolbar className="justify-between">
         <p className="figures text-[13px] text-muted-foreground">{roles ? `${roles.length} roles` : ''}</p>
-        <Button size="sm" onClick={() => setEditing('new')} disabled={!data}>
+        <Button ref={fallbackRef} size="sm" onClick={() => setEditing('new')} disabled={!data}>
           <PlusIcon data-icon="inline-start" />
           New role
         </Button>
@@ -178,11 +178,11 @@ export function UsersRoles() {
 
       {roles && roles.length > 0 && (
         <>
-          <List>
+          <List ref={listRef}>
             {roles.map(role => (
               <ListRow
                 key={role.id}
-                title={role.name.charAt(0).toUpperCase() + role.name.slice(1)}
+                title={roleName(role.name)}
                 subtitle={`${role.builtin ? 'Built-in' : 'Custom'} · ${role.permissions.length} ${role.permissions.length === 1 ? 'permission' : 'permissions'}${role.permissions.length ? ` · ${[...new Set(role.permissions.map(permissionGroup))].join(', ')}` : ''}`}
                 chevron
                 onClick={() => setEditing(role)}
@@ -204,12 +204,13 @@ export function UsersRoles() {
           onSaved={(saved, created) => {
             apply(list => (created ? [...list, saved] : list.map(item => (item.id === saved.id ? saved : item))))
             setEditing(null)
-            toast(created ? `Role ${saved.name} created` : `Role ${saved.name} saved`, { tone: 'success' })
+            toast(created ? `Role ${roleName(saved.name)} created` : `Role ${roleName(saved.name)} saved`, { tone: 'success' })
           }}
           onDeleted={deleted => {
+            removing(roles?.findIndex(item => item.id === deleted.id) ?? 0)
             apply(list => list.filter(item => item.id !== deleted.id))
             setEditing(null)
-            toast(`Role ${deleted.name} deleted`)
+            toast(`Role ${roleName(deleted.name)} deleted`)
           }}
         />
       )}

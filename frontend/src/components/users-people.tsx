@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
@@ -9,8 +8,8 @@ import { Input } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
 import { Toolbar } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
-import { useLoad } from '@/components/users-data'
-import { Avatar, FormDialog } from '@/components/users-shared'
+import { roleName, useLoad, useRowFocus } from '@/components/users-data'
+import { Avatar, Check, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionGroup, type AuthUser, type Role } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -35,10 +34,10 @@ function RolePicker({ roles, selected, onChange }: { roles: Role[]; selected: st
       <legend className="mb-2 text-[13px] font-medium text-foreground/90">Roles</legend>
       <div className="divide-y divide-border rounded-lg border border-border">
         {roles.map(role => (
-          <Checkbox
+          <Check
             key={role.id}
             className="px-3 py-2.5"
-            label={<span className="capitalize">{role.name}</span>}
+            label={roleName(role.name)}
             description={roleScope(role)}
             checked={selected.includes(role.id)}
             onChange={() => onChange(selected.includes(role.id) ? selected.filter(item => item !== role.id) : [...selected, role.id])}
@@ -102,7 +101,7 @@ function AccountDialog({ person, roles, self, onClose, onChange, onSaved, onDele
     >
       <div className={person ? undefined : 'grid gap-4 sm:grid-cols-2'}>
         <Field label="Name" htmlFor="account-name" hint={person ? undefined : 'Used to sign in.'}>
-          <Input id="account-name" value={name} autoFocus={!person} autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
+          <Input id="account-name" value={name} autoFocus autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
         </Field>
         {!person && (
           <Field label="Password" htmlFor="account-password" hint="At least 8 characters.">
@@ -205,6 +204,7 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
   const [editing, setEditing] = useState<AuthUser | 'new' | null>(null)
   const [resetting, setResetting] = useState<AuthUser | null>(null)
   const [users, roles] = data ?? [null, []]
+  const { list: listRef, fallback: fallbackRef, removing } = useRowFocus(users)
 
   function apply(next: (list: AuthUser[]) => AuthUser[]) {
     setData(current => (current ? [next(current[0]), current[1]] : current))
@@ -219,7 +219,7 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
     <div className="space-y-4">
       <Toolbar className="justify-between">
         <p className="figures text-[13px] text-muted-foreground">{users ? `${users.length} ${users.length === 1 ? 'account' : 'accounts'}` : ''}</p>
-        <Button size="sm" onClick={() => setEditing('new')} disabled={!data}>
+        <Button ref={fallbackRef} size="sm" onClick={() => setEditing('new')} disabled={!data}>
           <PlusIcon data-icon="inline-start" />
           New account
         </Button>
@@ -230,14 +230,14 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
       {users?.length === 0 && <EmptyState compact title="No accounts yet" description="Create one to give someone access to this server." />}
 
       {users && users.length > 0 && (
-        <List>
+        <List ref={listRef}>
           {users.map(person => (
             <ListRow
               key={person.id}
               leading={<Avatar name={person.name} className={person.active ? undefined : 'opacity-50'} />}
               title={person.name}
-              subtitle={[person.id === currentUserId && 'You', person.roles.join(', ') || 'No role', person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in'].filter(Boolean).join(' · ')}
-              trailing={!person.active && <span className="text-destructive">Disabled</span>}
+              subtitle={[person.id === currentUserId && 'You', person.roles.map(roleName).join(', ') || 'No role', person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in'].filter(Boolean).join(' · ')}
+              trailing={!person.active && <span className="text-faint-foreground">Disabled</span>}
               chevron
               onClick={() => setEditing(person)}
             />
@@ -263,6 +263,7 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
             if (created) toast(`${saved.name} can now sign in`, { tone: 'success' })
           }}
           onDeleted={deleted => {
+            removing(users?.findIndex(item => item.id === deleted.id) ?? 0)
             apply(list => list.filter(item => item.id !== deleted.id))
             setEditing(null)
             toast(`${deleted.name} deleted`)

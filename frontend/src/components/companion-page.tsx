@@ -13,7 +13,7 @@ import { PageHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
-import { useLoad } from '@/components/users-data'
+import { useLoad, useRowFocus } from '@/components/users-data'
 import { Expiry } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi } from '@/lib/auth-api'
@@ -107,7 +107,7 @@ function Setup({ setup, serverURL, onDone }: { setup: DeviceSetup; serverURL: st
           </Field>
         </div>
       </Disclosure>
-      <Button type="button" variant="ghost" className="-ml-3" onClick={onDone}>Done</Button>
+      <Button type="button" variant="outline" onClick={onDone}>Done</Button>
     </div>
   )
 }
@@ -129,6 +129,7 @@ export function CompanionPage() {
   const usable = Boolean(addressURL) && !loopback
   const scopes = companionScopes(permissions, allowDownloads)
   const devices = tokens?.filter(token => isCompanionToken(token.name))
+  const { list: listRef, fallback: fallbackRef, removing } = useRowFocus<HTMLInputElement>(devices)
 
   async function createDevice(event: FormEvent) {
     event.preventDefault()
@@ -168,7 +169,7 @@ export function CompanionPage() {
           </Field>
           {loopback && (
             <Callout tone="warning">
-              Your phone cannot reach {new URL(addressURL).hostname}; it only works on this computer. Use the server’s network address or VPN name instead, such as http://192.168.1.10:8080.
+              <span className="text-foreground">Your phone cannot reach {new URL(addressURL).hostname}; it only works on this computer. Use the server’s network address or VPN name instead, such as http://192.168.1.10:8080.</span>
             </Callout>
           )}
         </SettingsSection>
@@ -182,7 +183,7 @@ export function CompanionPage() {
             <form onSubmit={createDevice} className="space-y-5">
               <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
                 <Field label="Device name" htmlFor="companion-device">
-                  <Input id="companion-device" value={deviceName} onChange={event => setDeviceName(event.target.value)} maxLength={58} autoComplete="off" />
+                  <Input ref={fallbackRef} id="companion-device" value={deviceName} onChange={event => setDeviceName(event.target.value)} maxLength={58} autoComplete="off" />
                 </Field>
                 <Field label="Expires" htmlFor="companion-expiry">
                   <Select id="companion-expiry" className="w-full" value={expiryDays} onChange={event => setExpiryDays(event.target.value)}>
@@ -193,7 +194,7 @@ export function CompanionPage() {
                 </Field>
               </div>
               {can('downloads.write') && can('downloads.read') && (
-                <Switch id="companion-downloads" label="Allow download controls" description="Pause and resume downloads from the phone." checked={allowDownloads} onChange={setAllowDownloads} />
+                <Switch id="companion-downloads" label="Allow download controls" checked={allowDownloads} onChange={setAllowDownloads} />
               )}
               <div>
                 <p className="eyebrow">This device can</p>
@@ -220,8 +221,8 @@ export function CompanionPage() {
           {!tokens && !listError && <SkeletonRows rows={2} label="Loading devices" />}
           {devices?.length === 0 && <EmptyState compact className="pt-0" title="No devices yet" description="Phones you connect appear here." />}
           {devices && devices.length > 0 && (
-            <List>
-              {devices.map(token => {
+            <List ref={listRef}>
+              {devices.map((token, index) => {
                 const label = companionDeviceLabel(token.name)
                 return (
                   <ListRow
@@ -240,6 +241,7 @@ export function CompanionPage() {
                         confirmLabel="Revoke"
                         onConfirm={async () => {
                           await authApi.revokeToken(token.id)
+                          removing(index)
                           setTokens(list => list?.filter(item => item.id !== token.id) ?? null)
                           if (setup?.id === token.id) setSetup(null)
                           toast(`${label} revoked`)

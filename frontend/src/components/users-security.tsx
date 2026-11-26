@@ -2,7 +2,6 @@ import { useState, type FormEvent } from 'react'
 import { CheckIcon, CopyIcon, PlusIcon } from 'lucide-react'
 import { FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
 import { Callout, EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
@@ -13,8 +12,8 @@ import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { permissionSummary, useLoad } from '@/components/users-data'
-import { Avatar, Expiry, FormDialog } from '@/components/users-shared'
+import { permissionSummary, roleName, useLoad, useRowFocus } from '@/components/users-data'
+import { Avatar, Check, Expiry, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions, authApi, permissionGroup, permissionLabel, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -135,7 +134,7 @@ function CreateTokenDialog({ ownPermissions, onClose, onCreated }: {
                 <p className="text-[13px] text-muted-foreground">{group}</p>
                 <div className="flex flex-wrap gap-x-8 gap-y-2.5">
                   {ownPermissions.filter(key => permissionGroup(key) === group).map(key => (
-                    <Checkbox
+                    <Check
                       key={key}
                       label={permissionLabel(key).split(': ')[1] ?? key}
                       checked={selected.includes(key)}
@@ -196,15 +195,15 @@ function Tokens() {
   const [secret, setSecret] = useState('')
   const tokens = data?.filter(token => !isCompanionToken(token.name))
   const devices = (data?.length ?? 0) - (tokens?.length ?? 0)
+  const { list: listRef, fallback: fallbackRef, removing } = useRowFocus(tokens)
   const scope = (token: ApiToken) =>
     token.permissions.length === 0 ? 'No permissions' : token.permissions.length === permissions.length && token.permissions.every(key => permissions.includes(key)) ? 'Everything you can do' : permissionSummary(token.permissions)
 
   return (
     <SettingsSection
       title="API tokens"
-      description="For scripts and other apps that act as you."
       aside={
-        <Button size="sm" variant="outline" onClick={() => setCreating(true)}>
+        <Button ref={fallbackRef} size="sm" variant="outline" onClick={() => setCreating(true)}>
           <PlusIcon data-icon="inline-start" />
           New token
         </Button>
@@ -214,8 +213,8 @@ function Tokens() {
       {!data && !error && <SkeletonRows rows={2} label="Loading tokens" />}
       {tokens?.length === 0 && <EmptyState compact className="pt-0" title="No API tokens" description="Create one for a script or app that should act as you." />}
       {tokens && tokens.length > 0 && (
-        <List>
-          {tokens.map(token => (
+        <List ref={listRef}>
+          {tokens.map((token, index) => (
             <ListRow
               key={token.id}
               title={token.name}
@@ -232,6 +231,7 @@ function Tokens() {
                   confirmLabel="Revoke"
                   onConfirm={async () => {
                     await authApi.revokeToken(token.id)
+                    removing(index)
                     setData(list => list?.filter(item => item.id !== token.id) ?? null)
                     toast(`${token.name} revoked`)
                   }}
@@ -259,13 +259,21 @@ function Tokens() {
           }}
         />
       )}
-      {secret && <TokenSecretDialog secret={secret} onClose={() => setSecret('')} />}
+      {secret && (
+        <TokenSecretDialog
+          secret={secret}
+          onClose={() => {
+            setSecret('')
+            window.setTimeout(() => fallbackRef.current?.focus())
+          }}
+        />
+      )}
     </SettingsSection>
   )
 }
 
 export function UsersSecurity() {
-  const { user, permissions, logout, can } = useAuth()
+  const { user, logout, can } = useAuth()
   return (
     <div>
       <SettingsSection title="Profile" description={can(accessPermissions.usersManage) ? undefined : 'An administrator manages your name and roles.'}>
@@ -274,7 +282,7 @@ export function UsersSecurity() {
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-semibold">{user?.name}</p>
             <p className="truncate text-[13px] text-muted-foreground">
-              {[user?.roles.join(', ') || 'No role', `${permissions.length} ${permissions.length === 1 ? 'permission' : 'permissions'}`, user?.createdAt && `Joined ${new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`].filter(Boolean).join(' · ')}
+              {[user?.roles.map(roleName).join(', ') || 'No role', user?.createdAt && `Joined ${new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`].filter(Boolean).join(' · ')}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => void logout()}>Sign out</Button>
