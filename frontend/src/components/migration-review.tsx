@@ -28,12 +28,14 @@ export function MigrationReview() {
   const { can } = useAuth()
   const [profiles, setProfiles] = useState<MovieProfile[]>([])
   const [musicProfiles, setMusicProfiles] = useState<{ id: string; name: string }[]>([])
+  const [profilesFailed, setProfilesFailed] = useState(false)
 
   useEffect(() => {
     if (!can('settings.read')) return
     const controller = new AbortController()
-    moviesApi.profiles(controller.signal).then(setProfiles).catch(() => undefined)
-    musicApi.config(controller.signal).then((config) => setMusicProfiles(config.qualityProfiles ?? [])).catch(() => undefined)
+    const failed = () => !controller.signal.aborted && setProfilesFailed(true)
+    moviesApi.profiles(controller.signal).then(setProfiles, failed)
+    musicApi.config(controller.signal).then((config) => setMusicProfiles(config.qualityProfiles ?? []), failed)
     return () => controller.abort()
   }, [can])
 
@@ -68,8 +70,9 @@ export function MigrationReview() {
                   source={<span className="font-mono text-[12.5px]" title={root.path}>{root.path}</span>}
                   detail={`${mediaLabels[root.media]} · ${migrationAppLabels[root.source]}${root.accessible ? '' : ' · unreachable from ' + migrationAppLabels[root.source]}`}
                   problem={pathProblem(mapping.roots[key])}
+                  tone={mapping.roots[key]?.trim() ? 'error' : 'muted'}
                 >
-                  <PathInput id={elementId('root', key)} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} />
+                  <PathInput id={elementId('root', key)} described={Boolean(pathProblem(mapping.roots[key]))} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} />
                 </MappingRow>
               )
             })}
@@ -79,8 +82,9 @@ export function MigrationReview() {
                 source={<span className="font-mono text-[12.5px]">{plan.torrents?.downloadDir}</span>}
                 detail="Torrent data · Transmission"
                 problem={mapping.roots[torrentKey]?.trim() ? pathProblem(mapping.roots[torrentKey]) : 'Not mapped. Torrents start over unless their data is found.'}
+                tone={mapping.roots[torrentKey]?.trim() ? 'error' : 'muted'}
               >
-                <PathInput id={elementId('root', torrentKey)} value={mapping.roots[torrentKey] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [torrentKey]: value } })} />
+                <PathInput id={elementId('root', torrentKey)} described value={mapping.roots[torrentKey] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [torrentKey]: value } })} />
               </MappingRow>
             )}
           </div>
@@ -89,6 +93,7 @@ export function MigrationReview() {
 
       {videoProfiles.length + lidarrProfiles.length > 0 && (
         <SettingsSection title="Quality profiles" description="Pick an existing profile, or create one with the same qualities. Existing profiles are never changed.">
+          {profilesFailed && <p className="text-[13px] text-destructive">Couldn't load Constellarr's profiles, so only new ones can be created. Reload the page to try again.</p>}
           <div className="divide-y divide-border">
             {videoProfiles.map((profile) => (
               <MappingRow
@@ -97,7 +102,6 @@ export function MigrationReview() {
                 source={profile.name}
                 detail={`${migrationAppLabels[profile.source]} · ${(profile.qualities ?? []).join(', ') || 'no supported qualities'}`}
                 problem={profile.unsupported?.length ? `Not carried over: ${profile.unsupported.join(', ')}` : ''}
-                tone="muted"
               >
                 <Select id={elementId('profile', profile.key)} className="w-full" value={mapping.profiles[profile.key] ?? ''} onChange={(event) => setMapping({ profiles: { ...mapping.profiles, [profile.key]: event.target.value } })}>
                   <option value="">Create “{profile.name}”</option>
@@ -112,7 +116,6 @@ export function MigrationReview() {
                 source={profile.name}
                 detail={`Lidarr · ${(profile.formats ?? []).join(', ').toUpperCase() || 'no supported formats'}${profile.minBitrateKbps > 0 ? ` · ${profile.minBitrateKbps} kbps or better` : ''}`}
                 problem={profile.unsupported?.length ? `Not carried over: ${profile.unsupported.join(', ')}` : ''}
-                tone="muted"
               >
                 <Select id={elementId('music-profile', profile.key)} className="w-full" value={mapping.musicProfiles[profile.key] ?? ''} onChange={(event) => setMapping({ musicProfiles: { ...mapping.musicProfiles, [profile.key]: event.target.value } })}>
                   <option value="">Create or reuse “{profile.name}”</option>
@@ -224,7 +227,7 @@ export function MigrationReview() {
 
       <div className="mt-6 flex items-center justify-between gap-2 border-t border-border pt-5">
         <Button variant="ghost" onClick={() => setStep('connect')}>
-          <ChevronLeftIcon data-icon="inline-start" /> Sources
+          <ChevronLeftIcon data-icon="inline-start" /> Connect
         </Button>
         <div className="flex items-center gap-3">
           {unmapped > 0 && <span className="figures hidden text-[13px] text-signal sm:inline">{unmapped} {unmapped === 1 ? 'folder is' : 'folders are'} not mapped</span>}
@@ -276,7 +279,7 @@ function ReviewFact({ label, children }: { label: string; children: ReactNode })
   )
 }
 
-function MappingRow({ id, source, detail, problem, tone = 'signal', children }: { id: string; source: ReactNode; detail: string; problem?: string; tone?: 'signal' | 'muted'; children: ReactNode }) {
+function MappingRow({ id, source, detail, problem, tone = 'muted', children }: { id: string; source: ReactNode; detail: string; problem?: string; tone?: 'error' | 'muted'; children: ReactNode }) {
   return (
     <div className="grid gap-x-4 gap-y-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_1rem_minmax(0,1fr)] sm:items-start">
       <label htmlFor={id} className="min-w-0 sm:pt-1.5">
@@ -286,13 +289,13 @@ function MappingRow({ id, source, detail, problem, tone = 'signal', children }: 
       <ArrowRightIcon aria-hidden="true" className="mt-2.5 hidden size-4 text-faint-foreground sm:block" />
       <div className="min-w-0 space-y-1.5">
         {children}
-        {problem && <p id={`${id}-problem`} className={cn('text-xs', tone === 'signal' ? 'text-signal' : 'text-muted-foreground')}>{problem}</p>}
+        {problem && <p id={`${id}-problem`} className={cn('text-xs', tone === 'error' ? 'text-destructive' : 'text-muted-foreground')}>{problem}</p>}
       </div>
     </div>
   )
 }
 
-function PathInput({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+function PathInput({ id, value, described, onChange }: { id: string; value: string; described: boolean; onChange: (value: string) => void }) {
   return (
     <Input
       id={id}
@@ -300,7 +303,7 @@ function PathInput({ id, value, onChange }: { id: string; value: string; onChang
       placeholder="/path/on/this/server"
       autoComplete="off"
       spellCheck={false}
-      aria-describedby={`${id}-problem`}
+      aria-describedby={described ? `${id}-problem` : undefined}
       className="font-mono text-[12.5px]"
       onChange={(event) => onChange(event.target.value)}
     />

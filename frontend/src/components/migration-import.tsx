@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeftIcon, RotateCcwIcon } from 'lucide-react'
+import { ChevronLeftIcon, LoaderCircleIcon, RotateCcwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { Disclosure } from '@/components/ui/disclosure'
 import { ErrorNote, Spinner } from '@/components/ui/feedback'
 import { FieldGroup } from '@/components/ui/field'
@@ -20,6 +21,8 @@ const fileEffects: Record<string, { text: string; warn?: boolean }> = {
   copy: { text: 'Each file is copied to a renamed file in the same library folder. The original stays for your current apps, so these files take twice the space.', warn: true },
   move: { text: 'Each file is renamed in place to match your naming settings. Your current apps will no longer find it under its old name.', warn: true },
 }
+
+const list = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0])
 
 type Option = { key: keyof Options; label: string; description?: string; warn?: boolean; when: boolean }
 
@@ -52,6 +55,15 @@ export function MigrationImport() {
     (modeList.length > 1
       ? `Movies: ${fileEffects[modes.movies ?? '']?.text ?? modes.movies} TV: ${fileEffects[modes.tv ?? '']?.text ?? modes.tv}`
       : 'Files are added with your library import mode (a hard link by default), so a second, renamed entry appears in the same library folder.')
+
+  const changesFiles = options.files && counts.files > 0 && modeList.some((mode) => mode !== 'hardlink')
+  const unmappedText = `${unmapped} ${unmapped === 1 ? 'folder is' : 'folders are'} not mapped, so ${unmapped === 1 ? 'its' : 'their'} items are skipped.`
+  const adds = [
+    options.movies && has('radarr') && `${counts.movies} movies`,
+    options.tv && has('sonarr') && `${counts.series} series`,
+    options.music && has('lidarr') && `${counts.artists} artists`,
+    options.torrentJobs && (plan.torrents?.transfers ?? []).length > 0 && `${plan.torrents?.transfers?.length} paused torrents`,
+  ].filter((entry): entry is string => Boolean(entry))
 
   const groups: [string, Option[]][] = [
     ['Library', [
@@ -91,9 +103,9 @@ export function MigrationImport() {
         ))}
       </fieldset>
       {unmapped > 0 && !started && (
-        <p className="text-[13px] text-signal">
-          {unmapped} {unmapped === 1 ? 'folder is' : 'folders are'} not mapped, so {unmapped === 1 ? 'its' : 'their'} items will be skipped.{' '}
-          <button type="button" className="underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setStep('review')}>Map folders</button>
+        <p className="text-[13px] text-muted-foreground">
+          {unmappedText}{' '}
+          <button type="button" className="rounded-sm text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setStep('review')}>Map folders</button>
         </p>
       )}
     </section>
@@ -126,7 +138,7 @@ export function MigrationImport() {
           <>
             {totals.failed > 0 && (
               <Button disabled={running} onClick={() => { setOptions({ retryFailed: true }); void runImport() }}>
-                {running ? <Spinner className="text-current" /> : <RotateCcwIcon data-icon="inline-start" />}
+                {running ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <RotateCcwIcon data-icon="inline-start" />}
                 Retry {totals.failed} failed
               </Button>
             )}
@@ -134,11 +146,27 @@ export function MigrationImport() {
               <a href="#movies">Open library</a>
             </Button>
           </>
-        ) : (
+        ) : started ? (
           <Button className="min-w-36" disabled={running} onClick={() => void runImport()}>
             {running && <Spinner className="text-current" />}
-            {started ? 'Continue import' : 'Start import'}
+            Continue import
           </Button>
+        ) : (
+          <ConfirmDialog
+            title="Start the import?"
+            description={
+              <>
+                {adds.length > 0 ? `Constellarr adds ${list(adds)}` : 'Constellarr imports the settings you picked'}, and your current apps stay as they are.
+                {options.files && counts.files > 0 && <span className="mt-2 block text-foreground">{fileDescription}</span>}
+                {unmapped > 0 && <span className="mt-2 block">{unmappedText}</span>}
+              </>
+            }
+            confirmLabel="Start import"
+            tone={changesFiles ? 'destructive' : 'default'}
+            // The import reports its own progress and errors on the page, so the dialog closes straight away.
+            onConfirm={() => void runImport()}
+            trigger={<Button className="min-w-36">Start import</Button>}
+          />
         )}
         {!running && !started && (
           <Button variant="ghost" onClick={() => setStep('review')}>

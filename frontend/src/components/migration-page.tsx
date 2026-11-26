@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react'
-import { CheckIcon, ChevronRightIcon, EyeIcon, EyeOffIcon } from 'lucide-react'
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon } from 'lucide-react'
 import { MigrationImport } from '@/components/migration-import'
 import { MigrationReview } from '@/components/migration-review'
 import { StatusDot } from '@/components/ui/badge'
@@ -31,6 +31,10 @@ const steps: [Step, string][] = [
   ['import', 'Import'],
 ]
 
+// ui/checkbox's tick image has spaces in its class, so Tailwind never generates it; this draws the same tick until the primitive is fixed.
+const checkboxTick =
+  '[&_[data-slot=checkbox]]:after:bg-[url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2016%2016%27%20fill=%27none%27%20stroke=%27%230a0a0b%27%20stroke-width=%272.4%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3E%3Cpath%20d=%27m4%208.5%202.5%202.5L12%205.5%27/%3E%3C/svg%3E)]'
+
 export function MigrationPage() {
   const wizard = useWizard()
   const current = steps.findIndex(([id]) => id === wizard.step)
@@ -40,37 +44,29 @@ export function MigrationPage() {
   }, [])
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Migration" description="Bring your Radarr, Sonarr and the rest of your stack into Constellarr. Your apps are only read, never changed." />
-      <nav aria-label="Migration steps" className="-mt-1">
-        <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px]">
+    <div className={cn('flex flex-col gap-6', checkboxTick)}>
+      <PageHeader title="Migration" description="Bring in your Radarr, Sonarr and the rest of your stack. Your current apps are only read, never changed." />
+      <nav aria-label="Migration steps" className="-mt-2">
+        <ol className="flex items-center gap-6 border-b border-border">
           {steps.map(([id, label], index) => {
-            const done = index < current
+            const active = index === current
             const reachable = !wizard.running && (id === 'connect' || wizard.plan !== null)
             return (
-              <li key={id} className="flex items-center gap-2">
+              <li key={id}>
                 <button
                   type="button"
-                  aria-current={index === current ? 'step' : undefined}
-                  disabled={!reachable || index === current}
+                  aria-current={active ? 'step' : undefined}
+                  disabled={!reachable || active}
                   onClick={() => setStep(id)}
                   className={cn(
-                    'flex h-8 items-center gap-2 rounded-md px-1.5 font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11',
-                    index === current ? 'text-foreground' : 'text-muted-foreground enabled:hover:text-foreground disabled:text-faint-foreground',
+                    'relative -mb-px flex h-11 items-center gap-1.5 text-[13.5px] font-medium transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                    active ? 'text-foreground' : 'text-muted-foreground enabled:hover:text-foreground disabled:text-faint-foreground',
                   )}
                 >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'figures grid size-5 place-items-center rounded-full text-[11px] font-semibold',
-                      index === current ? 'bg-foreground text-background' : 'border border-border-strong',
-                    )}
-                  >
-                    {done ? <CheckIcon className="size-3" /> : index + 1}
-                  </span>
+                  <span className="figures text-faint-foreground">{index + 1}</span>
                   {label}
+                  <span aria-hidden="true" className={cn('absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground transition-opacity duration-200', active ? 'opacity-100' : 'opacity-0')} />
                 </button>
-                {index < steps.length - 1 && <ChevronRightIcon aria-hidden="true" className="size-4 text-faint-foreground" />}
               </li>
             )
           })}
@@ -79,6 +75,16 @@ export function MigrationPage() {
       {wizard.step === 'connect' || !wizard.plan ? <ConnectStep /> : wizard.step === 'review' ? <MigrationReview /> : <MigrationImport />}
     </div>
   )
+}
+
+function connectionSummary(selected: MigrationApp[], tests: ReturnType<typeof useWizard>['tests']) {
+  if (selected.length === 0) return 'Choose the apps you use today.'
+  if (selected.some((app) => tests[app]?.pending)) return 'Testing connections…'
+  const tested = selected.filter((app) => tests[app])
+  if (tested.length === 0) return `${selected.length} ${selected.length === 1 ? 'app' : 'apps'} selected`
+  const connected = tested.filter((app) => tests[app]?.pending === false && tests[app].ok).length
+  const failed = tested.filter((app) => tests[app]?.pending === false && !tests[app].ok).map((app) => migrationAppLabels[app])
+  return [`${connected} of ${selected.length} connected`, failed.length > 0 && `${failed.join(', ')} failed`].filter(Boolean).join(' · ')
 }
 
 function ConnectStep() {
@@ -94,7 +100,7 @@ function ConnectStep() {
   }
 
   return (
-    <form ref={form} onSubmit={(event) => void submit(event)} noValidate className="space-y-3">
+    <form ref={form} onSubmit={(event) => void submit(event)} noValidate className="space-y-3 [&_input]:scroll-mb-44">
       <ul aria-label="Source applications" className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
         {migrationApps.map((app) => <SourceRow key={app} app={app} />)}
       </ul>
@@ -107,20 +113,17 @@ function ConnectStep() {
           selected.length > 0 ? 'sticky bottom-[calc(76px+env(safe-area-inset-bottom))] border-border-strong bg-popover shadow-overlay lg:bottom-4' : 'border-transparent',
         )}
       >
-        <p role="status" className={cn('min-w-0 flex-1 basis-56 text-[13px]', wizard.previewError ? 'text-destructive' : 'text-muted-foreground')}>
-          {wizard.previewError ||
-            (selected.length === 0
-              ? 'Choose the apps you use today.'
-              : `${selected.map((app) => migrationAppLabels[app]).join(', ')}`)}
+        <p role="status" className={cn('figures min-w-0 flex-1 basis-56 text-[13px]', wizard.previewError ? 'text-destructive' : 'text-muted-foreground')}>
+          {wizard.previewError || connectionSummary(selected, wizard.tests)}
         </p>
         <div className="ml-auto flex items-center gap-2">
           <Button type="button" variant="ghost" disabled={selected.length === 0 || testing || wizard.previewing} onClick={() => void testAll()}>
-            {testing && <Spinner className="text-current" />}
-            Test all
+            <span className={cn(testing && 'invisible')}>Test all</span>
+            {testing && <Spinner className="absolute text-current" />}
           </Button>
           <Button type="submit" disabled={selected.length === 0 || wizard.previewing}>
             Preview
-            {wizard.previewing ? <Spinner className="text-current" /> : <ChevronRightIcon data-icon="inline-end" />}
+            {wizard.previewing ? <LoaderCircleIcon data-icon="inline-end" className="animate-spin motion-reduce:animate-none" /> : <ChevronRightIcon data-icon="inline-end" />}
           </Button>
         </div>
       </div>
