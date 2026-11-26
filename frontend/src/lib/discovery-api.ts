@@ -421,7 +421,9 @@ export function useLive<T>(key: string, load: (signal: AbortSignal) => Promise<T
   }, [pollMs])
   const reload = useCallback(() => setTick((value) => value + 1), [])
   const update = useCallback((change: (data: T) => T) => setState((current) => (current.data === null ? current : { ...current, data: change(current.data) })), [])
-  return { data: state.data, error: state.error, loading: state.data === null && !state.error, stale: state.key !== key, reload, update }
+  // An error belongs to the key that failed, so it never lingers over the next key while that loads.
+  const error = state.key === key ? state.error : ''
+  return { data: state.data, error, loading: state.data === null && !error, stale: state.key !== key, reload, update }
 }
 
 // displayName keeps internal account IDs out of the interface and marks the caller as You.

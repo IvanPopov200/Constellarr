@@ -8,7 +8,7 @@ import { Field } from '@/components/ui/field'
 import { Input, Textarea } from '@/components/ui/input'
 import { Poster } from '@/components/ui/poster'
 import { Segmented } from '@/components/ui/tabs'
-import { BusyLabel, MediaKind } from '@/components/requests-shared'
+import { BusyLabel, MediaKind, Thumb } from '@/components/requests-shared'
 import { posterAspect } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -36,7 +36,8 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
   const search = useLive(`${mediaType}:${term}`, (signal) =>
     term ? discoveryApi.discover(mediaType, term, 1, signal).then((found) => found.results ?? []) : Promise.resolve(null as DiscoverResult[] | null),
   )
-  const results = search.data
+  // Results from another media type or before a failed search never stay clickable under the new one.
+  const results = search.error || search.data?.some((result) => result.mediaType !== mediaType) ? null : search.data
   const searching = Boolean(term) && (search.loading || search.stale)
 
   // Search as people type, but not on every keystroke.
@@ -76,7 +77,7 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
     <DialogShell
       open
       onClose={onClose}
-      title={selected ? 'Request' : 'New request'}
+      title="New request"
       footer={
         selected && (
           <>
@@ -101,7 +102,7 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
           }}
         >
           <div className="flex items-center gap-4">
-            <Poster src={selected.poster} title={selected.title} kind={selected.mediaType} className={cn('w-16 shrink-0 rounded-md', posterAspect(selected.mediaType))} />
+            <Thumb src={selected.poster} title={selected.title} kind={selected.mediaType} className="w-16 rounded-md text-[22px]" />
             <div className="min-w-0">
               <p className="text-[17px] leading-snug font-semibold tracking-[-0.01em]">{selected.title}</p>
               <p className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -171,7 +172,7 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
           )}
           {search.error && !notConfigured && <ErrorNote onRetry={search.reload}>{search.error}</ErrorNote>}
           {!term && !search.error && <p className="text-[13px] text-muted-foreground">Results appear as you type.</p>}
-          {term && !results && !search.error && <ResultsSkeleton square={mediaType === 'music'} />}
+          {term && !search.error && (!results || (results.length === 0 && searching)) && <ResultsSkeleton square={mediaType === 'music'} />}
           {results && results.length === 0 && !searching && <EmptyState compact title={`Nothing found for “${term}”`} description="Check the spelling or try the original title." />}
           {results && results.length > 0 && (
             <ul aria-busy={searching} className={cn('grid grid-cols-3 gap-x-3 gap-y-5 transition-opacity duration-200 sm:grid-cols-4', searching && 'opacity-50')}>

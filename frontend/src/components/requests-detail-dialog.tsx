@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
@@ -72,7 +72,8 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
   const currentUserId = user?.id ?? null
   const { data: detail, error, reload, update } = useLive(`request-${id}`, (signal) => discoveryApi.request(id, signal), 5000)
   const { data: options } = useLive(`approver-options-${canApprove}`, (signal) => (canApprove ? approverOptions(signal) : Promise.resolve(noOptions)))
-  const [busy, setBusy] = useState<'approve' | 'reject' | 'comment' | null>(null)
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const [sending, setSending] = useState<RequestComment | null>(null)
   const [actionError, setActionError] = useState('')
   const [commentError, setCommentError] = useState('')
   const [profileId, setProfileId] = useState('')
@@ -89,10 +90,22 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
     () =>
       [
         ...(detail?.events ?? []).map((entry) => ({ kind: 'event' as const, at: entry.createdAt, entry })),
-        ...(detail?.comments ?? []).map((entry) => ({ kind: 'comment' as const, at: entry.createdAt, entry })),
+        ...[...(detail?.comments ?? []), ...(sending ? [sending] : [])].map((entry) => ({ kind: 'comment' as const, at: entry.createdAt, entry })),
       ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
-    [detail],
+    [detail, sending],
   )
+
+  // The first Esc while declining steps back to the approval form; it runs before the dialog's own handler.
+  useEffect(() => {
+    if (!rejecting) return
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setRejecting(false)
+    }
+    window.addEventListener('keydown', back, true)
+    return () => window.removeEventListener('keydown', back, true)
+  }, [rejecting])
 
   async function decide(kind: 'approve' | 'reject') {
     if (!request || (kind === 'reject' && !reason.trim())) return
@@ -124,22 +137,20 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
   async function sendComment(event: FormEvent) {
     event.preventDefault()
     const body = comment.trim()
-    if (!body || busy) return
-    setBusy('comment')
+    if (!body || sending) return
+    const draft = { id: -Date.now(), requestId: id, userId: currentUserId ?? '', userName: user?.name ?? '', body, createdAt: new Date().toISOString() }
+    // Kept outside the polled detail so a poll landing mid-send cannot make it flicker.
+    setSending(draft)
     setCommentError('')
     setComment('')
-    // Show the comment straight away; the next poll replaces it with the stored one.
-    update((current) => ({
-      ...current,
-      comments: [...(current.comments ?? []), { id: -Date.now(), requestId: id, userId: currentUserId ?? '', userName: user?.name ?? '', body, createdAt: new Date().toISOString() }],
-    }))
     try {
-      await discoveryApi.comment(id, body)
+      const stored = await discoveryApi.comment(id, body)
+      update((current) => ({ ...current, comments: [...(current.comments ?? []).filter((item) => item.id !== stored.id), stored] }))
     } catch (cause) {
       setComment(body)
       setCommentError(errorMessage(cause))
     } finally {
-      setBusy(null)
+      setSending(null)
       reload()
     }
   }
@@ -167,6 +178,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
   const requester = displayName(request.userId, request.userName, currentUserId, 'Unknown user')
   const requesterInline = requester === 'You' ? 'you' : requester
   const roots = request.mediaType === 'tv' ? options?.tvRoots : request.mediaType === 'movie' ? options?.movieRoots : []
+  const delivered = request.delivery.done ?? 0
 
   const footer = canDecide && (
     <>
@@ -231,7 +243,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
                   </Button>
                 )}
                 {external && (
-                  <Button asChild size="sm" variant="ghost">
+                  <Button asChild size="sm" variant="ghost" className={cn(!library && '-ml-2.5')}>
                     <a href={external.href} target="_blank" rel="noreferrer">
                       {external.label}
                       <ArrowUpRight data-icon="inline-end" />
@@ -256,16 +268,16 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
       <div className="space-y-8">
         {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
 
-        {(state.progress !== undefined || request.delivery.total) && (
+        {(state.live || delivered > 0) && (state.progress !== undefined || request.delivery.total) && (
           <div className="space-y-2">
             <ProgressBar
-              value={state.progress ?? (request.delivery.total ? ((request.delivery.done ?? 0) / request.delivery.total) * 100 : null)}
+              value={state.progress ?? (request.delivery.total ? (delivered / request.delivery.total) * 100 : null)}
               label={state.label}
               tone={state.live ? 'primary' : 'muted'}
             />
             {request.delivery.total ? (
               <p className="figures text-[12.5px] text-muted-foreground">
-                {request.delivery.done ?? 0} of {request.delivery.total} episodes downloaded
+                {delivered} of {request.delivery.total} episodes downloaded
               </p>
             ) : null}
           </div>
@@ -294,7 +306,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
 
         {canDecide && !rejecting && (
           <section className="space-y-4">
-            <SectionHeader title="Approve to" />
+            {request.mediaType !== 'music' && <SectionHeader title="Add to library as" />}
             <div className="grid gap-4 sm:grid-cols-2">
               {request.mediaType !== 'music' && (
                 <>
@@ -368,8 +380,8 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
                 />
                 {commentError && <p role="alert" className="text-xs text-destructive">{commentError}</p>}
               </div>
-              <Button type="submit" variant="outline" disabled={busy !== null || !comment.trim()} className="pointer-coarse:h-11">
-                Send
+              <Button type="submit" variant="outline" disabled={sending !== null || !comment.trim()} className="pointer-coarse:h-11">
+                <BusyLabel busy={sending !== null}>Send</BusyLabel>
               </Button>
             </form>
           ) : (
