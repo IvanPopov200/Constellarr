@@ -7,7 +7,7 @@ import { ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { PosterCard } from '@/components/ui/media'
 import { SectionHeader } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
-import { isoDay, type CalendarEntry, type CalendarView } from '@/lib/discovery-api'
+import { type CalendarEntry, type CalendarView } from '@/lib/discovery-api'
 import type { Movie } from '@/lib/movies-api'
 import { itemLink } from '@/lib/navigation'
 import type { Series } from '@/lib/tv-api'
@@ -178,15 +178,10 @@ export function ComingUp({ live, limit = 8 }: { live: Live<CalendarView>; limit?
   )
 }
 
-const today = () => isoDay(new Date())
-
-// Status words from docs/DESIGN.md; downloaded and unmonitored titles carry no badge.
+// Only states that need the user get a badge; live work already has the Downloading rail above.
 function movieBadge(movie: Movie) {
-  if (movie.status === 'downloading') return <Badge variant="warning">Downloading</Badge>
-  if (movie.status === 'importing') return <Badge variant="warning">Importing</Badge>
   if (movie.status === 'failed' || movie.status === 'import-failed') return <Badge variant="destructive">Failed</Badge>
-  if (movie.status === 'wanted') return <Badge variant="warning">Missing</Badge>
-  if (movie.status === 'missing' && movie.metadata.released > today()) return <Badge variant="neutral" className="text-foreground">Coming soon</Badge>
+  if (movie.status === 'wanted' && !(Date.parse(movie.metadata.released) > Date.now())) return <Badge variant="warning">Missing</Badge>
   return undefined
 }
 
