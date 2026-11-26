@@ -165,7 +165,7 @@ export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; ac
               type="button"
               aria-pressed={chosen.includes(variantKey(item))}
               onClick={() => toggle(variantKey(item))}
-              className="h-8 rounded-full border border-border-strong px-3 text-[13px] text-muted-foreground transition-colors duration-150 outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background pointer-coarse:h-10"
+              className="h-8 rounded-full border border-border-strong px-3 text-[13px] text-muted-foreground transition-colors duration-150 outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background pointer-coarse:h-11"
             >
               {variantText({ language: item.code, forced: item.forced, hi: item.hi })}
             </button>
@@ -183,7 +183,7 @@ export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; ac
               </option>
             ))}
           </Select>
-          <BusyButton size="sm" className="ml-auto pointer-coarse:h-10" busy={searching} disabled={languages.length === 0} onClick={search}>
+          <BusyButton size="sm" className="ml-auto pointer-coarse:h-11" busy={searching} disabled={languages.length === 0} onClick={search}>
             {results === null ? 'Search' : 'Search again'}
           </BusyButton>
         </div>

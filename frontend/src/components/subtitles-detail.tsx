@@ -75,6 +75,8 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
       if (!alive.current) return null
       setDetail(next)
       setLoadError('')
+      setTimingPath((path) => path || next.sidecars[0]?.path || '')
+      setTranslatePath((path) => path || next.sidecars[0]?.path || '')
       return next
     } catch (cause) {
       if (alive.current) setLoadError(errorMessage(cause))
@@ -84,11 +86,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
 
   useEffect(() => {
     alive.current = true
-    void reload().then((loaded) => {
-      const first = loaded?.sidecars[0]?.path ?? ''
-      setTimingPath(first)
-      setTranslatePath(first)
-    })
+    void reload()
     subtitlesApi
       .streams(kind, id)
       .then((list) => alive.current && setStreams({ list, loading: false, error: '' }))
@@ -146,7 +144,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
   const video = detail?.video
   const header = (
     <header className="flex shrink-0 items-start gap-4 border-b border-border px-5 pt-5 pb-4">
-      {video ? <Thumb video={video} className="h-[72px] w-12 rounded-md" /> : <Skeleton className="h-[72px] w-12 rounded-md" />}
+      {video ? <Thumb video={video} className="h-[72px] w-12 rounded-md" /> : !loadError && <Skeleton className="h-[72px] w-12 rounded-md" />}
       <div className="min-w-0 flex-1 space-y-1 pt-0.5">
         <DialogTitle className="text-[17px] leading-snug font-semibold tracking-[-0.015em] break-words">
           {video ? (video.seriesTitle ?? video.title) : loadError ? 'Video unavailable' : 'Loading…'}
@@ -367,20 +365,22 @@ function Overview({
       <section className="space-y-3">
         <SectionHeader title="Language profile" />
         <div className="grid gap-4 sm:grid-cols-2 sm:items-center">
-          <Select
-            aria-label="Language profile"
-            className="w-full"
-            value={assignment.profileId}
-            disabled={!canWrite || saving || profiles.length === 0}
-            onChange={(event) => void assign({ ...assignment, profileId: event.target.value })}
-          >
-            {!profiles.some((profile) => profile.id === assignment.profileId) && <option value={assignment.profileId}>{assignment.profileId || 'Default profile'}</option>}
-            {profiles.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.name}
-              </option>
-            ))}
-          </Select>
+          {profiles.length > 0 && (
+            <Select
+              aria-label="Language profile"
+              className="w-full"
+              value={assignment.profileId}
+              disabled={!canWrite || saving}
+              onChange={(event) => void assign({ ...assignment, profileId: event.target.value })}
+            >
+              {!profiles.some((profile) => profile.id === assignment.profileId) && <option value={assignment.profileId}>Default profile</option>}
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.name}
+                </option>
+              ))}
+            </Select>
+          )}
           <Switch
             label="Search automatically"
             checked={assignment.monitored}

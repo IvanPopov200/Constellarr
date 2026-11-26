@@ -184,15 +184,20 @@ export function JobLine({ job, title, onCancel }: { job: SubtitleJob; title?: Re
   const failed = job.status === 'failed'
   // Staged results are named by id in the job detail; the review list is where they are found.
   const detail = (job.error || job.detail).replace(/;?\s*review output \S+/, ' · ready to review')
+  const state = running
+    ? jobKindLabel(job.kind)
+    : failed
+      ? `${job.kind === 'download' ? 'Download' : (jobDoneLabels[job.kind] ?? job.kind)} failed`
+      : job.status === 'cancelled'
+        ? 'Cancelled'
+        : (jobDoneLabels[job.kind] ?? 'Done')
+  const line = title ? [state, detail].filter(Boolean).join(' — ') : detail
   return (
     <div className="space-y-2">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-medium">{title ?? jobKindLabel(job.kind)}</p>
-          <p className={cn('mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>
-            {running ? jobKindLabel(job.kind) : failed ? `${jobDoneLabels[job.kind] ?? job.kind} failed`.replace('Downloaded failed', 'Download failed') : job.status === 'cancelled' ? 'Cancelled' : (jobDoneLabels[job.kind] ?? 'Done')}
-            {detail && ` — ${detail}`}
-          </p>
+          <p className="truncate text-[13.5px] font-medium">{title ?? state}</p>
+          {line && <p className={cn('mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>{line}</p>}
         </div>
         {running ? (
           <span className="figures shrink-0 pt-0.5 text-[13px] text-signal">{job.progress > 0 ? `${job.progress}%` : 'Queued'}</span>
