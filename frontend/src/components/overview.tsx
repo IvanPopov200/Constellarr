@@ -98,11 +98,12 @@ function transferState(transfer: Transfer) {
   return { text: [percent !== null && `${percent}%`, size].filter(Boolean).join(' · ') || 'Starting', progress: percent }
 }
 
-function Downloading({ transfers, movies, series }: { transfers: Transfer[]; movies: Movie[]; series: Series[] }) {
+function Downloading({ transfers, movies, series, ready }: { transfers: Transfer[]; movies: Movie[]; series: Series[]; ready: boolean }) {
   if (transfers.length === 0) return null
   return (
     <Rail title="Downloading" count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
-      {transfers.map((transfer) => {
+      {!ready && <RailSkeleton count={transfers.length} />}
+      {ready && transfers.map((transfer) => {
         const match = matchRelease(transfer.release, movies, series)
         const state = transferState(transfer)
         const meta = [match.detail, state.text].filter(Boolean).join(' · ')
@@ -149,16 +150,16 @@ type Attention = { id: string; title: string; detail: string; leading: ReactNode
 const thumb = (match: Match) => <Poster src={match.poster} title={match.title} kind={match.kind} className="aspect-[2/3] w-8 rounded-[4px]" />
 const mark = (Icon: typeof PlugIcon, tone: string) => <span className="grid w-8 place-items-center"><Icon aria-hidden="true" className={cn('size-4', tone)} /></span>
 
-function NeedsAttention({ items }: { items: Attention[] }) {
+function NeedsAttention({ items, ready }: { items: Attention[]; ready: boolean }) {
   if (items.length === 0) return null
   return (
     <section aria-label="Needs attention" className="flex flex-col gap-3">
       <SectionHeader title="Needs attention" />
-      <List>
+      {!ready ? <SkeletonRows rows={items.length} label="Loading what needs attention" /> : <List>
         {items.map((item) => (
           <ListRow key={item.id} href={item.href} title={item.title} subtitle={item.detail} leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
         ))}
-      </List>
+      </List>}
     </section>
   )
 }
@@ -269,6 +270,8 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
   }
 
   const movieList = movies.data ?? []
+  // Hold posters until the library is known so release names never flash before their artwork.
+  const matchReady = !canLibrary || Boolean((movies.data || movies.error) && (series.data || series.error))
   const seriesList = series.data ?? []
   const transfers: Transfer[] = [
     ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, fallback: '#usenet' })),
@@ -315,10 +318,10 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
     <div className="flex flex-col gap-10">
       <PageHeader title="Home" meta={summary || undefined} />
       {error && canDownloads && <p role="alert" className="-mt-6 text-[13px] text-destructive">Downloads could not be loaded: {error}</p>}
-      <NeedsAttention items={attention} />
+      <NeedsAttention items={attention} ready={matchReady} />
       <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-12">
         <div className="flex min-w-0 flex-col gap-10">
-          <Downloading transfers={transfers} movies={movieList} series={seriesList} />
+          <Downloading transfers={transfers} movies={movieList} series={seriesList} ready={matchReady} />
           {canLibrary && <RecentlyAdded movies={movies} series={series} />}
         </div>
         {canLibrary && <ComingUp live={upcoming} />}

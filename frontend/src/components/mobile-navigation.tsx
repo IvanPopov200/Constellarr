@@ -8,7 +8,6 @@ import { useAuth } from '@/lib/auth-context'
 import { allowedItem, downloadsItem, libraryRoutes, navGroups, routes, type NavItem, type Route } from '@/lib/navigation'
 
 const libraryItem: NavItem = { id: 'library', label: 'Library', icon: LibraryIcon, routes: libraryRoutes }
-const barIds = ['overview', 'library', 'downloads', 'calendar']
 
 const itemClass = 'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium outline-none transition-[color,opacity] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:opacity-60'
 
@@ -18,7 +17,8 @@ export function MobileNavigation({ route, badges, libraryRoute }: { route: Route
   const [moreOpen, setMoreOpen] = useState(false)
   const allowed = (item: NavItem) => allowedItem(item, can)
   const bar = [allowed({ id: 'overview', label: 'Home', icon: routes.overview.icon, routes: ['overview'] }), allowed(libraryItem), allowed(downloadsItem), allowed({ id: 'calendar', label: 'Calendar', icon: routes.calendar.icon, routes: ['calendar'] })].filter((item) => item !== null)
-  const rest = navGroups.flatMap((group) => group.items).filter((item) => !barIds.includes(item.id)).map(allowed).filter((item) => item !== null)
+  const barRoutes = new Set(bar.flatMap((item) => item.routes))
+  const rest = navGroups.flatMap((group) => group.items).map(allowed).filter((item) => item !== null).filter((item) => !item.routes.some((itemRoute) => barRoutes.has(itemRoute)))
   const inRest = rest.some((item) => item.routes.includes(route))
 
   return (
@@ -72,7 +72,6 @@ export function MobileNavigation({ route, badges, libraryRoute }: { route: Route
           <List>
             <ListRow
               title={user?.name ?? 'Signed in'}
-              subtitle="Signed in"
               leading={<span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-foreground/[0.08] text-xs font-semibold">{(user?.name ?? '?').slice(0, 1).toUpperCase()}</span>}
               trailing={
                 <button type="button" onClick={() => void logout().catch(() => {})} className="-mr-2 flex h-11 items-center gap-2 rounded-lg px-3 text-[13.5px] font-medium text-foreground outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.1]">
