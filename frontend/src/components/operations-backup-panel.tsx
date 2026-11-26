@@ -236,7 +236,7 @@ function BackupRow({ backup, canRestore, disabled, onRestore, onDeleted }: { bac
   const details = [originLabels[backup.origin], formatBytes(backup.bytes), backup.verified && 'verified'].filter(Boolean).join(' · ')
   return (
     <ListRow
-      className={cn(backup.problem && '[&_.truncate]:whitespace-normal')}
+      wrap={Boolean(backup.problem)}
       title={<span className="figures">{formatDate(backup.createdAt)}</span>}
       subtitle={
         backup.problem ? (

@@ -207,7 +207,7 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
           {firing.map((alert) => (
             <ListRow
               key={alert.name}
-              className="[&_.truncate]:whitespace-normal"
+              wrap
               title={<StatusDot tone={severityTones[alert.severity]} pulse={alert.severity === 'critical'} className="gap-2 text-[13.5px]">{ruleTitle(alert.name)}</StatusDot>}
               subtitle={alert.message}
               trailing={alert.since && <span className="figures text-xs">started {formatAge(alert.since)}</span>}

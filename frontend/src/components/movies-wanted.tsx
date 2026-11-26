@@ -62,11 +62,12 @@ export function WantedList({ movies, canWrite, onOpenMovie, onCatalogChanged }: 
             <ListRow
               key={movie.id}
               className="group"
+              wrap
               leading={<Thumb movie={movie} />}
               title={titleOf(movie)}
               subtitle={
                 // Failure reasons may wrap to a second line so they can be read on phones.
-                <span className="line-clamp-2 whitespace-normal">
+                <span className="line-clamp-2">
                   <StatusLabel state={movieStatus(movie)} />
                   <span aria-hidden="true" className="text-faint-foreground"> · </span>
                   {movie.error || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}

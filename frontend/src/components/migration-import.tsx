@@ -185,7 +185,7 @@ export function MigrationImport() {
           </h2>
           <List>
             {failures.slice(0, 200).map((item) => (
-              <ListRow key={`${item.position}-${item.target}`} className="[&_.truncate]:whitespace-normal" title={item.label} subtitle={<span className="text-destructive">{item.message.charAt(0).toUpperCase() + item.message.slice(1)}</span>} />
+              <ListRow key={`${item.position}-${item.target}`} wrap title={item.label} subtitle={<span className="text-destructive">{item.message.charAt(0).toUpperCase() + item.message.slice(1)}</span>} />
             ))}
           </List>
           {failures.length > 200 && <p className="text-xs text-muted-foreground">Showing the first 200 of {failures.length}.</p>}

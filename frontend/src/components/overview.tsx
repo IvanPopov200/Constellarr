@@ -156,7 +156,7 @@ function NeedsAttention({ items }: { items: Attention[] }) {
       <SectionHeader title="Needs attention" />
       <List>
         {items.map((item) => (
-          <ListRow key={item.id} href={item.href} title={item.title} subtitle={<span className="line-clamp-2 whitespace-normal">{item.detail}</span>} leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
+          <ListRow key={item.id} href={item.href} title={item.title} subtitle={<span className="line-clamp-2">{item.detail}</span>} wrap leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
         ))}
       </List>
     </section>
@@ -185,7 +185,8 @@ function SetupChecklist({ steps }: { steps: Step[] }) {
             key={step.id}
             href={step === next ? undefined : step.href}
             title={step.title}
-            subtitle={step.done ? 'Done' : <span className="line-clamp-2 whitespace-normal">{step.detail}</span>}
+            subtitle={step.done ? 'Done' : <span className="line-clamp-2">{step.detail}</span>}
+            wrap
             className={cn(step.done && 'text-muted-foreground')}
             leading={
               <span aria-hidden="true" className={cn('figures grid size-6 place-items-center rounded-full text-xs font-medium', !step.done && 'border border-border-strong', step === next ? 'text-foreground' : 'text-muted-foreground')}>

@@ -9,6 +9,7 @@ function List({ className, ...props }: React.ComponentProps<"ul">) {
 
 // One row: optional leading media, a title with a secondary line, and trailing detail or actions.
 // Pass onClick or href to make the whole row interactive; trailing actions stay independently clickable.
+// Title and subtitle truncate to one line unless wrap is set, for messages that must be read in full.
 function ListRow({
   leading,
   title,
@@ -17,6 +18,7 @@ function ListRow({
   onClick,
   href,
   chevron,
+  wrap = false,
   className,
 }: {
   leading?: React.ReactNode
@@ -26,6 +28,7 @@ function ListRow({
   onClick?: () => void
   href?: string
   chevron?: boolean
+  wrap?: boolean
   className?: string
 }) {
   const interactive = Boolean(onClick || href)
@@ -33,8 +36,8 @@ function ListRow({
     <>
       {leading && <div className="shrink-0">{leading}</div>}
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13.5px] font-medium">{title}</div>
-        {subtitle && <div className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{subtitle}</div>}
+        <div className={cn("text-[13.5px] font-medium", wrap ? "break-words" : "truncate")}>{title}</div>
+        {subtitle && <div className={cn("mt-0.5 text-[12.5px] text-muted-foreground", wrap ? "break-words" : "truncate")}>{subtitle}</div>}
       </div>
     </>
   )

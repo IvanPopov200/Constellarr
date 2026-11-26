@@ -807,7 +807,8 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
                 onClick={() => onOpenSeries(item.id)}
                 leading={<Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" className="h-12 w-8 rounded" />}
                 title={item.metadata.title || 'Untitled'}
-                subtitle={<span className="whitespace-normal text-destructive first-letter:uppercase">{item.error}</span>}
+                subtitle={<span className="text-destructive first-letter:uppercase">{item.error}</span>}
+                wrap
                 chevron
               />
             ))}
