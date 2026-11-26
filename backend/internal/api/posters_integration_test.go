@@ -266,14 +266,55 @@ func TestMoviePosterProviderFailuresHideCredential(t *testing.T) {
 	if redirectTarget.count() != 0 {
 		t.Fatalf("cross-origin redirect target received %d requests; want 0", redirectTarget.count())
 	}
+	// Each failure also tries the title lookup fallback against the same stand-in, which fails the same way.
 	queries := upstream.queryValues()
-	if len(queries) != len(cases) {
-		t.Fatalf("provider requests = %d; want %d", len(queries), len(cases))
+	if len(queries) < len(cases) {
+		t.Fatalf("provider requests = %d; want at least %d", len(queries), len(cases))
 	}
 	for _, query := range queries {
 		if query.Get("apikey") != syntheticPosterKey {
 			t.Fatalf("provider query = %v; want the synthetic key upstream", query)
 		}
+	}
+}
+
+func TestMoviePosterFallsBackToLookupPosterForFreeKeys(t *testing.T) {
+	clearProviderEnvironment(t)
+	_, _, service, handler := movieEnvironment(t, downloads.Config{Directory: t.TempDir()})
+	art := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(encodedImage(t, "jpeg"))
+	})
+	posterAPI := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	metadataAPI := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("i") {
+		case "tt0133093":
+			fmt.Fprintf(w, `{"Response":"True","Title":"The Matrix","Type":"movie","imdbID":"tt0133093","Poster":%q}`, art.URL+"/matrix.jpg")
+		case "tt0903747":
+			// A series fails the movie lookup by type, so the proxy retries it as a series.
+			fmt.Fprintf(w, `{"Response":"True","Title":"Breaking Bad","Type":"series","imdbID":"tt0903747","Poster":%q}`, art.URL+"/bb.jpg")
+		default:
+			fmt.Fprint(w, `{"Response":"False","Error":"Incorrect IMDb ID."}`)
+		}
+	})
+	t.Setenv("OMDB_POSTER_URL", posterAPI.URL)
+	saveProviderConfig(t, service, metadataAPI.URL)
+
+	for _, id := range []string{"tt0133093", "tt0903747"} {
+		recorder := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+id, "", nil)
+		if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != "image/jpeg" {
+			t.Fatalf("%s: status %d type %q; want the lookup poster", id, recorder.Code, recorder.Header().Get("Content-Type"))
+		}
+		assertPosterHidesKey(t, recorder)
+	}
+	for _, query := range art.queryValues() {
+		if query.Get("apikey") != "" {
+			t.Fatalf("public poster host received the metadata key: %v", query)
+		}
+	}
+	if art.count() != 2 {
+		t.Fatalf("poster host requests = %d; want 2", art.count())
 	}
 }
 

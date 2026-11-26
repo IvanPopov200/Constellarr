@@ -23,7 +23,9 @@ Metadata and quality parsing are shared backend packages so TV, music, and subti
 can reuse their contracts. Importing and safe path handling belong to the shared
 library package. Movie scheduling stays server-side and survives restarts.
 
-Metadata uses configurable OMDb access over HTTPS. Provider credentials stay on the
+Metadata uses configurable OMDb access over HTTPS. Posters are cached by the server and
+served from `/api/v1/movie-poster`; they come from OMDb's poster API when the key allows
+it and otherwise from the public poster URL in the title lookup, so free keys show artwork. Provider credentials stay on the
 server. An IMDb rating remains distinct from other rating sources; unavailable
 values stay unknown. Saved metadata supports browsing while the provider is offline.
 

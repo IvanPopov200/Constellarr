@@ -52,71 +52,96 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 		if baseURL == "" {
 			baseURL = "https://img.omdbapi.com/"
 		}
-		base, err := url.Parse(baseURL)
-		if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-			posterError(w)
-			return
-		}
-		target := *base
-		target.RawQuery = url.Values{"i": {id}, "h": {"900"}, "apikey": {cfg.MetadataAPIKey}}.Encode()
-		client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 || req.URL.Host != base.Host || req.URL.Scheme != base.Scheme {
-				return errors.New("poster redirect rejected")
+		target, ok := posterSource(baseURL)
+		if ok {
+			target.RawQuery = url.Values{"i": {id}, "h": {"900"}, "apikey": {cfg.MetadataAPIKey}}.Encode()
+			if cachePoster(r, root, name, target) {
+				servePosterFile(w, r, root, name)
+				return
 			}
-			return nil
-		}}
-		request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
-		if err != nil {
-			posterError(w)
+		}
+		// The poster API needs a paid OMDb key; free keys still get the public poster URL from the title lookup.
+		if fallback, ok := lookupPoster(r, cfg.MetadataURL, cfg.MetadataAPIKey, id); ok && cachePoster(r, root, name, fallback) {
+			servePosterFile(w, r, root, name)
 			return
 		}
-		response, err := client.Do(request)
-		if err != nil {
-			posterError(w)
-			return
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			posterError(w)
-			return
-		}
-		temporary := id + "." + rand.Text() + ".tmp"
-		file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			posterError(w)
-			return
-		}
-		defer root.Remove(temporary)
-		count, copyErr := io.Copy(file, io.LimitReader(response.Body, (10<<20)+1))
-		syncErr := file.Sync()
-		closeErr := file.Close()
-		if copyErr != nil || syncErr != nil || closeErr != nil || count == 0 || count > 10<<20 {
-			posterError(w)
-			return
-		}
-		check, err := root.Open(temporary)
-		if err != nil {
-			posterError(w)
-			return
-		}
-		valid := posterType(check) != ""
-		check.Close()
-		if !valid {
-			posterError(w)
-			return
-		}
-		if err := root.Rename(temporary, name); err != nil {
-			posterError(w)
-			return
-		}
-		file, err = root.Open(name)
-		if err != nil {
-			posterError(w)
-			return
-		}
-		defer file.Close()
-		servePoster(w, r, file)
+		posterError(w)
 	})
+}
+
+func posterSource(raw string) (url.URL, bool) {
+	source, err := url.Parse(raw)
+	if err != nil || source.Host == "" || (source.Scheme != "http" && source.Scheme != "https") || source.User != nil || source.Fragment != "" {
+		return url.URL{}, false
+	}
+	return *source, true
+}
+
+func lookupPoster(r *http.Request, metadataURL, apiKey, id string) (url.URL, bool) {
+	client, err := metadata.New(metadataURL, apiKey)
+	if err != nil {
+		return url.URL{}, false
+	}
+	title, err := client.Lookup(r.Context(), id)
+	if err != nil {
+		title, err = client.LookupSeries(r.Context(), id)
+	}
+	if err != nil {
+		return url.URL{}, false
+	}
+	source, ok := posterSource(title.Poster)
+	return source, ok && source.RawQuery == ""
+}
+
+// cachePoster downloads one image into the cache, following redirects only within the source origin.
+func cachePoster(r *http.Request, root *os.Root, name string, source url.URL) bool {
+	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || req.URL.Host != source.Host || req.URL.Scheme != source.Scheme {
+			return errors.New("poster redirect rejected")
+		}
+		return nil
+	}}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, source.String(), nil)
+	if err != nil {
+		return false
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return false
+	}
+	temporary := name + "." + rand.Text() + ".tmp"
+	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false
+	}
+	defer root.Remove(temporary)
+	count, copyErr := io.Copy(file, io.LimitReader(response.Body, (10<<20)+1))
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if copyErr != nil || syncErr != nil || closeErr != nil || count == 0 || count > 10<<20 {
+		return false
+	}
+	check, err := root.Open(temporary)
+	if err != nil {
+		return false
+	}
+	valid := posterType(check) != ""
+	check.Close()
+	return valid && root.Rename(temporary, name) == nil
+}
+
+func servePosterFile(w http.ResponseWriter, r *http.Request, root *os.Root, name string) {
+	file, err := root.Open(name)
+	if err != nil {
+		posterError(w)
+		return
+	}
+	defer file.Close()
+	servePoster(w, r, file)
 }
 
 func posterType(file *os.File) string {

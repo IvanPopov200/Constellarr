@@ -123,7 +123,8 @@ func validPoster(raw string) (string, error) {
 		return "", fmt.Errorf("%w: the poster URL is too long", ErrInvalid)
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
+	sameOrigin := err == nil && parsed.Scheme == "" && parsed.Host == "" && strings.HasPrefix(parsed.Path, "/api/v1/")
+	if !sameOrigin && (err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil) {
 		return "", fmt.Errorf("%w: the poster URL is not usable", ErrInvalid)
 	}
 	return raw, nil
@@ -495,7 +496,7 @@ func (s *Service) Discover(ctx context.Context, mediaType, query string, page in
 		for _, title := range titles {
 			results = append(results, DiscoverResult{
 				MediaType: MediaMovie, Provider: "omdb", ProviderID: title.IMDbID,
-				Title: title.Title, Year: title.Year, Poster: title.Poster,
+				Title: title.Title, Year: title.Year, Poster: proxiedPoster(title.IMDbID, title.Poster),
 			})
 		}
 	case MediaTV:
@@ -506,7 +507,7 @@ func (s *Service) Discover(ctx context.Context, mediaType, query string, page in
 		for _, title := range titles {
 			results = append(results, DiscoverResult{
 				MediaType: MediaTV, Provider: "omdb", ProviderID: title.IMDbID,
-				Title: title.Title, Year: title.Year, Poster: title.Poster,
+				Title: title.Title, Year: title.Year, Poster: proxiedPoster(title.IMDbID, title.Poster),
 			})
 		}
 	case MediaMusic:
