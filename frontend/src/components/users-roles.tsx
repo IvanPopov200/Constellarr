@@ -1,6 +1,7 @@
 import { Fragment, useState, type FormEvent } from 'react'
 import { CheckIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { Disclosure } from '@/components/ui/disclosure'
 import { ErrorNote, SkeletonRows } from '@/components/ui/feedback'
@@ -11,7 +12,7 @@ import { Toolbar } from '@/components/ui/page'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
 import { roleName, useLoad, useRowFocus } from '@/components/users-data'
-import { Check, FormDialog } from '@/components/users-shared'
+import { FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionGroup, permissionLabel, type Role } from '@/lib/auth-api'
 
@@ -46,7 +47,7 @@ function Permissions({ catalog, selected, readOnly, onChange }: { catalog: strin
                   {actionLabel(key)}
                 </p>
               ) : (
-                <Check key={key} label={actionLabel(key)} checked={selected.includes(key)} onChange={() => onChange(selected.includes(key) ? selected.filter(item => item !== key) : [...selected, key])} />
+                <Checkbox key={key} label={actionLabel(key)} checked={selected.includes(key)} onChange={() => onChange(selected.includes(key) ? selected.filter(item => item !== key) : [...selected, key])} />
               ),
             )}
           </div>

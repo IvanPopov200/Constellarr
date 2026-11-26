@@ -1,34 +1,8 @@
-import { useId, type FormEvent, type ReactNode } from 'react'
-import { CheckIcon } from 'lucide-react'
+import { type FormEvent, type ReactNode } from 'react'
 import { FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
-import { CheckboxInput } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
-import { cn } from 'cn'
 import { expiryLabel, expiryTone } from '@/lib/companion'
-
-// Labelled checkbox with a drawn check; browsers do not paint the primitive's ::after mark on a checkbox.
-export function Check({ label, description, checked, onChange, className }: {
-  label: ReactNode
-  description?: ReactNode
-  checked: boolean
-  onChange: (checked: boolean) => void
-  className?: string
-}) {
-  const id = useId()
-  return (
-    <div className={cn('flex items-start gap-2.5', className)}>
-      <span className="relative mt-[3px] grid size-4 shrink-0">
-        <CheckboxInput id={id} checked={checked} className="after:hidden" aria-describedby={description ? `${id}-hint` : undefined} onChange={event => onChange(event.target.checked)} />
-        <CheckIcon aria-hidden="true" strokeWidth={3} className="pointer-events-none absolute inset-0 m-auto size-3 text-primary-foreground opacity-0 transition-opacity duration-150 peer-checked:opacity-100" />
-      </span>
-      <div className="min-w-0 space-y-0.5">
-        <label htmlFor={id} className="block cursor-pointer text-sm leading-snug font-medium">{label}</label>
-        {description && <p id={`${id}-hint`} className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
-      </div>
-    </div>
-  )
-}
 
 // A form in a dialog (a bottom sheet on phones); the submit button lives in the footer and targets the form by id.
 export function FormDialog({ id, title, description, size = 'sm', busy, error, submitLabel, destructive, readOnly, canSubmit = true, footerStart, onSubmit, onClose, children }: {

@@ -32,9 +32,6 @@ const steps: [Step, string][] = [
 ]
 
 // ui/checkbox's tick image has spaces in its class, so Tailwind never generates it; this draws the same tick until the primitive is fixed.
-const checkboxTick =
-  '[&_[data-slot=checkbox]]:after:bg-[url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2016%2016%27%20fill=%27none%27%20stroke=%27%230a0a0b%27%20stroke-width=%272.4%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3E%3Cpath%20d=%27m4%208.5%202.5%202.5L12%205.5%27/%3E%3C/svg%3E)]'
-
 export function MigrationPage() {
   const wizard = useWizard()
   const current = steps.findIndex(([id]) => id === wizard.step)
@@ -44,7 +41,7 @@ export function MigrationPage() {
   }, [])
 
   return (
-    <div className={cn('flex flex-col gap-6', checkboxTick)}>
+    <div className="flex flex-col gap-6">
       <PageHeader title="Migration" description="Bring in your Radarr, Sonarr and the rest of your stack. Your current apps are only read, never changed." />
       <nav aria-label="Migration steps" className="-mt-2">
         <ol className="flex items-center gap-6 border-b border-border">

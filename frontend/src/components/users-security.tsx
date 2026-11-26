@@ -3,6 +3,7 @@ import { CheckIcon, CopyIcon, PlusIcon } from 'lucide-react'
 import { FormError } from '@/components/auth-gate'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
 import { Callout, EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
@@ -14,7 +15,7 @@ import { SettingsSection } from '@/components/ui/settings-section'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { permissionSummary, roleName, useLoad, useRowFocus } from '@/components/users-data'
-import { Check, Expiry, FormDialog } from '@/components/users-shared'
+import { Expiry, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions, authApi, permissionGroup, permissionLabel, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -134,7 +135,7 @@ function CreateTokenDialog({ ownPermissions, onClose, onCreated }: {
                 <p className="text-[13px] text-muted-foreground">{group}</p>
                 <div className="flex flex-wrap gap-x-8 gap-y-2.5">
                   {ownPermissions.filter(key => permissionGroup(key) === group).map(key => (
-                    <Check
+                    <Checkbox
                       key={key}
                       label={permissionLabel(key).split(': ')[1] ?? key}
                       checked={selected.includes(key)}

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { PlusIcon } from 'lucide-react'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
@@ -10,7 +11,7 @@ import { List, ListRow } from '@/components/ui/list'
 import { Toolbar } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
 import { roleName, useLoad, useRowFocus } from '@/components/users-data'
-import { Check, FormDialog } from '@/components/users-shared'
+import { FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionGroup, type AuthUser, type Role } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -35,7 +36,7 @@ function RolePicker({ roles, selected, onChange }: { roles: Role[]; selected: st
       <legend className="mb-2 text-[13px] font-medium text-foreground/90">Roles</legend>
       <div className="divide-y divide-border rounded-lg border border-border">
         {roles.map(role => (
-          <Check
+          <Checkbox
             key={role.id}
             className="px-3 py-2.5"
             label={roleName(role.name)}
