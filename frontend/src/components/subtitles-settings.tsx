@@ -16,7 +16,7 @@ import { SaveBar } from '@/components/ui/save-bar'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
-import { BusyButton, languageList, languageName, languageOptions, plural } from '@/components/subtitles-ui'
+import { BusyButton, languageName, languageOptions, plural } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import {
@@ -328,7 +328,7 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
                 <ListRow
                   key={profile.id}
                   title={profile.name}
-                  subtitle={`${languageList(profile.languages.map((item) => ({ language: item.code, forced: item.forced, hi: item.hi })))} · stops after ${profile.cutoff}`}
+                  subtitle={`${profile.languages.map((item) => [languageName(item.code), item.forced && 'forced', item.hi && 'HI'].filter(Boolean).join(' + ')).join(', ')} · stops after ${profile.cutoff}`}
                   trailing={profile.id === (draft.defaultProfileId || profiles[0]?.id) ? <span className="text-faint-foreground">Used by default</span> : undefined}
                   chevron={canWrite}
                   onClick={canWrite ? () => setDialog({ profile, open: true, key: Date.now() }) : undefined}

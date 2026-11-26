@@ -158,6 +158,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
   const library = useMemo(() => items ?? [], [items])
   const videos = useMemo(() => new Map(library.map((item) => [`${item.video.kind}:${item.video.id}`, item.video])), [library])
   const jobFor = useMemo(() => new Map(running.map((job) => [`${job.videoKind}:${job.videoId}`, job])), [running])
+  const waitingJobs = useMemo(() => new Set(library.flatMap((item) => item.outputs.map((output) => output.jobId))), [library])
   const missing = useMemo(() => library.filter(isMissing), [library])
   const missingGroups = useMemo(() => groupBySeries(missing), [missing])
   const pendingReview = library.reduce((total, item) => total + item.outputs.length, 0)
@@ -464,7 +465,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
                 <List>
                   {[...running, ...jobs.filter((job) => !activeJob(job))].map((job) => (
                     <li key={job.id} className="px-4 py-3">
-                      <JobLine job={job} title={titleButton(job)} onCancel={canWrite ? () => void cancelJob(job) : undefined} />
+                      <JobLine job={job} title={titleButton(job)} waiting={waitingJobs.has(job.id)} onCancel={canWrite ? () => void cancelJob(job) : undefined} />
                     </li>
                   ))}
                 </List>

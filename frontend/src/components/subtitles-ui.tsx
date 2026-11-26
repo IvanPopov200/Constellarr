@@ -82,7 +82,7 @@ export function signed(value: number) {
 }
 
 // Finished jobs only carry the server's free-form detail, so the figures worth showing are read out of it.
-function jobResult(job: SubtitleJob) {
+function jobResult(job: SubtitleJob, waiting: boolean) {
   const { detail } = job
   const offset = /shifted every cue by (-?[\d.]+)s/.exec(detail)
   const fps = /from ([\d.]+) fps to ([\d.]+) fps/.exec(detail)
@@ -96,7 +96,7 @@ function jobResult(job: SubtitleJob) {
     aligned && (/\.(srt|ass|ssa|vtt|sub)$/i.test(aligned[1]) ? 'matched to another subtitle' : 'matched to the audio'),
     cues && plural(Number(cues[1]), 'cue'),
     job.kind === 'extract' && track && `track ${track[1]}`,
-    detail.includes('review output') && 'ready to review',
+    waiting && 'ready to review',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -212,7 +212,7 @@ export function VideoRow({
 }
 
 // Running or finished work, with live progress and a cancel action while it runs.
-export function JobLine({ job, title, onCancel }: { job: SubtitleJob; title?: ReactNode; onCancel?: () => void }) {
+export function JobLine({ job, title, waiting = false, onCancel }: { job: SubtitleJob; title?: ReactNode; waiting?: boolean; onCancel?: () => void }) {
   const running = activeJob(job)
   const failed = job.status === 'failed'
   const state = running
@@ -223,7 +223,7 @@ export function JobLine({ job, title, onCancel }: { job: SubtitleJob; title?: Re
         ? 'Cancelled'
         : (jobDoneLabels[job.kind] ?? 'Done')
   // While a job runs the label and progress say enough; afterwards the line holds the result or the reason it failed.
-  const detail = running || job.status === 'cancelled' ? '' : failed ? (job.error || job.detail).replace(/^subtitles:\s*/, '') : jobResult(job)
+  const detail = running || job.status === 'cancelled' ? '' : failed ? (job.error || job.detail).replace(/^subtitles:\s*/, '') : jobResult(job, waiting)
   const line = title ? [state, detail].filter(Boolean).join(failed ? ': ' : ' · ') : detail
   return (
     <div className="space-y-2">
@@ -250,18 +250,20 @@ export function JobLine({ job, title, onCancel }: { job: SubtitleJob; title?: Re
   )
 }
 
+// What happened, to which video and language; the server's message is shown only when it explains a failure.
 export function HistoryRow({ entry, title }: { entry: SubtitleHistoryEntry; title?: string }) {
+  const action = historyActionLabels[entry.action] ?? entry.action
+  const failed = entry.action.includes('failed')
   return (
-    <li className="flex items-baseline gap-3 py-2.5 text-[13px]">
-      <span className={cn('w-32 shrink-0 font-medium', entry.action.includes('failed') && 'text-destructive')}>
-        {historyActionLabels[entry.action] ?? entry.action}
-      </span>
-      <span className="min-w-0 flex-1 break-words text-muted-foreground">
-        {title && <span className="text-foreground/90">{title} · </span>}
-        {entry.language && `${languageName(entry.language)} · `}
-        {entry.message}
-      </span>
-      <time title={absoluteTime(entry.createdAt)} className="figures shrink-0 text-xs text-faint-foreground">
+    <li className="flex items-start gap-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13.5px] font-medium">{title ?? action}</p>
+        <p className={cn('mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>
+          {[title && action, entry.language && languageName(entry.language)].filter(Boolean).join(' · ')}
+          {failed && entry.message && `: ${entry.message}`}
+        </p>
+      </div>
+      <time title={absoluteTime(entry.createdAt)} className="figures shrink-0 pt-0.5 text-xs text-faint-foreground">
         {relativeTime(entry.createdAt)}
       </time>
     </li>
