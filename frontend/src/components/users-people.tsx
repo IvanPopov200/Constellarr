@@ -1,171 +1,161 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { UserPlusIcon, UsersIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { useState, type FormEvent } from 'react'
+import { PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Callout, EmptyState, ErrorNote, Spinner } from '@/components/ui/feedback'
+import { ConfirmDialog } from '@/components/ui/confirm'
+import { EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { List, ListRow } from '@/components/ui/list'
 import { Toolbar } from '@/components/ui/page'
-import { Avatar, FormDialog, LoadingRows } from '@/components/users-shared'
-import { ConfirmDialog } from '@/components/ui/confirm'
+import { toast } from '@/components/ui/toast'
+import { useLoad } from '@/components/users-data'
+import { Avatar, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
-import { authApi, type AuthUser, type Role } from '@/lib/auth-api'
+import { authApi, permissionGroup, type AuthUser, type Role } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge } from '@/lib/format'
 
+const loadPeople = (signal: AbortSignal) => Promise.all([authApi.listUsers(signal), authApi.listRoles(signal)])
+
 function roleIdsFor(person: AuthUser, roles: Role[]) {
   const byName = new Map(roles.map(role => [role.name.toLowerCase(), role.id]))
-  return person.roles
-    .map(name => byName.get(name.toLowerCase()))
-    .filter((id): id is string => Boolean(id))
+  return person.roles.map(name => byName.get(name.toLowerCase())).filter((id): id is string => Boolean(id))
 }
 
-function RolePicker({ roles, selected, onChange }: {
-  roles: Role[]
-  selected: string[]
-  onChange: (next: string[]) => void
-}) {
-  function toggle(id: string) {
-    onChange(selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id])
-  }
+// What a role covers, in the words of its permission areas.
+function roleScope(role: Role) {
+  const groups = [...new Set(role.permissions.map(permissionGroup))]
+  return groups.length ? groups.join(', ') : 'No permissions'
+}
 
+function RolePicker({ roles, selected, onChange }: { roles: Role[]; selected: string[]; onChange: (next: string[]) => void }) {
   return (
-    <div className="well divide-y divide-border">
-      {roles.map(role => (
-        <Checkbox
-          key={role.id}
-          className="px-3 py-2.5"
-          checked={selected.includes(role.id)}
-          onChange={() => toggle(role.id)}
-          label={
-            <span className="flex flex-wrap items-center gap-2">
-              {role.name}
-              <Badge variant={role.builtin ? 'secondary' : 'outline'}>{role.builtin ? 'Built-in' : 'Custom'}</Badge>
-            </span>
-          }
-        />
-      ))}
-      {roles.length === 0 && <p className="p-3 text-[13px] text-muted-foreground">No roles are available.</p>}
-    </div>
+    <fieldset className="min-w-0">
+      <legend className="mb-2 text-[13px] font-medium text-foreground/90">Roles</legend>
+      <div className="divide-y divide-border rounded-lg border border-border">
+        {roles.map(role => (
+          <Checkbox
+            key={role.id}
+            className="px-3 py-2.5"
+            label={<span className="capitalize">{role.name}</span>}
+            description={roleScope(role)}
+            checked={selected.includes(role.id)}
+            onChange={() => onChange(selected.includes(role.id) ? selected.filter(item => item !== role.id) : [...selected, role.id])}
+          />
+        ))}
+      </div>
+      {selected.length === 0 && <p className="mt-2 text-xs text-signal">Without a role the account can sign in but do nothing.</p>}
+    </fieldset>
   )
 }
 
-function CreateUserDialog({ roles, onClose, onCreated }: {
+function AccountDialog({ person, roles, self, onClose, onChange, onSaved, onDeleted, onReset }: {
+  person: AuthUser | null
   roles: Role[]
+  self: boolean
   onClose: () => void
-  onCreated: (user: AuthUser) => void
+  onChange: (user: AuthUser) => void
+  onSaved: (user: AuthUser, created: boolean) => void
+  onDeleted: (user: AuthUser) => void
+  onReset: (user: AuthUser) => void
 }) {
-  const [name, setName] = useState('')
+  const viewer = roles.find(role => role.name.toLowerCase() === 'viewer')
+  const [name, setName] = useState(person?.name ?? '')
   const [password, setPassword] = useState('')
-  const [selected, setSelected] = useState<string[]>([])
+  const [selected, setSelected] = useState(() => (person ? roleIdsFor(person, roles) : viewer ? [viewer.id] : []))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const changed = !person || name.trim() !== person.name || selected.join() !== roleIdsFor(person, roles).join()
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (name.trim().length < 2) {
-      setError('Choose a name of at least 2 characters.')
-      return
-    }
-    if (password.length < 8) {
-      setError('Use a password of at least 8 characters.')
-      return
-    }
+    if (name.trim().length < 2) return setError('Use a name of at least 2 characters.')
+    if (!person && password.length < 8) return setError('Use a password of at least 8 characters.')
     setBusy(true)
     setError('')
     try {
-      onCreated(await authApi.createUser({ name: name.trim(), password, active: true, roles: selected }))
+      const body = { name: name.trim(), roles: selected }
+      onSaved(person ? await authApi.updateUser(person.id, body) : await authApi.createUser({ ...body, password, active: true }), !person)
     } catch (cause) {
       setError(errorMessage(cause))
       setBusy(false)
     }
   }
 
-  return (
-    <FormDialog
-      id="create-user-form"
-      title="Create account"
-      description="The account can sign in immediately with this password."
-      busy={busy}
-      error={error}
-      submitLabel="Create account"
-      busyLabel="Creating…"
-      onSubmit={submit}
-      onClose={onClose}
-    >
-      <Field label="Name" htmlFor="new-user-name" hint="Used to sign in and shown beside their activity.">
-        <Input id="new-user-name" value={name} onChange={event => setName(event.target.value)} autoComplete="off" required />
-      </Field>
-      <Field label="Password" htmlFor="new-user-password" hint="At least 8 characters. Share it through a secure channel.">
-        <Input id="new-user-password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" required />
-      </Field>
-      <fieldset className="min-w-0 space-y-1.5">
-        <legend className="mb-1.5 text-[13px] font-semibold text-foreground/90">Roles</legend>
-        <RolePicker roles={roles} selected={selected} onChange={setSelected} />
-        <p className="text-xs text-muted-foreground">Accounts without a role can sign in but have no permissions.</p>
-      </fieldset>
-    </FormDialog>
-  )
-}
-
-function EditUserDialog({ user, roles, onClose, onSaved }: {
-  user: AuthUser
-  roles: Role[]
-  onClose: () => void
-  onSaved: (user: AuthUser) => void
-}) {
-  const [name, setName] = useState(user.name)
-  const [selected, setSelected] = useState(() => roleIdsFor(user, roles))
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    if (name.trim().length < 2) {
-      setError('Enter a name of at least 2 characters.')
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      onSaved(await authApi.updateUser(user.id, { name: name.trim(), roles: selected }))
-    } catch (cause) {
-      setError(errorMessage(cause))
-      setBusy(false)
-    }
+  async function setActive(active: boolean) {
+    if (!person) return
+    onChange(await authApi.updateUser(person.id, { active }))
+    toast(active ? `${person.name} can sign in again` : `${person.name} is disabled and signed out`)
   }
 
   return (
     <FormDialog
-      id="edit-user-form"
-      title={`Edit ${user.name}`}
-      description="Change the account name or assigned roles."
+      id="account-form"
+      title={person ? person.name : 'New account'}
       busy={busy}
       error={error}
-      submitLabel="Save changes"
-      busyLabel="Saving…"
+      submitLabel={person ? 'Save' : 'Create account'}
+      canSubmit={changed}
       onSubmit={submit}
       onClose={onClose}
     >
-      <Field label="Name" htmlFor="edit-user-name">
-        <Input id="edit-user-name" value={name} onChange={event => setName(event.target.value)} required />
-      </Field>
-      <fieldset className="min-w-0 space-y-1.5">
-        <legend className="mb-1.5 text-[13px] font-semibold text-foreground/90">Roles</legend>
-        <RolePicker roles={roles} selected={selected} onChange={setSelected} />
-        <p className="text-xs text-muted-foreground">Roles carry the permissions this account receives.</p>
-      </fieldset>
+      <div className={person ? undefined : 'grid gap-4 sm:grid-cols-2'}>
+        <Field label="Name" htmlFor="account-name" hint={person ? undefined : 'Used to sign in.'}>
+          <Input id="account-name" value={name} autoFocus={!person} autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
+        </Field>
+        {!person && (
+          <Field label="Password" htmlFor="account-password" hint="At least 8 characters.">
+            <Input id="account-password" type="password" value={password} autoComplete="new-password" onChange={event => setPassword(event.target.value)} />
+          </Field>
+        )}
+      </div>
+      <RolePicker roles={roles} selected={selected} onChange={setSelected} />
+      {person && !self && (
+        <List>
+          <ListRow
+            title="Password"
+            subtitle="Set a new one and sign them out."
+            trailing={<Button type="button" variant="outline" size="sm" onClick={() => onReset(person)}>Reset</Button>}
+          />
+          <ListRow
+            title={person.active ? 'Sign-in allowed' : 'Disabled'}
+            subtitle={person.active ? `Last signed in ${person.lastLoginAt ? formatAge(person.lastLoginAt) : 'never'}.` : 'This account cannot sign in.'}
+            trailing={person.active ? (
+              <ConfirmDialog
+                trigger={<Button type="button" variant="outline" size="sm">Disable</Button>}
+                title={`Disable ${person.name}?`}
+                description="They are signed out everywhere and their API tokens stop working. Enabling the account later does not restore the tokens."
+                confirmLabel="Disable"
+                onConfirm={() => setActive(false)}
+              />
+            ) : (
+              <Button type="button" variant="outline" size="sm" onClick={() => setActive(true).catch(cause => toast(errorMessage(cause), { tone: 'error' }))}>Enable</Button>
+            )}
+          />
+          <ListRow
+            title="Delete account"
+            subtitle="Removes the account and its tokens."
+            trailing={
+              <ConfirmDialog
+                trigger={<Button type="button" variant="destructive" size="sm">Delete</Button>}
+                title={`Delete ${person.name}?`}
+                description="Their sessions and API tokens stop working immediately. This cannot be undone."
+                confirmLabel="Delete"
+                onConfirm={async () => {
+                  await authApi.deleteUser(person.id)
+                  onDeleted(person)
+                }}
+              />
+            }
+          />
+        </List>
+      )}
     </FormDialog>
   )
 }
 
-function ResetPasswordDialog({ user, onClose, onDone }: {
-  user: AuthUser
-  onClose: () => void
-  onDone: () => void
-}) {
+function ResetPasswordDialog({ user, onClose }: { user: AuthUser; onClose: () => void }) {
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
@@ -173,19 +163,14 @@ function ResetPasswordDialog({ user, onClose, onDone }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (password.length < 8) {
-      setError('Use a password of at least 8 characters.')
-      return
-    }
-    if (password !== confirm) {
-      setError('The passwords do not match.')
-      return
-    }
+    if (password.length < 8) return setError('Use a password of at least 8 characters.')
+    if (password !== confirm) return setError('The passwords do not match.')
     setBusy(true)
     setError('')
     try {
       await authApi.resetUserPassword(user.id, password)
-      onDone()
+      toast(`Password reset for ${user.name}`, { tone: 'success' })
+      onClose()
     } catch (cause) {
       setError(errorMessage(cause))
       setBusy(false)
@@ -196,36 +181,19 @@ function ResetPasswordDialog({ user, onClose, onDone }: {
     <FormDialog
       id="reset-password-form"
       title={`Reset password for ${user.name}`}
-      description="Set a new password and share it with the account owner."
+      description="Their sessions and API tokens stop working immediately. Share the new password through a secure channel."
       busy={busy}
       error={error}
       submitLabel="Reset password"
-      busyLabel="Resetting…"
       destructive
       onSubmit={submit}
       onClose={onClose}
     >
-      <Callout tone="warning">Every signed-in session and API token for this account stops working immediately.</Callout>
       <Field label="New password" htmlFor="reset-user-password" hint="At least 8 characters.">
-        <Input
-          id="reset-user-password"
-          type="password"
-          value={password}
-          onChange={event => setPassword(event.target.value)}
-          autoComplete="new-password"
-          autoFocus
-          required
-        />
+        <Input id="reset-user-password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" autoFocus />
       </Field>
       <Field label="Confirm new password" htmlFor="reset-user-confirm">
-        <Input
-          id="reset-user-confirm"
-          type="password"
-          value={confirm}
-          onChange={event => setConfirm(event.target.value)}
-          autoComplete="new-password"
-          required
-        />
+        <Input id="reset-user-confirm" type="password" value={confirm} onChange={event => setConfirm(event.target.value)} autoComplete="new-password" />
       </Field>
     </FormDialog>
   )
@@ -233,189 +201,79 @@ function ResetPasswordDialog({ user, onClose, onDone }: {
 
 export function UsersPeople({ currentUserId }: { currentUserId: string }) {
   const { refresh } = useAuth()
-  const [users, setUsers] = useState<AuthUser[] | null>(null)
-  const [roles, setRoles] = useState<Role[]>([])
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  const [creating, setCreating] = useState(false)
-  const [editing, setEditing] = useState<AuthUser | null>(null)
+  const { data, setData, error, retry } = useLoad(loadPeople)
+  const [editing, setEditing] = useState<AuthUser | 'new' | null>(null)
   const [resetting, setResetting] = useState<AuthUser | null>(null)
-  const [pendingId, setPendingId] = useState('')
+  const [users, roles] = data ?? [null, []]
 
-  useEffect(() => {
-    const controller = new AbortController()
-    let active = true
-    void Promise.all([authApi.listUsers(controller.signal), authApi.listRoles(controller.signal)])
-      .then(([people, roleList]) => {
-        if (!active) return
-        setUsers(people)
-        setRoles(roleList)
-      })
-      .catch(cause => {
-        if (active && !controller.signal.aborted) setError(errorMessage(cause))
-      })
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [attempt])
-
-  function retry() {
-    setError('')
-    setAttempt(value => value + 1)
+  function apply(next: (list: AuthUser[]) => AuthUser[]) {
+    setData(current => (current ? [next(current[0]), current[1]] : current))
   }
 
-  function replaceUser(updated: AuthUser) {
-    setUsers(list => list?.map(item => (item.id === updated.id ? updated : item)) ?? null)
-    if (updated.id === currentUserId) void refresh().catch(() => undefined)
-  }
-
-  async function toggleActive(person: AuthUser) {
-    setPendingId(person.id)
-    setError('')
-    setNotice('')
-    try {
-      replaceUser(await authApi.updateUser(person.id, { active: !person.active }))
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setPendingId('')
-    }
+  function replace(user: AuthUser) {
+    apply(list => list.map(item => (item.id === user.id ? user : item)))
+    if (user.id === currentUserId) void refresh().catch(() => undefined)
   }
 
   return (
     <div className="space-y-4">
       <Toolbar className="justify-between">
-        <p className="text-[13px] text-muted-foreground">
-          {users ? `${users.length} ${users.length === 1 ? 'account' : 'accounts'}` : 'Loading accounts…'}
-        </p>
-        <Button onClick={() => setCreating(true)} disabled={roles.length === 0}>
-          <UserPlusIcon data-icon="inline-start" />
-          Create account
+        <p className="figures text-[13px] text-muted-foreground">{users ? `${users.length} ${users.length === 1 ? 'account' : 'accounts'}` : ''}</p>
+        <Button size="sm" onClick={() => setEditing('new')} disabled={!data}>
+          <PlusIcon data-icon="inline-start" />
+          New account
         </Button>
       </Toolbar>
 
-      {notice && <Callout tone="success">{notice}</Callout>}
       {error && <ErrorNote onRetry={retry}>{error}</ErrorNote>}
-
-      {!users && !error && <LoadingRows label="Loading accounts…" />}
-      {users && users.length === 0 && (
-        <EmptyState
-          icon={UsersIcon}
-          title="No accounts yet"
-          description="Create an account to give someone access to this server."
-          action={<Button onClick={() => setCreating(true)} disabled={roles.length === 0}>Create account</Button>}
-        />
-      )}
+      {!users && !error && <SkeletonRows rows={4} label="Loading accounts" />}
+      {users?.length === 0 && <EmptyState compact title="No accounts yet" description="Create one to give someone access to this server." />}
 
       {users && users.length > 0 && (
-        <Card className="gap-0 py-0">
-          <ul className="divide-y divide-border">
-            {users.map(person => (
-              <li key={person.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
-                <Avatar name={person.name} />
-                <div className="min-w-0 flex-1 basis-56">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <p className="truncate text-sm font-semibold">{person.name}</p>
-                    {person.id === currentUserId && <Badge variant="outline">You</Badge>}
-                    {!person.active && <Badge variant="destructive">Disabled</Badge>}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    {person.roles.length ? person.roles.map(role => <Badge key={role} variant="secondary">{role}</Badge>) : <span>No role</span>}
-                    <span>{person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in'}</span>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button variant="outline" size="sm" onClick={() => setEditing(person)} disabled={roles.length === 0}>
-                    Edit
-                  </Button>
-                  {person.id !== currentUserId && (
-                    <>
-                      {person.active ? (
-                        <ConfirmDialog
-                          trigger={
-                            <Button variant="ghost" size="sm" disabled={pendingId === person.id}>
-                              {pendingId === person.id && <Spinner className="text-current" />}
-                              Disable
-                            </Button>
-                          }
-                          title="Disable account"
-                          description={`Disable ${person.name}? They are signed out everywhere and their API tokens stop working immediately. Re-enabling the account does not bring those tokens back.`}
-                          confirmLabel="Disable account"
-                          onConfirm={async () => {
-                            replaceUser(await authApi.updateUser(person.id, { active: false }))
-                            setNotice(`${person.name} is disabled and signed out everywhere.`)
-                          }}
-                        />
-                      ) : (
-                        <Button variant="ghost" size="sm" disabled={pendingId === person.id} onClick={() => void toggleActive(person)}>
-                          {pendingId === person.id && <Spinner className="text-current" />}
-                          Enable
-                        </Button>
-                      )}
-                      <Button variant="ghost" size="sm" onClick={() => setResetting(person)}>
-                        Reset password
-                      </Button>
-                      <ConfirmDialog
-                        trigger={
-                          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
-                            Delete
-                          </Button>
-                        }
-                        title="Delete account"
-                        description={`Delete ${person.name}? Their sessions and API tokens stop working immediately. This cannot be undone.`}
-                        confirmLabel="Delete account"
-                        onConfirm={async () => {
-                          await authApi.deleteUser(person.id)
-                          setUsers(list => list?.filter(item => item.id !== person.id) ?? null)
-                          setNotice('Account deleted.')
-                        }}
-                      />
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        <List>
+          {users.map(person => (
+            <ListRow
+              key={person.id}
+              leading={<Avatar name={person.name} className={person.active ? undefined : 'opacity-50'} />}
+              title={person.name}
+              subtitle={[person.id === currentUserId && 'You', person.roles.join(', ') || 'No role', person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in'].filter(Boolean).join(' · ')}
+              trailing={!person.active && <span className="text-destructive">Disabled</span>}
+              chevron
+              onClick={() => setEditing(person)}
+            />
+          ))}
+        </List>
       )}
 
-      {creating && (
-        <CreateUserDialog
-          roles={roles}
-          onClose={() => setCreating(false)}
-          onCreated={created => {
-            setUsers(list => (list ? [...list, created] : [created]))
-            setCreating(false)
-            setNotice('Account created.')
-          }}
-        />
-      )}
       {editing && (
-        <EditUserDialog
-          key={editing.id}
-          user={editing}
+        <AccountDialog
+          key={editing === 'new' ? 'new' : editing.id}
+          person={editing === 'new' ? null : editing}
           roles={roles}
+          self={editing !== 'new' && editing.id === currentUserId}
           onClose={() => setEditing(null)}
-          onSaved={saved => {
-            replaceUser(saved)
+          onChange={changed => {
+            replace(changed)
+            setEditing(changed)
+          }}
+          onSaved={(saved, created) => {
+            if (created) apply(list => [...list, saved])
+            else replace(saved)
             setEditing(null)
-            setNotice('Account updated.')
+            if (created) toast(`${saved.name} can now sign in`, { tone: 'success' })
+          }}
+          onDeleted={deleted => {
+            apply(list => list.filter(item => item.id !== deleted.id))
+            setEditing(null)
+            toast(`${deleted.name} deleted`)
+          }}
+          onReset={person => {
+            setEditing(null)
+            setResetting(person)
           }}
         />
       )}
-      {resetting && (
-        <ResetPasswordDialog
-          key={resetting.id}
-          user={resetting}
-          onClose={() => setResetting(null)}
-          onDone={() => {
-            setNotice(`Password reset for ${resetting.name}. Their previous sessions and tokens no longer work.`)
-            setResetting(null)
-          }}
-        />
-      )}
+      {resetting && <ResetPasswordDialog key={resetting.id} user={resetting} onClose={() => setResetting(null)} />}
     </div>
   )
 }
