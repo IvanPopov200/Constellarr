@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { EyeIcon, EyeOffIcon } from 'lucide-react'
 import { AuthCard, FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const passwordRef = useRef<HTMLInputElement>(null)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -34,6 +35,11 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
     } catch (cause) {
       setError(errorMessage(cause))
       setBusy(false)
+      // Selecting the password lets the next attempt be typed straight over it.
+      requestAnimationFrame(() => {
+        passwordRef.current?.focus()
+        passwordRef.current?.select()
+      })
     }
   }
 
@@ -60,6 +66,7 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
           <div className="relative">
             <Input
               id="login-password"
+              ref={passwordRef}
               type={visible ? 'text' : 'password'}
               value={password}
               onChange={(event) => {
@@ -89,7 +96,7 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
           <span className={busy ? 'invisible' : undefined}>Sign in</span>
           {busy && <Spinner className="absolute text-current" />}
         </Button>
-        <p className="text-[13px] leading-relaxed text-muted-foreground">Forgot your password? Another administrator can reset it in Users & access.</p>
+        {error && <p className="text-[13px] leading-relaxed text-muted-foreground">Forgot your password? Another administrator can reset it in Users & access.</p>}
       </form>
     </AuthCard>
   )
