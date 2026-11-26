@@ -33,31 +33,35 @@ export function ShortcutHint({ className }: { className?: string }) {
 }
 
 
-// Last library index, shown instantly on the next open while a fresh copy loads.
-let cachedLibrary: Entry[] = []
+// Last library index, reused for a minute (or until a library page reports a change) and shown at once on the next open.
+const library = { items: [] as Entry[], loadedAt: 0 }
+const invalidate = () => (library.loadedAt = 0)
+window.addEventListener('movies-changed', invalidate)
+window.addEventListener('tv-changed', invalidate)
 
+// Titles match on their name or year only, so typing "movie" doesn't return the whole library.
 function score(entry: Entry, query: string) {
   const label = entry.label.toLowerCase()
   if (label.startsWith(query)) return 3
   if (label.includes(query)) return 2
-  if (`${entry.hint} ${entry.keywords ?? ''}`.toLowerCase().includes(query)) return 1
+  if (entry.keywords?.toLowerCase().includes(query)) return 1
   return 0
 }
 
 function useLibraryIndex(enabled: boolean) {
-  const [state, setState] = useState({ items: cachedLibrary, loading: enabled })
+  const [state, setState] = useState({ items: library.items, loading: enabled && library.items.length === 0 })
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || Date.now() - library.loadedAt < 60_000) return
     const controller = new AbortController()
     void Promise.allSettled([moviesApi.list(controller.signal), tvApi.list(controller.signal), musicApi.artists(controller.signal)]).then(([movies, series, artists]) => {
       if (controller.signal.aborted) return
       const year = (value: number) => (value ? ` · ${value}` : '')
       const items: Entry[] = [
-        ...(movies.status === 'fulfilled' ? movies.value : []).map((movie) => ({ id: `movie-${movie.id}`, label: movie.metadata.title, hint: `Movie${year(movie.metadata.year)}`, href: itemLink('movies', movie.id), group: 'Library', poster: { src: movie.metadata.poster, kind: 'movie' as const } })),
-        ...(series.status === 'fulfilled' ? series.value : []).map((show) => ({ id: `tv-${show.id}`, label: show.metadata.title, hint: `Series${year(show.metadata.year)}`, href: itemLink('tv-shows', show.id), group: 'Library', poster: { src: show.metadata.poster, kind: 'tv' as const } })),
-        ...(artists.status === 'fulfilled' ? artists.value : []).map((artist) => ({ id: `artist-${artist.id}`, label: artist.name, hint: 'Artist', href: itemLink('music', artist.id), group: 'Library', poster: { src: '', kind: 'music' as const } })),
+        ...(movies.status === 'fulfilled' ? movies.value : []).map((movie) => ({ id: `movie-${movie.id}`, label: movie.metadata.title, hint: `Movie${year(movie.metadata.year)}`, keywords: String(movie.metadata.year || ''), href: itemLink('movies', movie.id), group: 'Titles', poster: { src: movie.metadata.poster, kind: 'movie' as const } })),
+        ...(series.status === 'fulfilled' ? series.value : []).map((show) => ({ id: `tv-${show.id}`, label: show.metadata.title, hint: `Series${year(show.metadata.year)}`, keywords: String(show.metadata.year || ''), href: itemLink('tv-shows', show.id), group: 'Titles', poster: { src: show.metadata.poster, kind: 'tv' as const } })),
+        ...(artists.status === 'fulfilled' ? artists.value : []).map((artist) => ({ id: `artist-${artist.id}`, label: artist.name, hint: 'Artist', href: itemLink('music', artist.id), group: 'Titles', poster: { src: '', kind: 'music' as const } })),
       ]
-      cachedLibrary = items
+      Object.assign(library, { items, loadedAt: [movies, series, artists].every((result) => result.status === 'fulfilled') ? Date.now() : 0 })
       setState({ items, loading: false })
     })
     return () => controller.abort()
@@ -67,14 +71,22 @@ function useLibraryIndex(enabled: boolean) {
 
 function useActions(): Entry[] {
   const { can, logout } = useAuth()
+  const canPause = can('downloads.write')
+  const [paused, setPaused] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!canPause) return
+    const controller = new AbortController()
+    api.getDownloadPolicy(controller.signal).then((snapshot) => setPaused(snapshot.config.paused), () => {})
+    return () => controller.abort()
+  }, [canPause])
   const entries: Entry[] = []
   const action = (id: string, label: string, icon: LucideIcon, run: () => Promise<unknown>, keywords = '') => entries.push({ id, label, hint: 'Action', group: 'Actions', icon, run, keywords })
-  if (can('downloads.write')) {
-    action('pause-all', 'Pause all downloads', PauseIcon, () => api.pauseAllDownloads().then(() => toast('Downloads paused')), 'stop hold queue')
-    action('resume-all', 'Resume all downloads', PlayIcon, () => api.resumeAllDownloads().then(() => toast('Downloads resumed')), 'start continue queue')
-  }
+  // The shared transfer policy holds Usenet and torrent downloads alike; seeding continues.
+  if (canPause && paused !== true) action('pause-all', 'Pause all downloads', PauseIcon, () => api.pauseAllDownloads().then(() => toast('Downloads paused')), 'stop hold queue usenet torrents')
+  if (canPause && paused !== false) action('resume-all', 'Resume all downloads', PlayIcon, () => api.resumeAllDownloads().then(() => toast('Downloads resumed')), 'start continue queue usenet torrents')
   if (can('settings.write')) {
     action('test-sources', 'Test indexer and Usenet', PlugZapIcon, async () => {
+      toast('Testing indexer and Usenet…')
       const result = await api.testSources()
       const failures = [result.indexer.ok ? '' : `Indexer: ${result.indexer.error ?? 'failed'}`, result.usenet.ok ? '' : `Usenet: ${result.usenet.error ?? 'failed'}`].filter(Boolean)
       if (failures.length) toast(failures.join(' · '), { tone: 'error' })
@@ -90,7 +102,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
   const listRef = useRef<HTMLUListElement>(null)
-  const library = useLibraryIndex(can('library.read'))
+  const index = useLibraryIndex(can('library.read'))
   const actions = useActions()
 
   const pages = useMemo<Entry[]>(
@@ -102,7 +114,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
             label: routes[route].label,
             hint: groupOf(route),
             href: `#${route}`,
-            group: group.label || 'Pages',
+            group: group.label || 'Go to',
             icon: routes[route].icon,
             keywords: routes[route].keywords,
           })),
@@ -112,15 +124,17 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
   )
 
   const needle = query.trim().toLowerCase()
+  // Searching flattens pages into one group listed first, then actions, then titles; each ranked by how well it matches.
   const results = useMemo(() => {
     if (!needle) return [...pages, ...actions]
-    return [...pages, ...actions, ...library.items]
-      .map((entry) => ({ entry, rank: score(entry, needle) }))
-      .filter((item) => item.rank > 0)
-      .sort((left, right) => right.rank - left.rank)
-      .slice(0, 40)
-      .map((item) => item.entry)
-  }, [actions, library.items, needle, pages])
+    const ranked = (entries: Entry[], group?: string) =>
+      entries
+        .map((entry) => ({ entry: group ? { ...entry, group } : entry, rank: score(entry, needle) }))
+        .filter((item) => item.rank > 0)
+        .sort((left, right) => right.rank - left.rank)
+        .map((item) => item.entry)
+    return [...ranked(pages, 'Pages'), ...ranked(actions), ...ranked(index.items).slice(0, 30)]
+  }, [actions, index.items, needle, pages])
 
   const active = Math.min(cursor, Math.max(0, results.length - 1))
 
@@ -169,12 +183,12 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
           placeholder="Search pages, titles, and actions"
           className="h-13 min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-faint-foreground"
         />
-        {library.loading && needle && <Spinner />}
+        {index.loading && needle && <Spinner />}
       </div>
       <ul ref={listRef} id="command-results" role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
         {results.length === 0 && (
           <li role="presentation" className="px-3 py-6 text-[13.5px] text-muted-foreground">
-            {library.loading ? 'Searching your library…' : `Nothing matches “${query.trim()}”.`}
+            {index.loading ? 'Searching your library…' : `Nothing matches “${query.trim()}”.`}
           </li>
         )}
         {groups.map((group) => (
