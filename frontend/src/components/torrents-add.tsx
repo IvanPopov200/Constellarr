@@ -15,20 +15,25 @@ import { fileToBase64, magnetIsValid, torrentName } from '@/components/torrents-
 // Paste a magnet, pick a .torrent file, or drop one anywhere on the dialog.
 export function AddTorrentDialog({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (job: TorrentJob) => void }) {
   const [magnet, setMagnet] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [magnetError, setMagnetError] = useState<string | null>(null)
+  const [fileError, setFileError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'magnet' | 'file' | null>(null)
   const [dragging, setDragging] = useState(false)
 
   const close = () => {
     if (busy) return
     setMagnet('')
-    setError(null)
+    setMagnetError(null)
+    setFileError(null)
+    setDragging(false)
     onClose()
   }
 
   const add = async (kind: 'magnet' | 'file', input: () => Promise<TorrentAddInput>) => {
+    const setError = kind === 'magnet' ? setMagnetError : setFileError
     setBusy(kind)
-    setError(null)
+    setMagnetError(null)
+    setFileError(null)
     try {
       const job = await torrentsApi.add(await input())
       onAdded(job)
@@ -44,13 +49,13 @@ export function AddTorrentDialog({ open, onClose, onAdded }: { open: boolean; on
 
   const addFile = (file: File | undefined) => {
     if (!file) return
-    if (!file.name.endsWith('.torrent')) return setError('Choose a .torrent file.')
+    if (!/\.torrent$/i.test(file.name)) return setFileError(`${file.name} is not a .torrent file.`)
     void add('file', async () => ({ torrent: await fileToBase64(file), filename: file.name }))
   }
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!magnetIsValid(magnet)) return setError('That is not a magnet link. It starts with magnet:?xt=urn:btih:')
+    if (!magnetIsValid(magnet)) return setMagnetError('That is not a magnet link. It starts with magnet:?xt=urn:btih:')
     void add('magnet', async () => ({ magnet: magnet.trim() }))
   }
 
@@ -85,41 +90,48 @@ export function AddTorrentDialog({ open, onClose, onAdded }: { open: boolean; on
           event.preventDefault()
           setDragging(true)
         }}
-        onDragLeave={() => setDragging(false)}
+        onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setDragging(false)}
         onDrop={drop}
         className={cn('-m-2 space-y-5 rounded-xl p-2 transition-colors duration-150', dragging && 'bg-signal/[0.06] ring-1 ring-signal/50')}
       >
-        <Field label="Magnet link" error={error}>
+        <Field label="Magnet link" error={magnetError}>
           <Input
             autoFocus
             value={magnet}
             onChange={(event) => {
               setMagnet(event.target.value)
-              setError(null)
+              setMagnetError(null)
             }}
             placeholder="magnet:?xt=urn:btih:…"
             spellCheck={false}
             autoComplete="off"
           />
         </Field>
-        <div className="flex items-center gap-3 border-t border-border pt-5">
-          <Button asChild variant="outline" size="sm" className={cn('cursor-pointer has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-2 has-focus-visible:ring-offset-background', busy !== null && 'pointer-events-none opacity-40')}>
-            <label>
-              {busy === 'file' ? <Spinner className="text-current" /> : <UploadIcon data-icon="inline-start" aria-hidden="true" />}
-              Choose .torrent file
-              <input
-                type="file"
-                accept=".torrent,application/x-bittorrent"
-                className="sr-only"
-                disabled={busy !== null}
-                onChange={(event) => {
-                  addFile(event.target.files?.[0])
-                  event.target.value = ''
-                }}
-              />
-            </label>
-          </Button>
-          <span className="text-[13px] text-muted-foreground">or drop one here</span>
+        <div className="border-t border-border pt-5">
+          <div className="flex items-center gap-3">
+            <Button asChild variant="outline" size="sm" className={cn('cursor-pointer has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-2 has-focus-visible:ring-offset-background', busy !== null && 'pointer-events-none opacity-40')}>
+              <label>
+                {busy === 'file' ? <Spinner className="text-current" /> : <UploadIcon data-icon="inline-start" aria-hidden="true" />}
+                Choose .torrent file
+                <input
+                  type="file"
+                  accept=".torrent,application/x-bittorrent"
+                  className="sr-only"
+                  disabled={busy !== null}
+                  onChange={(event) => {
+                    addFile(event.target.files?.[0])
+                    event.target.value = ''
+                  }}
+                />
+              </label>
+            </Button>
+            <span className="text-[13px] text-muted-foreground">or drop one here</span>
+          </div>
+          {fileError && (
+            <p role="alert" className="mt-2 text-xs font-medium text-destructive [overflow-wrap:anywhere]">
+              {fileError}
+            </p>
+          )}
         </div>
       </form>
     </DialogShell>
