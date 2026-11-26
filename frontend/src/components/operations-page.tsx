@@ -1,25 +1,20 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ActivityIcon, AlertTriangleIcon, BellRingIcon, DatabaseIcon, GaugeIcon, HardDriveIcon, RefreshCwIcon } from 'lucide-react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { RefreshCwIcon } from 'lucide-react'
 import { AlertsPanel } from '@/components/operations-alerts-panel'
-import { CardHeading } from '@/components/settings-shared'
-import { Badge } from '@/components/ui/badge'
+import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
-import { PageHeader, StatTile } from '@/components/ui/page'
+import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { List, ListRow } from '@/components/ui/list'
+import { PageHeader, SectionHeader } from '@/components/ui/page'
+import { ProgressBar } from '@/components/ui/progress'
+import { Tabs, tabPanelProps } from '@/components/ui/tabs'
+import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { cn } from 'cn'
-import { operationsApi, type AlertSeverity, type OperationEvent, type OperationsStatus } from '@/lib/operations-api'
-import { routeIcons } from '@/lib/route-icons'
+import { operationsApi, ruleTitle, type AlertRule, type AlertSeverity, type OperationEvent, type OperationsStatus } from '@/lib/operations-api'
 
-const severityDots: Record<AlertSeverity, string> = {
-  info: 'bg-info',
-  warning: 'bg-warning',
-  critical: 'bg-destructive',
-}
-
-const severityBadges = { info: 'info', warning: 'warning', critical: 'destructive' } as const
+const severityTones = { info: 'info', warning: 'primary', critical: 'destructive' } as const satisfies Record<AlertSeverity, string>
 
 const eventKindLabels: Record<string, string> = {
   download_failed: 'Download failed',
@@ -28,60 +23,42 @@ const eventKindLabels: Record<string, string> = {
   backup: 'Backup',
   backup_failed: 'Backup failed',
   restore: 'Restore',
-  alert: 'Alert',
   notification_failed: 'Notification failed',
 }
 
-function eventKindLabel(kind: string) {
-  return eventKindLabels[kind] ?? (kind ? kind.replace(/_/g, ' ') : 'Event')
+const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+// Alert transitions are logged as "Alert <rule> is firing." or "Alert <rule> firing: <detail>".
+function describeEvent(event: OperationEvent) {
+  const alert = event.kind === 'alert' && event.message?.match(/^Alert (\S+) (?:is )?(firing|resolved)[.:]?\s*(.*)$/)
+  if (alert) return { label: `${ruleTitle(alert[1])} ${alert[2] === 'firing' ? 'started' : 'cleared'}`, detail: alert[3] }
+  return { label: eventKindLabels[event.kind] ?? (event.kind ? event.kind.replace(/_/g, ' ') : 'Event'), detail: event.message || event.source || '' }
 }
 
-function Figures({ items }: { items: { label: string; value: number; warn?: boolean }[] }) {
-  return (
-    <dl className="grid grid-cols-3 gap-4">
-      {items.map(({ label, value, warn }) => (
-        <div key={label}>
-          <dd className={cn('font-heading text-xl font-bold tabular-nums', warn && value > 0 && 'text-warning')}>{value}</dd>
-          <dt className="text-xs text-muted-foreground">{label}</dt>
-        </div>
-      ))}
-    </dl>
-  )
-}
+type Snapshot = { status: OperationsStatus; events: OperationEvent[]; alerts: AlertRule[]; at: number }
 
 export function OperationsPage() {
-  const [status, setStatus] = useState<OperationsStatus | null>(null)
-  const [events, setEvents] = useState<OperationEvent[]>([])
+  const { can } = useAuth()
+  const [tab, setTab] = useState<'overview' | 'alerts'>('overview')
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
   const load = useCallback(async (signal?: AbortSignal) => {
-    const [current, recent] = await Promise.all([operationsApi.status(signal), operationsApi.events(signal)])
-    if (signal?.aborted) return
-    setStatus(current)
-    setEvents(recent)
+    try {
+      const [status, events, live] = await Promise.all([operationsApi.status(signal), operationsApi.events(signal), operationsApi.alerts(signal)])
+      setSnapshot({ status, events, alerts: live.alerts, at: Date.now() })
+      setError('')
+    } catch (cause) {
+      if (!signal?.aborted) setError(errorMessage(cause))
+    }
   }, [])
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all([operationsApi.status(controller.signal), operationsApi.events(controller.signal)])
-      .then(([current, recent]) => {
-        if (controller.signal.aborted) return
-        setStatus(current)
-        setEvents(recent)
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    const timer = window.setInterval(() => {
-      load()
-        .then(() => setError(''))
-        .catch(() => undefined)
-    }, 15000)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set only after the fetches settle
+    void load(controller.signal)
+    const timer = window.setInterval(() => void load(controller.signal), 15000)
     return () => {
       window.clearInterval(timer)
       controller.abort()
@@ -90,23 +67,20 @@ export function OperationsPage() {
 
   async function refresh() {
     setRefreshing(true)
-    setError('')
-    try {
-      await load()
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setRefreshing(false)
-    }
+    await load()
+    setRefreshing(false)
   }
+
+  const tabs = [
+    { id: 'overview' as const, label: 'Overview' },
+    ...(can('settings.read') ? [{ id: 'alerts' as const, label: 'Alert rules' }] : []),
+  ]
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        eyebrow="Maintenance"
-        icon={routeIcons.system}
         title="System health"
-        description="Check server health, recent activity, and anything that needs attention."
+        description={snapshot && <Summary snapshot={snapshot} stale={Boolean(error)} />}
         actions={
           <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
             {refreshing ? <Spinner className="text-current" /> : <RefreshCwIcon data-icon="inline-start" />}
@@ -114,115 +88,172 @@ export function OperationsPage() {
           </Button>
         }
       />
+      {tabs.length > 1 && <Tabs label="System health" items={tabs} value={tab} onChange={setTab} idBase="system" className="-mt-2" />}
 
-      {error && <ErrorNote onRetry={() => void refresh()}>{error}</ErrorNote>}
-      {loading && !status && (
-        <div aria-busy="true" role="status" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-          <span className="sr-only">Loading server status…</span>
-          {[0, 1, 2, 3].map((tile) => <Skeleton key={tile} className="h-28 rounded-xl" />)}
+      <div {...tabPanelProps('system', 'overview', tab === 'overview')} className="flex flex-col gap-10">
+        {error && (
+          <ErrorNote onRetry={() => void refresh()}>
+            {snapshot ? `Can't reach the server. Showing what it reported at ${time(snapshot.at)}.` : error}
+          </ErrorNote>
+        )}
+        {snapshot ? <Overview snapshot={snapshot} /> : !error && <OverviewSkeleton />}
+      </div>
+      {tabs.length > 1 && (
+        <div {...tabPanelProps('system', 'alerts', tab === 'alerts')}>
+          <AlertsPanel />
         </div>
       )}
+    </div>
+  )
+}
 
-      {status && (
-        <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-            <StatTile
-              label="Database"
-              icon={DatabaseIcon}
-              value={status.database === 'connected' ? 'Connected' : 'Unavailable'}
-              tone={status.database === 'connected' ? 'success' : 'destructive'}
-              detail="Pool health checked every 15 seconds"
-            />
-            <StatTile
-              label="Data volume"
-              icon={HardDriveIcon}
-              value={status.storage.known ? `${formatBytes(status.storage.freeBytes)} free` : 'Unknown'}
-              tone={!status.storage.known ? 'default' : status.storage.usedPercent > 90 ? 'warning' : 'success'}
-              detail={
-                status.storage.known
-                  ? `${status.storage.usedPercent}% of ${formatBytes(status.storage.totalBytes)} used`
-                  : 'Storage could not be inspected'
-              }
-            />
-            <StatTile
-              label="Queues"
-              icon={ActivityIcon}
-              value={`${status.downloads.active + status.torrents.active} active`}
-              tone={status.downloads.failed + status.torrents.failed > 0 ? 'warning' : 'default'}
-              detail={`Usenet ${status.downloads.queued} queued · torrents ${status.torrents.queued} queued · ${status.torrents.seeding} seeding`}
-            />
-            <StatTile
-              label="Alerts"
-              icon={BellRingIcon}
-              value={status.alerts.firing > 0 ? `${status.alerts.firing} firing` : 'All clear'}
-              tone={status.alerts.firing > 0 ? 'destructive' : 'success'}
-              detail={`${status.alerts.total} rules configured`}
-            />
-          </div>
+function firingAlerts(alerts: AlertRule[]) {
+  return alerts.filter((alert) => alert.firing && alert.enabled)
+}
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <CardHeading icon={GaugeIcon} title="Library" description="What Constellarr is currently tracking." />
-              <CardContent className="gap-5">
-                <Figures
-                  items={[
-                    { label: 'Movies', value: status.library.movies },
-                    { label: 'Series', value: status.library.series },
-                    { label: 'Episodes', value: status.library.episodes },
-                    { label: 'Artists', value: status.library.artists },
-                    { label: 'Albums', value: status.library.albums },
-                    { label: 'Tracks', value: status.library.tracks },
-                  ]}
-                />
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  Prometheus metrics: <code>{status.metricsPath}</code>. Labels exclude titles, paths, and user names.
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeading icon={AlertTriangleIcon} title="Recorded failures" description="Since this database was created." />
-              <CardContent className="gap-5">
-                <Figures
-                  items={[
-                    { label: 'Downloads', value: status.failures.downloadFailures, warn: true },
-                    { label: 'Imports', value: status.failures.importErrors, warn: true },
-                    { label: 'Providers', value: status.failures.providerFailures, warn: true },
-                  ]}
-                />
-                <p className="text-xs leading-relaxed text-muted-foreground">Identical failures are stored once, so a repeating problem counts as one.</p>
-              </CardContent>
-            </Card>
-          </div>
-        </>
+function Summary({ snapshot, stale }: { snapshot: Snapshot; stale: boolean }) {
+  const firing = firingAlerts(snapshot.alerts).length
+  const down = snapshot.status.database !== 'connected'
+  const tone = stale || down ? 'destructive' : firing > 0 ? 'primary' : 'success'
+  const text = stale ? 'Not responding' : down ? 'Database unavailable' : firing > 0 ? `${firing} ${firing === 1 ? 'alert needs' : 'alerts need'} attention` : 'Everything is running normally'
+  return (
+    <StatusDot tone={tone} className="text-[13.5px] font-normal text-muted-foreground">
+      <span className={cn(tone !== 'success' && 'font-medium text-foreground')}>{text}</span>
+      <span className="figures text-faint-foreground">· updated {time(snapshot.at)}</span>
+    </StatusDot>
+  )
+}
+
+function Fact({ label, value, detail, href, tone, children }: { label: string; value: ReactNode; detail?: ReactNode; href?: string; tone?: 'warning' | 'destructive'; children?: ReactNode }) {
+  const body = (
+    <>
+      <dt className="eyebrow">{label}</dt>
+      <dd className={cn('mt-1 text-[15px] font-semibold figures', tone === 'warning' && 'text-signal', tone === 'destructive' && 'text-destructive')}>{value}</dd>
+      {children}
+      {detail && <dd className="mt-1 text-[12.5px] leading-snug text-muted-foreground figures">{detail}</dd>}
+    </>
+  )
+  const classes = 'block min-w-0 border-t border-border-strong pt-3'
+  return href ? (
+    <a href={href} className={cn(classes, 'rounded-sm transition-colors outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring')}>
+      <dl>{body}</dl>
+    </a>
+  ) : (
+    <dl className={classes}>{body}</dl>
+  )
+}
+
+function Overview({ snapshot: { status, events, alerts } }: { snapshot: Snapshot }) {
+  const [expanded, setExpanded] = useState(false)
+  const firing = firingAlerts(alerts)
+  const { storage, downloads, torrents, backups, library, failures } = status
+  const transfersFailed = downloads.failed + torrents.failed
+  const shown = expanded ? events : events.slice(0, 12)
+
+  return (
+    <>
+      {firing.length > 0 && (
+        <List aria-label="Firing alerts">
+          {firing.map((alert) => (
+            <ListRow
+              key={alert.name}
+              className="items-start py-3 [&_.truncate]:whitespace-normal"
+              leading={<StatusDot tone={severityTones[alert.severity]} pulse={alert.severity === 'critical'} className="mt-1" />}
+              title={ruleTitle(alert.name)}
+              subtitle={alert.message}
+              trailing={alert.since && <span className="figures text-xs">started {formatAge(alert.since)}</span>}
+            />
+          ))}
+        </List>
       )}
 
-      <Card>
-        <CardHeading icon={ActivityIcon} title="Recent events" description="Download, import, provider, alert, and backup activity recorded by the server." />
-        <CardContent>
-          {events.length === 0 && (
-            <EmptyState compact icon={ActivityIcon} title="No events yet" description="Downloads, imports, provider errors, alerts, and backups will appear here." />
-          )}
-          {events.length > 0 && (
-            <ol className="ml-[5px] border-l border-border-strong">
-              {events.slice(0, 20).map((event) => (
-                <li key={event.id} className="relative pb-4 pl-6 last:pb-0">
-                  <span aria-hidden="true" className={cn('absolute top-1 -left-[5.5px] size-2.5 rounded-full ring-4 ring-card', severityDots[event.severity])} />
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <Badge variant={severityBadges[event.severity]}>{eventKindLabel(event.kind)}</Badge>
-                    <time dateTime={event.at} title={event.at} className="text-xs text-muted-foreground">{formatAge(event.at)}</time>
-                  </div>
-                  <p className="mt-1 text-[13px] leading-relaxed break-words text-foreground/85">
-                    {event.message || event.source || 'No details recorded'}
-                  </p>
-                </li>
-              ))}
-            </ol>
-          )}
-          {events.length > 20 && <p className="text-xs text-muted-foreground">Showing the latest 20 events.</p>}
-        </CardContent>
-      </Card>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-6 lg:grid-cols-4">
+        <Fact
+          label="Database"
+          value={status.database === 'connected' ? 'Connected' : 'Unavailable'}
+          tone={status.database === 'connected' ? undefined : 'destructive'}
+          detail={`Server started ${formatAge(status.startedAt)}`}
+        />
+        <Fact
+          label="Data volume"
+          value={storage.known ? `${formatBytes(storage.freeBytes)} free` : 'Unknown'}
+          tone={storage.known && storage.usedPercent > 90 ? 'warning' : undefined}
+          detail={storage.known ? `${Math.round(storage.usedPercent)}% of ${formatBytes(storage.totalBytes)} used` : 'Could not be inspected'}
+        >
+          {storage.known && <ProgressBar value={storage.usedPercent} label="Data volume used" size="sm" tone={storage.usedPercent > 90 ? 'primary' : 'muted'} className="mt-2" />}
+        </Fact>
+        <Fact
+          label="Transfers"
+          href="#usenet"
+          value={`${downloads.active + torrents.active} active`}
+          tone={transfersFailed > 0 ? 'warning' : undefined}
+          detail={[`${downloads.queued + torrents.queued} queued`, torrents.seeding > 0 && `${torrents.seeding} seeding`, transfersFailed > 0 && `${transfersFailed} failed`].filter(Boolean).join(' · ')}
+        />
+        <Fact
+          label="Last backup"
+          href="#backups"
+          value={backups.lastCreatedAt ? formatAge(backups.lastCreatedAt) : 'Never'}
+          tone={backups.lastCreatedAt ? undefined : 'warning'}
+          detail={backups.scheduleEnabled ? `Every ${backups.intervalHours}h · keeps ${backups.retentionCount}` : 'Automatic backups are off'}
+        />
+      </div>
 
-      <AlertsPanel />
+      <section aria-labelledby="system-activity" className="space-y-3">
+        <SectionHeader title={<span id="system-activity">Activity</span>} />
+        {events.length === 0 ? (
+          <p className="border-t border-border py-4 text-[13px] text-muted-foreground">Failures, alerts and backups will be listed here as they happen.</p>
+        ) : (
+          <ol className="divide-y divide-border border-y border-border">
+            {shown.map((event) => {
+              const { label, detail } = describeEvent(event)
+              return (
+                <li key={event.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 py-3">
+                  <StatusDot tone={severityTones[event.severity]} className="translate-y-px">
+                    <span className="sr-only">{event.severity}</span>
+                  </StatusDot>
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] font-medium">{label}</p>
+                    {detail && <p className="mt-0.5 line-clamp-2 text-[13px] break-words text-muted-foreground" title={detail}>{detail}</p>}
+                  </div>
+                  <time dateTime={event.at} title={new Date(event.at).toLocaleString()} className="figures text-xs text-faint-foreground">{formatAge(event.at)}</time>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+        {events.length > 12 && (
+          <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setExpanded(!expanded)}>
+            {expanded ? 'Show fewer' : `Show all ${events.length}`}
+          </Button>
+        )}
+      </section>
+
+      <p className="text-xs leading-relaxed text-faint-foreground figures">
+        Tracking {library.movies} movies, {library.series} series ({library.episodes} episodes) and {library.albums} albums by {library.artists} artists.
+        {' '}Since setup: {failures.downloadFailures} download, {failures.importErrors} import and {failures.providerFailures} provider failures.
+        {' '}Prometheus metrics at <code className="text-muted-foreground">{status.metricsPath}</code>.
+      </p>
+    </>
+  )
+}
+
+function OverviewSkeleton() {
+  return (
+    <div role="status" aria-busy="true" className="flex flex-col gap-10">
+      <span className="sr-only">Loading server status</span>
+      <div className="grid grid-cols-2 gap-6 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((cell) => (
+          <div key={cell} className="space-y-2 border-t border-border-strong pt-3">
+            <Skeleton className="h-3 w-16" />
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-3 w-32" />
+          </div>
+        ))}
+      </div>
+      <div className="space-y-3">
+        <Skeleton className="h-4 w-16" />
+        {[0, 1, 2, 3, 4].map((row) => <Skeleton key={row} className="h-11 w-full" />)}
+      </div>
     </div>
   )
 }
