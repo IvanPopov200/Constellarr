@@ -8,7 +8,7 @@ import { Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
 import { AddMovieDialog } from '@/components/movies-add'
 import { MovieDetail, type DetailTab } from '@/components/movies-detail'
 import { LibraryView } from '@/components/movies-library'
-import { activeStates, movieState, releasedTimestamp, startOfToday, wantedMovies } from '@/components/movies-model'
+import { liveStates, movieState, releasedTimestamp, startOfToday, wantedMovies } from '@/components/movies-model'
 import { QualityProfilesTab } from '@/components/movies-profiles'
 import { ScanDialog } from '@/components/movies-scan'
 import { ActivityList, UpcomingList, WantedList } from '@/components/movies-wanted'
@@ -25,6 +25,7 @@ export { QualityProfilesTab }
 type Tab = 'library' | 'wanted' | 'upcoming' | 'activity' | 'profiles' | 'watchlists'
 
 const pollMs = 5000
+const refreshMs = 60_000
 const watchMs = 5 * 60_000
 
 const onMoviesRoute = () => ['', 'movies', 'search'].includes(routeOf(window.location.hash))
@@ -42,6 +43,7 @@ export function MoviesPage() {
   const [detail, setDetail] = useState<{ id: string; tab: DetailTab; open: boolean; at: number } | null>(null)
   const [dialog, setDialog] = useState<'add' | 'scan' | null>(null)
   const [watched, setWatched] = useState<string[]>([])
+  const [catalogVersion, setCatalogVersion] = useState(0)
   const watchTimers = useRef<number[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -54,7 +56,16 @@ export function MoviesPage() {
   const loadCatalog = useCallback(async (signal?: AbortSignal) => {
     try {
       const list = await moviesApi.list(signal)
-      setMovies(list)
+      // Unchanged movies keep their identity so a refresh re-renders only what changed.
+      setMovies((previous) => {
+        const before = new Map((previous ?? []).map((movie) => [movie.id, movie]))
+        const next = list.map((movie) => {
+          const old = before.get(movie.id)
+          return old && JSON.stringify(old) === JSON.stringify(movie) ? old : movie
+        })
+        return previous && next.length === previous.length && next.every((movie, index) => movie === previous[index]) ? previous : next
+      })
+      setCatalogVersion((version) => version + 1)
       setLoadError('')
     } catch (cause) {
       if (!signal?.aborted) setLoadError(errorMessage(cause))
@@ -80,7 +91,7 @@ export function MoviesPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set only after the fetch settles
     void loadCatalog(controller.signal)
     void loadSettings(controller.signal)
-    // Settings saved elsewhere (roots, profiles) or a return to the page refresh the catalog once.
+    // Settings saved elsewhere, a return to the page, or a slow timer catch up with server-side changes.
     const refreshAll = () => {
       void loadCatalog()
       void loadSettings()
@@ -89,8 +100,10 @@ export function MoviesPage() {
     window.addEventListener('movies-changed', refreshAll)
     window.addEventListener('hashchange', onReturn)
     document.addEventListener('visibilitychange', onReturn)
+    const timer = window.setInterval(onReturn, refreshMs)
     return () => {
       controller.abort()
+      window.clearInterval(timer)
       window.removeEventListener('movies-changed', refreshAll)
       window.removeEventListener('hashchange', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
@@ -130,14 +143,19 @@ export function MoviesPage() {
     })
   }, [])
 
-  const watchMovie = useCallback((id: string) => {
-    setWatched((previous) => (previous.includes(id) ? previous : [...previous, id]))
-    watchTimers.current.push(window.setTimeout(() => setWatched((previous) => previous.filter((item) => item !== id)), watchMs))
-  }, [])
+  // A grab changes the movie's state at once; watching keeps it fresh until the download shows up.
+  const grabbed = useCallback(
+    (id: string) => {
+      setWatched((previous) => (previous.includes(id) ? previous : [...previous, id]))
+      watchTimers.current.push(window.setTimeout(() => setWatched((previous) => previous.filter((item) => item !== id)), watchMs))
+      void moviesApi.get(id).then((movie) => merge([movie]), () => undefined)
+    },
+    [merge],
+  )
 
-  // Poll only movies with live work or a fresh grab, never the whole catalog.
+  // Poll only movies with live work or a fresh grab; the whole catalog refreshes on the slow timer.
   const pollKey = useMemo(
-    () => [...new Set([...(movies ?? []).filter((movie) => activeStates.has(movieState(movie))).map((movie) => movie.id), ...watched])].sort().join(','),
+    () => [...new Set([...(movies ?? []).filter((movie) => liveStates.has(movieState(movie))).map((movie) => movie.id), ...watched])].sort().join(','),
     [movies, watched],
   )
   useEffect(() => {
@@ -180,7 +198,7 @@ export function MoviesPage() {
   const counts = useMemo(() => {
     const today = startOfToday()
     return {
-      attention: wantedMovies(movies ?? []).filter((movie) => ['missing', 'failed'].includes(movieState(movie))).length,
+      wanted: wantedMovies(movies ?? []).length,
       upcoming: (movies ?? []).filter((movie) => (releasedTimestamp(movie) ?? -1) >= today).length,
     }
   }, [movies])
@@ -190,7 +208,7 @@ export function MoviesPage() {
 
   const tabs: TabItem<Tab>[] = [
     { id: 'library', label: 'Library' },
-    { id: 'wanted', label: 'Wanted', count: counts.attention, tone: 'warning' },
+    { id: 'wanted', label: 'Wanted', count: counts.wanted, tone: 'warning' },
     { id: 'upcoming', label: 'Upcoming', count: counts.upcoming },
     { id: 'activity', label: 'Activity' },
     ...(canReadSettings ? [{ id: 'profiles' as const, label: 'Profiles' }, { id: 'watchlists' as const, label: 'Watchlists' }] : []),
@@ -256,9 +274,9 @@ export function MoviesPage() {
                 <LibraryView movies={movies} profiles={profiles} roots={roots} canWrite={canWrite} canReadSettings={canReadSettings} onOpenMovie={openMovie} onBulkEdit={bulkEdit} />
               )}
             </div>
-            {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} />)}
+            {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}
             {panel('upcoming', <UpcomingList movies={movies} onOpenMovie={openMovie} />)}
-            {panel('activity', <ActivityList movies={movies} onOpenMovie={openMovie} />)}
+            {panel('activity', <ActivityList movies={movies} refreshKey={catalogVersion} onOpenMovie={openMovie} />)}
             {panel('profiles', <QualityProfilesTab profiles={profiles} canWrite={can(accessPermissions.settingsWrite)} onChanged={() => void loadSettings()} />)}
             {panel('watchlists', <WatchlistsTab profiles={profiles} roots={roots} canWrite={can(accessPermissions.settingsWrite)} onCatalogChanged={() => void loadCatalog()} />)}
           </div>
@@ -285,7 +303,7 @@ export function MoviesPage() {
           onSave={saveMovie}
           onRemove={removeMovie}
           onMerge={(movie) => merge([movie])}
-          onGrabbed={watchMovie}
+          onGrabbed={grabbed}
         />
       )}
     </div>

@@ -47,7 +47,7 @@ const sortFields: { value: SortField; label: string }[] = [
   { value: 'status', label: 'Status' },
 ]
 
-const stateOrder: MovieState[] = ['failed', 'missing', 'downloading', 'importing', 'paused', 'upgrade', 'soon', 'unmonitored', 'downloaded']
+const stateOrder: MovieState[] = ['failed', 'missing', 'searching', 'downloading', 'importing', 'paused', 'upgrade', 'soon', 'unmonitored', 'downloaded']
 
 function sortValue(movie: Movie, field: SortField): string | number | null {
   switch (field) {

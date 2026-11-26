@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { CalendarPlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -14,50 +15,83 @@ import { moviesApi, type Movie } from '@/lib/movies-api'
 
 type Open = (id: string, tab?: DetailTab) => void
 
-export function WantedList({ movies, canWrite, onOpenMovie }: { movies: Movie[]; canWrite: boolean; onOpenMovie: Open }) {
+function Summary({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
+      <p role="status" className="figures text-[13px] text-muted-foreground">{children}</p>
+      {action}
+    </div>
+  )
+}
+
+// A month or day label inside one grouped list.
+function GroupHeader({ children }: { children: ReactNode }) {
+  return <li className="bg-foreground/[0.025] px-4 py-1.5 text-[12.5px] font-medium text-muted-foreground">{children}</li>
+}
+
+export function WantedList({ movies, canWrite, onOpenMovie, onCatalogChanged }: { movies: Movie[]; canWrite: boolean; onOpenMovie: Open; onCatalogChanged: () => void }) {
   const wanted = useMemo(() => wantedMovies(movies), [movies])
-  const monitored = wanted.filter((movie) => movie.monitored).length
 
   return (
     <div className="space-y-4">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-        <p className="figures text-[13px] text-muted-foreground">
-          {wanted.length === 0 ? 'Nothing is waiting for a file.' : `${pluralize(wanted.length, 'movie')} without a file`}
-        </p>
-        {canWrite && monitored > 0 && (
-          <ConfirmDialog
-            tone="default"
-            title={`Search for ${pluralize(monitored, 'monitored movie')}?`}
-            description="Constellarr searches every indexer and queues the best allowed release for each. Watchlists sync at the same time."
-            confirmLabel="Search now"
-            onConfirm={async () => {
-              const result = await moviesApi.sync()
-              toast(`Searched ${pluralize(result.searched, 'movie')}, queued ${result.queued}`, { tone: 'success' })
-            }}
-            trigger={<Button variant="outline" size="sm">Search all monitored</Button>}
-          />
-        )}
-      </div>
+      <Summary
+        action={
+          canWrite &&
+          wanted.length > 0 && (
+            <ConfirmDialog
+              tone="default"
+              title="Search every monitored movie?"
+              description="Constellarr searches your indexers and queues the best allowed release for each movie. Watchlists sync at the same time."
+              confirmLabel="Search now"
+              onConfirm={async () => {
+                const result = await moviesApi.sync()
+                onCatalogChanged()
+                toast(`Searched ${pluralize(result.searched, 'movie')}, queued ${result.queued}`, { tone: 'success' })
+              }}
+              trigger={<Button variant="outline" size="sm">Search all</Button>}
+            />
+          )
+        }
+      >
+        {wanted.length === 0 ? 'Every released monitored movie has a file.' : `${pluralize(wanted.length, 'monitored movie')} without a file`}
+      </Summary>
       {wanted.length > 0 && (
         <List>
           {wanted.map((movie) => (
             <ListRow
               key={movie.id}
+              className="group"
               leading={<Thumb movie={movie} />}
               title={titleOf(movie)}
               subtitle={
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <MovieStatus movie={movie} className="shrink-0" />
-                  <span aria-hidden="true" className="text-faint-foreground">·</span>
-                  <span className="truncate">{movie.error || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}</span>
+                // Failure reasons may wrap to a second line so they can be read on phones.
+                <span className="line-clamp-2 whitespace-normal">
+                  <MovieStatus movie={movie} />
+                  <span aria-hidden="true" className="text-faint-foreground"> · </span>
+                  {movie.error || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}
                 </span>
               }
               onClick={() => onOpenMovie(movie.id)}
-              trailing={canWrite && <Button variant="ghost" size="sm" onClick={() => onOpenMovie(movie.id, 'releases')}>Choose release</Button>}
+              trailing={
+                canWrite && (
+                  <Button variant="ghost" size="sm" className="transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 max-sm:hidden [@media(hover:hover)]:opacity-0" onClick={() => onOpenMovie(movie.id, 'releases')}>
+                    Choose release
+                  </Button>
+                )
+              }
             />
           ))}
         </List>
       )}
+    </div>
+  )
+}
+
+function DateMark({ value }: { value: number | null }) {
+  return (
+    <div className="figures w-9 text-center leading-none">
+      <div className="text-[11px] text-muted-foreground">{formatDate(value, { weekday: 'short' })}</div>
+      <div className="mt-1 text-[17px] font-semibold">{formatDate(value, { day: 'numeric' })}</div>
     </div>
   )
 }
@@ -74,35 +108,45 @@ export function UpcomingList({ movies, onOpenMovie }: { movies: Movie[]; onOpenM
     }
     return [...map]
   }, [movies])
+  const total = groups.reduce((sum, [, list]) => sum + list.length, 0)
 
   return (
-    <div className="space-y-6">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-        <p className="figures text-[13px] text-muted-foreground">{groups.length === 0 ? 'No upcoming releases in your library.' : `${pluralize(groups.reduce((total, [, list]) => total + list.length, 0), 'release')} ahead`}</p>
-        <Button asChild variant="ghost" size="sm">
-          <a href={moviesApi.calendarIcsUrl()} download="constellarr-movies.ics">
-            <CalendarPlusIcon data-icon="inline-start" />
-            Add to calendar
-          </a>
-        </Button>
-      </div>
-      {groups.map(([month, list]) => (
-        <section key={month} className="space-y-2">
-          <h3 className="text-[14px] font-semibold">{month}</h3>
-          <List>
-            {list.map((movie) => (
-              <ListRow
-                key={movie.id}
-                leading={<Thumb movie={movie} />}
-                title={titleOf(movie)}
-                subtitle={movieState(movie) === 'soon' ? (movie.monitored ? 'Monitored' : 'Unmonitored') : <MovieStatus movie={movie} />}
-                trailing={<span className="figures text-right whitespace-nowrap">{formatDate(releasedTimestamp(movie), { weekday: 'short', month: 'short', day: 'numeric' })}</span>}
-                onClick={() => onOpenMovie(movie.id)}
-              />
-            ))}
-          </List>
-        </section>
-      ))}
+    <div className="space-y-4">
+      <Summary
+        action={
+          <Button asChild variant="ghost" size="sm" className="-mr-3">
+            <a href={moviesApi.calendarIcsUrl()} download="constellarr-movies.ics">
+              <CalendarPlusIcon data-icon="inline-start" />
+              Add to calendar
+            </a>
+          </Button>
+        }
+      >
+        {total === 0 ? 'No upcoming releases in your library.' : `${pluralize(total, 'release')} ahead`}
+      </Summary>
+      {total > 0 && (
+        <List>
+          {groups.map(([month, list]) => (
+            <Fragment key={month}>
+              <GroupHeader>{month}</GroupHeader>
+              {list.map((movie) => (
+                <ListRow
+                  key={movie.id}
+                  leading={
+                    <div className="flex items-center gap-3">
+                      <DateMark value={releasedTimestamp(movie)} />
+                      <Thumb movie={movie} />
+                    </div>
+                  }
+                  title={titleOf(movie)}
+                  subtitle={movieState(movie) !== 'soon' ? <MovieStatus movie={movie} /> : !movie.monitored ? 'Unmonitored' : undefined}
+                  onClick={() => onOpenMovie(movie.id)}
+                />
+              ))}
+            </Fragment>
+          ))}
+        </List>
+      )}
     </div>
   )
 }
@@ -112,48 +156,73 @@ const eventLabel = (type: string) => {
   return label.charAt(0).toUpperCase() + label.slice(1)
 }
 
-export function ActivityList({ movies, onOpenMovie }: { movies: Movie[]; onOpenMovie: Open }) {
-  const { data: entries, error, reload } = useLoad((signal) => moviesApi.allHistory(signal))
-  const [type, setType] = useState('all')
+function dayLabel(value: string) {
+  const date = new Date(value)
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const today = startOfToday()
+  if (day === today) return 'Today'
+  if (today - day <= 86_400_000 * 1.5 && day < today) return 'Yesterday'
+  return formatDate(day, { weekday: 'long', month: 'long', day: 'numeric', ...(date.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) })
+}
+
+// Metadata refreshes outnumber everything else, so they stay out of the default view.
+const quiet = new Set(['refreshed'])
+
+export function ActivityList({ movies, refreshKey, onOpenMovie }: { movies: Movie[]; refreshKey: number; onOpenMovie: Open }) {
+  const { data: entries, error, reload } = useLoad((signal) => moviesApi.allHistory(signal), refreshKey)
+  const [type, setType] = useState('changes')
   const [limit, setLimit] = useState(50)
   const byId = useMemo(() => new Map(movies.map((movie) => [movie.id, movie])), [movies])
   const types = useMemo(() => [...new Set((entries ?? []).map((entry) => entry.type).filter(Boolean))].sort(), [entries])
-  const visible = (entries ?? []).filter((entry) => type === 'all' || entry.type === type)
+  const visible = (entries ?? []).filter((entry) => (type === 'all' ? true : type === 'changes' ? !quiet.has(entry.type) : entry.type === type))
+  const days = new Map<string, typeof visible>()
+  for (const entry of visible.slice(0, limit)) days.set(dayLabel(entry.createdAt), [...(days.get(dayLabel(entry.createdAt)) ?? []), entry])
 
   if (error && !entries) return <ErrorNote onRetry={reload}>Could not load activity. {error}</ErrorNote>
   if (!entries) return <SkeletonRows rows={6} label="Loading activity" />
-  if (entries.length === 0) return <EmptyState compact title="No activity yet" description="Grabs, imports, and refreshes show up here as they happen." />
+  if (entries.length === 0) return <EmptyState compact title="No activity yet" description="Grabs, imports, and failures show up here as they happen." />
 
   return (
     <div className="space-y-4">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-        <p role="status" className="figures text-[13px] text-muted-foreground">{type === 'all' ? pluralize(entries.length, 'event') : `${visible.length} of ${pluralize(entries.length, 'event')}`}</p>
-        <Select aria-label="Event type" className="w-44" value={type} onChange={(event) => (setType(event.target.value), setLimit(50))}>
-          <option value="all">All events</option>
-          {types.map((value) => <option key={value} value={value}>{eventLabel(value)}</option>)}
-        </Select>
-      </div>
-      <List>
-        {visible.slice(0, limit).map((entry) => {
-          const movie = byId.get(entry.movieId)
-          return (
-            <ListRow
-              key={entry.id}
-              leading={movie ? <Thumb movie={movie} /> : undefined}
-              title={movie ? titleOf(movie) : 'Removed movie'}
-              subtitle={
-                <span title={entry.message}>
-                  <span className={entry.type.endsWith('failed') ? 'text-destructive' : undefined}>{eventLabel(entry.type)}</span>
-                  {' · '}
-                  {entry.message}
-                </span>
-              }
-              trailing={<time className="figures whitespace-nowrap" dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)}>{formatAge(entry.createdAt)}</time>}
-              onClick={movie ? () => onOpenMovie(movie.id, 'history') : undefined}
-            />
-          )
-        })}
-      </List>
+      <Summary
+        action={
+          <Select aria-label="Event type" className="w-48" value={type} onChange={(event) => (setType(event.target.value), setLimit(50))}>
+            <option value="changes">All but refreshes</option>
+            <option value="all">All events</option>
+            {types.map((value) => <option key={value} value={value}>{eventLabel(value)}</option>)}
+          </Select>
+        }
+      >
+        {pluralize(visible.length, 'event')}
+      </Summary>
+      {visible.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">No events of this kind yet.</p>
+      ) : (
+        <List>
+          {[...days].map(([day, list]) => (
+            <Fragment key={day}>
+              <GroupHeader>{day}</GroupHeader>
+              {list.map((entry) => {
+                const movie = byId.get(entry.movieId)
+                return (
+                  <ListRow
+                    key={entry.id}
+                    leading={movie ? <Thumb movie={movie} /> : undefined}
+                    title={movie ? titleOf(movie) : 'Removed movie'}
+                    subtitle={<span title={entry.message} className={entry.type.endsWith('failed') ? 'text-destructive' : undefined}>{entry.message}</span>}
+                    trailing={
+                      <time className="figures whitespace-nowrap" dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)}>
+                        {new Date(entry.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                      </time>
+                    }
+                    onClick={movie ? () => onOpenMovie(movie.id, 'history') : undefined}
+                  />
+                )
+              })}
+            </Fragment>
+          ))}
+        </List>
+      )}
       {visible.length > limit && (
         <Button variant="ghost" size="sm" className="w-full" onClick={() => setLimit(limit + 50)}>
           Show {Math.min(50, visible.length - limit)} more

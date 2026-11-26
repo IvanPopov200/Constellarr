@@ -65,14 +65,15 @@ export function runtimeText(movie: Movie) {
   const runtime = movie.metadata.runtime
   if (!runtime || runtime <= 0) return null
   const hours = Math.floor(runtime / 60)
-  return hours > 0 ? `${hours}h ${runtime % 60}m` : `${runtime}m`
+  if (hours === 0) return `${runtime}m`
+  return runtime % 60 ? `${hours}h ${runtime % 60}m` : `${hours}h`
 }
 
 export function profileName(profiles: MovieProfile[], id: string) {
   return profiles.find((profile) => profile.id === id)?.name || id || 'Default'
 }
 
-export type MovieState = 'downloaded' | 'upgrade' | 'missing' | 'soon' | 'downloading' | 'importing' | 'paused' | 'failed' | 'unmonitored'
+export type MovieState = 'downloaded' | 'upgrade' | 'missing' | 'soon' | 'searching' | 'downloading' | 'importing' | 'paused' | 'failed' | 'unmonitored'
 
 // One presentational state per movie, used for labels, filters, counts, and Wanted membership.
 export function movieState(movie: Movie): MovieState {
@@ -83,6 +84,7 @@ export function movieState(movie: Movie): MovieState {
     case 'cutoff-unmet':
       return 'upgrade'
     case 'searching':
+      return 'searching'
     case 'downloading':
     case 'upgrading':
       return 'downloading'
@@ -103,22 +105,25 @@ export function movieState(movie: Movie): MovieState {
   return movie.monitored ? 'missing' : 'unmonitored'
 }
 
-const wantedOrder: MovieState[] = ['failed', 'missing', 'paused', 'unmonitored']
+const wantedOrder: MovieState[] = ['failed', 'missing', 'paused']
 
-// Wanted means released but without a usable file and nothing running; failures and missing come first.
+// Wanted means monitored, released, without a usable file and nothing running; failures come first.
 export function wantedMovies(movies: Movie[]) {
   return movies
-    .filter((movie) => wantedOrder.includes(movieState(movie)))
+    .filter((movie) => movie.monitored && wantedOrder.includes(movieState(movie)))
     .sort((a, b) => wantedOrder.indexOf(movieState(a)) - wantedOrder.indexOf(movieState(b)) || (releasedTimestamp(b) ?? 0) - (releasedTimestamp(a) ?? 0))
 }
 
 export const activeStates = new Set<MovieState>(['downloading', 'importing'])
+// Server work worth polling, including a search that shows no progress.
+export const liveStates = new Set<MovieState>([...activeStates, 'searching'])
 
 export const stateLabels: Record<MovieState, string> = {
   downloaded: 'Downloaded',
   upgrade: 'Upgrade wanted',
   missing: 'Missing',
   soon: 'Coming soon',
+  searching: 'Searching',
   downloading: 'Downloading',
   importing: 'Importing',
   paused: 'Paused',
@@ -131,6 +136,7 @@ export const stateTones: Record<MovieState, string> = {
   upgrade: 'text-info',
   missing: 'text-signal',
   soon: 'text-muted-foreground',
+  searching: 'text-muted-foreground',
   downloading: 'text-signal',
   importing: 'text-signal',
   paused: 'text-muted-foreground',
