@@ -234,7 +234,7 @@ function RenameDialog({ seriesId, title, onClose, onRenamed }: { seriesId: strin
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={applying || files.length === 0} onClick={() => void apply()}>
+          <Button disabled={applying || files.length === 0} onClick={() => void apply()} className="min-w-32">
             {applying && <Spinner className="text-current" />}
             {files.length > 0 ? `Rename ${files.length} file${files.length === 1 ? '' : 's'}` : 'Rename'}
           </Button>
@@ -478,7 +478,17 @@ export function SeriesDetailDialog({
         {series.error && <ErrorNote>{series.error}</ErrorNote>}
 
         <section aria-label="Episodes">
-          {episodes.length === 0 ? (
+          {stored.episodes == null ? (
+            <div role="status" aria-busy="true" className="divide-y divide-border">
+              <span className="sr-only">Loading episodes</span>
+              {Array.from({ length: 6 }, (_, index) => (
+                <div key={index} className="flex h-14 items-center gap-4 pl-3">
+                  <Skeleton className="size-4 rounded-full" />
+                  <Skeleton className="h-3.5 w-2/5" />
+                </div>
+              ))}
+            </div>
+          ) : episodes.length === 0 ? (
             <EmptyState compact title="No episodes yet" description="Refresh metadata to fetch the episode list, or add episodes by hand." />
           ) : (
             seasons.map((season) => {
@@ -522,7 +532,7 @@ export function SeriesDetailDialog({
                 <NumberInput aria-label="Episode" placeholder="Episode" min={1} value={manual.number} onChange={(number) => setManual({ ...manual, number })} />
                 <Input aria-label="Episode title" placeholder="Title (optional)" className="col-span-2 sm:col-span-1" value={manual.title} onChange={(event) => setManual({ ...manual, title: event.target.value })} />
                 <Input aria-label="Air date" type="date" className="col-span-2 sm:col-span-1" value={manual.airDate} onChange={(event) => setManual({ ...manual, airDate: event.target.value })} />
-                <Button type="submit" variant="outline" className="col-span-2 sm:col-span-1" disabled={manualBusy}>
+                <Button type="submit" variant="outline" className="col-span-2 min-w-20 sm:col-span-1" disabled={manualBusy}>
                   {manualBusy && <Spinner className="text-current" />}
                   Add
                 </Button>
@@ -636,7 +646,7 @@ export function SeriesDetailDialog({
 
         {canWrite && (
           <section className="flex flex-wrap gap-2 border-t border-border pt-6">
-            <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
+            <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()} className="min-w-38">
               {refreshing && <Spinner className="text-current" />}
               Refresh metadata
             </Button>

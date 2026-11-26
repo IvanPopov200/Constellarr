@@ -50,14 +50,14 @@ import { cn } from 'cn'
 
 type Tab = 'library' | 'wanted' | 'calendar' | 'history' | 'profiles'
 
-// Each sort has the direction people expect from its name.
+// Each sort runs the way people expect: newest, highest, most complete, and soonest first.
 const sorts = {
-  added: { label: 'Recently added', value: (series: Series) => -Date.parse(series.addedAt) },
+  added: { label: 'Date added', value: (series: Series) => -Date.parse(series.addedAt) },
   title: { label: 'Title', value: (series: Series) => series.metadata.title || null },
-  year: { label: 'Newest', value: (series: Series) => (series.metadata.year > 0 ? -series.metadata.year : null) },
-  rating: { label: 'Highest rated', value: (series: Series) => ((series.metadata.rating ?? 0) > 0 ? -(series.metadata.rating ?? 0) : null) },
-  progress: { label: 'Most complete', value: (series: Series) => (series.total > 0 ? -series.downloaded / series.total : null) },
-  next: { label: 'Airing next', value: (series: Series, next: Map<string, number>) => next.get(series.id) ?? null },
+  year: { label: 'Year', value: (series: Series) => (series.metadata.year > 0 ? -series.metadata.year : null) },
+  rating: { label: 'Rating', value: (series: Series) => ((series.metadata.rating ?? 0) > 0 ? -(series.metadata.rating ?? 0) : null) },
+  progress: { label: 'Progress', value: (series: Series) => (series.total > 0 ? -series.downloaded / series.total : null) },
+  next: { label: 'Next airing', value: (series: Series, next: Map<string, number>) => next.get(series.id) ?? null },
 }
 type Sort = keyof typeof sorts
 
@@ -303,7 +303,7 @@ function LibraryView({
       {filtersOpen && (
         <div id="tv-library-filters" className="flex flex-wrap items-center gap-2 animate-in fade-in-0 slide-in-from-top-1 motion-reduce:animate-none">
           <Select aria-label="Genre" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={genre} onChange={(event) => setGenre(event.target.value)}>
-            <option value="all">Any genre</option>
+            <option value="all">Genre</option>
             {genreOptions.map((value) => (
               <option key={value} value={value}>
                 {value}
@@ -312,7 +312,7 @@ function LibraryView({
           </Select>
           {profiles.length > 0 && (
             <Select aria-label="Quality profile" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={profile} onChange={(event) => setProfile(event.target.value)}>
-              <option value="all">Any profile</option>
+              <option value="all">Profile</option>
               {profiles.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
@@ -321,7 +321,7 @@ function LibraryView({
             </Select>
           )}
           <Select aria-label="Minimum rating" className="min-w-0 flex-1 sm:w-36 sm:flex-none" value={minRating} onChange={(event) => setMinRating(Number(event.target.value))}>
-            <option value={0}>Any rating</option>
+            <option value={0}>Rating</option>
             {[6, 7, 8, 9].map((value) => (
               <option key={value} value={value}>
                 Rated {value}+
@@ -872,7 +872,7 @@ export function TVPage({ active }: { active: boolean }) {
       results.forEach((result) => {
         if (result.status !== 'fulfilled') return
         const current = next[result.value.id]
-        next[result.value.id] = { ...current, ...result.value, episodes: result.value.episodes ?? current?.episodes }
+        next[result.value.id] = { ...current, ...result.value, episodes: result.value.episodes ?? [] }
       })
       return next
     })

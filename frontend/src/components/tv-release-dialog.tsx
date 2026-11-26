@@ -171,7 +171,7 @@ export function ReleaseDialog({
                 disabled={grabbing !== '' || done}
                 aria-label={`${decision.allowed ? 'Download' : 'Download anyway'} ${release.title}`}
                 onClick={decision.allowed ? () => void grab(release).catch(() => {}) : undefined}
-                className="min-w-24"
+                className="min-w-28"
               >
                 {grabbing === release.id ? <Spinner className="text-current" /> : done ? <CheckIcon data-icon="inline-start" /> : null}
                 {done ? 'Queued' : decision.allowed ? 'Download' : 'Override'}

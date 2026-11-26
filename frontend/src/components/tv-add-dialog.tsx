@@ -168,7 +168,7 @@ export function AddSeriesDialog({
             className="pl-9"
           />
         </div>
-        <Button type="submit" disabled={!query.trim() || searching} className="min-w-22">
+        <Button type="submit" disabled={!query.trim() || searching} className="min-w-26">
           {searching && <Spinner className="text-current" />}
           Search
         </Button>

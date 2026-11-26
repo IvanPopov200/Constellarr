@@ -149,7 +149,7 @@ export function ScanDialog({
               </option>
             ))}
           </Select>
-          <Button disabled={scanning || !rootId} onClick={() => void scan()} className="min-w-28">
+          <Button disabled={scanning || !rootId} onClick={() => void scan()} className="min-w-32">
             {scanning && <Spinner className="text-current" />}
             {candidates === null ? 'Scan' : 'Scan again'}
           </Button>
@@ -215,7 +215,7 @@ export function ScanDialog({
                     <Prefixed prefix="E">
                       <Input aria-label="Episodes" placeholder="1, 2" className="pl-7" value={draft.episodes} onChange={(event) => change({ episodes: event.target.value })} />
                     </Prefixed>
-                    <Button variant="outline" className="col-span-full min-w-20 sm:col-span-1" disabled={busy} onClick={() => void importOne(candidate)}>
+                    <Button variant="outline" className="col-span-full min-w-24 sm:col-span-1" disabled={busy} onClick={() => void importOne(candidate)}>
                       {busy && <Spinner className="text-current" />}
                       Import
                     </Button>
