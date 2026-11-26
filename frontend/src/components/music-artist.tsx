@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { ChevronLeftIcon, EllipsisIcon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
+import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { DialogClose, DialogDescription, DialogShell, DialogTitle } from '@/components/ui/dialog'
@@ -13,7 +14,7 @@ import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type Artist, type HistoryEntry, type MusicConfig } from '@/lib/music-api'
 import { AlbumView } from '@/components/music-album'
 import { collapseEvents, eventLabel, isFailure, monitorOptions, plural, regionName, usePoll, useReturnFocus } from '@/components/music-shared'
-import { AlbumTile, ArtistAvatar, BusyButton, MusicConfirm } from '@/components/music-ui'
+import { AlbumTile, BusyButton, MusicConfirm } from '@/components/music-ui'
 import { Menu, MenuItem } from '@/components/ui/menu'
 
 const groups = [
@@ -202,7 +203,7 @@ function ArtistView({
   return (
     <div className="flex flex-col gap-10">
       <header className="flex flex-col items-start gap-5 sm:flex-row sm:items-end sm:gap-7">
-        <ArtistAvatar name={artist.name} className="w-28 sm:w-40" />
+        <Avatar name={artist.name} className="w-28 sm:w-40" />
         <div className="min-w-0 flex-1">
           <h2 ref={headingRef} tabIndex={-1} className="font-display text-[30px] leading-tight break-words outline-none sm:text-[38px]">{artist.name}</h2>
           <p className="mt-1.5 flex flex-wrap gap-x-2 text-[13px] text-muted-foreground [&>*+*]:before:mr-2 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">

@@ -9,17 +9,6 @@ import { useReturnFocus } from '@/components/users-data'
 import { cn } from 'cn'
 import { expiryLabel, expiryTone } from '@/lib/companion'
 
-// Round initials for people.
-export function Avatar({ name, className }: { name: string; className?: string }) {
-  const words = name.trim().split(/\s+/)
-  const initials = (words.length > 1 ? words[0][0] + words[1][0] : name.trim().slice(0, 2)).toUpperCase()
-  return (
-    <span aria-hidden="true" className={cn('grid size-9 shrink-0 place-items-center rounded-full bg-foreground/[0.08] text-[12.5px] font-semibold text-muted-foreground', className)}>
-      {initials || '?'}
-    </span>
-  )
-}
-
 // Labelled checkbox with a drawn check; browsers do not paint the primitive's ::after mark on a checkbox.
 export function Check({ label, description, checked, onChange, className }: {
   label: ReactNode

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { CheckIcon, CopyIcon, PlusIcon } from 'lucide-react'
 import { FormError } from '@/components/auth-gate'
+import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
@@ -13,7 +14,7 @@ import { SettingsSection } from '@/components/ui/settings-section'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { permissionSummary, roleName, useLoad, useRowFocus } from '@/components/users-data'
-import { Avatar, Check, Expiry, FormDialog } from '@/components/users-shared'
+import { Check, Expiry, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions, authApi, permissionGroup, permissionLabel, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -278,7 +279,7 @@ export function UsersSecurity() {
     <div>
       <SettingsSection title="Profile" description={can(accessPermissions.usersManage) ? undefined : 'An administrator manages your name and roles.'}>
         <div className="flex items-center gap-3">
-          <Avatar name={user?.name ?? ''} className="size-11 text-sm" />
+          <Avatar name={user?.name ?? ''} className="w-11" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-semibold">{user?.name}</p>
             <p className="truncate text-[13px] text-muted-foreground">

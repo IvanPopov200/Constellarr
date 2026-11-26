@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { EllipsisIcon, LibraryIcon, LogOutIcon } from 'lucide-react'
 import { cn } from 'cn'
+import { Avatar } from '@/components/ui/avatar'
 import { DialogShell } from '@/components/ui/dialog'
 import { List, ListRow } from '@/components/ui/list'
 import { toast } from '@/components/ui/toast'
@@ -70,7 +71,7 @@ export function MobileNavigation({ route, badges, libraryRoute }: { route: Route
           <List>
             <ListRow
               title={user?.name ?? 'Signed in'}
-              leading={<span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-foreground/[0.08] text-xs font-semibold">{(user?.name ?? '?').slice(0, 1).toUpperCase()}</span>}
+              leading={<Avatar name={user?.name ?? ''} className="w-8" />}
               trailing={
                 <button type="button" onClick={() => void logout().catch((cause) => toast(`Couldn’t sign out: ${errorMessage(cause)}`, { tone: 'error' }))} className="-mr-2 flex h-11 items-center gap-2 rounded-lg px-3 text-[13.5px] font-medium text-foreground outline-none transition-colors duration-150 hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.1]">
                   <LogOutIcon aria-hidden="true" className="size-4" />

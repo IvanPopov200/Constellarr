@@ -9,7 +9,8 @@ import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import type { Album, Artist } from '@/lib/music-api'
 import { isActive, plural, readStored, store } from '@/components/music-shared'
-import { AlbumTile, ArtistAvatar } from '@/components/music-ui'
+import { AlbumTile } from '@/components/music-ui'
+import { Avatar } from '@/components/ui/avatar'
 import { StatusLabel } from '@/components/ui/status'
 
 const views = ['albums', 'artists'] as const
@@ -135,7 +136,7 @@ export function MusicLibrary({
                   onClick={() => onOpenArtist(artist)}
                   className="group/artist flex w-full flex-col items-center gap-3 rounded-xl text-center outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
                 >
-                  <ArtistAvatar
+                  <Avatar
                     name={artist.name}
                     className="w-full transition-transform duration-200 ease-out group-hover/artist:scale-[1.03] group-active/artist:scale-[0.98] motion-reduce:transform-none"
                   />

@@ -9,7 +9,8 @@ import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type HistoryEntry } from '@/lib/music-api'
 import { albumCover, albumState, collapseEvents, eventLabel, formatDay, isFailure, plural, typeLabel } from '@/components/music-shared'
-import { ArtistAvatar, BusyButton } from '@/components/music-ui'
+import { BusyButton } from '@/components/music-ui'
+import { Avatar } from '@/components/ui/avatar'
 import { StatusLabel } from '@/components/ui/status'
 
 export type CalendarEntry = Awaited<ReturnType<typeof musicApi.calendar>>[number]
@@ -168,7 +169,7 @@ export function HistoryList({
               return (
                 <ListRow
                   key={entry.id}
-                  leading={album ? <Thumb title={album.title} cover={albumCover(album)} /> : <ArtistAvatar name={artistName ?? ''} className="size-10" />}
+                  leading={album ? <Thumb title={album.title} cover={albumCover(album)} /> : <Avatar name={artistName ?? ''} className="w-10" />}
                   title={album?.title ?? artistName ?? 'Removed from library'}
                   subtitle={
                     <span title={entry.message}>

@@ -5,6 +5,7 @@ import { BrandMark } from '@/components/brand-mark'
 import { MobileNavigation } from '@/components/mobile-navigation'
 import { BackendStatusBanner } from '@/components/backend-status'
 import { CommandPalette, ShortcutHint } from '@/components/command-palette'
+import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuItem, MenuLabel } from '@/components/ui/menu'
 import { PageHeader } from '@/components/ui/page'
@@ -75,7 +76,6 @@ function NavLink({ item, href, route, collapsed, badge, onHint }: { item: NavIte
 
 function AccountMenu({ collapsed }: { collapsed: boolean }) {
   const { user, logout } = useAuth()
-  const initial = (user?.name ?? '?').slice(0, 1).toUpperCase()
   return (
     <Menu
       side="top"
@@ -89,7 +89,7 @@ function AccountMenu({ collapsed }: { collapsed: boolean }) {
             collapsed && 'justify-center px-0',
           )}
         >
-          <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold">{initial}</span>
+          <Avatar name={user?.name ?? ''} className="w-7" />
           {!collapsed && (
             <>
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{user?.name}</span>

@@ -28,23 +28,6 @@ export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle:
   )
 }
 
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .filter((word) => /\p{L}|\d/u.test(word[0] ?? ''))
-    .slice(0, 2)
-    .map((word) => word[0].toUpperCase())
-    .join('')
-
-// Monogram until there is real artist imagery; a cropped album cover would pose as an artist photo.
-export function ArtistAvatar({ name, className }: { name: string; className?: string }) {
-  return (
-    <div aria-hidden="true" className={cn('@container grid aspect-square shrink-0 place-items-center rounded-full bg-raised ring-1 ring-foreground/[0.06]', className)}>
-      <span className="text-[26cqw] font-medium tracking-[-0.01em] text-faint-foreground">{initials(name)}</span>
-    </div>
-  )
-}
-
 // Keeps its width while busy: the label turns invisible and a spinner sits on top.
 export function BusyButton({ busy = false, disabled, children, className, ...props }: ComponentProps<typeof Button> & { busy?: boolean }) {
   return (
