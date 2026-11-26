@@ -192,9 +192,18 @@ func TestBrainzLookupArtistWithoutParams(t *testing.T) {
 }
 
 func TestBrainzCover(t *testing.T) {
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("\xff\xd8\xffmirror"))
+	}))
+	defer mirror.Close()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/missing/") {
 			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/mirrored/") {
+			http.Redirect(w, r, mirror.URL+"/image.jpg", http.StatusTemporaryRedirect)
 			return
 		}
 		w.Header().Set("Content-Type", "image/png")
@@ -215,6 +224,14 @@ func TestBrainzCover(t *testing.T) {
 	}
 	if contentType != "image/png" || len(data) == 0 {
 		t.Fatalf("cover = %q, %d bytes", contentType, len(data))
+	}
+	// Like Cover Art Archive, the image host redirects to a mirror on another host.
+	mirroredBase, err := coverImageBase(server.URL + "/mirrored/")
+	if err != nil {
+		t.Fatalf("coverImageBase: %v", err)
+	}
+	if data, contentType, err := client.cover(context.Background(), mirroredBase, testGroupID); err != nil || contentType != "image/jpeg" || len(data) == 0 {
+		t.Fatalf("mirrored cover = %q, %d bytes, %v", contentType, len(data), err)
 	}
 	missingBase, err := coverImageBase(server.URL + "/missing/")
 	if err != nil {

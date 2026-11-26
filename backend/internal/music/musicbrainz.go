@@ -30,6 +30,7 @@ var errCoverUnavailable = errors.New("music: cover art is unavailable")
 type brainzClient struct {
 	base     *url.URL
 	http     *http.Client
+	covers   *http.Client
 	interval time.Duration
 	mu       sync.Mutex
 	next     time.Time
@@ -43,7 +44,11 @@ func newBrainz(rawURL string, interval time.Duration) (*brainzClient, error) {
 	if interval < 0 {
 		return nil, errors.New("music: the MusicBrainz rate limit is invalid")
 	}
-	return &brainzClient{base: base, interval: interval, http: &http.Client{Timeout: brainzTimeout, CheckRedirect: sameOriginRedirect(base)}}, nil
+	return &brainzClient{
+		base: base, interval: interval,
+		http:   &http.Client{Timeout: brainzTimeout, CheckRedirect: sameOriginRedirect(base)},
+		covers: &http.Client{Timeout: brainzTimeout, CheckRedirect: noDowngradeRedirect},
+	}, nil
 }
 
 func apiBaseURL(rawURL, fallback string) (*url.URL, error) {
@@ -61,6 +66,17 @@ func apiBaseURL(rawURL, fallback string) (*url.URL, error) {
 	parsed.Path = strings.TrimSuffix(parsed.Path, "/") + "/"
 	parsed.RawPath = ""
 	return parsed, nil
+}
+
+// Cover Art Archive answers every image request with a redirect to an archive.org mirror, so covers may change host but never drop TLS.
+func noDowngradeRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("music: too many redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("music: cover redirect dropped TLS")
+	}
+	return nil
 }
 
 func sameOriginRedirect(base *url.URL) func(*http.Request, []*http.Request) error {
@@ -392,7 +408,7 @@ func (c *brainzClient) cover(ctx context.Context, imageBase *url.URL, releaseGro
 		return nil, "", errors.New("music: the cover request could not be built")
 	}
 	req.Header.Set("User-Agent", brainzUserAgent)
-	resp, err := c.http.Do(req)
+	resp, err := c.covers.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
