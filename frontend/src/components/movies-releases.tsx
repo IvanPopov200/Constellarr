@@ -41,15 +41,24 @@ export function ReleaseAge({ published }: { published: string }) {
   )
 }
 
-// Fixed-width download button: the icon becomes a spinner while busy and a check once queued.
-export function DownloadButton({ state, label = 'Download', ...props }: { state: 'idle' | 'busy' | 'done'; label?: string } & React.ComponentProps<typeof Button>) {
+// The icon becomes a spinner while busy; once queued the button gives way to plain text so it cannot grab twice.
+export function DownloadButton({ state, label = 'Download', disabled, ...props }: { state: 'idle' | 'busy' | 'done'; label?: string } & React.ComponentProps<typeof Button>) {
+  if (state === 'done')
+    return (
+      <span className="inline-flex h-8 items-center gap-1.5 text-[13px] text-muted-foreground">
+        <CheckIcon aria-hidden="true" className="size-[15px] text-success" />
+        Queued
+      </span>
+    )
   return (
-    <Button variant="outline" size="sm" disabled={state !== 'idle' || props.disabled} {...props}>
-      {state === 'busy' ? <Spinner className="text-current" /> : state === 'done' ? <CheckIcon data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
-      {state === 'done' ? 'Queued' : label}
+    <Button variant="outline" size="sm" {...props} disabled={disabled || state === 'busy'}>
+      {state === 'busy' ? <Spinner className="text-current" /> : <DownloadIcon data-icon="inline-start" />}
+      {label}
     </Button>
   )
 }
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 type Order = 'best' | 'size' | 'newest'
 
@@ -102,9 +111,9 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
           <ReleaseAge published={release.published} />,
           release.source || (release.protocol === 'torrent' ? 'Torrent' : 'Usenet'),
           release.protocol === 'torrent' && release.seeders !== undefined && pluralize(release.seeders, 'seeder'),
-          `Score ${decision.score}`,
+          decision.score !== 0 && `Score ${decision.score}`,
         ]}
-        note={reasons.length > 0 && reasons.join(' · ')}
+        note={reasons.length > 0 && reasons.map(sentence).join('. ')}
         action={
           decision.allowed || state !== 'idle' ? (
             <DownloadButton state={state} disabled={grabbing !== ''} aria-label={`Download ${release.title}`} onClick={() => void grab(release).catch(() => undefined)} />
@@ -112,10 +121,10 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
             <ConfirmDialog
               tone="default"
               title="Download a rejected release?"
-              description={`It doesn’t meet the quality profile: ${reasons.join('; ') || 'not allowed'}.`}
+              description={`It doesn’t meet the quality profile. ${reasons.map(sentence).join('. ') || 'Not allowed'}.`}
               confirmLabel="Download anyway"
               onConfirm={() => grab(release)}
-              trigger={<Button variant="ghost" size="sm" disabled={grabbing !== ''} aria-label={`Download ${release.title} anyway`}>Download anyway</Button>}
+              trigger={<Button variant="ghost" size="sm" className="max-sm:-ml-3 sm:-mr-3" disabled={grabbing !== ''} aria-label={`Download ${release.title} anyway`}>Download anyway</Button>}
             />
           )
         }
