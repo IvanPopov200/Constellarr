@@ -56,9 +56,11 @@ export type OutputFile = { name: string; size: number; url: string }
 
 export type Job = {
   id: string
+  protocol: 'usenet' | 'torrent'
   releaseId: string
   title: string
   status: JobStatus
+  pauseReason?: 'manual' | null
   bytesDone: number
   bytesTotal: number
   segmentsDone: number
@@ -120,7 +122,7 @@ export function isActiveJob(job: Job) {
   return job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled'
 }
 
-// Transfer limits travel as KiB/s; the interface shows MiB/s and connection speeds in Mbps.
+// Transfer limits travel as KiB/s; the interface shows MB/s (binary, like every size) and connection speeds in Mbps.
 export function mibPerSecondToKib(mibPerSecond: number) {
   return Math.round(mibPerSecond * 1024)
 }
@@ -140,8 +142,8 @@ export function likelyTimeZone(value: string) {
 export function formatSpeedLimit(kibPerSecond: number) {
   if (!Number.isFinite(kibPerSecond) || kibPerSecond <= 0) return 'Unlimited'
   const mib = kibPerSecondToMib(kibPerSecond)
-  if (mib < 1) return `${Math.round(kibPerSecond)} KiB/s`
-  return `${mib >= 10 ? Math.round(mib * 10) / 10 : Number(mib.toFixed(1))} MiB/s`
+  if (mib < 1) return `${Math.round(kibPerSecond)} KB/s`
+  return `${mib >= 10 ? Math.round(mib) : Number(mib.toFixed(1))} MB/s`
 }
 
 export type RequestOptions = {
