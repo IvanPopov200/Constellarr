@@ -18,27 +18,27 @@ export function MobileNavigation({ route, activeDownloads, onMore }: {
   const { can } = useAuth()
   const visible = destinations.filter(item => !item.permission || can(item.permission))
   const inSystem = !destinations.some(item => (item.related as readonly string[]).includes(route))
-  const itemClass = 'relative flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[10.5px] font-semibold tracking-[0.01em] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  const itemClass = 'relative flex min-h-[50px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
   return (
-    <nav aria-label="Quick navigation" className="fixed inset-x-3 bottom-[max(10px,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md gap-1 rounded-[26px] border border-white/10 bg-popover/85 p-1.5 shadow-overlay backdrop-blur-2xl lg:hidden">
+    <nav aria-label="Quick navigation" className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-background/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden">
       {visible.map(({ route: target, label, icon: Icon, related }) => {
         const selected = (related as readonly string[]).includes(route)
         return (
           <a key={target} href={`#${target}`} aria-current={selected ? 'page' : undefined}
-            className={cn(itemClass, selected ? 'bg-white/[0.08] text-foreground' : 'text-muted-foreground active:bg-white/[0.05]')}>
-            <Icon className={cn('size-5', selected && 'text-section')} aria-hidden="true" />
+            className={cn(itemClass, selected ? 'text-foreground' : 'text-faint-foreground active:text-muted-foreground')}>
+            <Icon className="size-5" aria-hidden="true" />
             <span>{label}</span>
             {target === 'usenet' && activeDownloads > 0 && <>
-              <span aria-hidden="true" className="absolute top-1.5 right-[calc(50%-20px)] min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-bold text-primary-foreground">{activeDownloads > 99 ? '99+' : activeDownloads}</span>
+              <span aria-hidden="true" className="figures absolute top-1 right-[calc(50%-22px)] min-w-4 rounded-full bg-signal px-1 text-center text-[10px] leading-4 font-medium text-primary-foreground">{activeDownloads > 99 ? '99+' : activeDownloads}</span>
               <span className="sr-only">{activeDownloads} active downloads</span>
             </>}
           </a>
         )
       })}
       <button type="button" onClick={event => onMore(event.currentTarget)} aria-label="More sections" aria-haspopup="dialog"
-        className={cn(itemClass, inSystem ? 'bg-white/[0.08] text-foreground' : 'text-muted-foreground active:bg-white/[0.05]')}>
-        <MenuIcon className={cn('size-5', inSystem && 'text-section')} aria-hidden="true" />
+        className={cn(itemClass, inSystem ? 'text-foreground' : 'text-faint-foreground active:text-muted-foreground')}>
+        <MenuIcon className="size-5" aria-hidden="true" />
         <span>More</span>
       </button>
     </nav>

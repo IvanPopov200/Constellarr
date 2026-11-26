@@ -4,21 +4,21 @@ import { cn } from "cn"
 import { Slot } from "radix-ui"
 
 const badgeVariants = cva(
-  "group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-md border border-transparent px-1.5 text-[11px] leading-none font-semibold tracking-[0.01em] whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none has-data-[icon=inline-end]:pr-1 has-data-[icon=inline-start]:pl-1 [&>svg]:pointer-events-none [&>svg]:size-3!",
+  "group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-sm border border-transparent px-1.5 text-[11.5px] leading-none font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none has-data-[icon=inline-end]:pr-1 has-data-[icon=inline-start]:pl-1 [&>svg]:pointer-events-none [&>svg]:size-3!",
   {
     variants: {
       variant: {
-        default: "bg-primary/14 text-primary [a]:hover:bg-primary/22",
-        secondary: "bg-white/[0.07] text-secondary-foreground [a]:hover:bg-white/[0.1]",
-        neutral: "bg-white/[0.06] text-muted-foreground",
-        success: "bg-success/12 text-success",
-        warning: "bg-warning/12 text-warning",
-        info: "bg-info/12 text-info",
+        default: "bg-foreground/[0.08] text-foreground [a]:hover:bg-foreground/[0.12]",
+        secondary: "bg-foreground/[0.06] text-secondary-foreground [a]:hover:bg-foreground/[0.1]",
+        neutral: "bg-foreground/[0.05] text-muted-foreground",
+        success: "bg-success/10 text-success",
+        warning: "bg-signal/12 text-signal",
+        info: "bg-info/10 text-info",
         destructive: "bg-destructive/12 text-destructive [a]:hover:bg-destructive/20",
-        outline: "border-border-strong text-muted-foreground [a]:hover:bg-white/[0.05] [a]:hover:text-foreground",
+        outline: "border-border-strong text-muted-foreground [a]:hover:bg-foreground/[0.05] [a]:hover:text-foreground",
         solid: "bg-primary text-primary-foreground",
-        ghost: "text-muted-foreground hover:bg-white/[0.05]",
-        link: "text-primary underline-offset-4 hover:underline",
+        ghost: "text-muted-foreground hover:bg-foreground/[0.05]",
+        link: "text-foreground underline-offset-4 hover:underline",
       },
     },
     defaultVariants: {
@@ -64,7 +64,7 @@ function StatusDot({
     warning: "bg-warning",
     info: "bg-info",
     destructive: "bg-destructive",
-    primary: "bg-primary",
+    primary: "bg-signal",
   }[tone]
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", className)}>

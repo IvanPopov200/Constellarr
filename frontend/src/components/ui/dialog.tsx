@@ -41,13 +41,13 @@ function DialogShell({
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#030407]/70 backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
         <Dialog.Content
           className={cn(
-            "fixed z-50 flex flex-col overflow-hidden border border-border-strong bg-popover text-popover-foreground shadow-overlay outline-none motion-reduce:animate-none",
+            "fixed z-50 flex flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-overlay outline-none motion-reduce:animate-none",
             sheet
-              ? "inset-y-0 right-0 w-full rounded-l-2xl duration-300 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:animate-in data-[state=open]:slide-in-from-right max-sm:rounded-none sm:inset-y-2 sm:right-2 sm:w-[calc(100vw-1rem)] sm:rounded-2xl"
-              : "top-1/2 left-1/2 max-h-[min(90dvh,960px)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97]",
+              ? "inset-y-0 right-0 w-full rounded-l-xl duration-300 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:animate-in data-[state=open]:slide-in-from-right max-sm:rounded-none sm:inset-y-2 sm:right-2 sm:w-[calc(100vw-1rem)] sm:rounded-xl"
+              : "top-1/2 left-1/2 max-h-[min(90dvh,960px)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97]",
             sizes[size],
             className,
           )}
@@ -55,7 +55,7 @@ function DialogShell({
           {header ?? (
             <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
               <div className="min-w-0 space-y-0.5">
-                <Dialog.Title className="font-heading text-base leading-snug font-semibold tracking-[-0.01em] break-words">{title}</Dialog.Title>
+                <Dialog.Title className="font-display text-[24px] leading-tight break-words">{title}</Dialog.Title>
                 {description ? (
                   <Dialog.Description className="text-[13px] leading-relaxed text-muted-foreground">{description}</Dialog.Description>
                 ) : (
@@ -71,7 +71,7 @@ function DialogShell({
           )}
           <div className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5", bodyClassName)}>{children}</div>
           {footer && (
-            <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card/60 px-5 py-3">{footer}</footer>
+            <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">{footer}</footer>
           )}
         </Dialog.Content>
       </Dialog.Portal>

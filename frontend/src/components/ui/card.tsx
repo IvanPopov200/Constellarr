@@ -11,7 +11,7 @@ function Card({
       data-slot="card"
       data-size={size}
       className={cn(
-        "group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-xl border border-border bg-card py-(--card-spacing) text-sm text-card-foreground shadow-raised [--card-spacing:--spacing(5)] has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(4)] *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
+        "group/card flex flex-col gap-(--card-spacing) overflow-hidden rounded-lg border border-border bg-card py-(--card-spacing) text-sm text-card-foreground [--card-spacing:--spacing(5)] has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(4)] *:[img:first-child]:rounded-t-lg *:[img:last-child]:rounded-b-lg",
         className
       )}
       {...props}
@@ -37,7 +37,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-title"
       className={cn(
-        "flex items-center gap-2 font-heading text-[15px] leading-snug font-semibold tracking-[-0.01em] group-data-[size=sm]/card:text-sm [&_svg:not([class*='size-'])]:size-4 [&_svg]:text-muted-foreground",
+        "flex items-center gap-2 text-[14px] leading-snug font-semibold group-data-[size=sm]/card:text-[13.5px] [&_svg:not([class*='size-'])]:size-4 [&_svg]:text-faint-foreground",
         className
       )}
       {...props}

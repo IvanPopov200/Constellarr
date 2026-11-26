@@ -29,10 +29,10 @@ function statusOf(health: Health) {
 }
 
 const chipTones: Record<Health['state'], string> = {
-  checking: 'border-border bg-white/[0.03] text-muted-foreground',
-  connected: 'border-success/20 bg-success/8 text-success',
-  degraded: 'border-warning/25 bg-warning/10 text-warning',
-  error: 'border-destructive/30 bg-destructive/10 text-destructive',
+  checking: 'border-transparent text-faint-foreground',
+  connected: 'border-transparent text-success',
+  degraded: 'border-signal/40 text-signal',
+  error: 'border-destructive/45 text-destructive',
 }
 
 function useBackendHealth() {
@@ -98,6 +98,9 @@ function useBackendHealth() {
 export function BackendStatusChip() {
   const { health, status, retry } = useBackendHealth()
 
+  // A healthy connection is the normal state and stays silent; only problems earn space in the header.
+  if (health.state === 'connected') return <span role="status" className="sr-only">{status.detail}</span>
+
   return (
     <div role="status" aria-live="polite">
       <button
@@ -106,7 +109,7 @@ export function BackendStatusChip() {
         title={`${status.label}: ${status.detail}`}
         aria-label={`Backend ${status.label.toLowerCase()}. ${status.detail} Activate to re-check.`}
         className={cn(
-          'group inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors max-sm:size-8 max-sm:justify-center max-sm:px-0',
+          'group inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors max-sm:size-8 max-sm:justify-center max-sm:px-0',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           chipTones[health.state],
         )}

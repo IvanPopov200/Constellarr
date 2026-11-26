@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
 import {
   ChevronRightIcon,
@@ -19,6 +19,7 @@ import { BackendStatusChip } from '@/components/backend-status'
 import { CommandPalette } from '@/components/command-palette'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page'
+import { TabLinks } from '@/components/ui/tabs'
 import { cn } from 'cn'
 import {
   canAccess,
@@ -43,17 +44,6 @@ const sectionLabels: Record<Section, string> = {
   discover: 'Discover',
   downloads: 'Activity',
   system: 'Settings',
-}
-
-const hueVars: Record<Section, string> = {
-  home: 'var(--primary)',
-  movies: 'var(--hue-movies)',
-  tv: 'var(--hue-tv)',
-  music: 'var(--hue-music)',
-  subtitles: 'var(--hue-subtitles)',
-  discover: 'var(--hue-discover)',
-  downloads: 'var(--hue-downloads)',
-  system: 'var(--hue-system)',
 }
 
 const collapsedStorageKey = 'constellarr:sidebar-collapsed'
@@ -101,32 +91,24 @@ function NavLink({ item, route, collapsed, onNavigate }: { item: NavItem; route:
       aria-current={active ? 'page' : undefined}
       title={collapsed ? item.label : undefined}
       onClick={onNavigate}
-      style={{ '--item-hue': hueVars[item.hue] } as CSSProperties}
       className={cn(
-        'group relative flex h-9 items-center gap-3 rounded-lg px-3 text-[13.5px] font-semibold transition-colors duration-150',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring/70',
+        'group relative flex h-8 items-center gap-3 rounded-md px-2.5 text-[13.5px] font-medium transition-colors duration-150',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
         collapsed && 'justify-center px-0',
-        active ? 'bg-white/[0.06] text-foreground' : 'text-sidebar-foreground hover:bg-white/[0.035] hover:text-foreground',
+        active ? 'bg-foreground/[0.07] text-foreground' : 'text-sidebar-foreground hover:text-foreground',
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cn(
-          'absolute top-1/2 -left-3 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--item-hue)] shadow-[0_0_12px_var(--item-hue)] transition-opacity duration-200',
-          active ? 'opacity-100' : 'opacity-0',
-        )}
-      />
       <Icon
-        className={cn('size-[17px] shrink-0 transition-colors', active ? 'text-[var(--item-hue)]' : 'text-faint-foreground group-hover:text-[var(--item-hue)]')}
+        className={cn('size-4 shrink-0 transition-colors', active ? 'text-foreground' : 'text-faint-foreground group-hover:text-muted-foreground')}
         aria-hidden="true"
       />
       <span className={cn('truncate', collapsed && 'sr-only')}>{item.label}</span>
       {badge > 0 &&
         (collapsed ? (
-          <span aria-hidden="true" className="absolute top-1.5 right-2 size-1.5 rounded-full bg-primary" />
+          <span aria-hidden="true" className="absolute top-1.5 right-2 size-1.5 rounded-full bg-signal" />
         ) : (
-          <span aria-hidden="true" className="ml-auto flex items-center gap-1 rounded-full bg-primary/12 px-1.5 text-[11px] leading-[18px] font-semibold tabular-nums text-primary">
-            <span className="size-1.5 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
+          <span aria-hidden="true" className="figures ml-auto flex items-center gap-1.5 text-[11px] text-signal">
+            <span className="size-1.5 animate-pulse rounded-full bg-signal motion-reduce:animate-none" />
             {badge}
           </span>
         ))}
@@ -139,19 +121,19 @@ function UserCard({ collapsed }: { collapsed: boolean }) {
   const { user, logout } = useAuth()
   const initials = (user?.name ?? '?').slice(0, 2).toUpperCase()
   return (
-    <div className={cn('flex items-center gap-2.5 rounded-xl p-2', !collapsed && 'bg-white/[0.025] ring-1 ring-white/[0.05]', collapsed && 'flex-col')}>
+    <div className={cn('flex items-center gap-2.5 border-t border-sidebar-border pt-3', collapsed && 'flex-col')}>
       <a
         href="#users"
         title="My account"
-        className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-gradient-to-br from-primary/30 to-hue-tv/25 text-[11px] font-bold text-foreground ring-1 ring-white/10 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+        className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground/[0.08] text-[10.5px] font-semibold text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
       >
         <span aria-hidden="true">{initials}</span>
         <span className="sr-only">My account</span>
       </a>
       {!collapsed && (
         <div className="min-w-0 flex-1 leading-tight">
-          <p className="truncate text-[13px] font-semibold">{user?.name}</p>
-          <p className="truncate text-[11px] text-muted-foreground">{user?.roles?.[0] ?? 'Signed in'}</p>
+          <p className="truncate text-[13px] font-medium">{user?.name}</p>
+          <p className="truncate text-[11.5px] text-faint-foreground">{user?.roles?.[0] ?? 'Signed in'}</p>
         </div>
       )}
       <Button variant="ghost" size="icon-sm" aria-label="Sign out" title="Sign out" onClick={() => void logout().catch(() => {})}>
@@ -171,15 +153,15 @@ function SearchButton({ collapsed, onOpen }: { collapsed: boolean; onOpen: () =>
       aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'}
       title={collapsed ? 'Search (⌘K)' : undefined}
       className={cn(
-        'flex h-9 w-full items-center gap-2.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 text-[13px] text-muted-foreground transition-colors hover:border-white/12 hover:bg-white/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none',
+        'flex h-8 w-full items-center gap-2.5 rounded-md border border-sidebar-border px-2.5 text-[13px] text-faint-foreground transition-colors hover:border-border-strong hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none',
         collapsed && 'justify-center px-0',
       )}
     >
       <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
       {!collapsed && (
         <>
-          <span className="flex-1 text-left">Search…</span>
-          <kbd className="rounded border border-white/10 bg-white/[0.04] px-1.5 font-mono text-[10px] leading-4 text-faint-foreground">{mac ? '⌘K' : 'Ctrl K'}</kbd>
+          <span className="flex-1 text-left">Search</span>
+          <kbd className="font-mono text-[10.5px] text-faint-foreground">{mac ? '⌘K' : 'Ctrl K'}</kbd>
         </>
       )}
     </button>
@@ -202,14 +184,14 @@ function Sidebar({
   const { groups, settings } = useNavGroups(activeDownloads)
   return (
     <>
-      <div className={cn('px-3 pt-3 pb-2', collapsed && 'px-2')}>
+      <div className={cn('px-4 pt-1 pb-2', collapsed && 'px-2')}>
         <SearchButton collapsed={collapsed} onOpen={onSearch} />
       </div>
-      <nav aria-label="Primary" className={cn('flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-3', collapsed && 'px-2')}>
+      <nav aria-label="Primary" className={cn('flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-3', collapsed && 'px-2')}>
         {groups.map((group, index) => (
           <div key={group.label ?? index}>
             {group.label && (
-              <p className={cn('eyebrow px-3 pb-1.5 text-[10.5px] text-faint-foreground!', collapsed && 'sr-only')}>{group.label}</p>
+              <p className={cn('px-2.5 pb-1 text-[11.5px] font-medium text-faint-foreground', collapsed && 'sr-only')}>{group.label}</p>
             )}
             <ul className="flex flex-col gap-0.5">
               {group.items.map((item) => (
@@ -221,14 +203,14 @@ function Sidebar({
           </div>
         ))}
         {settings && (
-          <ul className="mt-auto flex flex-col gap-0.5 border-t border-sidebar-border pt-3">
+          <ul className="mt-auto flex flex-col gap-0.5">
             <li>
               <NavLink item={settings} route={route} collapsed={collapsed} onNavigate={onNavigate} />
             </li>
           </ul>
         )}
       </nav>
-      <div className={cn('p-3', collapsed && 'p-2')}>
+      <div className={cn('px-4 pt-1 pb-4', collapsed && 'px-2')}>
         <UserCard collapsed={collapsed} />
       </div>
     </>
@@ -237,11 +219,9 @@ function Sidebar({
 
 function Brand({ collapsed = false }: { collapsed?: boolean }) {
   return (
-    <a href="#overview" className={cn('flex h-14 items-center gap-2.5 px-5 focus-visible:outline-none', collapsed && 'justify-center px-0')}>
-      <span className="grid size-7 place-items-center rounded-lg bg-gradient-to-br from-primary/25 to-primary/5 ring-1 ring-primary/30">
-        <BrandMark className="size-[18px] text-primary" />
-      </span>
-      {!collapsed && <span className="font-heading text-[15px] font-extrabold tracking-[-0.02em]">Constellarr</span>}
+    <a href="#overview" aria-label="Constellarr home" className={cn('flex h-14 items-center gap-2 px-[26px] focus-visible:outline-none', collapsed && 'justify-center px-0')}>
+      <BrandMark className="size-[18px] shrink-0 text-foreground" />
+      {!collapsed && <span className="font-display text-[23px] leading-none italic">Constellarr</span>}
     </a>
   )
 }
@@ -252,32 +232,8 @@ export function DownloadsFrame({ route, children }: { route: Route; children: Re
   const tabs = downloadRoutes.filter((item) => canAccess(item, can))
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        eyebrow="Activity"
-        icon={DownloadIcon}
-        title="Downloads"
-        description="One place for everything Constellarr is fetching. Speed limits and schedules apply to both engines."
-      />
-      <nav aria-label="Download engines" className="flex w-fit items-center gap-1 rounded-xl border border-border bg-inset p-1">
-        {tabs.map((item) => {
-          const Icon = routeIcons[item]
-          const active = item === route
-          return (
-            <a
-              key={item}
-              href={`#${item}`}
-              aria-current={active ? 'page' : undefined}
-              className={cn(
-                'flex h-8 items-center gap-2 rounded-lg px-3.5 text-[13px] font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none',
-                active ? 'bg-raised text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/7%),0_1px_2px_rgb(0_0_0/40%)]' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Icon aria-hidden="true" className={cn('size-4', active ? 'text-section' : 'text-faint-foreground')} />
-              {routeLabels[item]}
-            </a>
-          )
-        })}
-      </nav>
+      <PageHeader title="Downloads" />
+      <TabLinks label="Download engines" items={tabs.map((item) => ({ href: `#${item}`, label: routeLabels[item], active: item === route }))} />
       {children}
     </div>
   )
@@ -290,16 +246,15 @@ export function SettingsFrame({ route, children }: { route: Route; children: Rea
     .map((group) => ({ ...group, routes: group.routes.filter((item) => canAccess(item, can)) }))
     .filter((group) => group.routes.length > 0)
   return (
-    <div className="grid gap-8 lg:grid-cols-[200px_minmax(0,1fr)]">
+    <div className="grid gap-8 lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-12">
       <nav aria-label="Settings" className="min-w-0 lg:sticky lg:top-20 lg:self-start">
-        <p className="eyebrow mb-3 hidden px-3 lg:block">Settings</p>
+        <p className="mb-4 hidden px-2.5 font-display text-[26px] leading-none lg:block">Settings</p>
         <div className="scrollbar-none -mx-4 flex gap-1 overflow-x-auto px-4 lg:mx-0 lg:flex-col lg:gap-5 lg:overflow-visible lg:px-0">
           {groups.map((group) => (
             <div key={group.label} className="contents lg:block">
-              <p className="hidden px-3 pb-1 text-[11px] font-semibold text-faint-foreground lg:block">{group.label}</p>
+              <p className="hidden px-2.5 pb-1 text-[11.5px] font-medium text-faint-foreground lg:block">{group.label}</p>
               <ul className="contents lg:flex lg:flex-col lg:gap-0.5">
                 {group.routes.map((item) => {
-                  const Icon = routeIcons[item]
                   const active = item === route
                   return (
                     <li key={item} className="shrink-0">
@@ -307,11 +262,10 @@ export function SettingsFrame({ route, children }: { route: Route; children: Rea
                         href={`#${item}`}
                         aria-current={active ? 'page' : undefined}
                         className={cn(
-                          'flex h-9 items-center gap-2.5 rounded-lg px-3 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none',
-                          active ? 'bg-white/[0.07] text-foreground' : 'text-muted-foreground hover:bg-white/[0.035] hover:text-foreground',
+                          'flex h-8 items-center rounded-md px-2.5 text-[13.5px] font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                          active ? 'bg-foreground/[0.07] text-foreground' : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
-                        <Icon aria-hidden="true" className={cn('size-4 shrink-0', active ? 'text-foreground' : 'text-faint-foreground')} />
                         {routeLabels[item]}
                       </a>
                     </li>
@@ -404,8 +358,8 @@ export function AppShell({
       <div aria-hidden="true" className="app-sky" />
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-sidebar-border bg-sidebar/80 backdrop-blur-xl lg:flex',
-          collapsed ? 'w-[68px]' : 'w-[248px]',
+          'fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-sidebar-border bg-sidebar lg:flex',
+          collapsed ? 'w-[64px]' : 'w-[232px]',
         )}
       >
         <div className="flex items-center justify-between">
@@ -414,11 +368,11 @@ export function AppShell({
         <Sidebar route={route} activeDownloads={activeDownloads} collapsed={collapsed} onSearch={() => setSearchOpen(true)} />
       </aside>
 
-      <div className={cn('flex min-h-svh flex-col', collapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]')}>
+      <div className={cn('flex min-h-svh flex-col', collapsed ? 'lg:pl-[64px]' : 'lg:pl-[232px]')}>
         <header
           className={cn(
             'sticky top-0 z-30 flex h-14 shrink-0 items-center gap-1.5 px-3 transition-[background-color,border-color] duration-200 sm:px-6 lg:px-8',
-            scrolled ? 'border-b border-border bg-background/75 backdrop-blur-xl' : 'border-b border-transparent',
+            scrolled ? 'border-b border-border bg-background/92 backdrop-blur-md' : 'border-b border-transparent',
           )}
         >
           <Dialog.Root open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -478,20 +432,20 @@ export function AppShell({
           </Button>
 
           <a href="#overview" aria-hidden={scrolled} tabIndex={scrolled ? -1 : undefined} className={cn('flex items-center gap-2 transition-opacity duration-200 sm:hidden', scrolled ? 'pointer-events-none absolute opacity-0' : 'opacity-100')}>
-            <BrandMark className="size-5 text-primary" />
-            <span className="font-heading text-[15px] font-extrabold tracking-[-0.02em]">Constellarr</span>
+            <BrandMark className="size-[18px] text-foreground" />
+            <span className="font-display text-[21px] leading-none italic">Constellarr</span>
           </a>
           <nav aria-label="Breadcrumb" className={cn('min-w-0 transition-opacity duration-200', !scrolled && 'max-sm:pointer-events-none max-sm:absolute max-sm:opacity-0')}>
             <ol className="flex items-center gap-1.5 text-[13px]">
               {route !== 'overview' && (
                 <>
-                  <li className="hidden text-muted-foreground sm:block">{sectionLabels[section]}</li>
+                  <li className="hidden text-faint-foreground sm:block">{sectionLabels[section]}</li>
                   <li aria-hidden="true" className="hidden sm:block">
                     <ChevronRightIcon className="size-3.5 text-faint-foreground" />
                   </li>
                 </>
               )}
-              <li aria-current="page" className="truncate font-semibold">
+              <li aria-current="page" className="truncate font-medium text-muted-foreground">
                 {routeLabels[route]}
               </li>
             </ol>
@@ -516,9 +470,9 @@ export function AppShell({
               section = section.parentElement?.closest('details') ?? null
             }
           }}
-          className="flex-1 px-4 pt-4 pb-[calc(112px+env(safe-area-inset-bottom))] outline-none sm:px-6 sm:pt-6 lg:px-8 lg:pb-12 xl:px-10"
+          className="flex-1 px-4 pt-3 pb-[calc(96px+env(safe-area-inset-bottom))] outline-none sm:px-6 sm:pt-5 lg:px-10 lg:pb-16 xl:px-14"
         >
-          <div className="mx-auto w-full max-w-[1400px]">{children}</div>
+          <div className="mx-auto w-full max-w-[1360px]">{children}</div>
         </main>
         <MobileNavigation
           route={route}

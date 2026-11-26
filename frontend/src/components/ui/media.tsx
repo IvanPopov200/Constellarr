@@ -45,13 +45,12 @@ function PosterCard({
     <article className={cn("group/poster relative min-w-0", className)}>
       <div
         className={cn(
-          "@container relative overflow-hidden rounded-xl bg-muted shadow-[0_1px_2px_rgb(0_0_0/50%),0_12px_28px_-14px_rgb(0_0_0/90%)] ring-1 ring-white/[0.07] transition-[transform,box-shadow] duration-300 ease-[var(--ease-out-quint)] group-hover/poster:-translate-y-1 group-hover/poster:shadow-[0_1px_2px_rgb(0_0_0/50%),0_22px_40px_-16px_rgb(0_0_0/95%),0_0_0_1px_color-mix(in_oklab,var(--section)_45%,transparent)] group-focus-within/poster:shadow-[0_0_0_2px_var(--ring)]",
-          selected && "shadow-[0_0_0_2px_var(--primary)]!",
+          "@container relative overflow-hidden rounded-[3px] bg-muted ring-1 ring-foreground/[0.06] transition-[box-shadow] duration-200 group-focus-within/poster:ring-2 group-focus-within/poster:ring-ring",
+          selected && "ring-2! ring-foreground!",
           square ? "aspect-square" : "aspect-[2/3]",
         )}
       >
-        <Poster src={poster} title={title} kind={kind} className="absolute inset-0 transition-transform duration-500 ease-[var(--ease-out-quint)] group-hover/poster:scale-[1.03]" />
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/70 to-transparent opacity-0 transition-opacity duration-300 group-hover/poster:opacity-100" />
+        <Poster src={poster} title={title} kind={kind} className="absolute inset-0 transition-[filter] duration-300 group-hover/poster:brightness-[1.08]" />
         <button
           type="button"
           onClick={onOpen}
@@ -59,7 +58,7 @@ function PosterCard({
           aria-label={`Open ${title}`}
         />
         {badge && (
-          <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-end gap-1 @max-[8.5rem]:inset-x-1.5 @max-[8.5rem]:top-1.5 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:shadow-[0_2px_8px_rgb(0_0_0/50%)] [&_[data-slot=badge]]:backdrop-blur-md @max-[8.5rem]:[&_[data-slot=badge]]:px-1 @max-[8.5rem]:[&_[data-slot=badge]]:text-[10px]">
+          <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex flex-col items-end gap-1 @max-[8.5rem]:inset-x-1.5 @max-[8.5rem]:top-1.5 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:bg-black/75 [&_[data-slot=badge]]:backdrop-blur-sm @max-[8.5rem]:[&_[data-slot=badge]]:px-1 @max-[8.5rem]:[&_[data-slot=badge]]:text-[10px]">
             {badge}
           </div>
         )}
@@ -67,7 +66,7 @@ function PosterCard({
           <div
             className={cn(
               // Narrow tiles move the checkbox to the bottom corner so it never covers the status badge.
-              "absolute top-2 left-2 z-20 grid size-7 place-items-center rounded-lg bg-black/55 backdrop-blur-md transition-opacity duration-150 @max-[8.5rem]:top-auto @max-[8.5rem]:right-1.5 @max-[8.5rem]:bottom-1.5 @max-[8.5rem]:left-auto",
+              "absolute top-2 left-2 z-20 grid size-7 place-items-center rounded-[4px] bg-black/70 transition-opacity duration-150 @max-[8.5rem]:top-auto @max-[8.5rem]:right-1.5 @max-[8.5rem]:bottom-1.5 @max-[8.5rem]:left-auto",
               selected || selectionActive ? "opacity-100" : "opacity-0 group-hover/poster:opacity-100 group-focus-within/poster:opacity-100 max-lg:opacity-100",
             )}
           >
@@ -79,13 +78,13 @@ function PosterCard({
           </div>
         )}
         {progress && (
-          <div className={cn("absolute inset-x-2 bottom-2 z-20 rounded-full bg-black/50 p-[3px] backdrop-blur-md", selectable && "@max-[8.5rem]:right-10")}>
+          <div className={cn("absolute inset-x-0 bottom-0 z-20 bg-black/70 px-2 py-1.5", selectable && "@max-[8.5rem]:right-9")}>
             <ProgressBar value={progress.value} label={progress.label} size="sm" />
           </div>
         )}
       </div>
-      <div className="mt-2.5 min-w-0 px-0.5">
-        <h3 className="truncate text-[13.5px] leading-snug font-semibold" title={title}>{title}</h3>
+      <div className="mt-2 min-w-0">
+        <h3 className="truncate text-[13.5px] leading-snug font-medium" title={title}>{title}</h3>
         {meta && <div className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">{meta}</div>}
         {footer && <div className="mt-1.5">{footer}</div>}
       </div>
@@ -97,7 +96,7 @@ function PosterGrid({ className, children, dense = false }: { className?: string
   return (
     <div
       className={cn(
-        "grid gap-x-3 gap-y-6 sm:gap-x-5 sm:gap-y-8",
+        "grid gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-7",
         dense ? "grid-cols-[repeat(auto-fill,minmax(96px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(132px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(100px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]",
         className,
       )}
@@ -111,7 +110,7 @@ function Rating({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) return null
   return (
     <span className="inline-flex items-center gap-0.5 tabular-nums">
-      <StarIcon aria-hidden="true" className="size-3 fill-hue-movies text-hue-movies" />
+      <StarIcon aria-hidden="true" className="size-3 fill-current text-faint-foreground" />
       {value.toFixed(1)}
       <span className="sr-only"> rating</span>
     </span>
@@ -144,12 +143,12 @@ function MediaHero({
     <header className="relative isolate shrink-0 overflow-hidden border-b border-border">
       {poster && (
         <div aria-hidden="true" className="absolute inset-0 -z-10">
-          <img src={poster} alt="" className="size-full scale-125 object-cover opacity-35 blur-3xl saturate-150" />
-          <div className="absolute inset-0 bg-gradient-to-b from-popover/40 via-popover/80 to-popover" />
+          <img src={poster} alt="" className="size-full scale-110 object-cover object-[50%_25%] opacity-30 blur-2xl" />
+          <div className="absolute inset-0 bg-gradient-to-b from-popover/30 via-popover/75 to-popover" />
         </div>
       )}
       <Dialog.Close asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Close" className="absolute top-3 right-3 z-10 bg-black/25 backdrop-blur-md hover:bg-black/40">
+        <Button variant="ghost" size="icon-sm" aria-label="Close" className="absolute top-3 right-3 z-10 bg-black/40 text-foreground hover:bg-black/60">
           <XIcon />
         </Button>
       </Dialog.Close>
@@ -159,11 +158,11 @@ function MediaHero({
           title={title}
           kind={kind}
           eager
-          className={cn("w-24 shrink-0 self-start rounded-xl shadow-[0_16px_40px_-12px_rgb(0_0_0/90%)] ring-1 ring-white/10 sm:w-36", square ? "aspect-square" : "aspect-[2/3]")}
+          className={cn("w-24 shrink-0 self-start rounded-[3px] shadow-[0_20px_50px_-15px_rgb(0_0_0/90%)] ring-1 ring-foreground/10 sm:w-40", square ? "aspect-square" : "aspect-[2/3]")}
         />
         <div className="flex min-w-0 flex-1 flex-col pr-8">
-          {eyebrow && <p className="eyebrow mb-1.5 text-section!">{eyebrow}</p>}
-          <Dialog.Title className="font-heading text-xl leading-tight font-extrabold tracking-[-0.025em] sm:text-[28px]">{title}</Dialog.Title>
+          {eyebrow && <p className="eyebrow mb-1">{eyebrow}</p>}
+          <Dialog.Title className="font-display text-[30px] leading-[1.02] sm:text-[44px]">{title}</Dialog.Title>
           {meta && <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-muted-foreground [&>*+*]:before:mr-2.5 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">{meta}</div>}
           {badges && <div className="mt-3 flex flex-wrap items-center gap-1.5">{badges}</div>}
           {children && <Dialog.Description asChild><div className="mt-3 line-clamp-3 max-w-2xl text-[13px] leading-relaxed text-foreground/75">{children}</div></Dialog.Description>}

@@ -8,7 +8,7 @@ const kinds = {
   music: { icon: MusicIcon, hue: "var(--hue-music)" },
 }
 
-// Artwork with a shimmer while loading and a hue-tinted fallback when missing or broken; thumbnails drop the title.
+// Artwork with a shimmer while loading and a typeset title card when missing or broken; thumbnails drop the title.
 function Poster({
   src,
   title,
@@ -36,9 +36,9 @@ function Poster({
       style={{ "--poster-hue": hue } as CSSProperties}
     >
       {missing ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center @max-[6rem]:p-0 bg-[radial-gradient(120%_80%_at_20%_0%,color-mix(in_oklab,var(--poster-hue)_22%,transparent),transparent_70%),linear-gradient(to_bottom,#151822,#0c0e14)]">
-          <Icon aria-hidden="true" className="size-5 text-[var(--poster-hue)] opacity-70 @max-[3rem]:size-3.5" />
-          <span className="line-clamp-3 font-heading text-[13px] leading-snug font-semibold text-foreground/70 @max-[6rem]:hidden">{title}</span>
+        <div className="absolute inset-0 flex flex-col justify-between bg-[linear-gradient(160deg,color-mix(in_oklab,var(--poster-hue)_16%,#1d1b18),#12110f_70%)] p-[9%] @max-[6rem]:items-center @max-[6rem]:justify-center @max-[6rem]:p-0">
+          <Icon aria-hidden="true" className="size-4 text-[var(--poster-hue)] opacity-60 @max-[3rem]:size-3.5" />
+          <span className="line-clamp-4 font-display text-[clamp(13px,14cqw,26px)] leading-[1.05] text-foreground/85 @max-[6rem]:hidden">{title}</span>
         </div>
       ) : (
         <>
