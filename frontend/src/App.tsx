@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
-import { SparklesIcon } from 'lucide-react'
-import { AppShell, DownloadsFrame, SettingsFrame } from '@/components/app-shell'
-import { routeLabels, routePermissions, routeOf, settingsGroups, type Route } from '@/lib/navigation'
+import { AppShell, DownloadsFrame, SettingsFrame, type NavBadge } from '@/components/app-shell'
+import { canAccess, routeOf, routes, settingsItem, type Route } from '@/lib/navigation'
 import { useAuth } from '@/lib/auth-context'
-import { routeIcons } from '@/lib/route-icons'
 import { UsersPage } from '@/components/users-page'
 import { CompanionPage } from '@/components/companion-page'
 import { RequestsPage } from '@/components/requests-page'
 import { CalendarPage } from '@/components/calendar-page'
 import { RecommendationsPanel } from '@/components/recommendations-panel'
-import { AISettings } from '@/components/recommendations-ai-settings'
 import { MigrationPage } from '@/components/migration-page'
 import { DownloadQueue } from '@/components/download-queue'
 import { DownloadControls } from '@/components/download-controls'
@@ -18,13 +15,15 @@ import { Overview } from '@/components/overview'
 import { ReleaseSearch } from '@/components/release-search'
 import { MoviesPage } from '@/components/movies-page'
 import { TVPage } from '@/components/tv-page'
-import { MusicPage, MusicSettings } from '@/components/music-page'
+import { MusicPage } from '@/components/music-page'
 import { SubtitlesPage } from '@/components/subtitles-page'
 import { TorrentsPage } from '@/components/torrents-page'
 import { OperationsPage } from '@/components/operations-page'
 import { BackupPanel } from '@/components/operations-backup-panel'
 import { SettingsPage } from '@/components/settings-page'
+import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/disclosure'
+import { EmptyState } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { isActiveJob } from '@/lib/api'
 import { useDownloads } from '@/lib/use-downloads'
@@ -32,18 +31,10 @@ import { useDownloads } from '@/lib/use-downloads'
 // Dark is the only theme; mark the document so dark: utilities apply before first paint.
 document.documentElement.classList.add('dark')
 
-const routeIds = Object.keys(routeLabels) as Route[]
-const routeAliases: Record<string, Route> = { search: 'movies', downloads: 'usenet', settings: 'connections', recommendations: 'discover' }
-const settingsRoutes = new Set<Route>(settingsGroups.flatMap((group) => group.routes))
+const routeAliases: Record<string, Route> = { '': 'overview', search: 'movies', downloads: 'usenet', settings: 'connections', recommendations: 'discover' }
 
 function readHash() {
   return window.location.hash
-}
-
-function readRoute(hash: string): Route {
-  const path = routeOf(hash)
-  const value = routeAliases[path] ?? path
-  return routeIds.includes(value as Route) ? (value as Route) : 'overview'
 }
 
 function subscribeToHash(onStoreChange: () => void) {
@@ -56,48 +47,92 @@ function skipToContent(event: MouseEvent<HTMLAnchorElement>) {
   document.getElementById('main-content')?.focus()
 }
 
+function Unavailable({ title, description }: { title: string; description: string }) {
+  return <EmptyState title={title} description={description} action={<Button asChild variant="outline"><a href="#overview">Go to Home</a></Button>} />
+}
+
 function App() {
   const { can } = useAuth()
   const { jobs, error, refresh, download, retry, pause, resume, cancel } = useDownloads(can('downloads.read'))
   const hash = useSyncExternalStore(subscribeToHash, readHash, () => '#overview')
-  const requestedRoute = readRoute(hash)
-  const permission = routePermissions[requestedRoute]
-  const route = permission && !can(permission) ? 'overview' : requestedRoute
+  const path = routeOf(hash)
+  const alias = routeAliases[path]
+  const known = alias !== undefined || Object.hasOwn(routes, path)
+  const route = (alias ?? (known ? path : 'overview')) as Route
+  const allowed = canAccess(route, can)
 
   useEffect(() => {
-    if (routeOf(hash) !== route) {
-      window.history.replaceState(null, '', `#${route}`)
-    }
-  }, [hash, route])
+    if (alias && alias !== 'overview') window.history.replaceState(null, '', `#${alias}`)
+  }, [alias])
 
-  const activeDownloads = jobs?.filter(isActiveJob).length ?? 0
-  const settingsSection = route === 'connections' || route === 'storage' ? route : null
+  const badges = useMemo<Record<string, NavBadge>>(() => {
+    const active = jobs?.filter(isActiveJob).length ?? 0
+    const failed = jobs?.filter((job) => job.status === 'failed').length ?? 0
+    return { downloads: active ? { count: active, tone: 'signal', label: `${active} active` } : { count: failed, tone: 'destructive', label: `${failed} failed` } }
+  }, [jobs])
+
   const subtitleTarget = useMemo(() => {
     const params = new URLSearchParams(hash.split('?')[1])
     const kind = params.get('kind')
     const id = params.get('id')
-    return (kind === 'movie' || kind === 'episode') && id
-      ? { kind, id, mode: 'search' as const }
-      : undefined
+    return (kind === 'movie' || kind === 'episode') && id ? { kind, id, mode: 'search' as const } : undefined
   }, [hash])
 
-  const settingsContent = (
-    <>
-      {route === 'users' && <UsersPage />}
-      {route === 'companion' && <CompanionPage />}
-      {route === 'migration' && <MigrationPage />}
-      {route === 'system' && <OperationsPage />}
-      {route === 'backups' && <div className="space-y-6">
-        <PageHeader eyebrow="Maintenance" icon={routeIcons.backups} title="Backups & imports" description="Back up, import, and restore your server configuration and library database." />
-        <BackupPanel />
-      </div>}
-      {settingsSection && can('settings.read') && <div className="space-y-8">
-        <SettingsPage section={settingsSection} />
-        <MusicSettings section={settingsSection} />
-        {settingsSection === 'connections' && <AISettings />}
-      </div>}
-    </>
-  )
+  let page
+  if (!known) page = <Unavailable title="Page not found" description="This link does not match any page in Constellarr." />
+  else if (!allowed) page = <Unavailable title={`You don’t have access to ${routes[route].label}`} description="Ask an administrator to add the permission to your role." />
+  else if (route === 'overview') page = <Overview jobs={jobs} error={error} onRetry={retry} />
+  else if (route === 'movies') {
+    page = (
+      <div className="flex flex-col gap-8">
+        <MoviesPage />
+        {can('downloads.write') && (
+          <Disclosure title="Search an NZB release directly" description="Find a release by name without adding a movie to the library.">
+            <ReleaseSearch jobs={jobs ?? []} onDownload={download} />
+          </Disclosure>
+        )}
+      </div>
+    )
+  } else if (route === 'tv-shows') page = <TVPage active />
+  else if (route === 'music') page = <MusicPage />
+  else if (route === 'requests') page = <RequestsPage />
+  else if (route === 'calendar') page = <CalendarPage />
+  else if (route === 'discover') {
+    page = (
+      <div className="flex flex-col gap-6">
+        <PageHeader title="Recommendations" />
+        <RecommendationsPanel />
+      </div>
+    )
+  } else if (route === 'subtitles') page = <SubtitlesPage key={hash} target={subtitleTarget} />
+  else if (route === 'usenet' || route === 'torrents') {
+    page = (
+      <DownloadsFrame route={route}>
+        <DownloadControls />
+        {route === 'torrents' ? (
+          <TorrentsPage />
+        ) : (
+          <DownloadQueue jobs={jobs} error={error} onRetry={retry} onPause={pause} onResume={resume} onCancel={cancel} onRefresh={refresh} emptyAction={can('library.read') ? { label: 'Search releases', href: '#movies' } : undefined} />
+        )}
+      </DownloadsFrame>
+    )
+  } else if (settingsItem.routes.includes(route)) {
+    page = (
+      <SettingsFrame route={route}>
+        {route === 'users' && <UsersPage />}
+        {route === 'companion' && <CompanionPage />}
+        {route === 'migration' && <MigrationPage />}
+        {route === 'system' && <OperationsPage />}
+        {route === 'backups' && (
+          <div className="flex flex-col gap-6">
+            <PageHeader title="Backups & imports" />
+            <BackupPanel />
+          </div>
+        )}
+        {(route === 'connections' || route === 'storage') && <SettingsPage section={route} />}
+      </SettingsFrame>
+    )
+  }
 
   return (
     <>
@@ -108,55 +143,7 @@ function App() {
       >
         Skip to content
       </a>
-      <AppShell route={route} activeDownloads={activeDownloads}>
-        {route === 'overview' && (
-          <Overview jobs={jobs} error={error} onRetry={retry} onPause={pause} onResume={resume} onCancel={cancel} onRefresh={refresh} />
-        )}
-
-        {can('library.read') && <div hidden={route !== 'movies'} inert={route !== 'movies'}>
-          <div className="flex flex-col gap-8">
-            <MoviesPage />
-            {can('downloads.write') && <Disclosure title="Search an NZB release directly" description="Find a release by name without adding a movie to the library.">
-              <ReleaseSearch jobs={jobs ?? []} onDownload={download} />
-            </Disclosure>}
-          </div>
-        </div>}
-
-        {can('library.read') && <div hidden={route !== 'tv-shows'} inert={route !== 'tv-shows'}>
-          <TVPage active={route === 'tv-shows'} />
-        </div>}
-
-        {route === 'requests' && <RequestsPage />}
-        {route === 'calendar' && <CalendarPage />}
-        {route === 'discover' && <div className="flex flex-col gap-6">
-          <PageHeader
-            eyebrow="Discover"
-            icon={SparklesIcon}
-            title="Recommendations"
-            description="Suggestions from your AI provider, checked against the metadata catalog before you add them."
-          />
-          <RecommendationsPanel />
-        </div>}
-        {route === 'music' && <MusicPage />}
-        {route === 'subtitles' && <SubtitlesPage key={hash} target={subtitleTarget} />}
-
-        {(route === 'usenet' || route === 'torrents') && <DownloadsFrame route={route}>
-          <DownloadControls />
-          {route === 'torrents' && <TorrentsPage />}
-          {route === 'usenet' && <DownloadQueue
-            jobs={jobs}
-            error={error}
-            onRetry={retry}
-            onPause={pause}
-            onResume={resume}
-            onCancel={cancel}
-            onRefresh={refresh}
-            emptyAction={can('library.read') ? { label: 'Search releases', href: '#movies' } : undefined}
-          />}
-        </DownloadsFrame>}
-
-        {settingsRoutes.has(route) && <SettingsFrame route={route}>{settingsContent}</SettingsFrame>}
-      </AppShell>
+      <AppShell route={route} badges={badges}>{page}</AppShell>
     </>
   )
 }

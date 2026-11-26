@@ -1,76 +1,105 @@
-export const routeLabels = {
-  overview: 'Home',
-  requests: 'Requests',
-  movies: 'Movies',
-  'tv-shows': 'TV Shows',
-  music: 'Music',
-  subtitles: 'Subtitles',
-  calendar: 'Calendar',
-  discover: 'Recommendations',
-  usenet: 'Usenet',
-  torrents: 'Torrents',
-  connections: 'Connections',
-  storage: 'Storage & Paths',
-  users: 'Users & Access',
-  companion: 'Connect iOS',
-  migration: 'Migration',
-  backups: 'Backups & Imports',
-  system: 'System Health',
-} as const
+import {
+  ActivityIcon,
+  CableIcon,
+  CalendarDaysIcon,
+  CaptionsIcon,
+  DownloadIcon,
+  FilmIcon,
+  HardDriveIcon,
+  HouseIcon,
+  ImportIcon,
+  InboxIcon,
+  MagnetIcon,
+  MusicIcon,
+  SettingsIcon,
+  ShieldCheckIcon,
+  SmartphoneIcon,
+  SparklesIcon,
+  TvIcon,
+  UsersIcon,
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 
-export type Route = keyof typeof routeLabels
+export type Route =
+  | 'overview'
+  | 'movies'
+  | 'tv-shows'
+  | 'music'
+  | 'calendar'
+  | 'requests'
+  | 'discover'
+  | 'usenet'
+  | 'torrents'
+  | 'subtitles'
+  | 'connections'
+  | 'storage'
+  | 'users'
+  | 'companion'
+  | 'system'
+  | 'backups'
+  | 'migration'
 
-export const routePermissions: Partial<Record<Route, string>> = {
-  requests: 'requests.read',
-  movies: 'library.read',
-  'tv-shows': 'library.read',
-  music: 'library.read',
-  subtitles: 'subtitles.read',
-  calendar: 'library.read',
-  discover: 'library.read',
-  usenet: 'downloads.read',
-  torrents: 'downloads.read',
-  connections: 'settings.read',
-  storage: 'settings.read',
-  migration: 'migration.manage',
-  backups: 'backups.manage',
-  system: 'monitoring.read',
+type RouteInfo = { label: string; icon: LucideIcon; permission?: string; keywords?: string }
+
+// The single source for every page: the sidebar, tab bar, palette, frames, and document title derive from it.
+export const routes: Record<Route, RouteInfo> = {
+  overview: { label: 'Home', icon: HouseIcon, keywords: 'dashboard start overview' },
+  movies: { label: 'Movies', icon: FilmIcon, permission: 'library.read', keywords: 'films radarr add' },
+  'tv-shows': { label: 'TV shows', icon: TvIcon, permission: 'library.read', keywords: 'series episodes sonarr' },
+  music: { label: 'Music', icon: MusicIcon, permission: 'library.read', keywords: 'artists albums lidarr' },
+  calendar: { label: 'Calendar', icon: CalendarDaysIcon, permission: 'library.read', keywords: 'schedule upcoming airing releases' },
+  requests: { label: 'Requests', icon: InboxIcon, permission: 'requests.read', keywords: 'ask approve overseerr' },
+  discover: { label: 'Recommendations', icon: SparklesIcon, permission: 'library.read', keywords: 'discover ai suggestions' },
+  usenet: { label: 'Usenet', icon: DownloadIcon, permission: 'downloads.read', keywords: 'downloads queue nzb sabnzbd' },
+  torrents: { label: 'Torrents', icon: MagnetIcon, permission: 'downloads.read', keywords: 'downloads queue magnet seeding qbittorrent' },
+  subtitles: { label: 'Subtitles', icon: CaptionsIcon, permission: 'subtitles.read', keywords: 'captions srt bazarr' },
+  connections: { label: 'Connections', icon: CableIcon, permission: 'settings.read', keywords: 'settings indexer nzbgeek usenet metadata omdb jellyfin musicbrainz ai provider' },
+  storage: { label: 'Storage & paths', icon: HardDriveIcon, permission: 'settings.read', keywords: 'settings folders root naming' },
+  users: { label: 'Users & access', icon: UsersIcon, keywords: 'settings accounts roles tokens audit password' },
+  companion: { label: 'Connect iOS', icon: SmartphoneIcon, keywords: 'settings iphone phone app token' },
+  system: { label: 'System health', icon: ActivityIcon, permission: 'monitoring.read', keywords: 'settings alerts events metrics logs' },
+  backups: { label: 'Backups & imports', icon: ShieldCheckIcon, permission: 'backups.manage', keywords: 'settings restore database export' },
+  migration: { label: 'Migration', icon: ImportIcon, permission: 'migration.manage', keywords: 'settings import sonarr radarr lidarr bazarr' },
 }
 
-// Each area of the app has its own accent hue, applied through data-section on the shell.
-export type Section = 'home' | 'movies' | 'tv' | 'music' | 'subtitles' | 'discover' | 'downloads' | 'system'
+export const routeIcons = Object.fromEntries(Object.entries(routes).map(([route, info]) => [route, info.icon])) as Record<Route, LucideIcon>
 
-export const routeSection: Record<Route, Section> = {
-  overview: 'home',
-  requests: 'discover',
-  movies: 'movies',
-  'tv-shows': 'tv',
-  music: 'music',
-  subtitles: 'subtitles',
-  calendar: 'discover',
-  discover: 'discover',
-  usenet: 'downloads',
-  torrents: 'downloads',
-  connections: 'system',
-  storage: 'system',
-  users: 'system',
-  companion: 'system',
-  migration: 'system',
-  backups: 'system',
-  system: 'system',
-}
+export type NavItem = { id: string; label: string; icon: LucideIcon; routes: Route[] }
+
+const page = (route: Route): NavItem => ({ id: route, label: routes[route].label, icon: routes[route].icon, routes: [route] })
+
+export const libraryRoutes: Route[] = ['movies', 'tv-shows', 'music']
+export const downloadRoutes: Route[] = ['usenet', 'torrents']
+export const downloadsItem: NavItem = { id: 'downloads', label: 'Downloads', icon: DownloadIcon, routes: downloadRoutes }
 
 export const settingsGroups: { label: string; routes: Route[] }[] = [
   { label: 'Server', routes: ['connections', 'storage'] },
   { label: 'Access', routes: ['users', 'companion'] },
   { label: 'Maintenance', routes: ['system', 'backups', 'migration'] },
 ]
+export const settingsItem: NavItem = { id: 'settings', label: 'Settings', icon: SettingsIcon, routes: settingsGroups.flatMap((group) => group.routes) }
 
-export const downloadRoutes: Route[] = ['usenet', 'torrents']
+export const navGroups: { label: string; items: NavItem[] }[] = [
+  { label: '', items: [page('overview')] },
+  { label: 'Library', items: libraryRoutes.map(page) },
+  { label: 'Discover', items: [page('calendar'), page('requests'), page('discover')] },
+  { label: 'Activity', items: [downloadsItem, page('subtitles')] },
+  { label: 'Settings', items: [settingsItem] },
+]
 
 export function canAccess(route: Route, can: (permission: string) => boolean) {
-  const permission = routePermissions[route]
+  const permission = routes[route].permission
   return !permission || can(permission)
+}
+
+// Narrows an item to the routes this account may open; null when none remain.
+export function allowedItem(item: NavItem, can: (permission: string) => boolean) {
+  const allowed = item.routes.filter((route) => canAccess(route, can))
+  return allowed.length ? { ...item, routes: allowed, href: `#${allowed[0]}` } : null
+}
+
+export function groupOf(route: Route) {
+  return navGroups.find((group) => group.items.some((item) => item.routes.includes(route)))?.label || 'Pages'
 }
 
 // Deep link that asks a library page to open one item, e.g. #movies?open=<id>.

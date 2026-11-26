@@ -1,41 +1,30 @@
 import { useEffect, useState } from 'react'
-import {
-  ArrowRightIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  InboxIcon,
-  MoonIcon,
-  PlugZapIcon,
-  SearchIcon,
-  ShieldAlertIcon,
-  SunIcon,
-  SunriseIcon,
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
-import { DownloadQueue } from '@/components/download-queue'
-import { ComingUp, LibraryTiles, RecentlyAdded, type Live } from '@/components/home-rails'
-import { SourcesCard } from '@/components/sources-card'
-import { Badge } from '@/components/ui/badge'
+import type { ReactNode } from 'react'
+import { CheckIcon, CircleAlertIcon, InboxIcon, PlugIcon } from 'lucide-react'
+import { ComingUp, Rail, railCard, RecentlyAdded, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { EmptyState, Skeleton } from '@/components/ui/feedback'
+import { EmptyState, Skeleton, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { List, ListRow } from '@/components/ui/list'
+import { PosterCard } from '@/components/ui/media'
 import { PageHeader, SectionHeader } from '@/components/ui/page'
+import { Poster } from '@/components/ui/poster'
+import { toast } from '@/components/ui/toast'
 import { api, errorMessage, isActiveJob, type Job } from '@/lib/api'
-import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
-import { discoveryApi, isoDay } from '@/lib/discovery-api'
-import { moviesApi } from '@/lib/movies-api'
+import { discoveryApi, isoDay, requestStatusLabel } from '@/lib/discovery-api'
+import { formatBytes } from '@/lib/format'
+import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { tvApi } from '@/lib/tv-api'
+import { itemLink } from '@/lib/navigation'
+import { torrentsApi } from '@/lib/torrents-api'
+import { tvApi, type Series } from '@/lib/tv-api'
 import { cn } from 'cn'
 
-const refreshMs = 20_000
-const upcomingDays = 14
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const plural = (count: number, word: string, many = `${word}s`) => `${count.toLocaleString()} ${count === 1 ? word : many}`
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-
-// Loads once, then again on a slow interval while the tab is visible and when a library page reports changes.
-function useLive<T>(load: (signal: AbortSignal) => Promise<T>, enabled: boolean): Live<T> {
+// Keeps the last good data on screen while it refreshes on an interval, and reloads when a library page reports a change.
+function useLive<T>(load: (signal: AbortSignal) => Promise<T>, enabled: boolean, intervalMs = 30_000): Live<T> {
   const [state, setState] = useState<{ data: T | null; error: string }>({ data: null, error: '' })
   const [attempt, setAttempt] = useState(0)
 
@@ -51,301 +40,288 @@ function useLive<T>(load: (signal: AbortSignal) => Promise<T>, enabled: boolean)
       }
     }
     void refresh()
-    const timer = window.setInterval(refresh, refreshMs)
+    const timer = window.setInterval(refresh, intervalMs)
     window.addEventListener('movies-changed', refresh)
+    window.addEventListener('tv-changed', refresh)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       controller.abort()
       window.clearInterval(timer)
       window.removeEventListener('movies-changed', refresh)
+      window.removeEventListener('tv-changed', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
-  }, [load, enabled, attempt])
+  }, [load, enabled, intervalMs, attempt])
 
-  return { ...state, loading: state.data === null && !state.error, retry: () => setAttempt((count) => count + 1) }
+  return { ...state, loading: enabled && state.data === null && !state.error, retry: () => setAttempt((count) => count + 1) }
 }
 
 function loadUpcoming(signal: AbortSignal) {
-  const from = new Date()
   const to = new Date()
-  to.setDate(to.getDate() + upcomingDays)
-  return discoveryApi.calendar({ from: isoDay(from), to: isoDay(to) }, signal)
+  to.setDate(to.getDate() + 14)
+  return discoveryApi.calendar({ from: isoDay(new Date()), to: isoDay(to) }, signal)
 }
 
-function greeting(now: Date) {
-  const hour = now.getHours()
-  if (hour >= 5 && hour < 12) return { text: 'Good morning', icon: SunriseIcon }
-  if (hour >= 12 && hour < 18) return { text: 'Good afternoon', icon: SunIcon }
-  return { text: 'Good evening', icon: MoonIcon }
+type Match = { title: string; detail: string; poster?: string; kind: 'movie' | 'tv'; href?: string }
+
+const words = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+// Downloads carry only a release name, so pair them with library titles by their leading words.
+function matchRelease(release: string, movies: Movie[], series: Series[]): Match {
+  const name = `${words(release)} `
+  const episode = /\bs(\d{1,2})e(\d{1,3})\b/.exec(name)
+  const code = episode ? `S${episode[1].padStart(2, '0')}E${episode[2].padStart(2, '0')}` : ''
+  let best: (Match & { key: number }) | null = null
+  for (const movie of movies) {
+    const key = words(`${movie.metadata.title} ${movie.metadata.year}`)
+    if (name.startsWith(`${key} `) && key.length > (best?.key ?? 0)) best = { key: key.length, title: movie.metadata.title, detail: '', poster: movie.metadata.poster, kind: 'movie', href: itemLink('movies', movie.id) }
+  }
+  for (const show of episode ? series : []) {
+    const key = words(show.metadata.title)
+    if (name.startsWith(`${key} `) && key.length > (best?.key ?? 0)) best = { key: key.length, title: show.metadata.title, detail: code, poster: show.metadata.poster, kind: 'tv', href: itemLink('tv-shows', show.id) }
+  }
+  if (best) return best
+  const tokens = release.split(/[._\s]+/)
+  const stop = tokens.findIndex((token, index) => index > 0 && /^((19|20)\d{2}|s\d+e\d+|s\d+|\d{3,4}p)$/i.test(token))
+  return { title: tokens.slice(0, stop > 0 ? stop : 4).join(' '), detail: code, kind: episode ? 'tv' : 'movie' }
 }
 
-type Attention = {
-  id: string
-  tone: 'destructive' | 'warning' | 'info'
-  icon: LucideIcon
-  title: string
-  detail: string
-  href?: string
-  action?: string
-  job?: Job
+type Transfer = { id: string; release: string; status: string; done: number; total: number; rate?: number; fallback: string }
+
+const stages: Record<string, string> = { queued: 'Queued', metadata: 'Finding peers', checking: 'Checking', verifying: 'Verifying', repairing: 'Repairing', extracting: 'Extracting' }
+
+function transferState(transfer: Transfer) {
+  const percent = transfer.total > 0 ? Math.floor((transfer.done / transfer.total) * 100) : null
+  if (transfer.status === 'paused') return { text: percent ? `Paused at ${percent}%` : 'Paused', progress: undefined }
+  if (transfer.status !== 'downloading') return { text: stages[transfer.status] ?? transfer.status, progress: transfer.status === 'queued' ? undefined : null }
+  const size = transfer.rate ? `${formatBytes(transfer.rate)}/s` : transfer.total ? formatBytes(transfer.total) : ''
+  return { text: [percent !== null && `${percent}%`, size].filter(Boolean).join(' · ') || 'Starting', progress: percent }
 }
 
-const toneClasses = {
-  destructive: 'bg-destructive/12 text-destructive',
-  warning: 'bg-warning/12 text-warning',
-  info: 'bg-info/12 text-info',
-}
-
-function AttentionRow({ item, retrying, onRetry }: { item: Attention; retrying: boolean; onRetry?: (job: Job) => void }) {
-  const Icon = item.icon
-  const { job } = item
+function Downloading({ transfers, movies, series }: { transfers: Transfer[]; movies: Movie[]; series: Series[] }) {
+  if (transfers.length === 0) return null
   return (
-    <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-      <span className={cn('mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg', toneClasses[item.tone])}>
-        <Icon aria-hidden="true" className="size-4" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-[13.5px] leading-snug font-medium break-words">{item.title}</p>
-        <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{item.detail}</p>
-      </div>
-      {job && onRetry && (
-        <Button size="xs" variant="outline" disabled={retrying} onClick={() => onRetry(job)}>
-          {retrying ? 'Retrying…' : 'Retry'}
-        </Button>
-      )}
-      {item.href && (
-        <Button asChild size="xs" variant="outline">
-          <a href={item.href}>{item.action}</a>
-        </Button>
-      )}
-    </li>
+    <Rail title="Downloading" count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
+      {transfers.map((transfer) => {
+        const match = matchRelease(transfer.release, movies, series)
+        const state = transferState(transfer)
+        const meta = [match.detail, state.text].filter(Boolean).join(' · ')
+        return (
+          <PosterCard
+            key={transfer.id}
+            className={railCard}
+            title={match.title}
+            poster={match.poster}
+            kind={match.kind}
+            meta={<span className="figures truncate">{meta}</span>}
+            progress={state.progress === undefined ? undefined : { value: state.progress, label: `${match.title}: ${meta}` }}
+            onOpen={() => (window.location.hash = match.href ?? transfer.fallback)}
+          />
+        )
+      })}
+    </Rail>
   )
 }
 
-function NeedsAttention({ items, total, loading, onRetry }: {
-  items: Attention[]
-  total: number
-  loading: boolean
-  onRetry: (job: Job) => Promise<void>
-}) {
-  const { can } = useAuth()
-  const canRetry = can(accessPermissions.downloadsWrite)
-  const [retrying, setRetrying] = useState<string | null>(null)
-  const [failure, setFailure] = useState('')
-
-  const retry = async (job: Job) => {
-    setRetrying(job.id)
-    setFailure('')
+function RetryButton({ job, title, onRetry }: { job: Job; title: string; onRetry: (job: Job) => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const retry = async () => {
+    setBusy(true)
     try {
       await onRetry(job)
+      toast(`Retrying ${title}`)
     } catch (cause) {
-      setFailure(errorMessage(cause))
+      toast(`${title} could not be retried: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
-      setRetrying(null)
+      setBusy(false)
     }
   }
-
   return (
-    <section id="needs-attention" aria-label="Needs attention" className="flex scroll-mt-20 flex-col gap-3">
-      <SectionHeader title="Needs attention" action={total > 0 && <Badge variant="warning">{total}</Badge>} />
-      <Card size="sm">
-        <CardContent>
-          {loading ? (
-            <div aria-busy="true" className="flex flex-col gap-3">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-3/4" />
-            </div>
-          ) : items.length === 0 ? (
-            <div className="flex items-center gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-success/12 text-success">
-                <CircleCheckIcon aria-hidden="true" className="size-[18px]" />
-              </span>
-              <div>
-                <p className="text-sm font-medium">Everything is running smoothly</p>
-                <p className="text-xs text-muted-foreground">No failed downloads, waiting requests, or sources to set up.</p>
-              </div>
-            </div>
-          ) : (
-            <ul className="flex flex-col divide-y divide-border">
-              {items.map((item) => (
-                <AttentionRow key={item.id} item={item} retrying={retrying === item.id} onRetry={canRetry ? retry : undefined} />
-              ))}
-            </ul>
-          )}
-          {failure && <p role="alert" className="text-[13px] text-destructive">{failure}</p>}
-        </CardContent>
-      </Card>
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => void retry()} aria-label={`Retry ${title}`}>
+      <span className={cn(busy && 'invisible')}>Retry</span>
+      {busy && <Spinner className="absolute text-current" />}
+    </Button>
+  )
+}
+
+type Attention = { id: string; title: string; detail: string; leading: ReactNode; href: string; trailing?: ReactNode }
+
+const thumb = (match: Match) => <Poster src={match.poster} title={match.title} kind={match.kind} className="aspect-[2/3] w-8 rounded-[4px]" />
+const mark = (Icon: typeof PlugIcon, tone: string) => <span className="grid w-8 place-items-center"><Icon aria-hidden="true" className={cn('size-4', tone)} /></span>
+
+function NeedsAttention({ items }: { items: Attention[] }) {
+  if (items.length === 0) return null
+  return (
+    <section aria-label="Needs attention" className="flex flex-col gap-3">
+      <SectionHeader title="Needs attention" />
+      <List>
+        {items.map((item) => (
+          <ListRow key={item.id} href={item.href} title={item.title} subtitle={item.detail} leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
+        ))}
+      </List>
     </section>
   )
 }
 
-export function Overview({
-  jobs,
-  error,
-  onRetry,
-  onPause,
-  onResume,
-  onCancel,
-  onRefresh,
-}: {
-  jobs: Job[] | null
-  error: string | null
-  onRetry: (job: Job) => Promise<void>
-  onPause: (job: Job) => Promise<void>
-  onResume: (job: Job) => Promise<void>
-  onCancel: (job: Job) => Promise<void>
-  onRefresh: () => void
-}) {
-  const { can, user } = useAuth()
-  const canLibrary = can(accessPermissions.libraryRead)
-  const canDownloads = can(accessPermissions.downloadsRead)
-  const canSettings = can(accessPermissions.settingsRead)
+type Step = { id: string; title: string; detail: string; href: string; action: string; done: boolean }
+
+// A fresh install gets an ordered checklist instead of empty widgets.
+function SetupChecklist({ steps }: { steps: Step[] }) {
+  const next = steps.find((step) => !step.done)
+  const done = steps.filter((step) => step.done).length
+  return (
+    <div className="flex max-w-2xl flex-col gap-6">
+      <PageHeader title="Set up Constellarr" count={`${done} of ${steps.length}`} />
+      <ol className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+        {steps.map((step, index) => (
+          <ListRow
+            key={step.id}
+            href={step.href}
+            title={<span className={cn(step.done && 'text-muted-foreground')}>{step.title}</span>}
+            subtitle={step.detail}
+            leading={
+              <span aria-hidden="true" className={cn('figures grid size-7 place-items-center rounded-full text-xs font-semibold', step.done ? 'bg-success/15 text-success' : step === next ? 'bg-foreground text-background' : 'border border-border-strong text-muted-foreground')}>
+                {step.done ? <CheckIcon className="size-3.5" /> : index + 1}
+              </span>
+            }
+            trailing={step === next ? <Button asChild size="sm"><a href={step.href}>{step.action}</a></Button> : step.done ? <span className="sr-only">Done</span> : undefined}
+            chevron={step !== next}
+          />
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+function RequesterHome() {
+  const requests = useLive(discoveryApi.listRequests, true)
+  const mine = requests.data?.requests ?? []
+  return (
+    <div className="flex flex-col gap-8">
+      <PageHeader title="Home" actions={<Button asChild><a href="#requests">Request something</a></Button>} />
+      {requests.loading ? (
+        <Rail title="Your requests" count={0}><RailSkeleton count={6} /></Rail>
+      ) : mine.length === 0 ? (
+        <EmptyState title="No requests yet" description="Ask for a movie, series, or album and follow it here until it is ready to watch." />
+      ) : (
+        <Rail title="Your requests" count={mine.length} action={<SeeAll href="#requests">All requests</SeeAll>}>
+          {mine.slice(0, 16).map((request) => (
+            <PosterCard key={request.id} className={railCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestStatusLabel(request.status)} onOpen={() => (window.location.hash = 'requests')} />
+          ))}
+        </Rail>
+      )}
+    </div>
+  )
+}
+
+const activeTorrent = new Set(['queued', 'metadata', 'checking', 'downloading', 'paused'])
+
+export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: string | null; onRetry: (job: Job) => Promise<void> }) {
+  const { can } = useAuth()
+  const canLibrary = can('library.read')
+  const canDownloads = can('downloads.read')
+  const canSettings = can('settings.read')
   const canRequests = can('requests.read')
 
   const movies = useLive(moviesApi.list, canLibrary)
   const series = useLive(tvApi.list, canLibrary)
   const artists = useLive(musicApi.artists, canLibrary)
-  const upcoming = useLive(loadUpcoming, canLibrary)
+  const upcoming = useLive(loadUpcoming, canLibrary, 300_000)
+  const torrents = useLive(torrentsApi.list, canDownloads, 3_000)
   const sources = useLive(api.getSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
+  const counts = [movies.data?.length, series.data?.length, artists.data?.length]
+  const fresh = canLibrary && counts.every((count) => count === 0)
+  const movieConfig = useLive(moviesApi.config, fresh && canSettings, 15_000)
 
-  const now = new Date()
-  const { text, icon } = greeting(now)
-  const title = user?.name ? `${text}, ${user.name}` : text
-  const date = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
-
-  // Nothing on this page is readable for a role without library, downloads, or settings grants.
   if (!canLibrary && !canDownloads && !canSettings) {
+    if (canRequests) return <RequesterHome />
+    return <EmptyState title="Nothing to show yet" description="Your role doesn’t include library, download, or settings access. Ask an administrator to add one." />
+  }
+
+  const sourcesData = sources.data
+  const config = movieConfig.data
+  if (fresh && canSettings && !((sourcesData || sources.error) && (config || movieConfig.error))) {
     return (
-      <div className="flex flex-col gap-8">
-        <PageHeader eyebrow={date} icon={icon} title={title} description="Your account is signed in, but it cannot see anything yet." />
-        <EmptyState
-          icon={ShieldAlertIcon}
-          title="Welcome to Constellarr"
-          description="Your account does not include library, download, or server settings access yet. Ask an administrator to assign a role with the permissions you need."
-          className="max-w-2xl"
-        />
+      <div className="flex max-w-2xl flex-col gap-6">
+        <PageHeader title="Set up Constellarr" />
+        <SkeletonRows rows={5} label="Checking setup" />
       </div>
     )
   }
+  if (fresh) {
+    const steps: Step[] = [
+      ...(sourcesData
+        ? [
+            { id: 'indexer', title: 'Connect an indexer', detail: 'Where Constellarr searches for releases.', href: '#connections', action: 'Connect', done: sourcesData.indexer.configured },
+            { id: 'usenet', title: 'Connect a Usenet provider', detail: 'The server that downloads what the indexer finds.', href: '#connections', action: 'Connect', done: sourcesData.usenet.configured },
+          ]
+        : []),
+      ...(config
+        ? [
+            { id: 'metadata', title: 'Add a metadata key', detail: 'Titles, posters, and release dates for your library.', href: '#connections', action: 'Add key', done: config.metadataConfigured },
+            { id: 'storage', title: 'Choose where media is stored', detail: 'Library folders for movies, series, and music.', href: '#storage', action: 'Choose folders', done: config.rootFolders.length > 0 },
+          ]
+        : []),
+      { id: 'title', title: 'Add your first title', detail: 'Pick a movie and Constellarr fetches it.', href: '#movies', action: 'Add a movie', done: false },
+    ]
+    return <SetupChecklist steps={steps} />
+  }
 
+  const movieList = movies.data ?? []
+  const seriesList = series.data ?? []
+  const transfers: Transfer[] = [
+    ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, fallback: '#usenet' })),
+    ...(torrents.data ?? []).filter((torrent) => activeTorrent.has(torrent.status)).map((torrent) => ({ id: `torrent-${torrent.id}`, release: torrent.title || torrent.name, status: torrent.status, done: torrent.bytesDone, total: torrent.bytesTotal, rate: torrent.downloadRate, fallback: '#torrents' })),
+  ]
+
+  const attention: Attention[] = []
   const failed = canDownloads ? (jobs ?? []).filter((job) => job.status === 'failed') : []
-  const items: Attention[] = failed.slice(0, 3).map((job) => ({ id: job.id, tone: 'destructive', icon: CircleAlertIcon, title: job.title, detail: job.error || 'The download failed.', job }))
-  if (failed.length > 3) {
-    items.push({ id: 'failed-more', tone: 'destructive', icon: CircleAlertIcon, title: `${failed.length - 3} more failed downloads`, detail: 'Open the downloads queue to retry them.', href: '#usenet', action: 'Open' })
+  for (const job of failed.slice(0, 3)) {
+    const match = matchRelease(job.title, movieList, seriesList)
+    const title = [match.title, match.detail].filter(Boolean).join(' · ')
+    attention.push({ id: job.id, title, detail: sentence(job.error || 'The download failed.'), leading: thumb(match), href: '#usenet', trailing: can('downloads.write') ? <RetryButton job={job} title={title} onRetry={onRetry} /> : undefined })
   }
-  const failedRows = items.length
-  const configured = canSettings ? sources.data : null
-  if (configured && !configured.indexer.configured) {
-    items.push({ id: 'indexer', tone: 'warning', icon: PlugZapIcon, title: `${configured.indexer.name} is not configured`, detail: 'Release searches need an indexer.', href: '#connections', action: 'Set up' })
+  if (failed.length > 3) attention.push({ id: 'failed-more', title: `${plural(failed.length - 3, 'more failed download')}`, detail: 'Retry or remove them from the queue.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#usenet' })
+  const failedTorrents = (torrents.data ?? []).filter((torrent) => torrent.status === 'failed').length
+  if (failedTorrents) attention.push({ id: 'torrents', title: plural(failedTorrents, 'torrent failed', 'torrents failed'), detail: 'Open the torrent queue for details.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#torrents' })
+  for (const movie of movieList.filter((item) => item.status === 'import-failed').slice(0, 3)) {
+    attention.push({ id: `import-${movie.id}`, title: `${movie.metadata.title} wasn’t imported`, detail: sentence(movie.error) || 'The download finished but the file could not be moved into the library.', leading: thumb({ title: movie.metadata.title, detail: '', poster: movie.metadata.poster, kind: 'movie' }), href: itemLink('movies', movie.id) })
   }
-  if (configured && !configured.usenet.configured) {
-    items.push({ id: 'usenet', tone: 'warning', icon: PlugZapIcon, title: `${configured.usenet.name} is not configured`, detail: 'Downloads need a Usenet provider.', href: '#connections', action: 'Set up' })
-  }
-  const pending = canRequests && requests.data?.canApprove ? (requests.data.requests ?? []).filter((request) => request.status === 'pending').length : 0
-  if (pending > 0) {
-    items.push({ id: 'requests', tone: 'info', icon: InboxIcon, title: `${plural(pending, 'request')} waiting for review`, detail: 'Approve or reject them to keep requests moving.', href: '#requests', action: 'Review' })
-  }
-  const attentionTotal = failed.length + items.length - failedRows
-  const attentionLoading = (canDownloads && jobs === null && !error) || (canSettings && sources.loading) || (canRequests && requests.loading)
+  if (sourcesData && !sourcesData.indexer.configured) attention.push({ id: 'indexer', title: 'Connect an indexer', detail: 'Searches for new releases are off until one is set up.', leading: mark(PlugIcon, 'text-signal'), href: '#connections' })
+  if (sourcesData && !sourcesData.usenet.configured) attention.push({ id: 'usenet', title: 'Connect a Usenet provider', detail: 'Downloads can’t start until one is set up.', leading: mark(PlugIcon, 'text-signal'), href: '#connections' })
+  const pending = requests.data?.canApprove ? (requests.data.requests ?? []).filter((request) => request.status === 'pending').length : 0
+  if (pending) attention.push({ id: 'requests', title: `${plural(pending, 'request')} waiting for review`, detail: (requests.data?.requests ?? []).filter((request) => request.status === 'pending').slice(0, 3).map((request) => request.title).join(', '), leading: mark(InboxIcon, 'text-signal'), href: '#requests' })
 
-  const parts: string[] = []
-  if (canDownloads && jobs) {
-    const active = jobs.filter(isActiveJob).length
-    parts.push(active ? `${plural(active, 'download')} running` : 'nothing downloading')
-  }
-  if (canLibrary && upcoming.data) {
-    const weekEnd = new Date()
-    weekEnd.setDate(weekEnd.getDate() + 6)
-    const thisWeek = (upcoming.data.entries ?? []).filter((entry) => entry.date.slice(0, 10) <= isoDay(weekEnd))
-    const episodes = thisWeek.filter((entry) => entry.mediaType === 'tv').length
-    if (episodes) parts.push(`${plural(episodes, 'episode')} airing this week`)
-    if (thisWeek.length > episodes) parts.push(`${plural(thisWeek.length - episodes, 'new release')} this week`)
-    if (thisWeek.length === 0) parts.push('nothing scheduled this week')
-  }
-  if (configured?.indexer.configured && configured.usenet.configured) parts.push('all sources configured')
-
-  const jumpToAttention = () =>
-    document.getElementById('needs-attention')?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-  const summary =
-    parts.length > 0 || attentionTotal > 0 ? (
-      <span className="block first-letter:uppercase">
-        {parts.join(' · ')}
-        {attentionTotal > 0 && (
-          <>
-            {parts.length > 0 && ' · '}
-            <button type="button" onClick={jumpToAttention} className="rounded-sm font-medium text-warning underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none">
-              {attentionTotal === 1 ? '1 item needs' : `${attentionTotal} items need`} attention
-            </button>
-          </>
-        )}
-      </span>
-    ) : (
-      'Here is what is happening on your server.'
-    )
-
-  // Active downloads first so the compact queue always shows what is running.
-  const queue = jobs && [...jobs.filter(isActiveJob), ...jobs.filter((job) => !isActiveJob(job))]
+  const summary = canLibrary && (
+    <span className="figures flex flex-wrap gap-x-3 gap-y-1 text-[13.5px]">
+      {movies.data && series.data && artists.data ? (
+        [
+          { href: '#movies', text: plural(movies.data.length, 'movie') },
+          { href: '#tv-shows', text: plural(series.data.length, 'series', 'series') },
+          { href: '#music', text: plural(artists.data.length, 'artist') },
+        ].map((link) => (
+          <a key={link.href} href={link.href} className="rounded-sm text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            {link.text}
+          </a>
+        ))
+      ) : (
+        <Skeleton className="my-1 h-3.5 w-52" />
+      )}
+    </span>
+  )
 
   return (
-    <div className="flex flex-col gap-8">
-      <div className="flex flex-col gap-6">
-        <PageHeader
-          eyebrow={date}
-          icon={icon}
-          title={title}
-          description={summary}
-          actions={
-            canLibrary ? (
-              <Button onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))}>
-                <SearchIcon data-icon="inline-start" />
-                Search library
-                <kbd className="ml-1 rounded bg-primary-foreground/15 px-1.5 py-0.5 font-sans text-[11px] font-semibold max-sm:hidden">⌘K</kbd>
-              </Button>
-            ) : undefined
-          }
-        />
-        {canLibrary && <LibraryTiles movies={movies} series={series} artists={artists} />}
-      </div>
-
-      {canLibrary && (
-        <>
-          <ComingUp live={upcoming} />
-          <RecentlyAdded movies={movies} series={series} />
-        </>
-      )}
-
-      <div className="grid grid-cols-1 items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        {canDownloads && (
-          <section aria-label="Activity" className="flex flex-col gap-3">
-            <SectionHeader
-              title="Activity"
-              action={
-                <Button asChild variant="ghost" size="sm">
-                  <a href="#usenet">
-                    Open downloads
-                    <ArrowRightIcon data-icon="inline-end" />
-                  </a>
-                </Button>
-              }
-            />
-            <DownloadQueue
-              jobs={queue}
-              error={error}
-              onRetry={onRetry}
-              onPause={onPause}
-              onResume={onResume}
-              onCancel={onCancel}
-              onRefresh={onRefresh}
-              title="Recent downloads"
-              description="Active downloads first. Pause, resume, or cancel from here."
-              limit={4}
-              emptyAction={{ label: 'Search the library', href: '#movies' }}
-            />
-          </section>
-        )}
-        <div className={cn('flex flex-col gap-8', !canDownloads && 'xl:max-w-2xl')}>
-          <NeedsAttention items={items} total={attentionTotal} loading={attentionLoading} onRetry={onRetry} />
-          {canSettings && <SourcesCard live={sources} />}
+    <div className="flex flex-col gap-10">
+      <PageHeader title="Home" meta={summary || undefined} />
+      {error && canDownloads && <p role="alert" className="-mt-6 text-[13px] text-destructive">Downloads could not be loaded: {error}</p>}
+      <NeedsAttention items={attention} />
+      <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-12">
+        <div className="flex min-w-0 flex-col gap-10">
+          <Downloading transfers={transfers} movies={movieList} series={seriesList} />
+          {canLibrary && <RecentlyAdded movies={movies} series={series} />}
         </div>
+        {canLibrary && <ComingUp live={upcoming} />}
       </div>
     </div>
   )
