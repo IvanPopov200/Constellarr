@@ -1,3 +1,4 @@
+import type { Status } from '@/components/ui/status'
 import type { Episode, MovieFile, Series, TvHistoryEntry } from '@/lib/tv-api'
 
 // Series detail fetches are capped so a large wanted list never floods the API.
@@ -23,10 +24,6 @@ export function monitorLabel(value: string) {
 }
 
 export const activeStatuses = new Set(['searching', 'queued', 'downloading', 'importing', 'upgrading'])
-
-export type Tone = 'signal' | 'info' | 'destructive' | 'neutral' | 'faint'
-
-export type State = { label: string; tone: Tone; live?: boolean }
 
 const activeLabels: Record<string, string> = {
   searching: 'Searching',
@@ -140,7 +137,7 @@ export function queueHref(protocol: string | null | undefined) {
 }
 
 // The shared status vocabulary from docs/DESIGN.md, applied to one episode.
-export function episodeState(episode: Episode): State {
+export function episodeState(episode: Episode): Status {
   const status = normalizeStatus(episode.status)
   if (activeStatuses.has(status)) return { label: activeLabels[status], tone: 'signal', live: true }
   if (status === 'failed' || status === 'import-failed') return { label: 'Failed', tone: 'destructive' }
@@ -159,7 +156,7 @@ export function isWanted(episode: Episode) {
 
 export type SeriesStateKey = 'downloading' | 'failed' | 'unmonitored' | 'missing' | 'upgrade' | 'empty' | 'current'
 
-export const seriesStates: Record<SeriesStateKey, State> = {
+export const seriesStates: Record<SeriesStateKey, Status> = {
   downloading: { label: 'Downloading', tone: 'signal', live: true },
   failed: { label: 'Failed', tone: 'destructive' },
   missing: { label: 'Missing', tone: 'signal' },

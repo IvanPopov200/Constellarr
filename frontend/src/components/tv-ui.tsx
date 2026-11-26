@@ -1,31 +1,7 @@
 import type { ReactNode } from 'react'
 import { DropdownMenu } from 'radix-ui'
 import { EllipsisIcon } from 'lucide-react'
-import { Badge, StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import type { State } from '@/components/tv-shared'
-import { cn } from 'cn'
-
-const dotTones = { signal: 'primary', info: 'info', destructive: 'destructive', neutral: 'neutral', faint: 'neutral' } as const
-const textTones = { signal: 'text-signal', info: 'text-info', destructive: 'text-destructive', neutral: 'text-muted-foreground', faint: 'text-faint-foreground' }
-
-// Inline status from the shared vocabulary: a dot only where the state needs the user.
-export function StateText({ state, className }: { state: State; className?: string }) {
-  if (state.tone === 'neutral' || state.tone === 'faint') {
-    return <span className={cn('text-xs font-medium whitespace-nowrap', textTones[state.tone], className)}>{state.label}</span>
-  }
-  return (
-    <StatusDot tone={dotTones[state.tone]} pulse={state.live} className={cn('whitespace-nowrap', textTones[state.tone], className)}>
-      {state.label}
-    </StatusDot>
-  )
-}
-
-// Poster overlay badge, drawn only for states that need attention.
-export function StateBadge({ state }: { state: State }) {
-  if (state.tone === 'neutral' || state.tone === 'faint') return null
-  return <Badge variant={state.tone === 'signal' ? 'warning' : state.tone}>{state.label}</Badge>
-}
 
 const menuItemClass =
   'flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13.5px] outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-foreground/[0.08] [&_svg]:size-4 [&_svg]:text-muted-foreground pointer-coarse:h-11'

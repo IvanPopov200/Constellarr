@@ -1,16 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import type { Status } from '@/components/ui/status'
 import { musicApi, type Album, type HistoryEntry } from '@/lib/music-api'
 
-export type Tone = 'signal' | 'info' | 'destructive' | 'faint' | 'neutral'
-export type AlbumState = { label: string; tone: Tone; live?: boolean; missing?: boolean }
-
-export const toneText: Record<Tone, string> = {
-  signal: 'text-signal',
-  info: 'text-info',
-  destructive: 'text-destructive',
-  faint: 'text-faint-foreground',
-  neutral: 'text-muted-foreground',
-}
+export type AlbumState = Status & { missing?: boolean }
 
 export const monitorOptions = [
   { value: 'all', label: 'All albums' },

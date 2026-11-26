@@ -13,7 +13,8 @@ import { NumberInput } from '@/components/ui/number-input'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
-import { RowMenu, RowMenuItem, StateText } from '@/components/tv-ui'
+import { RowMenu, RowMenuItem } from '@/components/tv-ui'
+import { StatusLabel } from '@/components/ui/status'
 import { useDialog, useReturnFocus } from '@/components/tv-dialog'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
@@ -102,14 +103,14 @@ function EpisodeRow({
       <div className="min-w-0 flex-1 pl-2">
         <p className={cn('truncate text-[13.5px] font-medium', (!episode.title || (!episode.monitored && !file)) && 'text-muted-foreground')}>{episode.title || 'TBA'}</p>
         <p className="figures mt-0.5 truncate text-xs text-muted-foreground max-sm:whitespace-normal">
-          {showState && <StateText state={state} className="mr-2 sm:hidden" />}
+          {showState && <StatusLabel state={state} className="mr-2 font-medium sm:hidden" />}
           {facts.filter(Boolean).join(' · ')}
           {episode.lastSearchAt && !file && <span className="max-sm:hidden"> · searched {formatAge(episode.lastSearchAt)}</span>}
           {(episode.rating ?? 0) > 0 && <span className="ml-2 max-sm:hidden"><Rating value={episode.rating} /></span>}
         </p>
         {episode.error && <p className="mt-0.5 text-xs text-destructive">{episode.error}</p>}
       </div>
-      {showState && <StateText state={state} className="w-32 shrink-0 max-sm:hidden" />}
+      {showState && <StatusLabel state={state} className="w-32 shrink-0 text-xs font-medium max-sm:hidden" />}
       {file ? (
         <RowMenu label={`Actions for ${name}`}>
           {canWrite && (
@@ -451,7 +452,7 @@ export function SeriesDetailDialog({
         }
         badges={
           <>
-            {state.tone !== 'neutral' && state.tone !== 'faint' && <StateText state={state} className="text-[13px]" />}
+            {state.tone !== 'neutral' && state.tone !== 'faint' && <StatusLabel state={state} className="text-[13px] font-medium" />}
             <span className="figures text-[13px] text-muted-foreground">
               {series.total > 0 ? `${series.downloaded} of ${series.total} episodes` : 'No episodes listed'}
             </span>

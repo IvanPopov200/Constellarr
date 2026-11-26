@@ -9,7 +9,8 @@ import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { musicApi, type Album, type HistoryEntry } from '@/lib/music-api'
 import { albumCover, albumState, collapseEvents, eventLabel, formatDay, isFailure, plural, typeLabel } from '@/components/music-shared'
-import { ArtistAvatar, BusyButton, StateLabel } from '@/components/music-ui'
+import { ArtistAvatar, BusyButton } from '@/components/music-ui'
+import { StatusLabel } from '@/components/ui/status'
 
 export type CalendarEntry = Awaited<ReturnType<typeof musicApi.calendar>>[number]
 
@@ -62,7 +63,7 @@ export function WantedList({
         {wanted.map((album) => {
           // Missing is what this tab lists, so only other states earn a label.
           const state = albumState(album)
-          const label = state && !state.missing && <StateLabel state={state} />
+          const label = state && !state.missing && <StatusLabel state={state} />
           const searched = album.lastSearchAt ? `Searched ${formatAge(album.lastSearchAt)}` : 'Not searched yet'
           return (
             <ListRow

@@ -13,7 +13,8 @@ import { SectionHeader } from '@/components/ui/page'
 import { ProgressBar } from '@/components/ui/progress'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
-import { BusyLabel, StatusLabel } from '@/components/requests-shared'
+import { BusyLabel } from '@/components/requests-shared'
+import { StatusLabel } from '@/components/ui/status'
 import { libraryHref, providerLink } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -233,7 +234,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
               {request.year > 0 && <span className="figures">{request.year}</span>}
             </>
           }
-          badges={<StatusLabel state={state} className="text-[13px]" />}
+          badges={<StatusLabel state={state} className="text-[13px] font-medium" />}
           actions={
             (library || external || canCancel) && (
               <>

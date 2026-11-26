@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CalendarIcon, LayoutGridIcon, ListFilterIcon, ListIcon, PlusIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { EmptyState, ErrorNote, Skeleton, SkeletonPosters, SkeletonRows, Spinner } from '@/components/ui/feedback'
@@ -11,13 +12,13 @@ import { PageHeader, Toolbar } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { StatusLabel, type Status } from '@/components/ui/status'
 import { Segmented, Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { AddSeriesDialog } from '@/components/tv-add-dialog'
 import { SeriesDetailDialog } from '@/components/tv-detail-dialog'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { ScanDialog } from '@/components/tv-scan-dialog'
-import { StateBadge, StateText } from '@/components/tv-ui'
 import { useDialog } from '@/components/tv-dialog'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
@@ -63,6 +64,12 @@ const sorts = {
   next: { label: 'Next airing', value: (series: Series, next: Map<string, number>) => next.get(series.id) ?? null },
 }
 type Sort = keyof typeof sorts
+
+// Poster overlay badge, drawn only for states that need attention.
+function StateBadge({ state }: { state: Status }) {
+  if (state.tone === 'neutral' || state.tone === 'faint' || state.tone === 'success') return null
+  return <Badge variant={state.tone === 'signal' ? 'warning' : state.tone}>{state.label}</Badge>
+}
 
 function matchesSearch(series: Series, term: string) {
   const metadata = series.metadata
@@ -440,7 +447,7 @@ function LibraryView({
                     </button>
                   </TableCell>
                   <TableCell>
-                    <StateText state={seriesStates[seriesStateKey(item)]} />
+                    <StatusLabel state={seriesStates[seriesStateKey(item)]} className="text-xs font-medium" />
                   </TableCell>
                   <TableCell className="figures text-right text-muted-foreground">{item.total > 0 ? `${item.downloaded} / ${item.total}` : '–'}</TableCell>
                   <TableCell className="figures text-muted-foreground">{next !== undefined ? formatDate(next) : '–'}</TableCell>
@@ -623,7 +630,7 @@ function WantedTab({
                         <span className="figures w-14 shrink-0 text-xs text-muted-foreground">{episodeCode(episode)}</span>
                         <span className="min-w-0 flex-1 truncate">{episode.title || 'TBA'}</span>
                         <span className="figures shrink-0 text-xs text-muted-foreground max-sm:hidden">{formatDate(airDateValue(episode.airDate))}</span>
-                        {showState && <span className="w-28 shrink-0 max-sm:hidden">{state.label !== 'Missing' && <StateText state={state} />}</span>}
+                        {showState && <span className="w-28 shrink-0 max-sm:hidden">{state.label !== 'Missing' && <StatusLabel state={state} className="text-xs font-medium" />}</span>}
                         {canWrite && (
                           <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${item.metadata.title} ${episodeCode(episode)}`} title="Search releases" onClick={() => showRelease({ series: item, target: { season: episode.season, episode: episode.number } })}>
                             <SearchIcon />
@@ -748,7 +755,7 @@ function CalendarTab({
                     leading={<Poster title={entry.seriesTitle} src={entry.poster} kind="tv" className="h-12 w-8 rounded" />}
                     title={entry.seriesTitle || 'Untitled series'}
                     subtitle={`${episodeCode(entry)}${entry.title ? ` · ${entry.title}` : ''}`}
-                    trailing={state.tone !== 'neutral' && state.tone !== 'faint' ? <StateText state={state} /> : undefined}
+                    trailing={state.tone !== 'neutral' && state.tone !== 'faint' ? <StatusLabel state={state} className="text-xs font-medium" /> : undefined}
                     chevron
                   />
                 )

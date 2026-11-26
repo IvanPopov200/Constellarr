@@ -6,10 +6,11 @@ import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { List, ListRow } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
+import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import type { DetailTab } from '@/components/movies-detail'
-import { formatDate, formatDateTime, movieState, pluralize, releasedTimestamp, startOfToday, titleOf, useLoad, wantedMovies } from '@/components/movies-model'
-import { MovieStatus, Thumb } from '@/components/movies-shared'
+import { formatDate, formatDateTime, movieState, movieStatus, pluralize, releasedTimestamp, startOfToday, titleOf, useLoad, wantedMovies } from '@/components/movies-model'
+import { Thumb } from '@/components/movies-shared'
 import { formatAge } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 
@@ -66,7 +67,7 @@ export function WantedList({ movies, canWrite, onOpenMovie, onCatalogChanged }: 
               subtitle={
                 // Failure reasons may wrap to a second line so they can be read on phones.
                 <span className="line-clamp-2 whitespace-normal">
-                  <MovieStatus movie={movie} />
+                  <StatusLabel state={movieStatus(movie)} />
                   <span aria-hidden="true" className="text-faint-foreground"> · </span>
                   {movie.error || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}
                 </span>
@@ -139,7 +140,7 @@ export function UpcomingList({ movies, onOpenMovie }: { movies: Movie[]; onOpenM
                     </div>
                   }
                   title={titleOf(movie)}
-                  subtitle={movieState(movie) !== 'soon' ? <MovieStatus movie={movie} /> : !movie.monitored ? 'Unmonitored' : undefined}
+                  subtitle={movieState(movie) !== 'soon' ? <StatusLabel state={movieStatus(movie)} /> : !movie.monitored ? 'Unmonitored' : undefined}
                   onClick={() => onOpenMovie(movie.id)}
                 />
               ))}

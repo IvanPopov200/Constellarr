@@ -6,20 +6,12 @@ import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Callout, Spinner } from '@/components/ui/feedback'
 import { PosterCard } from '@/components/ui/media'
+import { StatusLabel } from '@/components/ui/status'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import type { Album } from '@/lib/music-api'
-import { albumCover, albumState, toneText, useReturnFocus, type AlbumState } from '@/components/music-shared'
-
-export function StateLabel({ state, className }: { state: AlbumState; className?: string }) {
-  return (
-    <span className={cn('inline-flex min-w-0 items-center gap-1.5', toneText[state.tone], className)}>
-      {state.live && <span aria-hidden="true" className="size-1.5 shrink-0 animate-breathe rounded-full bg-current" />}
-      <span className="truncate">{state.label}</span>
-    </span>
-  )
-}
+import { albumCover, albumState, useReturnFocus } from '@/components/music-shared'
 
 // Missing stays off the art wall; the Wanted tab already counts those albums.
 export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle: ReactNode; onOpen: () => void }) {
@@ -33,7 +25,7 @@ export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle:
       onOpen={onOpen}
       progress={state?.live ? { value: null, label: `${state.label} ${album.title}` } : undefined}
       meta={<span className="truncate">{subtitle}</span>}
-      footer={state && !state.live && !state.missing && <StateLabel state={state} className="-mt-1 flex text-xs" />}
+      footer={state && !state.live && !state.missing && <StatusLabel state={state} className="-mt-1 flex text-xs" />}
     />
   )
 }

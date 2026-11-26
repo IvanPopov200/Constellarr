@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import type { Status, Tone } from '@/components/ui/status'
 import { errorMessage } from '@/lib/api'
 import type { Movie, MovieFile, MovieProfile } from '@/lib/movies-api'
 import { routeOf } from '@/lib/navigation'
@@ -131,23 +132,28 @@ export const stateLabels: Record<MovieState, string> = {
   unmonitored: 'Unmonitored',
 }
 
-export const stateTones: Record<MovieState, string> = {
-  downloaded: 'text-muted-foreground',
-  upgrade: 'text-info',
-  missing: 'text-signal',
-  soon: 'text-muted-foreground',
-  searching: 'text-muted-foreground',
-  downloading: 'text-signal',
-  importing: 'text-signal',
-  paused: 'text-muted-foreground',
-  failed: 'text-destructive',
-  unmonitored: 'text-faint-foreground',
+const stateTones: Record<MovieState, Tone> = {
+  downloaded: 'neutral',
+  upgrade: 'info',
+  missing: 'signal',
+  soon: 'neutral',
+  searching: 'neutral',
+  downloading: 'signal',
+  importing: 'signal',
+  paused: 'neutral',
+  failed: 'destructive',
+  unmonitored: 'faint',
 }
 
 export function stateLabel(movie: Movie, state = movieState(movie)) {
   const released = releasedTimestamp(movie)
   if (state === 'soon' && released !== null && released >= startOfToday()) return `Coming ${formatDate(released, { month: 'short', day: 'numeric' })}`
   return stateLabels[state]
+}
+
+export function movieStatus(movie: Movie): Status {
+  const state = movieState(movie)
+  return { label: stateLabel(movie, state), tone: stateTones[state], live: activeStates.has(state) }
 }
 
 function moviesRouteActive() {

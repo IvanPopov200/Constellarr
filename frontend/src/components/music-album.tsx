@@ -15,7 +15,8 @@ import { formatAge, formatBytes } from '@/lib/format'
 import { musicApi, type Album, type HistoryEntry, type MusicConfig, type RenameResult } from '@/lib/music-api'
 import { albumCover, albumState, collapseEvents, eventLabel, formatDay, formatDuration, isActive, isFailure, plural, typeLabel, usePoll } from '@/components/music-shared'
 import { ReleaseDialog } from '@/components/music-releases'
-import { MusicConfirm, MusicMenu, StateLabel } from '@/components/music-ui'
+import { MusicConfirm, MusicMenu } from '@/components/music-ui'
+import { StatusLabel } from '@/components/ui/status'
 
 type Row = { key: string; disc: number; number: number; title: string; artist: string; durationMs: number; missing: boolean }
 
@@ -140,7 +141,7 @@ export function AlbumView({
             {rows.length > 0 && <span>{plural(rows.length, 'song')}{duration > 0 && `, ${Math.round(duration / 60_000)} min`}</span>}
             {album.format && <span>{album.format.toUpperCase()}</span>}
             {album.size > 0 && <span>{formatBytes(album.size)}</span>}
-            {state && <StateLabel state={state} />}
+            {state && <StatusLabel state={state} />}
             {!canWrite && <span>{album.monitored ? 'Monitored' : 'Not monitored'}</span>}
           </p>
           {album.error && <p className="mt-1.5 text-[13px] text-destructive">{album.error}</p>}

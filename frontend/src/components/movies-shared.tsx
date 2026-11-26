@@ -4,24 +4,8 @@ import { cn } from 'cn'
 import { DialogShell } from '@/components/ui/dialog'
 import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
-import { activeStates, movieState, stateLabel, stateTones, titleOf, useMoviesRouteActive } from '@/components/movies-model'
+import { titleOf, useMoviesRouteActive } from '@/components/movies-model'
 import type { Movie, MovieProfile, RootFolder } from '@/lib/movies-api'
-
-// Status as quiet coloured text; live work gets a pulsing dot.
-export function MovieStatus({ movie, className }: { movie: Movie; className?: string }) {
-  const state = movieState(movie)
-  return (
-    <span className={cn('inline-flex min-w-0 items-center gap-1.5', stateTones[state], className)}>
-      {activeStates.has(state) && (
-        <span aria-hidden="true" className="relative flex size-1.5 shrink-0">
-          <span className="absolute inset-0 animate-ping rounded-full bg-signal opacity-60 motion-reduce:hidden" />
-          <span className="relative size-1.5 rounded-full bg-signal" />
-        </span>
-      )}
-      <span className="truncate">{stateLabel(movie, state)}</span>
-    </span>
-  )
-}
 
 // Radix portals escape the hidden route wrapper, so dialogs open only on the movies route.
 // These dialogs open from state rather than a Radix trigger, so focus returns to whatever opened them.

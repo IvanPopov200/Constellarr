@@ -11,12 +11,14 @@ import { NumberInput } from '@/components/ui/number-input'
 import { Select } from '@/components/ui/select'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Segmented } from '@/components/ui/tabs'
+import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import {
   activeStates,
   bestFile,
   formatDate,
   movieState,
+  movieStatus,
   pluralize,
   profileName,
   ratingValue,
@@ -30,7 +32,7 @@ import {
   writeStored,
   type MovieState,
 } from '@/components/movies-model'
-import { MovieDialog, MovieStatus, Thumb } from '@/components/movies-shared'
+import { MovieDialog, Thumb } from '@/components/movies-shared'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import type { BulkEditInput, Movie, MovieProfile, RootFolder } from '@/lib/movies-api'
@@ -339,7 +341,7 @@ export function LibraryView({
                   <>
                     {movie.metadata.year > 0 && <span className={cn('figures', state !== 'downloaded' && 'max-sm:hidden')}>{movie.metadata.year}</span>}
                     {movie.metadata.year > 0 && (state !== 'downloaded' || ratingValue(movie) !== null) && <span aria-hidden="true" className={cn('text-faint-foreground', state !== 'downloaded' && 'max-sm:hidden')}>·</span>}
-                    {state === 'downloaded' ? <Rating value={ratingValue(movie)} /> : <MovieStatus movie={movie} />}
+                    {state === 'downloaded' ? <Rating value={ratingValue(movie)} /> : <StatusLabel state={movieStatus(movie)} />}
                   </>
                 }
                 progress={activeStates.has(state) ? { value: null, label: `${stateLabels[state]} ${title}` } : undefined}
@@ -388,13 +390,13 @@ export function LibraryView({
                         </button>
                         <p className="figures truncate text-[12.5px] text-muted-foreground">
                           {[movie.metadata.year > 0 ? movie.metadata.year : null, runtimeText(movie)].filter(Boolean).join(' · ')}
-                          <span className="sm:hidden"> · <MovieStatus movie={movie} /></span>
+                          <span className="sm:hidden"> · <StatusLabel state={movieStatus(movie)} /></span>
                         </p>
                       </div>
                     </div>
                   </TableCell>
                   <TableCell className="text-[13px] max-sm:hidden">
-                    <MovieStatus movie={movie} />
+                    <StatusLabel state={movieStatus(movie)} />
                   </TableCell>
                   <TableCell className="truncate text-[13px] text-muted-foreground max-md:hidden">{file?.quality || '—'}</TableCell>
                   <TableCell className="figures text-right text-[13px] whitespace-nowrap text-muted-foreground max-md:hidden">{file ? formatBytes(file.size) : '—'}</TableCell>

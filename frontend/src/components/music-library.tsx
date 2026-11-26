@@ -9,7 +9,8 @@ import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import type { Album, Artist } from '@/lib/music-api'
 import { isActive, plural, readStored, store } from '@/components/music-shared'
-import { AlbumTile, ArtistAvatar, StateLabel } from '@/components/music-ui'
+import { AlbumTile, ArtistAvatar } from '@/components/music-ui'
+import { StatusLabel } from '@/components/ui/status'
 
 const views = ['albums', 'artists'] as const
 const sorts = {
@@ -146,7 +147,7 @@ export function MusicLibrary({
                     <span className="block truncate text-[13.5px] leading-snug font-medium">{artist.name}</span>
                     <span className="mt-0.5 flex justify-center text-xs text-muted-foreground">
                       {active ? (
-                        <StateLabel state={{ label: 'Downloading', tone: 'signal', live: true }} />
+                        <StatusLabel state={{ label: 'Downloading', tone: 'signal', live: true }} />
                       ) : list.length === 0 ? (
                         'No albums yet'
                       ) : (

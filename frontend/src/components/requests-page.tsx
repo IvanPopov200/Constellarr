@@ -10,7 +10,8 @@ import { ProgressBar } from '@/components/ui/progress'
 import { Select } from '@/components/ui/select'
 import { Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { BusyLabel, MediaKind, StatusLabel, Thumb } from '@/components/requests-shared'
+import { BusyLabel, MediaKind, Thumb } from '@/components/requests-shared'
+import { StatusLabel } from '@/components/ui/status'
 import { NewRequestDialog } from '@/components/requests-new-dialog'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { errorMessage } from '@/lib/api'
@@ -282,7 +283,7 @@ function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, 
   const state = approving ? { label: 'Approving', tone: 'signal' as const, live: true } : requestState(request, canApprove)
   const action = canApprove && !approving && (request.status === 'pending' || request.status === 'approving')
   // The status is left out where the tab already says it, such as Needs review in the review queue.
-  const status = !quiet && <StatusLabel state={state} className="pointer-events-none" />
+  const status = !quiet && <StatusLabel state={state} className="pointer-events-none text-[12.5px] font-medium" />
   return (
     <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-x-3.5 px-4 py-3 transition-colors duration-150 hover:bg-foreground/[0.035] active:bg-foreground/[0.06] max-sm:pr-3">
       <button

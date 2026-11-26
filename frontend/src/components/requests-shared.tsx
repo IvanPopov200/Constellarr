@@ -3,27 +3,7 @@ import { cn } from 'cn'
 import { Spinner } from '@/components/ui/feedback'
 import { Poster } from '@/components/ui/poster'
 import { mediaStyles, posterAspect } from '@/components/requests-media'
-import { mediaTypeLabel, type DisplayState, type MediaType, type Tone } from '@/lib/discovery-api'
-
-const tones: Record<Tone, string> = {
-  neutral: 'text-muted-foreground',
-  faint: 'text-faint-foreground',
-  signal: 'text-signal',
-  info: 'text-info',
-  success: 'text-success',
-  destructive: 'text-destructive',
-}
-
-// Status as quiet text; states that need attention or are live get a dot in their tone.
-export function StatusLabel({ state, className }: { state: DisplayState; className?: string }) {
-  const dotted = state.tone !== 'neutral' && state.tone !== 'faint'
-  return (
-    <span className={cn('figures inline-flex items-center gap-1.5 text-[12.5px] font-medium whitespace-nowrap', tones[state.tone], className)}>
-      {dotted && <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full bg-current', state.live && 'animate-pulse motion-reduce:animate-none')} />}
-      {state.label}
-    </span>
-  )
-}
+import { mediaTypeLabel, type MediaType } from '@/lib/discovery-api'
 
 // The media kind as a small hue dot and its name, so mixed lists stay scannable without coloured badges.
 export function MediaKind({ type, label = mediaTypeLabel(type), className }: { type: MediaType; label?: string; className?: string }) {

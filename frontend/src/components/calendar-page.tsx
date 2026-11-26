@@ -6,7 +6,8 @@ import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
-import { MediaKind, StatusLabel, Thumb } from '@/components/requests-shared'
+import { MediaKind, Thumb } from '@/components/requests-shared'
+import { StatusLabel } from '@/components/ui/status'
 import { libraryHref, mediaStyles } from '@/components/requests-media'
 import { CalendarMonth } from '@/components/calendar-month'
 import { calendarState, discoveryApi, isoDay, useLive, type CalendarEntry, type MediaType } from '@/lib/discovery-api'
@@ -243,7 +244,7 @@ function EntryRow({ entry, today }: { entry: CalendarEntry; today: string }) {
         <p className="truncate text-[14px] font-medium">{entry.title}</p>
         <MediaKind type={entry.mediaType} label={detail} className="figures max-w-full text-[12.5px] text-muted-foreground" />
       </div>
-      {state && <StatusLabel state={state} />}
+      {state && <StatusLabel state={state} className="shrink-0 text-[12.5px] font-medium" />}
     </>
   )
   const row = 'flex min-h-14 items-center gap-3 rounded-lg px-2 py-1.5'

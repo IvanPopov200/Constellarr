@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { errorMessage, request } from '@/lib/api'
 import { moviesApi, type MovieProfile, type RootFolder } from '@/lib/movies-api'
 import { tvApi } from '@/lib/tv-api'
+import type { Status } from '@/components/ui/status'
 
 const basePath = '/api/v1'
 
@@ -315,12 +316,10 @@ export function mediaTypeLabel(type: string) {
   return type === 'movie' ? 'Movie' : type === 'tv' ? 'TV' : type === 'music' ? 'Music' : type
 }
 
-export type Tone = 'neutral' | 'faint' | 'signal' | 'info' | 'success' | 'destructive'
-
 // Backend messages arrive lower-case; shown on their own they read as sentences.
 export const sentence = (text = '') => text.charAt(0).toUpperCase() + text.slice(1)
 
-export type DisplayState = { label: string; tone: Tone; live?: boolean; detail?: string; progress?: number | null }
+export type DisplayState = Status & { detail?: string; progress?: number | null }
 
 // Request status in the shared vocabulary; approved requests report their delivery instead.
 export function requestState(request: MediaRequest, canApprove: boolean): DisplayState {

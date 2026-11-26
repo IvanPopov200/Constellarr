@@ -12,10 +12,11 @@ import { Rating } from '@/components/ui/media'
 import { MetaRow } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
 import { Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
+import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
-import { activeStates, formatDate, formatDateTime, movieState, pluralize, profileName, ratingValue, releasedTimestamp, runtimeText, splitList, strings, titleOf, useLoad } from '@/components/movies-model'
+import { activeStates, formatDate, formatDateTime, movieState, movieStatus, pluralize, profileName, ratingValue, releasedTimestamp, runtimeText, splitList, strings, titleOf, useLoad } from '@/components/movies-model'
 import { MovieReleases } from '@/components/movies-releases'
-import { MovieDialog, MovieStatus, ProfileSelect, RootSelect } from '@/components/movies-shared'
+import { MovieDialog, ProfileSelect, RootSelect } from '@/components/movies-shared'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
@@ -181,7 +182,7 @@ export function MovieDetail({
     runtimeText(movie),
     metadata.certification,
     rating !== null && <Rating value={rating} />,
-    state !== 'downloaded' && <MovieStatus movie={movie} />,
+    state !== 'downloaded' && <StatusLabel state={movieStatus(movie)} />,
   ].filter(Boolean)
   const actions = [
     canWrite && wantsRelease && <Button key="release" onClick={() => show('releases')}>{state === 'upgrade' ? 'Find an upgrade' : state === 'failed' ? 'Choose another release' : 'Choose release'}</Button>,
