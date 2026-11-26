@@ -9,9 +9,10 @@ import { api, errorMessage, type Sources, type SourceTest, type SourceTestResult
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 
+// Same words as Settings › Connections: configured services show nothing until tested.
 function Status({ configured, result }: { configured: boolean; result?: SourceTestResult }) {
   if (result) return <StatusDot tone={result.ok ? 'success' : 'destructive'}>{result.ok ? 'Connected' : 'Failed'}</StatusDot>
-  return <StatusDot tone={configured ? 'neutral' : 'primary'}>{configured ? 'Set up' : 'Not set up'}</StatusDot>
+  return configured ? null : <StatusDot tone="primary">Not set up</StatusDot>
 }
 
 // Home summary of the download sources, with a quick connection test.
