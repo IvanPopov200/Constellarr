@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { PlusIcon, Trash2Icon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -48,13 +48,26 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
   const languages = draft.languages
   const setLanguage = (index: number, update: Partial<SubtitleProfile['languages'][number]>) =>
     setDraft({ ...draft, languages: languages.map((item, at) => (at === index ? { ...item, ...update } : item)) })
+  const remove = (index: number) => {
+    const next = languages.filter((_, at) => at !== index)
+    setDraft({ ...draft, languages: next, cutoff: Math.min(draft.cutoff, next.length) })
+  }
+  const move = (index: number, by: -1 | 1) => {
+    const next = [...languages]
+    ;[next[index], next[index + by]] = [next[index + by], next[index]]
+    setDraft({ ...draft, languages: next })
+    // Focus follows the moved language so repeated presses keep moving the same one.
+    const name = languageName(languages[index].code)
+    const [ahead, back] = by < 0 ? ['up', 'down'] : ['down', 'up']
+    requestAnimationFrame(() => (document.querySelector<HTMLElement>(`[aria-label="Move ${name} ${ahead}"]:not(:disabled)`) ?? document.querySelector<HTMLElement>(`[aria-label="Move ${name} ${back}"]`))?.focus())
+  }
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
     setSaving(true)
     setError('')
     try {
-      const saved = await subtitlesApi.saveProfile({ ...draft, id: draft.id || newId('profile'), name: draft.name.trim(), cutoff: draft.cutoff || 1 })
+      const saved = await subtitlesApi.saveProfile({ ...draft, id: draft.id || newId('profile'), name: draft.name.trim(), cutoff: Math.min(draft.cutoff, languages.length) })
       toast(`Saved ${saved.name}.`, { tone: 'success' })
       onSaved()
       onClose()
@@ -65,7 +78,7 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
     }
   }
 
-  const remove = async () => {
+  const deleteProfile = async () => {
     await subtitlesApi.deleteProfile(profile.id)
     toast(`Deleted ${profile.name}.`)
     onSaved()
@@ -90,13 +103,13 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
               title={`Delete ${profile.name}?`}
               description="Videos that use this profile must be moved to another one first."
               confirmLabel="Delete profile"
-              onConfirm={remove}
+              onConfirm={deleteProfile}
             />
           )}
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <BusyButton type="submit" form="subtitle-profile-form" busy={saving} disabled={!draft.name.trim() || languages.length === 0}>
+          <BusyButton type="submit" form="subtitle-profile-form" busy={saving} disabled={!draft.name.trim() || languages.length === 0 || !draft.cutoff}>
             Save profile
           </BusyButton>
         </>
@@ -108,9 +121,9 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
         </Field>
         <fieldset className="space-y-2">
           <legend className="mb-1.5 text-[13px] font-medium text-foreground/90">Languages, in order of preference</legend>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          <ul className="divide-y divide-border border-y border-border">
             {languages.map((language, index) => (
-              <li key={index} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2 pr-2 pl-3">
+              <li key={index} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
                 <span className="figures w-4 text-[13px] text-faint-foreground">{index + 1}</span>
                 <Select aria-label={`Language ${index + 1}`} value={language.code} onChange={(event) => setLanguage(index, { code: event.target.value })} className="min-w-0 flex-1 basis-40">
                   {languageOptions([language.code]).map((option) => (
@@ -128,17 +141,17 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
                     <CheckboxInput checked={language.hi} onChange={(event) => setLanguage(index, { hi: event.target.checked })} />
                     HI
                   </label>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="pointer-coarse:size-11"
-                    aria-label={`Remove ${languageName(language.code)}`}
-                    disabled={languages.length === 1}
-                    onClick={() => setDraft({ ...draft, languages: languages.filter((_, at) => at !== index) })}
-                  >
-                    <Trash2Icon />
-                  </Button>
+                  <div className="ml-auto flex items-center">
+                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Move ${languageName(language.code)} up`} disabled={index === 0} onClick={() => move(index, -1)}>
+                      <ArrowUpIcon />
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Move ${languageName(language.code)} down`} disabled={index === languages.length - 1} onClick={() => move(index, 1)}>
+                      <ArrowDownIcon />
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Remove ${languageName(language.code)}`} disabled={languages.length === 1} onClick={() => remove(index)}>
+                      <Trash2Icon />
+                    </Button>
+                  </div>
                 </div>
               </li>
             ))}
@@ -153,7 +166,7 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
             Add language
           </Button>
         </fieldset>
-        <Field label="Stop after" hint="Searching ends once this many languages are found.">
+        <Field label="Stop after" hint="Searching ends once this many languages are found." error={draft.cutoff ? undefined : 'Enter how many languages are enough.'}>
           <NumberInput
             className="w-40"
             value={draft.cutoff || null}
@@ -315,8 +328,8 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
                 <ListRow
                   key={profile.id}
                   title={profile.name}
-                  subtitle={`${languageList(profile.languages.map((item) => ({ language: item.code, forced: false, hi: false })))} · stops after ${profile.cutoff}`}
-                  trailing={profile.id === (draft.defaultProfileId || profiles[0]?.id) ? <span className="text-faint-foreground">Default</span> : undefined}
+                  subtitle={`${languageList(profile.languages.map((item) => ({ language: item.code, forced: item.forced, hi: item.hi })))} · stops after ${profile.cutoff}`}
+                  trailing={profile.id === (draft.defaultProfileId || profiles[0]?.id) ? <span className="text-faint-foreground">Used by default</span> : undefined}
                   chevron={canWrite}
                   onClick={canWrite ? () => setDialog({ profile, open: true, key: Date.now() }) : undefined}
                 />
@@ -404,7 +417,7 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
           <p className="text-[13px] text-muted-foreground">
             {sharedAI?.model ? (
               <>
-                Provider: <span className="text-foreground">{sharedAI.model}</span>
+                Model: <span className="text-foreground">{sharedAI.model}</span>
               </>
             ) : (
               <>
