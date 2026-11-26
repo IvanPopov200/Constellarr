@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import { cn } from 'cn'
 import { DialogShell } from '@/components/ui/dialog'
@@ -23,8 +24,23 @@ export function MovieStatus({ movie, className }: { movie: Movie; className?: st
 }
 
 // Radix portals escape the hidden route wrapper, so dialogs open only on the movies route.
-export function MovieDialog(props: Omit<ComponentProps<typeof DialogShell>, 'open'>) {
-  return <DialogShell {...props} open={useMoviesRouteActive()} />
+// These dialogs open from state rather than a Radix trigger, so focus returns to whatever opened them.
+export function MovieDialog({ open = true, ...props }: Omit<ComponentProps<typeof DialogShell>, 'open'> & { open?: boolean }) {
+  const routeActive = useMoviesRouteActive()
+  const [opener] = useState(() => document.activeElement as HTMLElement | null)
+  const active = useRef(false)
+  useEffect(() => {
+    if (!open) return
+    active.current = true
+    return () => {
+      active.current = false
+      window.setTimeout(() => {
+        const focused = document.activeElement
+        if (!active.current && (!focused || focused === document.body || focused.closest('[role="dialog"]'))) opener?.focus({ preventScroll: true })
+      })
+    }
+  }, [open, opener])
+  return <DialogShell {...props} open={routeActive && open} />
 }
 
 // Profile and root folder pickers; an empty value means the server default.

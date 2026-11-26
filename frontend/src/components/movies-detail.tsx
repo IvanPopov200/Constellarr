@@ -37,6 +37,7 @@ function eventLabel(type: string) {
 
 export function MovieDetail({
   movie,
+  open,
   profiles,
   roots,
   initialTab,
@@ -47,6 +48,7 @@ export function MovieDetail({
   onGrabbed,
 }: {
   movie: Movie
+  open: boolean
   profiles: MovieProfile[]
   roots: RootFolder[]
   initialTab: DetailTab
@@ -133,6 +135,7 @@ export function MovieDetail({
 
   return (
     <MovieDialog
+      open={open}
       title={title}
       variant="sheet"
       size="lg"
@@ -216,7 +219,7 @@ export function MovieDetail({
               {files.map((file) => (
                 <li key={`${file.rootId}-${file.path}`} className="flex items-start gap-3 py-2.5">
                   <div className="min-w-0 flex-1">
-                    <p className="figures flex flex-wrap gap-x-2 text-[13.5px]">
+                    <p className="flex flex-wrap gap-x-2 text-[13.5px]">
                       <span className="font-medium">{file.quality || 'Unknown quality'}</span>
                       <span className="text-muted-foreground">{formatBytes(file.size)}</span>
                       {file.missing ? <span className="text-destructive">Not found on disk</span> : file.importedAt && <span className="text-muted-foreground">Imported {formatAge(file.importedAt)}</span>}

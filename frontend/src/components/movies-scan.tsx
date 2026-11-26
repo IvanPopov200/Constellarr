@@ -188,7 +188,7 @@ export function ScanDialog({
                           {candidate.title || 'Unknown title'}
                           {candidate.year > 0 && <span className="figures font-normal text-muted-foreground"> {candidate.year}</span>}
                         </p>
-                        <p className="figures mt-0.5 text-[12.5px] text-muted-foreground">{[candidate.quality, formatBytes(candidate.size)].filter(Boolean).join(' · ')}</p>
+                        <p className="mt-0.5 text-[12.5px] text-muted-foreground">{[candidate.quality, formatBytes(candidate.size)].filter(Boolean).join(' · ')}</p>
                         <p className="mt-0.5 font-mono text-xs break-all text-faint-foreground">{candidate.path}</p>
                       </div>
                       <p className={done ? 'shrink-0 text-[13px] text-success' : movie || imdbOf(candidate) ? 'shrink-0 text-[13px] text-muted-foreground' : 'shrink-0 text-[13px] text-signal'}>

@@ -39,7 +39,7 @@ export function MoviesPage() {
   const [loadError, setLoadError] = useState('')
   const [setupError, setSetupError] = useState('')
   const [tab, setTab] = useState<Tab>('library')
-  const [detail, setDetail] = useState<{ id: string; tab: DetailTab } | null>(null)
+  const [detail, setDetail] = useState<{ id: string; tab: DetailTab; open: boolean; at: number } | null>(null)
   const [dialog, setDialog] = useState<'add' | 'scan' | null>(null)
   const [watched, setWatched] = useState<string[]>([])
   const watchTimers = useRef<number[]>([])
@@ -107,7 +107,7 @@ export function MoviesPage() {
       const id = readRouteQuery().get('open')
       if (!id || !onMoviesRoute()) return
       clearRouteQuery()
-      setDetail({ id, tab: 'overview' })
+      setDetail({ id, tab: 'overview', open: true, at: Date.now() })
     }
     openRequested()
     window.addEventListener('hashchange', openRequested)
@@ -175,7 +175,7 @@ export function MoviesPage() {
 
   const imported = useCallback((movie: Movie) => setMovies((list) => [movie, ...(list ?? []).filter((item) => item.id !== movie.id)]), [])
 
-  const openMovie = useCallback((id: string, detailTab: DetailTab = 'overview') => setDetail({ id, tab: detailTab }), [])
+  const openMovie = useCallback((id: string, detailTab: DetailTab = 'overview') => setDetail({ id, tab: detailTab, open: true, at: Date.now() }), [])
 
   const counts = useMemo(() => {
     const today = startOfToday()
@@ -229,7 +229,7 @@ export function MoviesPage() {
       {movies === null ? (
         !loadError && (
           <div className="space-y-5">
-            <Skeleton className="h-11 w-full max-w-md rounded-none" />
+            <Skeleton className="h-4 w-72" />
             <Skeleton className="h-9 w-full max-w-xl" />
             <SkeletonPosters count={18} label="Loading movies" />
           </div>
@@ -275,12 +275,13 @@ export function MoviesPage() {
 
       {detailMovie && detail && (
         <MovieDetail
-          key={`${detail.id}:${detail.tab}`}
+          key={detail.at}
+          open={detail.open}
           movie={detailMovie}
           profiles={profiles}
           roots={roots}
           initialTab={detail.tab}
-          onClose={() => setDetail(null)}
+          onClose={() => setDetail({ ...detail, open: false })}
           onSave={saveMovie}
           onRemove={removeMovie}
           onMerge={(movie) => merge([movie])}

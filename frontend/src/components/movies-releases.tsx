@@ -18,7 +18,7 @@ export function ReleaseRow({ title, facts, note, action }: { title: string; fact
     <li className="flex flex-wrap items-start gap-x-4 gap-y-2 py-3">
       <div className="min-w-0 flex-1 basis-64">
         <p className="text-[13.5px] leading-snug font-medium [overflow-wrap:anywhere]">{title}</p>
-        <p className="figures mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted-foreground">
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted-foreground">
           {facts.filter(Boolean).map((fact, index) => (
             <span key={index} className="inline-flex items-center gap-2">
               {index > 0 && <span aria-hidden="true" className="text-faint-foreground">·</span>}

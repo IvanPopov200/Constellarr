@@ -115,6 +115,7 @@ const eventLabel = (type: string) => {
 export function ActivityList({ movies, onOpenMovie }: { movies: Movie[]; onOpenMovie: Open }) {
   const { data: entries, error, reload } = useLoad((signal) => moviesApi.allHistory(signal))
   const [type, setType] = useState('all')
+  const [limit, setLimit] = useState(50)
   const byId = useMemo(() => new Map(movies.map((movie) => [movie.id, movie])), [movies])
   const types = useMemo(() => [...new Set((entries ?? []).map((entry) => entry.type).filter(Boolean))].sort(), [entries])
   const visible = (entries ?? []).filter((entry) => type === 'all' || entry.type === type)
@@ -127,13 +128,13 @@ export function ActivityList({ movies, onOpenMovie }: { movies: Movie[]; onOpenM
     <div className="space-y-4">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
         <p role="status" className="figures text-[13px] text-muted-foreground">{type === 'all' ? pluralize(entries.length, 'event') : `${visible.length} of ${pluralize(entries.length, 'event')}`}</p>
-        <Select aria-label="Event type" className="w-44" value={type} onChange={(event) => setType(event.target.value)}>
+        <Select aria-label="Event type" className="w-44" value={type} onChange={(event) => (setType(event.target.value), setLimit(50))}>
           <option value="all">All events</option>
           {types.map((value) => <option key={value} value={value}>{eventLabel(value)}</option>)}
         </Select>
       </div>
       <List>
-        {visible.map((entry) => {
+        {visible.slice(0, limit).map((entry) => {
           const movie = byId.get(entry.movieId)
           return (
             <ListRow
@@ -153,6 +154,11 @@ export function ActivityList({ movies, onOpenMovie }: { movies: Movie[]; onOpenM
           )
         })}
       </List>
+      {visible.length > limit && (
+        <Button variant="ghost" size="sm" className="w-full" onClick={() => setLimit(limit + 50)}>
+          Show {Math.min(50, visible.length - limit)} more
+        </Button>
+      )}
     </div>
   )
 }
