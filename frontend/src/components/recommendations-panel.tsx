@@ -97,10 +97,6 @@ export function RecommendationsPanel() {
       setOutcomes((current) => ({ ...current, [key]: { action, href } }))
       setShown((current) => (current?.id === recommendation.id ? result.recommendation : current))
       runs.update((list) => ({ ...list, recommendations: (list.recommendations ?? []).map((item) => (item.id === recommendation.id ? result.recommendation : item)) }))
-      toast(action === 'add' ? `Added ${candidate.title} to the library` : `Requested ${candidate.title}`, {
-        tone: 'success',
-        action: href ? { label: action === 'add' ? 'Open' : 'View', run: () => window.location.assign(href) } : undefined,
-      })
     } catch (cause) {
       toast(`${candidate.title}: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
@@ -362,7 +358,7 @@ function TokenField({ label, name, values, onChange, placeholder, separator }: {
           }}
           onBlur={() => text.trim() && commit(text)}
           placeholder={values.length === 0 ? placeholder : ''}
-          className="h-6 min-w-24 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-faint-foreground pointer-coarse:h-8"
+          className="h-6 min-w-16 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-faint-foreground pointer-coarse:h-8"
         />
       </div>
     </Field>
