@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { CheckIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
@@ -10,13 +11,14 @@ import { NumberInput } from '@/components/ui/number-input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { BusyButton, JobLine, languageName, languageOptions, plural, variantText } from '@/components/subtitles-ui'
-import { CueTable, OutputReview, cueSummary, pairCues, parseCues, useSubtitleText } from '@/components/subtitles-review'
+import { CueTable, OutputList, cueSummary, pairCues, parseCues, useSubtitleText } from '@/components/subtitles-review'
 import { errorMessage } from '@/lib/api'
 import {
   subtitlesApi,
   type SubtitleDetail,
   type SubtitleJob,
   type SubtitleLanguagePreference,
+  type SubtitleOutput,
   type SubtitleResult,
   type SubtitleStream,
 } from '@/lib/subtitles-api'
@@ -32,35 +34,38 @@ export type ToolContext = {
   job: { task: Task; job: SubtitleJob } | null
   note: Partial<Record<Task, string>>
   produced: Partial<Record<Task, string>>
-  run: (task: Task, label: string, create: () => Promise<SubtitleJob>) => Promise<void>
+  run: (task: Task, label: string, create: () => Promise<SubtitleJob>, replaces?: SubtitleOutput[]) => Promise<void>
   cancel: () => void
   reload: () => void
 }
 
-// Shared tail of every task panel: the action, the job it started, an error, and any result waiting for review.
+// Shared tail of every task panel: the action, the job it started, an error, and the result once it lands.
+// On phones the action row sticks flush to the sheet bottom (past its padding); the wrapper dissolves so the whole panel bounds it.
 function TaskFooter({ task, ctx, children }: { task: Task; ctx: ToolContext; children: ReactNode }) {
   const staged = ctx.detail.outputs.filter((output) => output.jobId === ctx.produced[task])
   return (
-    <div className="space-y-4 border-t border-border pt-5">
-      <div className="flex flex-wrap items-center gap-3">{children}</div>
-      {ctx.job?.task === task && <JobLine job={ctx.job.job} onCancel={ctx.cancel} />}
-      {ctx.note[task] && <p role="alert" className="text-[13px] text-destructive">{ctx.note[task]}</p>}
-      {staged.length > 0 && (
-        <div className="space-y-3">
-          <h3 className="text-[14px] font-semibold">Ready to review</h3>
-          <ul className="divide-y divide-border">
-            {staged.map((output) => (
-              <OutputReview key={output.id} output={output} canWrite={ctx.canWrite} defaultOpen onSettled={ctx.reload} />
-            ))}
-          </ul>
+    <div className="space-y-4 max-sm:contents sm:border-t sm:border-border sm:pt-5">
+      {children && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 max-sm:sticky max-sm:bottom-[calc(-1.25rem-env(safe-area-inset-bottom))] max-sm:z-10 max-sm:-mx-5 max-sm:border-t max-sm:border-border max-sm:bg-popover max-sm:px-5 max-sm:pt-3 max-sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+        >
+          {children}
         </div>
       )}
+      {ctx.job?.task === task && <JobLine job={ctx.job.job} onCancel={ctx.cancel} />}
+      {ctx.note[task] && <p role="alert" className="text-[13px] text-destructive">{ctx.note[task]}</p>}
+      {staged.length > 0 && <OutputList title="Ready to review" outputs={staged} sidecars={ctx.detail.sidecars} canWrite={ctx.canWrite} reveal defaultOpen onSettled={ctx.reload} />}
     </div>
   )
 }
 
 function Reason({ children }: { children: ReactNode }) {
-  return children ? <p className="text-[13px] text-muted-foreground">{children}</p> : null
+  return children ? <p className="min-w-0 text-[13px] text-muted-foreground">{children}</p> : null
+}
+
+// A new result for the same input replaces the ones still waiting, so reruns never pile up near-identical copies.
+function replacing(earlier: SubtitleOutput[]) {
+  return earlier.length > 0 ? `Replaces the ${earlier.length === 1 ? 'result' : `${earlier.length} results`} waiting for review.` : ''
 }
 
 // Starts the job directly while reviewing; asks first when the result would overwrite the file.
@@ -104,7 +109,7 @@ function sidecarOptions(detail: SubtitleDetail) {
 
 const variantKey = (item: { code: string; forced: boolean; hi: boolean }) => `${item.code}|${item.forced}|${item.hi}`
 
-export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; active: boolean; providerReady?: boolean }) {
+export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx: ToolContext; active: boolean; providerReady?: boolean; onOpenSettings?: () => void }) {
   const { detail } = ctx
   const candidates = useMemo(() => {
     const all = [...detail.wanted.filter((row) => row.status !== 'ignored'), ...detail.sidecars].map((item) => ({ code: item.language, forced: item.forced, hi: item.hi }))
@@ -154,7 +159,18 @@ export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; ac
   return (
     <div className="space-y-5">
       {providerReady === false && (
-        <Callout tone="warning">Connect a subtitle provider in Settings to search.</Callout>
+        <Callout
+          tone="warning"
+          action={
+            onOpenSettings && (
+              <Button size="sm" variant="outline" onClick={onOpenSettings}>
+                Open settings
+              </Button>
+            )
+          }
+        >
+          Connect a subtitle provider to search.
+        </Callout>
       )}
       <div className="space-y-2">
         <p id="subtitle-find-languages" className="text-[13px] font-medium text-foreground/90">Languages</p>
@@ -165,8 +181,9 @@ export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; ac
               type="button"
               aria-pressed={chosen.includes(variantKey(item))}
               onClick={() => toggle(variantKey(item))}
-              className="h-8 rounded-full border border-border-strong px-3 text-[13px] text-muted-foreground transition-colors duration-150 outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background pointer-coarse:h-11"
+              className="group inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong px-3 text-[13px] text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 ease-out outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] aria-pressed:border-foreground/20 aria-pressed:bg-foreground/[0.1] aria-pressed:pl-2.5 aria-pressed:text-foreground motion-reduce:active:scale-100 pointer-coarse:h-11"
             >
+              <CheckIcon aria-hidden="true" className="size-3.5 group-aria-[pressed=false]:hidden" />
               {variantText({ language: item.code, forced: item.forced, hi: item.hi })}
             </button>
           ))}
@@ -174,16 +191,16 @@ export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; ac
             aria-label="Add a language"
             value=""
             onChange={(event) => addLanguage(event.target.value)}
-            className="h-8 w-40 text-[13px]"
+            className="h-8 w-36 text-[13px] pointer-coarse:h-11"
           >
-            <option value="">Add language…</option>
+            <option value="">Add…</option>
             {languageOptions().map((option) => (
               <option key={option.code} value={option.code}>
                 {option.name}
               </option>
             ))}
           </Select>
-          <BusyButton size="sm" className="ml-auto pointer-coarse:h-11" busy={searching} disabled={languages.length === 0} onClick={search}>
+          <BusyButton size="sm" className="ml-auto pointer-coarse:h-11" busy={searching} disabled={languages.length === 0 || providerReady === false} onClick={search}>
             {results === null ? 'Search' : 'Search again'}
           </BusyButton>
         </div>
@@ -196,7 +213,7 @@ export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; ac
       ))}
       <section aria-labelledby="subtitle-results" className="space-y-1">
         <h3 id="subtitle-results" role="status" className="figures text-[13px] text-muted-foreground">
-          {searching ? 'Searching providers…' : results === null ? 'Choose languages, then search.' : results.length === 0 ? 'No subtitles found for these languages.' : plural(results.length, 'result')}
+          {searching ? 'Searching providers…' : results === null ? (languages.length === 0 && providerReady !== false ? 'Choose at least one language.' : '') : results.length === 0 ? 'No subtitles found for these languages.' : plural(results.length, 'result')}
         </h3>
         {results && results.length > 0 && (
           <ul className={cn('divide-y divide-border transition-opacity duration-200', searching && 'opacity-50')}>
@@ -283,7 +300,10 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
   const [keepRate, setKeepRate] = useState(false)
   const [review, setReview] = useState(true)
   const source = useSubtitleText(ctx.kind, ctx.id, mode === 'offset' || mode === 'fps' ? path : '')
-  const cues = useMemo(() => (source === null ? null : parseCues(source)), [source])
+  const cues = useMemo(() => (typeof source === 'string' ? parseCues(source) : null), [source])
+  // The reference can never be the file being adjusted; another file stands in when the two collide.
+  const ref = reference && reference !== path ? reference : (detail.sidecars.find((item) => item.path !== path)?.path ?? '')
+  const earlier = review ? detail.outputs.filter((output) => output.originPath === path && output.detail.endsWith('sync preview')) : []
   const sidecar = detail.sidecars.find((item) => item.path === path)
 
   // Offset and frame-rate changes are exact, so the result can be previewed before any job runs.
@@ -299,7 +319,7 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
       ? 'Enter an offset other than zero.'
       : mode === 'fps' && (!fpsFrom || !fpsTo || fpsFrom === fpsTo)
         ? 'Enter two different frame rates.'
-        : mode === 'reference' && !reference
+        : mode === 'reference' && !ref
           ? detail.sidecars.length < 2
             ? 'Reference sync needs a second subtitle file.'
             : 'Choose the reference file.'
@@ -313,7 +333,7 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
         offsetSeconds: offset ?? 0,
         fpsFrom: fpsFrom ?? 0,
         fpsTo: fpsTo ?? 0,
-        referencePath: reference,
+        referencePath: mode === 'reference' ? ref : undefined,
         audioStream: Number(audio),
         maxOffsetSeconds: maxOffset ?? undefined,
         minScore: minScore ?? undefined,
@@ -321,6 +341,7 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
         goldenSectionSearch: golden,
         preview: review,
       }),
+      earlier,
     )
 
   return (
@@ -372,7 +393,7 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
       )}
       {mode === 'reference' && (
         <Field label="Reference file">
-          <Select className="w-full sm:max-w-sm" value={reference} onChange={(event) => setReference(event.target.value)}>
+          <Select className="w-full sm:max-w-sm" value={ref} onChange={(event) => setReference(event.target.value)}>
             <option value="">Choose a file that already fits…</option>
             {sidecarOptions(detail).filter((option) => option.key !== path)}
           </Select>
@@ -395,7 +416,9 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
 
       {(mode === 'offset' || mode === 'fps') && path && (
         <div className="space-y-2">
-          <p className="figures text-[12.5px] text-muted-foreground">{cues === null ? 'Reading the file…' : `Preview · ${cueSummary(rows)}`}</p>
+          <p className="figures text-[12.5px] text-muted-foreground">
+            {source === undefined ? 'Reading the file…' : source === null ? 'The file could not be read, so there is no preview.' : `Preview · ${cueSummary(rows)}`}
+          </p>
           {rows.length > 0 && <CueTable rows={rows} className="max-h-64" />}
         </div>
       )}
@@ -420,12 +443,12 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
         <RunButton
           review={review}
           file={sidecar ? `the ${variantText(sidecar)} subtitle` : 'the subtitle'}
-          label="Adjust timing"
+          label={earlier.length > 0 ? 'Replace result' : 'Adjust timing'}
           busy={ctx.job?.task === 'timing'}
           disabled={Boolean(reason) || ctx.job !== null}
           onRun={runSync}
         />
-        <Reason>{reason}</Reason>
+        <Reason>{reason || replacing(earlier)}</Reason>
       </TaskFooter>
     </div>
   )
@@ -450,6 +473,7 @@ export function TranslatePanel({
   const [language, setLanguage] = useState(wantedCode)
   const target = language && language !== source?.language ? language : ''
   const reason = !path ? 'Choose a subtitle file.' : !target ? 'Choose a language other than the source.' : ''
+  const earlier = detail.outputs.filter((output) => output.originPath === path && output.language === target && output.detail.includes('translation'))
 
   if (enabled === false) {
     return (
@@ -495,26 +519,36 @@ export function TranslatePanel({
         <BusyButton
           busy={ctx.job?.task === 'translate'}
           disabled={Boolean(reason) || ctx.job !== null}
-          onClick={() => ctx.run('translate', 'Translation', () => subtitlesApi.translate(ctx.kind, ctx.id, { path, language: target, sourceLanguage: source?.language }))}
+          onClick={() => ctx.run('translate', 'Translation', () => subtitlesApi.translate(ctx.kind, ctx.id, { path, language: target, sourceLanguage: source?.language }), earlier)}
         >
-          Translate
+          {earlier.length > 0 ? 'Replace result' : 'Translate'}
         </BusyButton>
-        <Reason>{reason}</Reason>
+        <Reason>{reason || replacing(earlier)}</Reason>
       </TaskFooter>
     </div>
   )
 }
 
-export function ExtractPanel({ ctx, streams, loading, error }: { ctx: ToolContext; streams: SubtitleStream[]; loading: boolean; error: string }) {
+export function ExtractPanel({ ctx, streams, loading, error, onFind }: { ctx: ToolContext; streams: SubtitleStream[]; loading: boolean; error: string; onFind: () => void }) {
   const tracks = streams.filter((stream) => stream.type === 'subtitle')
   const [index, setIndex] = useState<number | null>(null)
   const [language, setLanguage] = useState('')
   const [review, setReview] = useState(true)
   const chosen = tracks.find((track) => track.index === (index ?? tracks[0]?.index))
+  const earlier = review && chosen ? ctx.detail.outputs.filter((output) => output.detail.startsWith(`embedded stream ${chosen.index} `)) : []
 
   if (loading) return <LoadingState>Reading tracks in the video…</LoadingState>
   if (error) return <p role="alert" className="text-[13px] text-destructive">Tracks in the video could not be read: {error}</p>
-  if (tracks.length === 0) return <p className="text-[13px] text-muted-foreground">This video has no embedded subtitle tracks.</p>
+  if (tracks.length === 0) {
+    return (
+      <p className="text-[13px] text-muted-foreground">
+        This video has no embedded subtitle tracks.{' '}
+        <Button variant="link" onClick={onFind} className="text-[13px]">
+          Find subtitles instead
+        </Button>
+      </p>
+    )
+  }
 
   return (
     <div className="space-y-5">
@@ -557,15 +591,17 @@ export function ExtractPanel({ ctx, streams, loading, error }: { ctx: ToolContex
         <RunButton
           review={review}
           file={chosen?.language ? `the ${languageName(chosen.language)} subtitle` : 'the subtitle'}
-          label="Extract"
+          label={earlier.length > 0 ? 'Replace result' : 'Extract'}
           busy={ctx.job?.task === 'extract'}
           disabled={!chosen || (!chosen.language && !language) || ctx.job !== null}
           onRun={() =>
             void ctx.run('extract', 'Extraction', () =>
               subtitlesApi.extract(ctx.kind, ctx.id, { streamIndex: chosen?.index ?? -1, language: chosen?.language ? undefined : language, preview: review }),
+              earlier,
             )
           }
         />
+        <Reason>{replacing(earlier)}</Reason>
       </TaskFooter>
     </div>
   )

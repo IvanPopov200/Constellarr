@@ -69,6 +69,39 @@ const jobDoneLabels: Record<string, string> = {
   extract: 'Extracted',
 }
 
+const jobFailedLabels: Record<string, string> = {
+  download: 'Download failed',
+  sync: 'Timing adjustment failed',
+  translate: 'Translation failed',
+  extract: 'Extraction failed',
+}
+
+export function signed(value: number) {
+  const rounded = Math.round(value * 1000) / 1000
+  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${Math.abs(rounded).toFixed(3)}`
+}
+
+// Finished jobs only carry the server's free-form detail, so the figures worth showing are read out of it.
+function jobResult(job: SubtitleJob) {
+  const { detail } = job
+  const offset = /shifted every cue by (-?[\d.]+)s/.exec(detail)
+  const fps = /from ([\d.]+) fps to ([\d.]+) fps/.exec(detail)
+  const aligned = /aligned against (\S.*?)(?: \(score|;|$)/.exec(detail)
+  const cues = /translated (\d+) cues/.exec(detail)
+  const track = /stream (\d+)/.exec(detail)
+  return [
+    job.language && languageName(job.language),
+    offset && `offset ${signed(Number(offset[1]))} s`,
+    fps && `${fps[1]} → ${fps[2]} fps`,
+    aligned && (/\.(srt|ass|ssa|vtt|sub)$/i.test(aligned[1]) ? 'matched to another subtitle' : 'matched to the audio'),
+    cues && plural(Number(cues[1]), 'cue'),
+    job.kind === 'extract' && track && `track ${track[1]}`,
+    detail.includes('review output') && 'ready to review',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 const historyActionLabels: Record<string, string> = {
   downloaded: 'Downloaded',
   'download-failed': 'Download failed',
@@ -110,11 +143,11 @@ export function languageOptions(extra: string[] = []) {
   return codes.map((code) => ({ code, name: languageName(code) })).sort((left, right) => left.name.localeCompare(right.name))
 }
 
-// Swaps the label for a centred spinner while busy, so the button keeps its width.
+// Swaps the label for a centred spinner while busy, so the button keeps its width and its accessible name.
 export function BusyButton({ busy, children, disabled, ...props }: ComponentProps<typeof Button> & { busy: boolean }) {
   return (
     <Button {...props} disabled={disabled || busy} aria-busy={busy || undefined}>
-      <span className={cn('inline-flex items-center gap-[inherit]', busy && 'invisible')}>{children}</span>
+      <span className={cn('inline-flex items-center gap-[inherit]', busy && 'opacity-0')}>{children}</span>
       {busy && <Spinner className="absolute inset-0 m-auto text-current" />}
     </Button>
   )
@@ -182,22 +215,22 @@ export function VideoRow({
 export function JobLine({ job, title, onCancel }: { job: SubtitleJob; title?: ReactNode; onCancel?: () => void }) {
   const running = activeJob(job)
   const failed = job.status === 'failed'
-  // Staged results are named by id in the job detail; the review list is where they are found.
-  const detail = (job.error || job.detail).replace(/;?\s*review output \S+/, ' · ready to review')
   const state = running
     ? jobKindLabel(job.kind)
     : failed
-      ? `${job.kind === 'download' ? 'Download' : (jobDoneLabels[job.kind] ?? job.kind)} failed`
+      ? (jobFailedLabels[job.kind] ?? 'Failed')
       : job.status === 'cancelled'
         ? 'Cancelled'
         : (jobDoneLabels[job.kind] ?? 'Done')
-  const line = title ? [state, detail].filter(Boolean).join(' — ') : detail
+  // While a job runs the label and progress say enough; afterwards the line holds the result or the reason it failed.
+  const detail = running || job.status === 'cancelled' ? '' : failed ? (job.error || job.detail).replace(/^subtitles:\s*/, '') : jobResult(job)
+  const line = title ? [state, detail].filter(Boolean).join(failed ? ': ' : ' · ') : detail
   return (
     <div className="space-y-2">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13.5px] font-medium">{title ?? state}</p>
-          {line && <p className={cn('mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>{line}</p>}
+          {line && <p className={cn('figures mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>{line}</p>}
         </div>
         {running ? (
           <span className="figures shrink-0 pt-0.5 text-[13px] text-signal">{job.progress > 0 ? `${job.progress}%` : 'Queued'}</span>

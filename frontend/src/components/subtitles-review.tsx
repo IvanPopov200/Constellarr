@@ -1,12 +1,14 @@
 /* eslint-disable react-refresh/only-export-components -- cue helpers are shared by the review and timing panels. */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRightIcon } from 'lucide-react'
 import { cn } from 'cn'
+import { Button } from '@/components/ui/button'
+import { SectionHeader } from '@/components/ui/page'
 import { TableCell, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { BusyButton, plural, variantText } from '@/components/subtitles-ui'
+import { BusyButton, plural, signed, variantText } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
-import { subtitlesApi, type SubtitleOutput } from '@/lib/subtitles-api'
+import { absoluteTime, relativeTime, subtitlesApi, type SubtitleOutput, type SubtitleSidecar } from '@/lib/subtitles-api'
 
 export type Cue = { start: number; end: number; text: string }
 export type CueRow = { before?: Cue; after: Cue }
@@ -45,11 +47,6 @@ export function clock(value: number) {
   return `${h}:${String(m).padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`
 }
 
-export function signed(value: number) {
-  const rounded = Math.round(value * 1000) / 1000
-  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${Math.abs(rounded).toFixed(3)}`
-}
-
 export function pairCues(before: Cue[] | null, after: Cue[]): CueRow[] {
   return after.map((cue, index) => ({ before: before?.[index], after: cue }))
 }
@@ -70,7 +67,13 @@ export function cueSummary(rows: CueRow[]) {
   return parts.join(' · ')
 }
 
-// Fetches a subtitle file next to the video as text; null while loading or when it cannot be read.
+// The shift shared by every compared cue, or null when cues moved by different amounts.
+export function uniformShift(rows: CueRow[]) {
+  const shifts = rows.filter((row) => row.before).map((row) => row.after.start - (row.before as Cue).start)
+  return shifts.length > 0 && Math.max(...shifts) - Math.min(...shifts) < 0.001 ? shifts[0] : null
+}
+
+// Fetches a subtitle file next to the video as text: undefined while loading, null when it cannot be read.
 export function useSubtitleText(kind: string, id: string, path: string) {
   const [state, setState] = useState<{ path: string; text: string | null }>({ path: '', text: null })
   useEffect(() => {
@@ -82,7 +85,7 @@ export function useSubtitleText(kind: string, id: string, path: string) {
       .catch(() => !controller.signal.aborted && setState({ path, text: null }))
     return () => controller.abort()
   }, [kind, id, path])
-  return state.path === path ? state.text : null
+  return state.path === path ? state.text : undefined
 }
 
 // Cue index: the staged timing and text, with the shift against the current file when there is one.
@@ -126,71 +129,157 @@ export function CueTable({ rows, className }: { rows: CueRow[]; className?: stri
   )
 }
 
-function outputLabel(detail: string) {
-  if (detail.includes('sync')) return `Timing adjusted · ${detail.split(' ')[0]}`
-  if (detail.includes('translat')) return 'Translated'
-  if (detail.includes('extract') || detail.includes('embedded')) return 'Extracted from video'
-  return detail || 'Prepared'
+// What a staged result does, in words: the server only records the method in its detail.
+function outputLabel(output: SubtitleOutput, sidecars: SubtitleSidecar[], shift: number | null) {
+  const mode = /^(\w+) sync preview/.exec(output.detail)?.[1]
+  const origin = sidecars.find((sidecar) => sidecar.path === output.originPath)
+  if (mode === 'offset') return shift === null ? 'Offset' : `Offset ${signed(shift)} s`
+  if (mode === 'fps') return 'Frame rate rescaled'
+  if (mode === 'audio') return 'Matched to the audio'
+  if (mode === 'reference') return 'Matched to another subtitle'
+  if (output.detail.includes('translation')) return origin ? `Translated from ${variantText(origin)}` : 'Translated'
+  const track = /embedded stream (\d+)/.exec(output.detail)
+  return track ? `Extracted from track ${track[1]}` : 'Prepared'
 }
 
-// A staged result: summary, cue preview against the current file, and Save or Discard.
-export function OutputReview({
-  output,
+// Staged results under one heading. Discarding hides a row at once and deletes it only after the Undo window.
+export function OutputList({
+  title,
+  outputs,
+  sidecars,
   canWrite,
-  defaultOpen = false,
+  reveal = false,
+  defaultOpen,
   onSettled,
 }: {
-  output: SubtitleOutput
+  title: string
+  outputs: SubtitleOutput[]
+  sidecars: SubtitleSidecar[]
   canWrite: boolean
+  reveal?: boolean
   defaultOpen?: boolean
   onSettled: () => void
 }) {
+  const [hidden, setHidden] = useState<string[]>([])
+  const section = useRef<HTMLElement>(null)
+  const shown = outputs.filter((output) => !hidden.includes(output.id))
+
+  useEffect(() => {
+    if (!reveal || !section.current) return
+    section.current.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    // A result never pulls focus out of a field being edited.
+    if (!document.activeElement?.matches('input, select, textarea')) section.current.querySelector<HTMLElement>('[data-output]')?.focus({ preventScroll: true })
+  }, [reveal])
+
+  const discard = (output: SubtitleOutput) => {
+    const at = shown.indexOf(output)
+    const next = shown[at + 1] ?? shown[at - 1]
+    const restore = () => setHidden((ids) => ids.filter((id) => id !== output.id))
+    // Focus moves to the neighbouring result, or back to the active task tab when none is left.
+    const target = next
+      ? section.current?.querySelector<HTMLElement>(`[data-output="${next.id}"]`)
+      : section.current?.closest('[role="dialog"]')?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    setHidden((ids) => [...ids, output.id])
+    requestAnimationFrame(() => target?.focus())
+    const timer = window.setTimeout(() => {
+      subtitlesApi.discardOutput(output.id).then(onSettled, (cause) => {
+        restore()
+        toast(`The ${variantText(output)} result could not be discarded: ${errorMessage(cause)}`, { tone: 'error' })
+      })
+    }, 6000)
+    const undo = () => {
+      window.clearTimeout(timer)
+      restore()
+    }
+    toast(`Discarded the ${variantText(output)} result.`, { action: { label: 'Undo', run: undo } })
+  }
+
+  if (shown.length === 0) return null
+  return (
+    <section ref={section} className="space-y-3">
+      <SectionHeader title={title} />
+      <ul className="divide-y divide-border">
+        {shown.map((output) => (
+          <OutputReview
+            key={output.id}
+            output={output}
+            sidecars={sidecars}
+            canWrite={canWrite}
+            primary={shown.length === 1}
+            defaultOpen={defaultOpen ?? shown.length === 1}
+            onDiscard={() => discard(output)}
+            onSettled={onSettled}
+          />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+// A staged result: what it does, a cue preview against the current file, and Save or Discard.
+function OutputReview({
+  output,
+  sidecars,
+  canWrite,
+  primary,
+  defaultOpen,
+  onDiscard,
+  onSettled,
+}: {
+  output: SubtitleOutput
+  sidecars: SubtitleSidecar[]
+  canWrite: boolean
+  primary: boolean
+  defaultOpen: boolean
+  onDiscard: () => void
+  onSettled: () => void
+}) {
   const [open, setOpen] = useState(defaultOpen)
-  const [busy, setBusy] = useState<'save' | 'discard' | ''>('')
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const current = useSubtitleText(output.videoKind, output.videoId, open ? output.originPath : '')
+  const current = useSubtitleText(output.videoKind, output.videoId, output.originPath)
   const staged = useMemo(() => parseCues(output.payload ?? ''), [output.payload])
-  const before = useMemo(() => (current === null ? null : parseCues(current)), [current])
+  const before = useMemo(() => (current ? parseCues(current) : null), [current])
   const rows = pairCues(before, staged)
   const name = variantText(output)
 
-  const act = async (action: 'save' | 'discard') => {
-    setBusy(action)
+  const save = async () => {
+    setSaving(true)
     setError('')
     try {
-      if (action === 'save') await subtitlesApi.applyOutput(output.id)
-      else await subtitlesApi.discardOutput(output.id)
-      toast(action === 'save' ? `Saved the ${name} subtitle.` : `Discarded the staged ${name} subtitle.`, { tone: action === 'save' ? 'success' : 'default' })
+      await subtitlesApi.applyOutput(output.id)
+      toast(`Saved the ${name} subtitle.`, { tone: 'success' })
       onSettled()
     } catch (cause) {
       setError(errorMessage(cause))
-      setBusy('')
+      setSaving(false)
     }
   }
 
   return (
     <li className="py-3 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex items-center gap-x-3">
         <button
           type="button"
+          data-output={output.id}
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           className="-mx-2 flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors duration-150 outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9"
         >
-          <ChevronRightIcon aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
+          <ChevronRightIcon aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} />
           <span className="min-w-0">
             <span className="block truncate text-[13.5px] font-medium">{name}</span>
-            <span className="block text-[12.5px] text-muted-foreground">
-              {outputLabel(output.detail)} · {output.format.toUpperCase()} · {plural(staged.length, 'cue')}
+            <span className="figures block truncate text-[12.5px] text-muted-foreground">
+              {outputLabel(output, sidecars, uniformShift(rows))} · <time title={absoluteTime(output.createdAt)}>{relativeTime(output.createdAt)}</time>
             </span>
           </span>
         </button>
         {canWrite && (
-          <div className="flex items-center gap-2">
-            <BusyButton size="sm" variant="ghost" busy={busy === 'discard'} disabled={busy !== ''} onClick={() => act('discard')} className="pointer-coarse:h-11">
+          <div className="flex shrink-0 items-center gap-2">
+            <Button size="sm" variant="ghost" disabled={saving} onClick={onDiscard} className="pointer-coarse:h-11">
               Discard
-            </BusyButton>
-            <BusyButton size="sm" busy={busy === 'save'} disabled={busy !== ''} onClick={() => act('save')} className="pointer-coarse:h-11">
+            </Button>
+            <BusyButton size="sm" variant={primary || open ? 'default' : 'outline'} busy={saving} onClick={save} className="pointer-coarse:h-11">
               Save
             </BusyButton>
           </div>
@@ -200,7 +289,7 @@ export function OutputReview({
       {open && (
         <div className="mt-3 space-y-2">
           <p className="figures text-[12.5px] text-muted-foreground">
-            {output.originPath && current === null ? 'Reading the current file…' : cueSummary(rows)}
+            {!output.originPath ? cueSummary(rows) : current === undefined ? 'Reading the current file…' : current === null ? `${plural(staged.length, 'cue')} · the current file could not be read to compare` : cueSummary(rows)}
           </p>
           {staged.length > 0 ? (
             <CueTable rows={rows} />

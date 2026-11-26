@@ -10,7 +10,7 @@ import { Select } from '@/components/ui/select'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { HistoryRow, Thumb, activeJob, sourceLabel, variantText } from '@/components/subtitles-ui'
-import { OutputReview } from '@/components/subtitles-review'
+import { OutputList } from '@/components/subtitles-review'
 import { ExtractPanel, FindPanel, TimingPanel, TranslatePanel, type Task, type ToolContext } from '@/components/subtitles-tools'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
@@ -20,6 +20,7 @@ import {
   subtitlesApi,
   type SubtitleDetail,
   type SubtitleJob,
+  type SubtitleOutput,
   type SubtitleProfile,
   type SubtitleStream,
 } from '@/lib/subtitles-api'
@@ -48,9 +49,24 @@ const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve
 export function SubtitleDetailDialog({ target, onClose, ...props }: SheetProps & { target: Target | null; onClose: () => void }) {
   // The last target stays rendered while the sheet animates closed; a new video remounts the body with fresh state.
   const [shown, setShown] = useState(target)
+  const fromToast = useRef(false)
   if (target && (target.kind !== shown?.kind || target.id !== shown.id || target.mode !== shown.mode)) setShown(target)
+
+  // Toasts sit outside the sheet, so pressing their Undo would otherwise count as a click outside that closes it.
+  useEffect(() => {
+    const remember = (event: Event) => {
+      fromToast.current = event.type === 'pointerdown' && event.target instanceof Element && event.target.closest('[aria-live]') !== null
+    }
+    document.addEventListener('pointerdown', remember, true)
+    document.addEventListener('keydown', remember, true)
+    return () => {
+      document.removeEventListener('pointerdown', remember, true)
+      document.removeEventListener('keydown', remember, true)
+    }
+  }, [])
+
   return (
-    <DialogShell open={target !== null} onClose={onClose} variant="sheet" size="lg" title="Subtitles" header={false} bodyClassName="flex flex-col p-0 overflow-hidden">
+    <DialogShell open={target !== null} onClose={() => !fromToast.current && onClose()} variant="sheet" size="lg" title="Subtitles" header={false} bodyClassName="flex flex-col p-0 overflow-hidden">
       {shown && <SheetBody key={`${shown.kind}:${shown.id}`} target={shown} {...props} />}
     </DialogShell>
   )
@@ -68,6 +84,8 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
   const [timingPath, setTimingPath] = useState('')
   const [translatePath, setTranslatePath] = useState('')
   const alive = useRef(true)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const loaded = detail !== null
 
   const reload = useCallback(async () => {
     try {
@@ -96,8 +114,14 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
     }
   }, [kind, id, reload])
 
+  // The sheet opens with focus on Close; once the tasks render, the active one is the better place to start.
+  useEffect(() => {
+    if (loaded && document.activeElement === closeButton.current) document.getElementById(`subtitle-task-tab-${task}`)?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the detail first arrives
+  }, [loaded])
+
   // Follows one job until it settles, then refreshes the video and the page behind the sheet.
-  const run = async (scope: Task, label: string, create: () => Promise<SubtitleJob>) => {
+  const run = async (scope: Task, label: string, create: () => Promise<SubtitleJob>, replaces: SubtitleOutput[] = []) => {
     setNote((current) => ({ ...current, [scope]: '' }))
     let current: SubtitleJob
     try {
@@ -123,6 +147,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
       return
     }
     setJob(null)
+    if (current.status === 'done' && replaces.length > 0) await Promise.allSettled(replaces.map((output) => subtitlesApi.discardOutput(output.id)))
     const next = await reload()
     if (current.status === 'failed') setNote((notes) => ({ ...notes, [scope]: `${label} failed: ${current.error || current.detail || 'no reason given'}` }))
     else if (current.status === 'cancelled') toast(`${label} cancelled.`)
@@ -155,7 +180,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
         {detail && !canWrite && <p className="text-[13px] text-muted-foreground">View only</p>}
       </div>
       <DialogClose asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Close" className="-mt-1 -mr-2 pointer-coarse:size-11">
+        <Button ref={closeButton} variant="ghost" size="icon-sm" aria-label="Close" className="-mt-1 -mr-2 pointer-coarse:size-11">
           <XIcon />
         </Button>
       </DialogClose>
@@ -200,7 +225,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
         {canWrite && (
           <>
             <div {...tabPanelProps('subtitle-task', 'find', task === 'find')}>
-              <FindPanel ctx={ctx} active={task === 'find'} providerReady={providerReady} />
+              <FindPanel ctx={ctx} active={task === 'find'} providerReady={providerReady} onOpenSettings={onOpenSettings} />
             </div>
             <div {...tabPanelProps('subtitle-task', 'timing', task === 'timing')}>
               {detail.sidecars.length > 0 ? <TimingPanel ctx={ctx} path={timingPath} onPath={setTimingPath} streams={streams.list} /> : <NoFiles open={open} />}
@@ -213,7 +238,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
               )}
             </div>
             <div {...tabPanelProps('subtitle-task', 'extract', task === 'extract')}>
-              <ExtractPanel ctx={ctx} streams={streams.list} loading={streams.loading} error={streams.error} />
+              <ExtractPanel ctx={ctx} streams={streams.list} loading={streams.loading} error={streams.error} onFind={() => setTask('find')} />
             </div>
           </>
         )}
@@ -254,8 +279,10 @@ function Overview({
   const { detail, canWrite } = ctx
   const [assignment, setAssignment] = useState({ profileId: detail.profileId, monitored: detail.monitored })
   const [saving, setSaving] = useState(false)
-  const pending = detail.wanted.filter((row) => row.status === 'wanted' || row.status === 'cutoff')
-  const iconButton = 'pointer-coarse:size-11'
+  const missing = detail.wanted.filter((row) => row.status === 'wanted')
+  const notNeeded = detail.wanted.filter((row) => row.status === 'cutoff')
+  // Icon actions keep their labels on phones, where there is no hover tooltip.
+  const fileAction = 'pointer-coarse:h-11 sm:w-8 sm:px-0'
 
   // Profile and monitoring apply as soon as they change; a failure puts the previous choice back.
   const assign = async (next: typeof assignment) => {
@@ -282,35 +309,26 @@ function Overview({
 
   return (
     <div className="space-y-8">
-      {detail.outputs.length > 0 && (
-        <section className="space-y-3">
-          <SectionHeader title="Waiting for review" />
-          <ul className="divide-y divide-border">
-            {detail.outputs.map((output) => (
-              <OutputReview key={output.id} output={output} canWrite={canWrite} defaultOpen={detail.outputs.length === 1} onSettled={ctx.reload} />
-            ))}
-          </ul>
-        </section>
-      )}
+      <OutputList title="Waiting for review" outputs={detail.outputs} sidecars={detail.sidecars} canWrite={canWrite} onSettled={ctx.reload} />
 
       <section className="space-y-3">
         <SectionHeader
           title="Files"
           action={
             canWrite && (
-              <Button size="sm" variant="outline" onClick={() => open('find')}>
+              <Button size="sm" variant="outline" className="pointer-coarse:h-11" onClick={() => open('find')}>
                 Find subtitles
               </Button>
             )
           }
         />
-        {detail.sidecars.length === 0 && pending.length === 0 ? (
+        {detail.sidecars.length === 0 && missing.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">No subtitle files, and the profile asks for no languages.</p>
         ) : (
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          <ul className="divide-y divide-border border-y border-border">
             {detail.sidecars.map((sidecar) => (
-              <li key={sidecar.path} className="flex min-h-14 items-center gap-3 py-2 pr-2 pl-4">
-                <div className="min-w-0 flex-1">
+              <li key={sidecar.path} className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 py-2">
+                <div className="min-w-0 flex-1 basis-52">
                   <p className="truncate text-[13.5px] font-medium" title={sidecar.path}>
                     {variantText(sidecar)}
                   </p>
@@ -319,46 +337,43 @@ function Overview({
                     <time title={absoluteTime(sidecar.updatedAt)}>{relativeTime(sidecar.updatedAt)}</time>
                   </p>
                 </div>
-                <Button asChild variant="ghost" size="icon-sm" className={iconButton}>
-                  <a href={subtitlesApi.fileUrl(sidecar.kind, sidecar.videoId, sidecar.path)} download aria-label={`Download the ${variantText(sidecar)} file`} title="Download file">
-                    <DownloadIcon />
-                  </a>
-                </Button>
-                {canWrite && (
-                  <>
-                    <Button variant="ghost" size="icon-sm" className={iconButton} aria-label={`Adjust timing of ${variantText(sidecar)}`} title="Adjust timing" onClick={() => open('timing', sidecar.path)}>
-                      <TimerIcon />
-                    </Button>
-                    <Button variant="ghost" size="icon-sm" className={iconButton} aria-label={`Translate ${variantText(sidecar)}`} title="Translate" onClick={() => open('translate', sidecar.path)}>
-                      <LanguagesIcon />
-                    </Button>
-                  </>
-                )}
+                <div className="flex items-center gap-1 max-sm:-ml-3">
+                  <Button asChild variant="ghost" size="sm" className={fileAction}>
+                    <a href={subtitlesApi.fileUrl(sidecar.kind, sidecar.videoId, sidecar.path)} download aria-label={`Download the ${variantText(sidecar)} file`} title="Download file">
+                      <DownloadIcon />
+                      <span className="sm:sr-only">Download</span>
+                    </a>
+                  </Button>
+                  {canWrite && (
+                    <>
+                      <Button variant="ghost" size="sm" className={fileAction} aria-label={`Adjust timing of ${variantText(sidecar)}`} title="Adjust timing" onClick={() => open('timing', sidecar.path)}>
+                        <TimerIcon />
+                        <span className="sm:sr-only">Timing</span>
+                      </Button>
+                      <Button variant="ghost" size="sm" className={fileAction} aria-label={`Translate ${variantText(sidecar)}`} title="Translate" onClick={() => open('translate', sidecar.path)}>
+                        <LanguagesIcon />
+                        <span className="sm:sr-only">Translate</span>
+                      </Button>
+                    </>
+                  )}
+                </div>
               </li>
             ))}
-            {pending.map((row) => (
-              <li key={`${row.language}-${row.forced}-${row.hi}`} className="flex min-h-14 items-center gap-3 py-2 pr-2 pl-4">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13.5px] font-medium">{variantText(row)}</p>
-                  {row.status === 'cutoff' ? (
-                    <p className="mt-0.5 text-[12.5px] text-faint-foreground">Not needed · the profile has enough languages</p>
-                  ) : (
-                    <p className="figures mt-0.5 text-[12.5px] text-muted-foreground">
-                      <span className="text-signal">Missing</span>
-                      {row.nextAttemptAt && ` · next try ${relativeTime(row.nextAttemptAt)}`}
-                      {row.attempts > 0 && ` · ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}`}
-                    </p>
-                  )}
-                  {row.error && <p className="mt-0.5 text-[12.5px] break-words text-destructive">{row.error}</p>}
-                </div>
-                {canWrite && row.status === 'wanted' && (
-                  <Button size="sm" variant="ghost" className="pointer-coarse:h-11" onClick={() => open('find')} aria-label={`Find ${variantText(row)}`}>
-                    Find
-                  </Button>
-                )}
+            {missing.map((row) => (
+              <li key={`${row.language}-${row.forced}-${row.hi}`} className="flex min-h-14 flex-col justify-center py-2">
+                <p className="truncate text-[13.5px] font-medium text-muted-foreground">{variantText(row)}</p>
+                <p className="figures mt-0.5 text-[12.5px] text-faint-foreground">
+                  Missing
+                  {row.nextAttemptAt && ` · next try ${relativeTime(row.nextAttemptAt)}`}
+                  {row.attempts > 0 && ` · ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}`}
+                </p>
+                {row.error && <p className="mt-0.5 text-[12.5px] break-words text-destructive">{row.error}</p>}
               </li>
             ))}
           </ul>
+        )}
+        {notNeeded.length > 0 && (
+          <p className="text-[12.5px] text-faint-foreground">Not needed once the profile has enough languages: {notNeeded.map(variantText).join(', ')}</p>
         )}
       </section>
 
