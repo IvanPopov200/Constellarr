@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { CheckIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
@@ -10,6 +9,7 @@ import { Field } from '@/components/ui/field'
 import { NumberInput } from '@/components/ui/number-input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
+import { ToggleChip } from '@/components/ui/toggle-chip'
 import { BusyButton, JobLine, languageName, languageOptions, plural, variantText } from '@/components/subtitles-ui'
 import { CueTable, OutputList, cueSummary, pairCues, parseCues, useSubtitleText } from '@/components/subtitles-review'
 import { errorMessage } from '@/lib/api'
@@ -176,16 +176,9 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
         <p id="subtitle-find-languages" className="text-[13px] font-medium text-foreground/90">Languages</p>
         <div role="group" aria-labelledby="subtitle-find-languages" className="flex flex-wrap items-center gap-2">
           {options.map((item) => (
-            <button
-              key={variantKey(item)}
-              type="button"
-              aria-pressed={chosen.includes(variantKey(item))}
-              onClick={() => toggle(variantKey(item))}
-              className="group inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong px-3 text-[13px] text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 ease-out outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] aria-pressed:border-foreground/20 aria-pressed:bg-foreground/[0.1] aria-pressed:pl-2.5 aria-pressed:text-foreground motion-reduce:active:scale-100 pointer-coarse:h-11"
-            >
-              <CheckIcon aria-hidden="true" className="size-3.5 group-aria-[pressed=false]:hidden" />
+            <ToggleChip key={variantKey(item)} pressed={chosen.includes(variantKey(item))} onPressedChange={() => toggle(variantKey(item))}>
               {variantText({ language: item.code, forced: item.forced, hi: item.hi })}
-            </button>
+            </ToggleChip>
           ))}
           <Select
             aria-label="Add a language"

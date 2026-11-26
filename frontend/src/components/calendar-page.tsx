@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { MediaKind, Thumb } from '@/components/requests-shared'
 import { StatusLabel } from '@/components/ui/status'
+import { ToggleChip } from '@/components/ui/toggle-chip'
 import { libraryHref, mediaStyles } from '@/components/requests-media'
 import { CalendarMonth } from '@/components/calendar-month'
 import { calendarState, discoveryApi, isoDay, useLive, type CalendarEntry, type MediaType } from '@/lib/discovery-api'
@@ -123,25 +124,17 @@ export function CalendarPage() {
           )}
         </div>
         {shownTypes.length > 1 && (
-          <div role="group" aria-label="Media types" className="flex items-center gap-1 sm:ml-auto">
-            {shownTypes.map((type) => {
-              const active = types.includes(type)
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setTypes((current) => (active ? current.filter((value) => value !== type) : [...current, type]))}
-                  className={cn(
-                    'inline-flex h-8 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] motion-reduce:active:scale-100 pointer-coarse:h-11',
-                    active ? 'bg-foreground/[0.09] text-foreground hover:bg-foreground/[0.12]' : 'text-faint-foreground hover:text-muted-foreground',
-                  )}
-                >
-                  <span aria-hidden="true" className={cn('size-2 rounded-full transition-opacity', mediaStyles[type].dot, !active && 'opacity-30')} />
-                  {kindLabels[type]}
-                </button>
-              )
-            })}
+          <div role="group" aria-label="Media types" className="flex items-center gap-1.5 sm:ml-auto">
+            {shownTypes.map((type) => (
+              <ToggleChip
+                key={type}
+                pressed={types.includes(type)}
+                onPressedChange={(on) => setTypes((current) => (on ? [...current, type] : current.filter((value) => value !== type)))}
+                dot={mediaStyles[type].dot}
+              >
+                {kindLabels[type]}
+              </ToggleChip>
+            ))}
           </div>
         )}
       </div>
