@@ -50,7 +50,7 @@ const initials = (name: string) =>
 export function ArtistAvatar({ name, className }: { name: string; className?: string }) {
   return (
     <div aria-hidden="true" className={cn('@container grid aspect-square shrink-0 place-items-center rounded-full bg-raised ring-1 ring-foreground/[0.06]', className)}>
-      <span className="text-[34cqw] font-medium tracking-[-0.02em] text-muted-foreground">{initials(name)}</span>
+      <span className="text-[26cqw] font-medium tracking-[-0.01em] text-faint-foreground">{initials(name)}</span>
     </div>
   )
 }
