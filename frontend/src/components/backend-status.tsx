@@ -1,132 +1,84 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { RefreshCwIcon } from 'lucide-react'
-import { cn } from 'cn'
+import { Button } from '@/components/ui/button'
+import { Callout, Spinner } from '@/components/ui/feedback'
+import { useAuth } from '@/lib/auth-context'
 
-type Health =
-  | { state: 'checking' }
-  | { state: 'connected' }
-  | { state: 'degraded' }
-  | { state: 'error'; detail: string }
+type Health = 'connected' | 'degraded' | 'unreachable'
 
-type HealthBody = { status?: unknown; database?: unknown }
+const healthyMs = 30_000
+const troubledMs = 5_000
 
-const healthEndpoint = '/api/v1/health'
-
-function statusOf(health: Health) {
-  switch (health.state) {
-    case 'checking':
-      return { label: 'Checking', detail: 'Checking the backend and database connection…' }
-    case 'connected':
-      return { label: 'Connected', detail: 'Backend and database are connected.' }
-    case 'degraded':
-      return {
-        label: 'Degraded',
-        detail: 'Backend is running, but its database is unavailable.',
-      }
-    case 'error':
-      return { label: 'Unreachable', detail: health.detail }
-  }
+const messages = {
+  degraded: { title: 'The database is unavailable', detail: 'Constellarr is running but cannot read or save anything until its database is back.' },
+  unreachable: { title: 'Can’t reach the server', detail: 'Changes will not save until the connection is back. Checking again every few seconds.' },
 }
 
-const chipTones: Record<Health['state'], string> = {
-  checking: 'border-transparent text-faint-foreground',
-  connected: 'border-transparent text-success',
-  degraded: 'border-signal/40 text-signal',
-  error: 'border-destructive/45 text-destructive',
-}
-
+// Re-checks the server on an interval (faster while something is wrong) and whenever the tab or network comes back.
 function useBackendHealth() {
-  const [health, setHealth] = useState<Health>({ state: 'checking' })
-  const activeRequest = useRef<AbortController>(null)
-
-  const check = useCallback(async () => {
-    activeRequest.current?.abort()
-    const request = new AbortController()
-    activeRequest.current = request
-
-    try {
-      const response = await fetch(healthEndpoint, {
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-        signal: request.signal,
-      })
-      const body = (await response.json().catch(() => null)) as HealthBody | null
-      if (request.signal.aborted) return
-
-      if (response.status === 200 && body?.status === 'ok' && body.database === 'connected') {
-        setHealth({ state: 'connected' })
-      } else if (
-        response.status === 503 &&
-        body?.status === 'degraded' &&
-        body.database === 'unavailable'
-      ) {
-        setHealth({ state: 'degraded' })
-      } else if (response.status === 502 || response.status === 504) {
-        setHealth({
-          state: 'error',
-          detail: `The backend could not be reached (HTTP ${response.status}).`,
-        })
-      } else {
-        setHealth({
-          state: 'error',
-          detail: `Unexpected response from the backend (HTTP ${response.status}).`,
-        })
-      }
-    } catch {
-      if (request.signal.aborted) return
-      setHealth({
-        state: 'error',
-        detail: 'The backend could not be reached. Confirm the API server is running, then retry.',
-      })
-    }
-  }, [])
+  const detailed = useAuth().can('monitoring.read')
+  const [health, setHealth] = useState<Health>('connected')
+  const [checking, setChecking] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set only after the fetch settles
+    const controller = new AbortController()
+    let timer: number | undefined
+    const check = async () => {
+      window.clearTimeout(timer)
+      if (document.visibilityState !== 'visible') return
+      let next: Health
+      try {
+        // Only monitoring roles may read database health; everyone else gets liveness.
+        const response = await fetch(detailed ? '/api/v1/health' : '/healthz', { cache: 'no-store', signal: controller.signal })
+        const body = (await response.json().catch(() => null)) as { status?: string } | null
+        next = response.status === 503 && body?.status === 'degraded' ? 'degraded' : response.status >= 500 ? 'unreachable' : 'connected'
+      } catch {
+        if (controller.signal.aborted) return
+        next = 'unreachable'
+      }
+      setHealth(next)
+      setChecking(false)
+      timer = window.setTimeout(check, next === 'connected' ? healthyMs : troubledMs)
+    }
+    const wake = () => void check()
     void check()
-    return () => activeRequest.current?.abort()
-  }, [check])
+    window.addEventListener('online', wake)
+    document.addEventListener('visibilitychange', wake)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+      window.removeEventListener('online', wake)
+      document.removeEventListener('visibilitychange', wake)
+    }
+  }, [detailed, attempt])
 
   const retry = () => {
-    setHealth({ state: 'checking' })
-    void check()
+    setChecking(true)
+    setAttempt((value) => value + 1)
   }
-
-  return { health, status: statusOf(health), retry }
+  return { health, checking, retry }
 }
 
-export function BackendStatusChip() {
-  const { health, status, retry } = useBackendHealth()
-
-  // A healthy connection is the normal state and stays silent; only problems earn space in the header.
-  if (health.state === 'connected') return <span role="status" className="sr-only">{status.detail}</span>
-
+// Silent while healthy; a banner for every role when the server or its database is down.
+export function BackendStatusBanner() {
+  const { health, checking, retry } = useBackendHealth()
+  if (health === 'connected') return null
+  const message = messages[health]
   return (
-    <div role="status" aria-live="polite">
-      <button
-        type="button"
-        onClick={retry}
-        title={`${status.label}: ${status.detail}`}
-        aria-label={`Backend ${status.label.toLowerCase()}. ${status.detail} Activate to re-check.`}
-        className={cn(
-          'group inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors max-sm:size-8 max-sm:justify-center max-sm:px-0',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          chipTones[health.state],
-        )}
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            'size-1.5 rounded-full bg-current max-sm:size-2',
-            health.state === 'checking' && 'animate-pulse motion-reduce:animate-none',
-          )}
-        />
-        <span className="hidden sm:inline">{status.label}</span>
-        <RefreshCwIcon
-          aria-hidden="true"
-          className="size-3 opacity-0 transition-opacity group-hover:opacity-70 motion-reduce:transition-none max-sm:hidden"
-        />
-      </button>
-    </div>
+    <Callout
+      tone={health === 'degraded' ? 'warning' : 'danger'}
+      title={message.title}
+      live
+      className="mb-6"
+      action={
+        <Button size="sm" variant="outline" onClick={retry} disabled={checking}>
+          {checking ? <Spinner className="text-current" /> : <RefreshCwIcon data-icon="inline-start" />}
+          Check now
+        </Button>
+      }
+    >
+      {message.detail}
+    </Callout>
   )
 }

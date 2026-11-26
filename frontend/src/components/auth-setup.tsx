@@ -1,33 +1,40 @@
 import { useState, type FormEvent } from 'react'
-import { ShieldCheckIcon } from 'lucide-react'
 import { AuthCard, FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
-import { Callout, Spinner } from '@/components/ui/feedback'
+import { Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
+
+type Errors = { name?: string; password?: string; confirm?: string }
+
+function validate(name: string, password: string, confirm: string): Errors {
+  return {
+    name: name.trim().length < 2 ? 'Use at least 2 characters.' : undefined,
+    password: password.length < 8 ? 'Use at least 8 characters.' : undefined,
+    confirm: confirm !== password ? 'The passwords don’t match.' : undefined,
+  }
+}
 
 export function AuthSetup() {
   const { completeSetup } = useAuth()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [checked, setChecked] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // Field errors appear after the first submit and then follow the input as it is corrected.
+  const errors = checked ? validate(name, password, confirm) : {}
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (name.trim().length < 2) {
-      setError('Choose a name of at least 2 characters.')
-      return
-    }
-    if (password.length < 8) {
-      setError('Use a password of at least 8 characters.')
-      return
-    }
-    if (password !== confirm) {
-      setError('The passwords do not match.')
+    setChecked(true)
+    const found = validate(name, password, confirm)
+    const first = (['name', 'password', 'confirm'] as const).find((key) => found[key])
+    if (first) {
+      document.getElementById(`setup-${first}`)?.focus()
       return
     }
     setBusy(true)
@@ -36,53 +43,26 @@ export function AuthSetup() {
       await completeSetup({ name: name.trim(), password })
     } catch (cause) {
       setError(errorMessage(cause))
-    } finally {
       setBusy(false)
     }
   }
 
   return (
-    <AuthCard title="Welcome to Constellarr" description="Create the first administrator account for this server.">
-      <form onSubmit={submit} className="space-y-4">
-        <FormError message={error} />
-        <Field label="Administrator name" htmlFor="setup-name" hint="Used to sign in and shown beside your activity.">
-          <Input
-            id="setup-name"
-            value={name}
-            onChange={event => setName(event.target.value)}
-            autoComplete="username"
-            autoFocus
-            required
-          />
+    <AuthCard title="Welcome to Constellarr" description="Create the administrator account. It manages users, roles, and server settings.">
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        <Field label="Name" htmlFor="setup-name" error={errors.name}>
+          <Input id="setup-name" value={name} onChange={(event) => setName(event.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus className="h-10" />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Password" htmlFor="setup-password" hint="At least 8 characters.">
-            <Input
-              id="setup-password"
-              type="password"
-              value={password}
-              onChange={event => setPassword(event.target.value)}
-              autoComplete="new-password"
-              required
-            />
-          </Field>
-          <Field label="Confirm password" htmlFor="setup-confirm">
-            <Input
-              id="setup-confirm"
-              type="password"
-              value={confirm}
-              onChange={event => setConfirm(event.target.value)}
-              autoComplete="new-password"
-              required
-            />
-          </Field>
-        </div>
-        <Callout icon={ShieldCheckIcon}>
-          This account owns user management, roles, and server settings. You can create more accounts afterwards.
-        </Callout>
-        <Button type="submit" size="lg" className="w-full" disabled={busy}>
-          {busy && <Spinner className="text-current" />}
-          {busy ? 'Creating account…' : 'Create administrator account'}
+        <Field label="Password" htmlFor="setup-password" error={errors.password} hint={errors.password ? undefined : 'At least 8 characters.'}>
+          <Input id="setup-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" className="h-10" />
+        </Field>
+        <Field label="Confirm password" htmlFor="setup-confirm" error={errors.confirm}>
+          <Input id="setup-confirm" type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} autoComplete="new-password" className="h-10" />
+        </Field>
+        <FormError message={error} />
+        <Button type="submit" size="lg" className="mt-2 w-full" disabled={busy}>
+          <span className={busy ? 'invisible' : undefined}>Create account</span>
+          {busy && <Spinner className="absolute text-current" />}
         </Button>
       </form>
     </AuthCard>
