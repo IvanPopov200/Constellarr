@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { Resource, SettingsDocument } from '@/components/settings-resources'
+import type { Resource, ServiceResult, SettingsDocument } from '@/components/settings-resources'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
@@ -17,13 +17,17 @@ export function SettingsForm({ doc, canWrite, children }: { doc: SettingsDocumen
     >
       <fieldset disabled={!canWrite} className="min-w-0">{children}</fieldset>
       {canWrite && (doc.dirty || doc.error) && (
-        <SaveBar
-          dirty={doc.dirty}
-          saving={doc.saving}
-          status={doc.error ? <span className="text-destructive">{doc.error}</span> : undefined}
-          onDiscard={doc.discard}
-          className="mt-2 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none"
-        />
+        // The backdrop ends the page cleanly above the bar, and above the tab bar on phones.
+        <div className="sticky bottom-[calc(64px+env(safe-area-inset-bottom))] z-20 mt-2 bg-background pt-2 pb-3 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none lg:bottom-0 lg:pb-4">
+          <SaveBar
+            dirty={doc.dirty}
+            saving={doc.saving}
+            disabled={doc.testing !== ''}
+            status={doc.error ? <span className="text-destructive">{doc.error}</span> : <span className="truncate">Unsaved changes</span>}
+            onDiscard={doc.discard}
+            className={doc.error ? 'static' : 'static flex-nowrap'}
+          />
+        </div>
       )}
       <LeaveGuard doc={doc} active={canWrite && doc.dirty} />
     </form>
@@ -34,8 +38,11 @@ export function SettingsForm({ doc, canWrite, children }: { doc: SettingsDocumen
 function LeaveGuard({ doc, active }: { doc: SettingsDocument; active: boolean }) {
   const [target, setTarget] = useState('')
   const leaving = useRef(false)
+  const origin = useRef<Element | null>(null)
+  const after = useRef<'origin' | 'error' | null>(null)
 
   useEffect(() => {
+    leaving.current = false
     if (!active) return
     const current = window.location.href
     function unload(event: BeforeUnloadEvent) {
@@ -45,6 +52,7 @@ function LeaveGuard({ doc, active }: { doc: SettingsDocument; active: boolean })
       const next = window.location.href
       if (leaving.current || next === current) return
       window.history.replaceState(null, '', current)
+      origin.current = document.activeElement
       setTarget(next)
     }
     // Capture runs before the router and page listeners (popstate fires first), so nothing switches underneath the dialog.
@@ -63,10 +71,23 @@ function LeaveGuard({ doc, active }: { doc: SettingsDocument; active: boolean })
     window.location.href = target
   }
 
+  // The dialog has no trigger, so once it closes focus returns to the link that started the move, or to a field that failed to save.
+  useEffect(() => {
+    if (target) return
+    if (after.current === 'origin' && origin.current instanceof HTMLElement) origin.current.focus()
+    if (after.current === 'error') doc.revealError()
+    after.current = null
+  }, [target, doc])
+
+  function close(focus: 'origin' | 'error') {
+    after.current = focus
+    setTarget('')
+  }
+
   return (
     <DialogShell
       open={Boolean(target)}
-      onClose={() => setTarget('')}
+      onClose={() => close('origin')}
       size="sm"
       title="Leave without saving?"
       footer={
@@ -82,13 +103,13 @@ function LeaveGuard({ doc, active }: { doc: SettingsDocument; active: boolean })
           >
             Discard changes
           </Button>
-          <Button type="button" variant="outline" autoFocus onClick={() => setTarget('')}>Keep editing</Button>
+          <Button type="button" variant="outline" autoFocus onClick={() => close('origin')}>Keep editing</Button>
           <Button
             type="button"
             disabled={doc.saving}
             onClick={async () => {
               if (await doc.save()) go()
-              else setTarget('')
+              else close('error')
             }}
           >
             {doc.saving && <Spinner className="text-current" />}
@@ -119,25 +140,37 @@ export function Loaded<S, D>({ resource, rows = 2, children }: { resource: Resou
 }
 
 // Status and test button beside a service heading. Untested, configured services show no status at all.
-export function ServiceStatus({ doc, service, configured, dirty, optional = false, onTest }: {
+// Only the service's own fields count as its edits, and "Save and test" saves just those.
+export function ServiceStatus<S, D>({ doc, service, resource, fields, configured, optional = false, run }: {
   doc: SettingsDocument
   service: string
-  configured: boolean
-  dirty: boolean
+  resource: Resource<S, D>
+  fields: (keyof D)[]
+  configured: (saved: S) => boolean
   optional?: boolean
-  onTest?: () => void
+  run: () => Promise<Record<string, ServiceResult>>
 }) {
+  if (!resource.saved) return null
   const result = doc.results[service]
   const busy = doc.testing === service
+  const dirty = resource.changed(fields)
+  const ready = configured(resource.saved)
   return (
     <div className="flex items-center gap-3">
       {result ? (
         <StatusDot tone={result.ok ? 'success' : 'destructive'} className="text-muted-foreground">{result.ok ? 'Connected' : 'Failed'}</StatusDot>
       ) : (
-        !configured && <StatusDot tone={optional ? 'neutral' : 'primary'} className="text-muted-foreground">{optional ? 'Off' : 'Not set up'}</StatusDot>
+        !ready && <StatusDot tone={optional ? 'neutral' : 'primary'} className="text-muted-foreground">{optional ? 'Off' : 'Not set up'}</StatusDot>
       )}
-      {onTest && (configured || dirty) && (
-        <Button type="button" variant="outline" size="sm" disabled={doc.testing !== '' || doc.saving} onClick={onTest} className="relative">
+      {(ready || dirty) && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={doc.testing !== '' || doc.saving}
+          onClick={() => doc.test(service, run, dirty ? () => resource.commit(fields) : undefined)}
+          className="relative"
+        >
           <span className={busy ? 'invisible' : undefined}>{dirty ? 'Save and test' : 'Test'}</span>
           {busy && <Spinner className="absolute text-current" />}
         </Button>

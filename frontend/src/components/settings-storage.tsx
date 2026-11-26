@@ -3,7 +3,7 @@ import { movieSpec, musicSpec, newMusicFolderId, sourcesSpec, tvSpec, useResourc
 import { ChoiceSelect, ImportModeSelect, NamingTokens, RootFolders } from '@/components/settings-shared'
 import { StatusDot } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/checkbox'
-import { Skeleton } from '@/components/ui/feedback'
+import { ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
@@ -59,17 +59,13 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
   const tv = useResource(tvSpec)
   const music = useResource(musicSpec)
   const doc = useSettingsDocument([movie, tv, music])
+  const scheduleError = ['movie-poll', 'movie-search', 'tv-poll', 'tv-search'].map(doc.fieldError).find(Boolean)
 
   return (
     <SettingsForm doc={doc} canWrite={canWrite}>
-      <SettingsSection title="Downloads" description="Set by the server. Keep this volume when updating so transfers can resume.">
+      <SettingsSection title="Data folder" description="Keep this volume when updating.">
         <Loaded resource={sources} rows={1}>
-          {(_, saved) => (
-            <div>
-              <p className="eyebrow">Data folder</p>
-              <p className="mt-1 font-mono text-[12.5px] break-all">{saved.storage.directory}</p>
-            </div>
-          )}
+          {(_, saved) => <p className="pt-0.5 font-mono text-[12.5px] break-all">{saved.storage.directory}</p>}
         </Loaded>
       </SettingsSection>
 
@@ -77,7 +73,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         <Loaded resource={movie} rows={4}>
           {draft => (
             <>
-              <RootFolders title="Folders" label="Movie folder" folders={draft.rootFolders} placeholder="/media/movies" empty="No movie folders yet." onChange={rootFolders => movie.set({ rootFolders })} />
+              <RootFolders id="movie-folders" error={doc.fieldError('movie-folders')} title="Folders" label="Movie folder" folders={draft.rootFolders} placeholder="/media/movies" empty="No movie folders yet." onChange={rootFolders => movie.set({ rootFolders })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Folder name" htmlFor="movie-folder-template">
                   <Input id="movie-folder-template" spellCheck={false} value={draft.folderTemplate} placeholder="{title} ({year})" className="font-mono text-[12.5px]" onChange={event => movie.set({ folderTemplate: event.target.value })} />
@@ -100,7 +96,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         <Loaded resource={tv} rows={4}>
           {draft => (
             <>
-              <RootFolders title="Folders" label="TV folder" folders={draft.rootFolders} placeholder="/media/tv" empty="No TV folders yet." onChange={rootFolders => tv.set({ rootFolders })} />
+              <RootFolders id="tv-folders" error={doc.fieldError('tv-folders')} title="Folders" label="TV folder" folders={draft.rootFolders} placeholder="/media/tv" empty="No TV folders yet." onChange={rootFolders => tv.set({ rootFolders })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Series folder name" htmlFor="tv-folder-template">
                   <Input id="tv-folder-template" spellCheck={false} value={draft.folderTemplate} placeholder="{title} ({year})" className="font-mono text-[12.5px]" onChange={event => tv.set({ folderTemplate: event.target.value })} />
@@ -126,7 +122,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         <Loaded resource={music} rows={4}>
           {draft => (
             <>
-              <RootFolders title="Folders" label="Music folder" folders={draft.rootFolders} placeholder="/media/music" empty="Add at least one music folder." newId={newMusicFolderId} onChange={rootFolders => music.set({ rootFolders })} />
+              <RootFolders id="music-folders" error={doc.fieldError('music-folders')} title="Folders" label="Music folder" folders={draft.rootFolders} placeholder="/media/music" empty="Add at least one music folder." newId={newMusicFolderId} onChange={rootFolders => music.set({ rootFolders })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Album folder name" htmlFor="music-folder-template">
                   <Input id="music-folder-template" spellCheck={false} value={draft.folderTemplate} placeholder="{artist}/{album} ({year})" className="font-mono text-[12.5px]" onChange={event => music.set({ folderTemplate: event.target.value })} />
@@ -147,27 +143,29 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         </Loaded>
       </SettingsSection>
 
-      <SettingsSection title="Search schedule" description="How often Constellarr looks for monitored titles. Music has its own schedule in Music settings.">
-        {movie.draft && tv.draft ? (
+      <SettingsSection title="Search schedule" description="How often to look for monitored movies and episodes.">
+        {movie.error || tv.error ? (
+          <ErrorNote onRetry={movie.error ? movie.reload : tv.reload}>{movie.error || tv.error}</ErrorNote>
+        ) : movie.draft && tv.draft ? (
           <>
             <Table className="table-fixed">
               <TableHead>
                 <tr>
                   <TableHeader className="w-[18%]">Library</TableHeader>
-                  <TableHeader className="whitespace-normal">Check feeds every</TableHeader>
-                  <TableHeader className="whitespace-normal">Search missing every</TableHeader>
-                  <TableHeader className="w-16 text-right whitespace-normal" title="Retry failed downloads with another release">Retry failed</TableHeader>
+                  <TableHeader>Check feeds</TableHeader>
+                  <TableHeader>Search missing</TableHeader>
+                  <TableHeader className="w-16 text-right" title="Retry failed downloads with another release">Retry</TableHeader>
                 </tr>
               </TableHead>
               <tbody>
-                {([['Movies', movie.draft, movie.set], ['TV', tv.draft, tv.set]] as const).map(([library, draft, set]) => (
+                {([['Movies', 'movie', movie.draft, movie.set], ['TV', 'tv', tv.draft, tv.set]] as const).map(([library, key, draft, set]) => (
                   <TableRow key={library} className="hover:bg-transparent">
                     <TableCell className="font-medium">{library}</TableCell>
                     <TableCell>
-                      <NumberInput aria-label={`${library}: check feeds every, in minutes`} min={1} max={1440} suffix="min" value={draft.pollMinutes} onChange={pollMinutes => set({ pollMinutes })} />
+                      <NumberInput id={`${key}-poll`} aria-label={`${library}: check feeds every, in minutes`} aria-invalid={doc.fieldError(`${key}-poll`) ? true : undefined} min={1} max={1440} suffix="min" value={draft.pollMinutes} onChange={pollMinutes => set({ pollMinutes })} />
                     </TableCell>
                     <TableCell>
-                      <NumberInput aria-label={`${library}: search missing every, in hours`} min={1} max={8760} suffix="h" value={draft.searchHours} onChange={searchHours => set({ searchHours })} />
+                      <NumberInput id={`${key}-search`} aria-label={`${library}: search missing every, in hours`} aria-invalid={doc.fieldError(`${key}-search`) ? true : undefined} min={1} max={8760} suffix="h" value={draft.searchHours} onChange={searchHours => set({ searchHours })} />
                     </TableCell>
                     <TableCell className="text-right">
                       <Switch label={<span className="sr-only">{library}: retry failed downloads with another release</span>} className="justify-end" checked={draft.retryFailed} onChange={retryFailed => set({ retryFailed })} />
@@ -176,6 +174,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
                 ))}
               </tbody>
             </Table>
+            {scheduleError && <p role="alert" className="text-xs font-medium text-destructive">{scheduleError}</p>}
             <Field label="Start searching for movies once they are" htmlFor="movie-availability" className="sm:max-w-[calc(50%-0.5rem)]">
               <ChoiceSelect id="movie-availability" value={movie.draft.minimumAvailability} options={availability} onChange={minimumAvailability => movie.set({ minimumAvailability })} />
             </Field>

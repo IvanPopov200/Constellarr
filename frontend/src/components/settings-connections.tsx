@@ -11,6 +11,10 @@ import { api } from '@/lib/api'
 import { moviesApi } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 
+const testSources = () => api.testSources()
+const testMovies = () => moviesApi.testConfig()
+const testMusic = () => musicApi.testConfig()
+
 // Settings › Connections: every external service on one document with one save bar.
 export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
   const sources = useResource(sourcesSpec)
@@ -19,15 +23,11 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
   const ai = useResource(aiSpec)
   const doc = useSettingsDocument([sources, movie, music, ai])
 
-  const testSources = (service: string) => () => doc.test(service, () => api.testSources(), sources.dirty)
-  const testMovies = (service: string) => () => doc.test(service, () => moviesApi.testConfig(), movie.dirty)
-  const testMusic = () => doc.test('musicBrainz', () => musicApi.testConfig(), music.dirty)
-
   return (
     <SettingsForm doc={doc} canWrite={canWrite}>
       <SettingsSection
         title="Usenet indexer"
-        aside={sources.saved && <ServiceStatus doc={doc} service="indexer" dirty={sources.dirty} configured={sources.saved.indexer.apiKeyConfigured} onTest={testSources('indexer')} />}
+        aside={<ServiceStatus doc={doc} service="indexer" resource={sources} fields={['indexer']} configured={saved => saved.indexer.apiKeyConfigured} run={testSources} />}
       >
         <Loaded resource={sources}>
           {(draft, saved) => (
@@ -46,7 +46,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="Usenet provider"
-        aside={sources.saved && <ServiceStatus doc={doc} service="usenet" dirty={sources.dirty} configured={Boolean(sources.saved.usenet.username && sources.saved.usenet.passwordConfigured)} onTest={testSources('usenet')} />}
+        aside={<ServiceStatus doc={doc} service="usenet" resource={sources} fields={['usenet', 'fallbacks']} configured={saved => Boolean(saved.usenet.username && saved.usenet.passwordConfigured)} run={testSources} />}
       >
         <Loaded resource={sources} rows={4}>
           {(draft, saved) => {
@@ -57,7 +57,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
                   <Field label="Server" htmlFor="usenet-host" hint="Connected over TLS." className="sm:col-span-2">
                     <Input id="usenet-host" required spellCheck={false} placeholder="news.frugalusenet.com" value={draft.usenet.host} onChange={event => usenet({ host: event.target.value })} />
                   </Field>
-                  <Field label="Port" htmlFor="usenet-port">
+                  <Field label="Port" htmlFor="usenet-port" error={doc.fieldError('usenet-port')}>
                     <NumberInput id="usenet-port" min={1} max={65535} value={draft.usenet.port} onChange={port => usenet({ port })} />
                   </Field>
                 </div>
@@ -70,7 +70,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
                 <ServiceError doc={doc} service="usenet" />
                 <Disclosure title="Connections and fallback servers">
                   <div className="grid gap-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
-                    <Field label="Connections" htmlFor="usenet-connections" hint="Your plan’s limit.">
+                    <Field label="Connections" htmlFor="usenet-connections" hint="Your plan’s limit." error={doc.fieldError('usenet-connections')}>
                       <NumberInput id="usenet-connections" min={1} max={32} value={draft.usenet.connections} onChange={connections => usenet({ connections })} />
                     </Field>
                     <Field label="Fallback servers" htmlFor="usenet-fallbacks" hint="Comma separated. Same credentials and port.">
@@ -86,7 +86,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="Movie and TV metadata"
-        aside={movie.saved && <ServiceStatus doc={doc} service="metadata" dirty={movie.dirty} configured={movie.saved.metadataConfigured} onTest={testMovies('metadata')} />}
+        aside={<ServiceStatus doc={doc} service="metadata" resource={movie} fields={['metadataURL', 'metadataAPIKey']} configured={saved => saved.metadataConfigured} run={testMovies} />}
       >
         <Loaded resource={movie}>
           {(draft, saved) => (
@@ -105,7 +105,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="Music metadata"
-        aside={music.saved && <ServiceStatus doc={doc} service="musicBrainz" dirty={music.dirty} configured={music.saved.musicBrainzReady} onTest={testMusic} />}
+        aside={<ServiceStatus doc={doc} service="musicBrainz" resource={music} fields={['musicBrainzURL', 'coverArtURL', 'musicBrainzRateMs']} configured={saved => saved.musicBrainzReady} run={testMusic} />}
       >
         <Loaded resource={music}>
           {draft => (
@@ -120,7 +120,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
               </div>
               <ServiceError doc={doc} service="musicBrainz" />
               <Disclosure title="Request pacing">
-                <Field label="Delay between requests" htmlFor="musicbrainz-rate" hint="MusicBrainz asks for about one request per second." className="max-w-56">
+                <Field label="Delay between requests" htmlFor="musicbrainz-rate" hint="MusicBrainz asks for about one request per second." error={doc.fieldError('musicbrainz-rate')} className="max-w-56">
                   <NumberInput id="musicbrainz-rate" min={0} max={10000} suffix="ms" value={draft.musicBrainzRateMs} onChange={musicBrainzRateMs => music.set({ musicBrainzRateMs })} />
                 </Field>
               </Disclosure>
@@ -131,7 +131,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="Jellyfin"
-        aside={movie.saved && <ServiceStatus doc={doc} service="jellyfin" dirty={movie.dirty} configured={movie.saved.jellyfinConfigured} optional onTest={testMovies('jellyfin')} />}
+        aside={<ServiceStatus doc={doc} service="jellyfin" resource={movie} fields={['jellyfinURL', 'jellyfinAPIKey']} configured={saved => saved.jellyfinConfigured} optional run={testMovies} />}
       >
         <Loaded resource={movie}>
           {(draft, saved) => (

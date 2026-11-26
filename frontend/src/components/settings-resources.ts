@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { toast } from '@/components/ui/toast'
+import { useLoad } from '@/components/users-data'
 import { api, errorMessage, type Settings } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import { moviesApi, type MovieConfig } from '@/lib/movies-api'
@@ -18,103 +19,135 @@ export type Resource<S, D> = {
   error: string
   dirty: boolean
   revision: number
+  changed: (keys: (keyof D)[]) => boolean
   set: (patch: Partial<D>) => void
   discard: () => void
-  commit: () => Promise<void>
+  commit: (keys?: (keyof D)[]) => Promise<void>
   reload: () => void
 }
 
 type Part = Pick<Resource<unknown, unknown>, 'dirty' | 'revision' | 'discard' | 'commit'>
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
 // One server-side settings object edited as a draft. Specs must be module constants so loading runs once.
-export function useResource<S, D>(spec: ResourceSpec<S, D>, enabled = true): Resource<S, D> {
-  const [saved, setSaved] = useState<S | null>(null)
-  const [draft, setDraft] = useState<D | null>(null)
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
+export function useResource<S, D>(spec: ResourceSpec<S, D>): Resource<S, D> {
+  const { data: saved, setData: setSaved, error, retry } = useLoad(spec.load)
+  const [edited, setEdited] = useState<D | null>(null)
   const [revision, setRevision] = useState(0)
-
-  useEffect(() => {
-    if (!enabled) return
-    const controller = new AbortController()
-    spec.load(controller.signal)
-      .then(value => {
-        if (controller.signal.aborted) return
-        setSaved(value)
-        setDraft(spec.toDraft(value))
-        setError('')
-      })
-      .catch(cause => {
-        if (!controller.signal.aborted) setError(errorMessage(cause))
-      })
-    return () => controller.abort()
-  }, [spec, enabled, attempt])
-
-  const dirty = saved !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(spec.toDraft(saved))
+  const base = saved && spec.toDraft(saved)
+  const draft = edited ?? base
+  const changed = (keys: (keyof D)[]) => Boolean(draft && base && keys.some(key => !same(draft[key], base[key])))
 
   return {
     saved,
     draft,
     error,
-    dirty,
+    dirty: Boolean(edited && !same(edited, base)),
     revision,
+    changed,
     set: patch => {
-      setDraft(current => (current ? { ...current, ...patch } : current))
+      if (!base) return
+      setEdited(current => ({ ...(current ?? base), ...patch }))
       setRevision(value => value + 1)
     },
     discard: () => {
-      if (saved) setDraft(spec.toDraft(saved))
+      setEdited(null)
       setRevision(value => value + 1)
     },
-    commit: async () => {
-      if (!dirty || !draft) return
-      const sent = draft
+    // Saves only the given fields (all by default); other edits stay in the draft.
+    commit: async (keys = draft ? (Object.keys(draft) as (keyof D)[]) : []) => {
+      if (!draft || !base || !changed(keys)) return
+      const sent = { ...base }
+      for (const key of keys) sent[key] = draft[key]
       const next = await spec.save(sent)
+      const fresh = spec.toDraft(next)
       setSaved(next)
-      // Keep anything typed while the request was in flight.
-      setDraft(current => (JSON.stringify(current) === JSON.stringify(sent) ? spec.toDraft(next) : current))
+      // A field typed again while the request was in flight keeps the newer value.
+      setEdited(current => {
+        if (!current) return null
+        const merged: D = { ...current }
+        for (const key of keys) if (same(current[key], draft[key])) merged[key] = fresh[key]
+        return same(merged, fresh) ? null : merged
+      })
     },
-    reload: () => {
-      setError('')
-      setAttempt(value => value + 1)
-    },
+    reload: retry,
   }
 }
 
 export type ServiceResult = { ok: boolean; error?: string; models?: string[] }
 
-// Several resources saved by one save bar, plus connection tests.
+// A validation failure that belongs to one field, named by the control's id.
+export class FieldError extends Error {
+  field: string
+  constructor(message: string, field: string) {
+    super(message)
+    this.field = field
+  }
+}
+
+// Number fields can be empty while typing; saving points at the field instead of sending zero.
+export function need(value: number | null, message: string, field: string) {
+  if (value === null) throw new FieldError(message, field)
+  return value
+}
+
+// Root folder rows have ids "<list>-<index>"; an empty list points at its add button.
+function needPaths(folders: { path: string }[], library: string, list: string) {
+  const empty = folders.findIndex(folder => !folder.path.trim())
+  if (empty >= 0) throw new FieldError(`Enter a path for each ${library} folder, or remove the empty row.`, `${list}-${empty}`)
+}
+
+function reveal(id: string) {
+  const element = document.getElementById(id)
+  element?.closest('details')?.setAttribute('open', '')
+  element?.scrollIntoView({ block: 'center' })
+  element?.focus({ preventScroll: true })
+}
+
+// Several resources saved by one save bar, plus connection tests. An error stays until the next edit.
 export function useSettingsDocument(parts: Part[]) {
   const dirty = parts.some(part => part.dirty)
   const revision = parts.reduce((sum, part) => sum + part.revision, 0)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
   const [testing, setTesting] = useState('')
+  const [failure, setFailure] = useState<{ message: string; field?: string; revision: number } | null>(null)
   const [tests, setTests] = useState<{ revision: number; results: Record<string, ServiceResult> }>({ revision: -1, results: {} })
+  const current = failure?.revision === revision ? failure : null
+
+  // Field errors show beside a rendered field; anything else belongs to the save bar.
+  function fail(cause: unknown) {
+    const field = cause instanceof FieldError && document.getElementById(cause.field) ? cause.field : undefined
+    setFailure({ message: errorMessage(cause), field, revision })
+    // A dialog would pull focus straight back; it reveals the field itself once closed.
+    if (field && !document.querySelector('[role=dialog]')) reveal(field)
+  }
 
   async function save() {
     setSaving(true)
-    setError('')
+    setFailure(null)
     const outcomes = await Promise.allSettled(parts.filter(part => part.dirty).map(part => part.commit()))
     setSaving(false)
     const failed = outcomes.find(outcome => outcome.status === 'rejected')
     if (failed) {
-      setError(errorMessage(failed.reason))
+      fail(failed.reason)
       return false
     }
     toast('Settings saved', { tone: 'success' })
     return true
   }
 
-  // Tests run against saved settings, so a service with pending edits is saved first.
-  async function test(key: string, run: () => Promise<Record<string, ServiceResult>>, pending: boolean) {
+  // Tests run against saved settings, so a service's own pending edits are saved first.
+  async function test(key: string, run: () => Promise<Record<string, ServiceResult>>, pending?: () => Promise<void>) {
     const record = (result: ServiceResult) => setTests(current => ({ revision, results: { ...(current.revision === revision ? current.results : {}), [key]: result } }))
     setTesting(key)
+    setFailure(null)
     try {
-      if (pending && !(await save())) return
+      await pending?.()
       record((await run())[key])
     } catch (cause) {
-      record({ ok: false, error: errorMessage(cause) })
+      if (cause instanceof FieldError) fail(cause)
+      else record({ ok: false, error: errorMessage(cause) })
     } finally {
       setTesting('')
     }
@@ -123,15 +156,18 @@ export function useSettingsDocument(parts: Part[]) {
   return {
     dirty,
     saving,
-    error,
     testing,
+    error: current && !current.field ? current.message : '',
+    // Matches a field id, or every id in a group such as "movie-folders".
+    fieldError: (id: string) => (current?.field === id || current?.field?.startsWith(`${id}-`) ? current.message : undefined),
     // Results describe the configuration that was tested, so any later edit hides them.
     results: tests.revision === revision ? tests.results : {},
     save,
     test,
+    revealError: () => current?.field && reveal(current.field),
     discard: () => {
       parts.forEach(part => part.discard())
-      setError('')
+      setFailure(null)
     },
   }
 }
@@ -139,16 +175,6 @@ export function useSettingsDocument(parts: Part[]) {
 export type SettingsDocument = ReturnType<typeof useSettingsDocument>
 
 type Nullable<T, K extends keyof T> = Omit<T, K> & { [P in K]: number | null }
-
-// Number fields can be empty while typing; saving names the field instead of sending zero.
-export function need(value: number | null, message: string) {
-  if (value === null) throw new Error(message)
-  return value
-}
-
-function needPaths(folders: { path: string }[], library: string) {
-  if (folders.some(folder => !folder.path.trim())) throw new Error(`Enter a path for each ${library} folder, or remove the empty row.`)
-}
 
 export type SourcesDraft = {
   indexer: { url: string; apiKey: string }
@@ -168,8 +194,8 @@ export const sourcesSpec: ResourceSpec<Settings, SourcesDraft> = {
       indexer,
       usenet: {
         ...usenet,
-        port: need(usenet.port, 'Enter the Usenet server port.'),
-        connections: need(usenet.connections, 'Enter how many Usenet connections to use.'),
+        port: need(usenet.port, 'Enter the Usenet server port.', 'usenet-port'),
+        connections: need(usenet.connections, 'Enter how many Usenet connections to use.', 'usenet-connections'),
         fallbackHosts: fallbacks.split(',').map(host => host.trim()).filter(Boolean),
       },
     }),
@@ -181,11 +207,11 @@ export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   load: signal => moviesApi.config(signal),
   toDraft: config => ({ ...config, metadataAPIKey: '', jellyfinAPIKey: '' }),
   save: async draft => {
-    needPaths(draft.rootFolders, 'movie')
+    needPaths(draft.rootFolders, 'movie', 'movie-folders')
     const config = await moviesApi.saveConfig({
       ...draft,
-      pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.'),
-      searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.'),
+      pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.', 'movie-poll'),
+      searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.', 'movie-search'),
       metadataAPIKey: draft.metadataAPIKey.trim() || undefined,
       jellyfinAPIKey: draft.jellyfinAPIKey.trim() || undefined,
     })
@@ -200,11 +226,11 @@ export const tvSpec: ResourceSpec<TvConfig, TvDraft> = {
   load: signal => tvApi.config(signal),
   toDraft: config => config,
   save: async draft => {
-    needPaths(draft.rootFolders, 'TV')
+    needPaths(draft.rootFolders, 'TV', 'tv-folders')
     const config = await tvApi.saveConfig({
       ...draft,
-      pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for TV.'),
-      searchHours: need(draft.searchHours, 'Enter how often to search for missing episodes.'),
+      pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for TV.', 'tv-poll'),
+      searchHours: need(draft.searchHours, 'Enter how often to search for missing episodes.', 'tv-search'),
     })
     window.dispatchEvent(new Event('tv-changed'))
     return config
@@ -217,9 +243,9 @@ export const musicSpec: ResourceSpec<MusicConfig, MusicDraft> = {
   load: signal => musicApi.config(signal),
   toDraft: config => config,
   save: draft => {
-    needPaths(draft.rootFolders, 'music')
-    if (draft.rootFolders.length === 0) throw new Error('Add at least one music folder.')
-    return musicApi.saveConfig({ ...draft, musicBrainzRateMs: need(draft.musicBrainzRateMs, 'Enter the delay between MusicBrainz requests.') })
+    needPaths(draft.rootFolders, 'music', 'music-folders')
+    if (draft.rootFolders.length === 0) throw new FieldError('Add at least one music folder.', 'music-folders-add')
+    return musicApi.saveConfig({ ...draft, musicBrainzRateMs: need(draft.musicBrainzRateMs, 'Enter the delay between MusicBrainz requests.', 'musicbrainz-rate') })
   },
 }
 
@@ -236,7 +262,7 @@ export const aiSpec: ResourceSpec<AISettingsView, AIDraft> = {
   save: draft =>
     discoveryApi.saveAISettings({
       ...draft,
-      maxTokens: need(draft.maxTokens, 'Enter the AI response token limit.'),
-      temperature: need(draft.temperature, 'Enter the AI temperature.'),
+      maxTokens: need(draft.maxTokens, 'Enter the AI response token limit.', 'ai-max-tokens'),
+      temperature: need(draft.temperature, 'Enter the AI temperature.', 'ai-temperature'),
     }),
 }

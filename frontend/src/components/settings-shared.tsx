@@ -125,7 +125,10 @@ export function SecretField({ id, label, configured, value, onChange, hint, clas
 type Root = { id: string; path: string }
 
 // Editable folder paths as hairline rows; a new row takes focus. newId lets callers that need client IDs supply one.
-export function RootFolders({ title, label, folders, placeholder, addLabel = 'Add folder', empty, newId = () => '', onChange }: {
+// With an id, rows are "<id>-<index>" and the add button "<id>-add", so a save error can point at them; empty rows show the error.
+export function RootFolders({ id, error, title, label, folders, placeholder, addLabel = 'Add folder', empty, newId = () => '', onChange }: {
+  id?: string
+  error?: string
   title?: string
   label: string
   folders: Root[]
@@ -146,13 +149,15 @@ export function RootFolders({ title, label, folders, placeholder, addLabel = 'Ad
           {folders.map((root, index) => (
             <li key={root.id || `new-${index}`} className="group/root flex items-center focus-within:bg-foreground/[0.02]">
               <Input
+                id={id && `${id}-${index}`}
+                aria-invalid={error && !root.path.trim() ? true : undefined}
                 ref={index === folders.length - 1 ? (element) => { if (element && added.current) { added.current = false; element.focus() } } : undefined}
                 value={root.path}
                 title={root.path}
                 aria-label={`${label} ${index + 1}`}
                 placeholder={placeholder}
                 spellCheck={false}
-                className="h-10 truncate rounded-none border-0 bg-transparent font-mono text-[12.5px] focus-visible:ring-0"
+                className="h-10 truncate rounded-none border-0 bg-transparent font-mono text-[12.5px] focus-visible:ring-0 aria-invalid:bg-destructive/[0.06] aria-invalid:ring-0"
                 onChange={(event) => onChange(folders.map((item, itemIndex) => (itemIndex === index ? { ...item, path: event.target.value } : item)))}
               />
               <Button
@@ -169,7 +174,9 @@ export function RootFolders({ title, label, folders, placeholder, addLabel = 'Ad
           ))}
         </ul>
       )}
+      {error && <p role="alert" className="text-xs font-medium text-destructive">{error}</p>}
       <Button
+        id={id && `${id}-add`}
         type="button"
         variant="ghost"
         size="sm"
