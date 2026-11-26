@@ -160,7 +160,7 @@ export function ReleaseDialog({
         <>
         {allowedCount === 0 && <p className="pt-3 pb-1 text-[13px] text-muted-foreground">Nothing meets your quality profile. Override to download anyway.</p>}
         <ul className={cn('divide-y divide-border transition-opacity duration-200', searching && 'opacity-50')} aria-busy={searching}>
-          {shown.map((release) => {
+          {shown.map((release, index) => {
             const decision = release.decision
             const reasons = strings(decision.reasons)
             const covers = (release.episodeIds ?? []).length
@@ -178,7 +178,7 @@ export function ReleaseDialog({
             const button = (
               <Button
                 size="sm"
-                variant={done ? 'ghost' : decision.allowed ? 'default' : 'outline'}
+                variant={done ? 'ghost' : decision.allowed && index === 0 ? 'default' : 'outline'}
                 disabled={grabbing !== '' || done}
                 aria-label={`${decision.allowed ? 'Download' : 'Download anyway'} ${release.title}`}
                 onClick={decision.allowed ? () => void grab(release).catch(() => {}) : undefined}
