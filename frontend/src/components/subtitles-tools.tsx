@@ -1,0 +1,572 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { cn } from 'cn'
+import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, LoadingState } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
+import { NumberInput } from '@/components/ui/number-input'
+import { Select } from '@/components/ui/select'
+import { Segmented } from '@/components/ui/tabs'
+import { BusyButton, JobLine, languageName, languageOptions, plural, variantText } from '@/components/subtitles-ui'
+import { CueTable, OutputReview, cueSummary, pairCues, parseCues, useSubtitleText } from '@/components/subtitles-review'
+import { errorMessage } from '@/lib/api'
+import {
+  subtitlesApi,
+  type SubtitleDetail,
+  type SubtitleJob,
+  type SubtitleLanguagePreference,
+  type SubtitleResult,
+  type SubtitleStream,
+} from '@/lib/subtitles-api'
+
+export type Task = 'overview' | 'find' | 'timing' | 'translate' | 'extract'
+
+// Everything a task panel needs from the sheet: the video, the running job, and a way to start one.
+export type ToolContext = {
+  kind: string
+  id: string
+  detail: SubtitleDetail
+  canWrite: boolean
+  job: { task: Task; job: SubtitleJob } | null
+  note: Partial<Record<Task, string>>
+  produced: Partial<Record<Task, string>>
+  run: (task: Task, label: string, create: () => Promise<SubtitleJob>) => Promise<void>
+  cancel: () => void
+  reload: () => void
+}
+
+// Shared tail of every task panel: the action, the job it started, an error, and any result waiting for review.
+function TaskFooter({ task, ctx, children }: { task: Task; ctx: ToolContext; children: ReactNode }) {
+  const staged = ctx.detail.outputs.filter((output) => output.jobId === ctx.produced[task])
+  return (
+    <div className="space-y-4 border-t border-border pt-5">
+      <div className="flex flex-wrap items-center gap-3">{children}</div>
+      {ctx.job?.task === task && <JobLine job={ctx.job.job} onCancel={ctx.cancel} />}
+      {ctx.note[task] && <p role="alert" className="text-[13px] text-destructive">{ctx.note[task]}</p>}
+      {staged.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="text-[14px] font-semibold">Ready to review</h3>
+          <ul className="divide-y divide-border">
+            {staged.map((output) => (
+              <OutputReview key={output.id} output={output} canWrite={ctx.canWrite} defaultOpen onSettled={ctx.reload} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Reason({ children }: { children: ReactNode }) {
+  return children ? <p className="text-[13px] text-muted-foreground">{children}</p> : null
+}
+
+// Starts the job directly while reviewing; asks first when the result would overwrite the file.
+function RunButton({ review, file, label, busy, disabled, onRun }: { review: boolean; file: string; label: string; busy: boolean; disabled: boolean; onRun: () => void }) {
+  const button = (
+    <BusyButton busy={busy} disabled={disabled} onClick={review ? onRun : undefined}>
+      {review ? label : `${label} and save`}
+    </BusyButton>
+  )
+  if (review) return button
+  return (
+    <ConfirmDialog
+      trigger={button}
+      title={`Save ${file} without review?`}
+      description="The result is written next to the video as soon as the job finishes, replacing any file in the same language."
+      confirmLabel={`${label} and save`}
+      tone="default"
+      onConfirm={() => void onRun()}
+    />
+  )
+}
+
+function ReviewSwitch({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <Switch
+      label="Review before saving"
+      description={checked ? 'The result waits here until you save it.' : 'The result replaces the file as soon as it is ready.'}
+      checked={checked}
+      onChange={onChange}
+    />
+  )
+}
+
+function sidecarOptions(detail: SubtitleDetail) {
+  return detail.sidecars.map((sidecar) => (
+    <option key={sidecar.path} value={sidecar.path}>
+      {`${variantText(sidecar)} · ${sidecar.format.toUpperCase()}`}
+    </option>
+  ))
+}
+
+const variantKey = (item: { code: string; forced: boolean; hi: boolean }) => `${item.code}|${item.forced}|${item.hi}`
+
+export function FindPanel({ ctx, active, providerReady }: { ctx: ToolContext; active: boolean; providerReady?: boolean }) {
+  const { detail } = ctx
+  const candidates = useMemo(() => {
+    const all = [...detail.wanted.filter((row) => row.status !== 'ignored'), ...detail.sidecars].map((item) => ({ code: item.language, forced: item.forced, hi: item.hi }))
+    return [...new Map(all.filter((item) => item.code).map((item) => [variantKey(item), item])).values()]
+  }, [detail])
+  const missing = detail.wanted.filter((row) => row.status === 'wanted').map((row) => variantKey({ code: row.language, forced: row.forced, hi: row.hi }))
+  const [extra, setExtra] = useState<SubtitleLanguagePreference[]>([])
+  const [chosen, setChosen] = useState<string[]>(() => (missing.length > 0 ? missing : candidates.map(variantKey)))
+  const [results, setResults] = useState<SubtitleResult[] | null>(null)
+  const [warnings, setWarnings] = useState<string[]>([])
+  const [searching, setSearching] = useState(false)
+  const [error, setError] = useState('')
+  const [downloading, setDownloading] = useState('')
+  const options = [...candidates, ...extra]
+  const busy = ctx.job !== null
+  const languages = options.filter((item) => chosen.includes(variantKey(item)))
+
+  const search = async () => {
+    setSearching(true)
+    setError('')
+    try {
+      const outcome = await subtitlesApi.search(ctx.kind, ctx.id, languages)
+      setResults(outcome.results)
+      setWarnings(outcome.warnings)
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  // Opening Find is the request to search, so the first search runs on its own.
+  const autoSearch = active && results === null && !searching && !error && languages.length > 0 && providerReady !== false
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the search sets state after the request settles
+    if (autoSearch) void search()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per activation
+  }, [autoSearch])
+
+  const toggle = (key: string) => setChosen(chosen.includes(key) ? chosen.filter((item) => item !== key) : [...chosen, key])
+  const addLanguage = (code: string) => {
+    const item = { code, forced: false, hi: false }
+    if (!options.some((option) => variantKey(option) === variantKey(item))) setExtra([...extra, item])
+    if (!chosen.includes(variantKey(item))) setChosen([...chosen, variantKey(item)])
+  }
+
+  return (
+    <div className="space-y-5">
+      {providerReady === false && (
+        <Callout tone="warning">Connect a subtitle provider in Settings to search.</Callout>
+      )}
+      <div className="space-y-2">
+        <p id="subtitle-find-languages" className="text-[13px] font-medium text-foreground/90">Languages</p>
+        <div role="group" aria-labelledby="subtitle-find-languages" className="flex flex-wrap items-center gap-2">
+          {options.map((item) => (
+            <button
+              key={variantKey(item)}
+              type="button"
+              aria-pressed={chosen.includes(variantKey(item))}
+              onClick={() => toggle(variantKey(item))}
+              className="h-8 rounded-full border border-border-strong px-3 text-[13px] text-muted-foreground transition-colors duration-150 outline-none hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background pointer-coarse:h-10"
+            >
+              {variantText({ language: item.code, forced: item.forced, hi: item.hi })}
+            </button>
+          ))}
+          <Select
+            aria-label="Add a language"
+            value=""
+            onChange={(event) => addLanguage(event.target.value)}
+            className="h-8 w-40 text-[13px]"
+          >
+            <option value="">Add language…</option>
+            {languageOptions().map((option) => (
+              <option key={option.code} value={option.code}>
+                {option.name}
+              </option>
+            ))}
+          </Select>
+          <BusyButton size="sm" className="ml-auto pointer-coarse:h-10" busy={searching} disabled={languages.length === 0} onClick={search}>
+            {results === null ? 'Search' : 'Search again'}
+          </BusyButton>
+        </div>
+      </div>
+      {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
+      {warnings.map((warning) => (
+        <Callout key={warning} tone="warning">
+          {warning}
+        </Callout>
+      ))}
+      <section aria-labelledby="subtitle-results" className="space-y-1">
+        <h3 id="subtitle-results" role="status" className="figures text-[13px] text-muted-foreground">
+          {searching ? 'Searching providers…' : results === null ? 'Choose languages, then search.' : results.length === 0 ? 'No subtitles found for these languages.' : plural(results.length, 'result')}
+        </h3>
+        {results && results.length > 0 && (
+          <ul className={cn('divide-y divide-border transition-opacity duration-200', searching && 'opacity-50')}>
+            {results.map((result) => {
+              const key = `${result.providerId}-${result.fileId}`
+              const name = result.release || result.fileName || `Subtitle from ${result.providerName}`
+              return (
+                <li key={key} className="flex items-center gap-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 text-[13.5px] font-medium [overflow-wrap:anywhere]" title={name}>
+                      {name}
+                    </p>
+                    <p className="figures mt-0.5 text-[12.5px] text-muted-foreground">
+                      {[
+                        variantText(result),
+                        (result.format || 'srt').toUpperCase(),
+                        result.fps > 0 && `${result.fps} fps`,
+                        `${result.downloads.toLocaleString()} downloads`,
+                        result.providerName,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <span title="Match score" className="figures w-9 shrink-0 text-right text-[13px] text-muted-foreground">
+                    {result.score}
+                  </span>
+                  <BusyButton
+                    size="sm"
+                    variant="outline"
+                    className="pointer-coarse:h-11"
+                    busy={ctx.job?.task === 'find' && downloading === key}
+                    disabled={busy}
+                    aria-label={`Download ${name}`}
+                    onClick={() => {
+                      setDownloading(key)
+                      void ctx.run('find', 'Download', () =>
+                        subtitlesApi.download(ctx.kind, ctx.id, {
+                          providerId: result.providerId,
+                          fileId: result.fileId,
+                          language: result.language,
+                          forced: result.forced,
+                          hi: result.hi,
+                          fileName: result.fileName,
+                        }),
+                      )
+                    }}
+                  >
+                    Download
+                  </BusyButton>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+      {(ctx.job?.task === 'find' || ctx.note.find) && <TaskFooter task="find" ctx={ctx}>{null}</TaskFooter>}
+    </div>
+  )
+}
+
+type SyncMode = 'offset' | 'fps' | 'audio' | 'reference'
+
+const syncModes: { value: SyncMode; label: string; hint: string }[] = [
+  { value: 'offset', label: 'Offset', hint: 'Move every cue by the same amount. Positive shows subtitles later.' },
+  { value: 'fps', label: 'Frame rate', hint: 'Rescale timing made for a different frame rate.' },
+  { value: 'audio', label: 'Audio', hint: 'Match cues to speech in the video.' },
+  { value: 'reference', label: 'Reference', hint: 'Match cues to another subtitle that already fits.' },
+]
+
+const nudges = [-1, -0.1, 0.1, 1]
+
+export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; path: string; onPath: (path: string) => void; streams: SubtitleStream[] }) {
+  const { detail } = ctx
+  const [mode, setMode] = useState<SyncMode>('offset')
+  const [offset, setOffset] = useState<number | null>(0)
+  const [fpsFrom, setFpsFrom] = useState<number | null>(25)
+  const [fpsTo, setFpsTo] = useState<number | null>(23.976)
+  const [reference, setReference] = useState(detail.sidecars.find((item) => item.path !== path)?.path ?? '')
+  const [audio, setAudio] = useState('-1')
+  const [maxOffset, setMaxOffset] = useState<number | null>(null)
+  const [minScore, setMinScore] = useState<number | null>(null)
+  const [golden, setGolden] = useState(false)
+  const [keepRate, setKeepRate] = useState(false)
+  const [review, setReview] = useState(true)
+  const source = useSubtitleText(ctx.kind, ctx.id, mode === 'offset' || mode === 'fps' ? path : '')
+  const cues = useMemo(() => (source === null ? null : parseCues(source)), [source])
+  const sidecar = detail.sidecars.find((item) => item.path === path)
+
+  // Offset and frame-rate changes are exact, so the result can be previewed before any job runs.
+  const scale = fpsFrom && fpsTo ? fpsFrom / fpsTo : 1
+  const shifted = cues?.map((cue) =>
+    mode === 'offset' ? { ...cue, start: cue.start + (offset ?? 0), end: cue.end + (offset ?? 0) } : { ...cue, start: cue.start * scale, end: cue.end * scale },
+  )
+  const rows = cues && shifted ? pairCues(cues, shifted) : []
+
+  const reason = !path
+    ? 'Choose a subtitle file.'
+    : mode === 'offset' && !offset
+      ? 'Enter an offset other than zero.'
+      : mode === 'fps' && (!fpsFrom || !fpsTo || fpsFrom === fpsTo)
+        ? 'Enter two different frame rates.'
+        : mode === 'reference' && !reference
+          ? detail.sidecars.length < 2
+            ? 'Reference sync needs a second subtitle file.'
+            : 'Choose the reference file.'
+          : ''
+
+  const runSync = () =>
+    ctx.run('timing', 'Timing adjustment', () =>
+      subtitlesApi.sync(ctx.kind, ctx.id, {
+        path,
+        mode,
+        offsetSeconds: offset ?? 0,
+        fpsFrom: fpsFrom ?? 0,
+        fpsTo: fpsTo ?? 0,
+        referencePath: reference,
+        audioStream: Number(audio),
+        maxOffsetSeconds: maxOffset ?? undefined,
+        minScore: minScore ?? undefined,
+        noFixFramerate: keepRate,
+        goldenSectionSearch: golden,
+        preview: review,
+      }),
+    )
+
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Subtitle file">
+          <Select className="w-full" value={path} onChange={(event) => onPath(event.target.value)}>
+            <option value="">Choose a file…</option>
+            {sidecarOptions(detail)}
+          </Select>
+        </Field>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <p className="text-[13px] font-medium text-foreground/90">Method</p>
+          <Segmented label="Method" value={mode} onChange={setMode} options={syncModes} className="self-start" />
+        </div>
+      </div>
+      <p className="text-[13px] text-muted-foreground">{syncModes.find((item) => item.value === mode)?.hint}</p>
+
+      {mode === 'offset' && (
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Offset" className="w-36">
+            <NumberInput value={offset} onChange={setOffset} min={-600} max={600} step={0.001} suffix="s" />
+          </Field>
+          <div role="group" aria-label="Nudge offset" className="flex gap-1">
+            {nudges.map((step) => (
+              <Button
+                key={step}
+                variant="outline"
+                size="sm"
+                className="figures h-9 px-2.5 pointer-coarse:h-11"
+                aria-label={`${step > 0 ? 'Add' : 'Subtract'} ${Math.abs(step)} seconds`}
+                onClick={() => setOffset(Math.round(((offset ?? 0) + step) * 1000) / 1000)}
+              >
+                {step > 0 ? `+${step}` : `−${Math.abs(step)}`}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {mode === 'fps' && (
+        <div className="grid grid-cols-2 gap-4 sm:max-w-sm">
+          <Field label="Subtitle made for">
+            <NumberInput value={fpsFrom} onChange={setFpsFrom} min={1} max={240} step={0.001} suffix="fps" />
+          </Field>
+          <Field label="Video runs at">
+            <NumberInput value={fpsTo} onChange={setFpsTo} min={1} max={240} step={0.001} suffix="fps" />
+          </Field>
+        </div>
+      )}
+      {mode === 'reference' && (
+        <Field label="Reference file">
+          <Select className="w-full sm:max-w-sm" value={reference} onChange={(event) => setReference(event.target.value)}>
+            <option value="">Choose a file that already fits…</option>
+            {sidecarOptions(detail).filter((option) => option.key !== path)}
+          </Select>
+        </Field>
+      )}
+      {mode === 'audio' && (
+        <Field label="Audio track">
+          <Select className="w-full sm:max-w-sm" value={audio} onChange={(event) => setAudio(event.target.value)}>
+            <option value="-1">First audio track</option>
+            {streams
+              .filter((stream) => stream.type === 'audio')
+              .map((stream) => (
+                <option key={stream.index} value={stream.index}>
+                  {`Track ${stream.index} · ${languageName(stream.language)}${stream.channels ? ` · ${stream.channels} ch` : ''}`}
+                </option>
+              ))}
+          </Select>
+        </Field>
+      )}
+
+      {(mode === 'offset' || mode === 'fps') && path && (
+        <div className="space-y-2">
+          <p className="figures text-[12.5px] text-muted-foreground">{cues === null ? 'Reading the file…' : `Preview · ${cueSummary(rows)}`}</p>
+          {rows.length > 0 && <CueTable rows={rows} className="max-h-64" />}
+        </div>
+      )}
+
+      {(mode === 'audio' || mode === 'reference') && (
+        <Disclosure title="Advanced options">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Largest offset to try" hint="Blank uses the configured limit.">
+              <NumberInput value={maxOffset} onChange={setMaxOffset} min={0} max={600} step={0.1} suffix="s" />
+            </Field>
+            <Field label="Minimum alignment score" hint="Lower accepts weaker matches.">
+              <NumberInput value={minScore} onChange={setMinScore} min={0} step={0.1} />
+            </Field>
+            <Switch label="Try frame rates step by step" description="Slower; handles unusual ratios." checked={golden} onChange={setGolden} />
+            <Switch label="Keep the frame rate" description="Only look for an offset." checked={keepRate} onChange={setKeepRate} />
+          </div>
+        </Disclosure>
+      )}
+
+      <ReviewSwitch checked={review} onChange={setReview} />
+      <TaskFooter task="timing" ctx={ctx}>
+        <RunButton
+          review={review}
+          file={sidecar ? `the ${variantText(sidecar)} subtitle` : 'the subtitle'}
+          label="Adjust timing"
+          busy={ctx.job?.task === 'timing'}
+          disabled={Boolean(reason) || ctx.job !== null}
+          onRun={runSync}
+        />
+        <Reason>{reason}</Reason>
+      </TaskFooter>
+    </div>
+  )
+}
+
+export function TranslatePanel({
+  ctx,
+  path,
+  onPath,
+  enabled,
+  onOpenSettings,
+}: {
+  ctx: ToolContext
+  path: string
+  onPath: (path: string) => void
+  enabled?: boolean
+  onOpenSettings?: () => void
+}) {
+  const { detail } = ctx
+  const source = detail.sidecars.find((item) => item.path === path)
+  const wantedCode = detail.wanted.map((row) => row.language).find((code) => code && code !== source?.language) ?? ''
+  const [language, setLanguage] = useState(wantedCode)
+  const target = language && language !== source?.language ? language : ''
+  const reason = !path ? 'Choose a subtitle file.' : !target ? 'Choose a language other than the source.' : ''
+
+  if (enabled === false) {
+    return (
+      <Callout
+        tone="info"
+        action={
+          onOpenSettings && (
+            <Button size="sm" variant="outline" onClick={onOpenSettings}>
+              Open settings
+            </Button>
+          )
+        }
+      >
+        Translation is turned off. Allow it in subtitle settings and connect an AI provider under Connections.
+      </Callout>
+    )
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Translate from">
+          <Select className="w-full" value={path} onChange={(event) => onPath(event.target.value)}>
+            <option value="">Choose a file…</option>
+            {sidecarOptions(detail)}
+          </Select>
+        </Field>
+        <Field label="Into">
+          <Select className="w-full" value={target} onChange={(event) => setLanguage(event.target.value)}>
+            <option value="">Choose a language…</option>
+            {languageOptions([...detail.wanted.map((row) => row.language), language])
+              .filter((option) => option.code !== source?.language)
+              .map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.name}
+                </option>
+              ))}
+          </Select>
+        </Field>
+      </div>
+      <p className="text-[13px] text-muted-foreground">Timing is kept; every translated line waits for your review.</p>
+      <TaskFooter task="translate" ctx={ctx}>
+        <BusyButton
+          busy={ctx.job?.task === 'translate'}
+          disabled={Boolean(reason) || ctx.job !== null}
+          onClick={() => ctx.run('translate', 'Translation', () => subtitlesApi.translate(ctx.kind, ctx.id, { path, language: target, sourceLanguage: source?.language }))}
+        >
+          Translate
+        </BusyButton>
+        <Reason>{reason}</Reason>
+      </TaskFooter>
+    </div>
+  )
+}
+
+export function ExtractPanel({ ctx, streams, loading, error }: { ctx: ToolContext; streams: SubtitleStream[]; loading: boolean; error: string }) {
+  const tracks = streams.filter((stream) => stream.type === 'subtitle')
+  const [index, setIndex] = useState<number | null>(null)
+  const [language, setLanguage] = useState('')
+  const [review, setReview] = useState(true)
+  const chosen = tracks.find((track) => track.index === (index ?? tracks[0]?.index))
+
+  if (loading) return <LoadingState>Reading tracks in the video…</LoadingState>
+  if (error) return <p role="alert" className="text-[13px] text-destructive">Tracks in the video could not be read: {error}</p>
+  if (tracks.length === 0) return <p className="text-[13px] text-muted-foreground">This video has no embedded subtitle tracks.</p>
+
+  return (
+    <div className="space-y-5">
+      <fieldset className="space-y-2">
+        <legend className="mb-2 text-[13px] font-medium text-foreground/90">Embedded track</legend>
+        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          {tracks.map((track) => (
+            <label key={track.index} className="flex min-h-12 cursor-pointer items-center gap-3 px-4 py-2 transition-colors duration-150 hover:bg-foreground/[0.035] has-focus-visible:bg-foreground/[0.05]">
+              <input
+                type="radio"
+                name="subtitle-extract-track"
+                checked={chosen?.index === track.index}
+                onChange={() => setIndex(track.index)}
+                className="size-4 accent-foreground"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13.5px] font-medium">{track.language ? variantText(track) : 'No language tag'}</span>
+                <span className="block truncate text-[12.5px] text-muted-foreground">
+                  {[`Track ${track.index}`, track.codec, track.title, track.default && 'default'].filter(Boolean).join(' · ')}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {chosen && !chosen.language && (
+        <Field label="Language">
+          <Select className="w-full sm:max-w-xs" value={language} onChange={(event) => setLanguage(event.target.value)}>
+            <option value="">Choose a language…</option>
+            {languageOptions().map((option) => (
+              <option key={option.code} value={option.code}>
+                {option.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+      <ReviewSwitch checked={review} onChange={setReview} />
+      <TaskFooter task="extract" ctx={ctx}>
+        <RunButton
+          review={review}
+          file={chosen?.language ? `the ${languageName(chosen.language)} subtitle` : 'the subtitle'}
+          label="Extract"
+          busy={ctx.job?.task === 'extract'}
+          disabled={!chosen || (!chosen.language && !language) || ctx.job !== null}
+          onRun={() =>
+            void ctx.run('extract', 'Extraction', () =>
+              subtitlesApi.extract(ctx.kind, ctx.id, { streamIndex: chosen?.index ?? -1, language: chosen?.language ? undefined : language, preview: review }),
+            )
+          }
+        />
+      </TaskFooter>
+    </div>
+  )
+}
