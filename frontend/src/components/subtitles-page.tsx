@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { SearchIcon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { useAuth } from '@/lib/auth-context'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout, EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { List } from '@/components/ui/list'
 import { PageHeader, SectionHeader, Toolbar } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
@@ -111,7 +110,6 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
   const [selected, setSelected] = useState<Target | null>(null)
   const [dismissed, setDismissed] = useState('')
   const opener = useRef<HTMLElement | null>(null)
-  const search = useRef<HTMLInputElement>(null)
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -286,32 +284,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
         {tab === 'library' && (
           <>
             <Toolbar className="gap-y-3">
-              <div className="relative w-full sm:w-64">
-                <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-                <Input
-                  ref={search}
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search titles"
-                  aria-label="Search titles"
-                  className="px-9 [&::-webkit-search-cancel-button]:appearance-none pointer-coarse:h-11"
-                />
-                {query && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Clear search"
-                    className="absolute top-1/2 right-1.5 -translate-y-1/2 active:-translate-y-1/2 pointer-coarse:right-1 pointer-coarse:size-9"
-                    onClick={() => {
-                      setQuery('')
-                      search.current?.focus()
-                    }}
-                  >
-                    <XIcon />
-                  </Button>
-                )}
-              </div>
+              <SearchInput value={query} onValueChange={setQuery} placeholder="Search titles" aria-label="Search titles" className="w-full sm:w-64" />
               <Segmented
                 label="Media kind"
                 value={kind}

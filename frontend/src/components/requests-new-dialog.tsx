@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Search } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
+import { SearchInput } from '@/components/ui/search-input'
 import { DialogShell } from '@/components/ui/dialog'
-import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
-import { Input, Textarea } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/input'
 import { Poster } from '@/components/ui/poster'
 import { Segmented } from '@/components/ui/tabs'
 import { BusyLabel, MediaKind, Thumb } from '@/components/requests-shared'
@@ -138,23 +138,21 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
             )}
             <form
               role="search"
-              className="relative min-w-0 flex-1"
+              className="min-w-0 flex-1"
               onSubmit={(event) => {
                 event.preventDefault()
                 setTerm(query.trim())
               }}
             >
-              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-              <Input
+              <SearchInput
                 enterKeyHint="search"
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onValueChange={setQuery}
+                busy={searching}
                 placeholder={mediaType === 'music' ? 'Album or artist' : 'Title'}
                 aria-label={`Search ${mediaTypeLabel(mediaType).toLowerCase()} titles`}
-                className="pr-9 pl-9 pointer-coarse:h-11"
                 autoFocus
               />
-              {searching && <Spinner className="absolute top-1/2 right-3 -translate-y-1/2" />}
             </form>
           </div>
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { cn } from 'cn'
-import { CheckIcon, ChevronDownIcon, PlusIcon, SearchIcon, XIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon, PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { SearchInput } from '@/components/ui/search-input'
 import { Switch } from '@/components/ui/checkbox'
 import { Disclosure } from '@/components/ui/disclosure'
 import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
@@ -86,7 +87,6 @@ export function AddMovieDialog({
   const [fields, setFields] = useState<ManualFields>(() => Object.fromEntries(manualKeys.map((key) => [key, ''])) as ManualFields)
   const controller = useRef<AbortController | null>(null)
   const timer = useRef<number | undefined>(undefined)
-  const input = useRef<HTMLInputElement>(null)
 
   useEffect(
     () => () => {
@@ -185,28 +185,15 @@ export function AddMovieDialog({
           void search(term)
         }}
       >
-        <div className="relative">
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-          <Input
-            ref={input}
-            type="search"
-            value={query}
-            onChange={(event) => changeQuery(event.target.value)}
-            placeholder="Title or IMDb ID"
-            aria-label="Search for a movie by title or IMDb ID"
-            className="h-11 pr-11 pl-9 text-[15px] [&::-webkit-search-cancel-button]:appearance-none"
-            autoFocus
-          />
-          {searching === 'new' ? (
-            <Spinner className="absolute top-1/2 right-3.5 -translate-y-1/2" />
-          ) : (
-            query && (
-              <Button type="button" variant="ghost" size="icon-sm" aria-label="Clear search" className="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground" onClick={() => (changeQuery(''), input.current?.focus())}>
-                <XIcon />
-              </Button>
-            )
-          )}
-        </div>
+        <SearchInput
+          size="lg"
+          value={query}
+          onValueChange={changeQuery}
+          busy={searching === 'new'}
+          placeholder="Title or IMDb ID"
+          aria-label="Search for a movie by title or IMDb ID"
+          autoFocus
+        />
         <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
           {canReadSettings && <ProfileSelect aria-label="Quality profile" value={options.profileId} profiles={profiles} onChange={(profileId) => setOption({ profileId })} className="min-w-0 flex-1 basis-36" />}
           {canReadSettings && <RootSelect aria-label="Root folder" value={options.rootId} roots={roots} onChange={(rootId) => setOption({ rootId })} className="min-w-0 flex-1 basis-36" />}

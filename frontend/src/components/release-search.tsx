@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { SearchIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { toast } from '@/components/ui/toast'
 import { pluralize } from '@/components/movies-model'
 import { DownloadButton, ReleaseAge, ReleaseRow } from '@/components/movies-releases'
@@ -65,10 +64,7 @@ export function ReleaseSearch({ jobs, onDownload }: { jobs: Job[]; onDownload: (
           if (query.trim()) void runSearch(query.trim())
         }}
       >
-        <div className="relative min-w-0 flex-1">
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-          <Input type="search" aria-label="Release name" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Release name or keywords" autoComplete="off" spellCheck={false} maxLength={256} className="pl-9" />
-        </div>
+        <SearchInput aria-label="Release name" value={query} onValueChange={setQuery} placeholder="Release name or keywords" autoComplete="off" spellCheck={false} maxLength={256} className="min-w-0 flex-1" />
         <Button type="submit" variant="outline" className="w-[92px]" disabled={!query.trim() || loading}>
           {loading && <Spinner className="text-current" />}
           Search

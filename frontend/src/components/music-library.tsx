@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { PlusIcon, SearchIcon } from 'lucide-react'
+import { PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EmptyState, SkeletonPosters } from '@/components/ui/feedback'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { PosterGrid } from '@/components/ui/media'
 import { Toolbar } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
@@ -68,17 +68,13 @@ export function MusicLibrary({
   return (
     <div className="flex flex-col gap-6">
       <Toolbar className="gap-y-3">
-        <div className="relative w-full sm:w-72">
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-          <Input
-            type="search"
-            className="pl-9 [&::-webkit-search-cancel-button]:hidden"
-            value={filter}
-            placeholder={view === 'albums' ? 'Search albums and artists' : 'Search artists'}
-            aria-label="Search the music library"
-            onChange={(event) => setFilter(event.target.value)}
-          />
-        </div>
+        <SearchInput
+          className="w-full sm:w-72"
+          value={filter}
+          placeholder={view === 'albums' ? 'Search albums and artists' : 'Search artists'}
+          aria-label="Search the music library"
+          onValueChange={setFilter}
+        />
         <div className="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto">
           <Segmented
             label="Show"

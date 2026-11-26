@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { SearchIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
-import { Spinner } from '@/components/ui/feedback'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { errorMessage } from '@/lib/api'
@@ -199,24 +197,12 @@ export function AddMusicDialog({
       <div className="flex flex-col gap-4">
         <form
           role="search"
-          className="relative"
           onSubmit={(event) => {
             event.preventDefault()
             void search(query)
           }}
         >
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-          <Input
-            autoFocus
-            type="search"
-            enterKeyHint="search"
-            className="h-10 pr-10 pl-9 text-[15px] [&::-webkit-search-cancel-button]:hidden"
-            value={query}
-            placeholder="Artist or album"
-            aria-label="Search MusicBrainz"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {searching && <Spinner className="absolute top-1/2 right-3 -translate-y-1/2" />}
+          <SearchInput autoFocus enterKeyHint="search" size="lg" value={query} busy={searching} placeholder="Artist or album" aria-label="Search MusicBrainz" onValueChange={setQuery} />
         </form>
 
         {error && <SourceError service="MusicBrainz" message={error} onRetry={() => void search(query, page)} />}

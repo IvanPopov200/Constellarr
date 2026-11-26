@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { CheckIcon, PlusIcon, SearchIcon } from 'lucide-react'
+import { CheckIcon, PlusIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Callout, EmptyState, ErrorNote, Spinner } from '@/components/ui/feedback'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
@@ -125,10 +125,7 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onConf
   return (
     <div className="flex flex-col gap-5">
       <form className="flex flex-wrap gap-2" onSubmit={submit} role="search">
-        <div className="relative min-w-0 flex-1 basis-60">
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-          <Input aria-label="Search term" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Movie, series or release name" className="pl-9" />
-        </div>
+        <SearchInput aria-label="Search term" value={query} onValueChange={setQuery} placeholder="Movie, series or release name" className="min-w-0 flex-1 basis-60" />
         {enabled.length > 1 && (
           <Select aria-label="Source" className="w-full sm:w-48" value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
             <option value="">All sources</option>

@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
-import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { List } from '@/components/ui/list'
 import { PageHeader } from '@/components/ui/page'
 import { ProgressBar } from '@/components/ui/progress'
@@ -181,18 +181,7 @@ export function RequestsPage() {
               ]}
             />
             <div className="flex items-center gap-2 pb-3 sm:pb-0">
-              <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
-                <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-                <Input
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => event.key === 'Escape' && setQuery('')}
-                  placeholder="Search"
-                  aria-label="Search requests"
-                  className="pl-9 pointer-coarse:h-11"
-                />
-              </div>
+              <SearchInput value={query} onValueChange={setQuery} placeholder="Search" aria-label="Search requests" className="min-w-0 flex-1 sm:w-56 sm:flex-none" />
               {types.length > 1 && (
                 <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filter by media type" className="w-32 shrink-0">
                   <option value="">All media</option>

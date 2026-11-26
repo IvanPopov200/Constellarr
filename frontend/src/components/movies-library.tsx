@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, LayoutGridIcon, ListIcon, ListFilterIcon, SearchIcon, XIcon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, LayoutGridIcon, ListIcon, ListFilterIcon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
 import { Callout, EmptyState, Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { PosterCard, PosterGrid, Rating } from '@/components/ui/media'
 import { NumberInput } from '@/components/ui/number-input'
 import { Select } from '@/components/ui/select'
@@ -266,10 +267,7 @@ export function LibraryView({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative w-full sm:w-64">
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint-foreground" />
-          <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" aria-label="Search movies by title, cast, genre, or tag" className="pl-9" />
-        </div>
+        <SearchInput value={query} onValueChange={setQuery} placeholder="Search" aria-label="Search movies by title, cast, genre, or tag" className="w-full sm:w-64" />
         <Select aria-label="Status" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={status} onChange={(event) => update({ status: event.target.value })}>
           <option value="all">All movies</option>
           {stateOrder.filter((state) => statusCounts.has(state)).map((state) => (

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { EmptyState, ErrorNote, Skeleton, SkeletonPosters, SkeletonRows, Spinner } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { List, ListRow } from '@/components/ui/list'
 import { PosterCard, PosterGrid, Rating } from '@/components/ui/media'
 import { PageHeader, Toolbar } from '@/components/ui/page'
@@ -272,10 +273,7 @@ function LibraryView({
   return (
     <div className="flex flex-col gap-4">
       <Toolbar>
-        <div className="relative min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-56">
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input enterKeyHint="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" aria-label="Search series" className="pl-9" />
-        </div>
+        <SearchInput enterKeyHint="search" value={query} onValueChange={setQuery} placeholder="Search" aria-label="Search series" className="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-56" />
         <Select aria-label="Status" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={status} onChange={(event) => setStatus(event.target.value as SeriesStateKey | 'all')}>
           <option value="all">All series</option>
           {(Object.keys(seriesStates) as SeriesStateKey[])

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
 import { Callout, EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { SearchInput } from '@/components/ui/search-input'
 import { Rating } from '@/components/ui/media'
 import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
@@ -161,18 +162,7 @@ export function AddSeriesDialog({
           void search(1)
         }}
       >
-        <div className="relative min-w-0 flex-1">
-          <SearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            autoFocus
-            enterKeyHint="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Series title"
-            aria-label="Search series"
-            className="pl-9"
-          />
-        </div>
+        <SearchInput autoFocus enterKeyHint="search" value={query} onValueChange={setQuery} placeholder="Series title" aria-label="Search series" className="min-w-0 flex-1" />
         <Button type="submit" disabled={!query.trim() || searching} className="min-w-26">
           {searching && <Spinner className="text-current" />}
           Search
