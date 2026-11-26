@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { EyeIcon, EyeOffIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
-import { ErrorNote, Skeleton } from '@/components/ui/feedback'
+import { ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
@@ -13,7 +13,7 @@ import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
 import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
-import { operationsApi, ruleCopy, ruleTitle, type AlertRuleConfig, type AlertSeverity, type AlertsConfig, type WebhookUpdate } from '@/lib/operations-api'
+import { operationsApi, ruleCopy, ruleTitle, type AlertRuleConfig, type AlertSeverity, type AlertsConfig, type AlertThresholds, type WebhookUpdate } from '@/lib/operations-api'
 
 const severityLabels: Record<AlertSeverity, string> = { info: 'Info', warning: 'Warning', critical: 'Critical' }
 
@@ -24,6 +24,9 @@ function webhookDraft(view: AlertsConfig['webhook']): WebhookUpdate {
 }
 
 const finite = (value: number) => Number.isFinite(value)
+
+const Saving = () => <span className="inline-flex items-center gap-2"><Spinner className="size-3.5" />Saving…</span>
+
 
 export function AlertsPanel() {
   const { can } = useAuth()
@@ -63,12 +66,18 @@ export function AlertsPanel() {
 
   const savedWebhook = webhookDraft(config.webhook)
   const dirty = JSON.stringify(rules) !== JSON.stringify(config.rules) || JSON.stringify(webhook) !== JSON.stringify(savedWebhook)
-  const invalid = rules.some((rule) => rule.enabled && Object.values(rule.thresholds).some((value) => !finite(value))) ||
+  const invalid = rules.some((rule) => Object.values(rule.thresholds).some((value) => !finite(value))) ||
     !finite(webhook.timeoutSeconds) || !finite(webhook.minimumIntervalSeconds)
 
   function updateRule(name: string, change: Partial<AlertRuleConfig>) {
     setError('')
     setRules((current) => current.map((rule) => (rule.name === name ? { ...rule, ...change } : rule)))
+  }
+
+  // A disabled rule's fields can't be edited, so turning it off puts back any threshold left blank.
+  function restoreBlanks(rule: AlertRuleConfig) {
+    const saved = config?.rules.find((entry) => entry.name === rule.name)?.thresholds ?? rule.thresholds
+    return Object.fromEntries(Object.entries(rule.thresholds).map(([key, value]) => [key, finite(value) ? value : saved[key as keyof AlertThresholds]])) as AlertThresholds
   }
 
   function updateWebhook(change: Partial<WebhookUpdate>) {
@@ -95,7 +104,8 @@ export function AlertsPanel() {
   }
 
   return (
-    <form onSubmit={save}>
+    // Focused fields scroll clear of the sticky SaveBar and the phone tab bar.
+    <form onSubmit={save} className="[&_input]:scroll-mb-44 [&_select]:scroll-mb-44">
       <fieldset disabled={readOnly} className="min-w-0">
         <SettingsSection title="Rules" description={readOnly ? 'Changing rules needs the settings write permission.' : 'Checked every 15 seconds.'}>
           <ul className="divide-y divide-border">
@@ -108,7 +118,7 @@ export function AlertsPanel() {
                     label={ruleTitle(rule.name)}
                     description={copy?.description}
                     checked={rule.enabled}
-                    onChange={(enabled) => updateRule(rule.name, { enabled })}
+                    onChange={(enabled) => updateRule(rule.name, { enabled, thresholds: enabled ? rule.thresholds : restoreBlanks(rule) })}
                   />
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     {copy?.thresholds.map((field) => {
@@ -116,7 +126,7 @@ export function AlertsPanel() {
                       const raw = rule.thresholds[field.key]
                       const value = finite(raw) ? raw / (field.scale ?? 1) : null
                       return (
-                        <Field key={field.key} label={field.label} htmlFor={id} error={rule.enabled && value === null ? 'Enter a number' : undefined}>
+                        <Field key={field.key} label={field.label} htmlFor={id} error={value === null ? 'Enter a number' : undefined}>
                           <NumberInput
                             id={id}
                             value={value}
@@ -196,9 +206,9 @@ export function AlertsPanel() {
       {!readOnly && (
         <SaveBar
           dirty={dirty}
-          saving={saving}
-          disabled={invalid}
-          status={error ? <span role="alert" className="text-destructive">{error}</span> : invalid ? 'Fill in every threshold to save.' : undefined}
+          disabled={invalid || saving}
+          // SaveBar's own spinner widens the Save button, so the busy state goes in the status line.
+          status={saving ? <Saving /> : error ? <span role="alert" className="text-destructive">{error}</span> : invalid ? 'Fill in every threshold to save.' : dirty ? 'Unsaved changes' : undefined}
           saveLabel="Save rules"
           onDiscard={() => {
             setRules(config.rules)
