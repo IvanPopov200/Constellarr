@@ -3,9 +3,9 @@ import { itemLink } from '@/lib/navigation'
 import type { MediaType } from '@/lib/discovery-api'
 
 export const mediaStyles = {
-  movie: { icon: FilmIcon, dot: 'bg-hue-movies', text: 'text-hue-movies', chip: 'border-hue-movies/40 bg-hue-movies/10 text-hue-movies' },
-  tv: { icon: TvIcon, dot: 'bg-hue-tv', text: 'text-hue-tv', chip: 'border-hue-tv/40 bg-hue-tv/10 text-hue-tv' },
-  music: { icon: MusicIcon, dot: 'bg-hue-music', text: 'text-hue-music', chip: 'border-hue-music/40 bg-hue-music/10 text-hue-music' },
+  movie: { icon: FilmIcon, dot: 'bg-hue-movies' },
+  tv: { icon: TvIcon, dot: 'bg-hue-tv' },
+  music: { icon: MusicIcon, dot: 'bg-hue-music' },
 } satisfies Record<MediaType, unknown>
 
 export const posterAspect = (type: MediaType) => (type === 'music' ? 'aspect-square' : 'aspect-[2/3]')

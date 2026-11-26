@@ -43,13 +43,3 @@ export function BusyLabel({ busy, children }: { busy: boolean; children: React.R
     </>
   )
 }
-
-export function MediaBadge({ type, className }: { type: MediaType; className?: string }) {
-  const { icon: Icon, text } = mediaStyles[type]
-  return (
-    <span className={cn('inline-flex items-center gap-1 text-xs font-semibold', text, className)}>
-      <Icon aria-hidden="true" className="size-3.5" />
-      {mediaTypeLabel(type)}
-    </span>
-  )
-}

@@ -1,19 +1,20 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { CheckCircle2, HelpCircle, Plus, RefreshCw, Sparkles, WandSparkles } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { useId, useState, type FormEvent } from 'react'
+import { XIcon } from 'lucide-react'
+import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/checkbox'
 import { Disclosure } from '@/components/ui/disclosure'
-import { Callout, EmptyState, ErrorNote, LoadingState, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Callout, EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
-import { Input, Textarea } from '@/components/ui/input'
+import { fieldControl } from '@/components/ui/input'
+import { List, ListRow } from '@/components/ui/list'
 import { SectionHeader } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
-import { MediaBadge } from '@/components/requests-shared'
-import { mediaStyles, posterAspect } from '@/components/requests-media'
+import { toast } from '@/components/ui/toast'
+import { BusyLabel, MediaKind } from '@/components/requests-shared'
+import { libraryHref, posterAspect } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import {
@@ -21,347 +22,233 @@ import {
   discoveryApi,
   mediaTypeLabel,
   relativeAge,
-  type ApproverOptions,
-  type MediaType,
+  useLive,
   type Permissions,
   type Recommendation,
   type RecommendationCandidate,
 } from '@/lib/discovery-api'
-import { cn } from 'cn'
+
+const noPermissions = { approve: false, requestsWrite: false, libraryWrite: false }
+const noOptions = { profiles: [], movieRoots: [], tvRoots: [] }
+const kindLabels: Record<string, string> = { any: 'Any', movie: 'Movies', tv: 'TV', music: 'Music' }
+
+type Outcome = { action: 'request' | 'add'; href: string }
 
 export function RecommendationsPanel() {
   const { can } = useAuth()
   const canReadSettings = can('settings.read')
-  const [history, setHistory] = useState<Recommendation[]>([])
-  const [types, setTypes] = useState<MediaType[]>([])
-  const [permissions, setPermissions] = useState<Permissions>({ approve: false, requestsWrite: false, libraryWrite: false })
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState('')
+  const runs = useLive('recommendations', discoveryApi.recommendations)
+  // Only settings readers can see whether a provider exists; everyone else finds out when they ask.
+  const ai = useLive(`ai-config-${canReadSettings}`, (signal) => (canReadSettings ? discoveryApi.aiSettings(signal) : Promise.resolve(null)))
+  const permissions = runs.data?.permissions ?? noPermissions
+  const options = useLive(`direct-add-${permissions.libraryWrite}`, (signal) => (permissions.libraryWrite ? approverOptions(signal) : Promise.resolve(noOptions)))
   const [mediaType, setMediaType] = useState('any')
+  const [titles, setTitles] = useState<string[]>([])
+  const [genres, setGenres] = useState<string[]>([])
+  const [count, setCount] = useState('5')
   const [useHistory, setUseHistory] = useState(true)
-  const [titles, setTitles] = useState('')
-  const [genres, setGenres] = useState('')
-  const [count, setCount] = useState(5)
-  const [latest, setLatest] = useState<Recommendation | null>(null)
-  const [options, setOptions] = useState<ApproverOptions>({ profiles: [], movieRoots: [], tvRoots: [] })
   const [profileId, setProfileId] = useState('')
-  const [rootId, setRootId] = useState('')
-  // Only people who can read settings can tell whether a provider is set up; everyone else sees the form.
-  const [providerReady, setProviderReady] = useState<boolean | null>(null)
+  const [movieRootId, setMovieRootId] = useState('')
+  const [tvRootId, setTvRootId] = useState('')
+  const [generating, setGenerating] = useState(false)
+  const [generateError, setGenerateError] = useState('')
+  const [shown, setShown] = useState<Recommendation | null>(null)
+  const [accepting, setAccepting] = useState('')
+  const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({})
 
-  const reload = useCallback(async () => {
-    try {
-      const loaded = await discoveryApi.recommendations()
-      setHistory(loaded.recommendations ?? [])
-      setTypes(loaded.types ?? [])
-      setPermissions(loaded.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false })
-      setError('')
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const history = runs.data?.recommendations ?? []
+  const types = runs.data?.types?.length ? runs.data.types : ['movie', 'tv']
+  const configured = !canReadSettings || (ai.data ? Boolean(ai.data.baseURL && ai.data.model) : null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    discoveryApi
-      .recommendations(controller.signal)
-      .then((loaded) => {
-        setHistory(loaded.recommendations ?? [])
-        setTypes(loaded.types ?? [])
-        setPermissions(loaded.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false })
-        setError('')
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [])
-
-  useEffect(() => {
-    if (!canReadSettings) return
-    const controller = new AbortController()
-    discoveryApi
-      .aiSettings(controller.signal)
-      .then((settings) => setProviderReady(Boolean(settings.baseURL && settings.model)))
-      .catch(() => undefined)
-    return () => controller.abort()
-  }, [canReadSettings])
-
-  useEffect(() => {
-    if (!permissions.libraryWrite) return
-    const controller = new AbortController()
-    approverOptions(controller.signal).then(setOptions).catch(() => undefined)
-    return () => controller.abort()
-  }, [permissions.libraryWrite])
-
-  async function generate(event: FormEvent) {
+  async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setBusy('generate')
-    setError('')
-    setNotice('')
+    // Text still in a token field counts, so nobody loses a title they forgot to confirm.
+    const form = new FormData(event.currentTarget)
+    const pending = (name: string) => String(form.get(name) ?? '').trim()
+    const titleList = [...titles, pending('title')].filter(Boolean)
+    const genreList = [...genres, ...pending('genre').split(',')].map((value) => value.trim()).filter(Boolean)
+    setGenerating(true)
+    setGenerateError('')
     try {
-      const recommendation = await discoveryApi.generate({
-        mediaType,
-        useHistory,
-        titles: titles.split(',').map((value) => value.trim()).filter(Boolean),
-        genres: genres.split(',').map((value) => value.trim()).filter(Boolean),
-        count,
-      })
-      setLatest(recommendation)
-      setNotice(
-        recommendation.candidates && recommendation.candidates.length > 0
-          ? 'Suggestions ready. Accept one to request it or add it to the library.'
-          : 'The model returned no usable candidates. Adjust the taste summary and try again.',
-      )
-      await reload()
+      const recommendation = await discoveryApi.generate({ mediaType, useHistory, titles: titleList, genres: genreList, count: Number(count) })
+      setTitles(titleList)
+      setGenres(genreList)
+      setShown(recommendation)
+      runs.update((list) => ({ ...list, recommendations: [recommendation, ...(list.recommendations ?? [])] }))
     } catch (cause) {
-      setError(errorMessage(cause))
+      setGenerateError(errorMessage(cause))
     } finally {
-      setBusy('')
+      setGenerating(false)
     }
   }
 
   async function accept(recommendation: Recommendation, candidate: RecommendationCandidate, index: number, action: 'request' | 'add') {
-    setBusy(`${recommendation.id}-${index}-${action}`)
-    setError('')
-    setNotice('')
+    const key = `${recommendation.id}-${index}`
+    setAccepting(`${key}-${action}`)
     try {
       const result = await discoveryApi.accept(recommendation.id, {
         candidate: index,
         action,
         profileId: profileId || undefined,
-        rootId: rootId || undefined,
+        rootId: (candidate.mediaType === 'tv' ? tvRootId : candidate.mediaType === 'movie' ? movieRootId : '') || undefined,
         monitored: false,
       })
-      const label = candidate.title
-      setNotice(
-        action === 'add'
-          ? `Added ${label} to the library for manual selection. Open it to choose a release; nothing has been queued.`
-          : result.request?.status === 'available'
-            ? `${label} is already in the library.`
-            : `Requested ${label}. Track it on the Requests page.`,
-      )
-      if (latest?.id === recommendation.id) setLatest(result.recommendation)
-      await reload()
+      const href = action === 'add' ? libraryHref(candidate.mediaType, result.libraryId ?? '') : '#requests'
+      setOutcomes((current) => ({ ...current, [key]: { action, href } }))
+      setShown((current) => (current?.id === recommendation.id ? result.recommendation : current))
+      runs.update((list) => ({ ...list, recommendations: (list.recommendations ?? []).map((item) => (item.id === recommendation.id ? result.recommendation : item)) }))
+      toast(action === 'add' ? `Added ${candidate.title} to the library` : `Requested ${candidate.title}`, {
+        tone: 'success',
+        action: href ? { label: action === 'add' ? 'Open' : 'View', run: () => window.location.assign(href) } : undefined,
+      })
     } catch (cause) {
-      setError(errorMessage(cause))
+      toast(`${candidate.title}: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
-      setBusy('')
+      setAccepting('')
     }
   }
 
-  const mediaOptions = types.length > 0 ? types : (['movie', 'tv'] as MediaType[])
-  const showForm = providerReady !== false
+  function view(recommendation: Recommendation) {
+    setShown(recommendation)
+    setMediaType(recommendation.input.mediaType || 'any')
+    setTitles(recommendation.input.titles ?? [])
+    setGenres(recommendation.input.genres ?? [])
+    setUseHistory(recommendation.input.useHistory)
+    window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }
+
+  if (runs.error && !runs.data) return <ErrorNote onRetry={runs.reload}>{runs.error}</ErrorNote>
+  if (runs.loading || configured === null) return <ResultsSkeleton />
+
+  const historyList = history.length > 0 && (
+    <section className="space-y-3">
+      <SectionHeader title="Recent" />
+      <List>
+        {history.slice(0, 8).map((recommendation) => (
+          <ListRow
+            key={recommendation.id}
+            onClick={() => view(recommendation)}
+            className={cn(shown?.id === recommendation.id && 'bg-foreground/[0.05]')}
+            title={summary(recommendation)}
+            subtitle={`${kindLabels[recommendation.input.mediaType] ?? 'Any'} · ${recommendation.candidates?.length ?? 0} titles · ${relativeAge(recommendation.createdAt)}`}
+            trailing={shown?.id === recommendation.id ? <span className="text-[12.5px] text-muted-foreground">Showing</span> : undefined}
+            chevron={shown?.id !== recommendation.id}
+          />
+        ))}
+      </List>
+    </section>
+  )
+
+  if (!configured) {
+    return (
+      <div className="space-y-10">
+        <EmptyState
+          className="py-2 sm:py-4"
+          title="Connect an AI provider"
+          description="Add an OpenAI-compatible endpoint and model in Connections to get suggestions."
+          action={
+            <Button asChild variant="outline">
+              <a href="#connections">Open Connections</a>
+            </Button>
+          }
+        />
+        {historyList}
+      </div>
+    )
+  }
 
   return (
-    <div className="space-y-6">
-      {providerReady === false && (
-        <Callout
-          tone="warning"
-          title="No AI provider is configured"
-          action={
-            canReadSettings && (
-              <Button asChild size="sm" variant="outline">
-                <a href="#connections">Open Connections</a>
-              </Button>
-            )
-          }
-        >
-          Recommendations need an OpenAI-compatible endpoint. Add its address and model under Settings → Connections.
-        </Callout>
-      )}
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {notice && <Callout tone="success">{notice}</Callout>}
-
-      <div className={cn('grid gap-8', showForm && 'lg:grid-cols-[minmax(0,23rem)_minmax(0,1fr)] lg:items-start')}>
-        {showForm && (
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                <Sparkles aria-hidden="true" />
-                Your taste
-              </CardTitle>
-              <CardDescription>
-                Name a few titles and genres you like, separated by commas, up to 10 each. Every suggestion is checked
-                against the metadata provider, and unconfirmed titles are marked as unverified.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form className="space-y-4" onSubmit={generate}>
-                <div className="space-y-1.5">
-                  <p className="text-[13px] font-semibold text-foreground/90">Media type</p>
-                  <Segmented
-                    label="Media type"
-                    value={mediaType}
-                    onChange={setMediaType}
-                    options={[
-                      { value: 'any', label: 'Any' },
-                      ...mediaOptions.map((type) => ({ value: type, label: mediaTypeLabel(type), icon: mediaStyles[type].icon })),
-                    ]}
-                  />
-                </div>
-                <Field label="Titles you like">
-                  <Textarea value={titles} onChange={(event) => setTitles(event.target.value)} rows={2} className="min-h-0" placeholder="The Matrix, Dune" />
-                </Field>
-                <Field label="Genres">
-                  <Input value={genres} onChange={(event) => setGenres(event.target.value)} placeholder="Science Fiction, Thriller" />
-                </Field>
-                <Field label="Suggestions" aside={<span className="text-xs text-muted-foreground">1 to 10</span>}>
-                  <Input type="number" min={1} max={10} value={count} onChange={(event) => setCount(Number(event.target.value) || 1)} className="w-24" />
-                </Field>
-                <Switch
-                  id="use-history"
-                  label="Use my request history"
-                  description="Only your own requests are summarized; other users' data never leaves the server."
-                  checked={useHistory}
-                  onChange={setUseHistory}
-                />
-                {permissions.libraryWrite && (
-                  <Disclosure title="Direct adds" description="Profile and folder used by Add to library.">
-                    <div className="space-y-4">
-                      <Field label="Quality profile" hint="Used when you add a suggestion straight to the library.">
-                        <Select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
-                          <option value="">Library default</option>
-                          {options.profiles.map((profile) => (
-                            <option key={profile.id} value={profile.id}>
-                              {profile.name}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                      <Field label="Root folder">
-                        <Select value={rootId} onChange={(event) => setRootId(event.target.value)}>
-                          <option value="">Library default</option>
-                          {[...options.movieRoots, ...options.tvRoots].map((root) => (
-                            <option key={root.id} value={root.id}>
-                              {root.path}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                      <p className="text-xs text-muted-foreground">
-                        Titles are added for manual selection. Open a title to choose a release or enable automatic downloads.
-                      </p>
-                    </div>
-                  </Disclosure>
-                )}
-                <Button type="submit" className="w-full" disabled={busy !== ''}>
-                  {busy === 'generate' ? <Spinner className="text-current" /> : <WandSparkles data-icon="inline-start" />}
-                  Suggest titles
-                </Button>
-                <p className="text-center text-xs text-muted-foreground">
-                  {canReadSettings ? (
-                    <>
-                      Configure the AI provider in <a className="text-foreground underline underline-offset-4" href="#connections">Connections</a>.
-                    </>
-                  ) : (
-                    'An administrator configures the AI provider for your server.'
-                  )}
-                </p>
-              </form>
-            </CardContent>
-          </Card>
-        )}
-
-        <div className="min-w-0 space-y-8">
-          {busy === 'generate' && (
-            <section className="space-y-4" aria-busy="true">
-              <p role="status" className="sr-only">Asking the model for suggestions…</p>
-              <Skeleton className="h-5 w-40" />
-              <div className="grid gap-4 xl:grid-cols-2">
-                {[0, 1, 2, 3].map((tile) => (
-                  <Skeleton key={tile} className="h-40 rounded-xl" />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {busy !== 'generate' && latest && (
-            <section className="space-y-4">
-              <SectionHeader title="Suggestions" description={`${latest.model} · ${relativeAge(latest.createdAt)}`} />
-              {(latest.warnings ?? []).map((warning) => (
-                <Callout key={warning} tone="warning">{warning}</Callout>
-              ))}
-              {(latest.candidates ?? []).length === 0 && (
-                <EmptyState compact icon={Sparkles} title="No usable candidates" description="The model returned nothing that could be matched. Adjust the taste summary and try again." />
-              )}
-              <ul className="grid gap-4 xl:grid-cols-2">
-                {(latest.candidates ?? []).map((candidate, index) => (
-                  <CandidateCard
-                    key={`${candidate.title}-${index}`}
-                    candidate={candidate}
-                    index={index}
-                    busy={busy}
-                    permissions={permissions}
-                    recommendationId={latest.id}
-                    onAccept={(action) => void accept(latest, candidate, index, action)}
-                  />
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {busy !== 'generate' && !latest && showForm && (
-            <EmptyState
-              icon={Sparkles}
-              title="No suggestions yet"
-              description="Describe what you like on the left and the model will suggest titles you can request or add to the library."
-            />
-          )}
-
-          <section className="space-y-4">
-            <SectionHeader
-              title="Recent runs"
-              action={
-                history.length > 0 && (
-                  <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading}>
-                    {loading ? <Spinner className="text-current" /> : <RefreshCw data-icon="inline-start" />}
-                    Refresh
-                  </Button>
-                )
-              }
-            />
-            {loading && history.length === 0 && <LoadingState>Loading recommendations…</LoadingState>}
-            {history.length === 0 && !loading && <EmptyState compact title="No recommendation runs yet" />}
-            {history.length > 0 && (
-              <Card className="gap-0 py-0">
-                <ul className="divide-y divide-border">
-                  {history.slice(0, 5).map((recommendation) => (
-                    <li key={recommendation.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">
-                          {recommendation.input.genres?.length
-                            ? recommendation.input.genres.join(', ')
-                            : recommendation.input.titles?.join(', ') || 'Request history'}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {recommendation.model} · {relativeAge(recommendation.createdAt)} · {recommendation.candidates?.length ?? 0} candidates
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {recommendation.acceptedAction === 'add' && <Badge variant="success">Added to library</Badge>}
-                        {recommendation.acceptedAction === 'request' && <Badge variant="info">Requested</Badge>}
-                        <Button size="sm" variant="ghost" onClick={() => setLatest(recommendation)}>
-                          View
-                        </Button>
-                      </div>
-                    </li>
+    <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <form onSubmit={(event) => void generate(event)} className="space-y-5 lg:sticky lg:top-20 lg:self-start">
+        <Segmented
+          label="Media type"
+          value={mediaType}
+          onChange={setMediaType}
+          options={['any', ...types].map((type) => ({ value: type, label: kindLabels[type] ?? mediaTypeLabel(type) }))}
+        />
+        <TokenField label="Titles you like" name="title" values={titles} onChange={setTitles} placeholder="Add a title, then press Enter" />
+        <TokenField label="Genres" name="genre" values={genres} onChange={setGenres} placeholder="Science fiction, thriller" separator="," />
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[13px] font-medium text-foreground/90">Suggestions</span>
+          <Segmented label="Number of suggestions" value={count} onChange={setCount} options={['3', '5', '10'].map((value) => ({ value, label: value }))} />
+        </div>
+        <Switch id="use-history" label="Use my request history" checked={useHistory} onChange={setUseHistory} />
+        {permissions.libraryWrite && (
+          <Disclosure title="Library destination" description="Used when you add a suggestion directly">
+            <div className="space-y-4">
+              <Field label="Quality profile">
+                <Select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
+                  <option value="">Library default</option>
+                  {options.data?.profiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.name}
+                    </option>
                   ))}
-                </ul>
-              </Card>
+                </Select>
+              </Field>
+              {[
+                { label: 'Movie folder', roots: options.data?.movieRoots ?? [], value: movieRootId, set: setMovieRootId },
+                { label: 'TV folder', roots: options.data?.tvRoots ?? [], value: tvRootId, set: setTvRootId },
+              ].map((folder) => folder.roots.length > 1 && (
+                <Field key={folder.label} label={folder.label}>
+                  <Select value={folder.value} onChange={(event) => folder.set(event.target.value)}>
+                    <option value="">Library default</option>
+                    {folder.roots.map((root) => (
+                      <option key={root.id} value={root.id}>
+                        {root.path}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ))}
+            </div>
+          </Disclosure>
+        )}
+        <div className="space-y-2">
+          <Button type="submit" className="w-full pointer-coarse:h-11" disabled={generating}>
+            <BusyLabel busy={generating}>Suggest titles</BusyLabel>
+          </Button>
+          {generateError && <p role="alert" className="text-[13px] text-destructive">{generateError}</p>}
+        </div>
+      </form>
+
+      <div className="min-w-0 space-y-10">
+        {generating ? (
+          <ResultsSkeleton />
+        ) : shown ? (
+          <section className="space-y-3">
+            <SectionHeader title="Suggestions" action={<span className="text-[12.5px] text-muted-foreground">{shown.model} · {relativeAge(shown.createdAt)}</span>} />
+            {(shown.warnings ?? []).length > 0 && <Callout tone="warning">{shown.warnings?.join(' ')}</Callout>}
+            {(shown.candidates ?? []).length === 0 ? (
+              <EmptyState compact title="No usable suggestions" description="Nothing the model returned matched a real title. Add a few more titles you like and try again." />
+            ) : (
+              <List>
+                {(shown.candidates ?? []).map((candidate, index) => (
+                  <CandidateRow
+                    key={`${shown.id}-${index}`}
+                    candidate={candidate}
+                    permissions={permissions}
+                    outcome={outcomes[`${shown.id}-${index}`]}
+                    busy={accepting.startsWith(`${shown.id}-${index}-`) ? (accepting.endsWith('add') ? 'add' : 'request') : null}
+                    disabled={accepting !== ''}
+                    onAccept={(action) => void accept(shown, candidate, index, action)}
+                  />
+                ))}
+              </List>
             )}
           </section>
-        </div>
+        ) : (
+          <EmptyState compact title="No suggestions yet" description="Name a few titles or genres you like, or lean on your request history, then ask for suggestions." />
+        )}
+        {historyList}
       </div>
     </div>
   )
+}
+
+function summary(recommendation: Recommendation) {
+  const parts = [...(recommendation.input.titles ?? []), ...(recommendation.input.genres ?? [])]
+  return parts.length > 0 ? parts.join(', ') : 'From request history'
 }
 
 // Runs store no artwork, so verified titles borrow the metadata poster proxy.
@@ -370,88 +257,136 @@ function candidatePoster(candidate: RecommendationCandidate) {
   return candidate.verified && candidate.provider === 'omdb' ? `/api/v1/movie-poster?imdbId=${encodeURIComponent(candidate.providerId)}` : ''
 }
 
-function CandidateCard({ candidate, recommendationId, index, busy, permissions, onAccept }: {
+function CandidateRow({ candidate, permissions, outcome, busy, disabled, onAccept }: {
   candidate: RecommendationCandidate
-  recommendationId: string
-  index: number
-  busy: string
   permissions: Permissions
+  outcome?: Outcome
+  busy: 'request' | 'add' | null
+  disabled: boolean
   onAccept: (action: 'request' | 'add') => void
 }) {
-  const actionBusy = (action: 'request' | 'add') => busy === `${recommendationId}-${index}-${action}`
-  const addBusy = actionBusy('add')
-  const requestBusy = actionBusy('request')
-  const canAct = permissions.requestsWrite || permissions.libraryWrite
+  // Library writers add directly; everyone else asks through a request.
+  const primary = permissions.libraryWrite ? 'add' : permissions.requestsWrite ? 'request' : null
   return (
-    <li>
-      <Card size="sm" className="h-full">
-        <CardContent className="h-full gap-4">
-          <div className="flex gap-4">
-            <Poster
-              src={candidatePoster(candidate)}
-              title={candidate.title}
-              kind={candidate.mediaType}
-              className={cn('w-20 shrink-0 self-start rounded-lg ring-1 ring-white/[0.08] sm:w-24', posterAspect(candidate.mediaType))}
-            />
-            <div className="min-w-0 flex-1 space-y-2">
-              <h3 className="text-[14.5px] leading-snug font-semibold">
-                {candidate.title}
-                {candidate.year > 0 && <span className="ml-2 font-normal text-muted-foreground tabular-nums">{candidate.year}</span>}
-              </h3>
-              <p className="flex flex-wrap items-center gap-2">
-                <MediaBadge type={candidate.mediaType} />
-                {candidate.verified ? (
-                  <Badge variant="success" title={`Confirmed as ${candidate.providerId} by ${candidate.provider || 'the metadata provider'}`}>
-                    <CheckCircle2 aria-hidden="true" />
-                    Verified
-                  </Badge>
-                ) : (
-                  <Badge variant="warning">
-                    <HelpCircle aria-hidden="true" />
-                    Unverified
-                  </Badge>
+    <li className="flex gap-4 px-4 py-4">
+      <Poster src={candidatePoster(candidate)} title={candidate.title} kind={candidate.mediaType} className={cn('w-14 shrink-0 self-start rounded-md', posterAspect(candidate.mediaType))} />
+      <div className="min-w-0 flex-1">
+        <p className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-[14px] font-medium">{candidate.title}</span>
+          {candidate.year > 0 && <span className="figures shrink-0 text-[13px] text-faint-foreground">{candidate.year}</span>}
+        </p>
+        <MediaKind type={candidate.mediaType} className="mt-0.5 text-[12.5px] text-muted-foreground" />
+        {candidate.reason && <p className="mt-1.5 max-w-prose text-[13px] leading-relaxed text-foreground/75">{candidate.reason}</p>}
+        {!candidate.verified && (
+          <p className="mt-1.5 text-[12.5px] text-faint-foreground">Not found in the metadata catalog{candidate.verification ? `: ${candidate.verification}` : ''}. Search for it manually from Requests.</p>
+        )}
+        {candidate.verified && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {outcome ? (
+              <span className="flex items-center gap-2 text-[13px] text-success">
+                {outcome.action === 'add' ? 'Added to the library' : 'Requested'}
+                {outcome.href && (
+                  <a href={outcome.href} className="rounded-sm font-medium text-foreground underline decoration-foreground/30 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                    {outcome.action === 'add' ? 'Open' : 'View'}
+                  </a>
                 )}
-              </p>
-              {candidate.reason && <p className="text-[13px] leading-relaxed text-muted-foreground">{candidate.reason}</p>}
-              {!candidate.verified && candidate.verification && <p className="text-xs text-faint-foreground">{candidate.verification}</p>}
-            </div>
-          </div>
-          {(candidate.accepted || canAct) && (
-            <div className="mt-auto flex flex-wrap items-center gap-2">
-              {candidate.accepted ? (
-                <Badge variant="success">Accepted</Badge>
-              ) : (
+              </span>
+            ) : candidate.accepted ? (
+              <span className="text-[13px] text-muted-foreground">Already accepted</span>
+            ) : (
+              primary && (
                 <>
-                  {permissions.requestsWrite && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!candidate.verified || requestBusy}
-                      title={candidate.verified ? undefined : 'Only titles confirmed by the metadata provider can be requested.'}
-                      onClick={() => onAccept('request')}
-                    >
-                      {requestBusy ? <Spinner className="text-current" /> : <Plus data-icon="inline-start" />}
-                      Request
-                    </Button>
-                  )}
-                  {permissions.libraryWrite && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!candidate.verified || addBusy}
-                      title={candidate.verified ? undefined : 'Only titles confirmed by the metadata provider can be added.'}
-                      onClick={() => onAccept('add')}
-                    >
-                      {addBusy ? <Spinner className="text-current" /> : <Plus data-icon="inline-start" />}
-                      Add to library
+                  <Button size="sm" variant="outline" disabled={disabled} onClick={() => onAccept(primary)} className="pointer-coarse:h-11">
+                    <BusyLabel busy={busy === primary}>{primary === 'add' ? 'Add to library' : 'Request'}</BusyLabel>
+                  </Button>
+                  {primary === 'add' && permissions.requestsWrite && (
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onAccept('request')} className="pointer-coarse:h-11">
+                      <BusyLabel busy={busy === 'request'}>Request instead</BusyLabel>
                     </Button>
                   )}
                 </>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+              )
+            )}
+          </div>
+        )}
+      </div>
     </li>
+  )
+}
+
+// Chips for short lists where commas can be part of a value, such as film titles.
+function TokenField({ label, name, values, onChange, placeholder, separator }: {
+  label: string
+  name: string
+  values: string[]
+  onChange: (values: string[]) => void
+  placeholder: string
+  separator?: string
+}) {
+  const [text, setText] = useState('')
+  const id = useId()
+  function commit(raw: string) {
+    const added = (separator ? raw.split(separator) : [raw]).map((value) => value.trim()).filter((value) => value && !values.includes(value))
+    if (added.length > 0) onChange([...values, ...added].slice(0, 10))
+    setText('')
+  }
+  return (
+    <Field label={label} htmlFor={id} aside={values.length > 0 && <span className="figures text-xs text-faint-foreground">{values.length}/10</span>}>
+      <div className={cn(fieldControl, 'flex min-h-9 flex-wrap items-center gap-1.5 px-1.5 py-1.5 focus-within:border-foreground/55 focus-within:ring-3 focus-within:ring-foreground/10')}>
+        {values.map((value) => (
+          <span key={value} className="inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-foreground/[0.08] pr-0.5 pl-2 text-[13px]">
+            <span className="truncate">{value}</span>
+            <button
+              type="button"
+              aria-label={`Remove ${value}`}
+              onClick={() => onChange(values.filter((item) => item !== value))}
+              className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground transition-colors outline-none hover:bg-foreground/[0.1] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-7"
+            >
+              <XIcon aria-hidden="true" className="size-3" />
+            </button>
+          </span>
+        ))}
+        <input
+          id={id}
+          name={name}
+          value={text}
+          disabled={values.length >= 10}
+          onChange={(event) => (separator && event.target.value.includes(separator) ? commit(event.target.value) : setText(event.target.value))}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && text.trim()) {
+              event.preventDefault()
+              commit(text)
+            } else if (event.key === 'Backspace' && !text && values.length > 0) {
+              onChange(values.slice(0, -1))
+            }
+          }}
+          onBlur={() => text.trim() && commit(text)}
+          placeholder={values.length === 0 ? placeholder : ''}
+          className="h-6 min-w-24 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-faint-foreground pointer-coarse:h-8"
+        />
+      </div>
+    </Field>
+  )
+}
+
+function ResultsSkeleton() {
+  return (
+    <div role="status" aria-busy="true">
+      <span className="sr-only">Loading suggestions</span>
+      <Skeleton className="mb-3 h-4 w-28" />
+      <List>
+        {[0, 1, 2, 3].map((row) => (
+          <li key={row} className="flex gap-4 px-4 py-4">
+            <Skeleton className="aspect-[2/3] w-14 shrink-0 rounded-md" />
+            <div className="flex-1 space-y-2 pt-0.5">
+              <Skeleton className="h-3.5 w-44" />
+              <Skeleton className="h-3 w-16" />
+              <Skeleton className="h-3 w-full max-w-md" />
+              <Skeleton className="h-3 w-3/4 max-w-sm" />
+            </div>
+          </li>
+        ))}
+      </List>
+    </div>
   )
 }
