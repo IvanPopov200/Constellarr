@@ -11,7 +11,7 @@ import { Poster } from '@/components/ui/poster'
 import { toast } from '@/components/ui/toast'
 import { api, errorMessage, isActiveJob, type Job } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-import { discoveryApi, isoDay, requestStatusLabel } from '@/lib/discovery-api'
+import { discoveryApi, isoDay, requestState } from '@/lib/discovery-api'
 import { formatBytes } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
@@ -232,7 +232,7 @@ function RequesterHome() {
       ) : (
         <Rail title="Your requests" count={mine.length} action={<SeeAll href="#requests">All requests</SeeAll>}>
           {mine.slice(0, 16).map((request) => (
-            <PosterCard key={request.id} className={railCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestStatusLabel(request.status)} onOpen={() => (window.location.hash = 'requests')} />
+            <PosterCard key={request.id} className={railCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => (window.location.hash = 'requests')} />
           ))}
         </Rail>
       )}
