@@ -4,11 +4,10 @@ import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
-import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
-import { MediaKind, StatusLabel } from '@/components/requests-shared'
-import { libraryHref, mediaStyles, posterAspect } from '@/components/requests-media'
+import { MediaKind, StatusLabel, Thumb } from '@/components/requests-shared'
+import { libraryHref, mediaStyles } from '@/components/requests-media'
 import { CalendarMonth } from '@/components/calendar-month'
 import { calendarState, discoveryApi, isoDay, useLive, type CalendarEntry, type MediaType } from '@/lib/discovery-api'
 
@@ -62,7 +61,8 @@ export function CalendarPage() {
       : { from: today, to: addDays(Number(span)), types }
   const { data, error, loading, stale, reload } = useLive(JSON.stringify(query), (signal) => discoveryApi.calendar(query, signal), 60_000)
 
-  const entries = useMemo(() => data?.entries ?? [], [data])
+  // Filtered here too: chips respond before the refetch lands, and the API reads no types as every type.
+  const entries = useMemo(() => (data?.entries ?? []).filter((entry) => types.includes(entry.mediaType)), [data, types])
   const groups = useMemo(() => groupByDay(entries), [entries])
   const unavailable = new Set((data?.sources ?? []).filter((source) => !source.available).map((source) => source.mediaType))
   const shownTypes = allTypes.filter((type) => !unavailable.has(type))
@@ -88,8 +88,8 @@ export function CalendarPage() {
         }
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-start">
           <Segmented
             label="Calendar view"
             value={view}
@@ -109,23 +109,20 @@ export function CalendarPage() {
             </Select>
           ) : (
             <div className="flex items-center gap-1">
+              <Button variant="outline" size="sm" disabled={month === today.slice(0, 7)} onClick={() => goToMonth(0)} className="mr-1 pointer-coarse:h-11">
+                Today
+              </Button>
               <Button variant="ghost" size="icon-sm" aria-label="Previous month" onClick={() => goToMonth(-1)} className="pointer-coarse:size-11">
                 <ChevronLeft />
               </Button>
-              <h2 aria-live="polite" className="figures min-w-32 text-center text-[14px] font-semibold">
-                {parseDay(`${month}-01`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-              </h2>
               <Button variant="ghost" size="icon-sm" aria-label="Next month" onClick={() => goToMonth(1)} className="pointer-coarse:size-11">
                 <ChevronRight />
-              </Button>
-              <Button variant="outline" size="sm" disabled={month === today.slice(0, 7)} onClick={() => goToMonth(0)} className="ml-1 pointer-coarse:h-11">
-                Today
               </Button>
             </div>
           )}
         </div>
         {shownTypes.length > 1 && (
-          <div role="group" aria-label="Media types" className="flex items-center gap-1">
+          <div role="group" aria-label="Media types" className="flex items-center gap-1 sm:ml-auto">
             {shownTypes.map((type) => {
               const active = types.includes(type)
               return (
@@ -136,7 +133,7 @@ export function CalendarPage() {
                   onClick={() => setTypes((current) => (active ? current.filter((value) => value !== type) : [...current, type]))}
                   className={cn(
                     'inline-flex h-8 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] motion-reduce:active:scale-100 pointer-coarse:h-11',
-                    active ? 'bg-foreground/[0.09] text-foreground hover:bg-foreground/[0.12]' : 'text-faint-foreground hover:bg-foreground/[0.04] hover:text-muted-foreground',
+                    active ? 'bg-foreground/[0.09] text-foreground hover:bg-foreground/[0.12]' : 'text-faint-foreground hover:text-muted-foreground',
                   )}
                 >
                   <span aria-hidden="true" className={cn('size-2 rounded-full transition-opacity', mediaStyles[type].dot, !active && 'opacity-30')} />
@@ -152,11 +149,16 @@ export function CalendarPage() {
 
       {view === 'month' ? (
         <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-          <CalendarMonth month={month} entries={entries} selectedDay={selectedDay} onSelectDay={setSelectedDay} today={today} busy={loading || stale} />
-          <section aria-live="polite" className="lg:sticky lg:top-20 lg:self-start">
+          <div className="min-w-0 space-y-3">
+            <h2 aria-live="polite" className="text-[20px] font-semibold tracking-[-0.015em]">
+              {parseDay(`${month}-01`).toLocaleDateString(undefined, { month: 'long', ...(month.slice(0, 4) !== today.slice(0, 4) && { year: 'numeric' }) })}
+            </h2>
+            <CalendarMonth month={month} entries={entries} selectedDay={selectedDay} onSelectDay={setSelectedDay} today={today} busy={loading || stale} />
+          </div>
+          <section aria-live="polite" className="lg:sticky lg:top-20 lg:self-start lg:pt-10">
             <h2 className="text-[14px] font-semibold">
               {parseDay(selectedDay).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
-              {selectedDay === today && <span className="ml-2 font-medium text-signal">Today</span>}
+              {selectedDay === today && <span className="ml-2 font-medium text-muted-foreground">Today</span>}
             </h2>
             {selectedEntries.length > 0 ? (
               <ul className="mt-2 -mx-2">
@@ -209,7 +211,7 @@ function Agenda({ groups, today, dimmed }: { groups: { date: string; entries: Ca
               <h3 className="sticky top-14 z-10 flex items-baseline gap-2 bg-background py-2 sm:static sm:flex-col sm:gap-0 sm:bg-transparent sm:py-1.5">
                 <span className="figures text-[15px] font-semibold sm:text-[22px] sm:leading-none sm:tracking-[-0.02em]">{date.getDate()}</span>
                 <span className="text-[13px] text-muted-foreground sm:mt-1 sm:text-[12px]">{date.toLocaleDateString(undefined, { weekday: 'short' })}</span>
-                {relative && <span className="text-[12px] font-medium text-signal">{relative}</span>}
+                {relative && <span className="text-[12px] font-medium text-foreground">{relative}</span>}
               </h3>
               <ul className="-mx-2">
                 {group.entries.map((entry) => (
@@ -236,7 +238,7 @@ function EntryRow({ entry, today }: { entry: CalendarEntry; today: string }) {
   const state = calendarState(entry, today)
   const body = (
     <>
-      <Poster src={entry.poster} title={entry.title} kind={entry.mediaType} className={cn('w-8 shrink-0 rounded-[4px]', posterAspect(entry.mediaType))} />
+      <Thumb src={entry.poster} title={entry.title} kind={entry.mediaType} className="w-8 rounded-[4px]" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-[14px] font-medium">{entry.title}</p>
         <MediaKind type={entry.mediaType} label={detail} className="figures max-w-full text-[12.5px] text-muted-foreground" />
