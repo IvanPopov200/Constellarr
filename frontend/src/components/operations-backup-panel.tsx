@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { CheckIcon, CircleCheckIcon, DownloadIcon, Trash2Icon, UploadIcon, XIcon } from 'lucide-react'
+import { CheckIcon, CircleCheckIcon, DatabaseBackupIcon, DownloadIcon, LoaderCircleIcon, Trash2Icon, UploadIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -35,6 +35,8 @@ function formatDate(iso: string) {
 
 type Draft = { scheduleEnabled: boolean; intervalHours: number | null; retentionCount: number | null }
 
+const Saving = () => <span className="inline-flex items-center gap-2"><Spinner className="size-3.5" />Saving…</span>
+
 export function BackupPanel() {
   const { can } = useAuth()
   // Restoring replaces accounts, sessions and stored credentials, so it needs full administration.
@@ -43,41 +45,50 @@ export function BackupPanel() {
   const [config, setConfig] = useState<BackupConfig | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [loadError, setLoadError] = useState('')
+  const [configError, setConfigError] = useState('')
+  const [attempt, setAttempt] = useState({ list: 0, config: 0 })
   const [busy, setBusy] = useState<'create' | 'import' | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [restoring, setRestoring] = useState<Backup | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const reload = useCallback(async (signal?: AbortSignal) => {
-    try {
-      setBackups(await operationsApi.backups(signal))
-      setLoadError('')
-    } catch (cause) {
-      if (!signal?.aborted) setLoadError(errorMessage(cause))
-    }
-  }, [])
+  useEffect(() => {
+    const controller = new AbortController()
+    operationsApi
+      .backups(controller.signal)
+      .then((list) => {
+        setBackups(list)
+        setLoadError('')
+      })
+      .catch((cause) => !controller.signal.aborted && setLoadError(errorMessage(cause)))
+    return () => controller.abort()
+  }, [attempt.list])
 
   useEffect(() => {
     const controller = new AbortController()
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set only after the fetch settles
-    void reload(controller.signal)
     operationsApi
       .backupConfig(controller.signal)
       .then((saved) => {
         setConfig(saved)
         setDraft(saved)
+        setConfigError('')
       })
-      .catch((cause) => !controller.signal.aborted && setLoadError(errorMessage(cause)))
+      .catch((cause) => !controller.signal.aborted && setConfigError(errorMessage(cause)))
     return () => controller.abort()
-  }, [reload])
+  }, [attempt.config])
+
+  const refreshList = () =>
+    operationsApi.backups().then(setBackups, (cause) => toast(`Couldn't refresh the backup list. ${errorMessage(cause)}`, { tone: 'error' }))
 
   async function run(action: 'create' | 'import', task: () => Promise<Backup>, done: string) {
     setBusy(action)
     try {
       const backup = await task()
+      setBackups((current) => [backup, ...(current ?? []).filter((entry) => entry.id !== backup.id)])
       toast(`${done} · ${formatBytes(backup.bytes)}`, { tone: 'success' })
-      await reload()
+      // Retention may have removed older backups on the server.
+      void refreshList()
     } catch (cause) {
       toast(errorMessage(cause), { tone: 'error' })
     } finally {
@@ -87,7 +98,7 @@ export function BackupPanel() {
 
   async function saveSchedule(event: FormEvent) {
     event.preventDefault()
-    if (!draft || draft.intervalHours === null || draft.retentionCount === null) return
+    if (!draft || draft.intervalHours === null || draft.retentionCount === null || saving) return
     setSaving(true)
     setSaveError('')
     try {
@@ -103,7 +114,7 @@ export function BackupPanel() {
   }
 
   if (!backups) {
-    return loadError ? <ErrorNote onRetry={() => void reload()}>{loadError}</ErrorNote> : <SkeletonRows rows={3} label="Loading backups" />
+    return loadError ? <ErrorNote onRetry={() => setAttempt({ ...attempt, list: attempt.list + 1 })}>{loadError}</ErrorNote> : <SkeletonRows rows={3} label="Loading backups" />
   }
 
   const incomplete = draft !== null && (draft.intervalHours === null || draft.retentionCount === null)
@@ -114,11 +125,11 @@ export function BackupPanel() {
       <section aria-label="Backups" className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button disabled={busy !== null} onClick={() => void run('create', operationsApi.createBackup, 'Backup created')}>
-            {busy === 'create' && <Spinner className="text-current" />}
+            {busy === 'create' ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <DatabaseBackupIcon data-icon="inline-start" />}
             Back up now
           </Button>
           <Button variant="outline" disabled={busy !== null} onClick={() => fileInput.current?.click()}>
-            {busy === 'import' ? <Spinner className="text-current" /> : <UploadIcon data-icon="inline-start" />}
+            {busy === 'import' ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <UploadIcon data-icon="inline-start" />}
             Import archive
           </Button>
           <input
@@ -146,10 +157,10 @@ export function BackupPanel() {
           <List>
             {busy === 'create' && (
               <ListRow
-                className="animate-in fade-in-0 duration-200"
+                className="animate-in fade-in-0 duration-200 motion-reduce:animate-none"
                 title="Backing up…"
                 subtitle="Writing the database dump and checksums"
-                trailing={<Skeleton className="h-8 w-20" />}
+                trailing={<Spinner />}
               />
             )}
             {backups.map((backup) => (
@@ -170,8 +181,9 @@ export function BackupPanel() {
         </p>
       </section>
 
-      {draft && config && (
-        <form onSubmit={saveSchedule}>
+      {draft && config ? (
+        // Focused fields scroll clear of the sticky SaveBar and the phone tab bar.
+        <form onSubmit={saveSchedule} className="[&_input]:scroll-mb-44">
           <SettingsSection title="Schedule" description={config.scheduleEnabled ? `Every ${config.intervalHours} hours.` : 'Off. Back up manually.'}>
             <Switch
               id="backup-schedule"
@@ -191,9 +203,9 @@ export function BackupPanel() {
           </SettingsSection>
           <SaveBar
             dirty={dirty}
-            saving={saving}
-            disabled={incomplete}
-            status={saveError ? <span role="alert" className="text-destructive">{saveError}</span> : undefined}
+            disabled={incomplete || saving}
+            // SaveBar's own spinner widens the Save button, so the busy state goes in the status line.
+            status={saving ? <Saving /> : saveError ? <span role="alert" className="text-destructive">{saveError}</span> : dirty ? 'Unsaved changes' : undefined}
             saveLabel="Save schedule"
             onDiscard={() => {
               setDraft(config)
@@ -201,9 +213,21 @@ export function BackupPanel() {
             }}
           />
         </form>
+      ) : (
+        <SettingsSection title="Schedule">
+          {configError ? (
+            <ErrorNote onRetry={() => setAttempt({ ...attempt, config: attempt.config + 1 })}>Couldn't load the backup schedule. {configError}</ErrorNote>
+          ) : (
+            <div role="status" aria-busy="true" className="space-y-4">
+              <span className="sr-only">Loading the backup schedule</span>
+              <Skeleton className="h-5 w-48" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          )}
+        </SettingsSection>
       )}
 
-      {restoring && <RestoreDialog backup={restoring} onClose={() => setRestoring(null)} onRestored={() => void reload()} />}
+      {restoring && <RestoreDialog backup={restoring} onClose={() => setRestoring(null)} onRestored={() => void refreshList()} />}
     </div>
   )
 }
@@ -212,10 +236,11 @@ function BackupRow({ backup, canRestore, disabled, onRestore, onDeleted }: { bac
   const details = [originLabels[backup.origin], formatBytes(backup.bytes), backup.verified && 'verified'].filter(Boolean).join(' · ')
   return (
     <ListRow
+      className={cn(backup.problem && '[&_.truncate]:whitespace-normal')}
       title={<span className="figures">{formatDate(backup.createdAt)}</span>}
       subtitle={
         backup.problem ? (
-          <span className="text-destructive" title={backup.problem}>Damaged: {backup.problem}</span>
+          <span className="text-destructive">Damaged: {backup.problem}</span>
         ) : (
           <span className="figures" title={backup.id}>{details}</span>
         )
@@ -281,6 +306,7 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
         await operationsApi.status()
         await refreshAuth()
         onRestored()
+        setError('')
         setPhase('done')
         return
       } catch {
@@ -296,6 +322,8 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
     if (!plan || blocked || phrase.trim().toLowerCase() !== 'restore') return
     setPhase('restoring')
     setError('')
+    const startedAt = () => operationsApi.status().then((status) => status.startedAt, () => null)
+    const before = await startedAt()
     try {
       const restored = await operationsApi.restore(backup.id)
       setResult(restored)
@@ -303,11 +331,11 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
       onRestored()
       setPhase('done')
     } catch (cause) {
+      // The automatic restart can swallow the response; a server that is gone or started again means the restore went through.
+      const after = await startedAt()
+      if (plan.autoRestart && (after === null || after !== before)) return await reconnect()
       setError(errorMessage(cause))
-      // A failure after submission may be the automatic restart; wait only when the server is really gone.
-      const gone = plan.autoRestart && (await operationsApi.status().then(() => false, () => true))
-      if (gone) await reconnect()
-      else setPhase('confirm')
+      setPhase('confirm')
     }
   }
 
@@ -327,18 +355,26 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
       open
       onClose={busy ? () => undefined : onClose}
       size="sm"
-      title={phase === 'done' && result ? 'Database restored' : 'Restore this backup?'}
+      title={phase !== 'done' ? 'Restore this backup?' : error ? 'Server is not back yet' : result ? 'Database restored' : 'Server restarted'}
       description={`${formatDate(backup.createdAt)} · ${originLabels[backup.origin]} · ${formatBytes(backup.bytes)}`}
       footer={
         phase === 'done' ? (
           <Button onClick={onClose}>Done</Button>
         ) : (
           <>
-            {blocked && <p className="mr-auto text-[13px] text-destructive">Can't restore: {blocked.charAt(0).toLowerCase() + blocked.slice(1)}.</p>}
+            <p role={error ? 'alert' : 'status'} className={cn('mr-auto min-h-5 min-w-0 basis-full text-[13px] sm:basis-auto sm:flex-1', blocked || error ? 'text-destructive' : 'text-muted-foreground')}>
+              {blocked
+                ? `Can't restore: ${blocked.charAt(0).toLowerCase() + blocked.slice(1)}.`
+                : phase === 'restoring'
+                  ? 'Restoring…'
+                  : phase === 'reconnecting'
+                    ? 'Waiting for the server to restart…'
+                    : plan && error}
+            </p>
             <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
             <Button type="submit" form="restore-form" variant="destructive" disabled={!plan || Boolean(blocked) || busy || phrase.trim().toLowerCase() !== 'restore'}>
-              {busy && <Spinner className="text-current" />}
-              {phase === 'reconnecting' ? 'Reconnecting…' : 'Restore database'}
+              <span className={cn(busy && 'invisible')}>Restore database</span>
+              {busy && <Spinner className="absolute text-current" />}
             </Button>
           </>
         )
@@ -356,6 +392,7 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
               </span>
             </p>
           )}
+          {!result && !error && <p>The server restarted before it answered, so the restore most likely finished. Check your library, and restore the rollback copy from the list if something is wrong.</p>}
           {(result?.notes ?? []).map((note) => <p key={note} className="text-muted-foreground">{note}</p>)}
           {error && <ErrorNote>{error}</ErrorNote>}
         </div>
@@ -390,10 +427,9 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
             <p className="text-muted-foreground">{plan.backup.included.join(', ')}.</p>
             {plan.backup.excluded.length > 0 && <p className="mt-1.5 text-faint-foreground">Not included: {plan.backup.excluded.join(', ')}.</p>}
           </Disclosure>
-          {error && <ErrorNote>{error}</ErrorNote>}
           {!blocked && (
             <Field label={<>Type <span className="font-mono text-foreground">restore</span> to confirm</>} htmlFor="restore-confirm">
-              <Input id="restore-confirm" value={phrase} autoComplete="off" autoCapitalize="off" spellCheck={false} disabled={busy} onChange={(event) => setPhrase(event.target.value)} />
+              <Input id="restore-confirm" autoFocus value={phrase} autoComplete="off" autoCapitalize="off" spellCheck={false} disabled={busy} onChange={(event) => setPhrase(event.target.value)} />
             </Field>
           )}
         </form>
