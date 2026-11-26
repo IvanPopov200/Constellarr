@@ -48,6 +48,7 @@ small kind markers such as calendar dots and fallback posters only.
 
 - Primary buttons are white on black; secondary actions are `outline` or
   `ghost`. One primary action per view. Buttons scale slightly when pressed.
+  `busy` hides the label under a spinner so the button keeps its width.
 - Tabs are text with a 2px underline; counts are tabular figures beside the
   label. `Segmented` is a filled pill control for view modes and quick filters.
 - Posters have an 8px radius and a subtle lift on hover. Missing artwork becomes
@@ -62,15 +63,27 @@ small kind markers such as calendar dots and fallback posters only.
   sections. One `SaveBar` per page or form, not per section.
 - The backend status appears in the header only when something is wrong.
 - `List`/`ListRow` (`ui/list`) are grouped rows with hairlines; use them instead
-  of a `Card` stripped of its padding.
+  of a `Card` stripped of its padding. Rows truncate to one line; `wrap` lets
+  alerts and failures be read in full.
+- `SearchInput` (`ui/search-input`) is every search field: leading icon, clear
+  button, Escape to clear, and a spinner while results load.
+- `ToggleChip` (`ui/toggle-chip`) is a pill for one option of a multi-select
+  filter, with a kind dot or a check when pressed.
+- `Menu`/`MenuItem` (`ui/menu`) hold secondary actions behind a button on a
+  popover surface; destructive items are red.
+- `Avatar` (`ui/avatar`) is initials in a circle for people and artists.
+- `StatusLabel` (`ui/status`) renders the status vocabulary below: text in its
+  tone, with a pulsing dot for live work.
 - `ConfirmDialog` (`ui/confirm`) guards consequential actions and keeps the error
   visible if the action fails. `toast()` (`ui/toast`) confirms that an action
-  happened, or says why it did not; errors stay until dismissed.
+  happened, or says why it did not; errors stay until dismissed. A `pending`
+  toast stays until its id is passed again with the result.
 - `NumberInput` (`ui/number-input`) lets people clear or partially type a value;
   never coerce with `Number(value) || 0` on each keystroke.
 - `SkeletonRows` and `SkeletonPosters` stand in for lists and grids while loading.
 - Dialogs become bottom sheets on phones and anchor near the top on larger
-  screens so they never jump as content loads.
+  screens so they never jump as content loads. Closing one returns focus to
+  whatever opened it.
 
 ## Status vocabulary
 
