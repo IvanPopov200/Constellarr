@@ -46,15 +46,17 @@ const tones = {
   danger: { icon: CircleAlertIcon, className: "border-l-destructive text-destructive" },
 }
 
-// Inline note set against a coloured rule, like a margin note. Danger callouts announce as alerts; the rest as status.
+// Inline note with a coloured rule. Danger callouts announce as alerts; pass live for other messages that appear in response to an action.
 function Callout({
   tone = "info",
   title,
   action,
   icon,
+  live = false,
   className,
   children,
 }: {
+  live?: boolean
   tone?: keyof typeof tones
   title?: React.ReactNode
   action?: React.ReactNode
@@ -65,7 +67,7 @@ function Callout({
   const Icon = icon ?? tones[tone].icon
   return (
     <div
-      role={tone === "danger" ? "alert" : "status"}
+      role={tone === "danger" ? "alert" : live ? "status" : undefined}
       className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-border border-l-2 bg-card py-2.5 pr-3 pl-3.5 text-[13px] leading-relaxed", tones[tone].className, className)}
     >
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -112,4 +114,38 @@ function Skeleton({ className }: { className?: string }) {
   return <div aria-hidden="true" className={cn("skeleton rounded-md", className)} />
 }
 
-export { EmptyState, Callout, ErrorNote, LoadingState, Spinner, Skeleton }
+// Placeholder rows shaped like List rows.
+function SkeletonRows({ rows = 4, label = "Loading", className }: { rows?: number; label?: string; className?: string }) {
+  return (
+    <div role="status" aria-busy="true" className={cn("divide-y divide-border overflow-hidden rounded-xl border border-border bg-card", className)}>
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, index) => (
+        <div key={index} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+          <Skeleton className="size-9 rounded-lg" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3 w-2/5" />
+            <Skeleton className="h-2.5 w-3/5" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Placeholder poster grid; square for album art.
+function SkeletonPosters({ count = 12, square = false, label = "Loading", className }: { count?: number; square?: boolean; label?: string; className?: string }) {
+  return (
+    <div role="status" aria-busy="true" className={cn("grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-x-3 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-x-4 sm:gap-y-7", className)}>
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index}>
+          <Skeleton className={cn("w-full rounded-lg", square ? "aspect-square" : "aspect-[2/3]")} />
+          <Skeleton className="mt-2.5 h-3 w-3/4" />
+          <Skeleton className="mt-1.5 h-2.5 w-1/3" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export { EmptyState, Callout, ErrorNote, LoadingState, Spinner, Skeleton, SkeletonRows, SkeletonPosters }

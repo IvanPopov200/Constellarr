@@ -52,8 +52,14 @@ function Tabs<T extends string>({
   className?: string
 }) {
   const current = Math.max(0, items.findIndex((item) => item.id === value))
+  const listRef = React.useRef<HTMLDivElement>(null)
+  // Keep the active tab visible when the row scrolls horizontally on narrow screens.
+  React.useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [value])
   return (
     <div
+      ref={listRef}
       role="tablist"
       aria-label={label}
       onKeyDown={(event) => moveFocus(event, items.length, current, (index) => onChange(items[index].id))}
@@ -170,7 +176,7 @@ function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             className={cn(
               "inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-[13px]",
+              size === "sm" ? "h-6 px-2 text-xs pointer-coarse:h-9" : "h-7 px-2.5 text-[13px] pointer-coarse:h-10",
               option.iconOnly && (size === "sm" ? "w-6 px-0" : "w-7 px-0 pointer-coarse:size-10"),
               active ? "bg-foreground/[0.14] text-foreground shadow-[0_1px_2px_rgb(0_0_0/40%)]" : "text-muted-foreground hover:text-foreground",
             )}

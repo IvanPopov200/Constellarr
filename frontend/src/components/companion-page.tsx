@@ -10,7 +10,8 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
-import { Confirm, ExpiryBadge, LoadingRows } from '@/components/users-shared'
+import { ExpiryBadge, LoadingRows } from '@/components/users-shared'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { errorMessage } from '@/lib/api'
 import { authApi, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -398,7 +399,7 @@ export function CompanionPage() {
                         {token.permissions.length ? token.permissions.map(capabilityLabel).join(' · ') : 'No permissions'}
                       </p>
                     </div>
-                    <Confirm
+                    <ConfirmDialog
                       trigger={
                         <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" aria-label={`Revoke ${label}`}>
                           Revoke

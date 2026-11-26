@@ -1,81 +1,11 @@
-import { useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
-import { AlertDialog } from 'radix-ui'
-import { TriangleAlertIcon } from 'lucide-react'
+import { type FormEvent, type ReactNode } from 'react'
 import { FormError } from '@/components/auth-gate'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Skeleton, Spinner } from '@/components/ui/feedback'
 import { cn } from 'cn'
-import { errorMessage } from '@/lib/api'
 import { expiryLabel } from '@/lib/companion'
-
-export function Confirm({ trigger, title, description, confirmLabel, onConfirm }: {
-  trigger: ReactNode
-  title: string
-  description: string
-  confirmLabel: string
-  onConfirm: () => Promise<unknown>
-}) {
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  async function confirm(event: MouseEvent) {
-    event.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      await onConfirm()
-      setOpen(false)
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <AlertDialog.Root
-      open={open}
-      onOpenChange={next => {
-        if (busy) return
-        setOpen(next)
-        if (!next) setError('')
-      }}
-    >
-      <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
-      <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-50 bg-[#030407]/70 backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border-strong bg-popover p-6 text-popover-foreground shadow-overlay outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none">
-          <div className="flex items-start gap-4">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-destructive/12 text-destructive ring-1 ring-destructive/25 ring-inset">
-              <TriangleAlertIcon aria-hidden="true" className="size-5" />
-            </span>
-            <div className="min-w-0 space-y-1.5">
-              <AlertDialog.Title className="font-heading text-base font-semibold tracking-[-0.01em]">{title}</AlertDialog.Title>
-              <AlertDialog.Description className="text-[13px] leading-relaxed text-muted-foreground">{description}</AlertDialog.Description>
-            </div>
-          </div>
-          <FormError message={error} className="mt-4" />
-          <div className="mt-6 flex flex-wrap justify-end gap-2">
-            <AlertDialog.Cancel asChild>
-              <Button variant="outline" disabled={busy}>
-                Cancel
-              </Button>
-            </AlertDialog.Cancel>
-            <AlertDialog.Action asChild>
-              <Button variant="destructive" disabled={busy} onClick={confirm}>
-                {busy && <Spinner className="text-current" />}
-                {busy ? 'Working…' : confirmLabel}
-              </Button>
-            </AlertDialog.Action>
-          </div>
-        </AlertDialog.Content>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
-  )
-}
 
 // Skeleton rows shaped like the list rows they stand in for.
 export function LoadingRows({ label, rows = 3 }: { label: string; rows?: number }) {

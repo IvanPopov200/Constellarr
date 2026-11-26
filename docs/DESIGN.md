@@ -61,6 +61,30 @@ small kind markers such as calendar dots and fallback posters only.
   title and one-line note on the left, controls on the right, hairline between
   sections. One `SaveBar` per page or form, not per section.
 - The backend status appears in the header only when something is wrong.
+- `List`/`ListRow` (`ui/list`) are grouped rows with hairlines; use them instead
+  of a `Card` stripped of its padding.
+- `ConfirmDialog` (`ui/confirm`) guards consequential actions and keeps the error
+  visible if the action fails. `toast()` (`ui/toast`) confirms that an action
+  happened, or says why it did not; errors stay until dismissed.
+- `NumberInput` (`ui/number-input`) lets people clear or partially type a value;
+  never coerce with `Number(value) || 0` on each keystroke.
+- `SkeletonRows` and `SkeletonPosters` stand in for lists and grids while loading.
+- Dialogs become bottom sheets on phones and anchor near the top on larger
+  screens so they never jump as content loads.
+
+## Status vocabulary
+
+Movies, series, episodes, and albums use the same words and tones everywhere:
+
+| State | Label | Tone |
+| --- | --- | --- |
+| File present | Downloaded (usually no badge) | neutral |
+| Monitored, released, no file | Missing | `signal` |
+| Monitored, not yet released | Coming soon | neutral, with the date |
+| Transfer or import running | Downloading 42% / Importing | `signal`, live |
+| Better release wanted | Upgrade wanted | `info` |
+| Not monitored | Unmonitored | faint |
+| Failed | Failed — with the reason | `destructive` |
 
 ## Information architecture
 

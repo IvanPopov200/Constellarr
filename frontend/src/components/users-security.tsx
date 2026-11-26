@@ -11,7 +11,8 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { FormError } from '@/components/auth-gate'
-import { Avatar, Confirm, FormDialog, ExpiryBadge, LoadingRows } from '@/components/users-shared'
+import { Avatar, FormDialog, ExpiryBadge, LoadingRows } from '@/components/users-shared'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionLabel, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -297,7 +298,7 @@ function Tokens() {
                     {token.permissions.length === 0 && <span className="text-xs text-muted-foreground">No permissions</span>}
                   </div>
                 </div>
-                <Confirm
+                <ConfirmDialog
                   trigger={
                     <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
                       Revoke

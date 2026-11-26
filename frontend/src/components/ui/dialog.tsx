@@ -47,7 +47,8 @@ function DialogShell({
             "fixed z-50 flex flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-overlay outline-none motion-reduce:animate-none",
             sheet
               ? "inset-y-0 right-0 w-full rounded-l-xl duration-300 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:animate-in data-[state=open]:slide-in-from-right max-sm:rounded-none sm:inset-y-2 sm:right-2 sm:w-[calc(100vw-1rem)] sm:rounded-xl"
-              : "top-1/2 left-1/2 max-h-[min(90dvh,960px)] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97]",
+              // Phones get a bottom sheet; larger screens anchor near the top so content changes never make the dialog jump.
+              : "inset-x-0 bottom-0 max-h-[92dvh] w-full rounded-t-2xl pb-[env(safe-area-inset-bottom)] duration-300 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom sm:inset-x-auto sm:bottom-auto sm:top-[max(1.5rem,8dvh)] sm:left-1/2 sm:max-h-[min(84dvh,960px)] sm:w-[calc(100vw-3rem)] sm:-translate-x-1/2 sm:rounded-2xl sm:pb-0 sm:duration-200 sm:data-[state=closed]:slide-out-to-bottom-0 sm:data-[state=closed]:fade-out-0 sm:data-[state=closed]:zoom-out-[0.98] sm:data-[state=open]:slide-in-from-bottom-2 sm:data-[state=open]:fade-in-0 sm:data-[state=open]:zoom-in-[0.98]",
             sizes[size],
             className,
           )}

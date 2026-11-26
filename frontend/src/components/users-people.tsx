@@ -8,7 +8,8 @@ import { Callout, EmptyState, ErrorNote, Spinner } from '@/components/ui/feedbac
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Toolbar } from '@/components/ui/page'
-import { Avatar, Confirm, FormDialog, LoadingRows } from '@/components/users-shared'
+import { Avatar, FormDialog, LoadingRows } from '@/components/users-shared'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { errorMessage } from '@/lib/api'
 import { authApi, type AuthUser, type Role } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -332,7 +333,7 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
                   {person.id !== currentUserId && (
                     <>
                       {person.active ? (
-                        <Confirm
+                        <ConfirmDialog
                           trigger={
                             <Button variant="ghost" size="sm" disabled={pendingId === person.id}>
                               {pendingId === person.id && <Spinner className="text-current" />}
@@ -356,7 +357,7 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
                       <Button variant="ghost" size="sm" onClick={() => setResetting(person)}>
                         Reset password
                       </Button>
-                      <Confirm
+                      <ConfirmDialog
                         trigger={
                           <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
                             Delete

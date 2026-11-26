@@ -10,7 +10,8 @@ import { Callout, EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Toolbar } from '@/components/ui/page'
-import { Confirm, FormDialog, LoadingRows } from '@/components/users-shared'
+import { FormDialog, LoadingRows } from '@/components/users-shared'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionGroup, permissionLabel, type Role } from '@/lib/auth-api'
 
@@ -254,7 +255,7 @@ export function UsersRoles() {
                       {role.builtin ? 'View' : 'Edit'}
                     </Button>
                     {!role.builtin && (
-                      <Confirm
+                      <ConfirmDialog
                         trigger={
                           <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
                             Delete

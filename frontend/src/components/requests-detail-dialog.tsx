@@ -13,7 +13,7 @@ import { SectionHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { DeliveryProgress, RequestStatusBadge } from '@/components/requests-shared'
 import { libraryHref } from '@/components/requests-media'
-import { Confirm } from '@/components/users-shared'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import {
@@ -217,7 +217,7 @@ export function RequestDetailDialog({ id, canApprove, permissions, onClose, onCh
             </Button>
           )}
           {canCancel && (
-            <Confirm
+            <ConfirmDialog
               trigger={
                 <Button variant="destructive" size="sm" disabled={busy !== null}>
                   <XCircle data-icon="inline-start" />
