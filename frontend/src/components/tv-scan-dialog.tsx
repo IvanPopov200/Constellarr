@@ -1,71 +1,99 @@
-import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, FolderSearchIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CheckIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
-import { Field } from '@/components/ui/field'
+import { Disclosure } from '@/components/ui/disclosure'
+import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { ListCard } from '@/components/tv-ui'
+import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
-import { splitList } from '@/components/tv-shared'
+import { fileName, folderLabel, splitList } from '@/components/tv-shared'
+import { useReturnFocus } from '@/components/tv-dialog'
 import { tvApi, type RootFolder, type ScanCandidate, type Series } from '@/lib/tv-api'
+import { cn } from 'cn'
 
 type Draft = { seriesId: string; season: string; episodes: string }
 
+// A parsed season 0 with episode numbers is a special; season 0 without them means the parser found no season.
 function draftFor(candidate: ScanCandidate): Draft {
+  const episodes = candidate.episodes ?? []
   return {
-    seriesId: '',
-    season: candidate.season > 0 ? String(candidate.season) : '1',
-    episodes: (candidate.episodes ?? []).join(', '),
+    seriesId: candidate.matchedSeriesId ?? '',
+    season: candidate.season > 0 || episodes.length > 0 ? String(candidate.season) : '',
+    episodes: episodes.join(', '),
   }
 }
 
+function parseDraft(draft: Draft) {
+  const season = draft.season.trim() === '' ? NaN : Number(draft.season)
+  const episodes = splitList(draft.episodes).map(Number).filter((value) => Number.isInteger(value) && value > 0)
+  if (!draft.seriesId) return 'Choose the series.'
+  if (!Number.isInteger(season) || season < 0) return 'Enter a season (0 for specials).'
+  if (episodes.length === 0) return 'Enter the episode numbers.'
+  return { seriesId: draft.seriesId, season, episodes }
+}
+
+// Season and episode fields keep a visible S / E marker once they hold a value.
+function Prefixed({ prefix, children }: { prefix: string; children: ReactNode }) {
+  return (
+    <span className="relative block">
+      <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[13px] text-faint-foreground">
+        {prefix}
+      </span>
+      {children}
+    </span>
+  )
+}
+
+// The backend reports files it already owns as an error string; they are information, not failures.
+const inLibrary = (candidate: ScanCandidate) => /already in the library/i.test(candidate.error ?? '')
+
 export function ScanDialog({
+  open,
   active,
   series,
   roots,
-  importMode,
   onClose,
   onImported,
 }: {
+  open: boolean
   active: boolean
   series: Series[]
   roots: RootFolder[]
-  importMode: string
   onClose: () => void
   onImported: (series: Series) => void
 }) {
-  const [rootId, setRootId] = useState(roots[0]?.id ?? '')
+  const [chosenRoot, setRootId] = useState('')
+  // Roots can arrive after the dialog opens, so the first one stays the default until someone picks.
+  const rootId = chosenRoot || roots[0]?.id || ''
   const [candidates, setCandidates] = useState<ScanCandidate[] | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
-  const [importedPaths, setImportedPaths] = useState<Record<string, string>>({})
+  const [imported, setImported] = useState<Record<string, string>>({})
+  const [importing, setImporting] = useState<Set<string>>(new Set())
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
   const [scanning, setScanning] = useState(false)
-  const [importing, setImporting] = useState('')
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const controller = useRef<AbortController | null>(null)
 
+  const [importingAll, setImportingAll] = useState(false)
   useEffect(() => () => controller.current?.abort(), [])
+  useReturnFocus(open)
 
   const scan = async () => {
-    if (!rootId) {
-      setError('Choose a root folder to scan.')
-      return
-    }
     controller.current?.abort()
     const request = new AbortController()
     controller.current = request
     setScanning(true)
-    setCandidates(null)
-    setDrafts({})
     setError('')
-    setNotice('')
     try {
       const found = await tvApi.scan(rootId, request.signal)
-      if (!request.signal.aborted) setCandidates(found)
+      if (request.signal.aborted) return
+      setCandidates(found)
+      setDrafts(Object.fromEntries(found.map((candidate) => [candidate.path, draftFor(candidate)])))
+      setImported({})
+      setRowErrors({})
     } catch (cause) {
       if (!request.signal.aborted) setError(errorMessage(cause))
     } finally {
@@ -73,193 +101,173 @@ export function ScanDialog({
     }
   }
 
-  const importCandidate = async (candidate: ScanCandidate) => {
-    const draft = drafts[candidate.path] ?? draftFor(candidate)
-    const season = Number(draft.season)
-    const episodes = splitList(draft.episodes)
-      .map((value) => Number(value))
-      .filter((value) => Number.isInteger(value) && value > 0)
-    if (!draft.seriesId) {
-      setError('Choose the series for this file before importing.')
-      return
+  const importOne = async (candidate: ScanCandidate) => {
+    const parsed = parseDraft(drafts[candidate.path])
+    if (typeof parsed === 'string') {
+      setRowErrors((previous) => ({ ...previous, [candidate.path]: parsed }))
+      return false
     }
-    if (!Number.isInteger(season) || season < 0) {
-      setError('Enter a season number of 0 or more (0 is specials).')
-      return
-    }
-    if (episodes.length === 0) {
-      setError('Enter the episode numbers in this file, separated by commas.')
-      return
-    }
-    setImporting(candidate.path)
-    setError('')
-    setNotice('')
+    setImporting((previous) => new Set(previous).add(candidate.path))
+    setRowErrors((previous) => ({ ...previous, [candidate.path]: '' }))
     try {
-      const target = await tvApi.importFiles({
-        rootId,
-        path: candidate.path,
-        seriesId: draft.seriesId,
-        season,
-        episodes,
-      })
-      setImportedPaths((previous) => ({ ...previous, [candidate.path]: target.metadata.title || target.id }))
+      const target = await tvApi.importFiles({ rootId, path: candidate.path, ...parsed })
+      setImported((previous) => ({ ...previous, [candidate.path]: target.metadata.title || 'the series' }))
       onImported(target)
-      setNotice(
-        `Imported ${candidate.path} into ${target.metadata.title || 'the series'} (${season === 0 ? 'specials' : `season ${season}`}).`,
-      )
+      return true
     } catch (cause) {
-      setError(errorMessage(cause))
+      setRowErrors((previous) => ({ ...previous, [candidate.path]: errorMessage(cause) }))
+      return false
     } finally {
-      setImporting('')
+      setImporting((previous) => {
+        const next = new Set(previous)
+        next.delete(candidate.path)
+        return next
+      })
     }
+  }
+
+  const pending = (candidates ?? []).filter((candidate) => !imported[candidate.path] && !importing.has(candidate.path))
+  const ready = pending.filter((candidate) => !candidate.error && typeof parseDraft(drafts[candidate.path]) !== 'string')
+  const owned = (candidates ?? []).filter(inLibrary)
+  const actionable = (candidates ?? []).filter((candidate) => !inLibrary(candidate))
+
+  const importReady = async () => {
+    setImportingAll(true)
+    let count = 0
+    for (const candidate of ready) if (await importOne(candidate)) count += 1
+    setImportingAll(false)
+    toast(`Imported ${count} of ${ready.length} files`, { tone: count === ready.length ? 'success' : 'error' })
   }
 
   return (
     <DialogShell
-      open={active}
+      open={active && open}
       size="lg"
-      title="Scan TV library"
-      description="Scanning is read-only. Constellarr suggests a match, but series, season, and episode numbers stay explicit."
+      title="Scan TV folder"
+      description="Nothing moves until you import."
       onClose={onClose}
+      bodyClassName="space-y-5"
       footer={
-        <>
-          <p className="mr-auto text-xs text-muted-foreground">
-            Imports follow the configured import mode ({importMode || 'copy'}). Existing files are preserved.
-          </p>
-          <Button variant="ghost" onClick={onClose}>
-            Close
+        ready.length > 0 && (
+          <Button disabled={importing.size > 0} onClick={() => void importReady()} className="min-w-48 max-sm:w-full">
+            {importingAll && <Spinner className="text-current" />}
+            Import {ready.length} matched
           </Button>
-          <Button disabled={scanning || !rootId} onClick={() => void scan()}>
-            {scanning ? <Spinner className="text-current" /> : <FolderSearchIcon data-icon="inline-start" />}
-            {scanning ? 'Scanning…' : candidates === null ? 'Scan folder' : 'Scan again'}
-          </Button>
-        </>
+        )
       }
     >
-      <div className="space-y-4">
-        <Field label="Root folder" htmlFor="tv-scan-root">
-          <Select id="tv-scan-root" className="w-full" value={rootId} onChange={(event) => setRootId(event.target.value)}>
-            {roots.length === 0 && <option value="">No TV root folders configured</option>}
+      {roots.length === 0 ? (
+        <EmptyState compact className="py-0" title="No TV root folders" description="Add one in Storage & paths first." action={<Button asChild size="sm" variant="outline"><a href="#storage">Open Storage & paths</a></Button>} />
+      ) : (
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void scan()
+          }}
+        >
+          <Select aria-label="Root folder" title={roots.find((root) => root.id === rootId)?.path} className="min-w-0 flex-1" value={rootId} onChange={(event) => setRootId(event.target.value)}>
             {roots.map((root) => (
               <option key={root.id || root.path} value={root.id}>
-                {root.path}
+                {folderLabel(root.path)}
               </option>
             ))}
           </Select>
-        </Field>
-
-        {error && <ErrorNote onRetry={candidates === null ? () => void scan() : undefined}>{error}</ErrorNote>}
-        {notice && <Callout tone="success">{notice}</Callout>}
-
-        {scanning && (
-          <div aria-busy="true" className="space-y-3">
-            <Skeleton className="h-28 w-full rounded-xl" />
-            <Skeleton className="h-28 w-full rounded-xl" />
-          </div>
-        )}
-        {!scanning && candidates === null && (
-          <EmptyState
-            icon={FolderSearchIcon}
-            title="Nothing scanned yet"
-            description="Choose a TV root folder and scan it to list video files that are not matched to an episode."
-          />
-        )}
-        {candidates !== null && candidates.length === 0 && (
-          <EmptyState icon={FolderSearchIcon} title="No TV files found" description="This folder has no video files waiting to be matched." />
-        )}
-        {candidates !== null && candidates.length > 0 && (
-          <ListCard>
-            {candidates.map((candidate) => {
-              const draft = drafts[candidate.path] ?? draftFor(candidate)
-              const suggested = series.find((item) => item.id === candidate.matchedSeriesId)
-              const importedAs = importedPaths[candidate.path]
-              const change = (next: Partial<Draft>) =>
-                setDrafts((previous) => ({ ...previous, [candidate.path]: { ...draft, ...next } }))
-              return (
-                <li key={candidate.path} className="space-y-3 px-4 py-3.5">
-                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-                    <div className="min-w-0 flex-1 basis-64 space-y-0.5">
-                      <p className="text-sm font-semibold">
-                        {candidate.title || 'Unknown title'}
-                        {candidate.year > 0 ? ` (${candidate.year})` : ''}
-                      </p>
-                      <p className="font-mono text-xs break-all text-muted-foreground">{candidate.path}</p>
-                      <p className="text-xs text-muted-foreground">
-                        <span className="font-mono tabular-nums">{formatBytes(candidate.size)}</span>
-                        {candidate.quality ? ` · ${candidate.quality}` : ''}
-                        {candidate.imdbId ? ` · ${candidate.imdbId}` : ''}
-                        {candidate.airDate ? ` · airs ${candidate.airDate}` : ''}
-                      </p>
-                    </div>
-                    {importedAs ? (
-                      <Badge variant="success">Imported into {importedAs}</Badge>
-                    ) : suggested ? (
-                      <Badge variant="info">Suggested: {suggested.metadata.title}</Badge>
-                    ) : (
-                      <Badge variant="warning">No match: choose a series</Badge>
-                    )}
+          <Button type="submit" variant={candidates === null ? 'default' : 'outline'} disabled={scanning || !rootId} className="min-w-28">
+            {scanning && <Spinner className="text-current" />}
+            {candidates === null ? 'Scan' : 'Scan again'}
+          </Button>
+        </form>
+      )}
+      {error && <ErrorNote onRetry={() => void scan()}>{error}</ErrorNote>}
+      {scanning && candidates === null ? (
+        <div role="status" aria-busy="true" className="divide-y divide-border">
+          <span className="sr-only">Scanning</span>
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="space-y-3 py-3.5">
+              <Skeleton className="h-3.5 w-3/5" />
+              <Skeleton className="h-9 w-full rounded-lg" />
+            </div>
+          ))}
+        </div>
+      ) : candidates === null ? null : actionable.length === 0 ? (
+        <p className="text-[13.5px] text-muted-foreground">{owned.length > 0 ? 'Nothing new to import.' : 'No video files found in this folder.'}</p>
+      ) : (
+        <ul className={cn('divide-y divide-border border-t border-border transition-opacity duration-200', scanning && 'opacity-50')}>
+          {actionable.map((candidate) => {
+            const draft = drafts[candidate.path]
+            const done = imported[candidate.path]
+            const busy = importing.has(candidate.path)
+            const change = (next: Partial<Draft>) => setDrafts((previous) => ({ ...previous, [candidate.path]: { ...draft, ...next } }))
+            return (
+              <li key={candidate.path} className="py-3.5">
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13.5px] font-medium" title={candidate.path}>
+                      {fileName(candidate.path)}
+                    </p>
+                    <p className="figures mt-0.5 text-xs text-muted-foreground">
+                      {formatBytes(candidate.size)}
+                      {candidate.quality && ` · ${candidate.quality}`}
+                      {candidate.airDate && ` · aired ${candidate.airDate}`}
+                      {!candidate.matchedSeriesId && !done && <span className="text-signal"> · No match</span>}
+                    </p>
                   </div>
-                  {candidate.error && <p className="text-xs text-destructive">{candidate.error}</p>}
-                  {importedAs && (
-                    <p className="text-xs text-muted-foreground">This file is imported into the library. Scan again to refresh the list.</p>
-                  )}
-                  <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_5.5rem_minmax(0,1fr)_auto] sm:items-end">
-                    <Field label="Series" htmlFor={`tv-scan-series-${candidate.path}`}>
-                      <Select
-                        id={`tv-scan-series-${candidate.path}`}
-                        className="w-full"
-                        value={draft.seriesId}
-                        onChange={(event) => change({ seriesId: event.target.value })}
-                      >
-                        <option value="">Choose series…</option>
-                        {series.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.metadata.title}
-                            {item.metadata.year > 0 ? ` (${item.metadata.year})` : ''}
-                          </option>
-                        ))}
-                      </Select>
-                      {suggested && draft.seriesId !== suggested.id && (
-                        <Button size="xs" variant="ghost" className="self-start" onClick={() => change({ seriesId: suggested.id })}>
-                          Use suggested match
-                        </Button>
-                      )}
-                    </Field>
-                    <Field label="Season" htmlFor={`tv-scan-season-${candidate.path}`}>
-                      <Input
-                        id={`tv-scan-season-${candidate.path}`}
-                        type="number"
-                        min="0"
-                        value={draft.season}
-                        onChange={(event) => change({ season: event.target.value })}
-                      />
-                    </Field>
-                    <Field label="Episodes" htmlFor={`tv-scan-episodes-${candidate.path}`}>
-                      <Input
-                        id={`tv-scan-episodes-${candidate.path}`}
-                        placeholder="1, 2, 3"
-                        value={draft.episodes}
-                        onChange={(event) => change({ episodes: event.target.value })}
-                      />
-                    </Field>
-                    <Button
-                      variant="outline"
-                      disabled={importing !== '' || Boolean(importedAs)}
-                      aria-label={`Import ${candidate.path} into ${
-                        series.find((item) => item.id === draft.seriesId)?.metadata.title || 'the chosen series'
-                      }`}
-                      onClick={() => void importCandidate(candidate)}
-                    >
-                      {importing === candidate.path ? <Spinner className="text-current" /> : <CheckIcon data-icon="inline-start" />}
-                      {importedAs ? 'Imported' : 'Import'}
+                  {done ? (
+                    <p className="flex h-8 shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+                      <CheckIcon aria-hidden="true" className="size-4 text-success" />
+                      Imported
+                    </p>
+                  ) : (
+                    <Button size="sm" variant="outline" className="min-w-22 shrink-0" disabled={busy || importingAll} aria-label={`Import ${fileName(candidate.path)}`} onClick={() => void importOne(candidate)}>
+                      {busy && <Spinner className="text-current" />}
+                      Import
                     </Button>
+                  )}
+                </div>
+                {candidate.error && <p className="mt-1 text-xs text-destructive first-letter:uppercase">{candidate.error}</p>}
+                {done ? (
+                  <p className="mt-1 text-xs text-muted-foreground">Into {done}</p>
+                ) : (
+                  <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_4.5rem_6rem] gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_8rem]">
+                    <Select aria-label="Series" className="w-full" value={draft.seriesId} onChange={(event) => change({ seriesId: event.target.value })}>
+                      <option value="">Choose series…</option>
+                      {series.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.metadata.title}
+                          {item.metadata.year > 0 ? ` (${item.metadata.year})` : ''}
+                        </option>
+                      ))}
+                    </Select>
+                    <Prefixed prefix="S">
+                      <Input aria-label="Season" inputMode="numeric" className="pl-7" value={draft.season} onChange={(event) => change({ season: event.target.value })} />
+                    </Prefixed>
+                    <Prefixed prefix="E">
+                      <Input aria-label="Episodes" placeholder="1, 2" className="pl-7" value={draft.episodes} onChange={(event) => change({ episodes: event.target.value })} />
+                    </Prefixed>
                   </div>
-                </li>
-              )
-            })}
-          </ListCard>
-        )}
-      </div>
+                )}
+                {rowErrors[candidate.path] && (
+                  <p role="alert" className="mt-1.5 text-xs text-destructive">
+                    {rowErrors[candidate.path]}
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {owned.length > 0 && (
+        <Disclosure title={`${owned.length} file${owned.length === 1 ? '' : 's'} already in the library`} className={cn(actionable.length === 0 && 'border-t-0')}>
+          <ul className="space-y-1.5 text-[13px] text-muted-foreground">
+            {owned.map((candidate) => (
+              <li key={candidate.path} className="truncate" title={candidate.path}>
+                {fileName(candidate.path)}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
     </DialogShell>
   )
 }

@@ -1,57 +1,61 @@
 import type { ReactNode } from 'react'
-import { Badge } from '@/components/ui/badge'
-import { Card } from '@/components/ui/card'
-import { ProgressBar } from '@/components/ui/progress'
-import type { Series } from '@/lib/tv-api'
-import { historyTone, normalizeStatus, seriesProgress, stateKey, statusLabel, statusTone } from '@/components/tv-shared'
+import { DropdownMenu } from 'radix-ui'
+import { EllipsisIcon } from 'lucide-react'
+import { Badge, StatusDot } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import type { State } from '@/components/tv-shared'
 import { cn } from 'cn'
 
-export function StatusBadge({ status, label, className }: { status: string; label?: string; className?: string }) {
-  const key = normalizeStatus(status)
+const dotTones = { signal: 'primary', info: 'info', destructive: 'destructive', neutral: 'neutral', faint: 'neutral' } as const
+const textTones = { signal: 'text-signal', info: 'text-info', destructive: 'text-destructive', neutral: 'text-muted-foreground', faint: 'text-faint-foreground' }
+
+// Inline status from the shared vocabulary: a dot only where the state needs the user.
+export function StateText({ state, className }: { state: State; className?: string }) {
+  if (state.tone === 'neutral' || state.tone === 'faint') {
+    return <span className={cn('text-xs font-medium whitespace-nowrap', textTones[state.tone], className)}>{state.label}</span>
+  }
   return (
-    <Badge variant={statusTone(key)} className={className}>
-      {label ?? statusLabel(key)}
-    </Badge>
+    <StatusDot tone={dotTones[state.tone]} pulse={state.live} className={cn('whitespace-nowrap', textTones[state.tone], className)}>
+      {state.label}
+    </StatusDot>
   )
 }
 
-export function HistoryBadge({ type }: { type: string }) {
-  const label = (type || 'event').replace(/-/g, ' ')
-  return <Badge variant={historyTone(type)}>{label.charAt(0).toUpperCase() + label.slice(1)}</Badge>
+// Poster overlay badge, drawn only for states that need attention.
+export function StateBadge({ state }: { state: State }) {
+  if (state.tone === 'neutral' || state.tone === 'faint') return null
+  return <Badge variant={state.tone === 'signal' ? 'warning' : state.tone}>{state.label}</Badge>
 }
 
-// The overlay variant sits on poster art, so it gets a dark backing to stay readable.
-export function SeriesStatusBadge({ series, overlay = false }: { series: Series; overlay?: boolean }) {
-  return <StatusBadge status={stateKey(series)} className={overlay ? 'bg-black/70' : undefined} />
-}
+const menuItemClass =
+  'flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13.5px] outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-foreground/[0.08] [&_svg]:size-4 [&_svg]:text-muted-foreground pointer-coarse:h-11'
 
-// Episode count with a thin bar; a series without episodes says so instead of showing 0 / 0.
-export function EpisodeProgress({ series, className }: { series: Series; className?: string }) {
-  const { downloaded, total, wanted, percent } = seriesProgress(series)
-  if (percent === null) return <p className={cn('text-xs text-muted-foreground', className)}>No episodes listed yet</p>
+// Overflow menu for secondary row actions; children are RowMenuItem elements.
+export function RowMenu({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className={cn('space-y-1.5', className)}>
-      <p className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground tabular-nums">
-        <span>
-          {downloaded} / {total} episodes
-        </span>
-        {wanted > 0 && <span className="text-warning">{wanted} wanted</span>}
-      </p>
-      <ProgressBar
-        value={percent}
-        tone="section"
-        size="sm"
-        label={`${downloaded} of ${total} episodes downloaded`}
-      />
-    </div>
+    <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={label} title={label}>
+          <EllipsisIcon />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={4}
+          className="z-[60] min-w-44 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-overlay data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none"
+        >
+          {children}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   )
 }
 
-// One card holding rows separated by hairlines.
-export function ListCard({ children, className }: { children: ReactNode; className?: string }) {
+export function RowMenuItem({ onSelect, href, download, children }: { onSelect?: () => void; href?: string; download?: boolean; children: ReactNode }) {
   return (
-    <Card className={cn('gap-0 py-0', className)}>
-      <ul className="divide-y divide-border">{children}</ul>
-    </Card>
+    <DropdownMenu.Item className={menuItemClass} onSelect={onSelect} asChild={Boolean(href)}>
+      {href ? <a href={href} download={download}>{children}</a> : children}
+    </DropdownMenu.Item>
   )
 }
