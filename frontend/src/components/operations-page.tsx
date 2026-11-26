@@ -96,7 +96,13 @@ export function OperationsPage() {
             {snapshot ? `Can't reach the server. Showing what it reported at ${time(snapshot.at)}.` : error}
           </ErrorNote>
         )}
-        {snapshot ? <Overview snapshot={snapshot} /> : !error && <OverviewSkeleton />}
+        {snapshot ? (
+          <div className={cn('flex flex-col gap-10 transition-opacity duration-200', error && 'opacity-60')}>
+            <Overview snapshot={snapshot} />
+          </div>
+        ) : (
+          !error && <OverviewSkeleton />
+        )}
       </div>
       {tabs.length > 1 && (
         <div {...tabPanelProps('system', 'alerts', tab === 'alerts')}>
@@ -157,9 +163,8 @@ function Overview({ snapshot: { status, events, alerts } }: { snapshot: Snapshot
           {firing.map((alert) => (
             <ListRow
               key={alert.name}
-              className="items-start py-3 [&_.truncate]:whitespace-normal"
-              leading={<StatusDot tone={severityTones[alert.severity]} pulse={alert.severity === 'critical'} className="mt-1" />}
-              title={ruleTitle(alert.name)}
+              className="[&_.truncate]:whitespace-normal"
+              title={<StatusDot tone={severityTones[alert.severity]} pulse={alert.severity === 'critical'} className="gap-2 text-[13.5px]">{ruleTitle(alert.name)}</StatusDot>}
               subtitle={alert.message}
               trailing={alert.since && <span className="figures text-xs">started {formatAge(alert.since)}</span>}
             />
@@ -186,8 +191,12 @@ function Overview({ snapshot: { status, events, alerts } }: { snapshot: Snapshot
           label="Transfers"
           href="#usenet"
           value={`${downloads.active + torrents.active} active`}
-          tone={transfersFailed > 0 ? 'warning' : undefined}
-          detail={[`${downloads.queued + torrents.queued} queued`, torrents.seeding > 0 && `${torrents.seeding} seeding`, transfersFailed > 0 && `${transfersFailed} failed`].filter(Boolean).join(' · ')}
+          detail={
+            <>
+              {[`${downloads.queued + torrents.queued} queued`, torrents.seeding > 0 && `${torrents.seeding} seeding`].filter(Boolean).join(' · ')}
+              {transfersFailed > 0 && <span className="text-signal"> · {transfersFailed} failed</span>}
+            </>
+          }
         />
         <Fact
           label="Last backup"
