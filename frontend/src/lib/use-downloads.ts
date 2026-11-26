@@ -41,10 +41,47 @@ export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, interval: 
   return { data, setData, error, refresh }
 }
 
-// One row's in-flight action: names the pending action for its spinner and reports failures as an error toast.
-export function useRowAction() {
+// Radix returns focus to whatever was focused when a dialog opened; when that is gone (or was the dialog's own autofocused input), focus drops to <body>.
+// Once every dialog has closed, restore() puts such lost focus back.
+function afterDialogs(restore: () => void) {
+  const deadline = performance.now() + 10_000
+  const check = () => {
+    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (performance.now() < deadline) requestAnimationFrame(check)
+      return
+    }
+    if (!document.activeElement || document.activeElement === document.body) restore()
+  }
+  window.setTimeout(check, 100)
+}
+
+// Remember the focused control now; calling the result returns lost focus to it.
+export function returnFocus() {
+  const opener = document.activeElement
+  return () => afterDialogs(() => (opener instanceof HTMLElement && opener.isConnected ? opener : document.getElementById('main-content'))?.focus())
+}
+
+// Snapshot a row's neighbours before an action that may move, swap or remove its controls.
+// Calling the result returns lost focus to that row's first action (or prefer), a neighbour, or the page.
+export function holdFocus(key: string, prefer = '[data-actions] button:not(:disabled)') {
+  const keys = [...document.querySelectorAll<HTMLElement>('[data-row]')].map((row) => row.dataset.row)
+  const at = keys.indexOf(key)
+  return () =>
+    afterDialogs(() => {
+      for (const candidate of [key, keys[at + 1], keys[at - 1]]) {
+        const row = candidate ? document.querySelector(`[data-row="${CSS.escape(candidate)}"]`) : null
+        const target = row?.querySelector<HTMLElement>(prefer) ?? row?.querySelector<HTMLElement>('button')
+        if (target) return target.focus()
+      }
+      document.getElementById('main-content')?.focus()
+    })
+}
+
+// One row's in-flight action: names the pending action for its spinner, reports failures as an error toast, and keeps keyboard focus on the row.
+export function useRowAction(row?: string) {
   const [pending, setPending] = useState<string | null>(null)
   const run = useCallback(async (name: string, action: () => Promise<unknown>, done?: string) => {
+    const restore = row ? holdFocus(row) : null
     setPending(name)
     try {
       await action()
@@ -53,8 +90,9 @@ export function useRowAction() {
       toast(errorMessage(cause), { tone: 'error' })
     } finally {
       setPending(null)
+      restore?.()
     }
-  }, [])
+  }, [row])
   return [pending, run] as const
 }
 

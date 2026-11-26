@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { PauseIcon, PlayIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { GaugeIcon, PauseIcon, PlayIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { cn } from 'cn'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { Callout, ErrorNote, Spinner } from '@/components/ui/feedback'
 import { Field, FieldGroup } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
@@ -157,17 +157,25 @@ function policyIssues(config: DownloadPolicyConfig): Issues {
 
 const hasIssues = (issues: Issues) => Boolean(issues.speed || issues.share || issues.connection || issues.timezone || Object.keys(issues.windows).length > 0)
 
+// Every time on screen goes through the locale's own clock so it matches the native time inputs.
+const timeFormat = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
+
+function wallClock(value: string) {
+  const [hours, minutes] = value.split(':').map(Number)
+  return timeFormat.format(new Date(2000, 0, 1, hours, minutes))
+}
+
 function timingHint(window: DownloadWindow) {
   if (window.start === window.end) return 'Runs all day on the selected days.'
-  if (window.end < window.start) return `Runs overnight, until ${window.end} the next day.`
+  if (window.end < window.start && timePattern.test(window.end)) return `Runs overnight, until ${wallClock(window.end)} the next day.`
   return null
 }
 
-// "07:00" today or tomorrow morning, "Mon 07:00" further out.
+// "7:00 AM" today or tomorrow morning, "Mon 7:00 AM" further out.
 function clock(value: string) {
   const at = new Date(value)
   if (Number.isNaN(at.getTime())) return value
-  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const time = timeFormat.format(at)
   return at.getTime() - Date.now() < 20 * 3600_000 ? time : `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`
 }
 
@@ -179,13 +187,13 @@ function describeState({ config, effective }: DownloadPolicySnapshot) {
   if (effective.limitBytesPerSecond > 0) {
     return { tone: 'info' as const, label: `Limited to ${formatSpeedLimit(effective.limitBytesPerSecond / 1024)}`, detail: [window, next && `changes ${next}`] }
   }
-  return { tone: 'success' as const, label: 'Full speed', detail: [window, next && `changes ${next}`] }
+  return null
 }
 
 function DayToggles({ days, invalid, onChange }: { days: number[]; invalid: boolean; onChange: (days: number[]) => void }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex w-full gap-1 sm:w-auto">
+      <div className="flex w-full gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5 sm:w-auto">
         {weekdays.map((day, index) => {
           const selected = days.includes(index)
           return (
@@ -198,8 +206,8 @@ function DayToggles({ days, invalid, onChange }: { days: number[]; invalid: bool
               title={day}
               onClick={() => onChange(selected ? days.filter((value) => value !== index) : [...days, index].sort((a, b) => a - b))}
               className={cn(
-                'grid h-11 flex-1 place-items-center rounded-lg text-[13px] font-semibold transition-[background-color,color,transform] duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:active:scale-100 sm:size-8 sm:flex-none',
-                selected ? 'bg-primary text-primary-foreground hover:bg-primary/88' : 'bg-foreground/[0.06] text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground',
+                'grid h-7 flex-1 place-items-center rounded-md text-[13px] font-medium transition-[background-color,color] duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-10 sm:w-8 sm:flex-none',
+                selected ? 'bg-foreground/[0.14] text-foreground shadow-[0_1px_2px_rgb(0_0_0/40%)]' : 'text-faint-foreground hover:text-foreground',
                 invalid && 'ring-1 ring-destructive/60',
               )}
             >
@@ -289,6 +297,11 @@ function WindowRow({ window, index, entry, mbps, issues, onChange, onFields, onR
   )
 }
 
+// Start on the first decision rather than the close button; runs after Radix has placed its own focus.
+const focusSpeedCap = (form: HTMLFormElement | null) => {
+  if (form) requestAnimationFrame(() => form.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus())
+}
+
 function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: DownloadPolicySnapshot; canEdit: boolean; open: boolean; onClose: () => void }) {
   const { apply } = usePolicy(false)
   const [draft, setDraft] = useState(() => cloneConfig(snapshot.config))
@@ -312,7 +325,8 @@ function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: Download
     setFields(update)
     setDirty(true)
   }
-  const requestClose = () => (dirty ? setConfirmDiscard(true) : onClose())
+  // Esc on the discard prompt means keep editing, so every press does something.
+  const requestClose = () => (confirmDiscard ? setConfirmDiscard(false) : dirty ? setConfirmDiscard(true) : onClose())
   // A schedule left at the server's UTC default most likely means the owner never chose one.
   const timezone = !draft.timezone || (draft.timezone === 'UTC' && !snapshot.config.scheduleEnabled) ? deviceTimezone || draft.timezone : draft.timezone
 
@@ -373,7 +387,7 @@ function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: Download
 
   return (
     <DialogShell open={open} onClose={requestClose} size="md" title="Speed & schedule" description="Applies to Usenet and torrents together." footer={footer}>
-      <form id="download-policy-editor" onSubmit={save} noValidate>
+      <form id="download-policy-editor" ref={focusSpeedCap} onSubmit={save} noValidate>
         {!canEdit && <Callout className="mb-5">Your role can view these settings but not change them.</Callout>}
         <fieldset disabled={!canEdit} className="flex min-w-0 flex-col gap-6">
           <FieldGroup title="Speed cap">
@@ -488,77 +502,84 @@ function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: Download
   )
 }
 
-// One quiet line above the queues: what the global policy is doing now, with the pause toggle and the editor.
+// A status line above the queues, shown only while downloads are paused or limited.
 export function DownloadControls() {
   const { can } = useAuth()
   const canRead = can(accessPermissions.downloadsRead)
+  const { snapshot, error, reload } = usePolicy(canRead)
+
+  if (!canRead) return null
+  if (!snapshot) return error ? <ErrorNote onRetry={() => void reload()}>Could not load the download state. {error}</ErrorNote> : null
+  const state = describeState(snapshot)
+  if (!state) return null
+  const detail = Array.isArray(state.detail) ? state.detail.filter(Boolean).join(' · ') : state.detail
+
+  return (
+    <p role="status" className="-mb-2 flex min-w-0 flex-col gap-x-2 text-[13.5px] sm:flex-row sm:items-baseline">
+      <StatusDot tone={state.tone} className="shrink-0 text-[13.5px] font-medium text-foreground">
+        {state.label}
+      </StatusDot>
+      {detail && <span className="min-w-0 truncate pl-3.5 text-[12.5px] text-muted-foreground sm:pl-0 sm:text-[13.5px]">{detail}</span>}
+      {error && <span className="shrink-0 text-xs text-destructive">· not refreshing</span>}
+    </p>
+  )
+}
+
+// Pause or resume everything and open the speed and schedule editor; sits beside the Active heading of each queue.
+export function DownloadActions() {
+  const { can } = useAuth()
   const canControl = can(accessPermissions.downloadsWrite)
   const canEdit = can(accessPermissions.settingsWrite)
   const canViewPolicy = can(accessPermissions.settingsRead) || canEdit
-  const { snapshot, error, reload, apply } = usePolicy(canRead)
+  const { snapshot, apply } = usePolicy(can(accessPermissions.downloadsRead))
   const [editing, setEditing] = useState(false)
   const [editorKey, setEditorKey] = useState(0)
   const [toggling, setToggling] = useState(false)
 
-  if (!canRead) return null
-  if (!snapshot) {
-    return error ? (
-      <ErrorNote onRetry={() => void reload()}>Could not load the download state. {error}</ErrorNote>
-    ) : (
-      <div className="flex h-9 items-center" role="status" aria-busy="true">
-        <span className="sr-only">Loading download state</span>
-        <Skeleton className="h-3.5 w-52" />
-      </div>
-    )
-  }
-
-  const state = describeState(snapshot)
-  const detail = Array.isArray(state.detail) ? state.detail.filter(Boolean).join(' · ') : state.detail
+  if (!snapshot) return null
   const manual = snapshot.config.paused
+  const scheduled = !manual && snapshot.effective.paused
   const toggle = async () => {
     setToggling(true)
     try {
       const next = manual ? await api.resumeAllDownloads() : await api.pauseAllDownloads()
       apply(next)
-      toast(manual ? (next.effective.paused ? 'Resumed, but the schedule keeps downloads paused for now' : 'Downloads resumed') : 'All downloads paused')
+      toast(manual ? (next.effective.paused ? 'Resumed, but the schedule keeps downloads paused for now' : 'Downloads resumed') : scheduled ? 'Downloads stay paused until you resume them' : 'All downloads paused')
     } catch (cause) {
       toast(errorMessage(cause), { tone: 'error' })
     } finally {
       setToggling(false)
     }
   }
+  // A 44px tap area on touch screens without making the heading row taller.
+  const hit = "pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1.5 pointer-coarse:before:content-['']"
 
   return (
-    <section aria-label="Download controls" className="flex min-h-9 items-center justify-between gap-x-4">
-      <p role="status" className="flex min-w-0 flex-col gap-x-2 text-[13.5px] sm:flex-row sm:items-baseline">
-        <StatusDot tone={state.tone} className="shrink-0 text-[13.5px] font-medium text-foreground">
-          {state.label}
-        </StatusDot>
-        {detail && <span className="min-w-0 truncate pl-3.5 text-[12.5px] text-muted-foreground sm:pl-0 sm:text-[13.5px]">{detail}</span>}
-        {error && <span className="shrink-0 text-xs text-destructive">· not refreshing</span>}
-      </p>
-      <div className="-mr-2 flex shrink-0 items-center">
-        {canControl && (manual || !snapshot.effective.paused) && (
-          <Button size="sm" variant={manual ? 'default' : 'ghost'} disabled={toggling} onClick={() => void toggle()}>
-            {toggling ? <Spinner className="text-current" /> : manual ? <PlayIcon data-icon="inline-start" aria-hidden="true" /> : <PauseIcon data-icon="inline-start" aria-hidden="true" />}
-            {manual ? 'Resume all' : 'Pause all'}
-          </Button>
-        )}
-        {canViewPolicy && (
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-haspopup="dialog"
-            onClick={() => {
-              setEditorKey((current) => current + 1)
-              setEditing(true)
-            }}
-          >
-            Speed &amp; schedule
-          </Button>
-        )}
-      </div>
+    <div className="-mr-2 flex shrink-0 items-center">
+      {canControl && (
+        <Button size="sm" variant="ghost" className={cn(hit, manual && 'text-signal hover:text-signal')} disabled={toggling} onClick={() => void toggle()}>
+          {toggling ? <Spinner className="size-[15px] text-current" /> : manual ? <PlayIcon data-icon="inline-start" aria-hidden="true" /> : <PauseIcon data-icon="inline-start" aria-hidden="true" />}
+          {manual ? 'Resume all' : scheduled ? 'Keep paused' : 'Pause all'}
+        </Button>
+      )}
+      {canViewPolicy && (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-haspopup="dialog"
+          aria-label="Speed & schedule"
+          title="Speed & schedule"
+          className={cn(hit, 'max-sm:w-8 max-sm:px-0')}
+          onClick={() => {
+            setEditorKey((current) => current + 1)
+            setEditing(true)
+          }}
+        >
+          <GaugeIcon aria-hidden="true" className="sm:hidden" />
+          <span className="max-sm:hidden">Speed &amp; schedule</span>
+        </Button>
+      )}
       {canViewPolicy && <PolicyEditor key={editorKey} snapshot={snapshot} canEdit={canEdit} open={editing} onClose={() => setEditing(false)} />}
-    </section>
+    </div>
   )
 }

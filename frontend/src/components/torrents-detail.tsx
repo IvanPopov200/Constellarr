@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { CheckIcon, CopyIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
@@ -15,7 +14,7 @@ import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { usePoll } from '@/lib/use-downloads'
-import { ReleaseName, StageMeta } from '@/components/download-row'
+import { CopyButton, ReleaseName, StageMeta } from '@/components/download-row'
 import { TorrentActions } from '@/components/torrents-queue-row'
 import {
   displayStatus,
@@ -73,33 +72,6 @@ function SeedLimits({ job, canWrite, onSaved }: { job: TorrentJob; canWrite: boo
   )
 }
 
-function CopyHash({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <span className="flex items-start gap-2">
-      <span className="min-w-0 font-mono text-xs break-all">{value}</span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        aria-label={copied ? 'Copied' : 'Copy info hash'}
-        className="-my-0.5 shrink-0"
-        onClick={() =>
-          void navigator.clipboard.writeText(value).then(
-            () => {
-              setCopied(true)
-              window.setTimeout(() => setCopied(false), 1500)
-            },
-            () => toast('Copying is not allowed in this browser.', { tone: 'error' }),
-          )
-        }
-      >
-        {copied ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
-      </Button>
-    </span>
-  )
-}
-
 function Heading({ children }: { children: string }) {
   return <h3 className="mb-2 text-[13.5px] font-semibold">{children}</h3>
 }
@@ -112,6 +84,7 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
   )
   const job = detail?.job
   const status = job ? displayStatus(job) : null
+  const live = status === 'downloading' || status === 'seeding'
 
   const changed = (next: TorrentJob) => {
     setData((current) => current && { ...current, job: next })
@@ -134,32 +107,37 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
       footer={
         canWrite && job ? (
           <div className="flex w-full flex-wrap items-center gap-2">
-            <div className="mr-auto flex items-center">
-              <TorrentActions
-                job={job}
-                onChanged={changed}
-                onRemoved={(removed) => {
-                  onRemoved(removed)
-                  onClose()
-                }}
-              />
-            </div>
-            <ConfirmDialog
-              trigger={<Button variant="ghost">Recheck</Button>}
-              title="Recheck the downloaded data?"
-              description="Every piece is verified again. Transfers pause until the check finishes."
-              confirmLabel="Recheck"
-              tone="default"
-              onConfirm={action(torrentsApi.recheck, 'Recheck started')}
+            <TorrentActions
+              job={job}
+              labelled
+              onChanged={changed}
+              onRemoved={(removed) => {
+                onRemoved(removed)
+                onClose()
+              }}
             />
             {job.status === 'seeding' && (
               <ConfirmDialog
-                trigger={<Button variant="outline">Stop seeding</Button>}
+                trigger={<Button variant="outline" size="sm">Stop seeding</Button>}
                 title="Stop seeding now?"
                 description="The seed limits drop to zero, so this torrent finishes and frees its upload."
                 confirmLabel="Stop seeding"
                 tone="default"
                 onConfirm={action((torrent) => torrentsApi.setLimits(torrent, 0, 0), 'Seeding stopped')}
+              />
+            )}
+            {job.status !== 'cancelled' && job.status !== 'metadata' && (
+              <ConfirmDialog
+                trigger={
+                  <Button variant="ghost" size="sm" className="ml-auto">
+                    Recheck
+                  </Button>
+                }
+                title="Recheck the downloaded data?"
+                description="Every piece is verified again from disk. The torrent is queued and picks up any missing pieces."
+                confirmLabel="Recheck"
+                tone="default"
+                onConfirm={action(torrentsApi.recheck, 'Recheck started')}
               />
             )}
           </div>
@@ -187,15 +165,21 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
 
             <dl className="figures divide-y divide-border">
               <MetaRow label="Size">{job.bytesTotal > 0 ? `${formatBytes(job.bytesDone)} of ${formatBytes(job.bytesTotal)}` : 'Known once metadata arrives'}</MetaRow>
-              <MetaRow label="Speed">
-                ↓ {formatRate(job.downloadRate)} · ↑ {formatRate(job.uploadRate)}
-              </MetaRow>
-              <MetaRow label="Ratio">
-                {formatRatio(job.ratio)} · {formatBytes(job.uploaded)} uploaded
-              </MetaRow>
-              <MetaRow label="Peers">
-                {job.peers.toLocaleString()} connected · {job.seeds.toLocaleString()} seeds
-              </MetaRow>
+              {live && (
+                <MetaRow label="Speed">
+                  ↓ {formatRate(job.downloadRate)} · ↑ {formatRate(job.uploadRate)}
+                </MetaRow>
+              )}
+              {job.uploaded > 0 && (
+                <MetaRow label="Ratio">
+                  {formatRatio(job.ratio)} · {formatBytes(job.uploaded)} uploaded
+                </MetaRow>
+              )}
+              {live && (
+                <MetaRow label="Peers">
+                  {job.peers.toLocaleString()} connected · {job.seeds.toLocaleString()} seeds
+                </MetaRow>
+              )}
               <MetaRow label="Pieces">
                 {job.piecesDone.toLocaleString()} of {job.piecesTotal.toLocaleString()}
               </MetaRow>
@@ -204,7 +188,10 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
                 {job.private && ' · private'}
               </MetaRow>
               <MetaRow label="Info hash">
-                <CopyHash value={job.infoHash} />
+                <span className="flex items-start gap-2">
+                  <span className="min-w-0 font-mono text-xs break-all">{job.infoHash}</span>
+                  <CopyButton value={job.infoHash} label="Copy info hash" />
+                </span>
               </MetaRow>
             </dl>
 
@@ -240,36 +227,38 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
               )}
             </section>
 
-            <section>
-              <Heading>Peers</Heading>
-              {detail.peers.length > 0 ? (
-                <Table className="text-[13px]">
-                  <TableHead>
-                    <tr>
-                      <TableHeader scope="col">Address</TableHeader>
-                      <TableHeader scope="col">Client</TableHeader>
-                      <TableHeader scope="col" className="text-right">
-                        Has
-                      </TableHeader>
-                    </tr>
-                  </TableHead>
-                  <tbody>
-                    {detail.peers.map((peer) => (
-                      <TableRow key={`${peer.address}-${peer.direction}`}>
-                        <TableCell className="font-mono text-xs">
-                          {peer.address}
-                          <span className="ml-2 font-sans text-faint-foreground">{peer.direction === 'incoming' ? 'in' : 'out'}</span>
-                        </TableCell>
-                        <TableCell className="text-muted-foreground">{peer.client || '—'}</TableCell>
-                        <TableCell className="figures text-right">{Math.round(peer.progress * 100)}%</TableCell>
-                      </TableRow>
-                    ))}
-                  </tbody>
-                </Table>
-              ) : (
-                <p className="text-[13px] text-muted-foreground">No peers connected.</p>
-              )}
-            </section>
+            {(live || detail.peers.length > 0) && (
+              <section>
+                <Heading>Peers</Heading>
+                {detail.peers.length > 0 ? (
+                  <Table className="text-[13px]">
+                    <TableHead>
+                      <tr>
+                        <TableHeader scope="col">Address</TableHeader>
+                        <TableHeader scope="col">Client</TableHeader>
+                        <TableHeader scope="col" className="text-right">
+                          Has
+                        </TableHeader>
+                      </tr>
+                    </TableHead>
+                    <tbody>
+                      {detail.peers.map((peer) => (
+                        <TableRow key={`${peer.address}-${peer.direction}`}>
+                          <TableCell className="font-mono text-xs">
+                            {peer.address}
+                            <span className="ml-2 font-sans text-faint-foreground">{peer.direction === 'incoming' ? 'in' : 'out'}</span>
+                          </TableCell>
+                          <TableCell className="text-muted-foreground">{peer.client || '—'}</TableCell>
+                          <TableCell className="figures text-right">{Math.round(peer.progress * 100)}%</TableCell>
+                        </TableRow>
+                      ))}
+                    </tbody>
+                  </Table>
+                ) : (
+                  <p className="text-[13px] text-muted-foreground">No peers connected.</p>
+                )}
+              </section>
+            )}
           </>
         )}
       </div>

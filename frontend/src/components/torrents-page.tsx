@@ -8,8 +8,9 @@ import { toast } from '@/components/ui/toast'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { isActiveTorrent, torrentsApi, type TorrentJob } from '@/lib/torrents-api'
-import { queueOrder, usePoll } from '@/lib/use-downloads'
-import { QueueSection, QueueSkeleton } from '@/components/download-row'
+import { holdFocus, queueOrder, returnFocus, usePoll } from '@/lib/use-downloads'
+import { QueueSection, QueueSkeletonRows } from '@/components/download-row'
+import { DownloadActions } from '@/components/download-controls'
 import { formatRate, isFinishedTorrent } from '@/components/torrents-shared'
 import { TorrentQueueRow } from '@/components/torrents-queue-row'
 import { TorrentDetailDialog } from '@/components/torrents-detail'
@@ -44,7 +45,7 @@ export function TorrentsPage() {
   const canWriteSettings = can(accessPermissions.settingsWrite)
 
   const requested = useSyncExternalStore(subscribeToHash, readView)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<(() => void) | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
 
@@ -83,21 +84,31 @@ export function TorrentsPage() {
   const jobs = queue.data
   const active = jobs?.filter((job) => !isFinishedTorrent(job)) ?? []
   const finished = jobs?.filter(isFinishedTorrent) ?? []
-  const clearable = finished.filter((job) => job.status !== 'failed')
+  const clearable = finished.filter((job) => job.status === 'completed')
   const down = active.reduce((sum, job) => sum + job.downloadRate, 0)
   const up = active.reduce((sum, job) => sum + job.uploadRate, 0)
   const openDetail = (id: string) => {
     setDetailId(id)
     setDetailOpen(true)
   }
-  const row = (job: TorrentJob) => <TorrentQueueRow key={job.id} job={job} canWrite={canWriteQueue} onOpen={openDetail} onChanged={replace} onRemoved={removeJob} />
+  const closeDetail = () => {
+    setDetailOpen(false)
+    if (detailId) holdFocus(detailId, 'button')()
+  }
+  const row = (job: TorrentJob, inHistory?: boolean) => <TorrentQueueRow key={job.id} job={job} canWrite={canWriteQueue} inHistory={inHistory} onOpen={openDetail} onChanged={replace} onRemoved={removeJob} />
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
         {views.length > 1 ? <Segmented label="Torrent sections" options={views} value={view} onChange={setView} /> : <span />}
         {view === 'transfers' && canWriteQueue && (
-          <Button size="sm" onClick={() => setAdding(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              const restore = returnFocus()
+              setAdding(() => restore)
+            }}
+          >
             <PlusIcon data-icon="inline-start" aria-hidden="true" />
             Add torrent
           </Button>
@@ -110,78 +121,93 @@ export function TorrentsPage() {
         </Callout>
       )}
 
-      {view === 'transfers' &&
-        (!jobs ? (
-          queue.error ? <ErrorNote onRetry={refresh}>Could not load torrents. {queue.error}</ErrorNote> : <QueueSkeleton />
-        ) : jobs.length === 0 ? (
-          <EmptyState
-            title="No torrents"
-            description="Add a magnet link or .torrent file, or find a release on your indexers."
-            action={
-              <Button size="sm" variant="outline" onClick={() => setView('search')}>
-                Search indexers
-              </Button>
+      {view === 'transfers' && (
+        <div className="flex flex-col gap-8">
+          {jobs && queue.error && <ErrorNote onRetry={refresh}>Could not refresh torrents. {queue.error}</ErrorNote>}
+          <QueueSection
+            title="Active"
+            count={jobs ? active.length : undefined}
+            aside={
+              <>
+                {(down > 0 || up > 0) && <span className="figures font-medium text-foreground max-sm:hidden">{[down > 0 && `↓ ${formatRate(down)}`, up > 0 && `↑ ${formatRate(up)}`].filter(Boolean).join('  ')}</span>}
+                <DownloadActions />
+              </>
             }
-          />
-        ) : (
-          <div className="flex flex-col gap-8">
-            {queue.error && <ErrorNote onRetry={refresh}>Could not refresh torrents. {queue.error}</ErrorNote>}
-            <QueueSection
-              title="Active"
-              count={active.length}
-              aside={(down > 0 || up > 0) && <span className="figures font-medium text-foreground">{[down > 0 && `↓ ${formatRate(down)}`, up > 0 && `↑ ${formatRate(up)}`].filter(Boolean).join('  ')}</span>}
-            >
-              {active.length > 0 ? active.map(row) : <li className="py-4 text-[13px] text-muted-foreground">Nothing is downloading or seeding.</li>}
-            </QueueSection>
-            {finished.length > 0 && (
-              <QueueSection
-                title="Finished"
-                count={finished.length}
-                aside={
-                  canWriteQueue &&
-                  clearable.length > 0 && (
-                    <ConfirmDialog
-                      trigger={
-                        <Button variant="ghost" size="sm" className="-mr-3">
-                          Clear finished
-                        </Button>
-                      }
-                      title={`Clear ${clearable.length} finished ${clearable.length === 1 ? 'torrent' : 'torrents'}?`}
-                      description="They leave this list. Downloaded files stay on disk, and failed torrents stay so you can look into them."
-                      confirmLabel="Clear"
-                      tone="default"
-                      onConfirm={async () => {
-                        const results = await Promise.allSettled(clearable.map((job) => torrentsApi.remove(job.id, false)))
-                        refresh()
-                        const failed = results.filter((result) => result.status === 'rejected').length
-                        if (failed > 0) throw new Error(`${failed} of ${clearable.length} could not be cleared. Try again.`)
-                        toast('Finished torrents cleared')
-                      }}
-                    />
-                  )
-                }
-              >
-                {finished.map(row)}
-              </QueueSection>
+          >
+            {!jobs ? (
+              queue.error ? (
+                <li className="py-4">
+                  <ErrorNote onRetry={refresh}>Could not load torrents. {queue.error}</ErrorNote>
+                </li>
+              ) : (
+                <QueueSkeletonRows />
+              )
+            ) : active.length > 0 ? (
+              active.map((job) => row(job))
+            ) : (
+              <li className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 text-[13.5px] text-muted-foreground">
+                {jobs.length === 0 ? 'No torrents yet. Add a magnet link or .torrent file, or find a release on your indexers.' : 'Nothing is downloading or seeding.'}
+                {jobs.length === 0 && (
+                  <Button size="sm" variant="outline" onClick={() => setView('search')}>
+                    Search indexers
+                  </Button>
+                )}
+              </li>
             )}
-          </div>
-        ))}
+          </QueueSection>
+          {finished.length > 0 && (
+            <QueueSection
+              title="Finished"
+              count={finished.length}
+              aside={
+                canWriteQueue &&
+                clearable.length > 0 && (
+                  <ConfirmDialog
+                    trigger={
+                      <Button variant="ghost" size="sm" className="-mr-3">
+                        Clear finished
+                      </Button>
+                    }
+                    title={`Clear ${clearable.length} finished ${clearable.length === 1 ? 'torrent' : 'torrents'}?`}
+                    description="They leave this list. Downloaded files stay on disk, and failed or cancelled torrents stay so you can retry them."
+                    confirmLabel="Clear"
+                    tone="default"
+                    onConfirm={async () => {
+                      const results = await Promise.allSettled(clearable.map((job) => torrentsApi.remove(job.id, false)))
+                      refresh()
+                      const failed = results.filter((result) => result.status === 'rejected').length
+                      if (failed > 0) throw new Error(`${failed} of ${clearable.length} could not be cleared. Try again.`)
+                      toast('Finished torrents cleared')
+                    }}
+                  />
+                )
+              }
+            >
+              {finished.map((job) => row(job, true))}
+            </QueueSection>
+          )}
+        </div>
+      )}
 
-      {view === 'search' && (
-        <TorrentSearch
-          sources={sources.data}
-          canAdd={canWriteQueue}
-          canReadSources={canReadSettings}
-          onAdded={replace}
-          onConfigure={canReadSettings ? () => setView('settings') : undefined}
-        />
+      {canReadQueue && (
+        // Stays mounted so the query and results survive a trip to Transfers and back.
+        <div hidden={view !== 'search'}>
+          <TorrentSearch sources={sources.data} canAdd={canWriteQueue} canReadSources={canReadSettings} onAdded={replace} onConfigure={canReadSettings ? () => setView('settings') : undefined} />
+        </div>
       )}
 
       {view === 'settings' && <TorrentSettingsCard sources={sources.data} sourcesError={sources.error} canWrite={canWriteSettings} onSourcesChanged={sources.refresh} />}
 
-      <AddTorrentDialog open={adding} onClose={() => setAdding(false)} onAdded={replace} />
+      <AddTorrentDialog
+        open={adding !== null}
+        onClose={() => {
+          adding?.()
+          setAdding(null)
+        }}
+        onAdded={replace}
+      />
       {detailId && (
-        <TorrentDetailDialog key={detailId} id={detailId} open={detailOpen} canWrite={canWriteQueue} onClose={() => setDetailOpen(false)} onChanged={replace} onRemoved={removeJob} />
+        <TorrentDetailDialog key={detailId} id={detailId} open={detailOpen} canWrite={canWriteQueue} onClose={closeDetail} onChanged={replace} onRemoved={removeJob} />
       )}
     </div>
   )

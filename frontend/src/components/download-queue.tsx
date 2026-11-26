@@ -4,13 +4,14 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { toast } from '@/components/ui/toast'
-import { QueueSection, QueueSkeleton, ReleaseName, RowAction, StageMeta, TransferRow, type Tone } from '@/components/download-row'
+import { CopyButton, QueueSection, QueueSkeleton, QueueSkeletonRows, ReleaseName, RowAction, StageMeta, TransferRow, type Tone } from '@/components/download-row'
+import { DownloadActions } from '@/components/download-controls'
 import { formatETA, formatRate, sentence } from '@/components/torrents-shared'
 import { isActiveJob, type Job, type JobStatus } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
-import { usePolicy, useRowAction } from '@/lib/use-downloads'
+import { holdFocus, usePolicy, useRowAction } from '@/lib/use-downloads'
 
 const stages: Record<JobStatus, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'muted' },
@@ -69,8 +70,15 @@ function jobPercent(job: Job) {
   return 0
 }
 
-function UsenetRow({ job, rate, held, canWrite, actions }: { job: Job; rate?: number; held: boolean; canWrite: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
-  const [pending, run] = useRowAction()
+// The par2 stage's errors already end in "retry the download", next to a Retry button; say what went wrong instead.
+function failureText(error: string) {
+  if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
+  if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
+  return sentence(error)
+}
+
+function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job; rate?: number; held: boolean; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
+  const [pending, run] = useRowAction(job.id)
   const active = isActiveJob(job)
   const working = processing.includes(job.status)
   const percent = jobPercent(job)
@@ -78,6 +86,7 @@ function UsenetRow({ job, rate, held, canWrite, actions }: { job: Job; rate?: nu
   const waiting = held && (job.status === 'queued' || job.status === 'downloading')
   const stage = waiting ? { label: 'Held', tone: 'muted' as const } : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
+  const notice = job.error ? failureText(job.error) : null
 
   const parts =
     job.status === 'downloading' && !waiting
@@ -94,12 +103,22 @@ function UsenetRow({ job, rate, held, canWrite, actions }: { job: Job; rate?: nu
 
   return (
     <TransferRow
+      id={job.id}
       label={job.title}
       title={<ReleaseName text={job.title} />}
-      meta={<StageMeta stage={stage.label} tone={stage.tone} parts={parts} />}
-      figure={job.status === 'downloading' || job.status === 'paused' ? job.bytesTotal > 0 && `${formatBytes(job.bytesDone)} of ${size}` : size}
+      meta={<StageMeta stage={inHistory && job.status === 'completed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
+      figure={
+        (job.status === 'downloading' || job.status === 'paused') && size ? (
+          <>
+            <span className="max-sm:hidden">{formatBytes(job.bytesDone)} of </span>
+            {size}
+          </>
+        ) : (
+          size
+        )
+      }
       progress={active && (working || job.status === 'downloading' || percent > 0) ? { value: working ? null : percent, tone: stage.tone === 'live' ? 'primary' : 'muted' } : undefined}
-      notice={job.error && sentence(job.error)}
+      notice={notice}
       actions={
         canWrite && (
           <>
@@ -116,8 +135,10 @@ function UsenetRow({ job, rate, held, canWrite, actions }: { job: Job; rate?: nu
                 description="What has downloaded so far is kept, so a retry picks up where it stopped."
                 confirmLabel="Cancel download"
                 onConfirm={async () => {
+                  const restore = holdFocus(job.id)
                   await actions.onCancel!(job)
                   toast('Download cancelled')
+                  restore()
                 }}
               />
             )}
@@ -129,15 +150,19 @@ function UsenetRow({ job, rate, held, canWrite, actions }: { job: Job; rate?: nu
       }
       details={
         <div className="space-y-2.5">
-          <p className="figures">
-            {[
-              `${job.segmentsDone.toLocaleString()} of ${job.segmentsTotal.toLocaleString()} segments`,
-              job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing`,
-              `added ${formatAge(job.createdAt)}`,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
+          {job.error && notice !== sentence(job.error) && <p className="[overflow-wrap:anywhere]">{sentence(job.error)}</p>}
+          <div className="flex items-start justify-between gap-3">
+            <p className="figures">
+              {[
+                `${job.segmentsDone.toLocaleString()} of ${job.segmentsTotal.toLocaleString()} segments`,
+                job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing`,
+                `added ${formatAge(job.createdAt)}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+            <CopyButton value={job.title} label="Copy name" showLabel />
+          </div>
           {job.files.length > 0 && (
             <ul className="space-y-1">
               {job.files.map((file) => (
@@ -183,52 +208,60 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const rates = useTransferRates(jobs)
   const held = usePolicy().snapshot?.effective.paused ?? false
   const actions = { onRetry, onPause, onResume, onCancel }
-  const row = (job: Job) => <UsenetRow key={job.id} job={job} rate={rates[job.id]} held={held} canWrite={canWrite} actions={actions} />
+  const row = (job: Job, inHistory?: boolean) => <UsenetRow key={job.id} job={job} rate={rates[job.id]} held={held} canWrite={canWrite} inHistory={inHistory} actions={actions} />
 
-  if (error && jobs === null) return <ErrorNote onRetry={onRefresh}>Could not load downloads. {error}</ErrorNote>
-  if (jobs === null) return <QueueSkeleton rows={limit ?? 4} />
-  if (jobs.length === 0) {
-    return (
-      <EmptyState
-        compact={limit !== undefined}
-        title="Nothing downloading"
-        description="Releases you grab for a movie, series or album appear here with live progress."
-        action={
-          emptyAction &&
-          can(accessPermissions.libraryRead) && (
-            <Button asChild size="sm" variant="outline">
-              <a href={emptyAction.href}>{emptyAction.label}</a>
-            </Button>
-          )
-        }
-      />
-    )
-  }
+  const emptyLink = emptyAction && can(accessPermissions.libraryRead) && (
+    <Button asChild size="sm" variant="outline">
+      <a href={emptyAction.href}>{emptyAction.label}</a>
+    </Button>
+  )
+  const refreshError = error && <ErrorNote onRetry={onRefresh}>Could not {jobs ? 'refresh' : 'load'} downloads. {error}</ErrorNote>
 
-  const refreshError = error && <ErrorNote onRetry={onRefresh}>Could not refresh downloads. {error}</ErrorNote>
   if (limit !== undefined) {
+    if (jobs === null) return refreshError || <QueueSkeleton rows={limit} />
+    if (jobs.length === 0) return <EmptyState compact title="Nothing downloading" description="Releases you grab for a movie, series or album appear here with live progress." action={emptyLink} />
     return (
       <div className="space-y-3">
         {refreshError}
-        <ul className="divide-y divide-border">{jobs.slice(0, limit).map(row)}</ul>
+        <ul className="divide-y divide-border">{jobs.slice(0, limit).map((job) => row(job))}</ul>
       </div>
     )
   }
 
-  const active = jobs.filter(isActiveJob)
-  const finished = jobs.filter((job) => !isActiveJob(job))
+  // Torrent jobs also come back from /downloads; the Torrents tab shows them with their own controls.
+  const usenet = jobs?.filter((job) => job.protocol !== 'torrent') ?? []
+  const active = usenet.filter(isActiveJob)
+  const finished = usenet.filter((job) => !isActiveJob(job))
   const totalRate = Object.values(rates).reduce((sum, rate) => sum + rate, 0)
 
   return (
     <div className="flex flex-col gap-8">
-      {refreshError}
-      <QueueSection title="Active" count={active.length} aside={totalRate > 0 && <span className="figures font-medium text-foreground">{formatRate(totalRate)}</span>}>
-        {active.length > 0 ? active.map(row) : <li className="py-4 text-[13px] text-muted-foreground">Nothing is downloading right now.</li>}
+      {jobs && refreshError}
+      <QueueSection
+        title="Active"
+        count={jobs ? active.length : undefined}
+        aside={
+          <>
+            {totalRate > 0 && <span className="figures font-medium text-foreground max-sm:hidden">{formatRate(totalRate)}</span>}
+            <DownloadActions />
+          </>
+        }
+      >
+        {jobs === null ? (
+          refreshError ? <li className="py-4">{refreshError}</li> : <QueueSkeletonRows rows={4} />
+        ) : active.length > 0 ? (
+          active.map((job) => row(job))
+        ) : (
+          <li className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 text-[13.5px] text-muted-foreground">
+            {usenet.length === 0 ? 'Nothing downloading. Releases you grab appear here with live progress.' : 'Nothing is downloading right now.'}
+            {usenet.length === 0 && emptyLink}
+          </li>
+        )}
       </QueueSection>
       {finished.length > 0 && (
         // The server returns the 50 newest jobs, so a full page means older history is not shown.
-        <QueueSection title="Finished" count={finished.length} aside={jobs.length >= 50 && 'Latest 50 downloads'}>
-          {finished.slice(0, historyShown).map(row)}
+        <QueueSection title="Finished" count={finished.length} aside={jobs!.length >= 50 && 'Latest 50 downloads'}>
+          {finished.slice(0, historyShown).map((job) => row(job, true))}
           {finished.length > historyShown && (
             <li className="pt-2">
               <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setHistoryShown(finished.length)}>

@@ -14,7 +14,7 @@ export const statusLabels: Record<TorrentDisplayStatus, string> = {
   completed: 'Finished',
   failed: 'Failed',
   cancelled: 'Cancelled',
-  extracting: 'Extracting',
+  extracting: 'Importing',
 }
 
 // displayStatus reports archive extraction without changing the engine status.
