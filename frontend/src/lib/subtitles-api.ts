@@ -1,4 +1,5 @@
 import { request } from '@/lib/api'
+import { formatAge } from '@/lib/format'
 
 const basePath = '/api/v1'
 
@@ -63,7 +64,6 @@ export type SubtitleAIConfig = {
   maxTotalTokens: number
   maxCharacters: number
   temperature: number
-  overrideExisting: boolean
 }
 
 export type SubtitleConfig = {
@@ -169,8 +169,6 @@ export type SubtitleLibraryItem = {
   missing: number
 }
 
-export type SubtitleWantedItem = { video: SubtitleVideo; wanted: SubtitleWanted }
-
 export type SubtitleHistoryEntry = {
   id: number
   kind: string
@@ -226,8 +224,6 @@ export type SubtitleDetail = {
   monitored: boolean
 }
 
-export type SubtitleScanSummary = { videos: number; sidecars: number; wanted: number }
-
 export type SubtitleDownloadInput = {
   providerId: string
   fileId: string
@@ -262,24 +258,29 @@ export type SubtitleExtractInput = {
   hi?: boolean
 }
 
-export function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
-  switch (status) {
-    case 'wanted':
-      return 'default'
-    case 'failed':
-      return 'destructive'
-    case 'satisfied':
-    case 'done':
-      return 'secondary'
-    default:
-      return 'outline'
-  }
+// Past times read "5m ago"; future ones "in 3h".
+export function relativeTime(value: string | null | undefined) {
+  const at = Date.parse(value ?? '')
+  if (!Number.isFinite(at)) return ''
+  if (at <= Date.now()) return formatAge(value as string)
+  const minutes = Math.ceil((at - Date.now()) / 60_000)
+  return minutes < 60 ? `in ${minutes}m` : minutes < 2880 ? `in ${Math.round(minutes / 60)}h` : `in ${Math.round(minutes / 1440)}d`
 }
 
-export function timeLabel(value: string | null | undefined) {
-  if (!value) return '—'
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? new Date(parsed).toLocaleString() : '—'
+export function absoluteTime(value: string | null | undefined) {
+  const at = Date.parse(value ?? '')
+  return Number.isFinite(at) ? new Date(at).toLocaleString() : undefined
+}
+
+// Series artwork stands in for episodes; the poster endpoint falls back to a title card when nothing is found.
+export function posterUrl(video: Pick<SubtitleVideo, 'imdbId' | 'seriesImdbId'>) {
+  const id = video.seriesImdbId || video.imdbId
+  return id ? `${basePath}/movie-poster?imdbId=${encodeURIComponent(id)}` : null
+}
+
+// The server's generated ids fail its own lowercase id pattern, so new profiles and providers get one here.
+export function newId(prefix: string) {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function videoPath(kind: string, id: string, suffix = '') {
@@ -324,7 +325,6 @@ export const subtitlesApi = {
       outputs: list(item.outputs),
     }))
   },
-  wanted: async (signal?: AbortSignal) => list(await request<SubtitleWantedItem[] | null>('/subtitles/wanted', { signal })),
   detail: async (kind: string, id: string, signal?: AbortSignal) =>
     normalizeDetail(await request<SubtitleDetail>(videoPath(kind, id), { signal })),
   scan: () => request<{ started: boolean }>('/subtitles/scan', { method: 'POST', body: {} }),
