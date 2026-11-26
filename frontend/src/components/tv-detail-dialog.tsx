@@ -14,6 +14,8 @@ import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { RowMenu, RowMenuItem, StateText } from '@/components/tv-ui'
+import { useDialog, useReturnFocus } from '@/components/tv-dialog'
+import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
@@ -23,8 +25,11 @@ import {
   episodeCode,
   episodeState,
   episodeSubtitleHref,
+  fileName,
+  folderLabel,
   formatDate,
   formatDateTime,
+  historyEvent,
   isWanted,
   monitorLabel,
   monitorModes,
@@ -87,7 +92,7 @@ function EpisodeRow({
   const state = episodeState(episode)
   const code = episodeCode(episode)
   const name = `${code} ${episode.title || ''}`.trim()
-  const facts = [formatDate(airDateValue(episode.airDate)), file?.quality, file ? formatBytes(file.size) : '', episode.lastSearchAt && !file ? `searched ${formatAge(episode.lastSearchAt)}` : '']
+  const facts = [formatDate(airDateValue(episode.airDate)), file?.quality, file ? formatBytes(file.size) : '']
   // The eye already says unmonitored and the quality says downloaded, so neither repeats as text.
   const showState = state.label !== 'Downloaded' && state.label !== 'Unmonitored'
   return (
@@ -96,10 +101,11 @@ function EpisodeRow({
       <span className="figures w-6 shrink-0 text-right text-[13px] text-muted-foreground">{episode.number}</span>
       <div className="min-w-0 flex-1 pl-2">
         <p className={cn('truncate text-[13.5px] font-medium', (!episode.title || (!episode.monitored && !file)) && 'text-muted-foreground')}>{episode.title || 'TBA'}</p>
-        <p className="figures mt-0.5 truncate text-xs text-muted-foreground">
+        <p className="figures mt-0.5 truncate text-xs text-muted-foreground max-sm:whitespace-normal">
           {showState && <StateText state={state} className="mr-2 sm:hidden" />}
           {facts.filter(Boolean).join(' · ')}
-          {(episode.rating ?? 0) > 0 && <span className="ml-2"><Rating value={episode.rating} /></span>}
+          {episode.lastSearchAt && !file && <span className="max-sm:hidden"> · searched {formatAge(episode.lastSearchAt)}</span>}
+          {(episode.rating ?? 0) > 0 && <span className="ml-2 max-sm:hidden"><Rating value={episode.rating} /></span>}
         </p>
         {episode.error && <p className="mt-0.5 text-xs text-destructive">{episode.error}</p>}
       </div>
@@ -193,7 +199,10 @@ function Season({
   )
 }
 
-function RenameDialog({ seriesId, title, onClose, onRenamed }: { seriesId: string; title: string; onClose: () => void; onRenamed: () => void }) {
+// The backend lists every file, including ones whose name already matches.
+const changed = (result: RenameResult) => result.files.filter((file) => file.from !== file.to)
+
+function RenameDialog({ open, seriesId, onClose, onRenamed }: { open: boolean; seriesId: string; onClose: () => void; onRenamed: () => void }) {
   const [preview, setPreview] = useState<RenameResult | null>(null)
   const [error, setError] = useState('')
   const [applying, setApplying] = useState(false)
@@ -211,8 +220,8 @@ function RenameDialog({ seriesId, title, onClose, onRenamed }: { seriesId: strin
     setApplying(true)
     setError('')
     try {
-      const result = await tvApi.rename(seriesId, false)
-      toast(result.applied ? `Renamed ${result.files.length} files` : 'Nothing needed renaming', { tone: 'success' })
+      const count = changed(await tvApi.rename(seriesId, false)).length
+      toast(count > 0 ? `Renamed ${count} file${count === 1 ? '' : 's'}` : 'Nothing needed renaming', { tone: 'success' })
       onRenamed()
       onClose()
     } catch (cause) {
@@ -221,23 +230,25 @@ function RenameDialog({ seriesId, title, onClose, onRenamed }: { seriesId: strin
     }
   }
 
-  const files = preview?.files ?? []
+  useReturnFocus(open)
+  const files = preview ? changed(preview) : []
   return (
     <DialogShell
-      open
+      open={open}
       size="md"
       title="Rename files"
-      description={`Files of ${title} that do not match your naming template.`}
       onClose={onClose}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {preview && files.length === 0 ? 'Close' : 'Cancel'}
           </Button>
-          <Button disabled={applying || files.length === 0} onClick={() => void apply()} className="min-w-32">
-            {applying && <Spinner className="text-current" />}
-            {files.length > 0 ? `Rename ${files.length} file${files.length === 1 ? '' : 's'}` : 'Rename'}
-          </Button>
+          {(preview === null || files.length > 0) && (
+            <Button disabled={applying || files.length === 0} onClick={() => void apply()} className="min-w-32">
+              {applying && <Spinner className="text-current" />}
+              {files.length > 0 ? `Rename ${files.length} file${files.length === 1 ? '' : 's'}` : 'Rename'}
+            </Button>
+          )}
         </>
       }
     >
@@ -253,11 +264,11 @@ function RenameDialog({ seriesId, title, onClose, onRenamed }: { seriesId: strin
       ) : files.length === 0 ? (
         <p className="text-[13.5px] text-muted-foreground">Every file already matches the template.</p>
       ) : (
-        <ul className="divide-y divide-border font-mono text-xs">
+        <ul className="divide-y divide-border text-[13px] [overflow-wrap:anywhere]">
           {files.map((file, index) => (
-            <li key={`${file.from}-${index}`} className="space-y-0.5 py-2.5 break-all">
-              <p className="text-muted-foreground">{file.from}</p>
-              <p>→ {file.to}</p>
+            <li key={`${file.from}-${index}`} className="py-2.5 first:pt-0" title={`${file.from}\n→ ${file.to}`}>
+              <p>{fileName(file.to)}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">from {fileName(file.from) === fileName(file.to) ? file.from : fileName(file.from)}</p>
             </li>
           ))}
         </ul>
@@ -267,8 +278,10 @@ function RenameDialog({ seriesId, title, onClose, onRenamed }: { seriesId: strin
 }
 
 export function SeriesDetailDialog({
+  open,
   active,
   series: stored,
+  episodesError,
   profiles,
   roots,
   canWrite,
@@ -280,8 +293,10 @@ export function SeriesDetailDialog({
   onRemove,
   onGrabbed,
 }: {
+  open: boolean
   active: boolean
   series: Series
+  episodesError: string
   profiles: MovieProfile[]
   roots: RootFolder[]
   canWrite: boolean
@@ -296,8 +311,8 @@ export function SeriesDetailDialog({
   const [pending, setPending] = useState<Settings>({})
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({})
-  const [releaseTarget, setReleaseTarget] = useState<Target | null>(null)
-  const [renameOpen, setRenameOpen] = useState(false)
+  const [release, showRelease, hideRelease] = useDialog<Target>()
+  const [rename, showRename, hideRename] = useDialog<true>()
   const [refreshing, setRefreshing] = useState(false)
   const [deleteFiles, setDeleteFiles] = useState(false)
   const [manual, setManual] = useState<{ season: number | null; number: number | null; title: string; airDate: string }>({ season: 1, number: null, title: '', airDate: '' })
@@ -308,6 +323,7 @@ export function SeriesDetailDialog({
   const [historyAll, setHistoryAll] = useState(false)
   const [historyKey, setHistoryKey] = useState(0)
   const [pinned, setPinned] = useState(false)
+  useReturnFocus(open)
 
   // Optimistic edits stay on screen until the saved series or reloaded episodes replace them.
   const series = { ...stored, ...pending }
@@ -329,27 +345,27 @@ export function SeriesDetailDialog({
     return () => controller.abort()
   }, [stored.id, stored.updatedAt, stored.lastRefreshAt, stored.downloaded, historyKey])
 
-  const save = async (changes: Settings, message: string) => {
+  const save = async (changes: Settings, message: string, subject: string) => {
     setPending((previous) => ({ ...previous, ...changes }))
     try {
       await onSave({ ...series, ...changes })
       if ('monitorMode' in changes) await onReload()
       toast(message, { tone: 'success' })
     } catch (cause) {
-      toast(errorMessage(cause), { tone: 'error' })
+      toast(`Couldn’t update ${subject}: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
       setPending((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => !(key in changes))))
     }
   }
 
-  const monitor = async (targets: Episode[], monitored: boolean, input: Omit<MonitorInput, 'monitored'>) => {
+  const monitor = async (targets: Episode[], monitored: boolean, input: Omit<MonitorInput, 'monitored'>, subject: string) => {
     const ids = targets.map((episode) => episode.id)
     setOverrides((previous) => ({ ...previous, ...Object.fromEntries(ids.map((id) => [id, monitored])) }))
     try {
       await tvApi.monitor(stored.id, { ...input, monitored })
       await onReload()
     } catch (cause) {
-      toast(errorMessage(cause), { tone: 'error' })
+      toast(`Couldn’t change monitoring for ${subject}: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
       setOverrides((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.includes(id))))
     }
@@ -363,7 +379,7 @@ export function SeriesDetailDialog({
       setHistoryKey((key) => key + 1)
       toast('Metadata refreshed', { tone: 'success' })
     } catch (cause) {
-      toast(errorMessage(cause), { tone: 'error' })
+      toast(`Couldn’t refresh metadata: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
       setRefreshing(false)
     }
@@ -404,7 +420,7 @@ export function SeriesDetailDialog({
   const shownHistory = historyAll ? (history ?? []) : (history ?? []).slice(0, 5)
 
   return (
-    <DialogShell open={active} variant="sheet" size="lg" title={title} onClose={onClose} header={false} bodyClassName="p-0">
+    <DialogShell open={active && open} variant="sheet" size="lg" title={title} onClose={onClose} header={false} bodyClassName="p-0">
       <div
         inert={!pinned}
         className={cn(
@@ -444,7 +460,7 @@ export function SeriesDetailDialog({
         actions={
           canWrite ? (
             <>
-              <Button onClick={() => setReleaseTarget({ season: -1, episode: 0 })}>
+              <Button onClick={() => showRelease({ season: -1, episode: 0 })}>
                 <SearchIcon data-icon="inline-start" />
                 Search releases
               </Button>
@@ -454,7 +470,7 @@ export function SeriesDetailDialog({
                 value={mode}
                 onChange={(event) => {
                   const value = event.target.value
-                  void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`)
+                  void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`, 'monitoring')
                 }}
               >
                 <option value="off">Unmonitored</option>
@@ -478,7 +494,9 @@ export function SeriesDetailDialog({
         {series.error && <ErrorNote>{series.error}</ErrorNote>}
 
         <section aria-label="Episodes">
-          {stored.episodes == null ? (
+          {stored.episodes == null && episodesError ? (
+            <ErrorNote onRetry={() => void onReload()}>{episodesError}</ErrorNote>
+          ) : stored.episodes == null ? (
             <div role="status" aria-busy="true" className="divide-y divide-border">
               <span className="sr-only">Loading episodes</span>
               {Array.from({ length: 6 }, (_, index) => (
@@ -501,8 +519,8 @@ export function SeriesDetailDialog({
                   open={openSeasons[season] ?? season === latestSeason}
                   canWrite={canWrite}
                   onOpenChange={(open) => setOpenSeasons((previous) => ({ ...previous, [season]: open }))}
-                  onMonitor={(monitored) => void monitor(list, monitored, { season })}
-                  onSearch={() => setReleaseTarget({ season, episode: 0 })}
+                  onMonitor={(monitored) => void monitor(list, monitored, { season }, seasonLabel(season))}
+                  onSearch={() => showRelease({ season, episode: 0 })}
                 >
                   {list.map((episode) => (
                     <EpisodeRow
@@ -511,8 +529,8 @@ export function SeriesDetailDialog({
                       episode={episode}
                       canWrite={canWrite}
                       canReadSubtitles={canReadSubtitles}
-                      onToggle={() => void monitor([episode], !episode.monitored, { episodeIds: [episode.id] })}
-                      onSearch={() => setReleaseTarget({ season: episode.season, episode: episode.number })}
+                      onToggle={() => void monitor([episode], !episode.monitored, { episodeIds: [episode.id] }, episodeCode(episode))}
+                      onSearch={() => showRelease({ season: episode.season, episode: episode.number })}
                     />
                   ))}
                 </Season>
@@ -546,9 +564,9 @@ export function SeriesDetailDialog({
           <SectionHeader title="Details" />
           <dl className="divide-y divide-border">
             {canReadSettings && (
-              <MetaRow label="Quality profile">
+              <MetaRow label="Quality profile" className={cn(canWrite && 'items-center')}>
                 {canWrite ? (
-                  <Select aria-label="Quality profile" className="w-full max-w-64" value={series.profileId} onChange={(event) => void save({ profileId: event.target.value }, 'Quality profile updated')}>
+                  <Select aria-label="Quality profile" className="w-full max-w-64" value={series.profileId} onChange={(event) => void save({ profileId: event.target.value }, 'Quality profile updated', 'quality profile')}>
                     {!series.profileId && <option value="">Default</option>}
                     {profiles.map((profile) => (
                       <option key={profile.id} value={profile.id}>
@@ -562,13 +580,13 @@ export function SeriesDetailDialog({
               </MetaRow>
             )}
             {canReadSettings && (
-              <MetaRow label="Root folder">
+              <MetaRow label="Root folder" className={cn(canWrite && 'items-center')}>
                 {canWrite ? (
-                  <Select aria-label="Root folder" className="w-full max-w-64" value={series.rootId} onChange={(event) => void save({ rootId: event.target.value }, 'Root folder updated')}>
+                  <Select aria-label="Root folder" title={roots.find((root) => root.id === series.rootId)?.path} className="w-full max-w-64" value={series.rootId} onChange={(event) => void save({ rootId: event.target.value }, 'Root folder updated', 'root folder')}>
                     {!series.rootId && <option value="">Default</option>}
                     {roots.map((root) => (
                       <option key={root.id || root.path} value={root.id}>
-                        {root.path}
+                        {folderLabel(root.path)}
                       </option>
                     ))}
                   </Select>
@@ -577,7 +595,7 @@ export function SeriesDetailDialog({
                 )}
               </MetaRow>
             )}
-            <MetaRow label="Tags">
+            <MetaRow label="Tags" className={cn(canWrite && 'items-center')}>
               {canWrite ? (
                 <Input
                   key={tagsOf(series).join(',')}
@@ -588,7 +606,7 @@ export function SeriesDetailDialog({
                   onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
                   onBlur={(event) => {
                     const tags = splitList(event.target.value)
-                    if (tags.join(',') !== tagsOf(series).join(',')) void save({ tags }, 'Tags updated')
+                    if (tags.join(',') !== tagsOf(series).join(',')) void save({ tags }, 'Tags updated', 'tags')
                   }}
                 />
               ) : (
@@ -625,16 +643,23 @@ export function SeriesDetailDialog({
             <p className="py-2 text-[13px] text-muted-foreground">Nothing has happened to this series yet.</p>
           ) : (
             <>
-              <ul className="divide-y divide-border">
-                {shownHistory.map((entry) => (
-                  <li key={entry.id} className="flex items-baseline gap-3 py-2.5 text-[13px]">
-                    <span className="min-w-0 flex-1 break-words">{entry.message}</span>
-                    <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)} className="figures shrink-0 text-xs text-muted-foreground">
-                      {formatAge(entry.createdAt)}
-                    </time>
-                  </li>
-                ))}
-              </ul>
+              <List>
+                {shownHistory.map((entry) => {
+                  const event = historyEvent(entry)
+                  return (
+                    <ListRow
+                      key={entry.id}
+                      title={<span title={entry.message}>{event.item}</span>}
+                      subtitle={<span className={event.tone}>{event.label}</span>}
+                      trailing={
+                        <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)} className="figures text-xs">
+                          {formatAge(entry.createdAt)}
+                        </time>
+                      }
+                    />
+                  )
+                })}
+              </List>
               {history.length > 5 && (
                 <Button variant="ghost" size="sm" className="-ml-2" onClick={() => setHistoryAll(!historyAll)}>
                   {historyAll ? 'Show less' : `Show all ${history.length}`}
@@ -650,12 +675,12 @@ export function SeriesDetailDialog({
               {refreshing && <Spinner className="text-current" />}
               Refresh metadata
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setRenameOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => showRename(true)}>
               Rename files…
             </Button>
             <ConfirmDialog
               trigger={
-                <Button variant="destructive" size="sm" className="sm:ml-auto">
+                <Button variant="destructive" size="sm" className="sm:ml-auto" onClick={() => setDeleteFiles(false)}>
                   Remove series…
                 </Button>
               }
@@ -680,24 +705,33 @@ export function SeriesDetailDialog({
         )}
       </div>
 
-      {releaseTarget && (
+      {release && (
         <ReleaseDialog
-          key={`${releaseTarget.season}-${releaseTarget.episode}`}
+          key={release.key}
+          open={release.open}
           active={active}
           seriesId={stored.id}
           seriesTitle={title}
-          target={releaseTarget}
-          onClose={() => setReleaseTarget(null)}
+          target={release.value}
+          onClose={hideRelease}
           onGrabbed={(id) => {
             setHistoryKey((key) => key + 1)
             onGrabbed(id)
           }}
         />
       )}
-      {renameOpen && <RenameDialog seriesId={stored.id} title={title} onClose={() => setRenameOpen(false)} onRenamed={() => {
+      {rename && (
+        <RenameDialog
+          key={rename.key}
+          open={rename.open}
+          seriesId={stored.id}
+          onClose={hideRename}
+          onRenamed={() => {
             setHistoryKey((key) => key + 1)
             void onReload()
-          }} />}
+          }}
+        />
+      )}
     </DialogShell>
   )
 }

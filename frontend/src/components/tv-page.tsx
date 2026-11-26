@@ -18,6 +18,7 @@ import { SeriesDetailDialog } from '@/components/tv-detail-dialog'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { ScanDialog } from '@/components/tv-scan-dialog'
 import { StateBadge, StateText } from '@/components/tv-ui'
+import { useDialog } from '@/components/tv-dialog'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { accessPermissions } from '@/lib/auth-api'
@@ -31,8 +32,10 @@ import {
   detailFetchLimit,
   episodeCode,
   episodeState,
+  folderLabel,
   formatDate,
   formatDateTime,
+  historyEvent,
   monitorModes,
   normalizeStatus,
   seriesNeedsAttention,
@@ -145,7 +148,7 @@ function BulkBar({
           <option value="keep">Root folder: keep</option>
           {roots.map((root) => (
             <option key={root.id || root.path} value={root.id}>
-              {root.path}
+              {folderLabel(root.path)}
             </option>
           ))}
         </Select>
@@ -476,6 +479,7 @@ function WantedTab({
   onOpenSeries,
   onGrabbed,
   onLoadDetails,
+  onMonitor,
 }: {
   active: boolean
   series: Series[]
@@ -484,10 +488,12 @@ function WantedTab({
   onOpenSeries: (id: string) => void
   onGrabbed: (id: string) => void
   onLoadDetails: (ids: string[]) => Promise<string[]>
+  onMonitor: (series: Series) => Promise<void>
 }) {
   const [view, setView] = useState<'monitored' | 'unmonitored'>('monitored')
   const [syncing, setSyncing] = useState(false)
-  const [release, setRelease] = useState<{ series: Series; target: Target } | null>(null)
+  const [monitoring, setMonitoring] = useState('')
+  const [release, showRelease, hideRelease] = useDialog<{ series: Series; target: Target }>()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [failed, setFailed] = useState<string[]>([])
   const requested = useRef<Set<string>>(new Set())
@@ -518,9 +524,21 @@ function WantedTab({
       const summary = await tvApi.sync()
       toast(`Searched ${summary.searched} episodes, queued ${summary.queued}`, { tone: 'success' })
     } catch (cause) {
-      toast(errorMessage(cause), { tone: 'error' })
+      toast(`Couldn’t search missing episodes: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
       setSyncing(false)
+    }
+  }
+
+  const monitorMissing = async (item: Series) => {
+    setMonitoring(item.id)
+    try {
+      await onMonitor(item)
+      toast(`Monitoring missing episodes of ${item.metadata.title || 'the series'}`, { tone: 'success' })
+    } catch (cause) {
+      toast(`Couldn’t monitor ${item.metadata.title || 'the series'}: ${errorMessage(cause)}`, { tone: 'error' })
+    } finally {
+      setMonitoring('')
     }
   }
 
@@ -537,9 +555,9 @@ function WantedTab({
           ]}
         />
         {canWrite && monitored && groups.length > 0 && (
-          <Button variant="outline" size="sm" className="ml-auto min-w-36" disabled={syncing} onClick={() => void searchAll()}>
+          <Button variant="outline" size="sm" className="ml-auto" disabled={syncing} onClick={() => void searchAll()}>
             {syncing ? <Spinner className="text-current" /> : <SearchIcon data-icon="inline-start" />}
-            Search all missing
+            Search all<span className="max-sm:hidden"> missing</span>
           </Button>
         )}
       </Toolbar>
@@ -557,11 +575,13 @@ function WantedTab({
           />
         )
       ) : (
-        <div>
+        <div className="max-w-4xl">
           {groups.map(({ series: item, episodes }) => {
             const open = expanded.has(item.id)
             const upgrades = episodes.filter((episode) => normalizeStatus(episode.status) === 'cutoff-unmet').length
             const missing = episodes.length - upgrades
+            // Missing is the default here, so a state column appears only when a row says something else.
+            const showState = monitored && episodes.some((episode) => episodeState(episode).label !== 'Missing')
             return (
               <section key={item.id} className="border-b border-border py-3 first:pt-0">
                 <div className="flex items-center gap-3">
@@ -570,16 +590,28 @@ function WantedTab({
                     <span className="min-w-0">
                       <span className="block truncate text-[14px] font-semibold group-hover:underline group-hover:decoration-foreground/30 group-hover:underline-offset-4">{item.metadata.title || 'Untitled'}</span>
                       <span className="figures block text-xs text-muted-foreground">
-                        {missing > 0 && <span className="text-signal">{missing} missing</span>}
-                        {missing > 0 && upgrades > 0 && ' · '}
-                        {upgrades > 0 && <span className="text-info">{upgrades} upgrade{upgrades === 1 ? '' : 's'}</span>}
+                        {!monitored ? (
+                          `${episodes.length} without files`
+                        ) : (
+                          <>
+                            {missing > 0 && <span className="text-signal">{missing} missing</span>}
+                            {missing > 0 && upgrades > 0 && ' · '}
+                            {upgrades > 0 && <span className="text-info">{upgrades} upgrade{upgrades === 1 ? '' : 's'}</span>}
+                          </>
+                        )}
                       </span>
                     </span>
                   </button>
+                  {canWrite && !monitored && (
+                    <Button variant="outline" size="sm" className="min-w-32" disabled={monitoring !== ''} aria-label={`Monitor missing episodes of ${item.metadata.title}`} onClick={() => void monitorMissing(item)}>
+                      {monitoring === item.id && <Spinner className="text-current" />}
+                      Monitor missing
+                    </Button>
+                  )}
                   {canWrite && (
-                    <Button variant="ghost" size="sm" aria-label={`Search releases for ${item.metadata.title}`} onClick={() => setRelease({ series: item, target: { season: -1, episode: 0 } })}>
+                    <Button variant="ghost" size="sm" aria-label={`Search releases for ${item.metadata.title}`} onClick={() => showRelease({ series: item, target: { season: -1, episode: 0 } })}>
                       <SearchIcon data-icon="inline-start" />
-                      <span className="max-sm:sr-only">Search series</span>
+                      <span className={cn('max-sm:sr-only', !monitored && 'sr-only')}>Search series</span>
                     </Button>
                   )}
                 </div>
@@ -591,9 +623,9 @@ function WantedTab({
                         <span className="figures w-14 shrink-0 text-xs text-muted-foreground">{episodeCode(episode)}</span>
                         <span className="min-w-0 flex-1 truncate">{episode.title || 'TBA'}</span>
                         <span className="figures shrink-0 text-xs text-muted-foreground max-sm:hidden">{formatDate(airDateValue(episode.airDate))}</span>
-                        <span className="w-28 shrink-0 max-sm:hidden">{state.label !== 'Missing' && <StateText state={state} />}</span>
+                        {showState && <span className="w-28 shrink-0 max-sm:hidden">{state.label !== 'Missing' && <StateText state={state} />}</span>}
                         {canWrite && (
-                          <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${item.metadata.title} ${episodeCode(episode)}`} title="Search releases" onClick={() => setRelease({ series: item, target: { season: episode.season, episode: episode.number } })}>
+                          <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${item.metadata.title} ${episodeCode(episode)}`} title="Search releases" onClick={() => showRelease({ series: item, target: { season: episode.season, episode: episode.number } })}>
                             <SearchIcon />
                           </Button>
                         )}
@@ -627,12 +659,13 @@ function WantedTab({
 
       {release && (
         <ReleaseDialog
-          key={`${release.series.id}-${release.target.season}-${release.target.episode}`}
+          key={release.key}
+          open={release.open}
           active={active}
-          seriesId={release.series.id}
-          seriesTitle={release.series.metadata.title}
-          target={release.target}
-          onClose={() => setRelease(null)}
+          seriesId={release.value.series.id}
+          seriesTitle={release.value.series.metadata.title}
+          target={release.value.target}
+          onClose={hideRelease}
           onGrabbed={onGrabbed}
         />
       )}
@@ -760,7 +793,7 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
   return (
     <div className="flex flex-col gap-8">
       {errored.length > 0 && (
-        <section className="space-y-2">
+        <section className="max-w-4xl space-y-2">
           <h3 className="text-[14px] font-semibold">Needs attention</h3>
           <List>
             {errored.map((item) => (
@@ -777,10 +810,11 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
         </section>
       )}
 
-      <section className="space-y-3">
+      <section className="max-w-4xl space-y-3">
         <Toolbar>
           <Select aria-label="Series" className="min-w-0 flex-1 sm:w-64 sm:flex-none" value={seriesId} onChange={(event) => {
             setSeriesId(event.target.value)
+            setShown(50)
             setLoading(true)
           }}>
             <option value="all">All series</option>
@@ -804,17 +838,16 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
           <List className={cn('transition-opacity duration-200', loading && 'opacity-60')}>
             {entries.slice(0, shown).map((entry) => {
               const title = titles.get(entry.seriesId)
-              const kind = (entry.type || 'event').replace(/-/g, ' ')
+              const event = historyEvent(entry)
               return (
                 <ListRow
                   key={entry.id}
                   onClick={title !== undefined ? () => onOpenSeries(entry.seriesId) : undefined}
-                  title={<span className="whitespace-normal [overflow-wrap:anywhere]">{entry.message}</span>}
+                  title={event.item}
                   subtitle={
                     <>
-                      <span className={cn(/fail|error/.test(entry.type) && 'text-destructive', entry.type === 'import-incomplete' && 'text-signal')}>{kind.charAt(0).toUpperCase() + kind.slice(1)}</span>
-                      {' · '}
-                      {title ?? 'Removed series'}
+                      <span className={event.tone}>{event.label}</span>
+                      {seriesId === 'all' && entry.type !== 'added' && ` · ${title ?? 'Removed series'}`}
                     </>
                   }
                   trailing={
@@ -852,9 +885,9 @@ export function TVPage({ active }: { active: boolean }) {
   const [loadError, setLoadError] = useState('')
   const [setupError, setSetupError] = useState('')
   const [tab, setTab] = useState<Tab>('library')
-  const [detailId, setDetailId] = useState<string | null>(null)
-  const [addOpen, setAddOpen] = useState(false)
-  const [scanOpen, setScanOpen] = useState(false)
+  const [detail, showDetail, hideDetail] = useDialog<string>()
+  const [detailError, setDetailError] = useState('')
+  const [dialog, showDialog, hideDialog] = useDialog<'add' | 'scan'>()
   const [watched, setWatched] = useState<string[]>([])
   const controller = useRef<AbortController | null>(null)
   const requestId = useRef(0)
@@ -974,14 +1007,24 @@ export function TVPage({ active }: { active: boolean }) {
     watchTimers.current.push(window.setTimeout(() => setWatched((previous) => previous.filter((item) => item !== id)), 5 * 60_000))
   }, [])
 
-  const openSeries = useCallback(
-    (id: string) => {
-      setAddOpen(false)
-      setDetailId(id)
-      detailIdRef.current = id
-      void loadDetails([id])
+  // The sheet falls back to the list item while episodes load, so a failed fetch must say so instead of loading forever.
+  const loadDetail = useCallback(
+    async (id: string) => {
+      const failed = await loadDetails([id])
+      if (detailIdRef.current === id) setDetailError(failed.length > 0 ? 'Could not load the episodes.' : '')
     },
     [loadDetails],
+  )
+
+  const openSeries = useCallback(
+    (id: string) => {
+      hideDialog()
+      showDetail(id)
+      detailIdRef.current = id
+      setDetailError('')
+      void loadDetail(id)
+    },
+    [hideDialog, showDetail, loadDetail],
   )
 
   // #tv-shows?open=<id> opens that series once the library has loaded, then drops the query.
@@ -1022,6 +1065,14 @@ export function TVPage({ active }: { active: boolean }) {
     setDetails((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)))
   }, [])
 
+  const monitorMissing = useCallback(
+    async (item: Series) => {
+      await saveSeries({ ...item, monitored: true, monitorMode: 'missing' })
+      await loadDetails([item.id])
+    },
+    [saveSeries, loadDetails],
+  )
+
   const bulkEdit = useCallback(async (input: BulkSeriesInput) => {
     const updated = new Map((await tvApi.bulk(input)).map((item) => [item.id, item]))
     setSeries((list) => list?.map((item) => updated.get(item.id) ?? item) ?? list)
@@ -1051,12 +1102,12 @@ export function TVPage({ active }: { active: boolean }) {
   const roots = config?.rootFolders ?? []
   const wantedCount = (series ?? []).reduce((count, item) => count + (item.monitored ? item.wanted : 0), 0)
   const errorCount = (series ?? []).filter((item) => item.error).length
-  const detailSeries = detailId ? (details[detailId] ?? (series ?? []).find((item) => item.id === detailId) ?? null) : null
+  const detailSeries = detail ? (details[detail.value] ?? (series ?? []).find((item) => item.id === detail.value) ?? null) : null
 
   const tabs = [
     { id: 'library' as Tab, label: 'Library', count: series?.length },
     { id: 'wanted' as Tab, label: 'Wanted', count: wantedCount, tone: 'warning' as const },
-    { id: 'calendar' as Tab, label: 'Calendar', count: nextAirdates.size },
+    { id: 'calendar' as Tab, label: 'Calendar' },
     { id: 'history' as Tab, label: 'History', count: errorCount, tone: 'destructive' as const },
     ...(canReadSettings ? [{ id: 'profiles' as Tab, label: 'Profiles' }] : []),
   ]
@@ -1084,7 +1135,7 @@ export function TVPage({ active }: { active: boolean }) {
           <LibraryView series={series} profiles={profiles} roots={roots} nextAirdates={nextAirdates} canWrite={canWrite} onOpen={openSeries} onBulk={bulkEdit} />
         </div>
         <div {...panel('wanted')}>
-          {activeTab === 'wanted' && <WantedTab active={active} series={series} details={details} canWrite={canWrite} onOpenSeries={openSeries} onGrabbed={watchSeries} onLoadDetails={loadDetails} />}
+          {activeTab === 'wanted' && <WantedTab active={active} series={series} details={details} canWrite={canWrite} onOpenSeries={openSeries} onGrabbed={watchSeries} onLoadDetails={loadDetails} onMonitor={monitorMissing} />}
         </div>
         <div {...panel('calendar')}>
           {activeTab === 'calendar' && <CalendarTab entries={calendar} error={calendarError} onRetry={() => void loadSetup()} onOpenSeries={openSeries} />}
@@ -1105,11 +1156,11 @@ export function TVPage({ active }: { active: boolean }) {
           canWrite && (
             <>
               {canReadSettings && (
-                <Button variant="ghost" onClick={() => setScanOpen(true)}>
+                <Button variant="ghost" onClick={() => showDialog('scan')}>
                   Scan folder
                 </Button>
               )}
-              <Button onClick={() => setAddOpen(true)}>
+              <Button onClick={() => showDialog('add')}>
                 <PlusIcon data-icon="inline-start" />
                 Add series
               </Button>
@@ -1123,39 +1174,43 @@ export function TVPage({ active }: { active: boolean }) {
 
       {content}
 
-      {canWrite && addOpen && (
+      {canWrite && dialog?.value === 'add' && (
         <AddSeriesDialog
+          key={dialog.key}
+          open={dialog.open}
           active={active}
           profiles={profiles}
           roots={roots}
           library={series ?? []}
           canReadSettings={canReadSettings}
-          onClose={() => setAddOpen(false)}
+          onClose={hideDialog}
           onAdded={addSeries}
           onOpenSeries={openSeries}
         />
       )}
 
-      {canWrite && canReadSettings && scanOpen && (
-        <ScanDialog active={active} series={series ?? []} roots={roots} onClose={() => setScanOpen(false)} onImported={mergeImported} />
+      {canWrite && canReadSettings && dialog?.value === 'scan' && (
+        <ScanDialog key={dialog.key} open={dialog.open} active={active} series={series ?? []} roots={roots} onClose={hideDialog} onImported={mergeImported} />
       )}
 
-      {detailSeries && (
+      {detail && detailSeries && (
         <SeriesDetailDialog
-          key={detailSeries.id}
+          key={detail.key}
+          open={detail.open}
           active={active}
           series={detailSeries}
+          episodesError={detailError}
           profiles={profiles}
           roots={roots}
           canWrite={canWrite}
           canReadSettings={canReadSettings}
           canReadSubtitles={canReadSubtitles}
           onClose={() => {
-            setDetailId(null)
+            hideDetail()
             detailIdRef.current = null
           }}
           onSave={saveSeries}
-          onReload={() => loadDetails([detailSeries.id])}
+          onReload={() => loadDetail(detailSeries.id)}
           onRemove={removeSeries}
           onGrabbed={watchSeries}
         />

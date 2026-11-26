@@ -11,6 +11,7 @@ import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
 import { formatEpisodeCode, queueHref, strings } from '@/components/tv-shared'
+import { useReturnFocus } from '@/components/tv-dialog'
 import { tvApi, type Target, type TvRelease } from '@/lib/tv-api'
 import { cn } from 'cn'
 
@@ -37,7 +38,13 @@ function ReleaseSkeleton() {
   )
 }
 
+// Release names are long dotted tokens; break after dots, dashes, and underscores rather than mid-word.
+function breakable(title: string) {
+  return title.replace(/([._-])/g, '$1\u200B')
+}
+
 export function ReleaseDialog({
+  open = true,
   active,
   seriesId,
   seriesTitle,
@@ -45,6 +52,7 @@ export function ReleaseDialog({
   onClose,
   onGrabbed,
 }: {
+  open?: boolean
   active: boolean
   seriesId: string
   seriesTitle: string
@@ -64,6 +72,7 @@ export function ReleaseDialog({
   const { can } = useAuth()
   // The queue pages need downloads.read; without it the link would only redirect to the overview.
   const canReadQueue = can(accessPermissions.downloadsRead)
+  useReturnFocus(open)
 
   const search = () => {
     setSearching(true)
@@ -95,7 +104,8 @@ export function ReleaseDialog({
       await tvApi.grab(seriesId, { ...target, releaseId: release.id, override: !release.decision.allowed })
       setGrabbed((previous) => new Set(previous).add(release.id))
       onGrabbed?.(seriesId)
-      toast(`Queued ${release.title}`, {
+      const quality = release.decision.details.quality
+      toast(`Queued ${[seriesTitle, target.season >= 0 && targetLabel(target)].filter(Boolean).join(' ')}${quality ? ` · ${quality}` : ''}`, {
         tone: 'success',
         action: canReadQueue ? { label: 'View', run: () => (window.location.hash = queueHref(release.protocol)) } : undefined,
       })
@@ -113,10 +123,9 @@ export function ReleaseDialog({
 
   return (
     <DialogShell
-      open={active}
+      open={active && open}
       size="lg"
       title={`${seriesTitle || 'Series'} · ${targetLabel(target)}`}
-      description="Releases from your indexers, best match first."
       onClose={onClose}
       bodyClassName="py-2"
       footer={
@@ -148,6 +157,8 @@ export function ReleaseDialog({
       ) : all.length === 0 ? (
         <EmptyState compact title="No releases found" description="Your indexers returned nothing for this search. Try again later." />
       ) : (
+        <>
+        {allowedCount === 0 && <p className="pt-3 pb-1 text-[13px] text-muted-foreground">Nothing meets your quality profile. Override to download anyway.</p>}
         <ul className={cn('divide-y divide-border transition-opacity duration-200', searching && 'opacity-50')} aria-busy={searching}>
           {shown.map((release) => {
             const decision = release.decision
@@ -178,25 +189,25 @@ export function ReleaseDialog({
               </Button>
             )
             return (
-              <li key={release.id} className="flex items-start gap-3 py-3 sm:items-center sm:gap-4">
+              <li key={release.id} className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:gap-4">
                 <div className="min-w-0 flex-1">
-                  <p className="text-[13px] leading-snug font-medium break-all" title={release.title}>
-                    {release.title}
+                  <p className="text-[13px] leading-snug font-medium [overflow-wrap:anywhere]" title={release.title}>
+                    {breakable(release.title)}
                   </p>
-                  <p className="figures mt-1 flex flex-wrap gap-x-2 text-xs text-muted-foreground [&>*+*]:before:mr-2 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">
+                  <p className="figures mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground sm:gap-x-2 sm:[&>*+*]:before:mr-2 sm:[&>*+*]:before:text-faint-foreground sm:[&>*+*]:before:content-['·']">
                     {facts.map((fact) => (
                       <span key={fact}>{fact}</span>
                     ))}
                     {decision.upgrade && <span className="text-info">Upgrade</span>}
                   </p>
-                  {reasons.length > 0 && <p className="mt-1 text-xs text-faint-foreground first-letter:uppercase">{reasons.join(' · ')}</p>}
+                  {reasons.length > 0 && <p className="mt-1 text-xs text-muted-foreground first-letter:uppercase">{reasons.join(' · ')}</p>}
                   {rowError?.id === release.id && (
                     <p role="alert" className="mt-1 text-xs text-destructive">
                       {rowError.message}
                     </p>
                   )}
                 </div>
-                <div className="shrink-0">
+                <div className="shrink-0 max-sm:self-end">
                   {decision.allowed || done ? (
                     button
                   ) : (
@@ -214,6 +225,7 @@ export function ReleaseDialog({
             )
           })}
         </ul>
+        </>
       )}
     </DialogShell>
   )

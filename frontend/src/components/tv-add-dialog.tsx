@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, SearchIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
@@ -11,7 +11,9 @@ import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
-import { monitorLabel, monitorModes, splitList, strings } from '@/components/tv-shared'
+import { folderLabel, monitorLabel, monitorModes, splitList, strings } from '@/components/tv-shared'
+import { useReturnFocus } from '@/components/tv-dialog'
+import { cn } from 'cn'
 import { tvApi, type AddSeriesInput, type MovieProfile, type RootFolder, type Series, type SeriesTitle } from '@/lib/tv-api'
 
 // The metadata catalog pages by ten; a shorter page is the last one.
@@ -51,6 +53,7 @@ function storedMonitor() {
 }
 
 export function AddSeriesDialog({
+  open,
   active,
   profiles,
   roots,
@@ -60,6 +63,7 @@ export function AddSeriesDialog({
   onAdded,
   onOpenSeries,
 }: {
+  open: boolean
   active: boolean
   profiles: MovieProfile[]
   roots: RootFolder[]
@@ -84,6 +88,7 @@ export function AddSeriesDialog({
   const inLibrary = new Map(library.filter((item) => item.metadata.imdbId).map((item) => [item.metadata.imdbId, item.id]))
 
   useEffect(() => () => controller.current?.abort(), [])
+  useReturnFocus(open)
 
   const chooseMonitor = (value: string) => {
     setMonitor(value)
@@ -143,12 +148,12 @@ export function AddSeriesDialog({
   const summary = [
     monitorLabel(monitor),
     profiles.find((profile) => profile.id === options.profileId)?.name ?? 'Default profile',
-    roots.find((root) => root.id === options.rootId)?.path ?? 'Default folder',
+    folderLabel(roots.find((root) => root.id === options.rootId)?.path ?? 'Default folder'),
   ].join(' · ')
   const notConfigured = /not configured/i.test(error)
 
   return (
-    <DialogShell open={active} size="lg" title="Add series" onClose={onClose} bodyClassName="space-y-5">
+    <DialogShell open={active && open} size="lg" title="Add series" onClose={onClose} bodyClassName="space-y-5">
       <form
         className="flex gap-2"
         onSubmit={(event) => {
@@ -204,7 +209,7 @@ export function AddSeriesDialog({
                 <option value="">Default folder</option>
                 {roots.map((root) => (
                   <option key={root.id || root.path} value={root.id}>
-                    {root.path}
+                    {folderLabel(root.path)}
                   </option>
                 ))}
               </Select>
@@ -237,7 +242,7 @@ export function AddSeriesDialog({
       ) : (
         results !== null && (
           <div className="space-y-3">
-            <ul aria-busy={searching} className="divide-y divide-border border-y border-border">
+            <ul aria-busy={searching} className={cn('divide-y divide-border border-t border-border transition-opacity duration-200', searching && 'opacity-50')}>
               {results.map((candidate) => {
                 const key = `${candidate.imdbId}-${candidate.title}-${candidate.year}`
                 const existing = inLibrary.get(candidate.imdbId)
@@ -248,6 +253,7 @@ export function AddSeriesDialog({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13.5px] font-medium">{candidate.title || 'Untitled'}</p>
                       <p className="figures mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                        {existing && <span className="text-foreground/80">In library</span>}
                         {candidate.year > 0 && <span>{candidate.year}</span>}
                         {seasons > 0 && <span>{seasons} season{seasons === 1 ? '' : 's'}</span>}
                         <Rating value={candidate.rating} />
@@ -256,8 +262,7 @@ export function AddSeriesDialog({
                       {rowError?.key === key && <p role="alert" className="mt-1 text-xs text-destructive">{rowError.message}</p>}
                     </div>
                     {existing ? (
-                      <Button size="sm" variant="ghost" className="min-w-20" onClick={() => onOpenSeries(existing)}>
-                        <CheckIcon data-icon="inline-start" />
+                      <Button size="sm" variant="ghost" className="min-w-20" aria-label={`Open ${candidate.title}, already in library`} onClick={() => onOpenSeries(existing)}>
                         Open
                       </Button>
                     ) : (

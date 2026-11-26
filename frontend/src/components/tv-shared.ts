@@ -1,4 +1,4 @@
-import type { Episode, MovieFile, Series } from '@/lib/tv-api'
+import type { Episode, MovieFile, Series, TvHistoryEntry } from '@/lib/tv-api'
 
 // Series detail fetches are capped so a large wanted list never floods the API.
 export const detailFetchLimit = 40
@@ -96,6 +96,28 @@ export function formatDateTime(value: string) {
   return Number.isNaN(date.getTime()) ? 'Unknown time' : date.toLocaleString()
 }
 
+export function fileName(path: string) {
+  return path.split(/[\\/]/).at(-1) || path
+}
+
+// Library roots are long absolute paths; the last two segments tell them apart.
+export function folderLabel(path: string) {
+  const parts = path.split('/').filter(Boolean)
+  return parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : path
+}
+
+// History messages lead with their event and may carry a library path; the row shows the event and the item it names.
+export function historyEvent(entry: TvHistoryEntry) {
+  const kind = (entry.type || 'event').replace(/-/g, ' ')
+  const label = kind.charAt(0).toUpperCase() + kind.slice(1)
+  const rest = entry.message.toLowerCase().startsWith(kind) ? entry.message.slice(kind.length).replace(/^:?\s*/, '') : entry.message
+  // Imported file names repeat the series; they read from the episode code on, without the extension.
+  const file = fileName(rest).replace(/^.*?(?=S\d{2,}E\d{2,})/i, '').replace(/\.\w{2,4}$/, '')
+  const item = (entry.type === 'imported' ? file : rest) || label
+  const tone = /fail|error/.test(entry.type) ? 'text-destructive' : entry.type === 'import-incomplete' ? 'text-signal' : ''
+  return { label, item: item.charAt(0).toUpperCase() + item.slice(1), tone }
+}
+
 export function seasonLabel(season: number) {
   return season === 0 ? 'Specials' : `Season ${season}`
 }
@@ -151,7 +173,8 @@ export function seriesStateKey(series: Series): SeriesStateKey {
   const status = normalizeStatus(series.status)
   if (activeStatuses.has(status)) return 'downloading'
   if (status === 'failed' || status === 'import-failed') return 'failed'
-  if (!series.monitored) return 'unmonitored'
+  // A monitored series whose mode covers no episodes yet (future only, say) is still unmonitored in practice.
+  if (!series.monitored || status === 'unmonitored') return 'unmonitored'
   if (series.wanted > 0) return 'missing'
   if (status === 'cutoff-unmet') return 'upgrade'
   return series.total > 0 ? 'current' : 'empty'
