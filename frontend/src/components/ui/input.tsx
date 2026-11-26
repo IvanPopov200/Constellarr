@@ -2,7 +2,7 @@ import * as React from "react"
 import { cn } from "cn"
 
 const fieldControl =
-  "w-full min-w-0 rounded-md border border-input bg-inset text-sm text-foreground transition-[border-color,box-shadow,background-color] duration-150 outline-none placeholder:text-faint-foreground hover:border-foreground/22 focus-visible:border-foreground/55 focus-visible:ring-3 focus-visible:ring-foreground/10 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive/70 aria-invalid:ring-3 aria-invalid:ring-destructive/15"
+  "w-full min-w-0 rounded-lg border border-input bg-inset text-sm text-foreground transition-[border-color,box-shadow,background-color] duration-150 outline-none placeholder:text-faint-foreground hover:border-foreground/22 focus-visible:border-foreground/55 focus-visible:ring-3 focus-visible:ring-foreground/10 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive/70 aria-invalid:ring-3 aria-invalid:ring-destructive/15"
 
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (

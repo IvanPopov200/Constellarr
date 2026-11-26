@@ -2,7 +2,7 @@ import * as React from "react"
 import type { LucideIcon } from "lucide-react"
 import { cn } from "cn"
 
-// Top of every page: a serif title with an optional count, a short line of context, and actions.
+// Top of every page: a large title with an optional count, a short line of context, and actions.
 // eyebrow and icon are accepted for older callers but intentionally not drawn; the breadcrumb already names the area.
 function PageHeader({
   title,
@@ -24,9 +24,9 @@ function PageHeader({
   return (
     <header className={cn("flex flex-wrap items-end justify-between gap-x-6 gap-y-3", className)}>
       <div className="min-w-0">
-        <h1 className="font-display text-[38px] leading-[1.02] sm:text-[46px]">
+        <h1 className="font-display text-[28px] leading-tight sm:text-[34px]">
           {title}
-          {count !== undefined && count !== null && <span className="figures ml-3 align-[0.55em] text-[13px] text-faint-foreground">{count}</span>}
+          {count !== undefined && count !== null && <span className="figures ml-2.5 text-[17px] font-medium tracking-normal text-faint-foreground sm:text-[20px]">{count}</span>}
         </h1>
         {description && <p className="mt-2 max-w-xl text-[13.5px] leading-relaxed text-muted-foreground">{description}</p>}
         {meta && <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">{meta}</div>}
@@ -93,7 +93,7 @@ function StatTile({
   const body = (
     <>
       <p className="eyebrow">{label}</p>
-      <p className={cn("mt-1.5 font-display text-[34px] leading-none tabular-nums", valueTone)}>{value}</p>
+      <p className={cn("mt-1 font-display text-[28px] leading-tight tabular-nums", valueTone)}>{value}</p>
       {detail && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{detail}</p>}
     </>
   )

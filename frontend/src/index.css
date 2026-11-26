@@ -1,18 +1,14 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@font-face { font-family: 'Instrument Sans'; font-style: normal; font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; src: url('/fonts/InstrumentSans-Variable.woff2') format('woff2'); }
-@font-face { font-family: 'Instrument Serif'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/InstrumentSerif-Regular.woff2') format('woff2'); }
-@font-face { font-family: 'Instrument Serif'; font-style: italic; font-weight: 400; font-display: swap; src: url('/fonts/InstrumentSerif-Italic.woff2') format('woff2'); }
-@font-face { font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/IBMPlexMono-Regular.woff2') format('woff2'); }
-@font-face { font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 500; font-display: swap; src: url('/fonts/IBMPlexMono-Medium.woff2') format('woff2'); }
+/* SF Pro on Apple devices through the system stack; Inter, its closest open relative, everywhere else. */
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 100 900; font-display: swap; src: url('/fonts/Inter-Variable.woff2') format('woff2'); }
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
-    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+    --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -68,16 +64,16 @@
     --radius-3xl: calc(var(--radius) + 12px);
     --radius-4xl: calc(var(--radius) + 16px);
     --shadow-raised: none;
-    --shadow-overlay: 0 30px 80px -20px rgb(0 0 0 / 85%), 0 0 0 1px rgb(237 233 225 / 9%);
+    --shadow-overlay: 0 24px 64px -16px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 8%);
     --shadow-glow: none;
     --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
-    --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+    --animate-breathe: breathe 1.6s ease-in-out infinite;
     --animate-rise: rise 320ms var(--ease-out-quint) both;
     --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 
-    @keyframes shimmer {
-        0% { background-position: 120% 0; }
-        100% { background-position: -20% 0; }
+    @keyframes breathe {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.55; }
     }
     @keyframes indeterminate {
         from { transform: translateX(-100%); }
@@ -91,56 +87,56 @@
 
 :root {
     color-scheme: dark;
-    /* Warm, film-stock blacks with paper-white type; posters carry the colour. */
-    --background: #0f0e0c;
-    --foreground: #ede9e1;
-    --card: #151411;
-    --card-foreground: #ede9e1;
-    --popover: #181714;
-    --popover-foreground: #ede9e1;
-    --raised: #1d1b18;
-    --inset: #0b0a09;
-    --primary: #ede9e1;
-    --primary-foreground: #12110f;
-    --secondary: #1d1b18;
-    --secondary-foreground: #ede9e1;
-    --muted: #1a1916;
-    --muted-foreground: #a39d92;
-    --faint-foreground: #6f6a62;
-    --accent: #23211d;
-    --accent-foreground: #ede9e1;
-    /* Tungsten: the single signal colour, reserved for live work and things that need attention. */
-    --signal: #f0a23b;
-    --destructive: #ec6a55;
-    --success: #8fbf8a;
-    --warning: #f0a23b;
-    --info: #a7b8d2;
-    --border: rgb(237 233 225 / 8%);
-    --border-strong: rgb(237 233 225 / 14%);
-    --input: rgb(237 233 225 / 13%);
-    --ring: rgb(237 233 225 / 70%);
+    /* Neutral system darks and one white for type; artwork carries the colour. */
+    --background: #0a0a0b;
+    --foreground: #f5f5f7;
+    --card: #141416;
+    --card-foreground: #f5f5f7;
+    --popover: #1c1c1e;
+    --popover-foreground: #f5f5f7;
+    --raised: #1c1c1e;
+    --inset: #0e0e10;
+    --primary: #f5f5f7;
+    --primary-foreground: #0a0a0b;
+    --secondary: #232325;
+    --secondary-foreground: #f5f5f7;
+    --muted: #1c1c1e;
+    --muted-foreground: #a1a1a6;
+    --faint-foreground: #6e6e73;
+    --accent: #2c2c2e;
+    --accent-foreground: #f5f5f7;
+    /* The single signal colour, reserved for live work and things that need attention. */
+    --signal: #ff9f0a;
+    --destructive: #ff453a;
+    --success: #30d158;
+    --warning: #ff9f0a;
+    --info: #64d2ff;
+    --border: rgb(255 255 255 / 8%);
+    --border-strong: rgb(255 255 255 / 14%);
+    --input: rgb(255 255 255 / 12%);
+    --ring: rgb(255 255 255 / 75%);
     --section: var(--foreground);
-    --hue-movies: #d9b57a;
-    --hue-tv: #93afd0;
-    --hue-music: #a2c49b;
-    --hue-subtitles: #bba9d6;
-    --hue-discover: #d6a0a9;
-    --hue-downloads: #f0a23b;
-    --hue-system: #a39d92;
-    --chart-1: #ede9e1;
-    --chart-2: #f0a23b;
-    --chart-3: #93afd0;
-    --chart-4: #8fbf8a;
-    --chart-5: #bba9d6;
-    --radius: 0.5rem;
-    --sidebar: #0f0e0c;
-    --sidebar-foreground: #a39d92;
-    --sidebar-primary: #ede9e1;
-    --sidebar-primary-foreground: #12110f;
-    --sidebar-accent: #1d1b18;
-    --sidebar-accent-foreground: #ede9e1;
-    --sidebar-border: rgb(237 233 225 / 7%);
-    --sidebar-ring: rgb(237 233 225 / 70%);
+    --hue-movies: #ffd60a;
+    --hue-tv: #64d2ff;
+    --hue-music: #30d158;
+    --hue-subtitles: #bf5af2;
+    --hue-discover: #ff375f;
+    --hue-downloads: #ff9f0a;
+    --hue-system: #a1a1a6;
+    --chart-1: #f5f5f7;
+    --chart-2: #ff9f0a;
+    --chart-3: #64d2ff;
+    --chart-4: #30d158;
+    --chart-5: #bf5af2;
+    --radius: 0.625rem;
+    --sidebar: #0a0a0b;
+    --sidebar-foreground: #a1a1a6;
+    --sidebar-primary: #f5f5f7;
+    --sidebar-primary-foreground: #0a0a0b;
+    --sidebar-accent: #1c1c1e;
+    --sidebar-accent-foreground: #f5f5f7;
+    --sidebar-border: rgb(255 255 255 / 7%);
+    --sidebar-ring: rgb(255 255 255 / 75%);
 }
 
 @layer base {
@@ -157,8 +153,7 @@
     @apply bg-background text-foreground antialiased;
     font-size: 14px;
     line-height: 1.5;
-    font-variation-settings: 'wdth' 100;
-    letter-spacing: 0.003em;
+    letter-spacing: -0.006em;
     min-height: 100dvh;
   }
   h1, h2, h3, h4 {
@@ -172,7 +167,7 @@
     stroke-width: 1.5;
   }
   ::selection {
-    background: color-mix(in oklab, var(--signal) 40%, transparent);
+    background: rgb(100 210 255 / 35%);
   }
   summary {
     cursor: pointer;
@@ -200,12 +195,11 @@
   display: none;
 }
 
-/* Serif display face for page titles, media titles, and headline numbers. */
+/* Large-title style for page titles, media titles, and headline numbers. */
 @utility font-display {
-  font-family: var(--font-serif);
-  font-weight: 400;
-  letter-spacing: -0.005em;
-  font-feature-settings: 'lnum';
+  font-family: var(--font-sans);
+  font-weight: 700;
+  letter-spacing: -0.025em;
 }
 
 /* Quiet sentence-case label for metadata keys and group names. */
@@ -216,12 +210,9 @@
   color: var(--muted-foreground);
 }
 
-/* Monospaced figures for sizes, speeds, durations, and dates. */
+/* Tabular figures for sizes, speeds, durations, and dates so columns and live counters do not jitter. */
 @utility figures {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
 }
 
 @utility well {
@@ -236,9 +227,8 @@
 }
 
 @utility skeleton {
-  background: linear-gradient(100deg, var(--muted) 30%, color-mix(in oklab, var(--muted) 80%, white 4%) 50%, var(--muted) 70%);
-  background-size: 300% 100%;
-  animation: var(--animate-shimmer);
+  background: var(--muted);
+  animation: var(--animate-breathe);
 }
 
 @utility scrollbar-none {

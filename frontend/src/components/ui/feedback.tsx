@@ -11,7 +11,7 @@ import {
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 
-// Empty view: a serif line saying what is missing, one sentence of context, and the next step. No boxes or icon tiles.
+// Empty view: one line saying what is missing, one sentence of context, and the next step. No boxes or icon tiles.
 function EmptyState({
   title,
   description,
@@ -30,7 +30,7 @@ function EmptyState({
 }) {
   return (
     <div className={cn("flex flex-col items-start", compact ? "gap-1.5 py-5" : "gap-2 py-14 sm:py-20", className)}>
-      {title && <p className={cn(compact ? "text-sm font-medium text-foreground" : "font-display text-[26px] leading-tight text-foreground sm:text-[30px]")}>{title}</p>}
+      {title && <p className={cn(compact ? "text-sm font-medium text-foreground" : "text-[20px] leading-snug font-semibold tracking-[-0.015em] text-foreground")}>{title}</p>}
       {(description || children) && (
         <div className={cn("max-w-md leading-relaxed text-muted-foreground", compact ? "text-[13px]" : "text-[14px]")}>{description ?? children}</div>
       )}
@@ -66,7 +66,7 @@ function Callout({
   return (
     <div
       role={tone === "danger" ? "alert" : "status"}
-      className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 border-l-2 bg-foreground/[0.025] py-2.5 pr-3 pl-3.5 text-[13px] leading-relaxed", tones[tone].className, className)}
+      className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-border border-l-2 bg-card py-2.5 pr-3 pl-3.5 text-[13px] leading-relaxed", tones[tone].className, className)}
     >
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 flex-1 basis-48 space-y-0.5">

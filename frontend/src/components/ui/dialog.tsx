@@ -55,7 +55,7 @@ function DialogShell({
           {header ?? (
             <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
               <div className="min-w-0 space-y-0.5">
-                <Dialog.Title className="font-display text-[24px] leading-tight break-words">{title}</Dialog.Title>
+                <Dialog.Title className="text-[17px] leading-snug font-semibold tracking-[-0.015em] break-words">{title}</Dialog.Title>
                 {description ? (
                   <Dialog.Description className="text-[13px] leading-relaxed text-muted-foreground">{description}</Dialog.Description>
                 ) : (

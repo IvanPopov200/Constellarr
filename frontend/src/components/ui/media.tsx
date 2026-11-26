@@ -45,12 +45,12 @@ function PosterCard({
     <article className={cn("group/poster relative min-w-0", className)}>
       <div
         className={cn(
-          "@container relative overflow-hidden rounded-[3px] bg-muted ring-1 ring-foreground/[0.06] transition-[box-shadow] duration-200 group-focus-within/poster:ring-2 group-focus-within/poster:ring-ring",
+          "@container relative overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/[0.06] transition-[transform,box-shadow] duration-200 ease-out group-hover/poster:scale-[1.025] group-hover/poster:shadow-[0_18px_40px_-18px_rgb(0_0_0/90%)] group-active/poster:scale-[0.99] group-focus-within/poster:ring-2 group-focus-within/poster:ring-ring motion-reduce:transform-none",
           selected && "ring-2! ring-foreground!",
           square ? "aspect-square" : "aspect-[2/3]",
         )}
       >
-        <Poster src={poster} title={title} kind={kind} className="absolute inset-0 transition-[filter] duration-300 group-hover/poster:brightness-[1.08]" />
+        <Poster src={poster} title={title} kind={kind} className="absolute inset-0" />
         <button
           type="button"
           onClick={onOpen}
@@ -143,8 +143,8 @@ function MediaHero({
     <header className="relative isolate shrink-0 overflow-hidden border-b border-border">
       {poster && (
         <div aria-hidden="true" className="absolute inset-0 -z-10">
-          <img src={poster} alt="" className="size-full scale-110 object-cover object-[50%_25%] opacity-30 blur-2xl" />
-          <div className="absolute inset-0 bg-gradient-to-b from-popover/30 via-popover/75 to-popover" />
+          <img src={poster} alt="" className="size-full scale-110 object-cover object-[50%_25%] opacity-40 blur-3xl" />
+          <div className="absolute inset-0 bg-popover/80" />
         </div>
       )}
       <Dialog.Close asChild>
@@ -158,11 +158,11 @@ function MediaHero({
           title={title}
           kind={kind}
           eager
-          className={cn("w-24 shrink-0 self-start rounded-[3px] shadow-[0_20px_50px_-15px_rgb(0_0_0/90%)] ring-1 ring-foreground/10 sm:w-40", square ? "aspect-square" : "aspect-[2/3]")}
+          className={cn("w-24 shrink-0 self-start rounded-lg shadow-[0_20px_50px_-15px_rgb(0_0_0/90%)] ring-1 ring-foreground/10 sm:w-40", square ? "aspect-square" : "aspect-[2/3]")}
         />
         <div className="flex min-w-0 flex-1 flex-col pr-8">
           {eyebrow && <p className="eyebrow mb-1">{eyebrow}</p>}
-          <Dialog.Title className="font-display text-[30px] leading-[1.02] sm:text-[44px]">{title}</Dialog.Title>
+          <Dialog.Title className="font-display text-[26px] leading-tight sm:text-[34px]">{title}</Dialog.Title>
           {meta && <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-muted-foreground [&>*+*]:before:mr-2.5 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">{meta}</div>}
           {badges && <div className="mt-3 flex flex-wrap items-center gap-1.5">{badges}</div>}
           {children && <Dialog.Description asChild><div className="mt-3 line-clamp-3 max-w-2xl text-[13px] leading-relaxed text-foreground/75">{children}</div></Dialog.Description>}

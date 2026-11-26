@@ -80,7 +80,7 @@ function Tabs<T extends string>({
             {item.count !== undefined && item.count > 0 && <Count value={item.count} tone={item.tone} active={active} />}
             <span
               aria-hidden="true"
-              className={cn("absolute inset-x-0 bottom-0 h-px bg-foreground transition-opacity duration-200", active ? "opacity-100" : "opacity-0")}
+              className={cn("absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground transition-opacity duration-200", active ? "opacity-100" : "opacity-0")}
             />
           </button>
         )
@@ -123,7 +123,7 @@ function TabLinks({
           >
             {item.label}
             {item.count !== undefined && item.count > 0 && <Count value={item.count} active={item.active} />}
-            <span aria-hidden="true" className={cn("absolute inset-x-0 bottom-0 h-px bg-foreground", item.active ? "opacity-100" : "opacity-0")} />
+            <span aria-hidden="true" className={cn("absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground", item.active ? "opacity-100" : "opacity-0")} />
           </a>
         )
       })}
@@ -153,7 +153,7 @@ function Segmented<T extends string>({
       role="radiogroup"
       aria-label={label}
       onKeyDown={(event) => moveFocus(event, options.length, current, (index) => onChange(options[index].value))}
-      className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border p-0.5", className)}
+      className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5", className)}
     >
       {options.map((option) => {
         const active = option.value === value
@@ -169,10 +169,10 @@ function Segmented<T extends string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(option.value)}
             className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-[4px] font-medium whitespace-nowrap transition-[background-color,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
               size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-[13px]",
               option.iconOnly && (size === "sm" ? "w-6 px-0" : "w-7 px-0 pointer-coarse:size-10"),
-              active ? "bg-foreground/[0.1] text-foreground" : "text-muted-foreground hover:text-foreground",
+              active ? "bg-foreground/[0.14] text-foreground shadow-[0_1px_2px_rgb(0_0_0/40%)]" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {Icon && <Icon aria-hidden="true" className="size-3.5" />}

@@ -19,7 +19,7 @@ function Disclosure({
   children: React.ReactNode
 }) {
   return (
-    <details open={defaultOpen} className={cn("group/disclosure border-y border-border", className)}>
+    <details open={defaultOpen} className={cn("group/disclosure border-t border-border", className)}>
       <summary className="flex list-none items-center gap-3 py-3 transition-colors outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
         <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open/disclosure:rotate-90" />
         {Icon && <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}

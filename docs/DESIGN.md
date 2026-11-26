@@ -1,60 +1,66 @@
 # Interface design
 
-Constellarr's interface is a projection room: the chrome recedes so posters,
-titles, and progress carry the page. These rules keep new screens consistent.
+Constellarr should feel like a well-made native app: clean, quiet, and fast.
+The chrome recedes so posters, titles, and progress carry the page.
 
 ## Principles
 
-- Artwork supplies colour. Chrome stays monochrome: warm blacks, paper-white
-  type, hairline rules.
-- One signal colour, tungsten (`signal`), marks live work and things that need
-  the user: active transfers, unsaved changes, warnings. Never decoration.
-- Hierarchy comes from type and spacing, not boxes. Prefer hairline-separated
-  rows and sections to nested cards. A card is for a self-contained object.
+- Artwork supplies colour. Chrome stays neutral: system darks, white type,
+  hairline separators. No gradients, glows, or decorative backgrounds.
+- One signal colour, orange (`signal`), marks live work and things that need the
+  user: active transfers, unsaved changes, warnings. Never decoration.
+- Hierarchy comes from type, spacing, and alignment, not boxes. Prefer grouped
+  rows separated by hairlines to nested cards. A card is a self-contained object.
 - Say it once. No paragraph under every heading; one line of context only when
-  the title cannot stand alone. Help text belongs next to the control it explains.
+  the title cannot stand alone. Help text sits beside the control it explains.
 - Every list has a populated state worth looking at, a one-line empty state with
-  one action, and an error that says what to do next.
+  one action, a skeleton while loading, and an error that says what to do next.
+- Every interaction answers immediately: hover, pressed, focus-visible, disabled,
+  and busy states; optimistic updates where safe; no layout jumps when data
+  refreshes; keyboard and touch both work.
 
 ## Type
 
+SF Pro through the system font stack on Apple devices; Inter (bundled) elsewhere.
+
 | Role | Style |
 | --- | --- |
-| Page title | `PageHeader` — Instrument Serif, 38–46px |
-| Media title | `font-display`, 30–44px in heroes, 26–30px in empty states and dialogs |
-| Section heading | `SectionHeader` — Instrument Sans 14px semibold |
-| Body and controls | Instrument Sans 13.5–14px |
-| Labels and metadata keys | `eyebrow` — 12px muted, sentence case |
-| Figures | `figures` — IBM Plex Mono, tabular: sizes, speeds, durations, counts, dates in tables |
+| Page title | `PageHeader` — 28–34px bold (`font-display`) |
+| Media title | `font-display` 26–34px in heroes |
+| Section heading | `SectionHeader` — 14px semibold; 17px semibold for dialog titles |
+| Body and controls | 13.5–14px |
+| Labels and metadata keys | `eyebrow` — 12px secondary, sentence case |
+| Figures | `figures` — tabular numerals for sizes, speeds, counts, dates |
 
 No uppercase tracking labels, no gradient text, no icon tiles beside headings.
-Icons appear in navigation, buttons, and inline status only, at 16px, stroke 1.5.
+Icons appear in navigation, buttons, and inline status at 16px, stroke 1.5.
 
 ## Colour tokens
 
-`background` `#0f0e0c`, `card` `#151411`, `raised` `#1d1b18`, `foreground`
-`#ede9e1`, `muted-foreground` `#a39d92`, `faint-foreground` `#6f6a62`,
-`signal` `#f0a23b`, `destructive` `#ec6a55`, `success` `#8fbf8a`, `info` `#a7b8d2`.
-Borders are `foreground` at 8% (`border`) or 14% (`border-strong`). The media
-hues (`hue-movies`, `hue-tv`, `hue-music`, `hue-subtitles`) are reserved for
-small kind markers such as calendar dots and fallback posters.
+`background` `#0a0a0b`, `card` `#141416`, `raised`/`popover` `#1c1c1e`,
+`foreground` `#f5f5f7`, `muted-foreground` `#a1a1a6`, `faint-foreground`
+`#6e6e73`, `signal` `#ff9f0a`, `destructive` `#ff453a`, `success` `#30d158`,
+`info` `#64d2ff`. Borders are white at 8% (`border`) or 14% (`border-strong`).
+The media hues (`hue-movies`, `hue-tv`, `hue-music`, `hue-subtitles`) are for
+small kind markers such as calendar dots and fallback posters only.
 
 ## Components
 
-- Primary buttons are paper on black; secondary actions are `outline` or `ghost`.
-  One primary action per view.
-- Tabs are text with a 1px underline; counts are mono figures beside the label.
-- Posters have a 3px radius and no hover lift. Missing artwork becomes a typeset
-  title card.
-- Progress bars are thin and tungsten while active.
-- `Callout` is a margin note with a coloured rule, not a tinted box.
-- `EmptyState` is left-aligned text: a serif line, one sentence, one action.
-- The backend status appears in the header only when something is wrong.
+- Primary buttons are white on black; secondary actions are `outline` or
+  `ghost`. One primary action per view. Buttons scale slightly when pressed.
+- Tabs are text with a 2px underline; counts are tabular figures beside the
+  label. `Segmented` is a filled pill control for view modes and quick filters.
+- Posters have an 8px radius and a subtle lift on hover. Missing artwork becomes
+  a solid title card.
+- Progress bars are thin and orange while active.
+- `Callout` is a small card with a coloured left rule.
+- `EmptyState` is left-aligned: one line, one sentence, one action.
 - `Table` (`ui/table`) is the hairline index for queues, files, releases, and
-  history. Figures columns use `figures` and align right.
+  history. Figure columns use `figures` and align right.
 - `SettingsSection` (`ui/settings-section`) lays settings out as a document:
   title and one-line note on the left, controls on the right, hairline between
   sections. One `SaveBar` per page or form, not per section.
+- The backend status appears in the header only when something is wrong.
 
 ## Information architecture
 

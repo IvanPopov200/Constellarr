@@ -219,9 +219,9 @@ function Sidebar({
 
 function Brand({ collapsed = false }: { collapsed?: boolean }) {
   return (
-    <a href="#overview" aria-label="Constellarr home" className={cn('flex h-14 items-center gap-2 px-[26px] focus-visible:outline-none', collapsed && 'justify-center px-0')}>
+    <a href="#overview" aria-label="Constellarr home" className={cn('flex h-14 items-center gap-2.5 px-[26px] focus-visible:outline-none', collapsed && 'justify-center px-0')}>
       <BrandMark className="size-[18px] shrink-0 text-foreground" />
-      {!collapsed && <span className="font-display text-[23px] leading-none italic">Constellarr</span>}
+      {!collapsed && <span className="text-[15px] font-semibold tracking-[-0.015em]">Constellarr</span>}
     </a>
   )
 }
@@ -248,7 +248,7 @@ export function SettingsFrame({ route, children }: { route: Route; children: Rea
   return (
     <div className="grid gap-8 lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-12">
       <nav aria-label="Settings" className="min-w-0 lg:sticky lg:top-20 lg:self-start">
-        <p className="mb-4 hidden px-2.5 font-display text-[26px] leading-none lg:block">Settings</p>
+        <p className="mb-4 hidden px-2.5 font-display text-[22px] leading-none lg:block">Settings</p>
         <div className="scrollbar-none -mx-4 flex gap-1 overflow-x-auto px-4 lg:mx-0 lg:flex-col lg:gap-5 lg:overflow-visible lg:px-0">
           {groups.map((group) => (
             <div key={group.label} className="contents lg:block">
@@ -433,7 +433,7 @@ export function AppShell({
 
           <a href="#overview" aria-hidden={scrolled} tabIndex={scrolled ? -1 : undefined} className={cn('flex items-center gap-2 transition-opacity duration-200 sm:hidden', scrolled ? 'pointer-events-none absolute opacity-0' : 'opacity-100')}>
             <BrandMark className="size-[18px] text-foreground" />
-            <span className="font-display text-[21px] leading-none italic">Constellarr</span>
+            <span className="text-[15px] font-semibold tracking-[-0.015em]">Constellarr</span>
           </a>
           <nav aria-label="Breadcrumb" className={cn('min-w-0 transition-opacity duration-200', !scrolled && 'max-sm:pointer-events-none max-sm:absolute max-sm:opacity-0')}>
             <ol className="flex items-center gap-1.5 text-[13px]">
