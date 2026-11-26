@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import {
   migrationApi,
@@ -128,7 +129,7 @@ export function draftErrors(app: MigrationApp, draft: Draft) {
 }
 
 export function pathProblem(value: string | undefined) {
-  if (!value?.trim()) return 'Not mapped. Everything in this folder is skipped.'
+  if (!value?.trim()) return 'Not mapped, skipped'
   if (!/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(value.trim())) return 'Use an absolute path on this server.'
   return ''
 }
@@ -187,9 +188,19 @@ export async function preview(): Promise<'invalid' | 'failed' | 'ready'> {
   set({ previewing: true, previewError: '' })
   try {
     const plan = await migrationApi.preview(apps.map(connection))
+    // A repeated preview keeps every choice the user already made for folders, profiles and servers that still exist.
+    const previous = state.plan ? state.mapping : emptyMapping
+    const keep = (choices: Record<string, string>, key: string, suggested = '') => choices[key] ?? suggested
     const roots: Record<string, string> = {}
-    for (const root of [...(plan.roots ?? []), ...(plan.music?.roots ?? [])]) roots[`${root.media}|${root.path}`] = root.suggestedLocalPath ?? ''
-    if ((plan.torrents?.transfers ?? []).length > 0 && plan.torrents) roots[`torrent|${plan.torrents.downloadDir}`] = ''
+    for (const root of [...(plan.roots ?? []), ...(plan.music?.roots ?? [])]) roots[`${root.media}|${root.path}`] = keep(previous.roots, `${root.media}|${root.path}`, root.suggestedLocalPath)
+    if ((plan.torrents?.transfers ?? []).length > 0 && plan.torrents) roots[`torrent|${plan.torrents.downloadDir}`] = keep(previous.roots, `torrent|${plan.torrents.downloadDir}`)
+    const indexers = (plan.indexers ?? []).map((candidate) => candidate.key)
+    const servers = (plan.usenetSources ?? []).map((server) => server.key)
+    const torznab = (plan.torznab ?? []).map((candidate) => candidate.key)
+    const hashes = (plan.torrents?.transfers ?? []).map((transfer) => transfer.hash)
+    const offered = (state.plan?.torznab ?? []).map((candidate) => candidate.key)
+    // An empty choice means "keep the current one", which is also a deliberate pick once a plan exists.
+    const choose = (keys: string[], chosen: string) => (state.plan && (chosen === '' || keys.includes(chosen)) ? chosen : keys.length === 1 ? keys[0] : '')
     set({
       plan,
       step: 'review',
@@ -197,16 +208,17 @@ export async function preview(): Promise<'invalid' | 'failed' | 'ready'> {
       applied: [],
       failures: plan.failures ?? [],
       runError: '',
-      options: defaultOptions,
+      options: { ...state.options, retryFailed: false },
       mapping: {
         roots,
-        profiles: Object.fromEntries((plan.profiles ?? []).map((profile) => [profile.key, profile.suggestedProfileId ?? ''])),
-        musicProfiles: Object.fromEntries((plan.music?.profiles ?? []).map((profile) => [profile.key, profile.suggestedProfileId ?? ''])),
-        indexer: plan.indexers?.length === 1 ? plan.indexers[0].key : '',
-        usenet: plan.usenetSources?.length === 1 ? plan.usenetSources[0].key : '',
-        fallbacks: [],
-        torznab: (plan.torznab ?? []).map((candidate) => candidate.key),
-        redownload: [],
+        profiles: Object.fromEntries((plan.profiles ?? []).map((profile) => [profile.key, keep(previous.profiles, profile.key, profile.suggestedProfileId)])),
+        musicProfiles: Object.fromEntries((plan.music?.profiles ?? []).map((profile) => [profile.key, keep(previous.musicProfiles, profile.key, profile.suggestedProfileId)])),
+        indexer: choose(indexers, previous.indexer),
+        usenet: choose(servers, previous.usenet),
+        fallbacks: previous.fallbacks.filter((key) => servers.includes(key)),
+        // New torrent indexers start selected; ones the user turned off stay off.
+        torznab: torznab.filter((key) => previous.torznab.includes(key) || !offered.includes(key)),
+        redownload: previous.redownload.filter((hash) => hashes.includes(hash)),
       },
     })
     window.scrollTo({ top: 0 })
@@ -230,7 +242,7 @@ export const setMapping = (patch: Partial<Mapping>) => set((current) => ({ mappi
 export const setOptions = (patch: Partial<Options>) => set((current) => ({ options: { ...current.options, ...patch } }))
 
 export function startOver() {
-  set({ plan: null, step: 'connect', tests: {}, attempted: false, applied: [], failures: [], runError: '', previewError: '' })
+  set({ plan: null, step: 'connect', tests: {}, attempted: false, applied: [], failures: [], runError: '', previewError: '', mapping: emptyMapping, options: defaultOptions })
 }
 
 const handled = (plan: MigrationPlan) => plan.totals.done + plan.totals.skipped + plan.totals.failed
@@ -239,7 +251,11 @@ export async function runImport() {
   const plan = state.plan
   if (!plan || state.running) return
   const pathMapping = (kind: string) =>
-    Object.fromEntries(Object.entries(state.mapping.roots).filter(([key]) => key.startsWith(`${kind}|`)).map(([key, value]) => [key.slice(kind.length + 1), value.trim()]))
+    Object.fromEntries(
+      Object.entries(state.mapping.roots)
+        .filter(([key]) => key.startsWith(`${kind}|`))
+        .map(([key, value]) => [key.slice(kind.length + 1), pathProblem(value) ? '' : value.trim()]),
+    )
   const connections = enabledApps().filter(valid).map(connection)
   let retryFailed = state.options.retryFailed
   set({ running: true, runError: '', applied: [] })
@@ -300,5 +316,6 @@ export async function hydrate() {
     set({ plan, step: saved.step, mapping: { ...emptyMapping, ...saved.mapping }, options: { ...defaultOptions, ...saved.options }, failures: plan.failures ?? [] })
   } catch {
     set({ plan: null })
+    toast('That migration preview expired. Connect your apps again to continue.')
   }
 }
