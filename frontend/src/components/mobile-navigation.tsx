@@ -3,47 +3,55 @@ import { EllipsisIcon, LibraryIcon, LogOutIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { DialogShell } from '@/components/ui/dialog'
 import { List, ListRow } from '@/components/ui/list'
-import type { NavBadge } from '@/components/app-shell'
+import { toast } from '@/components/ui/toast'
+import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-import { allowedItem, downloadsItem, libraryRoutes, navGroups, routes, type NavItem, type Route } from '@/lib/navigation'
+import { allowedItem, badgeLabel, downloadsItem, libraryRoutes, navGroups, routes, type NavBadge, type NavItem, type Route } from '@/lib/navigation'
 
 const libraryItem: NavItem = { id: 'library', label: 'Library', icon: LibraryIcon, routes: libraryRoutes }
+const pageItem = (route: Route): NavItem => ({ id: route, label: routes[route].label, icon: routes[route].icon, routes: [route] })
 
 const itemClass = 'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium outline-none transition-[color,opacity] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:opacity-60'
 
+// Active transfers show their count in orange; failures alone show in red, or as a red dot beside the active count.
+function TabBadge({ badge }: { badge?: NavBadge }) {
+  if (!badge || (!badge.active && !badge.failed)) return null
+  const count = badge.active || badge.failed
+  return (
+    <>
+      <span aria-hidden="true" className={cn('figures absolute top-2 left-[calc(50%+6px)] flex min-w-4 items-center rounded-full px-1 text-[10px] leading-4 font-semibold text-background', badge.active ? 'bg-signal' : 'bg-destructive')}>
+        {count > 99 ? '99+' : count}
+        {badge.active > 0 && badge.failed > 0 && <span className="absolute -top-0.5 -right-1 size-2 rounded-full border border-background bg-destructive" />}
+      </span>
+      <span className="sr-only">{`, ${badgeLabel(badge)}`}</span>
+    </>
+  )
+}
+
 // Phone and tablet tab bar: four destinations and a compact sheet for everything else.
-export function MobileNavigation({ route, badges, libraryRoute }: { route: Route; badges: Record<string, NavBadge>; libraryRoute: Route }) {
+export function MobileNavigation({ route, badges, libraryRoute }: { route: Route | null; badges: Record<string, NavBadge>; libraryRoute: Route }) {
   const { can, user, logout } = useAuth()
   const [moreOpen, setMoreOpen] = useState(false)
   const allowed = (item: NavItem) => allowedItem(item, can)
-  const bar = [allowed({ id: 'overview', label: 'Home', icon: routes.overview.icon, routes: ['overview'] }), allowed(libraryItem), allowed(downloadsItem), allowed({ id: 'calendar', label: 'Calendar', icon: routes.calendar.icon, routes: ['calendar'] })].filter((item) => item !== null)
+  const bar = [pageItem('overview'), libraryItem, downloadsItem, pageItem('calendar')].map(allowed).filter((item) => item !== null)
   const barRoutes = new Set(bar.flatMap((item) => item.routes))
   const rest = navGroups.flatMap((group) => group.items).map(allowed).filter((item) => item !== null).filter((item) => !item.routes.some((itemRoute) => barRoutes.has(itemRoute)))
-  const inRest = rest.some((item) => item.routes.includes(route))
+  const current = (item: NavItem) => route !== null && item.routes.includes(route)
 
   return (
     <>
       <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-40 flex h-[calc(64px+env(safe-area-inset-bottom))] border-t border-border bg-background px-1 pb-[env(safe-area-inset-bottom)] lg:hidden">
         {bar.map((item) => {
-          const selected = item.routes.includes(route)
-          const badge = badges[item.id]
           const Icon = item.icon
           return (
-            <a key={item.id} href={item.id === 'library' && can('library.read') ? `#${libraryRoute}` : item.href} aria-current={selected ? 'page' : undefined} className={cn(itemClass, selected ? 'text-foreground' : 'text-muted-foreground')}>
+            <a key={item.id} href={item.id === 'library' && can('library.read') ? `#${libraryRoute}` : item.href} aria-current={current(item) ? 'page' : undefined} className={cn(itemClass, current(item) ? 'text-foreground' : 'text-muted-foreground')}>
               <Icon aria-hidden="true" className="size-[22px]" />
               {item.label}
-              {badge && badge.count > 0 && (
-                <>
-                  <span aria-hidden="true" className={cn('figures absolute top-2 left-[calc(50%+6px)] min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold text-background', badge.tone === 'destructive' ? 'bg-destructive' : 'bg-signal')}>
-                    {badge.count > 99 ? '99+' : badge.count}
-                  </span>
-                  <span className="sr-only">{`, ${badge.label}`}</span>
-                </>
-              )}
+              <TabBadge badge={badges[item.id]} />
             </a>
           )
         })}
-        <button type="button" aria-haspopup="dialog" onClick={() => setMoreOpen(true)} className={cn(itemClass, inRest ? 'text-foreground' : 'text-muted-foreground')}>
+        <button type="button" aria-haspopup="dialog" onClick={() => setMoreOpen(true)} className={cn(itemClass, rest.some(current) ? 'text-foreground' : 'text-muted-foreground')}>
           <EllipsisIcon aria-hidden="true" className="size-[22px]" />
           More
         </button>
@@ -55,17 +63,7 @@ export function MobileNavigation({ route, badges, libraryRoute }: { route: Route
             <List>
               {rest.map((item) => {
                 const Icon = item.icon
-                const badge = badges[item.id]
-                return (
-                  <ListRow
-                    key={item.id}
-                    href={item.href}
-                    title={item.label}
-                    leading={<Icon aria-hidden="true" className={cn('size-[18px]', item.routes.includes(route) ? 'text-foreground' : 'text-muted-foreground')} />}
-                    trailing={badge && badge.count > 0 ? <span className={cn('figures', badge.tone === 'destructive' ? 'text-destructive' : 'text-signal')}>{badge.count}</span> : undefined}
-                    chevron
-                  />
-                )
+                return <ListRow key={item.id} href={item.href} title={item.label} leading={<Icon aria-hidden="true" className={cn('size-[18px]', current(item) ? 'text-foreground' : 'text-muted-foreground')} />} chevron />
               })}
             </List>
           )}
@@ -74,7 +72,7 @@ export function MobileNavigation({ route, badges, libraryRoute }: { route: Route
               title={user?.name ?? 'Signed in'}
               leading={<span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-foreground/[0.08] text-xs font-semibold">{(user?.name ?? '?').slice(0, 1).toUpperCase()}</span>}
               trailing={
-                <button type="button" onClick={() => void logout().catch(() => {})} className="-mr-2 flex h-11 items-center gap-2 rounded-lg px-3 text-[13.5px] font-medium text-foreground outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.1]">
+                <button type="button" onClick={() => void logout().catch((cause) => toast(`Couldn’t sign out: ${errorMessage(cause)}`, { tone: 'error' }))} className="-mr-2 flex h-11 items-center gap-2 rounded-lg px-3 text-[13.5px] font-medium text-foreground outline-none transition-colors duration-150 hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.1]">
                   <LogOutIcon aria-hidden="true" className="size-4" />
                   Sign out
                 </button>

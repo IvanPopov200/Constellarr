@@ -87,6 +87,10 @@ export const navGroups: { label: string; items: NavItem[] }[] = [
   { label: 'Settings', items: [settingsItem] },
 ]
 
+export type NavBadge = { active: number; failed: number }
+
+export const badgeLabel = (badge: NavBadge) => [badge.active && `${badge.active} active`, badge.failed && `${badge.failed} failed`].filter(Boolean).join(', ')
+
 export function canAccess(route: Route, can: (permission: string) => boolean) {
   const permission = routes[route].permission
   return !permission || can(permission)

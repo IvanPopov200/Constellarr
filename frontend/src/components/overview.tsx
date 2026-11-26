@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { CheckIcon, CircleAlertIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, Rail, railCard, RecentlyAdded, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { Button } from '@/components/ui/button'
-import { EmptyState, Skeleton, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { EmptyState, Skeleton, Spinner } from '@/components/ui/feedback'
 import { List, ListRow } from '@/components/ui/list'
 import { PosterCard } from '@/components/ui/media'
 import { PageHeader, SectionHeader } from '@/components/ui/page'
@@ -16,7 +16,7 @@ import { formatBytes } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 import { itemLink } from '@/lib/navigation'
-import { torrentsApi } from '@/lib/torrents-api'
+import type { TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { cn } from 'cn'
 
@@ -98,12 +98,11 @@ function transferState(transfer: Transfer) {
   return { text: [percent !== null && `${percent}%`, size].filter(Boolean).join(' · ') || 'Starting', progress: percent }
 }
 
-function Downloading({ transfers, movies, series, ready }: { transfers: Transfer[]; movies: Movie[]; series: Series[]; ready: boolean }) {
+function Downloading({ transfers, movies, series }: { transfers: Transfer[]; movies: Movie[]; series: Series[] }) {
   if (transfers.length === 0) return null
   return (
     <Rail title="Downloading" count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
-      {!ready && <RailSkeleton count={transfers.length} />}
-      {ready && transfers.map((transfer) => {
+      {transfers.map((transfer) => {
         const match = matchRelease(transfer.release, movies, series)
         const state = transferState(transfer)
         const meta = [match.detail, state.text].filter(Boolean).join(' · ')
@@ -150,46 +149,72 @@ type Attention = { id: string; title: string; detail: string; leading: ReactNode
 const thumb = (match: Match) => <Poster src={match.poster} title={match.title} kind={match.kind} className="aspect-[2/3] w-8 rounded-[4px]" />
 const mark = (Icon: typeof PlugIcon, tone: string) => <span className="grid w-8 place-items-center"><Icon aria-hidden="true" className={cn('size-4', tone)} /></span>
 
-function NeedsAttention({ items, ready }: { items: Attention[]; ready: boolean }) {
+function NeedsAttention({ items }: { items: Attention[] }) {
   if (items.length === 0) return null
   return (
     <section aria-label="Needs attention" className="flex flex-col gap-3">
       <SectionHeader title="Needs attention" />
-      {!ready ? <SkeletonRows rows={items.length} label="Loading what needs attention" /> : <List>
+      <List>
         {items.map((item) => (
-          <ListRow key={item.id} href={item.href} title={item.title} subtitle={item.detail} leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
+          <ListRow key={item.id} href={item.href} title={item.title} subtitle={<span className="line-clamp-2 whitespace-normal">{item.detail}</span>} leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
         ))}
-      </List>}
+      </List>
     </section>
   )
 }
 
+// Backend failures end with advice the Retry button already gives; missing-segment failures get a short form.
+function failureReason(error: string) {
+  const missing = /(\d+) missing segment/.exec(error)
+  if (missing) return `Missing ${plural(Number(missing[1]), 'segment')} · ${error.includes('no PAR2') ? 'no repair data' : 'repair failed'}`
+  return sentence(error.replace(/;\s*retry\b.*$/i, '')) || 'The download failed.'
+}
+
 type Step = { id: string; title: string; detail: string; href: string; action: string; done: boolean }
 
-// A fresh install gets an ordered checklist instead of empty widgets.
+// A fresh install gets an ordered checklist instead of empty widgets; the next step's button is the only emphasis.
 function SetupChecklist({ steps }: { steps: Step[] }) {
   const next = steps.find((step) => !step.done)
   const done = steps.filter((step) => step.done).length
   return (
     <div className="flex max-w-2xl flex-col gap-6">
       <PageHeader title="Set up Constellarr" count={`${done} of ${steps.length}`} />
-      <ol className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+      <List>
         {steps.map((step, index) => (
           <ListRow
             key={step.id}
-            href={step.href}
-            title={<span className={cn(step.done && 'text-muted-foreground')}>{step.title}</span>}
-            subtitle={step.detail}
+            href={step === next ? undefined : step.href}
+            title={step.title}
+            subtitle={step.done ? 'Done' : <span className="line-clamp-2 whitespace-normal">{step.detail}</span>}
+            className={cn(step.done && 'text-muted-foreground')}
             leading={
-              <span aria-hidden="true" className={cn('figures grid size-7 place-items-center rounded-full text-xs font-semibold', step.done ? 'bg-success/15 text-success' : step === next ? 'bg-foreground text-background' : 'border border-border-strong text-muted-foreground')}>
-                {step.done ? <CheckIcon className="size-3.5" /> : index + 1}
+              <span aria-hidden="true" className={cn('figures grid size-6 place-items-center rounded-full text-xs font-medium', !step.done && 'border border-border-strong', step === next ? 'text-foreground' : 'text-muted-foreground')}>
+                {step.done ? <CheckIcon className="size-4" /> : index + 1}
               </span>
             }
-            trailing={step === next ? <Button asChild size="sm"><a href={step.href}>{step.action}</a></Button> : step.done ? <span className="sr-only">Done</span> : undefined}
+            trailing={step === next ? <Button asChild size="sm"><a href={step.href}>{step.action}</a></Button> : undefined}
             chevron={step !== next}
           />
         ))}
-      </ol>
+      </List>
+    </div>
+  )
+}
+
+// One neutral placeholder shaped like Home until every list it depends on has answered, so the layout swaps once.
+function HomeSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading Home" className="flex flex-col gap-10">
+      <div>
+        <Skeleton className="h-9 w-36" />
+        <Skeleton className="mt-3 h-3.5 w-52" />
+      </div>
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-4 w-32" />
+        <div className="flex gap-3 overflow-hidden sm:gap-4">
+          <RailSkeleton />
+        </div>
+      </div>
     </div>
   )
 }
@@ -216,8 +241,9 @@ function RequesterHome() {
 }
 
 const activeTorrent = new Set(['queued', 'metadata', 'checking', 'downloading', 'paused'])
+const settled = (live: Live<unknown>) => live.data !== null || Boolean(live.error)
 
-export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: string | null; onRetry: (job: Job) => Promise<void> }) {
+export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | null; torrents: TorrentJob[] | null; error: string | null; onRetry: (job: Job) => Promise<void> }) {
   const { can } = useAuth()
   const canLibrary = can('library.read')
   const canDownloads = can('downloads.read')
@@ -228,12 +254,14 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
   const series = useLive(tvApi.list, canLibrary)
   const artists = useLive(musicApi.artists, canLibrary)
   const upcoming = useLive(loadUpcoming, canLibrary, 300_000)
-  const torrents = useLive(torrentsApi.list, canDownloads, 3_000)
   const sources = useLive(api.getSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
-  const counts = [movies.data?.length, series.data?.length, artists.data?.length]
-  const fresh = canLibrary && counts.every((count) => count === 0)
-  const movieConfig = useLive(moviesApi.config, fresh && canSettings, 15_000)
+  const libraries = [movies, series, artists]
+  // A list that failed to load is unknown, not empty or full; the install is fresh when every list that loaded is empty.
+  const loaded = libraries.filter((live) => live.data !== null)
+  const libraryKnown = !canLibrary || libraries.every(settled)
+  const fresh = canLibrary && libraryKnown && loaded.length > 0 && loaded.every((live) => live.data?.length === 0)
+  const movieConfig = useLive(moviesApi.config, canSettings && canLibrary && (!libraryKnown || fresh), 15_000)
 
   if (!canLibrary && !canDownloads && !canSettings) {
     if (canRequests) return <RequesterHome />
@@ -242,14 +270,8 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
 
   const sourcesData = sources.data
   const config = movieConfig.data
-  if (fresh && canSettings && !((sourcesData || sources.error) && (config || movieConfig.error))) {
-    return (
-      <div className="flex max-w-2xl flex-col gap-6">
-        <PageHeader title="Set up Constellarr" />
-        <SkeletonRows rows={5} label="Checking setup" />
-      </div>
-    )
-  }
+  const ready = libraryKnown && (!canSettings || settled(sources)) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
+  if (!ready || (fresh && canSettings && !settled(movieConfig))) return <HomeSkeleton />
   if (fresh) {
     const steps: Step[] = [
       ...(sourcesData
@@ -270,12 +292,10 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
   }
 
   const movieList = movies.data ?? []
-  // Hold posters until the library is known so release names never flash before their artwork.
-  const matchReady = !canLibrary || Boolean((movies.data || movies.error) && (series.data || series.error))
   const seriesList = series.data ?? []
   const transfers: Transfer[] = [
     ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, fallback: '#usenet' })),
-    ...(torrents.data ?? []).filter((torrent) => activeTorrent.has(torrent.status)).map((torrent) => ({ id: `torrent-${torrent.id}`, release: torrent.title || torrent.name, status: torrent.status, done: torrent.bytesDone, total: torrent.bytesTotal, rate: torrent.downloadRate, fallback: '#torrents' })),
+    ...(torrents ?? []).filter((torrent) => activeTorrent.has(torrent.status)).map((torrent) => ({ id: `torrent-${torrent.id}`, release: torrent.title || torrent.name, status: torrent.status, done: torrent.bytesDone, total: torrent.bytesTotal, rate: torrent.downloadRate, fallback: '#torrents' })),
   ]
 
   const attention: Attention[] = []
@@ -283,10 +303,10 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
   for (const job of failed.slice(0, 3)) {
     const match = matchRelease(job.title, movieList, seriesList)
     const title = [match.title, match.detail].filter(Boolean).join(' · ')
-    attention.push({ id: job.id, title, detail: sentence(job.error || 'The download failed.'), leading: thumb(match), href: '#usenet', trailing: can('downloads.write') ? <RetryButton job={job} title={title} onRetry={onRetry} /> : undefined })
+    attention.push({ id: job.id, title, detail: failureReason(job.error ?? ''), leading: thumb(match), href: '#usenet', trailing: can('downloads.write') ? <RetryButton job={job} title={title} onRetry={onRetry} /> : undefined })
   }
   if (failed.length > 3) attention.push({ id: 'failed-more', title: `${plural(failed.length - 3, 'more failed download')}`, detail: 'Retry or remove them from the queue.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#usenet' })
-  const failedTorrents = (torrents.data ?? []).filter((torrent) => torrent.status === 'failed').length
+  const failedTorrents = (torrents ?? []).filter((torrent) => torrent.status === 'failed').length
   if (failedTorrents) attention.push({ id: 'torrents', title: plural(failedTorrents, 'torrent failed', 'torrents failed'), detail: 'Open the torrent queue for details.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#torrents' })
   for (const movie of movieList.filter((item) => item.status === 'import-failed').slice(0, 3)) {
     attention.push({ id: `import-${movie.id}`, title: `${movie.metadata.title} wasn’t imported`, detail: sentence(movie.error) || 'The download finished but the file could not be moved into the library.', leading: thumb({ title: movie.metadata.title, detail: '', poster: movie.metadata.poster, kind: 'movie' }), href: itemLink('movies', movie.id) })
@@ -296,21 +316,18 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
   const pending = requests.data?.canApprove ? (requests.data.requests ?? []).filter((request) => request.status === 'pending').length : 0
   if (pending) attention.push({ id: 'requests', title: `${plural(pending, 'request')} waiting for review`, detail: (requests.data?.requests ?? []).filter((request) => request.status === 'pending').slice(0, 3).map((request) => request.title).join(', '), leading: mark(InboxIcon, 'text-signal'), href: '#requests' })
 
-  const summary = canLibrary && (
+  const counts = [
+    { href: '#movies', count: movies.data?.length, word: 'movie', many: 'movies' },
+    { href: '#tv-shows', count: series.data?.length, word: 'series', many: 'series' },
+    { href: '#music', count: artists.data?.length, word: 'artist', many: 'artists' },
+  ].filter((link) => link.count !== undefined)
+  const summary = canLibrary && counts.length > 0 && (
     <span className="figures flex flex-wrap gap-x-3 gap-y-1 text-[13.5px]">
-      {movies.data && series.data && artists.data ? (
-        [
-          { href: '#movies', text: plural(movies.data.length, 'movie') },
-          { href: '#tv-shows', text: plural(series.data.length, 'series', 'series') },
-          { href: '#music', text: plural(artists.data.length, 'artist') },
-        ].map((link) => (
-          <a key={link.href} href={link.href} className="rounded-sm text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            {link.text}
-          </a>
-        ))
-      ) : (
-        <Skeleton className="my-1 h-3.5 w-52" />
-      )}
+      {counts.map((link) => (
+        <a key={link.href} href={link.href} className="rounded-sm text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          {plural(link.count ?? 0, link.word, link.many)}
+        </a>
+      ))}
     </span>
   )
 
@@ -318,10 +335,10 @@ export function Overview({ jobs, error, onRetry }: { jobs: Job[] | null; error: 
     <div className="flex flex-col gap-10">
       <PageHeader title="Home" meta={summary || undefined} />
       {error && canDownloads && <p role="alert" className="-mt-6 text-[13px] text-destructive">Downloads could not be loaded: {error}</p>}
-      <NeedsAttention items={attention} ready={matchReady} />
+      <NeedsAttention items={attention} />
       <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-12">
         <div className="flex min-w-0 flex-col gap-10">
-          <Downloading transfers={transfers} movies={movieList} series={seriesList} ready={matchReady} />
+          <Downloading transfers={transfers} movies={movieList} series={seriesList} />
           {canLibrary && <RecentlyAdded movies={movies} series={series} />}
         </div>
         {canLibrary && <ComingUp live={upcoming} />}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import { LogOutIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon } from 'lucide-react'
+import type { FocusEvent, MouseEvent, ReactNode } from 'react'
+import { DropdownMenu } from 'radix-ui'
+import { ChevronsUpDownIcon, LogOutIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon } from 'lucide-react'
 import { BrandMark } from '@/components/brand-mark'
 import { MobileNavigation } from '@/components/mobile-navigation'
 import { BackendStatusBanner } from '@/components/backend-status'
@@ -8,11 +9,11 @@ import { CommandPalette, ShortcutHint } from '@/components/command-palette'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page'
 import { TabLinks } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/toast'
 import { cn } from 'cn'
-import { allowedItem, canAccess, downloadRoutes, libraryRoutes, navGroups, routes, settingsGroups, type NavItem, type Route } from '@/lib/navigation'
+import { errorMessage } from '@/lib/api'
+import { allowedItem, badgeLabel, canAccess, downloadRoutes, libraryRoutes, navGroups, routes, settingsGroups, type NavBadge, type NavItem, type Route } from '@/lib/navigation'
 import { useAuth } from '@/lib/auth-context'
-
-export type NavBadge = { count: number; tone: 'signal' | 'destructive'; label: string }
 
 const collapsedStorageKey = 'constellarr:sidebar-collapsed'
 
@@ -24,65 +25,131 @@ function readCollapsed() {
   }
 }
 
-function NavLink({ item, href, route, collapsed, badge }: { item: NavItem; href: string; route: Route; collapsed: boolean; badge?: NavBadge }) {
-  const active = item.routes.includes(route)
+type Hint = { label: string; top: number } | null
+
+function NavLink({ item, href, route, collapsed, badge, onHint }: { item: NavItem; href: string; route: Route | null; collapsed: boolean; badge?: NavBadge; onHint: (hint: Hint) => void }) {
+  const active = route !== null && item.routes.includes(route)
   const Icon = item.icon
-  const tone = badge?.tone === 'destructive' ? 'text-destructive' : 'text-signal'
+  const show = (event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    if (collapsed) onHint({ label: item.label, top: box.top + box.height / 2 })
+  }
+  const shown = badge && (badge.active > 0 || badge.failed > 0)
   return (
     <a
       href={href}
       aria-current={active ? 'page' : undefined}
+      onMouseEnter={show}
+      onFocus={show}
+      onMouseLeave={() => onHint(null)}
+      onBlur={() => onHint(null)}
       className={cn(
-        'group/nav relative flex h-8 items-center gap-3 rounded-md px-2.5 text-[13.5px] font-medium outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring',
+        'relative flex h-8 items-center gap-3 rounded-md px-2.5 text-[13.5px] font-medium outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring',
         collapsed && 'justify-center px-0',
         active ? 'bg-foreground/[0.08] text-foreground' : 'text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground active:bg-foreground/[0.07]',
       )}
     >
       <Icon aria-hidden="true" className="size-4 shrink-0" />
       <span className={cn('truncate', collapsed && 'sr-only')}>{item.label}</span>
-      {badge && badge.count > 0 && (
+      {shown && (
         <>
           {collapsed ? (
-            <span aria-hidden="true" className={cn('absolute top-1.5 right-2 size-1.5 rounded-full bg-current', tone)} />
+            <span aria-hidden="true" className={cn('absolute top-1.5 right-2 size-1.5 rounded-full', badge.failed ? 'bg-destructive' : 'bg-signal')} />
           ) : (
-            <span aria-hidden="true" className={cn('figures ml-auto text-xs', tone)}>{badge.count}</span>
+            <span aria-hidden="true" className="figures ml-auto flex items-center gap-2 text-xs">
+              {badge.active > 0 && <span className="text-signal">{badge.active}</span>}
+              {badge.failed > 0 && (
+                <span className="flex items-center gap-1 text-destructive">
+                  <span className="size-1.5 rounded-full bg-current" />
+                  {badge.failed}
+                </span>
+              )}
+            </span>
           )}
-          <span className="sr-only">{`, ${badge.label}`}</span>
+          <span className="sr-only">{`, ${badgeLabel(badge)}`}</span>
         </>
-      )}
-      {collapsed && (
-        <span aria-hidden="true" className="pointer-events-none absolute left-full z-50 ml-3 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap text-foreground opacity-0 shadow-overlay transition-opacity duration-150 group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100">
-          {item.label}
-        </span>
       )}
     </a>
   )
 }
 
+function AccountMenu({ collapsed }: { collapsed: boolean }) {
+  const { user, logout } = useAuth()
+  const initial = (user?.name ?? '?').slice(0, 1).toUpperCase()
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
+        aria-label={`Account: ${user?.name ?? ''}`}
+        className={cn(
+          'flex h-10 w-full items-center gap-2.5 rounded-md px-1.5 text-left outline-none transition-colors duration-150 hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.07] data-[state=open]:bg-foreground/[0.07]',
+          collapsed && 'justify-center px-0',
+        )}
+      >
+        <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold">{initial}</span>
+        {!collapsed && (
+          <>
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{user?.name}</span>
+            <ChevronsUpDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
+          </>
+        )}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          side="top"
+          align="start"
+          sideOffset={6}
+          className="z-50 min-w-52 rounded-xl border border-border bg-popover p-1 shadow-overlay outline-none duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none"
+        >
+          <DropdownMenu.Label className="truncate px-2.5 pt-1.5 pb-1 text-xs text-muted-foreground">Signed in as {user?.name}</DropdownMenu.Label>
+          <DropdownMenu.Item onSelect={() => void logout().catch((cause) => toast(`Couldn’t sign out: ${errorMessage(cause)}`, { tone: 'error' }))} className="flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-[13.5px] outline-none transition-colors data-highlighted:bg-foreground/[0.07]">
+            <LogOutIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+            Sign out
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
 function Sidebar({ route, badges, collapsed, onToggle, onSearch }: {
-  route: Route
+  route: Route | null
   badges: Record<string, NavBadge>
   collapsed: boolean
   onToggle: () => void
   onSearch: () => void
 }) {
-  const { can, user, logout } = useAuth()
+  const { can } = useAuth()
+  const [hint, setHint] = useState<Hint>(null)
   const groups = navGroups
     .map((group) => ({ ...group, items: group.items.map((item) => allowedItem(item, can)).filter((item) => item !== null) }))
     .filter((group) => group.items.length > 0)
   const ToggleIcon = collapsed ? PanelLeftOpenIcon : PanelLeftCloseIcon
+  const toggle = (
+    <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onToggle}>
+      <ToggleIcon />
+    </Button>
+  )
   return (
-    <aside className={cn('fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out lg:flex', collapsed ? 'w-[60px]' : 'w-[232px]')}>
-      <a href="#overview" aria-label="Constellarr home" className={cn('flex h-14 shrink-0 items-center gap-2.5 px-5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', collapsed && 'justify-center px-0')}>
-        <BrandMark className="size-[18px] shrink-0 text-foreground" />
-        {!collapsed && <span className="text-[15px] font-semibold tracking-[-0.015em]">Constellarr</span>}
-      </a>
+    <aside className={cn('fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex', collapsed ? 'w-[60px]' : 'w-[232px]')}>
+      {collapsed ? (
+        <div className="flex h-14 shrink-0 items-center justify-center">{toggle}</div>
+      ) : (
+        <div className="flex h-14 shrink-0 items-center justify-between pr-3 pl-5">
+          <a href="#overview" aria-label="Constellarr home" className="-ml-1 flex items-center gap-2.5 rounded-md px-1 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <BrandMark className="size-[18px] shrink-0 text-foreground" />
+            <span className="text-[15px] font-semibold tracking-[-0.015em]">Constellarr</span>
+          </a>
+          {toggle}
+        </div>
+      )}
       <div className={cn('px-3 pb-2', collapsed && 'px-2.5')}>
         <button
           type="button"
           onClick={onSearch}
           aria-label="Search"
           aria-keyshortcuts="Meta+K Control+K"
+          onMouseEnter={(event) => collapsed && setHint({ label: 'Search', top: event.currentTarget.getBoundingClientRect().top + 16 })}
+          onMouseLeave={() => setHint(null)}
           className={cn(
             'flex h-8 w-full items-center gap-2.5 rounded-md border border-border px-2.5 text-[13px] text-muted-foreground outline-none transition-colors duration-150 hover:border-border-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.04]',
             collapsed && 'justify-center px-0',
@@ -97,32 +164,29 @@ function Sidebar({ route, badges, collapsed, onToggle, onSearch }: {
           )}
         </button>
       </div>
-      <nav aria-label="Primary" className={cn('flex min-h-0 flex-1 flex-col px-3 pt-2 pb-3', collapsed ? 'px-2.5' : 'overflow-y-auto')}>
+      <nav aria-label="Primary" onScroll={() => setHint(null)} className={cn('scrollbar-none flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-2 pb-3', collapsed && 'px-2.5')}>
         {groups.map((group) => (
           <div key={group.label} className={cn(group.label === 'Settings' ? 'mt-auto pt-4' : 'not-first:mt-5', collapsed && group.label !== 'Settings' && 'not-first:mt-3 not-first:border-t not-first:border-sidebar-border not-first:pt-3')}>
             {group.label && group.label !== 'Settings' && !collapsed && <p className="eyebrow px-2.5 pb-1">{group.label}</p>}
             <ul className="flex flex-col gap-px">
               {group.items.map((item) => (
                 <li key={item.id}>
-                  <NavLink item={item} href={item.href} route={route} collapsed={collapsed} badge={badges[item.id]} />
+                  <NavLink item={item} href={item.href} route={route} collapsed={collapsed} badge={badges[item.id]} onHint={setHint} />
                 </li>
               ))}
             </ul>
           </div>
         ))}
       </nav>
-      <div className={cn('flex items-center gap-2 border-t border-sidebar-border px-3 py-3', collapsed && 'flex-col px-2.5')}>
-        <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground/[0.08] text-[11px] font-semibold">
-          {(user?.name ?? '?').slice(0, 1).toUpperCase()}
-        </span>
-        {!collapsed && <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{user?.name}</span>}
-        <Button variant="ghost" size="icon-sm" aria-label={`Sign out ${user?.name ?? ''}`.trim()} title="Sign out" onClick={() => void logout().catch(() => {})}>
-          <LogOutIcon />
-        </Button>
-        <Button variant="ghost" size="icon-sm" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onToggle}>
-          <ToggleIcon />
-        </Button>
+      <div className={cn('border-t border-sidebar-border p-2', collapsed && 'px-2.5')}>
+        <AccountMenu collapsed={collapsed} />
       </div>
+      {/* Fixed so the label escapes the scrolling nav instead of being clipped by it. */}
+      {collapsed && hint && (
+        <span aria-hidden="true" style={{ top: hint.top }} className="pointer-events-none fixed left-[68px] z-50 -translate-y-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs whitespace-nowrap text-foreground shadow-overlay animate-in fade-in-0 duration-150 motion-reduce:animate-none">
+          {hint.label}
+        </span>
+      )}
     </aside>
   )
 }
@@ -182,14 +246,37 @@ export function SettingsFrame({ route, children }: { route: Route; children: Rea
   )
 }
 
-export function AppShell({ route, badges, children }: { route: Route; badges: Record<string, NavBadge>; children: ReactNode }) {
+// Compact Movies / TV shows / Music switcher that sits in the phone header on library pages.
+function LibrarySwitcher({ route, items }: { route: Route; items: Route[] }) {
+  return (
+    <nav aria-label="Library" className="inline-flex items-center gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5">
+      {items.map((item) => (
+        <a
+          key={item}
+          href={`#${item}`}
+          aria-current={item === route ? 'page' : undefined}
+          className={cn(
+            'inline-flex h-9 items-center rounded-md px-3 text-[13px] font-medium whitespace-nowrap outline-none transition-[background-color,color] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring active:opacity-70',
+            item === route ? 'bg-foreground/[0.14] text-foreground shadow-[0_1px_2px_rgb(0_0_0/40%)]' : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {routes[item].label}
+        </a>
+      ))}
+    </nav>
+  )
+}
+
+// A null route means the hash matched no page: nothing in the navigation is current.
+export function AppShell({ route, badges, children }: { route: Route | null; badges: Record<string, NavBadge>; children: ReactNode }) {
   const { can } = useAuth()
   const [searchOpen, setSearchOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const [lastLibrary, setLastLibrary] = useState<Route>('movies')
   const mainRef = useRef<HTMLElement>(null)
   const previousRoute = useRef(route)
-  if (libraryRoutes.includes(route) && route !== lastLibrary) setLastLibrary(route)
+  const onLibrary = route !== null && libraryRoutes.includes(route)
+  if (onLibrary && route !== lastLibrary) setLastLibrary(route)
   const libraryTabs = libraryRoutes.filter((item) => canAccess(item, can))
 
   useEffect(() => {
@@ -201,7 +288,7 @@ export function AppShell({ route, badges, children }: { route: Route; badges: Re
   }, [collapsed])
 
   useEffect(() => {
-    document.title = route === 'overview' ? 'Constellarr' : `${routes[route].label} · Constellarr`
+    document.title = route === 'overview' ? 'Constellarr' : `${route ? routes[route].label : 'Page not found'} · Constellarr`
   }, [route])
 
   // Comparing with the previous route keeps the initial mount (and StrictMode's re-run) from stealing focus.
@@ -226,13 +313,11 @@ export function AppShell({ route, badges, children }: { route: Route; badges: Re
   return (
     <div className="min-h-svh">
       <Sidebar route={route} badges={badges} collapsed={collapsed} onToggle={() => setCollapsed((current) => !current)} onSearch={() => setSearchOpen(true)} />
-      <div className={cn('flex min-h-svh flex-col transition-[padding] duration-200 ease-out', collapsed ? 'lg:pl-[60px]' : 'lg:pl-[232px]')}>
-        <header className="flex h-13 shrink-0 items-center justify-between pr-1.5 pl-4 sm:pl-6 lg:hidden">
-          <a href="#overview" aria-label="Constellarr home" className="-ml-1 flex items-center gap-2 rounded-md px-1 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <BrandMark className="size-[18px] text-foreground" />
-            <span className="text-[15px] font-semibold tracking-[-0.015em]">Constellarr</span>
-          </a>
-          <Button variant="ghost" size="icon" aria-label="Search" onClick={() => setSearchOpen(true)}>
+      <div className={cn('flex min-h-svh flex-col transition-[padding] duration-200 ease-out motion-reduce:transition-none', collapsed ? 'lg:pl-[60px]' : 'lg:pl-[232px]')}>
+        {/* Phones get the page's large title alone; this row carries only the library switcher and search. */}
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 pt-1 pr-1.5 pl-4 sm:pl-6 lg:hidden">
+          {onLibrary && libraryTabs.length > 1 && <LibrarySwitcher route={route} items={libraryTabs} />}
+          <Button variant="ghost" size="icon" className="ml-auto size-11" aria-label="Search" onClick={() => setSearchOpen(true)}>
             <SearchIcon />
           </Button>
         </header>
@@ -251,9 +336,6 @@ export function AppShell({ route, badges, children }: { route: Route; badges: Re
         >
           <div className="mx-auto w-full max-w-[1360px]">
             <BackendStatusBanner />
-            {libraryRoutes.includes(route) && libraryTabs.length > 1 && (
-              <TabLinks label="Library" className="-mx-4 mb-5 px-4 sm:-mx-6 sm:px-6 lg:hidden" items={libraryTabs.map((item) => ({ href: `#${item}`, label: routes[item].label, active: item === route }))} />
-            )}
             {children}
           </div>
         </main>

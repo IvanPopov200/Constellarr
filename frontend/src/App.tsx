@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
-import { AppShell, DownloadsFrame, SettingsFrame, type NavBadge } from '@/components/app-shell'
-import { canAccess, routeOf, routes, settingsItem, type Route } from '@/lib/navigation'
+import { AppShell, DownloadsFrame, SettingsFrame } from '@/components/app-shell'
+import { canAccess, routeOf, routes, settingsItem, type NavBadge, type Route } from '@/lib/navigation'
 import { useAuth } from '@/lib/auth-context'
 import { UsersPage } from '@/components/users-page'
 import { CompanionPage } from '@/components/companion-page'
@@ -26,6 +26,7 @@ import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { isActiveJob } from '@/lib/api'
+import { isActiveTorrent, torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { useDownloads } from '@/lib/use-downloads'
 
 // Dark is the only theme; mark the document so dark: utilities apply before first paint.
@@ -48,7 +49,31 @@ function skipToContent(event: MouseEvent<HTMLAnchorElement>) {
 }
 
 function Unavailable({ title, description }: { title: string; description: string }) {
-  return <EmptyState title={title} description={description} action={<Button asChild variant="outline"><a href="#overview">Go to Home</a></Button>} />
+  return (
+    <div className="flex flex-col gap-2">
+      <PageHeader title={title} />
+      <EmptyState compact description={description} action={<Button asChild variant="outline"><a href="#overview">Go to Home</a></Button>} />
+    </div>
+  )
+}
+
+// Torrents feed the Downloads badge everywhere and Home's live rail, which polls faster.
+function useTorrents(enabled: boolean, fast: boolean) {
+  const [torrents, setTorrents] = useState<TorrentJob[] | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    const load = () => {
+      if (document.visibilityState === 'visible') void torrentsApi.list(controller.signal).then(setTorrents, () => setTorrents((current) => current ?? []))
+    }
+    load()
+    const timer = window.setInterval(load, fast ? 3_000 : 10_000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [enabled, fast])
+  return torrents
 }
 
 function App() {
@@ -60,16 +85,17 @@ function App() {
   const known = alias !== undefined || Object.hasOwn(routes, path)
   const route = (alias ?? (known ? path : 'overview')) as Route
   const allowed = canAccess(route, can)
+  const torrents = useTorrents(can('downloads.read'), route === 'overview')
 
   useEffect(() => {
     if (alias && alias !== 'overview') window.history.replaceState(null, '', `#${alias}`)
   }, [alias])
 
   const badges = useMemo<Record<string, NavBadge>>(() => {
-    const active = jobs?.filter(isActiveJob).length ?? 0
-    const failed = jobs?.filter((job) => job.status === 'failed').length ?? 0
-    return { downloads: active ? { count: active, tone: 'signal', label: `${active} active` } : { count: failed, tone: 'destructive', label: `${failed} failed` } }
-  }, [jobs])
+    const all = [...(jobs ?? []), ...(torrents ?? [])]
+    const active = (jobs ?? []).filter(isActiveJob).length + (torrents ?? []).filter((torrent) => isActiveTorrent(torrent) && torrent.status !== 'seeding').length
+    return { downloads: { active, failed: all.filter((job) => job.status === 'failed').length } }
+  }, [jobs, torrents])
 
   const subtitleTarget = useMemo(() => {
     const params = new URLSearchParams(hash.split('?')[1])
@@ -81,7 +107,7 @@ function App() {
   let page
   if (!known) page = <Unavailable title="Page not found" description="This link does not match any page in Constellarr." />
   else if (!allowed) page = <Unavailable title={`You don’t have access to ${routes[route].label}`} description="Ask an administrator to add the permission to your role." />
-  else if (route === 'overview') page = <Overview jobs={jobs} error={error} onRetry={retry} />
+  else if (route === 'overview') page = <Overview jobs={jobs} torrents={torrents} error={error} onRetry={retry} />
   else if (route === 'movies') {
     page = (
       <div className="flex flex-col gap-8">
@@ -143,7 +169,7 @@ function App() {
       >
         Skip to content
       </a>
-      <AppShell route={route} badges={badges}>{page}</AppShell>
+      <AppShell route={known ? route : null} badges={badges}>{page}</AppShell>
     </>
   )
 }
