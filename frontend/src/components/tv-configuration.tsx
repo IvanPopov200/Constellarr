@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/checkbox'
 import { Callout, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field, FieldGroup } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { NumberInput } from '@/components/ui/number-input'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -49,6 +50,8 @@ export function TVConfiguration() {
 
   const dirty = saved !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(saved)
   const rootsValid = draft === null || draft.rootFolders.every((root) => root.path.trim().length > 0)
+  // A cleared interval stays empty (null) while typing instead of snapping to 0, and blocks saving.
+  const intervalsValid = draft === null || (draft.pollMinutes >= 1 && draft.searchHours >= 1)
 
   function change(next: TvConfig) {
     setDraft(next)
@@ -99,7 +102,9 @@ export function TVConfiguration() {
       ? <span className="text-success">{notice}</span>
       : dirty && !rootsValid
         ? 'Enter a path for each root folder.'
-        : undefined
+        : dirty && !intervalsValid
+          ? 'Enter both automation intervals.'
+          : undefined
 
   return (
     <form onSubmit={save} className="space-y-4">
@@ -149,10 +154,10 @@ export function TVConfiguration() {
           <FieldGroup title="Automation" description="Automatic downloads are set per series. Series added with them off are never searched here; choose a release from the series details or turn them on there.">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Check indexer feeds every (minutes)" htmlFor="tv-poll-minutes" hint="How often indexer feeds are checked for wanted episodes.">
-                <Input id="tv-poll-minutes" type="number" min="1" value={draft.pollMinutes} onChange={(event) => change({ ...draft, pollMinutes: Number(event.target.value) || 0 })} />
+                <NumberInput id="tv-poll-minutes" min={1} value={draft.pollMinutes} onChange={(pollMinutes) => change({ ...draft, pollMinutes: pollMinutes as number })} />
               </Field>
               <Field label="Search missing episodes every (hours)" htmlFor="tv-search-hours" hint="How often missing monitored episodes are searched automatically.">
-                <Input id="tv-search-hours" type="number" min="1" value={draft.searchHours} onChange={(event) => change({ ...draft, searchHours: Number(event.target.value) || 0 })} />
+                <NumberInput id="tv-search-hours" min={1} value={draft.searchHours} onChange={(searchHours) => change({ ...draft, searchHours: searchHours as number })} />
               </Field>
             </div>
             <Switch
@@ -167,14 +172,14 @@ export function TVConfiguration() {
       </Card>
 
       <p className="px-1 text-xs leading-relaxed text-muted-foreground">
-        Metadata, indexer, Usenet, and Jellyfin connections are shared with movies and are configured under Connections. Quality profiles are shared under Movies → Profiles.
+        Metadata, indexer, Usenet, and Jellyfin connections are shared with movies and are configured under Connections. Quality profiles are shared and edited under TV or Movies → Profiles.
       </p>
 
       {canWrite ? (
         <SaveBar
           dirty={dirty}
           saving={busy}
-          disabled={!rootsValid}
+          disabled={!rootsValid || !intervalsValid}
           status={status}
           saveLabel="Save TV settings"
           onDiscard={() => {
