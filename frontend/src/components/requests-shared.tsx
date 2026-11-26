@@ -1,7 +1,8 @@
 import type * as React from 'react'
 import { cn } from 'cn'
 import { Spinner } from '@/components/ui/feedback'
-import { mediaStyles } from '@/components/requests-media'
+import { Poster } from '@/components/ui/poster'
+import { mediaStyles, posterAspect } from '@/components/requests-media'
 import { mediaTypeLabel, type DisplayState, type MediaType, type Tone } from '@/lib/discovery-api'
 
 const tones: Record<Tone, string> = {
@@ -41,5 +42,16 @@ export function BusyLabel({ busy, children }: { busy: boolean; children: React.R
       {busy && <Spinner className="absolute text-current" />}
       <span className={cn('inline-flex items-center gap-[inherit]', busy && 'invisible')}>{children}</span>
     </>
+  )
+}
+
+// Small artwork for rows; missing art is a neutral block with the initial rather than a tinted icon tile.
+export function Thumb({ src, title, kind, className }: { src: string; title: string; kind: MediaType; className?: string }) {
+  const shape = cn('shrink-0', posterAspect(kind), className)
+  if (src) return <Poster src={src} title={title} kind={kind} className={cn('[&_svg]:hidden', shape)} />
+  return (
+    <span aria-hidden="true" className={cn('grid place-items-center bg-foreground/[0.06] text-[13px] font-semibold text-faint-foreground', shape)}>
+      {title.trim()[0]?.toUpperCase()}
+    </span>
   )
 }

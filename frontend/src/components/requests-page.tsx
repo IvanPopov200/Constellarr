@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Plus, Search } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
@@ -6,13 +6,11 @@ import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { List } from '@/components/ui/list'
 import { PageHeader } from '@/components/ui/page'
-import { Poster } from '@/components/ui/poster'
 import { ProgressBar } from '@/components/ui/progress'
 import { Select } from '@/components/ui/select'
 import { Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { BusyLabel, MediaKind, StatusLabel } from '@/components/requests-shared'
-import { posterAspect } from '@/components/requests-media'
+import { BusyLabel, MediaKind, StatusLabel, Thumb } from '@/components/requests-shared'
 import { NewRequestDialog } from '@/components/requests-new-dialog'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { errorMessage } from '@/lib/api'
@@ -25,18 +23,17 @@ import {
   requestState,
   useLive,
   type MediaRequest,
-  type RequestStatus,
 } from '@/lib/discovery-api'
 
 type Filter = 'review' | 'progress' | 'available' | 'closed' | 'all'
 
-const buckets: Record<RequestStatus, Filter> = {
-  pending: 'review',
-  approving: 'review',
-  approved: 'progress',
-  available: 'available',
-  rejected: 'closed',
-  cancelled: 'closed',
+const settled = new Set(['unmonitored', 'removed', 'cancelled'])
+
+// Approved titles that nothing will download any more are closed, so In progress only holds live work.
+function bucket(request: MediaRequest): Filter {
+  if (request.status === 'pending' || request.status === 'approving') return 'review'
+  if (request.status === 'available') return 'available'
+  return request.status === 'approved' && !settled.has(request.delivery.phase) ? 'progress' : 'closed'
 }
 
 const noPermissions = { approve: false, requestsWrite: false, libraryWrite: false }
@@ -52,6 +49,7 @@ export function RequestsPage() {
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [approving, setApproving] = useState<Set<string>>(new Set())
+  const opener = useRef<HTMLElement | null>(null)
 
   const requests = useMemo(() => data?.requests ?? [], [data])
   const types = data?.types ?? []
@@ -60,7 +58,7 @@ export function RequestsPage() {
   const canCreate = types.length > 0 && permissions.requestsWrite
   const counts = useMemo(() => {
     const result: Record<Filter, number> = { review: 0, progress: 0, available: 0, closed: 0, all: requests.length }
-    for (const request of requests) result[buckets[request.status] ?? 'all']++
+    for (const request of requests) result[bucket(request)]++
     return result
   }, [requests])
   // Approvers land on their queue once the first list arrives; later changes never move the tab.
@@ -69,13 +67,25 @@ export function RequestsPage() {
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return requests.filter((request) => {
-      if (active !== 'all' && buckets[request.status] !== active) return false
+    const failed = (request: MediaRequest) => requestState(request, canApprove).tone === 'destructive'
+    const matches = requests.filter((request) => {
+      if (active !== 'all' && bucket(request) !== active) return false
       if (typeFilter && request.mediaType !== typeFilter) return false
       if (!needle) return true
       return [request.title, request.userName, request.message, String(request.year)].some((value) => value.toLowerCase().includes(needle))
     })
-  }, [requests, active, typeFilter, query])
+    return [...matches.filter(failed), ...matches.filter((request) => !failed(request))]
+  }, [requests, active, typeFilter, query, canApprove])
+
+  // Dialogs unmount on close, so focus goes back to whatever opened them by hand.
+  function open(show: () => void) {
+    opener.current = document.activeElement as HTMLElement | null
+    show()
+  }
+  function close(hide: () => void) {
+    hide()
+    window.setTimeout(() => opener.current?.focus())
+  }
 
   async function approve(request: MediaRequest) {
     setApproving((current) => new Set(current).add(request.id))
@@ -96,7 +106,7 @@ export function RequestsPage() {
   }
 
   function created(request: MediaRequest, existing: boolean) {
-    setCreating(false)
+    close(() => setCreating(false))
     update((list) => ({ ...list, requests: [request, ...(list.requests ?? []).filter((item) => item.id !== request.id)] }))
     reload()
     const message = !existing
@@ -104,7 +114,7 @@ export function RequestsPage() {
       : request.status === 'available'
         ? `${request.title} is already in the library`
         : `${request.title} was already requested`
-    toast(message, { tone: existing ? 'default' : 'success', action: { label: 'View', run: () => setSelected(request.id) } })
+    toast(message, { tone: existing ? 'default' : 'success', action: { label: 'View', run: () => open(() => setSelected(request.id)) } })
   }
 
   const empty = !loading && !error && requests.length === 0
@@ -116,7 +126,7 @@ export function RequestsPage() {
         title="Requests"
         actions={
           canCreate && !empty && (
-            <Button onClick={() => setCreating(true)}>
+            <Button onClick={() => open(() => setCreating(true))}>
               <Plus data-icon="inline-start" />
               New request
             </Button>
@@ -143,7 +153,7 @@ export function RequestsPage() {
               )
             ) : (
               canCreate && (
-                <Button onClick={() => setCreating(true)}>
+                <Button onClick={() => open(() => setCreating(true))}>
                   <Plus data-icon="inline-start" />
                   New request
                 </Button>
@@ -224,7 +234,8 @@ export function RequestsPage() {
                   requester={displayName(request.userId, request.userName, currentUserId, 'Unknown user')}
                   canApprove={canApprove}
                   approving={approving.has(request.id)}
-                  onOpen={() => setSelected(request.id)}
+                  quiet={(active === 'review' && request.status === 'pending') || (active === 'available' && request.status === 'available')}
+                  onOpen={() => open(() => setSelected(request.id))}
                   onApprove={() => void approve(request)}
                 />
               ))}
@@ -237,7 +248,7 @@ export function RequestsPage() {
         <NewRequestDialog
           types={types}
           requests={requests}
-          onClose={() => setCreating(false)}
+          onClose={() => close(() => setCreating(false))}
           onCreated={created}
           onOpenExisting={(id) => {
             setCreating(false)
@@ -251,7 +262,7 @@ export function RequestsPage() {
           initial={requests.find((request) => request.id === selected)}
           canApprove={canApprove}
           permissions={permissions}
-          onClose={() => setSelected(null)}
+          onClose={() => close(() => setSelected(null))}
           onChanged={reload}
         />
       )}
@@ -259,25 +270,28 @@ export function RequestsPage() {
   )
 }
 
-function RequestRow({ request, requester, canApprove, approving, onOpen, onApprove }: {
+function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, onApprove }: {
   request: MediaRequest
   requester: string
   canApprove: boolean
   approving: boolean
+  quiet: boolean
   onOpen: () => void
   onApprove: () => void
 }) {
   const state = approving ? { label: 'Approving', tone: 'signal' as const, live: true } : requestState(request, canApprove)
   const action = canApprove && !approving && (request.status === 'pending' || request.status === 'approving')
+  // The status is left out where the tab already says it, such as Needs review in the review queue.
+  const status = !quiet && <StatusLabel state={state} className="pointer-events-none" />
   return (
-    <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)] items-start gap-x-3.5 gap-y-2 px-4 py-3 transition-colors duration-150 hover:bg-foreground/[0.035] active:bg-foreground/[0.06] sm:grid-cols-[2.5rem_minmax(0,1fr)_auto] sm:items-center">
+    <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-x-3.5 px-4 py-3 transition-colors duration-150 hover:bg-foreground/[0.035] active:bg-foreground/[0.06] max-sm:pr-3">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`${request.title}, ${state.label}`}
         className="absolute inset-0 z-0 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       />
-      <Poster src={request.poster} title={request.title} kind={request.mediaType} className={cn('pointer-events-none row-span-2 w-10 rounded-[5px] sm:row-span-1', posterAspect(request.mediaType))} />
+      <Thumb src={request.poster} title={request.title} kind={request.mediaType} className="pointer-events-none w-10 self-start rounded-[5px]" />
       <div className="pointer-events-none min-w-0">
         <p className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-[14px] font-medium">{request.title}</span>
@@ -291,13 +305,14 @@ function RequestRow({ request, requester, canApprove, approving, onOpen, onAppro
           <span className="shrink-0">{relativeAge(request.createdAt)}</span>
         </p>
         {request.message && <p className="mt-1 line-clamp-1 text-[13px] text-foreground/70">{request.message}</p>}
+        {status && <div className="mt-1 sm:hidden">{status}</div>}
         {state.progress !== undefined && <ProgressBar value={state.progress} label={state.label} size="sm" className="mt-2 max-w-64" />}
         {state.detail && <p className={cn('mt-1 line-clamp-2 text-[12.5px]', state.tone === 'destructive' ? 'text-destructive' : 'text-muted-foreground')}>{state.detail}</p>}
       </div>
-      <div className="flex items-center justify-between gap-3">
-        <StatusLabel state={state} className="pointer-events-none sm:w-40" />
+      <div className="flex items-center justify-end gap-4">
+        {status && <div className="max-sm:hidden">{status}</div>}
         {canApprove && (
-          <div className="relative z-10 flex shrink-0 justify-end sm:w-24">
+          <div className="relative z-10 flex shrink-0 justify-end empty:max-sm:hidden sm:w-24">
             {(action || approving) && (
               <Button variant="outline" size="sm" disabled={approving} onClick={onApprove} className="w-24 pointer-coarse:h-11">
                 <BusyLabel busy={approving}>{request.status === 'approving' ? 'Retry' : 'Approve'}</BusyLabel>
