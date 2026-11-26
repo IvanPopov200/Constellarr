@@ -44,11 +44,11 @@ export function normalizeServerURL(value: string): ServerURLResult {
   return { url: `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}` }
 }
 
-// localhost only resolves on the server itself; a phone needs a LAN address or VPN hostname.
+// Loopback and unspecified addresses only work on the server itself; a phone needs a LAN address or VPN hostname.
 export function isLoopbackServerURL(value: string) {
   try {
-    const host = new URL(value).hostname
-    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
+    const host = new URL(value).hostname.toLowerCase()
+    return host === 'localhost' || host.endsWith('.localhost') || /^127(\.\d+){3}$/.test(host) || host === '0.0.0.0' || host === '[::1]' || host === '[::]'
   } catch {
     return false
   }
@@ -110,4 +110,10 @@ export function expiryLabel(value: string | null, now = Date.now()) {
   if (!Number.isFinite(days)) return 'No expiry date'
   if (days <= 0) return 'Expired'
   return `Expires in ${days} ${days === 1 ? 'day' : 'days'}`
+}
+
+// Tokens expiring within two weeks need attention; expired ones are errors.
+export function expiryTone(value: string | null, now = Date.now()) {
+  const days = value ? (Date.parse(value) - now) / 86_400_000 : Infinity
+  return days <= 0 ? 'text-destructive' : days <= 14 ? 'text-signal' : undefined
 }

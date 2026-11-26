@@ -1,24 +1,26 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { ClipboardCopyIcon, KeyRoundIcon, LogOutIcon, PlusIcon, SmartphoneIcon } from 'lucide-react'
-import { Field } from '@/components/ui/field'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import { DialogShell } from '@/components/ui/dialog'
-import { Callout, EmptyState, ErrorNote, Spinner } from '@/components/ui/feedback'
-import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
-import { Segmented } from '@/components/ui/tabs'
+import { useState, type FormEvent } from 'react'
+import { CheckIcon, CopyIcon, PlusIcon } from 'lucide-react'
 import { FormError } from '@/components/auth-gate'
-import { Avatar, FormDialog, ExpiryBadge, LoadingRows } from '@/components/users-shared'
+import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
+import { DialogShell } from '@/components/ui/dialog'
+import { Callout, EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { List, ListRow } from '@/components/ui/list'
+import { Select } from '@/components/ui/select'
+import { SettingsSection } from '@/components/ui/settings-section'
+import { Segmented } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/toast'
+import { permissionSummary, roleName, useLoad, useRowFocus } from '@/components/users-data'
+import { Avatar, Check, Expiry, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
-import { authApi, permissionLabel, type ApiToken } from '@/lib/auth-api'
+import { accessPermissions, authApi, permissionGroup, permissionLabel, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
+import { isCompanionToken } from '@/lib/companion'
 import { formatAge } from '@/lib/format'
 
-const shownScopes = 5
+const loadTokens = (signal: AbortSignal) => authApi.listTokens(signal)
 
 function ChangePassword() {
   const { logout } = useAuth()
@@ -30,18 +32,9 @@ function ChangePassword() {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!current) {
-      setError('Enter your current password.')
-      return
-    }
-    if (next.length < 8) {
-      setError('Use a new password of at least 8 characters.')
-      return
-    }
-    if (next !== confirm) {
-      setError('The new passwords do not match.')
-      return
-    }
+    if (!current) return setError('Enter your current password.')
+    if (next.length < 8) return setError('Use a new password of at least 8 characters.')
+    if (next !== confirm) return setError('The new passwords do not match.')
     setBusy(true)
     setError('')
     try {
@@ -55,32 +48,24 @@ function ChangePassword() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Password</CardTitle>
-        <CardDescription>Changing your password signs you out everywhere, including this browser.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="space-y-4">
-          <FormError message={error} />
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Current password" htmlFor="password-current">
-              <Input id="password-current" type="password" value={current} onChange={event => setCurrent(event.target.value)} autoComplete="current-password" required />
-            </Field>
-            <Field label="New password" htmlFor="password-new" hint="At least 8 characters.">
-              <Input id="password-new" type="password" value={next} onChange={event => setNext(event.target.value)} autoComplete="new-password" required />
-            </Field>
-            <Field label="Confirm new password" htmlFor="password-confirm">
-              <Input id="password-confirm" type="password" value={confirm} onChange={event => setConfirm(event.target.value)} autoComplete="new-password" required />
-            </Field>
-          </div>
-          <Button type="submit" disabled={busy}>
-            {busy && <Spinner className="text-current" />}
-            {busy ? 'Updating…' : 'Update password'}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+    <form onSubmit={submit} className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Current password" htmlFor="password-current">
+          <Input id="password-current" type="password" value={current} onChange={event => setCurrent(event.target.value)} autoComplete="current-password" />
+        </Field>
+        <Field label="New password" htmlFor="password-new" hint="At least 8 characters.">
+          <Input id="password-new" type="password" value={next} onChange={event => setNext(event.target.value)} autoComplete="new-password" />
+        </Field>
+        <Field label="Confirm new password" htmlFor="password-confirm">
+          <Input id="password-confirm" type="password" value={confirm} onChange={event => setConfirm(event.target.value)} autoComplete="new-password" />
+        </Field>
+      </div>
+      <FormError message={error} />
+      <Button type="submit" variant="outline" size="sm" disabled={busy || !current || !next} className="relative">
+        <span className={busy ? 'invisible' : undefined}>Change password</span>
+        {busy && <Spinner className="absolute text-current" />}
+      </Button>
+    </form>
   )
 }
 
@@ -95,28 +80,17 @@ function CreateTokenDialog({ ownPermissions, onClose, onCreated }: {
   const [expiry, setExpiry] = useState('90')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-
-  const choices = [...ownPermissions].sort()
-
-  function toggle(key: string) {
-    setSelected(current => (current.includes(key) ? current.filter(item => item !== key) : [...current, key]))
-  }
+  const groups = [...new Set(ownPermissions.map(permissionGroup))]
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!name.trim()) {
-      setError('Name this token so you can recognize it later.')
-      return
-    }
-    if (!inherit && selected.length === 0) {
-      setError('Choose at least one permission, or grant all of your permissions.')
-      return
-    }
+    if (!name.trim()) return setError('Name the token so you can recognise it later.')
+    if (!inherit && selected.length === 0) return setError('Choose at least one permission.')
     setBusy(true)
     setError('')
     try {
       const expiresAt = expiry === 'never' ? null : new Date(Date.now() + Number(expiry) * 86_400_000).toISOString()
-      // A null grant list means the token inherits the account's current permissions.
+      // A null grant list copies the account's current permissions onto the token.
       const created = await authApi.createToken({ name: name.trim(), permissions: inherit ? null : selected, expiresAt })
       onCreated(created.token, created.secret)
     } catch (cause) {
@@ -126,50 +100,50 @@ function CreateTokenDialog({ ownPermissions, onClose, onCreated }: {
   }
 
   return (
-    <FormDialog
-      id="create-token-form"
-      title="Create API token"
-      description="Tokens authenticate the native app or automation without your password."
-      size="md"
-      busy={busy}
-      error={error}
-      submitLabel="Create token"
-      busyLabel="Creating…"
-      onSubmit={submit}
-      onClose={onClose}
-    >
-      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
-        <Field label="Name" htmlFor="token-name" hint="For example, the device or script that will use it.">
-          <Input id="token-name" value={name} onChange={event => setName(event.target.value)} autoFocus required />
+    <FormDialog id="create-token-form" title="New API token" size="md" busy={busy} error={error} submitLabel="Create token" onSubmit={submit} onClose={onClose}>
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+        <Field label="Name" htmlFor="token-name" hint="The device or script that will use it.">
+          <Input id="token-name" value={name} onChange={event => setName(event.target.value)} autoFocus autoComplete="off" />
         </Field>
-        <Field label="Expiry" htmlFor="token-expiry">
+        <Field label="Expires" htmlFor="token-expiry">
           <Select id="token-expiry" className="w-full" value={expiry} onChange={event => setExpiry(event.target.value)}>
-            <option value="30">30 days</option>
-            <option value="90">90 days</option>
-            <option value="365">1 year</option>
-            <option value="never">No expiry</option>
+            <option value="30">In 30 days</option>
+            <option value="90">In 90 days</option>
+            <option value="365">In a year</option>
+            <option value="never">Never</option>
           </Select>
         </Field>
       </div>
-      <fieldset className="space-y-2">
-        <legend className="mb-1.5 text-[13px] font-semibold text-foreground/90">Scopes</legend>
+      <fieldset className="min-w-0 space-y-3">
+        <legend className="mb-2 text-[13px] font-medium text-foreground/90">Access</legend>
         <Segmented
-          label="Token scopes"
+          label="Access"
           value={inherit ? 'all' : 'custom'}
           onChange={value => setInherit(value === 'all')}
           options={[
-            { value: 'all', label: 'All my permissions' },
-            { value: 'custom', label: 'Choose permissions' },
+            { value: 'all', label: 'Everything I can do' },
+            { value: 'custom', label: 'Choose' },
           ]}
         />
         {inherit ? (
-          <p className="text-xs text-muted-foreground">The token follows this account and cannot grant access you lose later.</p>
+          <p className="text-xs text-muted-foreground">Grants the permissions you have now. Permissions you gain later are not added.</p>
         ) : (
-          <div className="well grid max-h-56 gap-x-4 gap-y-3 overflow-y-auto p-4 sm:grid-cols-2">
-            {choices.map(key => (
-              <Checkbox key={key} label={permissionLabel(key)} checked={selected.includes(key)} onChange={() => toggle(key)} />
+          <div className="space-y-4">
+            {groups.map(group => (
+              <div key={group} className="grid gap-x-4 gap-y-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
+                <p className="text-[13px] text-muted-foreground">{group}</p>
+                <div className="flex flex-wrap gap-x-8 gap-y-2.5">
+                  {ownPermissions.filter(key => permissionGroup(key) === group).map(key => (
+                    <Check
+                      key={key}
+                      label={permissionLabel(key).split(': ')[1] ?? key}
+                      checked={selected.includes(key)}
+                      onChange={() => setSelected(current => (current.includes(key) ? current.filter(item => item !== key) : [...current, key]))}
+                    />
+                  ))}
+                </div>
+              </div>
             ))}
-            {choices.length === 0 && <p className="text-[13px] text-muted-foreground">This account holds no permissions to delegate.</p>}
           </div>
         )}
       </fieldset>
@@ -177,37 +151,38 @@ function CreateTokenDialog({ ownPermissions, onClose, onCreated }: {
   )
 }
 
+// The secret is shown once; closing before copying asks for a second, deliberate step.
 function TokenSecretDialog({ secret, onClose }: { secret: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
-  const [error, setError] = useState('')
+  const [warned, setWarned] = useState(false)
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(secret)
       setCopied(true)
+      toast('Token copied', { tone: 'success' })
     } catch {
-      setError('Copying was blocked. Select the token and copy it manually.')
+      toast('Copying was blocked. Select the token and copy it manually.', { tone: 'error' })
     }
   }
 
   return (
     <DialogShell
       open
-      onClose={onClose}
-      title="Copy your API token"
-      description="Shown once, at creation."
+      onClose={() => (copied || warned ? onClose() : setWarned(true))}
+      title="Copy your new token"
       footer={<Button onClick={onClose}>Done</Button>}
     >
       <div className="space-y-4">
-        <Callout tone="warning">Constellarr stores only a hash of this token. If you lose it, revoke the token and create a new one.</Callout>
-        <FormError message={error} />
+        <p className="text-[13.5px] text-muted-foreground">This is the only time it is shown. Constellarr keeps just a hash.</p>
         <div className="flex gap-2">
-          <Input readOnly value={secret} className="font-mono text-xs" onFocus={event => event.currentTarget.select()} aria-label="API token secret" />
-          <Button variant="outline" onClick={() => void copy()}>
-            <ClipboardCopyIcon data-icon="inline-start" />
+          <Input readOnly value={secret} className="font-mono text-xs" onFocus={event => event.currentTarget.select()} aria-label="API token" />
+          <Button variant="outline" onClick={() => void copy()} className="w-24">
+            {copied ? <CheckIcon data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}
             {copied ? 'Copied' : 'Copy'}
           </Button>
         </div>
+        {warned && !copied && <Callout tone="warning">You have not copied the token. Close again or choose Done to discard it.</Callout>}
       </div>
     </DialogShell>
   )
@@ -215,153 +190,107 @@ function TokenSecretDialog({ secret, onClose }: { secret: string; onClose: () =>
 
 function Tokens() {
   const { permissions } = useAuth()
-  const [tokens, setTokens] = useState<ApiToken[] | null>(null)
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
+  const { data, setData, error, retry } = useLoad(loadTokens)
   const [creating, setCreating] = useState(false)
   const [secret, setSecret] = useState('')
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let active = true
-    void authApi
-      .listTokens(controller.signal)
-      .then(items => {
-        if (active) setTokens(items)
-      })
-      .catch(cause => {
-        if (active && !controller.signal.aborted) setError(errorMessage(cause))
-      })
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [attempt])
+  const tokens = data?.filter(token => !isCompanionToken(token.name))
+  const devices = (data?.length ?? 0) - (tokens?.length ?? 0)
+  const { list: listRef, fallback: fallbackRef, removing } = useRowFocus(tokens)
+  const scope = (token: ApiToken) =>
+    token.permissions.length === 0 ? 'No permissions' : token.permissions.length === permissions.length && token.permissions.every(key => permissions.includes(key)) ? 'Everything you can do' : permissionSummary(token.permissions)
 
   return (
-    <Card>
-      <CardHeader>
-        <div>
-          <CardTitle>API tokens</CardTitle>
-          <CardDescription>Personal tokens for the native app, scripts, or other automation.</CardDescription>
-        </div>
-        <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:mt-3 max-sm:justify-self-start">
-          <Button asChild variant="outline" size="sm">
-            <a href="#companion">
-              <SmartphoneIcon data-icon="inline-start" />
-              Connect iOS
-            </a>
-          </Button>
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <PlusIcon data-icon="inline-start" />
-            Create token
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="gap-4">
-        {error && (
-          <ErrorNote
-            onRetry={() => {
-              setError('')
-              setAttempt(value => value + 1)
-            }}
-          >
-            {error}
-          </ErrorNote>
-        )}
-        {!tokens && !error && <LoadingRows label="Loading tokens…" rows={2} />}
-        {tokens && tokens.length === 0 && (
-          <EmptyState
-            compact
-            icon={KeyRoundIcon}
-            title="No API tokens"
-            description="Create one for a device or script that should act as you."
-          />
-        )}
-        {tokens && tokens.length > 0 && (
-          <ul className="well divide-y divide-border">
-            {tokens.map(token => (
-              <li key={token.id} className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-3.5">
-                <div className="min-w-0 flex-1 basis-64 space-y-2">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <p className="truncate text-sm font-semibold">{token.name}</p>
-                    <ExpiryBadge expiresAt={token.expiresAt} />
-                    <span className="text-xs text-muted-foreground">{token.lastUsedAt ? `Used ${formatAge(token.lastUsedAt)}` : 'Never used'}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {token.permissions.slice(0, shownScopes).map(key => (
-                      <Badge key={key} variant="outline" className="font-mono font-normal">{key}</Badge>
-                    ))}
-                    {token.permissions.length > shownScopes && (
-                      <Badge variant="neutral" title={token.permissions.slice(shownScopes).join(', ')}>+{token.permissions.length - shownScopes} more</Badge>
-                    )}
-                    {token.permissions.length === 0 && <span className="text-xs text-muted-foreground">No permissions</span>}
-                  </div>
-                </div>
+    <SettingsSection
+      title="API tokens"
+      aside={
+        <Button ref={fallbackRef} size="sm" variant="outline" onClick={() => setCreating(true)}>
+          <PlusIcon data-icon="inline-start" />
+          New token
+        </Button>
+      }
+    >
+      {error && <ErrorNote onRetry={retry}>{error}</ErrorNote>}
+      {!data && !error && <SkeletonRows rows={2} label="Loading tokens" />}
+      {tokens?.length === 0 && <EmptyState compact className="pt-0" title="No API tokens" description="Create one for a script or app that should act as you." />}
+      {tokens && tokens.length > 0 && (
+        <List ref={listRef}>
+          {tokens.map((token, index) => (
+            <ListRow
+              key={token.id}
+              title={token.name}
+              subtitle={
+                <span title={token.permissions.map(permissionLabel).join(', ')}>
+                  <Expiry expiresAt={token.expiresAt} /> · {token.lastUsedAt ? `Used ${formatAge(token.lastUsedAt)}` : 'Never used'} · {scope(token)}
+                </span>
+              }
+              trailing={
                 <ConfirmDialog
-                  trigger={
-                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
-                      Revoke
-                    </Button>
-                  }
-                  title="Revoke token"
-                  description={`Revoke ${token.name}? Any app using it loses access immediately.`}
-                  confirmLabel="Revoke token"
+                  trigger={<Button variant="ghost" size="sm" aria-label={`Revoke ${token.name}`}>Revoke</Button>}
+                  title={`Revoke ${token.name}?`}
+                  description="Anything using it loses access immediately."
+                  confirmLabel="Revoke"
                   onConfirm={async () => {
                     await authApi.revokeToken(token.id)
-                    setTokens(list => list?.filter(item => item.id !== token.id) ?? null)
+                    removing(index)
+                    setData(list => list?.filter(item => item.id !== token.id) ?? null)
+                    toast(`${token.name} revoked`)
                   }}
                 />
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
+              }
+            />
+          ))}
+        </List>
+      )}
+      {devices > 0 && (
+        <p className="text-[13px] text-muted-foreground">
+          {devices} iOS {devices === 1 ? 'device' : 'devices'} also {devices === 1 ? 'has' : 'have'} access.{' '}
+          <a href="#companion" className="text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground">Manage devices</a>
+        </p>
+      )}
 
       {creating && (
         <CreateTokenDialog
           ownPermissions={permissions}
           onClose={() => setCreating(false)}
           onCreated={(token, value) => {
-            setTokens(list => (list ? [...list, token] : [token]))
+            setData(list => [...(list ?? []), token])
             setCreating(false)
             setSecret(value)
           }}
         />
       )}
-      {secret && <TokenSecretDialog secret={secret} onClose={() => setSecret('')} />}
-    </Card>
+      {secret && (
+        <TokenSecretDialog
+          secret={secret}
+          onClose={() => {
+            setSecret('')
+            window.setTimeout(() => fallbackRef.current?.focus())
+          }}
+        />
+      )}
+    </SettingsSection>
   )
 }
 
 export function UsersSecurity() {
-  const { user, permissions, logout } = useAuth()
-
+  const { user, logout, can } = useAuth()
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardContent className="flex-row flex-wrap items-center gap-x-4 gap-y-3">
-          <Avatar name={user?.name ?? ''} className="size-12 text-sm" />
-          <div className="min-w-0 flex-1 basis-56">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-[15px] font-semibold">{user?.name}</p>
-              {user?.roles.map(role => (
-                <Badge key={role} variant="secondary">{role}</Badge>
-              ))}
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {permissions.length} {permissions.length === 1 ? 'permission' : 'permissions'} from your roles
-              {user?.createdAt ? ` · Member for ${formatAge(user.createdAt).replace(' ago', '')}` : ''}
-              {' · '}Your name and roles are managed by an administrator.
+    <div>
+      <SettingsSection title="Profile" description={can(accessPermissions.usersManage) ? undefined : 'An administrator manages your name and roles.'}>
+        <div className="flex items-center gap-3">
+          <Avatar name={user?.name ?? ''} className="size-11 text-sm" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-semibold">{user?.name}</p>
+            <p className="truncate text-[13px] text-muted-foreground">
+              {[user?.roles.map(roleName).join(', ') || 'No role', user?.createdAt && `Joined ${new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`].filter(Boolean).join(' · ')}
             </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => void logout()}>
-            <LogOutIcon data-icon="inline-start" />
-            Sign out
-          </Button>
-        </CardContent>
-      </Card>
-      <ChangePassword />
+          <Button variant="outline" size="sm" onClick={() => void logout()}>Sign out</Button>
+        </div>
+      </SettingsSection>
+      <SettingsSection title="Password" description="Changing it signs you out everywhere.">
+        <ChangePassword />
+      </SettingsSection>
       <Tokens />
     </div>
   )

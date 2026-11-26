@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { CheckIcon, EyeIcon, EyeOffIcon, FolderIcon, InfoIcon, PlusIcon, Trash2Icon, type LucideIcon } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { CheckIcon, EyeIcon, EyeOffIcon, PlusIcon, XIcon, type LucideIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,8 +11,8 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 
 const importModes = [
-  { value: 'copy', label: 'Copy' },
   { value: 'hardlink', label: 'Hardlink' },
+  { value: 'copy', label: 'Copy' },
   { value: 'move', label: 'Move' },
 ]
 
@@ -52,9 +52,9 @@ export function IconTile({ icon: Icon, tone = 'section', className }: { icon: Lu
   )
 }
 
-// Card header with an icon tile, title, one-line description, and an optional status on the right.
-export function CardHeading({ icon, tone, title, description, action }: {
-  icon: LucideIcon
+// Card header with a title, one-line description, and an optional status. icon and tone are accepted for older callers but not drawn.
+export function CardHeading({ title, description, action }: {
+  icon?: LucideIcon
   tone?: keyof typeof tileTones
   title: ReactNode
   description?: ReactNode
@@ -62,12 +62,9 @@ export function CardHeading({ icon, tone, title, description, action }: {
 }) {
   return (
     <CardHeader>
-      <div className="flex min-w-0 items-start gap-3">
-        <IconTile icon={icon} tone={tone} />
-        <div className="min-w-0">
-          <CardTitle>{title}</CardTitle>
-          {description && <CardDescription className="mt-0.5">{description}</CardDescription>}
-        </div>
+      <div className="min-w-0">
+        <CardTitle>{title}</CardTitle>
+        {description && <CardDescription className="mt-0.5">{description}</CardDescription>}
       </div>
       {action && <CardAction>{action}</CardAction>}
     </CardHeader>
@@ -88,41 +85,38 @@ export function TestResult({ result }: { result?: { ok: boolean; error?: string 
 }
 
 // Credentials are never returned by the server, so a blank value keeps the saved one.
-export function SecretField({ id, label, configured, value, onChange }: {
+export function SecretField({ id, label, configured, value, onChange, hint, className }: {
   id: string
   label: string
   configured: boolean
   value: string
   onChange: (value: string) => void
+  hint?: string
+  className?: string
 }) {
   const [visible, setVisible] = useState(false)
   return (
-    <Field
-      label={label}
-      htmlFor={id}
-      hint={configured ? 'A credential is saved. Enter a new value only to replace it.' : 'Stored on your server and never returned to the browser.'}
-    >
+    <Field label={label} htmlFor={id} hint={hint ?? (configured ? 'Saved. Type a new value to replace it.' : undefined)} className={className}>
       <div className="relative">
         <Input
           id={id}
           type={visible ? 'text' : 'password'}
           value={value}
           autoComplete="new-password"
-          placeholder={configured ? 'Saved credential (leave blank to keep)' : `Enter ${label}`}
-          className="pr-11"
+          spellCheck={false}
+          placeholder={configured ? '••••••••••••' : undefined}
+          className="pr-10"
           onChange={(event) => onChange(event.target.value)}
         />
-        <Button
+        <button
           type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="absolute top-0.5 right-1"
+          className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-r-lg text-faint-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none"
           aria-label={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
           aria-pressed={visible}
           onClick={() => setVisible((current) => !current)}
         >
-          {visible ? <EyeOffIcon /> : <EyeIcon />}
-        </Button>
+          {visible ? <EyeOffIcon aria-hidden="true" className="size-4" /> : <EyeIcon aria-hidden="true" className="size-4" />}
+        </button>
       </div>
     </Field>
   )
@@ -130,64 +124,86 @@ export function SecretField({ id, label, configured, value, onChange }: {
 
 type Root = { id: string; path: string }
 
-// Root folders as rows with a mono path that stays on one line; the full path is in the tooltip.
-export function RootFolders({ label, folders, placeholder, addLabel = 'Add folder', empty, onChange }: {
+// Editable folder paths as hairline rows; a new row takes focus. newId lets callers that need client IDs supply one.
+// With an id, rows are "<id>-<index>" and the add button "<id>-add", so a save error can point at them; empty rows show the error.
+export function RootFolders({ id, error, title, label, folders, placeholder, addLabel = 'Add folder', empty, newId = () => '', onChange }: {
+  id?: string
+  error?: string
+  title?: string
   label: string
   folders: Root[]
   placeholder: string
   addLabel?: string
   empty: string
+  newId?: () => string
   onChange: (next: Root[]) => void
 }) {
+  const added = useRef(false)
   return (
-    <div className="space-y-3">
+    <fieldset className="min-w-0 space-y-2">
+      {title && <legend className="mb-1.5 text-[13px] font-medium text-foreground/90">{title}</legend>}
       {folders.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border-strong px-3 py-4 text-center text-[13px] text-muted-foreground">{empty}</p>
+        <p className="text-[13px] text-muted-foreground">{empty}</p>
       ) : (
-        <ul className="well divide-y divide-border">
+        <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
           {folders.map((root, index) => (
-            <li key={`${root.id || 'new'}-${index}`} className="flex items-center gap-2 py-1 pr-1 pl-3">
-              <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-faint-foreground" />
+            <li key={root.id || `new-${index}`} className="group/root flex items-center focus-within:bg-foreground/[0.02]">
               <Input
+                id={id && `${id}-${index}`}
+                aria-invalid={error && !root.path.trim() ? true : undefined}
+                ref={index === folders.length - 1 ? (element) => { if (element && added.current) { added.current = false; element.focus() } } : undefined}
                 value={root.path}
                 title={root.path}
-                aria-label={`${label} ${index + 1} path`}
+                aria-label={`${label} ${index + 1}`}
                 placeholder={placeholder}
-                className="h-8 truncate border-transparent bg-transparent font-mono text-xs shadow-none"
+                spellCheck={false}
+                className="h-10 truncate rounded-none border-0 bg-transparent font-mono text-[12.5px] focus-visible:ring-0 aria-invalid:bg-destructive/[0.06] aria-invalid:ring-0"
                 onChange={(event) => onChange(folders.map((item, itemIndex) => (itemIndex === index ? { ...item, path: event.target.value } : item)))}
               />
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`Remove ${label.toLowerCase()} ${root.path || index + 1}`}
+                className="mr-1 text-faint-foreground"
+                aria-label={`Remove ${root.path || `${label.toLowerCase()} ${index + 1}`}`}
                 onClick={() => onChange(folders.filter((_, itemIndex) => itemIndex !== index))}
               >
-                <Trash2Icon />
+                <XIcon />
               </Button>
             </li>
           ))}
         </ul>
       )}
-      <Button type="button" variant="outline" size="sm" onClick={() => onChange([...folders, { id: '', path: '' }])}>
+      {error && <p role="alert" className="text-xs font-medium text-destructive">{error}</p>}
+      <Button
+        id={id && `${id}-add`}
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="-ml-2.5"
+        onClick={() => {
+          added.current = true
+          onChange([...folders, { id: newId(), path: '' }])
+        }}
+      >
         <PlusIcon data-icon="inline-start" />
         {addLabel}
       </Button>
-    </div>
+    </fieldset>
   )
 }
 
 export function NamingTokens({ tokens }: { tokens: { token: string; label: string }[] }) {
   return (
-    <Disclosure title="Naming tokens" description="Placeholders you can use in the templates above." icon={InfoIcon}>
-      <ul className="grid gap-x-6 gap-y-1.5 text-[13px] text-muted-foreground sm:grid-cols-2">
+    <Disclosure title="Naming tokens">
+      <dl className="grid gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-2">
         {tokens.map((token) => (
-          <li key={token.token} className="flex items-baseline gap-2">
-            <code className="shrink-0 text-foreground">{token.token}</code>
-            <span className="min-w-0 truncate">{token.label}</span>
-          </li>
+          <div key={token.token} className="flex min-w-0 items-baseline gap-2">
+            <dt><code className="font-mono text-[12.5px] text-foreground">{token.token}</code></dt>
+            <dd className="min-w-0 truncate text-muted-foreground">{token.label}</dd>
+          </div>
         ))}
-      </ul>
+      </dl>
     </Disclosure>
   )
 }
