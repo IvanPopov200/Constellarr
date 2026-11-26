@@ -1,4 +1,5 @@
-import { request } from '@/lib/api'
+import { useCallback, useEffect, useEffectEvent, useState } from 'react'
+import { errorMessage, request } from '@/lib/api'
 import { moviesApi, type MovieProfile, type RootFolder } from '@/lib/movies-api'
 import { tvApi } from '@/lib/tv-api'
 
@@ -314,61 +315,113 @@ export function mediaTypeLabel(type: string) {
   return type === 'movie' ? 'Movie' : type === 'tv' ? 'TV' : type === 'music' ? 'Music' : type
 }
 
-export function requestStatusLabel(status: string) {
-  switch (status) {
+export type Tone = 'neutral' | 'faint' | 'signal' | 'info' | 'success' | 'destructive'
+
+// Backend messages arrive lower-case; shown on their own they read as sentences.
+export const sentence = (text = '') => text.charAt(0).toUpperCase() + text.slice(1)
+
+export type DisplayState = { label: string; tone: Tone; live?: boolean; detail?: string; progress?: number | null }
+
+// Request status in the shared vocabulary; approved requests report their delivery instead.
+export function requestState(request: MediaRequest, canApprove: boolean): DisplayState {
+  const delivery = { ...request.delivery, message: sentence(request.delivery.message) }
+  switch (request.status) {
     case 'pending':
-      return 'Pending review'
+      return {
+        label: canApprove ? 'Needs review' : 'Waiting for review',
+        tone: 'neutral',
+        detail: delivery.phase === 'failed' && delivery.message ? `Last approval failed: ${delivery.message}` : undefined,
+      }
     case 'approving':
-      return 'Approving'
-    case 'approved':
-      return 'Approved'
+      return delivery.message
+        ? { label: 'Approval failed', tone: 'destructive', detail: `${delivery.message}. Retrying automatically.` }
+        : { label: 'Approving', tone: 'signal', live: true }
     case 'available':
-      return 'Available'
+      return { label: 'Available', tone: 'success' }
     case 'rejected':
-      return 'Rejected'
+      return { label: 'Declined', tone: 'neutral' }
     case 'cancelled':
-      return 'Cancelled'
-    default:
-      return status
+      return { label: 'Cancelled', tone: 'faint' }
   }
-}
-
-export function deliveryPhaseLabel(phase: string) {
-  switch (phase) {
-    case 'searching':
-      return 'Waiting for a release'
+  const percent = typeof delivery.progress === 'number' ? Math.round(Math.min(1, Math.max(0, delivery.progress)) * 100) : null
+  switch (delivery.phase) {
     case 'downloading':
-      return 'Downloading'
-    case 'paused':
-      return 'Download paused'
-    case 'cancelled':
-      return 'Download cancelled'
+      return { label: percent === null ? 'Downloading' : `Downloading ${percent}%`, tone: 'signal', live: true, progress: percent }
     case 'importing':
-      return 'Importing'
+      return { label: 'Importing', tone: 'signal', live: true, progress: null }
+    case 'searching':
+      return { label: 'Searching', tone: 'neutral' }
     case 'failed':
-      return 'Download or import failed'
-    case 'available':
-      return 'In the library'
+      return { label: 'Failed', tone: 'destructive', detail: delivery.message }
+    case 'paused':
+      return { label: 'Paused', tone: 'neutral' }
+    case 'cancelled':
+      return { label: 'Download cancelled', tone: 'faint', detail: delivery.message }
     case 'unmonitored':
-      return 'Not monitored'
+      return { label: 'Unmonitored', tone: 'faint' }
     case 'removed':
-      return 'Removed from the library'
+      return { label: 'Removed', tone: 'faint', detail: delivery.message }
     default:
-      return ''
+      return { label: 'Approved', tone: 'neutral' }
   }
 }
 
-export function catalogHref(mediaType: string, libraryId: string) {
-  if (!libraryId) return ''
-  if (mediaType === 'movie') return '#movies'
-  if (mediaType === 'tv') return '#tv-shows'
-  return '#music'
+// Calendar statuses in the shared vocabulary; a wanted title that is not out yet is coming soon, not missing.
+export function calendarState(entry: CalendarEntry, today: string): DisplayState | null {
+  switch (entry.status) {
+    case 'available':
+      return { label: 'Downloaded', tone: 'faint' }
+    case 'cutoff-unmet':
+      return { label: 'Upgrade wanted', tone: 'info' }
+    case 'downloading':
+      return { label: 'Downloading', tone: 'signal', live: true }
+    case 'importing':
+      return { label: 'Importing', tone: 'signal', live: true }
+    case 'failed':
+      return { label: 'Failed', tone: 'destructive' }
+    case 'import-failed':
+      return { label: 'Import failed', tone: 'destructive' }
+    case 'unmonitored':
+      return { label: 'Unmonitored', tone: 'faint' }
+    case 'wanted':
+    case 'missing':
+      return entry.date.slice(0, 10) > today ? { label: 'Coming soon', tone: 'neutral' } : { label: 'Missing', tone: 'signal' }
+    default:
+      return null
+  }
 }
 
-export function catalogLabel(mediaType: string) {
-  if (mediaType === 'movie') return 'Open Movies'
-  if (mediaType === 'tv') return 'Open TV Shows'
-  return 'Open Music'
+// Loads data for a key and keeps the last result on screen while the key changes, a reload runs, or a poll refreshes it.
+// Polls only while the tab is visible and refreshes as soon as it becomes visible again.
+export function useLive<T>(key: string, load: (signal: AbortSignal) => Promise<T>, pollMs = 0) {
+  const [state, setState] = useState<{ key: string; data: T | null; error: string }>({ key: '', data: null, error: '' })
+  const [tick, setTick] = useState(0)
+  const fetchData = useEffectEvent(load)
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchData(controller.signal).then(
+      (data) => setState({ key, data, error: '' }),
+      (cause) => {
+        if (!controller.signal.aborted) setState((current) => ({ ...current, key, error: errorMessage(cause) }))
+      },
+    )
+    return () => controller.abort()
+  }, [key, tick])
+  useEffect(() => {
+    if (!pollMs) return
+    const refresh = () => {
+      if (!document.hidden) setTick((value) => value + 1)
+    }
+    const timer = window.setInterval(refresh, pollMs)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [pollMs])
+  const reload = useCallback(() => setTick((value) => value + 1), [])
+  const update = useCallback((change: (data: T) => T) => setState((current) => (current.data === null ? current : { ...current, data: change(current.data) })), [])
+  return { data: state.data, error: state.error, loading: state.data === null && !state.error, stale: state.key !== key, reload, update }
 }
 
 // displayName keeps internal account IDs out of the interface and marks the caller as You.
