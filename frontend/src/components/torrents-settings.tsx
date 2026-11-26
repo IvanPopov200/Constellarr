@@ -14,7 +14,7 @@ import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
 import { errorMessage, kibPerSecondToMib, mibPerSecondToKib } from '@/lib/api'
 import { torrentsApi, type TorrentSettings, type TorrentSource, type TorrentSourceInput } from '@/lib/torrents-api'
-import { usePoll, useRowAction } from '@/lib/use-downloads'
+import { holdFocus, returnFocus, usePoll, useRowAction } from '@/lib/use-downloads'
 import { RowAction } from '@/components/download-row'
 import { parseCategories, sentence } from '@/components/torrents-shared'
 
@@ -129,7 +129,7 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
     })
 
   return (
-    <li className="flex items-start gap-3 py-3">
+    <li data-row={source.id} className="flex items-start gap-3 py-3">
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-medium">
           {source.name}
@@ -157,9 +157,11 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
             description="Its saved API key is deleted with it."
             confirmLabel="Remove source"
             onConfirm={async () => {
+              const restore = holdFocus(source.id, 'button')
               await torrentsApi.deleteSource(source.id)
               onChanged()
               toast('Source removed')
+              restore()
             }}
           />
         </div>
@@ -174,7 +176,12 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
   const [draft, setDraft] = useState<Draft | null>(null)
   const [attempted, setAttempted] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [editing, setEditing] = useState<{ source: TorrentSource | null } | null>(null)
+  const [editing, setEditing] = useState<{ source: TorrentSource | null; open: boolean; key: number; restore: () => void } | null>(null)
+  // The dialog stays mounted while closing so it animates out; focus goes back to the button that opened it.
+  const edit = (source: TorrentSource | null) => {
+    const restore = returnFocus()
+    setEditing((current) => ({ source, open: true, key: (current?.key ?? 0) + 1, restore }))
+  }
 
   const dirty = Boolean(base && draft && !same(draft, draftOf(base)))
   // Adopt fresh server values unless the form holds unsaved edits.
@@ -266,18 +273,7 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
         {canWrite && dirty && <SaveBar dirty saving={saving} onDiscard={() => base && setDraft(draftOf(base))} saveLabel="Save settings" className="mb-2" />}
       </form>
 
-      <SettingsSection
-        title="Torznab sources"
-        description="Indexers searched from the Search tab. API keys stay on the server."
-        aside={
-          canWrite && (
-            <Button size="sm" variant="outline" onClick={() => setEditing({ source: null })}>
-              <PlusIcon data-icon="inline-start" aria-hidden="true" />
-              Add source
-            </Button>
-          )
-        }
-      >
+      <SettingsSection title="Torznab sources" description="Indexers searched from the Search tab. API keys stay on the server.">
         {sources === null ? (
           sourcesError ? <ErrorNote onRetry={onSourcesChanged}>Could not load sources. {sourcesError}</ErrorNote> : <SkeletonRows rows={2} />
         ) : sources.length === 0 ? (
@@ -285,13 +281,22 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
         ) : (
           <ul className="divide-y divide-border border-y border-border">
             {sources.map((source) => (
-              <SourceRow key={source.id} source={source} canWrite={canWrite} onEdit={() => setEditing({ source })} onChanged={onSourcesChanged} />
+              <SourceRow key={source.id} source={source} canWrite={canWrite} onEdit={() => edit(source)} onChanged={onSourcesChanged} />
             ))}
           </ul>
         )}
+        {canWrite && (
+          <Button size="sm" variant="outline" onClick={() => edit(null)}>
+            <PlusIcon data-icon="inline-start" aria-hidden="true" />
+            Add source
+          </Button>
+        )}
       </SettingsSection>
 
-      {editing && <SourceDialog key={editing.source?.id ?? 'new'} source={editing.source} open onClose={() => setEditing(null)} onSaved={onSourcesChanged} />}
+      {editing && <SourceDialog key={editing.key} source={editing.source} open={editing.open} onClose={() => {
+            editing.restore()
+            setEditing({ ...editing, open: false })
+          }} onSaved={onSourcesChanged} />}
     </div>
   )
 }

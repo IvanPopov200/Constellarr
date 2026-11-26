@@ -60,9 +60,9 @@ function ResultRow({ result, canAdd, onAdded }: { result: TorrentSearchResult; c
           {[result.source, result.category, result.published && formatAge(result.published)].filter(Boolean).join(' · ')}
         </p>
       </div>
-      <div className="figures flex shrink-0 flex-col items-end gap-0.5 text-right text-[12.5px] sm:w-40 sm:flex-row sm:items-baseline sm:justify-end sm:gap-4 sm:pt-0.5">
-        <span className="text-foreground/90">{formatBytes(result.size)}</span>
-        <span className={cn(result.seeders === 0 ? 'text-destructive' : 'text-muted-foreground')}>
+      <div className="figures flex shrink-0 flex-col items-end gap-0.5 text-right text-[12.5px] sm:flex-row sm:items-baseline sm:gap-4 sm:pt-0.5">
+        <span className="text-foreground/90 sm:w-16">{formatBytes(result.size)}</span>
+        <span className={cn('sm:w-24', result.seeders === 0 ? 'text-destructive' : 'text-muted-foreground')}>
           {result.seeders >= 0 ? `${result.seeders.toLocaleString()} seeders` : 'seeders unknown'}
         </span>
       </div>
