@@ -88,9 +88,9 @@ type SyncConfig struct {
 // AIConfig holds the translation switch and budgets; the endpoint fields come from the shared AI provider and are never stored.
 type AIConfig struct {
 	Enabled          bool    `json:"enabled"`
-	BaseURL          string  `json:"-"`
-	APIKey           string  `json:"-"`
-	Model            string  `json:"-"`
+	BaseURL          string  `json:"baseURL,omitempty"`
+	APIKey           string  `json:"apiKey,omitempty"`
+	Model            string  `json:"model,omitempty"`
 	TimeoutSeconds   int     `json:"timeoutSeconds"`
 	MaxTokens        int     `json:"maxTokens"`
 	MaxRequests      int     `json:"maxRequests"`

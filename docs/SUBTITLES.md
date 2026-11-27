@@ -123,7 +123,8 @@ links to `#connections`; it keeps subtitle-specific budgets and chunking. `ai.en
 "Allow subtitle translation" switch: it saves without any endpoint or model of its own, the
 page keeps it off until a shared provider exists, and the service refuses to queue or run a
 translation while it is off. The Translate tab says which of the two is missing. The old
-`ai.baseURL`/`ai.apiKey`/`ai.model` fields are neither returned nor stored.
+`ai.baseURL`/`ai.apiKey`/`ai.model` fields are still accepted from older clients but are
+dropped: they are neither returned nor stored.
 
 Cues are chunked by characters and count; the model must return
 `{"language": "...","cues":[{"id","text"}]}`.

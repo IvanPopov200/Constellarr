@@ -606,8 +606,8 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 		Endpoint: "https://api.opensubtitles.com/api/v1", Username: "user", Password: "hunter2",
 		APIKey: "top-secret", Enabled: true,
 	}}
-	// Translation uses the shared AI provider, so allowing it must not ask for an endpoint the settings page never shows.
-	cfg.AI.Enabled = true
+	// Translation uses the shared AI provider, so allowing it needs no endpoint here and a legacy key sent anyway is dropped.
+	cfg.AI = AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", APIKey: "ai-secret", Model: "m"}
 	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
 		t.Fatalf("allow translation without a subtitle AI endpoint: %v", err)
 	}
@@ -619,7 +619,7 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "top-secret") || strings.Contains(string(raw), "hunter2") {
+	if strings.Contains(string(raw), "top-secret") || strings.Contains(string(raw), "ai-secret") || strings.Contains(string(raw), "hunter2") {
 		t.Fatalf("secrets leaked in the config view: %s", raw)
 	}
 	if !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet || !view.AI.Enabled {
@@ -634,7 +634,7 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, err := fixture.service.store.Config(ctx)
-	if err != nil || stored.Providers[0].APIKey != "top-secret" {
+	if err != nil || stored.Providers[0].APIKey != "top-secret" || stored.AI.APIKey != "" {
 		t.Fatalf("stored secrets = %+v, %v", stored, err)
 	}
 	if _, err := NewOpenAITranslator(AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", Model: "m"}); err != nil {
