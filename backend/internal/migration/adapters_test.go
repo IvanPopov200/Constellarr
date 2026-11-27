@@ -178,6 +178,20 @@ func TestDiscoverSonarrContract(t *testing.T) {
 	}
 }
 
+func TestNamingMapsSonarrV4TitleYearTokens(t *testing.T) {
+	naming := seriesNaming(AppSonarr, "{Series TitleYear}", "Season {season:00}", "{Series TitleYear} - S{season:00}E{episode:00} - {Episode CleanTitle} [{Quality Title}]")
+	if !naming.Applicable || naming.Folder != "{title} ({year})/Season {season}" || naming.File != "{title} ({year}) - S{season}E{episode} - {episodeTitle} [{quality}]" {
+		t.Fatalf("Sonarr v4 tokens must map: %+v", naming)
+	}
+}
+
+func TestNamingListsEachUnsupportedTokenOnce(t *testing.T) {
+	naming := movieNaming(AppRadarr, "{Movie Title} {Edition Tags}", "{Movie Title} {Edition Tags}")
+	if naming.Applicable || len(naming.Unsupported) != 1 {
+		t.Fatalf("a token used in folder and file must be listed once: %+v", naming)
+	}
+}
+
 func TestNamingRejectsUnsupportedTokens(t *testing.T) {
 	naming := seriesNaming(AppSonarr, "{Series Title}", "Season {season}", "{Series Title} - {Air-Date} {Quality Full}")
 	if naming.Applicable || len(naming.Unsupported) != 1 || naming.Unsupported[0] != "{Air-Date}" {

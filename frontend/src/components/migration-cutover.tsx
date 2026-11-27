@@ -248,7 +248,10 @@ export function Summary({ plan }: { plan: MigrationPlan }) {
     [plan.counts.newsServers, plan.counts.newsServers === 1 ? 'news server' : 'news servers'],
     [plan.counts.torrents, 'torrents'],
   ].filter(([count]) => Number(count) > 0)
-  const read = (plan.sources ?? []).filter((source) => !source.error)
+  const read = [
+    ...(plan.sources ?? []).filter((source) => !source.error && migrationAppLabels[source.app]).map((source) => `${migrationAppLabels[source.app]}${source.version ? ` ${source.version}` : ''}`),
+    ...(plan.jellyfin ? [`Jellyfin ${plan.jellyfin.version}`] : []),
+  ]
   return (
     <section aria-label="Found in your apps" className="space-y-2">
       <p className="figures text-[22px] leading-snug font-semibold tracking-[-0.015em]">
@@ -261,7 +264,7 @@ export function Summary({ plan }: { plan: MigrationPlan }) {
         ))}
       </p>
       <p className="text-[13px] text-muted-foreground">
-        {read.length > 0 && `From ${read.map((source) => `${migrationAppLabels[source.app]}${source.version ? ` ${source.version}` : ''}`).join(', ')}${plan.jellyfin ? `, Jellyfin ${plan.jellyfin.version}` : ''}. `}
+        {read.length > 0 && `From ${read.join(', ')}. `}
         Existing files are registered where they are, and imported items wait for you to finish before Constellarr searches for anything.
       </p>
     </section>
