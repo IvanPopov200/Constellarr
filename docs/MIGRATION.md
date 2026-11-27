@@ -51,7 +51,10 @@ duplicate catalog entries, profiles, torrent jobs, or subtitle profiles.
   without a Constellarr adapter, Bazarr's upgrade schedule, and its alignment
   quality threshold are listed as unsupported instead of being dropped.
 - Torrents (Transmission): bandwidth limits, queue size, DHT/PEX, and seeding
-  limits are applied. Torrents are imported paused with their magnet link, and
+  limits are applied to public torrents; private torrents keep Constellarr's
+  private-tracker rule. A torrent's own Transmission ratio or idle limit becomes its
+  own seed ratio or seed time, and Transmission's private flag keeps it off DHT and
+  PEX. Torrents are imported paused with their magnet link, and
   existing data is hard-linked into the torrent job directory only after every
   file verifies by name and size; otherwise the item asks for an explicit
   redownload instead of silently losing progress.

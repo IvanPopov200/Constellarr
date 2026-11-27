@@ -15,8 +15,8 @@ service.Register(mux)       // adds the routes below under /api/v1
 ```
 
 `New` requires the platform migrations to have run: the schema is owned by
-`backend/internal/downloads/migrations/011_torrents.sql` and
-`015_torrent_processing.sql` and `018_torrent_cancel.sql`, applied by the downloads migration runner, so
+`backend/internal/downloads/migrations/011_torrents.sql`, `015_torrent_processing.sql`,
+`018_torrent_cancel.sql` and `022_torrent_seeding_rules.sql`, applied by the downloads migration runner, so
 construct the downloads manager before the torrent service.
 `Options.Testing` binds the engine to loopback and disables DHT, trackers and PEX; tests and
 local fixtures use it, production does not.
@@ -32,32 +32,71 @@ metadata, piece bitmaps and indexer API keys) are never returned.
 - `GET /api/v1/torrents/{id}` – `{job, peers}` including files and peer connections.
 - `POST /api/v1/torrents/{id}/pause|resume|cancel|recheck` – transfer control; recheck clears
   verified pieces and rehashes the data on disk before resuming.
-- `PUT /api/v1/torrents/{id}/limits` – `{seedRatioLimit, seedTimeLimitMinutes}`.
+- `PUT /api/v1/torrents/{id}/limits` – `{seedRatioLimit, seedTimeLimitMinutes}`; `null` makes
+  that limit follow the torrent's source and then the defaults again.
 - `DELETE /api/v1/torrents/{id}?files=true` – keeps files by default.
 - `GET /api/v1/torrents/{id}/file?name=` – payload file, or an extracted file once
   preparation finished.
-- `GET /api/v1/torrents/search?q=&source=` – Torznab search results.
+- `GET /api/v1/torrents/search?q=&source=` – Torznab search results, unfiltered.
 - `GET|POST /api/v1/torrent-sources`, `PUT|DELETE /api/v1/torrent-sources/{id}`,
-  `POST /api/v1/torrent-sources/{id}/test` – Torznab source configuration.
-- `GET|PUT /api/v1/torrents/settings` – engine settings.
+  `POST /api/v1/torrent-sources/{id}/test` – Torznab source configuration:
+  `{name, url, apiKey, categories, enabled, minSeeders, seedRatioLimit, seedTimeLimitMinutes}`.
+  Sources report their RSS health as `rssCheckedAt`, `rssRetryAt` and `rssError`.
+- `GET|PUT /api/v1/torrents/settings` – engine settings, including
+  `privateSeedRatioLimit` and `privateSeedTimeLimitMinutes`; omitting them keeps the stored values.
 - `GET /api/v1/torrents/health` – engine state for dashboards and health checks.
 
 ## Seeding, limits and resume
 
-A download becomes `seeding` once its pieces are complete and `completed` when the seeding
-policy ends. `seedRatioLimit` is measured as uploaded/downloaded; `0` stops seeding as soon
-as the download completes. `seedTimeLimitMinutes` counts time spent seeding; `0` means no
-time limit. Seeding is stopped as soon as either configured limit is reached, and the files
-stay on disk. Pause keeps the torrent attached but disallows transfers. Verified pieces are
+A download becomes `seeding` once its pieces are complete and `completed` when its seed rule
+is met; the files stay on disk. The ratio is uploaded bytes over the torrent size and the
+seed time counts only time spent seeding, not paused. Both survive restarts: the upload total
+and seed time are saved with the job, and transfers or seeding interrupted by a restart start
+again on their own.
+
+- Public torrents stop as soon as either limit is reached (`seedRatioLimit` and
+  `seedTimeLimitMinutes`, default ratio 1 and no time limit). `0` disables that limit;
+  both `0` stops seeding when the download completes.
+- Private torrents (flagged private by the feed, the torrent file, Transmission, or their
+  metadata) seed until **both** limits are reached: `privateSeedRatioLimit` and
+  `privateSeedTimeLimitMinutes`, default ratio 1.0 and 14 days. A fast ratio never ends a
+  private torrent early, and the public limits never apply to it. `0` means that limit is
+  already met.
+- A Torznab source can override the ratio, the seed time, or both for the torrents it
+  supplies, and a torrent can carry its own limits. The most specific value wins: torrent,
+  then source, then the default for its privacy. Jobs report the effective `seedRatioLimit`,
+  `seedTimeLimitMinutes`, `seedRule` (`both` or `either`) and `seedLimitsFrom`
+  (`torrent`, `source` or `default`), so changing a default applies to every job that
+  follows it.
+
+When upgrading, jobs whose limits matched the defaults follow the defaults, so existing private
+torrents pick up the private rule; jobs with their own limits keep them.
+
+Pause keeps the torrent attached but disallows transfers. Verified pieces are
 persisted per job (`piece_bits`), so a restarted engine resumes without rehashing and a
 recheck re-verifies data that was changed outside Constellarr.
+
+## Automatic grabs
+
+Torznab sources join the indexer RSS poll that movie and TV automation already run: each
+poll asks every enabled source for its recent releases (a search without a query), and the
+results are matched and grabbed exactly like Newznab RSS items. A poll reuses the feed for 10
+minutes so movie and TV automation share one request. A failing source backs off on its own,
+from 15 minutes doubling up to 6 hours, or for as long as a `Retry-After` header asks (up to a
+day); other sources keep polling. The backoff is stored with the source, so a restart does
+not hammer a rate-limited indexer.
+
+Each source has a minimum seeder count (default 1). RSS results and the searches behind
+movie, TV and music acquisition drop releases with fewer seeders; results whose feed carries
+no seeder count are kept. The Torrents page search shows every result so people can judge
+for themselves.
 
 Cancel keeps the job, downloaded files, and verified pieces, and stops it until explicitly
 resumed. Global download holds keep unfinished torrents queued while completed torrents
 can keep seeding. Individual pauses and cancellations survive global resume and restarts.
 
-DHT, PEX, the listening port, upload cap, active-job count and default seed limits are
-stored in `torrent_settings`. The platform download cap and weekly schedule are shared
+DHT, PEX, the listening port, upload cap, active-job count and the public and private seed
+limits are stored in `torrent_settings`. The platform download cap and weekly schedule are shared
 with Usenet through **Speed & schedule**. Upload limits and active-job count apply immediately; a
 listening port, DHT or PEX change is reported with `restartRequired: true` and applies the
 next time the engine starts. Private torrents run on a dedicated client without DHT or PEX
