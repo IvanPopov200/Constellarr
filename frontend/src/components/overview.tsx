@@ -175,7 +175,7 @@ function failureReason(error: string) {
 
 type Step = { id: string; title: string; detail: string; href: string; action: string; done: boolean }
 
-// A fresh install gets an ordered checklist instead of empty widgets; the next step's button is the only emphasis.
+// A fresh install gets an ordered checklist instead of empty widgets; the next step's button is the only emphasis and its detail is never cut off.
 function SetupChecklist({ steps }: { steps: Step[] }) {
   const next = steps.find((step) => !step.done)
   const done = steps.filter((step) => step.done).length
@@ -188,7 +188,7 @@ function SetupChecklist({ steps }: { steps: Step[] }) {
             key={step.id}
             href={step === next ? undefined : step.href}
             title={step.title}
-            subtitle={step.done ? 'Done' : <span className="line-clamp-2">{step.detail}</span>}
+            subtitle={step.done ? 'Done' : <span className={cn(step !== next && 'line-clamp-2')}>{step.detail}</span>}
             wrap
             className={cn(step.done && 'text-muted-foreground')}
             leading={
