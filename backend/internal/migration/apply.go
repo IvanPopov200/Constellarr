@@ -1090,6 +1090,9 @@ func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, re
 		return itemFailed, errMissingCredentials.Error()
 	}
 	planned := plan.UsenetSources[i]
+	if !strings.EqualFold(secret.Host, planned.Host) || secret.Port != planned.Port {
+		return itemFailed, fmt.Sprintf("%s's news servers changed since the preview; preview again", planned.Source)
+	}
 	server := usenet.Server{
 		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: secret.Username,
 		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: true,
