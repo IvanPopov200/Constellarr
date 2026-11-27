@@ -246,6 +246,11 @@ does not overwrite files in the data directory.
 
 ## Configuration notes
 
+- The embedded frontend needs no compressing proxy: text assets are gzipped once at
+  startup and sent to clients that accept gzip. Hashed `assets/*` files are cached for a
+  year as immutable, `index.html` is `no-cache`, other public files for a week, and every
+  file carries a content ETag so revalidation answers 304.
+
 - `Options.DataDir` defaults to `DOWNLOAD_DIR`; backups are created under
   `<DataDir>/backups` and never inside media roots.
 - `Options.AutoRestart` reports that `Resume` restarts services; the main server wires
