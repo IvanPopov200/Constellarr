@@ -91,9 +91,9 @@ export function SecretField({ id, label, configured, value, onChange, hint, clas
 
 type Root = { id: string; path: string }
 
-// Editable folder paths as hairline rows; a new row takes focus. newId lets callers that need client IDs supply one.
+// Editable folder paths as hairline rows; a new row takes focus and the server assigns its ID.
 // With an id, rows are "<id>-<index>" and the add button "<id>-add", so a save error can point at them; empty rows show the error.
-export function RootFolders({ id, error, title, label, folders, placeholder, addLabel = 'Add folder', empty, newId = () => '', onChange }: {
+export function RootFolders({ id, error, title, label, folders, placeholder, addLabel = 'Add folder', empty, onChange }: {
   id?: string
   error?: string
   title?: string
@@ -102,7 +102,6 @@ export function RootFolders({ id, error, title, label, folders, placeholder, add
   placeholder: string
   addLabel?: string
   empty: string
-  newId?: () => string
   onChange: (next: Root[]) => void
 }) {
   const added = useRef(false)
@@ -150,7 +149,7 @@ export function RootFolders({ id, error, title, label, folders, placeholder, add
         className="-ml-2.5"
         onClick={() => {
           added.current = true
-          onChange([...folders, { id: newId(), path: '' }])
+          onChange([...folders, { id: '', path: '' }])
         }}
       >
         <PlusIcon data-icon="inline-start" />

@@ -1,5 +1,5 @@
 import { Loaded, SettingsForm } from '@/components/settings-document'
-import { movieSpec, musicSpec, need, newMusicFolderId, tvSpec, useResource, useSettingsDocument, type ResourceSpec } from '@/components/settings-resources'
+import { movieSpec, musicSpec, need, tvSpec, useResource, useSettingsDocument, type ResourceSpec } from '@/components/settings-resources'
 import { ChoiceSelect, ImportModeSelect, NamingTokens, RootFolders } from '@/components/settings-shared'
 import { StatusDot } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/checkbox'
@@ -161,7 +161,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         <Loaded resource={music} rows={4}>
           {draft => (
             <>
-              <RootFolders id="music-folders" error={doc.fieldError('music-folders')} title="Folders" label="Music folder" folders={draft.rootFolders} placeholder="/media/music" empty="Add at least one music folder." newId={newMusicFolderId} onChange={rootFolders => music.set({ rootFolders })} />
+              <RootFolders id="music-folders" error={doc.fieldError('music-folders')} title="Folders" label="Music folder" folders={draft.rootFolders} placeholder="/media/music" empty="Add at least one music folder." onChange={rootFolders => music.set({ rootFolders })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Album folder name" htmlFor="music-folder-template">
                   <Input id="music-folder-template" spellCheck={false} value={draft.folderTemplate} placeholder="{artist}/{album} ({year})" className="font-mono text-[12.5px]" onChange={event => music.set({ folderTemplate: event.target.value })} />

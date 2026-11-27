@@ -200,6 +200,11 @@ func TestStoreConfigRoundTripAndRootProtection(t *testing.T) {
 	originalToken := cloneConfig(cfg)
 	originalToken.FileTemplate = "{title} - {original}"
 	saveConfig(t, ctx, store, originalToken)
+	added := cloneConfig(cfg)
+	added.RootFolders = append(added.RootFolders, movies.RootFolder{Path: t.TempDir()})
+	if saved, err := store.SaveConfig(ctx, added); err != nil || !strings.HasPrefix(saved.RootFolders[len(saved.RootFolders)-1].ID, "tv-") {
+		t.Fatalf("SaveConfig with a new folder and no ID = %+v, %v; want a generated ID", saved.RootFolders, err)
+	}
 	saveConfig(t, ctx, store, cfg)
 	invalid := []struct {
 		name   string

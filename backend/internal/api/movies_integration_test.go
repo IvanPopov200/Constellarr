@@ -495,6 +495,21 @@ func TestMovieAPIRequestEnforcement(t *testing.T) {
 	}
 }
 
+// The settings page adds a folder without an ID; the server must assign one instead of rejecting the save.
+func TestMovieConfigAssignsNewRootFolderIDs(t *testing.T) {
+	_, _, _, handler := movieEnvironment(t, downloads.Config{})
+	body := strings.Replace(movieRootsConfigBody(t, t.TempDir(), t.TempDir()), `"id":"library"`, `"id":""`, 1)
+	status, raw := request(t, handler, http.MethodPut, "/api/v1/movie-config", body, nil)
+	var saved movies.Config
+	if status != http.StatusOK || json.Unmarshal(raw, &saved) != nil || len(saved.RootFolders) != 2 || !strings.HasPrefix(saved.RootFolders[1].ID, "movies-") {
+		t.Fatalf("PUT movie-config with a new folder: status %d, body %s", status, raw)
+	}
+	_, raw = request(t, handler, http.MethodGet, "/api/v1/movie-config", "", nil)
+	if !strings.Contains(string(raw), `"id":"`+saved.RootFolders[1].ID+`"`) {
+		t.Fatalf("assigned folder ID did not survive a reload: %s", raw)
+	}
+}
+
 func TestMovieFileRangeStreamingAndDeleteFiles(t *testing.T) {
 	_, _, _, handler := movieEnvironment(t, downloads.Config{})
 	incoming := t.TempDir()

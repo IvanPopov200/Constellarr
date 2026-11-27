@@ -187,14 +187,21 @@ func normalizeList(values []string) []string {
 	return normalized
 }
 
+// normalizeRoots gives new folders an ID and drops only blank rows, as music does.
 func normalizeRoots(roots []RootFolder) []RootFolder {
 	normalized := make([]RootFolder, 0, len(roots))
 	for _, root := range roots {
-		path := strings.TrimSpace(root.Path)
+		id, path := strings.TrimSpace(root.ID), strings.TrimSpace(root.Path)
+		if id == "" && path == "" {
+			continue
+		}
+		if id == "" {
+			id = "movies-" + strings.ToLower(rand.Text()[:8])
+		}
 		if path != "" {
 			path = filepath.Clean(path)
 		}
-		normalized = append(normalized, RootFolder{ID: strings.TrimSpace(root.ID), Path: path})
+		normalized = append(normalized, RootFolder{ID: id, Path: path})
 	}
 	return normalized
 }
