@@ -79,6 +79,13 @@ export function sentence(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+// The par2 stage's errors end in "retry the download", which only fits next to a Retry button; say what went wrong instead.
+export function failureText(error: string) {
+  if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
+  if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
+  return sentence(error.replace(/; retry the download$/i, ''))
+}
+
 export function formatRatio(ratio: number) {
   return Number.isFinite(ratio) && ratio > 0 ? ratio.toFixed(2) : '0.00'
 }

@@ -11,6 +11,7 @@ import { toast } from '@/components/ui/toast'
 import type { DetailTab } from '@/components/movies-detail'
 import { formatDate, formatDateTime, movieState, movieStatus, pluralize, releasedTimestamp, startOfToday, titleOf, useLoad, wantedMovies } from '@/components/movies-model'
 import { Thumb } from '@/components/movies-shared'
+import { failureText } from '@/components/torrents-shared'
 import { formatAge } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 
@@ -70,7 +71,7 @@ export function WantedList({ movies, canWrite, onOpenMovie, onCatalogChanged }: 
                 <span className="line-clamp-2">
                   <StatusLabel state={movieStatus(movie)} />
                   <span aria-hidden="true" className="text-faint-foreground"> · </span>
-                  {movie.error || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}
+                  {(movie.error && failureText(movie.error)) || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}
                 </span>
               }
               onClick={() => onOpenMovie(movie.id)}

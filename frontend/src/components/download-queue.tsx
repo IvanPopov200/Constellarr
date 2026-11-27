@@ -6,7 +6,7 @@ import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { toast } from '@/components/ui/toast'
 import { CopyButton, QueueSection, QueueSkeleton, QueueSkeletonRows, ReleaseName, RowAction, StageMeta, TransferRow, type Tone } from '@/components/download-row'
 import { DownloadActions } from '@/components/download-controls'
-import { formatETA, formatRate, sentence } from '@/components/torrents-shared'
+import { failureText, formatETA, formatRate, sentence } from '@/components/torrents-shared'
 import { formatEpisodeCode } from '@/components/tv-shared'
 import { Poster } from '@/components/ui/poster'
 import { api, downloadPage, errorMessage, isActiveJob, type Job, type JobLink, type JobStatus } from '@/lib/api'
@@ -71,13 +71,6 @@ function jobPercent(job: Job) {
   if (job.bytesTotal > 0) return Math.min(100, Math.floor((job.bytesDone / job.bytesTotal) * 100))
   if (job.segmentsTotal > 0) return Math.min(100, Math.floor((job.segmentsDone / job.segmentsTotal) * 100))
   return 0
-}
-
-// The par2 stage's errors already end in "retry the download", next to a Retry button; say what went wrong instead.
-function failureText(error: string) {
-  if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
-  if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
-  return sentence(error)
 }
 
 // The item a job is for: a title with its episode codes or artist, and where it lives in the library.
