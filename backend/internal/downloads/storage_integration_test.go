@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sys/unix"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -164,8 +165,9 @@ func TestWorkspaceSweepRemovesOnlyUnneededData(t *testing.T) {
 	}
 }
 
-// A job that cannot fit holds the whole queue with a readable reason and resumes by itself once space allows.
-func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
+// heldQueue starts a manager whose only job cannot fit under a 1 TB reserve and waits for the space hold.
+func heldQueue(t *testing.T) (context.Context, *pgxpool.Pool, *downloads.Manager, downloads.Job) {
+	t.Helper()
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -190,8 +192,13 @@ func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	manager.Start(ctx)
-
 	waitFor(t, "the space hold", func() bool { return manager.PolicySnapshot().Effective.Held })
+	return ctx, pool, manager, job
+}
+
+// A job that cannot fit holds the whole queue with a readable reason and resumes by itself once space allows.
+func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
+	ctx, pool, manager, job := heldQueue(t)
 	snapshot := manager.PolicySnapshot()
 	if !snapshot.Effective.Paused || !strings.Contains(snapshot.Effective.Reason, "free, needs 1.0 TB") || manager.Policy().Allowed() {
 		t.Fatalf("held policy = %+v", snapshot.Effective)
@@ -219,6 +226,15 @@ func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
 	if err != nil || strings.Contains(failed.Error, "disk space") {
 		t.Fatalf("job after space returned = %+v, %v", failed, err)
 	}
+}
+
+// Cancelling the job that waits for space must not leave the rest of the queue paused.
+func TestSpaceHoldLiftsWhenWaitingJobIsCancelled(t *testing.T) {
+	ctx, _, manager, job := heldQueue(t)
+	if _, err := manager.Cancel(ctx, job.ID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	waitFor(t, "the hold to lift", func() bool { return !manager.PolicySnapshot().Effective.Held && manager.Policy().Allowed() })
 }
 
 func TestStorageSettingsValidation(t *testing.T) {

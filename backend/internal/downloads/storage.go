@@ -173,13 +173,15 @@ func (m *Manager) waitForSpace(session *lockSession, id, workspace string, size 
 		}
 		short = m.shortfall(session.ctx, projected(workspace, size), true)
 	}
+	// Requeue first: the hold lifts by itself once its job is no longer queued.
+	if err := m.requeueHeld(session.ctx, session.conn, id); err != nil && !errors.Is(err, ErrConflict) {
+		session.fail()
+		return true
+	}
 	m.spaceMu.Lock()
 	m.spaceJob, m.spaceNeed = id, short.projected
 	m.spaceMu.Unlock()
 	m.holdForSpace(short.Error())
-	if err := m.requeueHeld(session.ctx, session.conn, id); err != nil && !errors.Is(err, ErrConflict) {
-		session.fail()
-	}
 	return true
 }
 
