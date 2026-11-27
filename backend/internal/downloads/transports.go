@@ -1,6 +1,7 @@
 package downloads
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,11 @@ func (m *Manager) SearchTorrents(ctx context.Context, query string) ([]indexer.R
 	return nil, ErrNotConfigured
 }
 
-func (m *Manager) searchMedia(ctx context.Context, query string, usenet func() ([]indexer.Release, error)) ([]indexer.Release, error) {
+func (m *Manager) searchMedia(ctx context.Context, query string, search func() ([]indexer.Release, error)) ([]indexer.Release, error) {
+	usenet := func() ([]indexer.Release, error) {
+		items, err := search()
+		return labelProtocol(items, "usenet"), err
+	}
 	source := m.torrentSource()
 	if source == nil {
 		return usenet()
@@ -51,7 +56,7 @@ func (m *Manager) searchMedia(ctx context.Context, query string, usenet func() (
 	}
 	results := make(chan result, 2)
 	go func() { items, err := usenet(); results <- result{items, err} }()
-	go func() { items, err := source.Search(ctx, query); results <- result{items, err} }()
+	go func() { items, err := source.Search(ctx, query); results <- result{labelProtocol(items, "torrent"), err} }()
 	items := []indexer.Release{}
 	var failures []error
 	for range 2 {
@@ -69,6 +74,13 @@ func (m *Manager) searchMedia(ctx context.Context, query string, usenet func() (
 		return nil, errors.Join(failures...)
 	}
 	return items, nil
+}
+
+func labelProtocol(items []indexer.Release, protocol string) []indexer.Release {
+	for index := range items {
+		items[index].Protocol = cmp.Or(items[index].Protocol, protocol)
+	}
+	return items
 }
 
 func (m *Manager) saveTorrent(ctx context.Context, job Job, releaseID string) (Job, error) {

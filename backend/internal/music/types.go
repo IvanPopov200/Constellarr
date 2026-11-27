@@ -204,6 +204,7 @@ type Candidate struct {
 	Format         string `json:"format"`
 	BitrateKbps    int    `json:"bitrateKbps"`
 	MatchedAlbumID string `json:"matchedAlbumId,omitempty"`
+	InLibrary      bool   `json:"inLibrary,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 

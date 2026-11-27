@@ -2,6 +2,7 @@ package music
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -133,16 +134,18 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	return s.ConfigView(ctx)
 }
 
+// normalizeRoots gives new folders an ID and drops only blank rows; validateConfig rejects duplicates.
 func normalizeRoots(roots []RootFolder) []RootFolder {
 	normalized := make([]RootFolder, 0, len(roots))
-	seen := map[string]bool{}
 	for _, root := range roots {
 		id := strings.TrimSpace(root.ID)
 		path := strings.TrimSpace(root.Path)
-		if id == "" || path == "" || seen[id] {
+		if id == "" && path == "" {
 			continue
 		}
-		seen[id] = true
+		if id == "" {
+			id = "music-" + strings.ToLower(rand.Text()[:8])
+		}
 		normalized = append(normalized, RootFolder{ID: id, Path: path})
 	}
 	return normalized
@@ -179,6 +182,13 @@ func normalizeConfig(cfg Config) Config {
 func validateConfig(cfg Config) error {
 	if len(cfg.RootFolders) == 0 || len(cfg.RootFolders) > maxRoots {
 		return fmt.Errorf("%w: configure between 1 and %d music root folders", ErrInvalid, maxRoots)
+	}
+	rootIDs := map[string]bool{}
+	for _, root := range cfg.RootFolders {
+		if !validID(root.ID) || rootIDs[root.ID] {
+			return fmt.Errorf("%w: every music root folder needs its own ID", ErrInvalid)
+		}
+		rootIDs[root.ID] = true
 	}
 	if err := validateMusicTemplate(cfg.FolderTemplate, false); err != nil {
 		return err

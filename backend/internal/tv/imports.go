@@ -1249,7 +1249,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 		}
 		if owner, ok := byPath[candidate.Path]; ok {
 			item.MatchedSeriesID = owner
-			item.Error = "file is already in the library"
+			item.InLibrary = true
 		}
 		results = append(results, item)
 	}

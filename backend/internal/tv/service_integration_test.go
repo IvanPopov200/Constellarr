@@ -978,7 +978,7 @@ func TestSearchWholeSeriesTarget(t *testing.T) {
 	}
 	seasonOne := tvReleaseByID(t, releases, "r-s1")
 	seasonTwo := tvReleaseByID(t, releases, "r-s2")
-	if !seasonOne.Decision.Allowed || len(seasonOne.EpisodeIDs) != 1 || seasonOne.EpisodeIDs[0] != first.ID {
+	if !seasonOne.Decision.Allowed || len(seasonOne.EpisodeIDs) != 1 || seasonOne.EpisodeIDs[0] != first.ID || seasonOne.Protocol != "usenet" {
 		t.Fatalf("season one release = %+v, want the known episode across seasons", seasonOne)
 	}
 	if !seasonTwo.Decision.Allowed || len(seasonTwo.EpisodeIDs) != 1 {

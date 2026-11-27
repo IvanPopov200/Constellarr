@@ -597,12 +597,13 @@ func TestMovieSearchAndGrabRoutes(t *testing.T) {
 		ID       string           `json:"id"`
 		Title    string           `json:"title"`
 		Size     int64            `json:"size"`
+		Protocol string           `json:"protocol"`
 		Decision quality.Decision `json:"decision"`
 	}
 	if err := json.Unmarshal(raw, &releases); err != nil {
 		t.Fatalf("release search is not JSON: %v (%s)", err, raw)
 	}
-	if len(releases) != 1 || releases[0].ID != "matrix-release" || releases[0].Title != "The.Matrix.1999.1080p.BluRay.x264-GROUP" {
+	if len(releases) != 1 || releases[0].ID != "matrix-release" || releases[0].Title != "The.Matrix.1999.1080p.BluRay.x264-GROUP" || releases[0].Protocol != "usenet" {
 		t.Fatalf("release search = %s", raw)
 	}
 	if !releases[0].Decision.Allowed || releases[0].Decision.Details.Quality != "Bluray-1080p" {

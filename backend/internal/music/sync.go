@@ -616,12 +616,30 @@ func (s *Service) scanLibrary(ctx context.Context, cfg Config, root RootFolder) 
 		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
+	albums, err := s.Store.Albums(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owners := map[string]string{}
+	for _, album := range albums {
+		for _, file := range album.Files {
+			if file.RootID == root.ID {
+				owners[file.Path] = album.ID
+			}
+		}
+	}
 	candidates := make([]Candidate, 0, len(dirs))
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		candidate := s.scanCandidate(ctx, cfg, root, dir, groups[dir])
+		for _, rel := range groups[dir] {
+			if owner, ok := owners[rel]; ok {
+				candidate.MatchedAlbumID, candidate.InLibrary, candidate.Error = owner, true, ""
+				break
+			}
+		}
 		candidates = append(candidates, candidate)
 	}
 	return candidates, nil

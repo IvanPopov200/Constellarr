@@ -149,6 +149,7 @@ type Candidate struct {
 	Episodes        []int  `json:"episodes"`
 	AirDate         string `json:"airDate"`
 	MatchedSeriesID string `json:"matchedSeriesId,omitempty"`
+	InLibrary       bool   `json:"inLibrary,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
 
