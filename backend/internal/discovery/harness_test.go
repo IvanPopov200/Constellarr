@@ -95,6 +95,8 @@ func newEnvironment(t *testing.T, opts envOptions) *environment {
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL", "ALLOWED_HOSTS"} {
 		t.Setenv(name, "")
 	}
+	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.
+	t.Setenv("TVMAZE_URL", "off")
 	if opts.metadata != nil {
 		t.Setenv("OMDB_URL", opts.metadata.URL)
 		t.Setenv("OMDB_API_KEY", "synthetic-metadata-key")

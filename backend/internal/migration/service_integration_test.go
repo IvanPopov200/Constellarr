@@ -133,6 +133,8 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
 	}
+	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.
+	t.Setenv("TVMAZE_URL", "off")
 	ctx := context.Background()
 	pool := migrationSchema(t)
 	directory := t.TempDir()

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
@@ -275,9 +276,9 @@ func TestProviderErrorsAreSanitizedAndActionable(t *testing.T) {
 		retry      bool
 	}{
 		{"rejected key", http.StatusUnauthorized, `{"Response":"False","Error":"Invalid API Key!"}`, "api key", http.StatusUnauthorized, "API key", false},
-		{"rate limited key status", http.StatusUnauthorized, `{"Response":"False","Error":"Request limit reached!"}`, "rate limited", http.StatusUnauthorized, "retry later", true},
+		{"rate limited key status", http.StatusUnauthorized, `{"Response":"False","Error":"Request limit reached!"}`, "rate limited", http.StatusUnauthorized, "pause until", true},
 		{"rate limited status", http.StatusTooManyRequests, `Request limit reached for synthetic-omdb-key`, "rate limited", http.StatusTooManyRequests, "retry later", true},
-		{"rate limited envelope", http.StatusOK, `{"Response":"False","Error":"Request limit reached!"}`, "rate limited", 0, "retry later", true},
+		{"rate limited envelope", http.StatusOK, `{"Response":"False","Error":"Request limit reached!"}`, "rate limited", http.StatusOK, "pause until", true},
 		{"unavailable", http.StatusBadGateway, `upstream synthetic-omdb-key failure`, "unavailable", http.StatusBadGateway, "retry later", true},
 		{"unknown provider error", http.StatusOK, `{"Response":"False","Error":"Some unexpected provider detail"}`, "request failed", 0, "metadata search", false},
 	}
@@ -485,5 +486,74 @@ func TestNewValidatesConfiguration(t *testing.T) {
 	}
 	if client == nil {
 		t.Fatal("New returned no client")
+	}
+}
+
+func TestDailyLimitPausesEveryCallUntilTheNextUTCDay(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"Response":"False","Error":"Request limit reached!"}`)
+	}))
+	defer server.Close()
+	client := newTestClient(t, server)
+
+	_, err := client.Lookup(context.Background(), "tt1234567")
+	var providerErr *metadata.Error
+	tomorrow := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if !errors.As(err, &providerErr) || providerErr.Kind != "rate limited" || !providerErr.Until.Equal(tomorrow) {
+		t.Fatalf("got %v, want a pause until %v", err, tomorrow)
+	}
+	if _, err := client.SearchSeries(context.Background(), "office", 1); !errors.As(err, &providerErr) || calls != 1 {
+		t.Fatalf("paused search = %v after %d calls, want no new request", err, calls)
+	}
+	if until := metadata.PausedUntil(server.URL, testKey); !until.Equal(tomorrow) {
+		t.Fatalf("PausedUntil = %v, want %v", until, tomorrow)
+	}
+	if until := metadata.PausedUntil(server.URL, "another-key"); !until.IsZero() {
+		t.Fatalf("another key is paused until %v", until)
+	}
+}
+
+func TestSearchesAndLookupsAreCachedButFreshRefreshesAndSeasonsAreNot(t *testing.T) {
+	calls := map[string]int{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		switch {
+		case query.Get("s") != "":
+			calls["search"]++
+			fmt.Fprint(w, searchDocument)
+		case query.Get("Season") != "":
+			calls["season"]++
+			fmt.Fprint(w, `{"Season":"1","Episodes":[],"Response":"True"}`)
+		default:
+			calls["lookup"]++
+			fmt.Fprint(w, `{"Title":"Fixture","Type":"series","imdbID":"tt1234567","Response":"True"}`)
+		}
+	}))
+	defer server.Close()
+	client := newTestClient(t, server)
+	ctx := context.Background()
+	for range 2 {
+		if _, err := client.Search(ctx, "bunny", 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Season(ctx, "tt1234567", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A movie lookup that finds a series and the series lookup that follows share one request.
+	if _, err := client.Lookup(ctx, "tt1234567"); err == nil {
+		t.Fatal("Lookup accepted a series")
+	}
+	if _, err := client.LookupSeries(ctx, "tt1234567"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Fresh().LookupSeries(ctx, "tt1234567"); err != nil {
+		t.Fatal(err)
+	}
+	if calls["search"] != 1 || calls["season"] != 2 || calls["lookup"] != 2 {
+		t.Fatalf("provider calls = %v, want 1 search, 2 seasons, 2 lookups", calls)
 	}
 }

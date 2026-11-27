@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
@@ -214,13 +215,14 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 			break
 		}
 	}
-	if cfg.MetadataAPIKey != "" {
+	// While OMDb's daily limit is reached, scheduled refreshes wait instead of spending their turn on failures.
+	if cfg.MetadataAPIKey != "" && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero() {
 		refreshed := 0
 		for _, movie := range movies {
 			if refreshed >= 5 || ctx.Err() != nil {
 				break
 			}
-			if movie.Metadata.IMDbID == "" || !s.taskDue(ctx, "metadata:"+movie.ID, 24*time.Hour) {
+			if movie.Metadata.IMDbID == "" || !s.taskDue(ctx, "metadata:"+movie.ID, metadataInterval(movie)) {
 				continue
 			}
 			if err := s.recordTask(ctx, "metadata:"+movie.ID); err != nil {
@@ -233,6 +235,15 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		}
 	}
 	return result, errors.Join(backgroundErrors...)
+}
+
+// metadataInterval refreshes recent, upcoming, or undated movies daily and settled ones weekly, spread per movie.
+func metadataInterval(movie Movie) time.Duration {
+	interval := 7 * 24 * time.Hour
+	if released, err := time.Parse(time.DateOnly, movie.Metadata.Released); err != nil || time.Since(released) < 90*24*time.Hour {
+		interval = 24 * time.Hour
+	}
+	return metadata.Spread(movie.ID, interval)
 }
 
 func (s *Service) taskDue(ctx context.Context, name string, interval time.Duration) bool {

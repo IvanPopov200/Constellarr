@@ -17,6 +17,7 @@ export type MovieConfig = {
   metadataURL: string
   metadataAPIKey?: string
   metadataConfigured: boolean
+  metadataPausedUntil?: string
   jellyfinURL: string
   jellyfinAPIKey?: string
   jellyfinConfigured: boolean

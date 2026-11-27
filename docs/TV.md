@@ -21,4 +21,38 @@ quality profiles. TV storage roots and naming are configured separately.
 Ambiguous files and unsupported absolute episode numbering require manual matching;
 unknown air dates remain unknown. Automation runs on the server without an open browser.
 
-Metadata contract: [OMDb API](https://www.omdbapi.com/).
+## Metadata sources
+
+- OMDb (the key under Connections) supplies the series identity, plot, IMDb rating,
+  and poster. Adding a series looks it up once; scheduled refreshes repeat the lookup
+  about weekly, and Refresh metadata always does.
+- TVmaze supplies the episode list once OMDb is configured, looked up by the series'
+  IMDb ID: every season, specials, and announced episodes with their air dates. It
+  needs no key of its own, and requests leave at least 500 ms apart to stay under its
+  limit of 20 calls per 10 seconds. Episode lists refresh daily, also while OMDb's
+  daily limit is reached.
+- TVmaze leaves specials unnumbered. Constellarr files each new special as the next
+  free season 0 number, in air order with undated ones last, and remembers its TVmaze
+  ID so a special keeps its number when TVmaze adds or reorders others. A special
+  already filed under the same title, for example by an import, keeps its number.
+  This numbering can differ from the S00 numbering indexers use, so new specials
+  start unmonitored. Monitor them explicitly to search for them.
+- Titles and air dates follow the latest source. Episode IMDb IDs and ratings come
+  only from OMDb seasons, so a series loaded from TVmaze keeps those loaded earlier
+  and otherwise shows none; TVmaze's community ratings are not used.
+- After TVmaze returns a complete list, monitored episodes it no longer lists stop
+  being monitored when they have no file, and the series history names them.
+  Episodes with files are never changed.
+- When TVmaze has no show for the IMDb ID, or numbers its seasons by year as some
+  daily shows do, episodes come from OMDb seasons, loaded up to five per refresh and
+  revisited daily. `TVMAZE_URL=off` uses OMDb seasons only; another URL points at a
+  TVmaze-compatible server (default `https://api.tvmaze.com`).
+- When TVmaze is unavailable or rate limited, the series keeps its episodes, shows
+  "Episode metadata is still loading" with the reason, and retries on the next refresh.
+- OMDb's free key allows 1,000 requests a day. When OMDb answers that the limit is
+  reached, Constellarr stops calling it until 00:00 UTC, scheduled identity lookups
+  stay due for then, and Connections shows when lookups resume. The pause is kept in
+  memory, so after a restart the first lookup asks OMDb again.
+
+Metadata contracts: [OMDb API](https://www.omdbapi.com/) and
+[TVmaze API](https://www.tvmaze.com/api).

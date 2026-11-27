@@ -31,6 +31,8 @@ func movieEnvironment(t *testing.T, downloadConfig downloads.Config) (*pgxpool.P
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
 	}
+	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.
+	t.Setenv("TVMAZE_URL", "off")
 	pool := testSchema(t)
 	ctx := context.Background()
 	if downloadConfig.Directory == "" {

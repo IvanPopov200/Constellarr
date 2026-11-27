@@ -59,6 +59,7 @@ type Episode struct {
 	Number       int           `json:"number"`
 	AirDate      string        `json:"airDate"`
 	Rating       *float64      `json:"rating"`
+	TVmazeID     int           `json:"tvmazeId,omitempty"`
 	Monitored    bool          `json:"monitored"`
 	Files        []movies.File `json:"files"`
 	LastSearchAt *time.Time    `json:"lastSearchAt"`
@@ -166,6 +167,7 @@ type Service struct {
 	Downloads *downloads.Manager
 	pool      *pgxpool.Pool
 	lockSlots chan struct{}
+	tvmaze    *metadata.TVmaze
 	syncMu    sync.Mutex
 	startOnce sync.Once
 	cancel    context.CancelFunc

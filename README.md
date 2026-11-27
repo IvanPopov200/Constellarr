@@ -100,6 +100,10 @@ metadata is unavailable. Configure an `OMDB_API_KEY` in Connections or `.env` fo
 IMDb ratings, release dates, directors, cast, genres, runtime, and posters. Missing
 metadata stays unknown; saved metadata remains browsable offline. Poster requests
 are proxied and cached by the server so provider credentials stay private.
+A free OMDb key allows 1,000 requests a day: scheduled refreshes look up recent
+and upcoming movies daily and settled ones weekly, repeated searches are cached
+for an hour, and when OMDb reports its daily limit, lookups pause until the next
+UTC day with the reason shown under Connections.
 
 The library supports poster and table views, metadata sorting and filters, tags,
 collections, and bulk editing. New movies use manual release selection by default:
@@ -128,7 +132,11 @@ See [the movie-management scope](docs/MOVIES.md) for the shared package boundari
 Add series through metadata search or manual entry. Series, seasons, and individual
 episodes can be monitored independently. Choose all, future, missing, existing,
 first-season, latest-season, or no episodes when adding or editing a series.
-Episode catalogs load in bounded batches and resume after restarts.
+Once OMDb is configured, episode lists, specials, and announced air dates come from
+TVmaze, which needs no key of its own; OMDb supplies the series identity, ratings,
+and poster. Series TVmaze does not know or numbers by year fall back to OMDb seasons, loaded in bounded batches that resume after
+restarts. Set `TVMAZE_URL` to another TVmaze-compatible base URL, or to `off` to
+use only OMDb.
 
 TV shares the metadata and Jellyfin connections with Movies. Both workspaces
 can edit the same quality profiles. TV storage and naming are separate; the default root is

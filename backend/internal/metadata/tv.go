@@ -30,7 +30,7 @@ func (c *Client) SearchSeries(ctx context.Context, query string, page int) ([]Ti
 		return nil, errors.New("metadata: the search page must be between 1 and 100")
 	}
 	params := url.Values{"s": {query}, "type": {seriesType}, "page": {strconv.Itoa(page)}}
-	body, err := c.get(ctx, "series search", params, maxResponseBytes)
+	body, err := c.get(ctx, "series search", params, true)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +42,7 @@ func (c *Client) LookupSeries(ctx context.Context, imdbID string) (Title, error)
 	if !ValidIMDbID(id) {
 		return Title{}, errors.New("metadata: an IMDb ID must be tt followed by 7 to 12 digits")
 	}
-	body, err := c.get(ctx, "series lookup", url.Values{"i": {id}, "plot": {"full"}}, maxResponseBytes)
+	body, err := c.get(ctx, "series lookup", url.Values{"i": {id}, "plot": {"full"}}, true)
 	if err != nil {
 		return Title{}, err
 	}
@@ -59,7 +59,7 @@ func (c *Client) Season(ctx context.Context, seriesIMDbID string, season int) ([
 		return nil, errors.New("metadata: a season must be between 0 and " + strconv.Itoa(maxSeasons))
 	}
 	params := url.Values{"i": {id}, "Season": {strconv.Itoa(season)}}
-	body, err := c.get(ctx, "season", params, maxResponseBytes)
+	body, err := c.get(ctx, "season", params, false)
 	if err != nil {
 		return nil, err
 	}
