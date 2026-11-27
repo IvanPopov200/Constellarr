@@ -643,29 +643,62 @@ func outputFiles(id, directory string, files []media.File) ([]OutputFile, error)
 	return outputs, nil
 }
 
+// progressWriter saves at most one update per interval; the newest one is saved when its interval ends, so a quiet spell never hides it.
 type progressWriter struct {
 	manager *Manager
 	session *lockSession
 	id      string
+
+	// mu serializes saves, because the lock connection is not safe for concurrent use.
+	mu      sync.Mutex
 	last    time.Time
 	latest  usenet.Progress
 	seen    bool
+	pending *time.Timer
+	done    bool
 }
 
 func (p *progressWriter) report(update usenet.Progress) {
-	p.latest = update
-	p.seen = true
-	if time.Since(p.last) < progressInterval {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.latest, p.seen = update, true
+	if wait := progressInterval - time.Since(p.last); wait > 0 {
+		if p.pending == nil {
+			p.pending = time.AfterFunc(wait, p.flush)
+		}
 		return
 	}
+	p.saveLocked(p.session.ctx)
+}
+
+func (p *progressWriter) flush() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.done {
+		p.saveLocked(p.session.ctx)
+	}
+}
+
+func (p *progressWriter) saveLocked(ctx context.Context) {
+	if p.pending != nil {
+		p.pending.Stop()
+		p.pending = nil
+	}
 	p.last = time.Now()
-	if err := p.manager.saveProgress(p.session.ctx, p.session.conn, p.id, update); err != nil && !errors.Is(err, ErrConflict) {
+	if err := p.manager.saveProgress(ctx, p.session.conn, p.id, p.latest); err != nil && !errors.Is(err, ErrConflict) {
 		p.session.fail()
 	}
 }
 
+// finish saves the final counts and stops later flushes, which would race the next stage on the lock connection.
 func (p *progressWriter) finish(missing int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.done = true
 	if !p.seen || p.session.lost.Load() {
+		if p.pending != nil {
+			p.pending.Stop()
+		}
 		return
 	}
 	if missing > 0 {
@@ -673,9 +706,7 @@ func (p *progressWriter) finish(missing int) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(p.session.ctx), persistTimeout)
 	defer cancel()
-	if err := p.manager.saveProgress(ctx, p.session.conn, p.id, p.latest); err != nil && !errors.Is(err, ErrConflict) {
-		p.session.fail()
-	}
+	p.saveLocked(ctx)
 }
 
 func validReleaseID(id string) bool {
