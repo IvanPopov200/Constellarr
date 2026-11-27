@@ -34,7 +34,7 @@ type failureWriter struct {
 }
 
 func (w *failureWriter) WriteHeader(status int) {
-	if failures := w.failures(); len(failures) > 0 && status < 300 {
+	if failures := w.failures(); len(failures) > 0 {
 		body, _ := json.Marshal(failures)
 		w.Header().Set("X-Indexer-Failures", url.PathEscape(string(body)))
 	}
