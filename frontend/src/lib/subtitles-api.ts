@@ -54,10 +54,6 @@ export type SubtitleSyncConfig = {
 
 export type SubtitleAIConfig = {
   enabled: boolean
-  baseURL: string
-  apiKey?: string
-  apiKeySet?: boolean
-  model: string
   timeoutSeconds: number
   maxTokens: number
   maxRequests: number

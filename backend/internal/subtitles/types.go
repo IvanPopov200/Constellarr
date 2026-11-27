@@ -85,13 +85,12 @@ type SyncConfig struct {
 	MaxEmbeddedStreamIndex int     `json:"maxEmbeddedStreamIndex"`
 }
 
-// AIConfig configures the OpenAI-compatible translation service.
+// AIConfig holds the translation switch and budgets; the endpoint fields come from the shared AI provider and are never stored.
 type AIConfig struct {
 	Enabled          bool    `json:"enabled"`
-	BaseURL          string  `json:"baseURL"`
-	APIKey           string  `json:"apiKey,omitempty"`
-	APIKeySet        bool    `json:"apiKeySet,omitempty"`
-	Model            string  `json:"model"`
+	BaseURL          string  `json:"-"`
+	APIKey           string  `json:"-"`
+	Model            string  `json:"-"`
 	TimeoutSeconds   int     `json:"timeoutSeconds"`
 	MaxTokens        int     `json:"maxTokens"`
 	MaxRequests      int     `json:"maxRequests"`

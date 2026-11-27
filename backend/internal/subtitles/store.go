@@ -140,10 +140,6 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 			}
 		}
 	}
-	if cfg.AI.APIKey == "" {
-		cfg.AI.APIKey = current.AI.APIKey
-	}
-	cfg.AI.APIKeySet = false
 	encoded, err := encode(cfg)
 	if err != nil {
 		return Config{}, err

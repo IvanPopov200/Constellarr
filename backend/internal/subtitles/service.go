@@ -709,8 +709,6 @@ func configView(cfg Config) Config {
 		cfg.Providers[i].Password = ""
 		cfg.Providers[i].APIKey = ""
 	}
-	cfg.AI.APIKeySet = cfg.AI.APIKey != ""
-	cfg.AI.APIKey = ""
 	return cfg
 }
 
@@ -783,12 +781,6 @@ func normalizeConfig(input Config) (Config, error) {
 	cfg.Sync.VAD = strings.ToLower(strings.TrimSpace(cfg.Sync.VAD))
 	if !allowedVAD[cfg.Sync.VAD] {
 		return Config{}, fmt.Errorf("%w: unsupported VAD %q", ErrInvalid, cfg.Sync.VAD)
-	}
-	// The shared AI provider under Connections owns the endpoint and model, so allowing translation needs neither here.
-	cfg.AI.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.AI.BaseURL), "/")
-	cfg.AI.Model = truncate(cfg.AI.Model, 128)
-	if len(cfg.AI.APIKey) > 512 {
-		return Config{}, fmt.Errorf("%w: the AI key is too long", ErrInvalid)
 	}
 	cfg.AI.TimeoutSeconds = clamp(cfg.AI.TimeoutSeconds, 10, 900, defaultAITimeoutSecs)
 	cfg.AI.MaxTokens = clamp(cfg.AI.MaxTokens, 256, 16384, defaultMaxTokens)

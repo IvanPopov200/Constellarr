@@ -534,7 +534,11 @@ func (s *Service) Translate(ctx context.Context, kind, id string, request Transl
 	if err != nil {
 		return Job{}, err
 	}
-	if _, err := s.translatorFor(); err != nil {
+	cfg, err := s.store.Config(ctx)
+	if err != nil {
+		return Job{}, err
+	}
+	if _, err := s.translatorFor(cfg); err != nil {
 		return Job{}, err
 	}
 	language, ok := NormalizeLanguage(request.Language)
@@ -583,7 +587,7 @@ func (s *Service) runTranslate(ctx context.Context, job Job, background context.
 	if err != nil {
 		return "", err
 	}
-	translator, err := s.translatorFor()
+	translator, err := s.translatorFor(cfg)
 	if err != nil {
 		return "", err
 	}
@@ -906,8 +910,11 @@ func (s *Service) validateReference(video Video, rel string) (string, error) {
 	return clean, nil
 }
 
-// translatorFor returns the translator backed by the shared AI provider.
-func (s *Service) translatorFor() (Translator, error) {
+// translatorFor returns the shared AI provider's translator once subtitle settings allow translation.
+func (s *Service) translatorFor(cfg Config) (Translator, error) {
+	if !cfg.AI.Enabled {
+		return nil, fmt.Errorf("%w: allow translation in subtitle settings", ErrNoTranslator)
+	}
 	s.translatorMu.RLock()
 	defer s.translatorMu.RUnlock()
 	if s.translator == nil {

@@ -132,6 +132,20 @@ func newServiceFixture(t *testing.T, handler http.HandlerFunc) *serviceFixture {
 	return fixture
 }
 
+// allowTranslation turns on the subtitle translation switch and installs the shared translator.
+func (f *serviceFixture) allowTranslation(t *testing.T, translator Translator) {
+	t.Helper()
+	cfg, err := f.service.Config(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AI.Enabled = true
+	if _, err := f.service.SetConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	f.service.SetTranslator(translator)
+}
+
 // configureProviders points the service at a local OpenSubtitles-shaped test server.
 func (f *serviceFixture) configureProviders(t *testing.T, endpoint string) {
 	t.Helper()
@@ -394,6 +408,11 @@ func TestServiceTranslateReviewThenApply(t *testing.T) {
 	}
 	translator := &prefixTranslator{language: "de"}
 	fixture.service.SetTranslator(translator)
+	// The switch in subtitle settings is enforced here too, not only in the page.
+	if _, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"}); !errors.Is(err, ErrNoTranslator) {
+		t.Fatalf("translate with translation turned off = %v, want ErrNoTranslator", err)
+	}
+	fixture.allowTranslation(t, translator)
 	job, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"})
 	if err != nil {
 		t.Fatalf("translate: %v", err)
@@ -454,7 +473,7 @@ func TestServiceTranslateFailsClosedWhenTranslatorRejects(t *testing.T) {
 	if err := os.WriteFile(sidecar, []byte(sampleSRT), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fixture.service.SetTranslator(brokenTranslator{})
+	fixture.allowTranslation(t, brokenTranslator{})
 	job, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"})
 	if err != nil {
 		t.Fatalf("translate: %v", err)
@@ -560,8 +579,7 @@ func TestServiceTranslateReportsInjectedTranslatorUnconfigured(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, filepath.FromSlash(sidecarRel)), []byte(sampleSRT), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// An injected shared translator is used even though the legacy subtitle AI config is disabled.
-	fixture.service.SetTranslator(unconfiguredTranslator{})
+	fixture.allowTranslation(t, unconfiguredTranslator{})
 	job, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"})
 	if err != nil {
 		t.Fatalf("translate must queue with an injected translator: %v", err)
@@ -593,10 +611,6 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
 		t.Fatalf("allow translation without a subtitle AI endpoint: %v", err)
 	}
-	cfg.AI = AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", APIKey: "ai-secret", Model: "m"}
-	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
-		t.Fatalf("SetConfig: %v", err)
-	}
 	view, err := fixture.service.Config(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -605,10 +619,10 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "top-secret") || strings.Contains(string(raw), "ai-secret") || strings.Contains(string(raw), "hunter2") {
+	if strings.Contains(string(raw), "top-secret") || strings.Contains(string(raw), "hunter2") {
 		t.Fatalf("secrets leaked in the config view: %s", raw)
 	}
-	if !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet || !view.AI.APIKeySet {
+	if !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet || !view.AI.Enabled {
 		t.Fatalf("configured flags were not reported: %s", raw)
 	}
 	// A blank secret on save keeps the stored credential.
@@ -616,12 +630,11 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next.AI.Model = "m2"
 	if _, err := fixture.service.SetConfig(ctx, next); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := fixture.service.store.Config(ctx)
-	if err != nil || stored.Providers[0].APIKey != "top-secret" || stored.AI.APIKey != "ai-secret" {
+	if err != nil || stored.Providers[0].APIKey != "top-secret" {
 		t.Fatalf("stored secrets = %+v, %v", stored, err)
 	}
 	if _, err := NewOpenAITranslator(AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", Model: "m"}); err != nil {

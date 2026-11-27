@@ -452,12 +452,14 @@ export function TranslatePanel({
   path,
   onPath,
   enabled,
+  aiReady,
   onOpenSettings,
 }: {
   ctx: ToolContext
   path: string
   onPath: (path: string) => void
   enabled?: boolean
+  aiReady?: boolean
   onOpenSettings?: () => void
 }) {
   const { detail } = ctx
@@ -468,6 +470,20 @@ export function TranslatePanel({
   const reason = !path ? 'Choose a subtitle file.' : !target ? 'Choose a language other than the source.' : ''
   const earlier = detail.outputs.filter((output) => output.originPath === path && output.language === target && output.detail.includes('translation'))
 
+  if (aiReady === false) {
+    return (
+      <Callout
+        tone="info"
+        action={
+          <Button asChild size="sm" variant="outline">
+            <a href="#connections">Open Connections</a>
+          </Button>
+        }
+      >
+        Translation needs an AI provider. Set one up in Connections, then allow translation in subtitle settings.
+      </Callout>
+    )
+  }
   if (enabled === false) {
     return (
       <Callout

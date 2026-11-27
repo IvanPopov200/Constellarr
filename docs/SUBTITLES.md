@@ -120,9 +120,10 @@ Connections → AI (`/api/v1/ai/config`). The server injects it through
 `subtitles.Options{Translator: ...}` (see `cmd/constellarr/shared_translator.go`); an injected
 translator always wins. The subtitle settings UI only reads the shared provider status and
 links to `#connections`; it keeps subtitle-specific budgets and chunking. `ai.enabled` is the
-"Allow subtitle translation" switch, which saves without any endpoint or model of its own and
-stays off until a shared provider exists; the old `ai.baseURL`/`ai.apiKey`/`ai.model` fields
-are no longer used.
+"Allow subtitle translation" switch: it saves without any endpoint or model of its own, the
+page keeps it off until a shared provider exists, and the service refuses to queue or run a
+translation while it is off. The Translate tab says which of the two is missing. The old
+`ai.baseURL`/`ai.apiKey`/`ai.model` fields are neither returned nor stored.
 
 Cues are chunked by characters and count; the model must return
 `{"language": "...","cues":[{"id","text"}]}`.
