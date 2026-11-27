@@ -1070,15 +1070,15 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 	if err != nil {
 		return Episode{}, err
 	}
-	// A season/number conflict refreshes only metadata; user state stays untouched.
+	// A season/number conflict refreshes only metadata; user state stays untouched, and an IMDb ID or rating the source lacks is kept.
 	stored, err := scanEpisode(tx.QueryRow(ctx,
 		`INSERT INTO tv_episodes (id, series_id, season, number, data)
 		 VALUES ($1, $2, $3, $4, $5::jsonb)
 		 ON CONFLICT (series_id, season, number) DO UPDATE SET data = tv_episodes.data || jsonb_build_object(
-		     'imdbId', EXCLUDED.data->'imdbId',
 		     'title', EXCLUDED.data->'title',
-		     'airDate', EXCLUDED.data->'airDate',
-		     'rating', EXCLUDED.data->'rating')
+		     'airDate', EXCLUDED.data->'airDate') || jsonb_strip_nulls(jsonb_build_object(
+		     'imdbId', NULLIF(EXCLUDED.data->>'imdbId', ''),
+		     'rating', EXCLUDED.data->'rating'))
 		 RETURNING `+episodeColumns,
 		episode.ID, episode.SeriesID, episode.Season, episode.Number, string(encoded)))
 	switch {

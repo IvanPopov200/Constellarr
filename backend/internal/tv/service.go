@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -34,6 +35,7 @@ const (
 	tvSeasonsPerCall        = 5
 	tvSeasonRefresh         = 24 * time.Hour
 	tvSeasonMissRetry       = 24 * time.Hour
+	tvIdentityRefresh       = 7 * 24 * time.Hour
 	tvEpisodesLoading       = "Episode metadata is still loading"
 )
 
@@ -55,9 +57,15 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager, sh
 	if err := os.MkdirAll(defaults.RootFolders[0].Path, 0o755); err != nil {
 		return nil, errors.New("tv: the default library root could not be created")
 	}
+	var tvmaze *metadata.TVmaze
+	if source := os.Getenv("TVMAZE_URL"); source != "off" {
+		if tvmaze, err = metadata.NewTVmaze(source); err != nil {
+			return nil, fmt.Errorf("tv: TVMAZE_URL: %w", err)
+		}
+	}
 	return &Service{
 		Store: store, Shared: shared, Downloads: manager, pool: pool,
-		lockSlots: shared.OperationSlots(),
+		lockSlots: shared.OperationSlots(), tvmaze: tvmaze,
 	}, nil
 }
 
@@ -473,7 +481,7 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Series, error) {
 	if err != nil {
 		return Series{}, err
 	}
-	title, imdbID, err := s.tvAddMetadata(ctx, input)
+	title, imdbID, looked, err := s.tvAddMetadata(ctx, input)
 	if err != nil {
 		return Series{}, err
 	}
@@ -507,6 +515,9 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Series, error) {
 		return Series{}, err
 	}
 	_ = s.Store.Event(ctx, saved.ID, "", "added", truncate("Added "+tvSeriesLabel(saved), maxTextRunes))
+	if looked {
+		_ = s.Store.MarkTask(ctx, tvIdentityTaskName(saved.ID))
+	}
 	updated := saved
 	err = s.withSeriesLock(ctx, saved.ID, func(ctx context.Context) error {
 		var err error
@@ -522,45 +533,45 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Series, error) {
 	return s.tvDecorateOne(ctx, updated)
 }
 
-func (s *Service) tvAddMetadata(ctx context.Context, input AddInput) (metadata.Title, string, error) {
+func (s *Service) tvAddMetadata(ctx context.Context, input AddInput) (metadata.Title, string, bool, error) {
 	title := input.Metadata
 	imdbID := strings.ToLower(strings.TrimSpace(input.IMDbID))
 	if imdbID == "" {
 		imdbID = strings.ToLower(strings.TrimSpace(title.IMDbID))
 	}
 	if imdbID != "" && !metadata.ValidIMDbID(imdbID) {
-		return metadata.Title{}, "", fmt.Errorf("%w: IMDb ID must look like tt1234567", ErrInvalid)
+		return metadata.Title{}, "", false, fmt.Errorf("%w: IMDb ID must look like tt1234567", ErrInvalid)
 	}
 	if kind := strings.TrimSpace(title.Type); kind != "" && kind != "series" {
-		return metadata.Title{}, "", fmt.Errorf("%w: series metadata type must be series", ErrInvalid)
+		return metadata.Title{}, "", false, fmt.Errorf("%w: series metadata type must be series", ErrInvalid)
 	}
 	title.Type = "series"
 	title.IMDbID = imdbID
 	client, configured, err := s.tvOptionalMetadataClient(ctx)
 	if err != nil {
-		return metadata.Title{}, "", err
+		return metadata.Title{}, "", false, err
 	}
 	if imdbID != "" && configured {
 		looked, err := client.LookupSeries(ctx, imdbID)
 		if err != nil {
-			return metadata.Title{}, "", fmt.Errorf("tv: %w", err)
+			return metadata.Title{}, "", false, fmt.Errorf("tv: %w", err)
 		}
 		if looked.IMDbID != "" && !strings.EqualFold(looked.IMDbID, imdbID) {
-			return metadata.Title{}, "", fmt.Errorf("%w: the metadata provider returned a different series", ErrInvalid)
+			return metadata.Title{}, "", false, fmt.Errorf("%w: the metadata provider returned a different series", ErrInvalid)
 		}
 		looked.IMDbID = imdbID
-		return looked, imdbID, nil
+		return looked, imdbID, true, nil
 	}
 	if strings.TrimSpace(title.Title) == "" {
 		if imdbID != "" {
-			return metadata.Title{}, "", fmt.Errorf("tv: OMDb API key is not configured: %w", downloads.ErrNotConfigured)
+			return metadata.Title{}, "", false, fmt.Errorf("tv: OMDb API key is not configured: %w", downloads.ErrNotConfigured)
 		}
-		return metadata.Title{}, "", fmt.Errorf("%w: provide an IMDb ID or a series title", ErrInvalid)
+		return metadata.Title{}, "", false, fmt.Errorf("%w: provide an IMDb ID or a series title", ErrInvalid)
 	}
 	// Without a provider an IMDb ID stays a manual claim next to the entered title data.
 	title.Rating = nil
 	title.Votes = 0
-	return title, imdbID, nil
+	return title, imdbID, false, nil
 }
 
 func (s *Service) tvDiscoverInitial(ctx context.Context, series Series) (Series, error) {
@@ -568,29 +579,18 @@ func (s *Service) tvDiscoverInitial(ctx context.Context, series Series) (Series,
 		return series, nil
 	}
 	client, configured, err := s.tvOptionalMetadataClient(ctx)
-	if err != nil {
+	if err != nil || !configured {
 		return series, err
 	}
-	if !configured {
-		return series, nil
-	}
-	episodes, err := s.Store.Episodes(ctx, series.ID)
-	if err != nil {
-		return series, err
-	}
-	total := tvKnownSeasons(series, episodes)
-	season := 1
-	if series.MonitorMode == "latest" {
-		season = total
-	}
-	var failures []error
-	if _, err := s.tvFetchSeason(ctx, client, series, tvEpisodeKeys(episodes), season); err != nil {
-		failures = append(failures, err)
-	}
-	return s.tvFinalizeRefresh(ctx, series.ID, total, failures)
+	return s.tvLoadEpisodes(ctx, client, series, true)
 }
 
 func (s *Service) Refresh(ctx context.Context, id string) (Series, error) {
+	return s.refresh(ctx, id, true)
+}
+
+// refresh always reloads episodes; scheduled runs look up OMDb identity data only weekly to save the daily quota.
+func (s *Service) refresh(ctx context.Context, id string, manual bool) (Series, error) {
 	var refreshed Series
 	err := s.withSeriesLock(ctx, id, func(ctx context.Context) error {
 		series, err := s.Store.Get(ctx, id)
@@ -604,58 +604,20 @@ func (s *Service) Refresh(ctx context.Context, id string) (Series, error) {
 		if err != nil {
 			return err
 		}
-		title, err := client.LookupSeries(ctx, series.Metadata.IMDbID)
-		if err != nil {
-			return fmt.Errorf("tv: %w", err)
+		identityDue := manual
+		if !manual && client.PausedUntil().IsZero() {
+			if identityDue, err = s.Store.TaskDue(ctx, tvIdentityTaskName(id), metadata.Spread(id, tvIdentityRefresh)); err != nil {
+				return err
+			}
 		}
-		if title.IMDbID != "" && !strings.EqualFold(title.IMDbID, series.Metadata.IMDbID) {
-			return fmt.Errorf("%w: the metadata provider returned a different series", ErrInvalid)
+		var lookupErr error
+		if identityDue {
+			series, lookupErr = s.tvRefreshIdentity(ctx, client, series)
 		}
-		title.IMDbID = series.Metadata.IMDbID
-		series, err = s.Store.Patch(ctx, id, map[string]any{"metadata": title})
-		if err != nil {
+		if refreshed, err = s.tvLoadEpisodes(ctx, client, series, false); err != nil {
 			return err
 		}
-		episodes, err := s.Store.Episodes(ctx, id)
-		if err != nil {
-			return err
-		}
-		total := tvKnownSeasons(series, episodes)
-		loaded, missed, err := s.tvSeasonMarks(ctx, id, total)
-		if err != nil {
-			return err
-		}
-		existing := tvEpisodeKeys(episodes)
-		var failures []error
-		due := []int{}
-		for season := 1; season <= total; season++ {
-			if tvSeasonDue(loaded, missed, season) {
-				due = append(due, season)
-			}
-		}
-		// Load missing seasons first, then refresh the oldest catalog data without starving long series.
-		sort.SliceStable(due, func(i, j int) bool {
-			a, aLoaded := loaded[due[i]]
-			b, bLoaded := loaded[due[j]]
-			if aLoaded != bLoaded {
-				return !aLoaded
-			}
-			if !aLoaded {
-				return due[i] < due[j]
-			}
-			return a.Before(b)
-		})
-		for _, season := range due[:min(len(due), tvSeasonsPerCall)] {
-			if ctx.Err() != nil {
-				break
-			}
-			if _, err := s.tvFetchSeason(ctx, client, series, existing, season); err != nil {
-				failures = append(failures, err)
-				break
-			}
-		}
-		refreshed, err = s.tvFinalizeRefresh(ctx, id, total, failures)
-		return err
+		return lookupErr
 	})
 	if err != nil {
 		return Series{}, err
@@ -663,48 +625,118 @@ func (s *Service) Refresh(ctx context.Context, id string) (Series, error) {
 	return s.tvDecorateOne(ctx, refreshed)
 }
 
-func (s *Service) tvFetchSeason(ctx context.Context, client *metadata.Client, series Series, existing map[episodeKey]bool, season int) (bool, error) {
-	episodes, err := client.Season(ctx, series.Metadata.IMDbID, season)
+func (s *Service) tvRefreshIdentity(ctx context.Context, client *metadata.Client, series Series) (Series, error) {
+	title, err := client.Fresh().LookupSeries(ctx, series.Metadata.IMDbID)
 	if err != nil {
-		if tvMetadataNotFound(err) {
-			return false, s.tvMarkSeasonMissed(ctx, series.ID, season)
-		}
-		return false, fmt.Errorf("tv: %w", err)
+		return series, fmt.Errorf("tv: %w", err)
 	}
-	first, latest := tvCatalogBoundaries(existing, season)
+	if title.IMDbID != "" && !strings.EqualFold(title.IMDbID, series.Metadata.IMDbID) {
+		return series, fmt.Errorf("%w: the metadata provider returned a different series", ErrInvalid)
+	}
+	title.IMDbID = series.Metadata.IMDbID
+	saved, err := s.Store.Patch(ctx, series.ID, map[string]any{"metadata": title})
+	if err != nil {
+		return series, err
+	}
+	return saved, nil
+}
+
+// tvLoadEpisodes stores TVmaze's complete episode list, or OMDb seasons when TVmaze has no match for the IMDb ID.
+func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, series Series, initial bool) (Series, error) {
+	episodes, err := s.Store.Episodes(ctx, series.ID)
+	if err != nil {
+		return series, err
+	}
+	existing := tvEpisodeKeys(episodes)
+	var failures []error
+	if s.tvmaze != nil {
+		fetched, err := s.tvmaze.Episodes(ctx, series.Metadata.IMDbID)
+		if err == nil {
+			err = s.tvStoreEpisodes(ctx, series, existing, fetched)
+		}
+		if !tvMetadataNotFound(err) {
+			if err != nil {
+				failures = append(failures, fmt.Errorf("tv: %w", err))
+			}
+			return s.tvFinalizeRefresh(ctx, series.ID, true, failures)
+		}
+	}
+	total := tvKnownSeasons(series, episodes)
+	loaded, missed, err := s.tvSeasonMarks(ctx, series.ID, total)
+	if err != nil {
+		return series, err
+	}
+	// Adding a series loads one season so the request stays fast; scheduled refreshes load the rest.
+	due := []int{1}
+	if initial && series.MonitorMode == "latest" {
+		due = []int{total}
+	}
+	if !initial {
+		due = tvDueSeasons(loaded, missed, total)
+	}
+	for _, season := range due {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := s.tvFetchSeason(ctx, client, series, existing, season); err != nil {
+			failures = append(failures, err)
+			break
+		}
+	}
+	if loaded, _, err = s.tvSeasonMarks(ctx, series.ID, total); err != nil {
+		return series, err
+	}
+	return s.tvFinalizeRefresh(ctx, series.ID, len(loaded) == total, failures)
+}
+
+func (s *Service) tvFetchSeason(ctx context.Context, client *metadata.Client, series Series, existing map[episodeKey]bool, season int) error {
+	episodes, err := client.Season(ctx, series.Metadata.IMDbID, season)
+	if tvMetadataNotFound(err) {
+		return s.tvMarkSeasonMissed(ctx, series.ID, season)
+	}
+	if err != nil {
+		return fmt.Errorf("tv: %w", err)
+	}
+	if err := s.tvStoreEpisodes(ctx, series, existing, episodes); err != nil {
+		return err
+	}
+	return s.tvMarkSeasonLoaded(ctx, series.ID, season)
+}
+
+// tvStoreEpisodes upserts provider episodes and applies the series monitor mode to new ones only.
+func (s *Service) tvStoreEpisodes(ctx context.Context, series Series, existing map[episodeKey]bool, episodes []metadata.Episode) error {
+	all := maps.Clone(existing)
+	for _, item := range episodes {
+		all[episodeKey{season: item.Season, number: item.Number}] = true
+	}
+	first, latest := tvCatalogBoundaries(all, 0)
 	for _, item := range episodes {
 		stored, err := s.Store.UpsertEpisode(ctx, Episode{
 			SeriesID: series.ID, IMDbID: item.IMDbID, Title: item.Title,
 			Season: item.Season, Number: item.Number, AirDate: item.AirDate, Rating: item.Rating,
 		})
 		if err != nil {
-			return false, err
+			return err
 		}
 		key := episodeKey{season: stored.Season, number: stored.Number}
 		if existing[key] {
 			continue
 		}
 		existing[key] = true
-		want := tvMonitorModeWants(series.MonitorMode, stored, false, first, latest)
+		// Provider special numbering can differ from indexers' S00 numbering, so new specials wait for an explicit monitor.
+		want := stored.Season > 0 && tvMonitorModeWants(series.MonitorMode, stored, false, first, latest)
 		if want != stored.Monitored {
 			if _, err := s.Store.PatchEpisode(ctx, stored.ID, map[string]any{"monitored": want}); err != nil {
-				return false, err
+				return err
 			}
 		}
 	}
-	if err := s.tvMarkSeasonLoaded(ctx, series.ID, season); err != nil {
-		return false, err
-	}
-	return true, nil
+	return nil
 }
 
-func (s *Service) tvFinalizeRefresh(ctx context.Context, seriesID string, total int, failures []error) (Series, error) {
-	loaded, _, err := s.tvSeasonMarks(ctx, seriesID, total)
-	if err != nil {
-		return Series{}, err
-	}
+func (s *Service) tvFinalizeRefresh(ctx context.Context, seriesID string, complete bool, failures []error) (Series, error) {
 	patch := map[string]any{"error": tvEpisodesLoading}
-	if len(loaded) == total && len(failures) == 0 {
+	if complete && len(failures) == 0 {
 		patch = map[string]any{"error": "", "lastRefreshAt": time.Now().UTC()}
 	}
 	saved, err := s.Store.Patch(ctx, seriesID, patch)
@@ -764,6 +796,28 @@ func (s *Service) tvSeasonMarks(ctx context.Context, seriesID string, total int)
 	return loaded, missed, rows.Err()
 }
 
+// tvDueSeasons loads missing seasons first, then refreshes the oldest catalog data without starving long series.
+func tvDueSeasons(loaded, missed map[int]time.Time, total int) []int {
+	due := []int{}
+	for season := 1; season <= total; season++ {
+		if tvSeasonDue(loaded, missed, season) {
+			due = append(due, season)
+		}
+	}
+	sort.SliceStable(due, func(i, j int) bool {
+		a, aLoaded := loaded[due[i]]
+		b, bLoaded := loaded[due[j]]
+		if aLoaded != bLoaded {
+			return !aLoaded
+		}
+		if !aLoaded {
+			return due[i] < due[j]
+		}
+		return a.Before(b)
+	})
+	return due[:min(len(due), tvSeasonsPerCall)]
+}
+
 func tvSeasonDue(loaded, missed map[int]time.Time, season int) bool {
 	if last, ok := loaded[season]; ok {
 		return time.Since(last) >= tvSeasonRefresh
@@ -788,6 +842,10 @@ func tvSeasonTaskName(seriesID string, season int) string {
 
 func tvSeasonMissTaskName(seriesID string, season int) string {
 	return fmt.Sprintf("season-miss-%s-%d", seriesID, season)
+}
+
+func tvIdentityTaskName(seriesID string) string {
+	return "omdb-" + seriesID
 }
 
 type episodeKey struct {

@@ -343,7 +343,7 @@ func (s *Service) refreshDueSeries(ctx context.Context, seriesList []Series, bac
 			continue
 		}
 		refreshed++
-		if _, err := s.Refresh(ctx, series.ID); err != nil {
+		if _, err := s.refresh(ctx, series.ID, false); err != nil {
 			*backgroundErrors = append(*backgroundErrors, err)
 		}
 	}

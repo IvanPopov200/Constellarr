@@ -342,7 +342,7 @@ func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string) (metada
 	if err != nil {
 		return metadata.Title{}, fmt.Errorf("movies: %w", err)
 	}
-	title, err := client.Lookup(ctx, imdbID)
+	title, err := client.Fresh().Lookup(ctx, imdbID)
 	if err != nil {
 		return metadata.Title{}, fmt.Errorf("movies: %w", err)
 	}
@@ -391,13 +391,14 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		Collection: strings.TrimSpace(input.Collection),
 		Files:      []File{},
 	}
+	looked := false
 	switch {
 	case imdbID != "" && s.metadataConfigured(cfg):
 		title, err := s.lookup(ctx, cfg, imdbID)
 		if err != nil {
 			return Movie{}, err
 		}
-		movie.Metadata = title
+		movie.Metadata, looked = title, true
 	case imdbID != "":
 		// Without a provider the IMDb ID is only a manual claim next to real title data.
 		if strings.TrimSpace(input.Metadata.Title) == "" {
@@ -423,6 +424,9 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		return s.decorated(ctx, saved)
 	}
 	_ = s.Store.Event(ctx, saved.ID, "added", truncate("Added "+movieLabel(saved), maxTextRunes))
+	if looked {
+		_ = s.recordTask(ctx, "metadata:"+saved.ID)
+	}
 	return s.decorated(ctx, saved)
 }
 
@@ -1342,6 +1346,10 @@ func (s *Service) ConfigView(ctx context.Context) (Config, error) {
 func configView(cfg Config) Config {
 	metadataConfigured := cfg.MetadataURL != "" && strings.TrimSpace(cfg.MetadataAPIKey) != ""
 	jellyfinConfigured := cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != ""
+	cfg.MetadataPausedUntil = nil
+	if until := metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey); metadataConfigured && !until.IsZero() {
+		cfg.MetadataPausedUntil = &until
+	}
 	cfg.MetadataAPIKey = ""
 	cfg.JellyfinAPIKey = ""
 	cfg.MetadataConfigured = metadataConfigured
@@ -1380,6 +1388,7 @@ func normalizeConfigInput(cfg Config) Config {
 	cfg.MetadataURL = strings.TrimSpace(cfg.MetadataURL)
 	cfg.JellyfinURL = strings.TrimSpace(cfg.JellyfinURL)
 	cfg.WebhookURL = strings.TrimSpace(cfg.WebhookURL)
+	cfg.MetadataPausedUntil = nil
 	return cfg
 }
 

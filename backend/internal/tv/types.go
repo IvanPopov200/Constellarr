@@ -166,6 +166,7 @@ type Service struct {
 	Downloads *downloads.Manager
 	pool      *pgxpool.Pool
 	lockSlots chan struct{}
+	tvmaze    *metadata.TVmaze
 	syncMu    sync.Mutex
 	startOnce sync.Once
 	cancel    context.CancelFunc

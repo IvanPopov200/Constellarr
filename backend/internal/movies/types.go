@@ -31,6 +31,7 @@ type Config struct {
 	MetadataURL         string       `json:"metadataURL"`
 	MetadataAPIKey      string       `json:"metadataAPIKey,omitempty"`
 	MetadataConfigured  bool         `json:"metadataConfigured"`
+	MetadataPausedUntil *time.Time   `json:"metadataPausedUntil,omitempty"`
 	JellyfinURL         string       `json:"jellyfinURL"`
 	JellyfinAPIKey      string       `json:"jellyfinAPIKey,omitempty"`
 	JellyfinConfigured  bool         `json:"jellyfinConfigured"`
