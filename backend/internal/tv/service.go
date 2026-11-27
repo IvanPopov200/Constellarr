@@ -1374,7 +1374,8 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 	})
 }
 
-func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
+// Calendar lists episodes airing between from and to inclusive, with their status; a zero to leaves the range open.
+func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
 	series, err := s.Store.List(ctx)
 	if err != nil {
 		return nil, err
@@ -1383,12 +1384,14 @@ func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg, profiles, acquisitions, err := s.tvDecorationInputs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	byID := make(map[string]Series, len(series))
 	for _, item := range series {
 		byID[item.ID] = item
 	}
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	type dated struct {
 		entry CalendarEntry
 		date  time.Time
@@ -1396,13 +1399,14 @@ func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
 	upcoming := make([]dated, 0, len(episodes))
 	for _, episode := range episodes {
 		date, ok := tvAirDate(episode.AirDate)
-		if !ok || date.Before(today) {
+		if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
 			continue
 		}
 		item, ok := byID[episode.SeriesID]
 		if !ok {
 			continue
 		}
+		episode = decorateEpisode(profiles[item.ProfileID], item, episode, cfg.RootFolders, acquisitions)
 		upcoming = append(upcoming, dated{
 			entry: CalendarEntry{
 				SeriesID: item.ID, SeriesTitle: item.Metadata.Title,

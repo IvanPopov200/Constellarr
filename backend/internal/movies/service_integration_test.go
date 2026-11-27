@@ -928,9 +928,13 @@ func TestManualImportConnectionsCalendarAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Add undated: %v", err)
 	}
-	releases, err := env.service.Calendar(ctx)
+	releases, err := env.service.Calendar(ctx, time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("Calendar: %v", err)
+	}
+	// A past range returns its releases, so earlier months are not blank.
+	if past, err := env.service.Calendar(ctx, time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2010, 1, 31, 0, 0, 0, 0, time.UTC)); err != nil || len(past) != 1 || past[0].ID != movie.ID {
+		t.Fatalf("calendar for January 2010 = %+v, %v; want the manual import", past, err)
 	}
 	foundLater, foundUndated := false, false
 	for i, item := range releases {

@@ -160,11 +160,11 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 		return service.SetConfig(ctx, cfg)
 	}))
 	mux.HandleFunc("GET /api/v1/tv/calendar", func(w http.ResponseWriter, r *http.Request) {
-		entries, err := service.Calendar(r.Context())
+		entries, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		respond(w, http.StatusOK, entries, err)
 	})
 	mux.HandleFunc("GET /api/v1/tv/calendar.ics", func(w http.ResponseWriter, r *http.Request) {
-		entries, err := service.Calendar(r.Context())
+		entries, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		if err != nil {
 			respond(w, 0, nil, err)
 			return

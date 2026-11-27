@@ -97,11 +97,11 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		respond(w, http.StatusOK, entries, err)
 	})
 	mux.HandleFunc("GET /api/v1/movies/calendar", func(w http.ResponseWriter, r *http.Request) {
-		calendar, err := service.Calendar(r.Context())
+		calendar, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		respond(w, http.StatusOK, calendar, err)
 	})
 	mux.HandleFunc("GET /api/v1/movies/calendar.ics", func(w http.ResponseWriter, r *http.Request) {
-		calendar, err := service.Calendar(r.Context())
+		calendar, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		if err != nil {
 			respond(w, 0, nil, err)
 			return

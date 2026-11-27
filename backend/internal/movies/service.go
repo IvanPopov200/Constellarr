@@ -1229,13 +1229,12 @@ func (s *Service) matchCatalogTitle(ctx context.Context, title string, year int)
 	return matched, nil
 }
 
-func (s *Service) Calendar(ctx context.Context) ([]Movie, error) {
+// Calendar lists movies released between from and to inclusive; a zero to leaves the range open.
+func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]Movie, error) {
 	movies, err := s.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	type dated struct {
 		movie Movie
 		date  time.Time
@@ -1243,7 +1242,7 @@ func (s *Service) Calendar(ctx context.Context) ([]Movie, error) {
 	upcoming := make([]dated, 0, len(movies))
 	for _, movie := range movies {
 		date, ok := parseReleasedDate(movie.Metadata.Released)
-		if !ok || date.Before(today) {
+		if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
 			continue
 		}
 		upcoming = append(upcoming, dated{movie: movie, date: date})

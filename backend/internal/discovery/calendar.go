@@ -149,7 +149,7 @@ func inRange(date string, from, to time.Time) bool {
 }
 
 func (s *Service) movieCalendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
-	movies, err := s.movies.Calendar(ctx)
+	movies, err := s.movies.Calendar(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +203,7 @@ func movieStatusLabel(status string) string {
 }
 
 func (s *Service) tvCalendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
-	entries, err := s.tv.Calendar(ctx)
+	entries, err := s.tv.Calendar(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
