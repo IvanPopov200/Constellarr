@@ -259,8 +259,19 @@ func TestTestFailsOnAPIErrorEnvelope(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Op != "test" || apiErr.Code != 100 {
 		t.Fatalf("got %v, want a test API error 100", err)
 	}
-	if strings.Contains(err.Error(), testKey) {
-		t.Fatalf("error leaks the API key: %v", err)
+	if apiErr.Reason() != "the indexer rejected the API key; check the key" || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("a wrong key reads %q", err)
+	}
+}
+
+func TestTransportFailuresNameTheCauseWithoutTheURL(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	client := newTestClient(t, server)
+	server.Close()
+
+	err := client.Test(context.Background())
+	if apiErr, ok := errors.AsType[*indexer.Error](err); !ok || apiErr.Reason() != "connection refused" || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("got %v, want connection refused without the key", err)
 	}
 }
 

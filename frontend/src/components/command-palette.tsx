@@ -235,11 +235,23 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 }
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  // The input's autoFocus runs before Radix records what had focus, so remember the opener here, as DialogShell does.
+  const [opener, setOpener] = useState<{ open: boolean; element: Element | null }>({ open: false, element: null })
+  if (opener.open !== open) setOpener({ open, element: open ? document.activeElement : opener.element })
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
-        <Dialog.Content className="fixed top-[max(0.75rem,12vh)] left-1/2 z-50 flex max-h-[min(70dvh,560px)] w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-overlay outline-none duration-150 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.98] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none">
+        <Dialog.Content
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            const current = document.activeElement
+            // Choosing a page has already moved focus to that page's main region.
+            if (current && current !== document.body && !current.closest('[role="dialog"]')) return
+            const target = opener.element instanceof HTMLElement && opener.element.isConnected ? opener.element : document.getElementById('main-content')
+            target?.focus({ preventScroll: true })
+          }}
+          className="fixed top-[max(0.75rem,12vh)] left-1/2 z-50 flex max-h-[min(70dvh,560px)] w-[calc(100vw-1.5rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover shadow-overlay outline-none duration-150 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.98] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none">
           <Dialog.Title className="sr-only">Search</Dialog.Title>
           <Dialog.Description className="sr-only">Jump to a page, open a title from your library, or run an action.</Dialog.Description>
           <PaletteBody onClose={() => onOpenChange(false)} />

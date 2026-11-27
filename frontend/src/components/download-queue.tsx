@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FileDownIcon, PauseIcon, PlayIcon, RotateCwIcon, XIcon } from 'lucide-react'
+import { FileDownIcon, PauseIcon, PlayIcon, RotateCwIcon, SearchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote } from '@/components/ui/feedback'
@@ -13,7 +13,7 @@ import { api, downloadPage, errorMessage, isActiveJob, type Job, type JobLink, t
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
-import { itemLink } from '@/lib/navigation'
+import { jobLinkHref } from '@/lib/navigation'
 import { holdFocus, usePolicy, useRowAction } from '@/lib/use-downloads'
 
 const stages: Record<JobStatus, { label: string; tone: Tone }> = {
@@ -73,7 +73,7 @@ function jobPercent(job: Job) {
   return 0
 }
 
-// The par2 stage's errors already end in "retry the download", next to a Retry button; say what went wrong instead.
+// Say what the par2 stage's failures mean; the segment counts are already in the details.
 function failureText(error: string) {
   if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
   if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
@@ -95,11 +95,6 @@ function linkLabel(link: JobLink) {
   return `${link.title} · ${code}`
 }
 
-function linkHref(link: JobLink) {
-  if (link.mediaType === 'music') return `#music?album=${encodeURIComponent(link.libraryId)}`
-  return itemLink(link.mediaType === 'movie' ? 'movies' : 'tv-shows', link.libraryId)
-}
-
 function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job; rate?: number; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
   const [pending, run] = useRowAction(job.id)
   const active = isActiveJob(job)
@@ -107,9 +102,10 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
   const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
-  const stage = waiting ? { label: 'Held', tone: 'muted' as const } : stages[job.status]
+  const stage = waiting ? { label: 'Held', tone: 'muted' as const } : job.replaced ? { label: 'Failed', tone: 'quiet' as const } : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
   const notice = job.error ? failureText(job.error) : null
+  const failed = job.status === 'failed' && !job.replaced
 
   const parts =
     job.status === 'downloading' && !waiting
@@ -122,7 +118,7 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
             ? [`${percent}%`, job.pauseReason === 'manual' && 'by you']
             : active
               ? [`added ${formatAge(job.createdAt)}`]
-              : [formatAge(job.updatedAt), job.files.length > 0 && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
+              : [formatAge(job.updatedAt), job.replaced && 'a newer download replaced it', job.files.length > 0 && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
 
   const link = job.link
   return (
@@ -133,7 +129,7 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
       subtitle={link && job.title}
       poster={
         link && (
-          <a href={linkHref(link)} aria-label={`Open ${link.title}`} className="block rounded-[4px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <a href={jobLinkHref(link)} aria-label={`Open ${link.title}`} className="block rounded-[4px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <Poster src={link.poster} title={link.title} kind={link.mediaType} width={32} className={`w-8 rounded-[4px] ring-1 ring-foreground/[0.06] ${link.mediaType === 'music' ? 'aspect-square' : 'aspect-[2/3]'}`} />
           </a>
         )
@@ -174,15 +170,24 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
                 }}
               />
             )}
-            {(job.status === 'failed' || job.status === 'cancelled') && (
+            {failed && link && (
+              <Button asChild size="icon-sm" variant="ghost" className="pointer-coarse:size-11">
+                <a href={jobLinkHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`} title="Choose another release">
+                  <SearchIcon aria-hidden="true" />
+                </a>
+              </Button>
+            )}
+            {(failed || job.status === 'cancelled') && (
               <RowAction label="Retry" icon={RotateCwIcon} busy={pending === 'retry'} onClick={() => void run('retry', () => actions.onRetry(job), 'Download queued again')} />
+            )}
+            {failed && actions.onCancel && (
+              <RowAction label="Dismiss failure" icon={XIcon} busy={pending === 'dismiss'} onClick={() => void run('dismiss', () => actions.onCancel!(job), 'Failure dismissed')} />
             )}
           </>
         )
       }
       details={
         <div className="space-y-2.5">
-          {job.error && notice !== sentence(job.error) && <p className="[overflow-wrap:anywhere]">{sentence(job.error)}</p>}
           <div className="flex items-start justify-between gap-3">
             <p className="figures">
               {[
@@ -275,11 +280,12 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const usenet = jobs ?? []
   const active = usenet.filter(isActiveJob)
   const recent = usenet.filter((job) => !isActiveJob(job))
-  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))]
+  // A pinned older failure on the first page takes its date-order place once older pages load.
+  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))].sort((a, b) => Date.parse(b.finishedAt ?? '') - Date.parse(a.finishedAt ?? '') || b.id.localeCompare(a.id))
   const hasOlder = moreOlder ?? recent.length >= downloadPage
   const loadOlder = async () => {
-    // The next page starts after the oldest finished job already shown.
-    const cursor = older.at(-1) ?? recent[recent.length - 1]
+    // The next page starts after the oldest job of the first page's finished history; older failures ride along on that page.
+    const cursor = older.at(-1) ?? recent[Math.min(recent.length, downloadPage) - 1]
     setLoadingOlder(true)
     try {
       const page = await api.listDownloads(undefined, cursor.id)
@@ -298,7 +304,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
     <div className="flex flex-col gap-8">
       {jobs && refreshError}
       <QueueSection
-        title="Active"
+        title="Queue"
         count={jobs ? active.length : undefined}
         aside={
           <>

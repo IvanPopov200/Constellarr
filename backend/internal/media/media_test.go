@@ -124,7 +124,8 @@ func TestProcessMissingSegmentsWithoutPAR2(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Process(context.Background(), in, out, 3, nil)
-	if err == nil || !strings.Contains(err.Error(), "3 missing segment") {
+	// The same release fails the same way again, so the error must not advise a retry.
+	if err == nil || err.Error() != "download has 3 missing segment(s) and no PAR2 recovery data is available" {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
 const testAPIKey = "synthetic-key-123"
@@ -312,6 +313,33 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	older, err := restarted.List(ctx, "usenet", 50, listed[49].ID)
 	if err != nil || len(older) != extra+1-50 || older[0].ID != "extra-job-05" {
 		t.Fatalf("next page = %+v, %v; want the 6 oldest finished jobs", older, err)
+	}
+	// A failure stays on the first page however many jobs finish after it, until it is retried.
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET finished_at = now() - interval '1 hour' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 51 || listed[50].ID != first.ID {
+		t.Fatalf("first page = %d jobs, %v; want 50 finished jobs and the older failure", len(listed), err)
+	}
+	// A newer grab for the same movie replaces the failure, and dismissing it lets it age out too.
+	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m1', '{}');
+		INSERT INTO movie_acquisitions (job_id, movie_id) VALUES ($1, 'm1'), ('extra-job-00', 'm1')`, pgx.QueryExecModeSimpleProtocol, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 50 || slices.ContainsFunc(listed, func(job downloads.Job) bool { return job.ID == first.ID }) {
+		t.Fatalf("first page = %d jobs, %v; want the replaced failure to age out", len(listed), err)
+	}
+	if older, err = restarted.List(ctx, "usenet", 50, listed[49].ID); err != nil || older[len(older)-1].ID != first.ID || !older[len(older)-1].Replaced {
+		t.Fatalf("older page = %+v, %v; want the failure marked replaced", older, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM movie_acquisitions`); err != nil {
+		t.Fatal(err)
+	}
+	if dismissed, err := restarted.Cancel(ctx, first.ID); err != nil || dismissed.Status != "cancelled" {
+		t.Fatalf("dismiss failure = %+v, %v", dismissed, err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 50 {
+		t.Fatalf("first page = %d jobs, %v; want the dismissed failure to age out", len(listed), err)
 	}
 	if _, err := restarted.List(ctx, "usenet", 50, "missing-job"); !errors.Is(err, downloads.ErrInvalid) {
 		t.Fatalf("List before an unknown job = %v, want ErrInvalid", err)
@@ -663,5 +691,33 @@ func TestMigrationsApplyMissingVersionsBelowTheNewest(t *testing.T) {
 	}
 	if _, err := manager.Storage(ctx); err != nil {
 		t.Fatalf("Storage after the missing migration ran: %v", err)
+	}
+}
+
+// A transfer that stalls right after a burst of updates must still store the newest one, not the first of the burst.
+func TestProgressSavesTheLastUpdateBeforeAStall(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	insertJob(t, ctx, pool, "stalled-job", "stalled-release", "downloading", "[]")
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	downloads.ReportProgress(manager, conn, "stalled-job",
+		usenet.Progress{TotalSegments: 8, TotalBytes: 800},
+		usenet.Progress{TotalSegments: 8, TotalBytes: 800, CompletedSegments: 3, DownloadedBytes: 300})
+	deadline := time.Now().Add(3 * time.Second)
+	for segments := 0; segments != 3; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("stored segments = %d after the stall, want the last reported 3", segments)
+		}
+		if err := pool.QueryRow(ctx, `SELECT segments_done FROM downloads WHERE id = 'stalled-job'`).Scan(&segments); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

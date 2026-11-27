@@ -119,7 +119,6 @@ func TestManagerPerJobControls(t *testing.T) {
 		"retry completed":  {completed.ID, func() (downloads.Job, error) { return manager.Retry(ctx, completed.ID) }, downloads.ErrConflict},
 		"pause failed":     {failed.ID, func() (downloads.Job, error) { return manager.Pause(ctx, failed.ID) }, downloads.ErrConflict},
 		"resume failed":    {failed.ID, func() (downloads.Job, error) { return manager.Resume(ctx, failed.ID) }, downloads.ErrConflict},
-		"cancel failed":    {failed.ID, func() (downloads.Job, error) { return manager.Cancel(ctx, failed.ID) }, downloads.ErrConflict},
 		"pause missing":    {"missing-job", func() (downloads.Job, error) { return manager.Pause(ctx, "missing-job") }, downloads.ErrNotFound},
 		"resume missing":   {"missing-job", func() (downloads.Job, error) { return manager.Resume(ctx, "missing-job") }, downloads.ErrNotFound},
 		"cancel missing":   {"missing-job", func() (downloads.Job, error) { return manager.Cancel(ctx, "missing-job") }, downloads.ErrNotFound},

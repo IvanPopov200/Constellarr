@@ -53,6 +53,22 @@ func TestTestConnectsAndAuthenticates(t *testing.T) {
 		t.Fatalf("error does not name the failing host: %v", err)
 	}
 
+	// TLS switched off for a TLS port: both sides wait for the other, so the test's own deadline must end it.
+	plain := server
+	plain.TLS = false
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- Test(ctx, plain) }()
+	select {
+	case err := <-result:
+		if err == nil || !strings.Contains(err.Error(), "check the TLS setting") {
+			t.Fatalf("plain text to a TLS port = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("plain text to a TLS port was still waiting 4 s after the test's deadline")
+	}
+
 	unreachable := Server{Host: "127.0.0.1", Port: 1, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}
 	err = Test(context.Background(), unreachable)
 	if err == nil {
@@ -544,6 +560,10 @@ func TestDownloadResumesAfterCancellation(t *testing.T) {
 		if server.fetchCount(id) != before[id] {
 			t.Fatalf("cached segment %s was fetched again on resume", id)
 		}
+	}
+	// The first report already counts the cached parts, so a restarted job never drops back to 0%.
+	if progress[0].CompletedSegments != len(cached) || progress[0].DownloadedBytes != int64(len(cached)*100) {
+		t.Fatalf("first resumed progress %+v, want the %d cached segments", progress[0], len(cached))
 	}
 	last := progress[len(progress)-1]
 	if last.CompletedSegments != len(ids) {

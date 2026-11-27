@@ -76,7 +76,19 @@ func Test(ctx context.Context, server Server) error {
 	}
 	tctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	if res := nntppool.TestProvider(tctx, providerFor(server, nil)); res.Err != nil {
+	provider := providerFor(server, nil)
+	provider.Factory = func(ctx context.Context) (net.Conn, error) {
+		conn, err := dial(ctx, server)
+		if err == nil {
+			// nntppool reads the greeting with no deadline, and a TLS port sent plain text never speaks, so the test's end closes the socket.
+			context.AfterFunc(tctx, func() { _ = conn.Close() })
+		}
+		return conn, err
+	}
+	if res := nntppool.TestProvider(tctx, provider); res.Err != nil {
+		if tctx.Err() != nil {
+			return fmt.Errorf("usenet: %s: the server did not answer (check the TLS setting and port)", server.Host)
+		}
 		return fmt.Errorf("usenet: %s: %w", server.Host, sanitizeProviderError("", res.Err))
 	}
 	return nil
@@ -105,13 +117,27 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 
 	state := &progressState{}
 	wanted := make(map[string]struct{})
+	for i := range files {
+		for _, s := range files[i].segments {
+			wanted[s.messageID] = struct{}{}
+		}
+	}
+	cached := loadCachedSegments(partsDir, wanted)
+	states := make([]*fileState, len(files))
 	var tasks []segmentTask
 	for i := range files {
+		states[i] = &fileState{index: i, nzb: &files[i]}
 		for _, s := range files[i].segments {
 			state.totalBytes += s.bytes
 			state.totalSegments++
-			tasks = append(tasks, segmentTask{file: i, messageID: s.messageID, number: s.number})
-			wanted[s.messageID] = struct{}{}
+			task := segmentTask{file: i, messageID: s.messageID, number: s.number}
+			// Verified parts from an earlier run count before the first report, so a resumed job never shows 0%.
+			if part, ok := cached[s.messageID]; ok && task.matches(part) && states[i].accept(part) == nil {
+				state.completed++
+				state.downloaded += part.PartSize
+				continue
+			}
+			tasks = append(tasks, task)
 		}
 	}
 	emit(onProgress, state.snapshot())
@@ -127,12 +153,6 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	}
 	defer closeClients(clients)
 
-	cached := loadCachedSegments(partsDir, wanted)
-	states := make([]*fileState, len(files))
-	for i := range files {
-		states[i] = &fileState{index: i, nzb: &files[i]}
-	}
-
 	taskCh := make(chan segmentTask)
 	resultCh := make(chan segmentResult)
 	var wg sync.WaitGroup
@@ -141,7 +161,7 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		order := append([]*nntppool.Client{clients[i]}, clients[:i]...)
 		order = append(order, clients[i+1:]...)
 		for range connectionCount(servers[i]) {
-			wg.Go(func() { worker(jobCtx, order, cfg.Limiter, partsDir, cached, taskCh, resultCh) })
+			wg.Go(func() { worker(jobCtx, order, cfg.Limiter, partsDir, taskCh, resultCh) })
 		}
 	}
 	go func() {
@@ -311,25 +331,29 @@ func providerFor(server Server, limiter *rate.Limiter) nntppool.Provider {
 
 // dialFactory returns a dialer, verified-TLS when enabled, that routes reads through the shared transfer limiter.
 func dialFactory(server Server, limiter *rate.Limiter) nntppool.ConnFactory {
-	address := net.JoinHostPort(server.Host, strconv.Itoa(server.Port))
 	return func(ctx context.Context) (net.Conn, error) {
-		// Bound dial and handshake so a silent server cannot pin a connection slot forever.
-		dialCtx, cancel := context.WithTimeout(ctx, providerAttemptTimeout)
-		defer cancel()
-		raw, err := (&net.Dialer{Timeout: providerAttemptTimeout}).DialContext(dialCtx, "tcp", address)
+		conn, err := dial(ctx, server)
 		if err != nil {
-			return nil, err
-		}
-		if !server.TLS {
-			return newLimitedConn(ctx, raw, limiter), nil
-		}
-		conn := tls.Client(raw, tlsConfigFor(server.Host))
-		if err := conn.HandshakeContext(dialCtx); err != nil {
-			_ = raw.Close()
 			return nil, err
 		}
 		return newLimitedConn(ctx, conn, limiter), nil
 	}
+}
+
+// dial connects with verified TLS when enabled, bounding dial and handshake so a silent server cannot pin a slot forever.
+func dial(ctx context.Context, server Server) (net.Conn, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, providerAttemptTimeout)
+	defer cancel()
+	raw, err := (&net.Dialer{Timeout: providerAttemptTimeout}).DialContext(dialCtx, "tcp", net.JoinHostPort(server.Host, strconv.Itoa(server.Port)))
+	if err != nil || !server.TLS {
+		return raw, err
+	}
+	conn := tls.Client(raw, tlsConfigFor(server.Host))
+	if err := conn.HandshakeContext(dialCtx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func connectionCount(server Server) int {

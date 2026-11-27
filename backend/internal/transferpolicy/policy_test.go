@@ -243,7 +243,7 @@ func TestEvaluatePercentAndKbpsLimits(t *testing.T) {
 		t.Fatalf("percent base limit = %+v", eff)
 	}
 	cfg.ScheduleEnabled = true
-	cfg.Windows = []Window{{ID: "day", Days: []int{1}, Start: "00:00", End: "00:00", Action: ActionLimited, Limit: Limit{Mode: ModePercent, Value: 10}}}
+	cfg.Windows = []Window{{ID: "day", Name: "day", Days: []int{1}, Start: "00:00", End: "00:00", Action: ActionLimited, Limit: Limit{Mode: ModePercent, Value: 10}}}
 	eff = Evaluate(cfg, fixed)
 	if eff.LimitBytesPerSecond != 1_250_000 || eff.Reason != `window "day" limits to 10% of 100 Mbps` {
 		t.Fatalf("percent window limit = %+v", eff)
@@ -335,7 +335,7 @@ func TestValidateRejects(t *testing.T) {
 		{"window id duplicate", func(c *Config) { c.Windows = append(c.Windows, c.Windows[0]) }, "not unique"},
 		{"same-day overlap", func(c *Config) {
 			c.Windows = append(c.Windows, Window{ID: "late", Days: []int{1}, Start: "07:00", End: "09:00", Action: ActionPaused})
-		}, "overlap"},
+		}, `windows "Window" and "Window 2" overlap`},
 		{"cross-midnight overlap", func(c *Config) {
 			c.Windows = []Window{
 				{ID: "night", Days: []int{0}, Start: "23:00", End: "02:00", Action: ActionPaused},
@@ -379,10 +379,30 @@ func TestEvaluateManualPauseOverridesSchedule(t *testing.T) {
 	}
 }
 
+// An unnamed window is saved without a name, so its label keeps following its position when an earlier window goes.
+func TestUnnamedWindowLabelFollowsPosition(t *testing.T) {
+	monday := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	cfg := Config{Timezone: "UTC", ScheduleEnabled: true, Windows: []Window{
+		{ID: "sunday", Days: []int{0}, Start: "00:00", End: "01:00", Action: ActionPaused},
+		{ID: "monday", Days: []int{1}, Start: "00:00", End: "00:00", Action: ActionPaused},
+	}}
+	for _, want := range []string{"Window 2", "Window 1"} {
+		saved, err := validate(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if eff := Evaluate(saved, monday); saved.Windows[len(saved.Windows)-1].Name != "" || eff.Reason != `window "`+want+`" is paused` {
+			t.Fatalf("saved %+v, reason %q, want %s", saved.Windows, eff.Reason, want)
+		}
+		cfg = saved
+		cfg.Windows = saved.Windows[1:]
+	}
+}
+
 func TestEvaluateOutsideSchedulePaused(t *testing.T) {
 	cfg := Config{
 		Timezone: "UTC", ScheduleEnabled: true, OutsideSchedule: OutsidePaused,
-		Windows: []Window{{ID: "w", Days: []int{1}, Start: "06:00", End: "08:00", Action: ActionFull}},
+		Windows: []Window{{ID: "w", Name: "w", Days: []int{1}, Start: "06:00", End: "08:00", Action: ActionFull}},
 	}
 	if eff := Evaluate(cfg, time.Date(2026, 10, 5, 5, 0, 0, 0, time.UTC)); !eff.Paused || eff.Reason != "outside schedule is paused" {
 		t.Fatalf("outside schedule = %+v", eff)

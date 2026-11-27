@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from '@/components/ui/toast'
-import { api, errorMessage, isActiveJob, type DownloadPolicySnapshot, type Job, type Release } from '@/lib/api'
+import { api, changedEvent, errorMessage, isActiveJob, type DownloadPolicySnapshot, type Job, type Release } from '@/lib/api'
 
 // Polls load() on the delay interval() picks from the latest data; refresh() restarts it and drops any response in flight.
 export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, interval: (data: T) => number, enabled = true) {
@@ -108,6 +108,12 @@ export function useDownloads(enabled = true) {
     (jobs) => (jobs.some(isActiveJob) ? 1500 : 5000),
     enabled,
   )
+
+  // A grab from a movie, series or album page changes the queue without going through this hook.
+  useEffect(() => {
+    window.addEventListener(changedEvent, refresh)
+    return () => window.removeEventListener(changedEvent, refresh)
+  }, [refresh])
 
   const apply = useCallback(
     (job: Job) => {

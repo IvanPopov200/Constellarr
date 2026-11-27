@@ -252,7 +252,7 @@ func checkOverlaps(windows []Window) error {
 		var clash error
 		forEachMinute(windows[i], func(minute int) {
 			if other := occupied[minute]; other != 0 && clash == nil {
-				clash = invalid("windows %q and %q overlap", windowLabel(windows[other-1]), windowLabel(windows[i]))
+				clash = invalid("windows %q and %q overlap", windowLabel(windows, &windows[other-1]), windowLabel(windows, &windows[i]))
 			}
 			occupied[minute] = int8(i + 1)
 		})
@@ -366,7 +366,7 @@ func (v verdict) effective(cfg Config) Effective {
 	case v.manual:
 		eff.Reason = "paused manually"
 	case v.window != nil:
-		name := windowLabel(*v.window)
+		name := windowLabel(cfg.Windows, v.window)
 		switch {
 		case v.paused:
 			eff.Reason = fmt.Sprintf("window %q is paused", name)
@@ -447,11 +447,14 @@ func limitLabel(limit Limit, mbps float64) string {
 	}
 }
 
-func windowLabel(window Window) string {
-	if window.Name != "" {
-		return window.Name
+// windowLabel names a window as the interface does: by its name, or by its current position when unnamed.
+func windowLabel(windows []Window, window *Window) string {
+	for i := range windows {
+		if &windows[i] == window && window.Name == "" {
+			return fmt.Sprintf("Window %d", i+1)
+		}
 	}
-	return window.ID
+	return window.Name
 }
 
 func formatFloat(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }

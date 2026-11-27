@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -87,11 +88,25 @@ type IndexerFailure struct {
 	Until   time.Time `json:"until,omitzero"`
 }
 
+// Error gives the wait rather than a clock time, which only the viewer can put in their own time zone.
 func (f IndexerFailure) Error() string {
-	if f.Until.IsZero() {
+	wait := time.Until(f.Until)
+	switch {
+	case f.Until.IsZero():
 		return f.Indexer + ": " + f.Reason
+	case wait >= 2*time.Hour:
+		return fmt.Sprintf("%s: %s, skipped for another %d h", f.Indexer, f.Reason, int(wait.Round(time.Hour).Hours()))
+	default:
+		return fmt.Sprintf("%s: %s, skipped for another %d min", f.Indexer, f.Reason, max(int(math.Ceil(wait.Minutes())), 1))
 	}
-	return fmt.Sprintf("%s: %s, next try at %s", f.Indexer, f.Reason, f.Until.Format(time.RFC3339))
+}
+
+// reason drops the "indexer <call>:" prefix, which names an internal request rather than anything a person can act on.
+func reason(err error) string {
+	if indexErr, ok := errors.AsType[*indexer.Error](err); ok {
+		return indexErr.Reason()
+	}
+	return err.Error()
 }
 
 type failureLog struct {
@@ -133,7 +148,7 @@ func (m *Manager) skipped(src source, limitsOnly bool) error {
 	}
 	reason := "rate limited"
 	if status.State != "rate-limited" {
-		reason = "failing (" + status.Error + ")"
+		reason = status.Error
 	}
 	return IndexerFailure{Indexer: src.Name, Reason: reason, Until: status.Until}
 }
@@ -169,7 +184,7 @@ func (m *Manager) record(id string, err error) {
 		m.health[id] = h
 	}
 	h.failures++
-	h.err = err.Error()
+	h.err = reason(err)
 	h.limited = indexErr.RateLimited()
 	// Request limits wait for Retry-After or an hour; other failures double the wait.
 	wait := min(time.Minute<<min(h.failures-1, 6), maxFailureWait)
@@ -205,7 +220,7 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 			m.record(src.ID, err)
 			results[i] = items
 			if err != nil {
-				failures[i] = IndexerFailure{Indexer: src.Name, Reason: err.Error()}
+				failures[i] = IndexerFailure{Indexer: src.Name, Reason: reason(err)}
 			}
 		})
 	}
@@ -326,7 +341,7 @@ func (m *Manager) TestIndexers(ctx context.Context) error {
 			err := src.client.Test(ctx)
 			m.record(src.ID, err)
 			if err != nil {
-				failures[i] = fmt.Errorf("%s: %w", src.Name, err)
+				failures[i] = fmt.Errorf("%s: %s", src.Name, reason(err))
 			}
 		})
 	}
@@ -353,7 +368,10 @@ func (m *Manager) TestIndexer(ctx context.Context, item Indexer) error {
 	if saved.ID != "" && saved.URL == item.URL && saved.APIKey == key {
 		m.record(saved.ID, err)
 	}
-	return err
+	if err != nil {
+		return errors.New(reason(err))
+	}
+	return nil
 }
 
 // TestServers logs in to every enabled news server.

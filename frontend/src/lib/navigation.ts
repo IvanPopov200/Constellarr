@@ -111,6 +111,12 @@ export function itemLink(route: 'movies' | 'tv-shows' | 'music', id: string) {
   return `#${route}?open=${encodeURIComponent(id)}`
 }
 
+// Where a download's movie, series, or album lives, so its page can offer another release.
+export function jobLinkHref(link: { mediaType: 'movie' | 'tv' | 'music'; libraryId: string }) {
+  if (link.mediaType === 'music') return `#music?album=${encodeURIComponent(link.libraryId)}`
+  return itemLink(link.mediaType === 'movie' ? 'movies' : 'tv-shows', link.libraryId)
+}
+
 export function readRouteQuery() {
   return new URLSearchParams(window.location.hash.split('?')[1] ?? '')
 }
