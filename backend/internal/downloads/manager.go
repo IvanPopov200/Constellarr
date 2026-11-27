@@ -79,6 +79,8 @@ type Job struct {
 	Error           string       `json:"error,omitempty"`
 	Files           []OutputFile `json:"files"`
 	Link            *Link        `json:"link,omitempty"`
+	// Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
+	Replaced bool `json:"replaced,omitempty"`
 }
 
 // Link is the library item a job was grabbed for; Poster is a local artwork URL when one exists.

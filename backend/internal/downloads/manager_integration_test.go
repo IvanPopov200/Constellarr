@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -313,6 +314,26 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	}
 	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 51 || listed[50].ID != first.ID {
 		t.Fatalf("first page = %d jobs, %v; want 50 finished jobs and the older failure", len(listed), err)
+	}
+	// A newer grab for the same movie replaces the failure, and dismissing it lets it age out too.
+	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m1', '{}');
+		INSERT INTO movie_acquisitions (job_id, movie_id) VALUES ($1, 'm1'), ('extra-job-00', 'm1')`, pgx.QueryExecModeSimpleProtocol, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 50 || slices.ContainsFunc(listed, func(job downloads.Job) bool { return job.ID == first.ID }) {
+		t.Fatalf("first page = %d jobs, %v; want the replaced failure to age out", len(listed), err)
+	}
+	if older, err = restarted.List(ctx, "usenet", 50, listed[49].ID); err != nil || older[len(older)-1].ID != first.ID || !older[len(older)-1].Replaced {
+		t.Fatalf("older page = %+v, %v; want the failure marked replaced", older, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM movie_acquisitions`); err != nil {
+		t.Fatal(err)
+	}
+	if dismissed, err := restarted.Cancel(ctx, first.ID); err != nil || dismissed.Status != "cancelled" {
+		t.Fatalf("dismiss failure = %+v, %v", dismissed, err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 50 {
+		t.Fatalf("first page = %d jobs, %v; want the dismissed failure to age out", len(listed), err)
 	}
 	if _, err := restarted.List(ctx, "usenet", 50, "missing-job"); !errors.Is(err, downloads.ErrInvalid) {
 		t.Fatalf("List before an unknown job = %v, want ErrInvalid", err)

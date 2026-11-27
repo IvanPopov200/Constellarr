@@ -111,8 +111,19 @@ const linkJoin = `LEFT JOIN LATERAL (
 	LIMIT 1
 ) link ON true`
 
-// listJobs returns every unfinished or failed job of the protocol and one page of finished ones, latest finished first.
-// Failures stay until retried so summaries never lose them; a before cursor pages further back through finished jobs only.
+// replaced is true for a failure whose movie, album, or episodes were grabbed again later; the newer download speaks for them.
+const replaced = `(downloads.status = 'failed' AND EXISTS (
+	SELECT 1 FROM movie_acquisitions a JOIN movie_acquisitions b ON b.movie_id = a.movie_id JOIN downloads n ON n.id = b.job_id
+	WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at
+	UNION ALL
+	SELECT 1 FROM music_acquisitions a JOIN music_acquisitions b ON b.album_id = a.album_id JOIN downloads n ON n.id = b.job_id
+	WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at
+	UNION ALL
+	SELECT 1 FROM tv_acquisitions a JOIN tv_acquisitions b ON b.series_id = a.series_id AND (b.release->'episodeIds') @> (a.release->'episodeIds')
+	JOIN downloads n ON n.id = b.job_id WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at))`
+
+// listJobs returns every unfinished or unresolved failed job of the protocol and one page of finished ones, latest finished first.
+// A failure stays until it is retried, dismissed, or replaced; a before cursor pages further back through finished jobs only.
 func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limit int, before string) ([]Job, error) {
 	if before != "" {
 		var known bool
@@ -123,9 +134,9 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 			return nil, fmt.Errorf("%w: before must be the ID of a finished download", ErrInvalid)
 		}
 	}
-	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+linkColumns+` FROM downloads `+linkJoin+`
+	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+replaced+`, `+linkColumns+` FROM downloads `+linkJoin+`
 		WHERE downloads.id IN (
-			SELECT id FROM downloads WHERE protocol = $1 AND (finished_at IS NULL OR status = 'failed') AND $3 = ''
+			SELECT id FROM downloads WHERE protocol = $1 AND (finished_at IS NULL OR (status = 'failed' AND NOT `+replaced+`)) AND $3 = ''
 			UNION ALL
 			(SELECT id FROM downloads WHERE protocol = $1 AND finished_at IS NOT NULL
 			 AND ($3 = '' OR (finished_at, id) < (SELECT finished_at, id FROM downloads WHERE id = $3))
@@ -139,7 +150,8 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 	for rows.Next() {
 		var link Link
 		var episodes []byte
-		job, err := scanJob(rows, &link.MediaType, &link.LibraryID, &link.Title, &link.Artist, &link.Year, &link.Poster, &episodes)
+		var replaced bool
+		job, err := scanJob(rows, &replaced, &link.MediaType, &link.LibraryID, &link.Title, &link.Artist, &link.Year, &link.Poster, &episodes)
 		if err == nil {
 			err = json.Unmarshal(episodes, &link.Episodes)
 		}
@@ -149,6 +161,7 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 		if link.MediaType != "" {
 			job.Link = &link
 		}
+		job.Replaced = replaced
 		jobs = append(jobs, job)
 	}
 	if err := rows.Err(); err != nil {
@@ -336,11 +349,11 @@ func (m *Manager) resumeJob(ctx context.Context, q querier, id string) (Job, err
 	return job, nil
 }
 
-// cancelJob stops a job without touching its files, cache, or history.
+// cancelJob stops a job, or dismisses a failed one, without touching its files, cache, or history.
 func (m *Manager) cancelJob(ctx context.Context, q querier, id string) (Job, error) {
 	job, err := scanJob(q.QueryRow(ctx,
 		`UPDATE downloads SET status = $2, pause_reason = '', error = '', updated_at = now()
-		 WHERE id = $1 AND status IN ('queued', 'paused', 'downloading', 'verifying', 'repairing', 'extracting')
+		 WHERE id = $1 AND status IN ('queued', 'paused', 'downloading', 'verifying', 'repairing', 'extracting', 'failed')
 		 RETURNING `+jobColumns,
 		id, statusCancelled))
 	if errors.Is(err, pgx.ErrNoRows) {
