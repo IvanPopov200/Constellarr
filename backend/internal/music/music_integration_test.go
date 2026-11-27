@@ -446,6 +446,9 @@ func TestMusicImportFailureStopsAfterBoundedRetries(t *testing.T) {
 			t.Fatalf("attempt %d imported an ambiguous release", attempt+1)
 		}
 	}
+	if _, err := env.service.SyncDownloads(ctx); err != nil {
+		t.Fatalf("an abandoned import was tried again: %v", err)
+	}
 	acquisitions, err := env.service.Store.AcquisitionsFor(ctx, album.ID)
 	if err != nil || len(acquisitions) != 1 {
 		t.Fatalf("acquisitions = %+v, %v", acquisitions, err)

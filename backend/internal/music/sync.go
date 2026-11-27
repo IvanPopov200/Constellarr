@@ -64,6 +64,10 @@ func (s *Service) syncAcquisition(ctx context.Context, cfg Config, acquisition A
 	}
 	switch job.Status {
 	case "completed":
+		// An import that already used up its attempts waits for a new grab instead of failing every pass.
+		if acquisition.Status == "failed" && acquisition.Attempts >= maxImportAttempts {
+			return 0, nil
+		}
 		return s.importCompleted(ctx, cfg, album, job, acquisition)
 	case "failed":
 		if acquisition.Status == "failed" {
