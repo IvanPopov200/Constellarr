@@ -91,6 +91,8 @@ export type Job = {
   files: OutputFile[]
   // The movie, episodes or album the job was grabbed for; absent for a release added by hand.
   link?: JobLink
+  // A failure whose title was grabbed again later; the newer download speaks for it.
+  replaced?: boolean
 }
 
 export type JobLink = {
@@ -166,6 +168,11 @@ export function errorMessage(cause: unknown) {
 
 export function isActiveJob(job: Job) {
   return job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled'
+}
+
+// A failure that still needs a retry, another release, or dismissal; badges and Home count only these.
+export function needsAttention(job: { status: string; replaced?: boolean }) {
+  return job.status === 'failed' && !job.replaced
 }
 
 // Work that is running now: what "active" means on badges and in System health; queued and paused jobs wait.

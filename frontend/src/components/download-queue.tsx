@@ -13,7 +13,7 @@ import { api, downloadPage, errorMessage, isActiveJob, type Job, type JobLink, t
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
-import { itemLink } from '@/lib/navigation'
+import { jobLinkHref } from '@/lib/navigation'
 import { holdFocus, usePolicy, useRowAction } from '@/lib/use-downloads'
 
 const stages: Record<JobStatus, { label: string; tone: Tone }> = {
@@ -95,11 +95,6 @@ function linkLabel(link: JobLink) {
   return `${link.title} · ${code}`
 }
 
-function linkHref(link: JobLink) {
-  if (link.mediaType === 'music') return `#music?album=${encodeURIComponent(link.libraryId)}`
-  return itemLink(link.mediaType === 'movie' ? 'movies' : 'tv-shows', link.libraryId)
-}
-
 function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job; rate?: number; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
   const [pending, run] = useRowAction(job.id)
   const active = isActiveJob(job)
@@ -107,9 +102,10 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
   const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
-  const stage = waiting ? { label: 'Held', tone: 'muted' as const } : stages[job.status]
+  const stage = waiting ? { label: 'Held', tone: 'muted' as const } : job.replaced ? { label: 'Failed', tone: 'quiet' as const } : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
   const notice = job.error ? failureText(job.error) : null
+  const failed = job.status === 'failed' && !job.replaced
 
   const parts =
     job.status === 'downloading' && !waiting
@@ -122,7 +118,7 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
             ? [`${percent}%`, job.pauseReason === 'manual' && 'by you']
             : active
               ? [`added ${formatAge(job.createdAt)}`]
-              : [formatAge(job.updatedAt), job.files.length > 0 && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
+              : [formatAge(job.updatedAt), job.replaced && 'a newer download replaced it', job.files.length > 0 && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
 
   const link = job.link
   return (
@@ -133,7 +129,7 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
       subtitle={link && job.title}
       poster={
         link && (
-          <a href={linkHref(link)} aria-label={`Open ${link.title}`} className="block rounded-[4px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <a href={jobLinkHref(link)} aria-label={`Open ${link.title}`} className="block rounded-[4px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <Poster src={link.poster} title={link.title} kind={link.mediaType} width={32} className={`w-8 rounded-[4px] ring-1 ring-foreground/[0.06] ${link.mediaType === 'music' ? 'aspect-square' : 'aspect-[2/3]'}`} />
           </a>
         )
@@ -174,16 +170,18 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
                 }}
               />
             )}
-            {job.status === 'failed' && link && (
-              <Button asChild size="sm" variant="outline" className="max-sm:size-11 max-sm:p-0">
-                <a href={linkHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`} title="Choose another release">
+            {failed && link && (
+              <Button asChild size="icon-sm" variant="ghost" className="pointer-coarse:size-11">
+                <a href={jobLinkHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`} title="Choose another release">
                   <SearchIcon aria-hidden="true" />
-                  <span className="max-sm:hidden">Choose another release</span>
                 </a>
               </Button>
             )}
-            {(job.status === 'failed' || job.status === 'cancelled') && (
+            {(failed || job.status === 'cancelled') && (
               <RowAction label="Retry" icon={RotateCwIcon} busy={pending === 'retry'} onClick={() => void run('retry', () => actions.onRetry(job), 'Download queued again')} />
+            )}
+            {failed && actions.onCancel && (
+              <RowAction label="Dismiss failure" icon={XIcon} busy={pending === 'dismiss'} onClick={() => void run('dismiss', () => actions.onCancel!(job), 'Failure dismissed')} />
             )}
           </>
         )

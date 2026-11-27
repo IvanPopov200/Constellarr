@@ -237,6 +237,8 @@ Pause, resume, or cancel jobs from the queue. Resuming or retrying a job reuses
 verified article parts, and its progress starts from them rather than from zero.
 A release missing articles without enough repair data fails the same way on every
 retry, so a failed job grabbed for the library also offers **Choose another release**.
+A failure counts on the Downloads badge and Home until it is retried or dismissed,
+or until a newer download is grabbed for the same movie, album, or episodes.
 "Active" on the Downloads badge and in System Health counts running work only;
 the queue lists queued and paused jobs too. Paused and cancelled jobs stay stopped after restarts, while
 interrupted active jobs recover automatically.
@@ -355,9 +357,11 @@ liveness. `GET` and `PUT /api/v1/settings` read and save the indexer and news se
 `POST /api/v1/sources/test` tests every saved source, or one submitted `indexer` or
 `server` without saving it.
 `/api/v1/sources`, `/releases`, and `/downloads` expose the first
-workflow. `GET /api/v1/downloads` returns every unfinished or failed job plus the most recently
+workflow. `GET /api/v1/downloads` returns every unfinished job and unresolved failure plus the most recently
 finished ones (`limit`, default 50, at most 200), ordered by `finishedAt`, so a failure
-stays visible until it is retried however many jobs finish after it; `before=<finished job id>` pages further back
+stays visible however many jobs finish after it. A failure is resolved by a retry, by
+`POST /api/v1/downloads/{id}/cancel`, which dismisses it, or by a newer grab for the same
+library item, which marks it `replaced`; `before=<finished job id>` pages further back
 through finished jobs, and `protocol=usenet|torrent` (default `usenet`) selects
 the queue. Each job grabbed for the library carries a `link` naming the movie,
 series episodes, or album, its title, and a local artwork URL. Errors come back as

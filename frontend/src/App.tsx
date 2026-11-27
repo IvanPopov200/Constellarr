@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
-import { isRunningJob } from '@/lib/api'
+import { isRunningJob, needsAttention } from '@/lib/api'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { useDownloads } from '@/lib/use-downloads'
 
@@ -107,7 +107,7 @@ function App() {
     const all = [...(jobs ?? []), ...(torrents ?? [])]
     // Counts running work the way System health does, so the badge and that page agree.
     const active = (jobs ?? []).filter(isRunningJob).length + (torrents ?? []).filter((torrent) => torrent.status === 'checking' || torrent.status === 'downloading').length
-    return { downloads: { active, failed: all.filter((job) => job.status === 'failed').length } }
+    return { downloads: { active, failed: all.filter(needsAttention).length } }
   }, [jobs, torrents])
 
   const subtitleTarget = useMemo(() => {

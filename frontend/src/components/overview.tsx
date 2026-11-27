@@ -9,13 +9,13 @@ import { PosterCard } from '@/components/ui/media'
 import { PageHeader, SectionHeader } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
 import { toast } from '@/components/ui/toast'
-import { api, errorMessage, isActiveJob, type Job } from '@/lib/api'
+import { api, errorMessage, isActiveJob, needsAttention, type Job } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, isoDay, requestState } from '@/lib/discovery-api'
 import { formatBytes } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { itemLink } from '@/lib/navigation'
+import { itemLink, jobLinkHref } from '@/lib/navigation'
 import { downloadStarted, storageChosen } from '@/lib/setup'
 import type { TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
@@ -318,11 +318,20 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   const attention: Attention[] = []
   if (canDownloads && effective?.held) attention.push({ id: 'disk', title: 'Downloads paused for disk space', detail: sentence(effective.reason), leading: mark(HardDriveIcon, 'text-signal'), href: '#usenet' })
-  const failed = canDownloads ? (jobs ?? []).filter((job) => job.status === 'failed') : []
+  const failed = canDownloads ? (jobs ?? []).filter(needsAttention) : []
   for (const job of failed.slice(0, 3)) {
     const match = matchRelease(job.title, movieList, seriesList)
     const title = [match.title, match.detail].filter(Boolean).join(' · ')
-    attention.push({ id: job.id, title, detail: failureReason(job.error ?? ''), leading: thumb(match), href: '#usenet', trailing: can('downloads.write') ? <RetryButton job={job} title={title} onRetry={onRetry} /> : undefined })
+    // Missing articles without enough repair data fail the same way again, so the title's page offers another release.
+    const another = job.link && /missing segment/.test(job.error ?? '') ? jobLinkHref(job.link) : ''
+    const trailing = !can('downloads.write') ? undefined : another ? (
+      <Button asChild size="sm" variant="outline">
+        <a href={another} aria-label={`Choose another release for ${title}`}>Choose release</a>
+      </Button>
+    ) : (
+      <RetryButton job={job} title={title} onRetry={onRetry} />
+    )
+    attention.push({ id: job.id, title, detail: failureReason(job.error ?? ''), leading: thumb(match), href: another || '#usenet', trailing })
   }
   if (failed.length > 3) attention.push({ id: 'failed-more', title: `${plural(failed.length - 3, 'more failed download')}`, detail: 'Open the download queue to retry them or choose another release.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#usenet' })
   const failedTorrents = (torrents ?? []).filter((torrent) => torrent.status === 'failed').length
