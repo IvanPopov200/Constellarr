@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -57,5 +58,29 @@ func TestDownloadPreflightStopsBeforeTransferAndAssembly(t *testing.T) {
 	}
 	if fetched := server.fetchCount(ids[0]) + server.fetchCount(ids[1]); fetched != 2 {
 		t.Fatalf("resumed download fetched %d articles in total, want 2", fetched)
+	}
+}
+
+// A disk that fills during assembly must surface as ENOSPC so the download waits for space instead of failing.
+func TestAssemblyKeepsDiskFullError(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("needs /dev/full to simulate a full disk")
+	}
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+	content := pattern(100)
+	server := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", map[string][]byte{
+		"f1@test": yencPart(t, "full.bin", content, 1, 1, 0, 100),
+	})
+	nzb := buildNZB(nzbSpec{subject: `[1/1] "full.bin" yEnc (1/1)`, ids: []string{"f1@test"}})
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, cacheDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/full", filepath.Join(dir, cacheDirName, "out-"+hashed("full.bin")+".tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Download(context.Background(), nzb, dir, testConfig(server, 1), nil); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("Download onto a full disk = %v, want ENOSPC", err)
 	}
 }

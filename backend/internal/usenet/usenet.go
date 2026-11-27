@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/javi11/nntppool/v5"
@@ -240,6 +241,9 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 		}
 		names[key] = st.index
 		path, err := assembleFile(dir, partsDir, st)
+		if errors.Is(err, syscall.ENOSPC) {
+			return result, fmt.Errorf("usenet: assemble %q: %w", st.name, err)
+		}
 		if err != nil {
 			failed = append(failed, st.name)
 			reasons = append(reasons, err.Error())
