@@ -431,3 +431,31 @@ func TestMoviePosterURLsHideMetadataKey(t *testing.T) {
 		}
 	}
 }
+
+func TestMoviePosterServesCachedThumbnails(t *testing.T) {
+	clearProviderEnvironment(t)
+	_, manager, service, handler := movieEnvironment(t, downloads.Config{Directory: t.TempDir()})
+	var poster bytes.Buffer
+	if err := png.Encode(&poster, image.NewRGBA(image.Rect(0, 0, 300, 450))); err != nil {
+		t.Fatal(err)
+	}
+	upstream := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(poster.Bytes()) })
+	t.Setenv("OMDB_POSTER_URL", upstream.URL)
+	saveProviderConfig(t, service, upstream.URL)
+
+	for range 2 {
+		thumb := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w=80", "", nil)
+		config, err := jpeg.DecodeConfig(thumb.Body)
+		if thumb.Code != http.StatusOK || thumb.Header().Get("Content-Type") != "image/jpeg" || err != nil || config.Width != 96 || config.Height != 144 {
+			t.Fatalf("thumbnail = %d %q %+v %v; want a 96x144 JPEG", thumb.Code, thumb.Header().Get("Content-Type"), config, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(manager.Config().Directory, "posters", "tt0133093.w96.jpg")); err != nil || upstream.count() != 1 {
+		t.Fatalf("thumbnail cache = %v with %d provider requests; want one cached file and one request", err, upstream.count())
+	}
+	for _, width := range []string{"1000", "wide"} {
+		if original := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w="+width, "", nil); !bytes.Equal(original.Body.Bytes(), poster.Bytes()) {
+			t.Fatalf("w=%s served %d bytes; want the original poster", width, original.Body.Len())
+		}
+	}
+}

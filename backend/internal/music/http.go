@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/thumbnail"
 )
 
 const maxMusicBodyBytes = 1 << 20
@@ -134,16 +135,21 @@ func (s *Service) Register(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		data, contentType, err := s.Cover(r.Context(), id)
+		cache, err := s.CoverCache()
 		if err != nil {
 			respond(w, 0, nil, err)
 			return
 		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Cache-Control", "private, max-age=86400")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
+		defer cache.Close()
+		file, err := s.Cover(r.Context(), cache, id)
+		if err != nil {
+			respond(w, 0, nil, err)
+			return
+		}
+		defer file.Close()
+		if !thumbnail.Serve(w, r, file, cache, id) {
+			respond(w, 0, nil, errCoverUnavailable)
+		}
 	})
 
 	mux.HandleFunc("GET /api/v1/music/history", func(w http.ResponseWriter, r *http.Request) {
