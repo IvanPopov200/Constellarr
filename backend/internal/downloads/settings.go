@@ -57,35 +57,37 @@ func (m *Manager) UpdateSettings(ctx context.Context, update SettingsUpdate) err
 }
 
 // AddIndexer saves an indexer, or only the key of the one with the same URL so repeated imports keep the user's edits.
-func (m *Manager) AddIndexer(ctx context.Context, item Indexer) error {
-	return m.editSettings(ctx, func(current Config) SettingsUpdate {
+func (m *Manager) AddIndexer(ctx context.Context, item Indexer) (added bool, err error) {
+	err = m.editSettings(ctx, func(current Config) SettingsUpdate {
 		same := func(saved Indexer) bool {
 			return strings.EqualFold(strings.TrimRight(saved.URL, "/"), strings.TrimRight(strings.TrimSpace(item.URL), "/"))
 		}
 		update := SettingsUpdate{Indexers: slices.Clone(current.Indexers), Servers: slices.Clone(current.Usenet.Servers)}
 		if i := slices.IndexFunc(update.Indexers, same); i >= 0 {
-			update.Indexers[i].APIKey = item.APIKey
+			update.Indexers[i].APIKey, added = item.APIKey, false
 		} else {
-			item.ID, update.Indexers = "", append(update.Indexers, item)
+			item.ID, update.Indexers, added = "", append(update.Indexers, item), true
 		}
 		return update
 	})
+	return added, err
 }
 
 // AddServer saves a news server, or only the password of the one with the same host, port, and username.
-func (m *Manager) AddServer(ctx context.Context, server usenet.Server) error {
-	return m.editSettings(ctx, func(current Config) SettingsUpdate {
+func (m *Manager) AddServer(ctx context.Context, server usenet.Server) (added bool, err error) {
+	err = m.editSettings(ctx, func(current Config) SettingsUpdate {
 		same := func(saved usenet.Server) bool {
 			return strings.EqualFold(saved.Host, strings.TrimSpace(server.Host)) && saved.Port == server.Port && saved.Username == strings.TrimSpace(server.Username)
 		}
 		update := SettingsUpdate{Indexers: slices.Clone(current.Indexers), Servers: slices.Clone(current.Usenet.Servers)}
 		if i := slices.IndexFunc(update.Servers, same); i >= 0 {
-			update.Servers[i].Password = server.Password
+			update.Servers[i].Password, added = server.Password, false
 		} else {
-			server.ID, update.Servers = "", append(update.Servers, server)
+			server.ID, update.Servers, added = "", append(update.Servers, server), true
 		}
 		return update
 	})
+	return added, err
 }
 
 // editSettings serializes load-merge-save across instances so blank secrets cannot roll back rotations.

@@ -1125,8 +1125,12 @@ func (s *Service) applyIndexer(ctx context.Context, item PlanItem, input ApplyIn
 	if !ok {
 		return itemFailed, errMissingCredentials.Error()
 	}
-	if err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: secret.APIKey, Enabled: true}); err != nil {
+	added, err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: secret.APIKey, Enabled: true})
+	if err != nil {
 		return itemFailed, err.Error()
+	}
+	if !added {
+		return itemDone, fmt.Sprintf("indexer %s was already configured; its API key was refreshed", secret.Name)
 	}
 	return itemDone, fmt.Sprintf("indexer %s added", secret.Name)
 }
@@ -1151,8 +1155,12 @@ func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, re
 		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: secret.Username,
 		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: true,
 	}
-	if err := s.downloads.AddServer(ctx, server); err != nil {
+	added, err := s.downloads.AddServer(ctx, server)
+	if err != nil {
 		return itemFailed, err.Error()
+	}
+	if !added {
+		return itemDone, fmt.Sprintf("%s news server %s was already configured; its password was refreshed", planned.Source, secret.Host)
 	}
 	role := "primary"
 	if server.Backup {
