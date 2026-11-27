@@ -3,14 +3,17 @@ package indexer
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/xml"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -56,15 +59,30 @@ func (e *Error) RateLimited() bool {
 }
 
 func (e *Error) Error() string {
+	return "indexer " + e.Op + ": " + e.Reason()
+}
+
+// Reason says what went wrong without naming the call; the server's own description stays out because it can echo request details.
+func (e *Error) Reason() string {
 	switch {
 	case e.RateLimited():
-		return "indexer " + e.Op + ": request limit reached"
+		return "request limit reached"
+	case e.Code == 100:
+		return "the indexer rejected the API key; check the key"
+	case e.Code == 101:
+		return "the indexer account is suspended"
+	case e.Code == 102:
+		return "the account is not allowed to use the indexer's API"
+	case e.Code == 910:
+		return "the indexer's API is turned off"
 	case e.Code != 0:
-		return "indexer " + e.Op + ": API error " + strconv.Itoa(e.Code)
+		return "API error " + strconv.Itoa(e.Code)
+	case e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden:
+		return "the indexer rejected the API key (HTTP status " + strconv.Itoa(e.Status) + "); check the key"
 	case e.Status != 0:
-		return "indexer " + e.Op + ": HTTP status " + strconv.Itoa(e.Status)
+		return "HTTP status " + strconv.Itoa(e.Status)
 	default:
-		return "indexer " + e.Op + ": " + e.Kind
+		return e.Kind
 	}
 }
 
@@ -292,11 +310,7 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, maxBytes
 		if errors.Is(err, errCrossOriginRedirect) {
 			return nil, &Error{Op: op, Kind: "cross-origin redirect"}
 		}
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) && urlErr.Timeout() {
-			return nil, &Error{Op: op, Kind: "timed out"}
-		}
-		return nil, &Error{Op: op, Kind: "request failed"}
+		return nil, &Error{Op: op, Kind: transportFailure(err)}
 	}
 	defer resp.Body.Close()
 
@@ -367,6 +381,25 @@ func apiError(op string, attrs map[string]string) *Error {
 		kind = "rate limited"
 	}
 	return &Error{Op: op, Kind: kind, Code: code}
+}
+
+// transportFailure names the cause without the *url.Error text, which contains the request URL and its API key.
+func transportFailure(err error) string {
+	var urlErr *url.Error
+	var dnsErr *net.DNSError
+	var certErr *tls.CertificateVerificationError
+	switch {
+	case errors.As(err, &urlErr) && urlErr.Timeout():
+		return "timed out"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.As(err, &dnsErr):
+		return "host not found"
+	case errors.As(err, &certErr):
+		return "certificate not trusted"
+	default:
+		return "request failed"
+	}
 }
 
 // retryAfter accepts delta seconds or an HTTP date, the two forms RFC 9110 allows.

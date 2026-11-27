@@ -374,8 +374,8 @@ func TestSearchFansOutAndBacksOffRateLimitedIndexers(t *testing.T) {
 	}
 	releases, failures := search()
 	// A partial failure still answers, and names each indexer that failed and why.
-	if !strings.Contains(failures, `{"indexer":"Limited","error":"indexer search: request limit reached"}`) ||
-		!strings.Contains(failures, `{"indexer":"Capped","error":"indexer search: request limit reached"}`) || strings.Contains(failures, "First") {
+	if !strings.Contains(failures, `{"indexer":"Limited","error":"request limit reached"}`) ||
+		!strings.Contains(failures, `{"indexer":"Capped","error":"request limit reached"}`) || strings.Contains(failures, "First") {
 		t.Fatalf("partial failures = %s", failures)
 	}
 	var summary []string
@@ -450,16 +450,23 @@ func TestSearchFansOutAndBacksOffRateLimitedIndexers(t *testing.T) {
 		t.Fatal(err)
 	}
 	onlyHandler := api.New(pool, api.Services{Downloads: only})
-	status, raw = request(t, onlyHandler, http.MethodGet, "/api/v1/releases?q=release", "", nil)
-	if status != http.StatusBadGateway || !strings.Contains(string(raw), "Capped: indexer search: request limit reached") || !strings.Contains(string(raw), "Wrong key: indexer search: API error 100") {
-		t.Fatalf("all-failed search: status %d, body %s", status, raw)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/releases?q=release", nil)
+	req.Host = "localhost"
+	recorder := httptest.NewRecorder()
+	onlyHandler.ServeHTTP(recorder, req)
+	if raw := recorder.Body.String(); recorder.Code != http.StatusBadGateway || !strings.Contains(raw, "Capped: request limit reached") || !strings.Contains(raw, "Wrong key: the indexer rejected the API key") {
+		t.Fatalf("all-failed search: status %d, body %s", recorder.Code, raw)
+	}
+	// The structured failures also go out with the error, so clients can show each retry time in the viewer's own zone.
+	if failures, _ := url.PathUnescape(recorder.Header().Get("X-Indexer-Failures")); !strings.Contains(failures, `"indexer":"Capped"`) || !strings.Contains(failures, `"indexer":"Wrong key"`) {
+		t.Fatalf("all-failed search failures header = %q", failures)
 	}
 
 	// A short failure backoff does not block a grab, which still asks the indexer.
 	saved := only.Config().Indexers
 	before := firstCalls.Load()
 	status, raw = request(t, onlyHandler, http.MethodPost, "/api/v1/downloads", `{"releaseId":"nzb_`+saved[1].ID+`_x","title":"X"}`, nil)
-	if status != http.StatusBadGateway || !strings.Contains(string(raw), "API error 100") || firstCalls.Load() != before+1 {
+	if status != http.StatusBadGateway || !strings.Contains(string(raw), "rejected the API key") || firstCalls.Load() != before+1 {
 		t.Fatalf("grab from a failing indexer: status %d, body %s", status, raw)
 	}
 
@@ -606,7 +613,7 @@ func TestSourceTestsUseSubmittedValuesAndSavedSecrets(t *testing.T) {
 	if got := test(`{"indexer": {"id": "default", "url": "` + unsaved.URL + `", "apiKey": ""}}`); got.Indexer.OK || !strings.Contains(got.Indexer.Error, "again") || unsavedCalls.Load() != 1 {
 		t.Fatalf("the saved key was offered to a new address: %+v", got.Indexer)
 	}
-	if got := test(`{"indexer": {"url": "` + saved.URL + `", "apiKey": "wrong"}}`); got.Indexer.OK || !strings.Contains(got.Indexer.Error, "API error 100") {
+	if got := test(`{"indexer": {"url": "` + saved.URL + `", "apiKey": "wrong"}}`); got.Indexer.OK || got.Indexer.Error != "the indexer rejected the API key; check the key" {
 		t.Fatalf("wrong key = %+v", got.Indexer)
 	}
 	server := fmt.Sprintf(`"host": "127.0.0.1", "port": %d, "tls": false, "username": "news-user", "connections": 1`, port)
