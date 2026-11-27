@@ -89,6 +89,12 @@ const presets: { label: string; outside: 'normal' | 'paused'; window: Omit<Downl
   { label: 'Limit during work hours', outside: 'normal', window: { name: 'Work hours', days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00', action: 'limited', limit: { mode: 'kbps', value: mibPerSecondToKib(2) } } },
 ]
 
+// A new window fills the time after the last one, so adding it never starts as an exact overlap.
+function nextWindow(last?: DownloadWindow): DownloadWindow {
+  const timing = last ? { days: [...last.days], start: last.end, end: last.start } : { days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }
+  return { id: newWindowId(), name: '', ...timing, action: 'paused', limit: unlimited }
+}
+
 function cloneConfig(config: DownloadPolicyConfig): DownloadPolicyConfig {
   return { ...config, limit: { ...config.limit }, windows: config.windows.map((window) => ({ ...window, days: [...window.days], limit: { ...window.limit } })) }
 }
@@ -488,7 +494,7 @@ function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: Download
                   size="sm"
                   variant="ghost"
                   className="-ml-3 justify-self-start"
-                  onClick={() => addWindows([{ id: newWindowId(), name: '', days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00', action: 'paused', limit: unlimited }])}
+                  onClick={() => addWindows([nextWindow(draft.windows.at(-1))])}
                 >
                   <PlusIcon data-icon="inline-start" aria-hidden="true" />
                   Add window
