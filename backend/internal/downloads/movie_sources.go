@@ -48,11 +48,13 @@ func (m *Manager) openLibraryFile(ctx context.Context, id, name string) (*os.Fil
 }
 
 func (m *Manager) RSS(ctx context.Context) ([]indexer.Release, error) {
-	client := m.indexerClient()
-	if client == nil {
-		return nil, ErrNotConfigured
-	}
-	return client.RSS(ctx)
+	return m.rssMedia(ctx, func() ([]indexer.Release, error) {
+		client := m.indexerClient()
+		if client == nil {
+			return nil, ErrNotConfigured
+		}
+		return client.RSS(ctx)
+	})
 }
 
 func (m *Manager) UnlinkedMovies(ctx context.Context) ([]Job, error) {

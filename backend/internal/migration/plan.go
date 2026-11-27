@@ -350,6 +350,10 @@ type TorrentTransfer struct {
 	UploadRatio  float64           `json:"uploadRatio"`
 	AddedAt      time.Time         `json:"addedAt"`
 	Finished     bool              `json:"finished"`
+	Private      bool              `json:"private,omitempty"`
+	// The torrent's own Transmission seed limits, with unlimited as the largest value; nil follows the session settings.
+	SeedRatioLimit  *float64 `json:"seedRatioLimit,omitempty"`
+	SeedIdleMinutes *int     `json:"seedIdleMinutes,omitempty"`
 }
 
 type TorrentFilePlan struct {

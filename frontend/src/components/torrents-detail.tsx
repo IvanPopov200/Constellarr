@@ -12,7 +12,7 @@ import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
-import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
+import { torrentsApi, type TorrentJob, type TorrentLimits } from '@/lib/torrents-api'
 import { usePoll } from '@/lib/use-downloads'
 import { CopyButton, ReleaseName, StageMeta } from '@/components/download-row'
 import { TorrentActions } from '@/components/torrents-queue-row'
@@ -20,54 +20,83 @@ import {
   displayStatus,
   formatRate,
   formatRatio,
+  formatSeedTime,
   isFinishedTorrent,
   progressPercent,
+  seedOriginText,
+  seedRuleText,
   sourceLabels,
   stageTones,
   statusLabels,
   torrentError,
   torrentName,
   torrentParts,
+  zeroLimitHint,
 } from '@/components/torrents-shared'
+import { SeedTimeInput } from '@/components/torrents-seed-time'
 
 type Props = { id: string; open: boolean; canWrite: boolean; onClose: () => void; onChanged: (job: TorrentJob) => void; onRemoved: (id: string) => void }
 
 function SeedLimits({ job, canWrite, onSaved }: { job: TorrentJob; canWrite: boolean; onSaved: (job: TorrentJob) => void }) {
   const [ratio, setRatio] = useState<number | null>(job.seedRatioLimit)
   const [minutes, setMinutes] = useState<number | null>(job.seedTimeLimitMinutes)
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState<'save' | 'reset' | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const dirty = ratio !== job.seedRatioLimit || minutes !== job.seedTimeLimitMinutes
+  const both = job.seedRule === 'both'
+  // Only edited limits are sent, so the other one keeps following its source or the defaults.
+  const changes: TorrentLimits = {
+    ...(ratio !== job.seedRatioLimit && { seedRatioLimit: ratio }),
+    ...(minutes !== job.seedTimeLimitMinutes && { seedTimeLimitMinutes: minutes }),
+  }
+  const dirty = Object.keys(changes).length > 0
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    if (ratio === null || minutes === null || !Number.isInteger(minutes)) return setError('Enter a ratio and whole minutes, 0 or more.')
-    setSaving(true)
+  const save = async (limits: TorrentLimits, mode: 'save' | 'reset') => {
+    setSaving(mode)
     setError(null)
     try {
-      onSaved(await torrentsApi.setLimits(job.id, ratio, minutes))
-      toast('Seeding limits saved', { tone: 'success' })
+      onSaved(await torrentsApi.setLimits(job.id, limits))
+      toast(mode === 'reset' ? 'Seeding follows the defaults again' : 'Seeding limits saved', { tone: 'success' })
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
-      setSaving(false)
+      setSaving(null)
     }
   }
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (ratio === null || minutes === null) return setError('Enter a ratio and a time, 0 or more.')
+    void save(changes, 'save')
+  }
+  const seeded = job.seedingElapsedSeconds >= 60 && `seeded ${formatSeedTime(Math.floor(job.seedingElapsedSeconds / 60))} so far`
 
   return (
-    <form className="grid grid-cols-2 items-start gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}>
-      <Field label="Stop at ratio" hint="0 stops when the download completes." error={error}>
-        <NumberInput value={ratio} onChange={setRatio} min={0} step={0.1} disabled={!canWrite} />
-      </Field>
-      <Field label="Or after" hint="0 means no time limit.">
-        <NumberInput value={minutes} onChange={setMinutes} min={0} step={1} suffix="min" disabled={!canWrite} />
-      </Field>
-      {canWrite && (
-        <Button type="submit" variant="outline" disabled={saving || !dirty} className="col-span-2 sm:col-span-1 sm:mt-[26px]" busy={saving}>
-          Save
-        </Button>
-      )}
-    </form>
+    <div className="space-y-4">
+      <p className="text-[13px] text-muted-foreground">
+        <span className="text-foreground">{seedRuleText(job)}</span>
+        {both && ' — private torrents need both'}. {seedOriginText(job)}
+        {seeded && ` Ratio ${formatRatio(job.ratio)}, ${seeded}.`}
+      </p>
+      <form className="grid grid-cols-2 items-start gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}>
+        <Field label={both ? 'Seed until ratio' : 'Stop at ratio'} hint={zeroLimitHint[job.seedRule]} error={error}>
+          <NumberInput value={ratio} onChange={setRatio} min={0} step={0.1} disabled={!canWrite} />
+        </Field>
+        <Field label={both ? 'And at least' : 'Or after'} hint={zeroLimitHint[job.seedRule]}>
+          <SeedTimeInput minutes={minutes} onChange={setMinutes} preferDays={both} disabled={!canWrite} />
+        </Field>
+        {canWrite && (
+          <div className="col-span-2 flex gap-2 sm:col-span-1 sm:mt-[26px]">
+            <Button type="submit" variant="outline" disabled={saving !== null || !dirty} busy={saving === 'save'}>
+              Save
+            </Button>
+            {(job.seedRatioFrom === 'torrent' || job.seedTimeFrom === 'torrent') && (
+              <Button type="button" variant="ghost" disabled={saving !== null} busy={saving === 'reset'} onClick={() => void save({ seedRatioLimit: null, seedTimeLimitMinutes: null }, 'reset')}>
+                Use defaults
+              </Button>
+            )}
+          </div>
+        )}
+      </form>
+    </div>
   )
 }
 
@@ -119,10 +148,14 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
               <ConfirmDialog
                 trigger={<Button variant="outline" size="sm">Stop seeding</Button>}
                 title="Stop seeding now?"
-                description="The seed limits drop to zero, so this torrent finishes and frees its upload."
+                description={
+                  job.private
+                    ? 'This is a private torrent. Stopping before the tracker’s ratio and seed time can count as a hit-and-run.'
+                    : 'The seed limits drop to zero, so this torrent finishes and frees its upload.'
+                }
                 confirmLabel="Stop seeding"
                 tone="default"
-                onConfirm={action((torrent) => torrentsApi.setLimits(torrent, 0, 0), 'Seeding stopped')}
+                onConfirm={action((torrent) => torrentsApi.setLimits(torrent, { seedRatioLimit: 0, seedTimeLimitMinutes: 0 }), 'Seeding stopped')}
               />
             )}
             {job.status !== 'cancelled' && job.status !== 'metadata' && (
@@ -196,7 +229,7 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
 
             <section>
               <Heading>Seeding limits</Heading>
-              <SeedLimits key={`${job.seedRatioLimit}-${job.seedTimeLimitMinutes}`} job={job} canWrite={canWrite} onSaved={changed} />
+              <SeedLimits key={`${job.seedRule}-${job.seedRatioLimit}-${job.seedTimeLimitMinutes}`} job={job} canWrite={canWrite} onSaved={changed} />
             </section>
 
             <section>

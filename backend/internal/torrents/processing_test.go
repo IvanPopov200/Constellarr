@@ -142,7 +142,7 @@ func TestProcessingStatesAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifiedPayload(t, service, broken.ID, hash, pieces, map[string]string{"broken.rar": "archive-bytes"})
-	if _, err := service.UpdateLimits(ctx, broken.ID, 1, 0); err != nil {
+	if _, err := service.UpdateLimits(ctx, broken.ID, new(1.0), new(0)); err != nil {
 		t.Fatal(err)
 	}
 

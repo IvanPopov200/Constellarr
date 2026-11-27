@@ -95,6 +95,10 @@ type fixtureItem struct {
 	size    int64
 	file    string
 	payload []byte
+	// seeders is the Torznab seeders attribute; empty leaves it out.
+	seeders string
+	// rssOnly items appear only in the query-less RSS feed.
+	rssOnly bool
 }
 
 func newIndexerFixture(t *testing.T) *indexerFixture {
@@ -119,6 +123,10 @@ func newIndexerFixture(t *testing.T) *indexerFixture {
 				URL    string `xml:"url,attr"`
 				Length int64  `xml:"length,attr"`
 			} `xml:"enclosure"`
+			Attrs []struct {
+				Name  string `xml:"name,attr"`
+				Value string `xml:"value,attr"`
+			} `xml:"attr"`
 		}
 		feed := struct {
 			XMLName xml.Name `xml:"rss"`
@@ -127,13 +135,23 @@ func newIndexerFixture(t *testing.T) *indexerFixture {
 			} `xml:"channel"`
 		}{}
 		for _, entry := range fixture.items {
-			feed.Channel.Items = append(feed.Channel.Items, item{
+			if entry.rssOnly && r.URL.Query().Get("q") != "" {
+				continue
+			}
+			next := item{
 				Title: entry.title, GUID: entry.guid, PubDate: "Mon, 02 Jan 2024 15:04:05 +0000", Size: entry.size,
 				Enclosure: struct {
 					URL    string `xml:"url,attr"`
 					Length int64  `xml:"length,attr"`
 				}{URL: fixture.server.URL + entry.file, Length: entry.size},
-			})
+			}
+			if entry.seeders != "" {
+				next.Attrs = append(next.Attrs, struct {
+					Name  string `xml:"name,attr"`
+					Value string `xml:"value,attr"`
+				}{"seeders", entry.seeders})
+			}
+			feed.Channel.Items = append(feed.Channel.Items, next)
 		}
 		w.Header().Set("Content-Type", "application/xml")
 		_ = xml.NewEncoder(w).Encode(feed)
@@ -529,5 +547,35 @@ func TestTorrentSourceExtractsArchiveForImport(t *testing.T) {
 	detail, err := pipeline.service.Get(ctx, job.ID)
 	if err != nil || detail.Job.Processing == nil || detail.Job.Processing.State != "completed" {
 		t.Fatalf("processing state = %+v (%v)", detail.Job.Processing, err)
+	}
+}
+
+// TestTorznabRSSFeedsMovieAutomation proves an RSS-only torrent release is grabbed automatically and a dead one is skipped.
+func TestTorznabRSSFeedsMovieAutomation(t *testing.T) {
+	ctx := context.Background()
+	pipeline := newTorrentPipeline(t)
+	torrentBytes, _ := fileTorrent(t, t.TempDir(), "rss.mkv", []byte("rss film payload"))
+	fixture := newIndexerFixture(t)
+	for _, entry := range []fixtureItem{
+		{guid: "dead", title: "RSS Film 2021 1080p WEB-DL", seeders: "0"},
+		{guid: "alive", title: "RSS Film 2021 1080p WEB-DL x264", seeders: "6"},
+	} {
+		entry.size, entry.file, entry.payload, entry.rssOnly = 4<<30, "/download/"+entry.guid+".torrent", torrentBytes, true
+		fixture.items = append(fixture.items, entry)
+	}
+	pipeline.addIndexer(t, fixture.server.URL+"/api")
+	movie, err := pipeline.library.Add(ctx, movies.AddInput{
+		Metadata: metadata.Title{Title: "RSS Film", Year: 2021}, Monitored: true, ProfileID: "hd", RootID: "root",
+	})
+	if err != nil {
+		t.Fatalf("movie add: %v", err)
+	}
+	result, err := pipeline.library.Sync(ctx, true)
+	if result.Queued != 1 {
+		t.Fatalf("the RSS release was not grabbed: %+v (%v)", result, err)
+	}
+	acquisitions, err := pipeline.library.Store.Acquisitions(ctx)
+	if err != nil || len(acquisitions) != 1 || acquisitions[0].MovieID != movie.ID || acquisitions[0].Title != "RSS Film 2021 1080p WEB-DL x264" {
+		t.Fatalf("the seeded RSS release must be grabbed: %+v (%v)", acquisitions, err)
 	}
 }

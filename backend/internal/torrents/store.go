@@ -12,13 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const jobColumns = `id, info_hash, name, title, release_id, source, status, magnet_uri, metainfo,
+const jobColumns = `id, info_hash, name, title, release_id, source_id, source, status, magnet_uri, metainfo,
 	private, bytes_done, uploaded, bytes_total, pieces_total, pieces_done, piece_bits, files,
 	seed_ratio_limit, seed_time_limit_minutes, seeding_started_at, seeding_seconds, error,
 	added_at, updated_at, completed_at`
 
 // listColumns omits magnet URIs, metainfo and resume bitmaps so read paths cannot leak them.
-const listColumns = `id, info_hash, name, title, release_id, source, status, private, bytes_done,
+const listColumns = `id, info_hash, name, title, release_id, source_id, source, status, private, bytes_done,
 	uploaded, bytes_total, pieces_total, pieces_done, files, seed_ratio_limit,
 	seed_time_limit_minutes, seeding_started_at, seeding_seconds, error, added_at, updated_at, completed_at`
 
@@ -36,16 +36,17 @@ func storeError(op string, cause error) error {
 	return fmt.Errorf("torrents: %s: database error", op)
 }
 
-func scanJob(row pgx.Row) (Job, error) {
+// scanJob reads a job and resolves its effective seed rule.
+func (s *Service) scanJob(row pgx.Row) (Job, error) {
 	var (
 		job            Job
 		filesJSON      []byte
 		seedingStarted *time.Time
 		completedAt    *time.Time
 	)
-	err := row.Scan(&job.ID, &job.InfoHash, &job.Name, &job.Title, &job.ReleaseID, &job.Source,
+	err := row.Scan(&job.ID, &job.InfoHash, &job.Name, &job.Title, &job.ReleaseID, &job.SourceID, &job.Source,
 		&job.Status, &job.Private, &job.BytesDone, &job.Uploaded, &job.BytesTotal, &job.PiecesTotal,
-		&job.PiecesDone, &filesJSON, &job.SeedRatioLimit, &job.SeedTimeLimitMinutes, &seedingStarted,
+		&job.PiecesDone, &filesJSON, &job.ratioOverride, &job.minutesOverride, &seedingStarted,
 		&job.SeedingElapsed, &job.Error, &job.AddedAt, &job.UpdatedAt, &completedAt)
 	if err != nil {
 		return Job{}, err
@@ -60,11 +61,13 @@ func scanJob(row pgx.Row) (Job, error) {
 	if job.Files == nil {
 		job.Files = []File{}
 	}
+	job.Ratio = ratioOf(job.Uploaded, job.BytesTotal)
+	s.applySeedRule(&job)
 	return job, nil
 }
 
 func (s *Service) jobByID(ctx context.Context, q querier, id string) (Job, error) {
-	job, err := scanJob(q.QueryRow(ctx, `SELECT `+listColumns+` FROM torrent_jobs WHERE id = $1`, id))
+	job, err := s.scanJob(q.QueryRow(ctx, `SELECT `+listColumns+` FROM torrent_jobs WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
@@ -75,7 +78,7 @@ func (s *Service) jobByID(ctx context.Context, q querier, id string) (Job, error
 }
 
 func (s *Service) jobByInfoHash(ctx context.Context, q querier, hash string) (Job, error) {
-	job, err := scanJob(q.QueryRow(ctx, `SELECT `+listColumns+` FROM torrent_jobs WHERE info_hash = $1`, hash))
+	job, err := s.scanJob(q.QueryRow(ctx, `SELECT `+listColumns+` FROM torrent_jobs WHERE info_hash = $1`, hash))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
@@ -100,10 +103,10 @@ func (s *Service) storedByID(ctx context.Context, q querier, id string) (storedJ
 		completedAt    *time.Time
 	)
 	err := q.QueryRow(ctx, `SELECT `+jobColumns+` FROM torrent_jobs WHERE id = $1`, id).Scan(
-		&job.ID, &job.InfoHash, &job.Name, &job.Title, &job.ReleaseID, &job.Source, &job.Status,
+		&job.ID, &job.InfoHash, &job.Name, &job.Title, &job.ReleaseID, &job.SourceID, &job.Source, &job.Status,
 		&job.magnet, &job.metainfo, &job.Private, &job.BytesDone, &job.Uploaded, &job.BytesTotal,
-		&job.PiecesTotal, &job.PiecesDone, &job.bits, &files, &job.SeedRatioLimit,
-		&job.SeedTimeLimitMinutes, &seedingStarted, &job.SeedingElapsed, &job.Error, &job.AddedAt,
+		&job.PiecesTotal, &job.PiecesDone, &job.bits, &files, &job.ratioOverride,
+		&job.minutesOverride, &seedingStarted, &job.SeedingElapsed, &job.Error, &job.AddedAt,
 		&job.UpdatedAt, &completedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedJob{}, ErrNotFound
@@ -131,7 +134,7 @@ func (s *Service) listJobs(ctx context.Context, q querier, statuses ...string) (
 	defer rows.Close()
 	jobs := make([]Job, 0)
 	for rows.Next() {
-		job, err := scanJob(rows)
+		job, err := s.scanJob(rows)
 		if err != nil {
 			return nil, storeError("list jobs", err)
 		}
@@ -160,13 +163,12 @@ func (s *Service) countJobs(ctx context.Context, q querier, statuses ...string) 
 }
 
 func (s *Service) insertJob(ctx context.Context, q querier, job storedJob) (Job, error) {
-	inserted, err := scanJob(q.QueryRow(ctx, `INSERT INTO torrent_jobs
-		(id, info_hash, name, title, release_id, source, status, magnet_uri, metainfo, private,
-		 seed_ratio_limit, seed_time_limit_minutes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+	inserted, err := s.scanJob(q.QueryRow(ctx, `INSERT INTO torrent_jobs
+		(id, info_hash, name, title, release_id, source_id, source, status, magnet_uri, metainfo, private)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (info_hash) DO NOTHING RETURNING `+listColumns,
-		job.ID, job.InfoHash, job.Name, job.Title, job.ReleaseID, job.Source, statusQueued,
-		job.magnet, job.metainfo, job.Private, job.SeedRatioLimit, job.SeedTimeLimitMinutes))
+		job.ID, job.InfoHash, job.Name, job.Title, job.ReleaseID, job.SourceID, job.Source, statusQueued,
+		job.magnet, job.metainfo, job.Private))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrConflict
 	}
@@ -199,9 +201,9 @@ func (s *Service) saveMetadata(ctx context.Context, q querier, id, name string, 
 	return nil
 }
 
-func (s *Service) saveProgress(ctx context.Context, q querier, id string, done, uploaded int64, piecesDone int, bits []byte) error {
+func (s *Service) saveProgress(ctx context.Context, q querier, id string, done, uploaded int64, piecesDone int, bits []byte, seedingSeconds int64) error {
 	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET bytes_done = $2, uploaded = $3, pieces_done = $4,
-		piece_bits = $5, updated_at = now() WHERE id = $1`, id, done, uploaded, piecesDone, bits)
+		piece_bits = $5, seeding_seconds = $6, updated_at = now() WHERE id = $1`, id, done, uploaded, piecesDone, bits, seedingSeconds)
 	if err != nil {
 		return storeError("save progress", err)
 	}
@@ -281,8 +283,8 @@ func (s *Service) markFailed(ctx context.Context, q querier, id, message string)
 	return nil
 }
 
-func (s *Service) saveSeedLimits(ctx context.Context, q querier, id string, ratio float64, minutes int) (Job, error) {
-	job, err := scanJob(q.QueryRow(ctx, `UPDATE torrent_jobs SET seed_ratio_limit = $2,
+func (s *Service) saveSeedLimits(ctx context.Context, q querier, id string, ratio *float64, minutes *int) (Job, error) {
+	job, err := s.scanJob(q.QueryRow(ctx, `UPDATE torrent_jobs SET seed_ratio_limit = $2,
 		seed_time_limit_minutes = $3, updated_at = now() WHERE id = $1 RETURNING `+listColumns,
 		id, ratio, minutes))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -294,10 +296,10 @@ func (s *Service) saveSeedLimits(ctx context.Context, q querier, id string, rati
 	return job, nil
 }
 
-// requeueRunning resumes jobs that were transferring when the previous process exited.
+// requeueRunning resumes downloads that were transferring when the previous process exited; seeding jobs re-attach as they are.
 func (s *Service) requeueRunning(ctx context.Context, q querier) error {
-	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = $1, seeding_started_at = NULL, updated_at = now()
-		WHERE status IN ($2, $3, $4, $5)`, statusQueued, statusMetadata, statusChecking, statusDownloading, statusSeeding)
+	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = $1, updated_at = now()
+		WHERE status IN ($2, $3, $4)`, statusQueued, statusMetadata, statusChecking, statusDownloading)
 	if err != nil {
 		return storeError("resume jobs", err)
 	}

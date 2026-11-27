@@ -288,7 +288,7 @@ func TestTorrentAPISettingsAndSources(t *testing.T) {
 
 	status, body = apiRequest(t, client, http.MethodPost, server.URL+"/api/v1/torrent-sources", map[string]any{
 		"name": "Fixture", "url": fixture.server.URL + "/api", "apiKey": fixtureAPIKey,
-		"categories": []int{2000, 5000}, "enabled": true,
+		"categories": []int{2000, 5000}, "enabled": true, "seedRatioLimit": 2, "seedTimeLimitMinutes": 7200, "minSeeders": 5,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("source create: %d %s", status, body)
@@ -339,6 +339,34 @@ func TestTorrentAPISettingsAndSources(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("add from result: %d %s", status, body)
 	}
+	var added torrents.Job
+	if err := json.Unmarshal([]byte(body), &added); err != nil {
+		t.Fatal(err)
+	}
+	// Each limits request changes only the limits it names; null hands that limit back to the source.
+	for _, step := range []struct {
+		body              string
+		ratio             float64
+		minutes           int
+		ratioFrom, timeFr string
+	}{
+		{`{"seedRatioLimit":3}`, 3, 7200, "torrent", "source"},
+		{`{"seedTimeLimitMinutes":30}`, 3, 30, "torrent", "torrent"},
+		{`{"seedRatioLimit":null}`, 2, 30, "source", "torrent"},
+	} {
+		request, _ := http.NewRequest(http.MethodPut, server.URL+"/api/v1/torrents/"+added.ID+"/limits", strings.NewReader(step.body))
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var job torrents.Job
+		err = json.NewDecoder(response.Body).Decode(&job)
+		response.Body.Close()
+		if err != nil || job.SeedRatioLimit != step.ratio || job.SeedTimeLimitMinutes != step.minutes ||
+			job.SeedRatioFrom != step.ratioFrom || job.SeedTimeFrom != step.timeFr {
+			t.Fatalf("limits %s gave %+v (%v)", step.body, job, err)
+		}
+	}
 	fixture.mu.Lock()
 	downloads := fixture.downloads
 	fixture.mu.Unlock()
@@ -357,6 +385,15 @@ func TestTorrentAPISettingsAndSources(t *testing.T) {
 	})
 	if status != http.StatusOK || strings.Contains(body, `"apiKey"`) {
 		t.Fatalf("source update: %d %s", status, body)
+	}
+	if !strings.Contains(body, `"seedRatioLimit":2,"seedTimeLimitMinutes":7200,"minSeeders":5`) {
+		t.Fatalf("an update without seed rules must keep the stored ones: %s", body)
+	}
+	status, body = apiRequest(t, client, http.MethodPut, server.URL+"/api/v1/torrent-sources/"+source.ID, map[string]any{
+		"name": "Fixture renamed", "url": fixture.server.URL + "/api", "categories": []int{2000}, "enabled": false, "seedRatioLimit": nil,
+	})
+	if status != http.StatusOK || !strings.Contains(body, `"seedRatioLimit":null,"seedTimeLimitMinutes":7200`) {
+		t.Fatalf("an explicit null must clear only that override: %d %s", status, body)
 	}
 	if strings.Contains(body, fixtureAPIKey) {
 		t.Fatalf("source update leaked the API key: %s", body)

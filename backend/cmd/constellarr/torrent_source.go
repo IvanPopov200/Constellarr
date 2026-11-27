@@ -13,22 +13,32 @@ import (
 type torrentSource struct{ service *torrents.Service }
 
 func (s torrentSource) Search(ctx context.Context, query string) ([]indexer.Release, error) {
-	response, err := s.service.Search(ctx, query, "")
+	response, err := s.service.MediaSearch(ctx, query)
 	if err != nil {
 		return nil, torrentError(err)
 	}
-	items := make([]indexer.Release, 0, len(response.Results))
-	for _, result := range response.Results {
+	if len(response.Results) == 0 && len(response.Errors) > 0 {
+		return nil, errors.New("torrent indexers could not complete the search")
+	}
+	return releases(response.Results), nil
+}
+
+// Feed joins the indexer RSS poll so automatic grabs also see recent torrent releases.
+func (s torrentSource) Feed(ctx context.Context) ([]indexer.Release, error) {
+	results, err := s.service.Feed(ctx)
+	return releases(results), torrentError(err)
+}
+
+func releases(results []torrents.SearchResult) []indexer.Release {
+	items := make([]indexer.Release, 0, len(results))
+	for _, result := range results {
 		items = append(items, indexer.Release{
 			ID:    downloads.TorrentPrefix + result.SourceID + "_" + result.ID,
 			Title: result.Title, Size: result.Size, Published: result.Published,
 			Protocol: "torrent", Source: result.Source, Seeders: result.Seeders,
 		})
 	}
-	if len(items) == 0 && len(response.Errors) > 0 {
-		return nil, errors.New("torrent indexers could not complete the search")
-	}
-	return items, nil
+	return items
 }
 
 func (s torrentSource) Add(ctx context.Context, releaseID, title string) (downloads.Job, error) {

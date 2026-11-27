@@ -231,8 +231,10 @@ not overlap. A global pause takes precedence; resuming returns to the schedule
 and keeps individually paused jobs stopped. Completed torrents can continue
 seeding under their separate upload and seeding limits.
 
-[Torrents](docs/TORRENTS.md) supports magnets, `.torrent` files, Torznab sources,
-pause/resume/recheck, bandwidth limits, and seeding limits. Torrent library imports
+[Torrents](docs/TORRENTS.md) supports magnets, `.torrent` files, Torznab sources with
+RSS polling and minimum seeders, pause/resume/recheck, bandwidth limits, and seeding
+rules. Private torrents seed until both a ratio and a minimum time are reached (1.0 and
+14 days by default), with overrides per source and per torrent. Torrent library imports
 keep the seeding payload in place, using hardlinks or copies. Public and private
 torrents use separate listeners; private transfers disable DHT and peer exchange.
 

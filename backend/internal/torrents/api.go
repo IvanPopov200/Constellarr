@@ -117,10 +117,16 @@ func (s *Service) handleRecheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleLimits(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		SeedRatioLimit       float64 `json:"seedRatioLimit"`
-		SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
+	current, err := s.jobByID(r.Context(), s.pool, r.PathValue("id"))
+	if err != nil {
+		respond(w, http.StatusOK, nil, err)
+		return
 	}
+	// An omitted limit keeps the torrent's own value; null follows its source and then the defaults.
+	input := struct {
+		SeedRatioLimit       *float64 `json:"seedRatioLimit"`
+		SeedTimeLimitMinutes *int     `json:"seedTimeLimitMinutes"`
+	}{current.ratioOverride, current.minutesOverride}
 	if !decodeBody(w, r, maxSmallBodyBytes, &input) {
 		return
 	}
@@ -178,6 +184,9 @@ func (s *Service) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		UploadLimitKBps      int     `json:"uploadLimitKBps"`
 		SeedRatioLimit       float64 `json:"seedRatioLimit"`
 		SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
+		// Omitted private limits keep the stored private-tracker rule.
+		PrivateSeedRatio   *float64 `json:"privateSeedRatioLimit"`
+		PrivateSeedMinutes *int     `json:"privateSeedTimeLimitMinutes"`
 	}
 	if !decodeBody(w, r, maxSmallBodyBytes, &input) {
 		return
@@ -186,7 +195,8 @@ func (s *Service) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		ListenPort: input.ListenPort, DHTEnabled: input.DHTEnabled, PEXEnabled: input.PEXEnabled,
 		MaxActiveJobs: input.MaxActiveJobs, DownloadLimitKBps: input.DownloadLimitKBps,
 		UploadLimitKBps: input.UploadLimitKBps, SeedRatioLimit: input.SeedRatioLimit,
-		SeedTimeLimitMinutes: input.SeedTimeLimitMinutes,
+		SeedTimeLimitMinutes: input.SeedTimeLimitMinutes, PrivateSeedRatio: input.PrivateSeedRatio,
+		PrivateSeedMinutes: input.PrivateSeedMinutes,
 	})
 	respond(w, http.StatusOK, settings, err)
 }
@@ -199,11 +209,14 @@ func (s *Service) handleListSources(w http.ResponseWriter, r *http.Request) {
 }
 
 type sourceBody struct {
-	Name       string `json:"name"`
-	URL        string `json:"url"`
-	APIKey     string `json:"apiKey"`
-	Categories []int  `json:"categories"`
-	Enabled    bool   `json:"enabled"`
+	Name                 string   `json:"name"`
+	URL                  string   `json:"url"`
+	APIKey               string   `json:"apiKey"`
+	Categories           []int    `json:"categories"`
+	Enabled              bool     `json:"enabled"`
+	SeedRatioLimit       *float64 `json:"seedRatioLimit"`
+	SeedTimeLimitMinutes *int     `json:"seedTimeLimitMinutes"`
+	MinSeeders           *int     `json:"minSeeders"`
 }
 
 func (s *Service) handleCreateSource(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +229,13 @@ func (s *Service) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleUpdateSource(w http.ResponseWriter, r *http.Request) {
-	var input sourceBody
+	current, err := s.sourceByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		respond(w, http.StatusOK, nil, err)
+		return
+	}
+	// Omitted seed limits keep the stored overrides; null clears them.
+	input := sourceBody{SeedRatioLimit: current.source.SeedRatioLimit, SeedTimeLimitMinutes: current.source.SeedTimeLimitMinutes}
 	if !decodeBody(w, r, maxSmallBodyBytes, &input) {
 		return
 	}
@@ -243,7 +262,8 @@ func (s *Service) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (body sourceBody) toInput() SourceInput {
-	return SourceInput{Name: body.Name, URL: body.URL, APIKey: body.APIKey, Categories: body.Categories, Enabled: body.Enabled}
+	return SourceInput{Name: body.Name, URL: body.URL, APIKey: body.APIKey, Categories: body.Categories, Enabled: body.Enabled,
+		SeedRatioLimit: body.SeedRatioLimit, SeedTimeLimitMinutes: body.SeedTimeLimitMinutes, MinSeeders: body.MinSeeders}
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, dest any) bool {

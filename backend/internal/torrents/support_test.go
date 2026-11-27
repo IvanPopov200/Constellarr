@@ -13,7 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func testPool(t *testing.T) *pgxpool.Pool {
+var torrentMigrations = []string{"011_torrents.sql", "015_torrent_processing.sql", "018_torrent_cancel.sql", "022_torrent_seeding_rules.sql"}
+
+// testPool returns an isolated schema with the given migrations applied, all torrent migrations by default.
+func testPool(t *testing.T, migrations ...string) *pgxpool.Pool {
 	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
@@ -49,16 +52,24 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		}
 		admin.Close()
 	})
-	for _, name := range []string{"011_torrents.sql", "015_torrent_processing.sql", "018_torrent_cancel.sql"} {
+	if len(migrations) == 0 {
+		migrations = torrentMigrations
+	}
+	applyMigrations(t, pool, migrations...)
+	return pool
+}
+
+func applyMigrations(t *testing.T, pool *pgxpool.Pool, names ...string) {
+	t.Helper()
+	for _, name := range names {
 		body, err := os.ReadFile(filepath.Join("..", "downloads", "migrations", name))
 		if err != nil {
 			t.Fatalf("cannot read %s: %v", name, err)
 		}
-		if _, err := pool.Exec(ctx, string(body)); err != nil {
+		if _, err := pool.Exec(context.Background(), string(body)); err != nil {
 			t.Fatalf("cannot apply %s: %v", name, err)
 		}
 	}
-	return pool
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, description string, condition func() bool) {

@@ -22,6 +22,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
+	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -835,6 +836,12 @@ func bazarrProviders(settings bazarrSettings) []SubtitleProviderPlan {
 	return plans
 }
 
+// Transmission's per-torrent "unlimited" maps to the largest seed limits Constellarr accepts.
+const (
+	unlimitedSeedRatio   = torrents.MaxSeedRatio
+	unlimitedSeedMinutes = torrents.MaxSeedMinutes
+)
+
 type transmissionTorrent struct {
 	ID            int      `json:"id"`
 	Name          string   `json:"name"`
@@ -850,7 +857,13 @@ type transmissionTorrent struct {
 	LeftUntilDone int64    `json:"leftUntilDone"`
 	AddedDate     int64    `json:"addedDate"`
 	IsFinished    bool     `json:"isFinished"`
-	Trackers      []struct {
+	IsPrivate     bool     `json:"isPrivate"`
+	// Mode 1 means the torrent has its own limit; 0 follows the session and 2 is unlimited.
+	SeedRatioMode  int     `json:"seedRatioMode"`
+	SeedRatioLimit float64 `json:"seedRatioLimit"`
+	SeedIdleMode   int     `json:"seedIdleMode"`
+	SeedIdleLimit  int     `json:"seedIdleLimit"`
+	Trackers       []struct {
 		Announce string `json:"announce"`
 	} `json:"trackers"`
 	Files []struct {
@@ -893,7 +906,7 @@ func (s *Service) discoverTransmission(ctx context.Context, connection Connectio
 		"arguments": map[string]any{"fields": []string{
 			"id", "name", "hashString", "magnetLink", "status", "percentDone", "downloadDir", "labels",
 			"rateDownload", "uploadRatio", "totalSize", "leftUntilDone", "addedDate", "isFinished",
-			"trackers", "files",
+			"trackers", "files", "isPrivate", "seedRatioMode", "seedRatioLimit", "seedIdleMode", "seedIdleLimit",
 		}},
 	}, &torrents); err != nil {
 		return snapshot{}, providerSecrets{}, err
@@ -917,6 +930,19 @@ func (s *Service) discoverTransmission(ctx context.Context, connection Connectio
 			PercentDone: torrent.PercentDone, DownloadDir: torrent.DownloadDir, Labels: torrent.Labels,
 			BytesDone: torrent.TotalSize - torrent.LeftUntilDone, TotalSize: torrent.TotalSize,
 			UploadRatio: torrent.UploadRatio, AddedAt: time.Unix(torrent.AddedDate, 0).UTC(), Finished: torrent.IsFinished,
+			Private: torrent.IsPrivate,
+		}
+		switch torrent.SeedRatioMode {
+		case 1:
+			transfer.SeedRatioLimit = &torrent.SeedRatioLimit
+		case 2:
+			transfer.SeedRatioLimit = new(unlimitedSeedRatio)
+		}
+		switch torrent.SeedIdleMode {
+		case 1:
+			transfer.SeedIdleMinutes = &torrent.SeedIdleLimit
+		case 2:
+			transfer.SeedIdleMinutes = new(unlimitedSeedMinutes)
 		}
 		for _, label := range torrent.Labels {
 			labels[label] = true

@@ -7,6 +7,14 @@ export function formatBytes(bytes: number) {
   return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${sizeUnits[unit]}`
 }
 
+export function formatUntil(iso: string) {
+  const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60_000)
+  if (!Number.isFinite(minutes) || minutes <= 0) return 'soon'
+  if (minutes < 60) return `in ${minutes}m`
+  const hours = Math.round(minutes / 60)
+  return hours < 24 ? `in ${hours}h` : `in ${Math.round(hours / 24)}d`
+}
+
 export function formatAge(published: string) {
   const elapsed = Date.now() - Date.parse(published)
   if (!Number.isFinite(elapsed)) return 'unknown age'

@@ -64,7 +64,7 @@ func testSchema(t *testing.T) *pgxpool.Pool {
 // applySchema runs the platform migrations that own the torrent tables.
 func applySchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
-	for _, name := range []string{"011_torrents.sql", "015_torrent_processing.sql", "018_torrent_cancel.sql"} {
+	for _, name := range []string{"011_torrents.sql", "015_torrent_processing.sql", "018_torrent_cancel.sql", "022_torrent_seeding_rules.sql"} {
 		body, err := os.ReadFile(filepath.Join("..", "downloads", "migrations", name))
 		if err != nil {
 			t.Fatalf("cannot read %s: %v", name, err)
@@ -243,7 +243,7 @@ func TestTwoPeerTransferSeedingAndRestart(t *testing.T) {
 	assertDownloaded(t, service, job.ID, "tiny.bin", payload)
 
 	// Stopping seeding through the limit turns the job into a completed import source.
-	if _, err := service.UpdateLimits(ctx, job.ID, 0, 0); err != nil {
+	if _, err := service.UpdateLimits(ctx, job.ID, new(0.0), new(0)); err != nil {
 		t.Fatalf("cannot update limits: %v", err)
 	}
 	waitFor(t, 15*time.Second, "seeding to stop", func() bool {
@@ -574,11 +574,13 @@ func TestPrivateMagnetMovesToPrivateClient(t *testing.T) {
 		if current.Status == "failed" {
 			t.Fatalf("private magnet failed: %s", current.Error)
 		}
-		return current.Status == "completed"
+		return current.Status == "seeding"
 	})
+	// Public limits of zero must not end a private torrent's seeding; the private rule needs ratio and time.
+	time.Sleep(2 * time.Second)
 	moved := jobByID(t, service, job.ID)
-	if !moved.Private {
-		t.Fatalf("private flag was not recorded: %+v", moved)
+	if !moved.Private || moved.Status != "seeding" || moved.SeedRule != "both" || moved.SeedTimeLimitMinutes != 14*24*60 {
+		t.Fatalf("private torrent must keep seeding under the private rule: %+v", moved)
 	}
 	assertDownloaded(t, service, job.ID, "private.bin", payload)
 }
