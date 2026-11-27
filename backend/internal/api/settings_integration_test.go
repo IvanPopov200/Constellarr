@@ -102,6 +102,10 @@ func TestSettingsListsRoundtripAndKeepSecrets(t *testing.T) {
 	if got := view.Indexers[0]; got.ID != "default" || got.URL != indexer.URL+"/api" || !got.APIKeyConfigured || !got.Enabled || got.Status.State != "healthy" {
 		t.Fatalf("bootstrap indexer = %+v", got)
 	}
+	// The web client reads categories as an array; null crashed the settings page.
+	if !strings.Contains(string(raw), `"categories":[]`) {
+		t.Fatalf("bootstrap indexer categories should be an empty array: %s", raw)
+	}
 	if got := view.Servers[0]; got.Host != "bootstrap.example" || !got.PasswordConfigured || got.Connections != 6 || !got.TLS || got.Backup {
 		t.Fatalf("bootstrap server = %+v", got)
 	}

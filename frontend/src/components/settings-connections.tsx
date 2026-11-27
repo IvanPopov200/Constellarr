@@ -2,16 +2,15 @@ import { AIProviderSection } from '@/components/recommendations-ai-settings'
 import { Loaded, ServiceError, ServiceStatus, SettingsForm } from '@/components/settings-document'
 import { aiSpec, movieSpec, musicSpec, sourcesSpec, useResource, useSettingsDocument } from '@/components/settings-resources'
 import { SecretField } from '@/components/settings-shared'
+import { IndexerList, ServerList } from '@/components/settings-sources'
 import { Disclosure } from '@/components/ui/disclosure'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
 import { SettingsSection } from '@/components/ui/settings-section'
-import { api } from '@/lib/api'
 import { moviesApi } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 
-const testSources = () => api.testSources()
 const testMovies = () => moviesApi.testConfig()
 const testMusic = () => musicApi.testConfig()
 
@@ -25,62 +24,15 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 
   return (
     <SettingsForm doc={doc} canWrite={canWrite}>
-      <SettingsSection
-        title="Usenet indexer"
-        aside={<ServiceStatus doc={doc} service="indexer" resource={sources} fields={['indexer']} configured={saved => saved.indexer.apiKeyConfigured} run={testSources} />}
-      >
-        <Loaded resource={sources}>
-          {(draft, saved) => (
-            <>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Indexer URL" htmlFor="indexer-url" hint="The Newznab API endpoint, not the website.">
-                  <Input id="indexer-url" type="url" required spellCheck={false} placeholder="https://api.nzbgeek.info" value={draft.indexer.url} onChange={event => sources.set({ indexer: { ...draft.indexer, url: event.target.value } })} />
-                </Field>
-                <SecretField id="indexer-key" label="Indexer API key" configured={saved.indexer.apiKeyConfigured} value={draft.indexer.apiKey} onChange={apiKey => sources.set({ indexer: { ...draft.indexer, apiKey } })} />
-              </div>
-              <ServiceError doc={doc} service="indexer" />
-            </>
-          )}
+      <SettingsSection title="Usenet indexers" description="Searched together. When two list the same release, the higher one is used.">
+        <Loaded resource={sources} rows={1}>
+          {draft => <IndexerList items={draft.indexers} canWrite={canWrite} onChange={indexers => sources.set({ indexers })} />}
         </Loaded>
       </SettingsSection>
 
-      <SettingsSection
-        title="Usenet provider"
-        aside={<ServiceStatus doc={doc} service="usenet" resource={sources} fields={['usenet', 'fallbacks']} configured={saved => Boolean(saved.usenet.username && saved.usenet.passwordConfigured)} run={testSources} />}
-      >
-        <Loaded resource={sources} rows={4}>
-          {(draft, saved) => {
-            const usenet = (patch: Partial<typeof draft.usenet>) => sources.set({ usenet: { ...draft.usenet, ...patch } })
-            return (
-              <>
-                <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem]">
-                  <Field label="Server" htmlFor="usenet-host" hint="Connected over TLS." className="sm:col-span-2">
-                    <Input id="usenet-host" required spellCheck={false} placeholder="news.frugalusenet.com" value={draft.usenet.host} onChange={event => usenet({ host: event.target.value })} />
-                  </Field>
-                  <Field label="Port" htmlFor="usenet-port" error={doc.fieldError('usenet-port')}>
-                    <NumberInput id="usenet-port" min={1} max={65535} value={draft.usenet.port} onChange={port => usenet({ port })} />
-                  </Field>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Username" htmlFor="usenet-username">
-                    <Input id="usenet-username" autoComplete="off" spellCheck={false} value={draft.usenet.username} onChange={event => usenet({ username: event.target.value })} />
-                  </Field>
-                  <SecretField id="usenet-password" label="Password" configured={saved.usenet.passwordConfigured} value={draft.usenet.password} onChange={password => usenet({ password })} />
-                </div>
-                <ServiceError doc={doc} service="usenet" />
-                <Disclosure title="Connections and fallback servers">
-                  <div className="grid gap-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
-                    <Field label="Connections" htmlFor="usenet-connections" hint="Your plan’s limit." error={doc.fieldError('usenet-connections')}>
-                      <NumberInput id="usenet-connections" min={1} max={32} value={draft.usenet.connections} onChange={connections => usenet({ connections })} />
-                    </Field>
-                    <Field label="Fallback servers" htmlFor="usenet-fallbacks" hint="Comma separated. Same credentials and port.">
-                      <Input id="usenet-fallbacks" spellCheck={false} value={draft.fallbacks} placeholder="eu.frugalusenet.com" onChange={event => sources.set({ fallbacks: event.target.value })} />
-                    </Field>
-                  </div>
-                </Disclosure>
-              </>
-            )
-          }}
+      <SettingsSection title="Usenet servers" description="Primary servers share downloads. A missing article is tried on every server, top to bottom.">
+        <Loaded resource={sources} rows={1}>
+          {draft => <ServerList items={draft.servers} canWrite={canWrite} onChange={servers => sources.set({ servers })} />}
         </Loaded>
       </SettingsSection>
 

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { toast } from '@/components/ui/toast'
 import { useLoad } from '@/components/users-data'
-import { api, errorMessage, type Settings } from '@/lib/api'
+import { api, errorMessage, type IndexerInput, type IndexerStatus, type ServerInput, type Settings } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import { moviesApi, type MovieConfig } from '@/lib/movies-api'
 import { musicApi, type MusicConfig } from '@/lib/music-api'
@@ -176,29 +176,22 @@ export type SettingsDocument = ReturnType<typeof useSettingsDocument>
 
 type Nullable<T, K extends keyof T> = Omit<T, K> & { [P in K]: number | null }
 
-export type SourcesDraft = {
-  indexer: { url: string; apiKey: string }
-  usenet: { host: string; port: number | null; username: string; password: string; connections: number | null }
-  fallbacks: string
-}
+// Drafts keep the saved-secret flags and a client key so rows added before saving stay distinct.
+export type IndexerDraft = IndexerInput & { key: string; apiKeyConfigured: boolean; status?: IndexerStatus }
+export type ServerDraft = ServerInput & { key: string; passwordConfigured: boolean }
+
+export const indexerInput = ({ id, name, url, apiKey, enabled, categories }: IndexerDraft): IndexerInput => ({ id, name, url, apiKey, enabled, categories })
+export const serverInput = ({ id, name, host, port, tls, username, password, connections, backup, enabled }: ServerDraft): ServerInput => ({ id, name, host, port, tls, username, password, connections, backup, enabled })
+
+export type SourcesDraft = { indexers: IndexerDraft[]; servers: ServerDraft[] }
 
 export const sourcesSpec: ResourceSpec<Settings, SourcesDraft> = {
   load: signal => api.getSettings(signal),
   toDraft: settings => ({
-    indexer: { url: settings.indexer.url, apiKey: '' },
-    usenet: { host: settings.usenet.host, port: settings.usenet.port, username: settings.usenet.username, password: '', connections: settings.usenet.connections },
-    fallbacks: settings.usenet.fallbackHosts.join(', '),
+    indexers: settings.indexers.map(indexer => ({ ...indexer, key: indexer.id, apiKey: '' })),
+    servers: settings.servers.map(server => ({ ...server, key: server.id, password: '' })),
   }),
-  save: ({ indexer, usenet, fallbacks }) =>
-    api.saveSettings({
-      indexer,
-      usenet: {
-        ...usenet,
-        port: need(usenet.port, 'Enter the Usenet server port.', 'usenet-port'),
-        connections: need(usenet.connections, 'Enter how many Usenet connections to use.', 'usenet-connections'),
-        fallbackHosts: fallbacks.split(',').map(host => host.trim()).filter(Boolean),
-      },
-    }),
+  save: ({ indexers, servers }) => api.saveSettings({ indexers: indexers.map(indexerInput), servers: servers.map(serverInput) }),
 }
 
 export type MovieDraft = Nullable<MovieConfig, 'pollMinutes' | 'searchHours'> & { metadataAPIKey: string; jellyfinAPIKey: string }
