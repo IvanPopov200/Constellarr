@@ -189,6 +189,7 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
                           src={result.poster}
                           title={result.title}
                           kind={result.mediaType}
+                          width={160}
                           className={cn('w-full rounded-lg ring-1 ring-foreground/[0.06] transition-transform duration-200 ease-out group-hover/result:scale-[1.03] group-active/result:scale-[0.99] motion-reduce:transform-none', posterAspect(result.mediaType))}
                         />
                         {match && (

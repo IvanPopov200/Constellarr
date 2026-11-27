@@ -9,8 +9,8 @@ const kinds = {
 }
 
 // Local artwork at double the rendered width, which the server snaps to a cached 96/192/384 px thumbnail.
-function thumbnailSrc(src: string | null | undefined, width?: number) {
-  return src && width && src.startsWith("/api/") ? `${src}${src.includes("?") ? "&" : "?"}w=${Math.ceil(width * 2)}` : src
+function thumbnailSrc(src: string | null | undefined, width: number) {
+  return src && src.startsWith("/api/") ? `${src}${src.includes("?") ? "&" : "?"}w=${Math.ceil(width * 2)}` : src
 }
 
 // Artwork with a shimmer while loading and a typeset title card when missing or broken; thumbnails drop the title.
@@ -27,8 +27,8 @@ function Poster({
   kind?: keyof typeof kinds
   className?: string
   eager?: boolean
-  // Rendered width in CSS pixels; local artwork is then requested at a matching thumbnail size.
-  width?: number
+  // Largest rendered width in CSS pixels, required so no slot downloads the original by omission.
+  width: number
 }) {
   const url = thumbnailSrc(src, width)
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading")

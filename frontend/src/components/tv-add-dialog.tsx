@@ -236,7 +236,7 @@ export function AddSeriesDialog({
                 const seasons = candidate.totalSeasons ?? 0
                 return (
                   <li key={key} className="flex items-center gap-3 py-3">
-                    <Poster title={candidate.title} src={candidate.poster} kind="tv" className="aspect-[2/3] w-11 shrink-0 rounded-md" />
+                    <Poster title={candidate.title} src={candidate.poster} kind="tv" width={44} className="aspect-[2/3] w-11 shrink-0 rounded-md" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13.5px] font-medium">{candidate.title || 'Untitled'}</p>
                       <p className="figures mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
