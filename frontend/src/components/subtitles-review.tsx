@@ -181,14 +181,24 @@ export function OutputList({
       : section.current?.closest('[role="dialog"]')?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
     setHidden((ids) => [...ids, output.id])
     requestAnimationFrame(() => target?.focus())
-    const timer = window.setTimeout(() => {
-      subtitlesApi.discardOutput(output.id).then(onSettled, (cause) => {
+    const send = (keepalive?: boolean) =>
+      subtitlesApi.discardOutput(output.id, keepalive).then(onSettled, (cause) => {
         restore()
         toast(`The ${variantText(output)} result could not be discarded: ${errorMessage(cause)}`, { tone: 'error' })
       })
+    // Leaving the page during the Undo window sends the discard at once instead of dropping it.
+    const flush = () => {
+      window.clearTimeout(timer)
+      void send(true)
+    }
+    const timer = window.setTimeout(() => {
+      window.removeEventListener('pagehide', flush)
+      void send()
     }, 6000)
+    window.addEventListener('pagehide', flush, { once: true })
     const undo = () => {
       window.clearTimeout(timer)
+      window.removeEventListener('pagehide', flush)
       restore()
     }
     toast(`Discarded the ${variantText(output)} result.`, { action: { label: 'Undo', run: undo } })

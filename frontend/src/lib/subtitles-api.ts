@@ -381,8 +381,8 @@ export const subtitlesApi = {
   output: (id: string, signal?: AbortSignal) => request<SubtitleOutput>(`/subtitles/outputs/${encodeURIComponent(id)}`, { signal }),
   applyOutput: (id: string) =>
     request<SubtitleSidecar>(`/subtitles/outputs/${encodeURIComponent(id)}/apply`, { method: 'POST', body: {} }),
-  discardOutput: (id: string) =>
-    request<{ ok: boolean }>(`/subtitles/outputs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  discardOutput: (id: string, keepalive?: boolean) =>
+    request<{ ok: boolean }>(`/subtitles/outputs/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive }),
   fileUrl: (kind: string, id: string, path: string) =>
     `${basePath}${videoPath(kind, id, '/file')}?path=${encodeURIComponent(path)}`,
 }
