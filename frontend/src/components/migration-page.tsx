@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react'
 import { ChevronRightIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon } from 'lucide-react'
+import { MigrationFinish, MigrationPreview, MigrationVerify } from '@/components/migration-cutover'
 import { MigrationImport } from '@/components/migration-import'
 import { MigrationReview } from '@/components/migration-review'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
-import { Spinner } from '@/components/ui/feedback'
+import { Callout, Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
 import { cn } from 'cn'
 import { migrationAppCredentials, migrationAppLabels, migrationApps, type MigrationApp } from '@/lib/migration-api'
-import { changeDraft, draftErrors, hydrate, preview, setStep, testAll, testApp, useWizard, type Step } from '@/lib/migration-wizard'
+import { changeDraft, draftErrors, hydrate, preview, setStep, steps, testAll, testApp, useWizard } from '@/lib/migration-wizard'
 
 const appDetails: Record<MigrationApp, { brings: string; port: number }> = {
   radarr: { brings: 'Movies, quality profiles, folders and naming', port: 7878 },
@@ -25,16 +26,15 @@ const appDetails: Record<MigrationApp, { brings: string; port: number }> = {
   jellyfin: { brings: 'Library locations, used to suggest folders', port: 8096 },
 }
 
-const steps: [Step, string][] = [
-  ['connect', 'Connect'],
-  ['review', 'Review'],
-  ['import', 'Import'],
-]
+const stepViews = { preview: MigrationPreview, mappings: MigrationReview, apply: MigrationImport, verify: MigrationVerify, finish: MigrationFinish }
 
-// ui/checkbox's tick image has spaces in its class, so Tailwind never generates it; this draws the same tick until the primitive is fixed.
 export function MigrationPage() {
   const wizard = useWizard()
   const current = steps.findIndex(([id]) => id === wizard.step)
+  const held = wizard.status?.held ?? 0
+  // The hold outlives the plan, so verify and finish stay reachable after a preview expires.
+  const step = wizard.step === 'connect' || (!wizard.plan && wizard.step !== 'verify' && wizard.step !== 'finish') ? 'connect' : wizard.step
+  const StepView = step === 'connect' ? ConnectStep : stepViews[step]
 
   useEffect(() => {
     void hydrate()
@@ -42,12 +42,12 @@ export function MigrationPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Migration" description="Bring in your Radarr, Sonarr and the rest of your stack. Your current apps are only read, never changed." />
+      <PageHeader title="Migration" description="Move from Radarr, Sonarr and the rest of your stack. Your current apps are only read, and existing files stay exactly where they are." />
       <nav aria-label="Migration steps" className="-mt-2">
-        <ol className="flex items-center gap-6 border-b border-border">
+        <ol className="flex items-center gap-5 border-b border-border">
           {steps.map(([id, label], index) => {
             const active = index === current
-            const reachable = !wizard.running && (id === 'connect' || wizard.plan !== null)
+            const reachable = !wizard.running && (id === 'connect' || wizard.plan !== null || ((id === 'verify' || id === 'finish') && held > 0))
             return (
               <li key={id}>
                 <button
@@ -61,7 +61,7 @@ export function MigrationPage() {
                   )}
                 >
                   <span className="figures text-faint-foreground">{index + 1}</span>
-                  {label}
+                  <span className={cn(!active && 'max-sm:sr-only')}>{label}</span>
                   <span aria-hidden="true" className={cn('absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground transition-opacity duration-200', active ? 'opacity-100' : 'opacity-0')} />
                 </button>
               </li>
@@ -69,7 +69,12 @@ export function MigrationPage() {
           })}
         </ol>
       </nav>
-      {wizard.step === 'connect' || !wizard.plan ? <ConnectStep /> : wizard.step === 'review' ? <MigrationReview /> : <MigrationImport />}
+      {held > 0 && step !== 'verify' && step !== 'finish' && (
+        <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('verify')}>Verify and finish</Button>}>
+          {held} migrated {held === 1 ? 'item is' : 'items are'} held from automatic search until you finish the migration.
+        </Callout>
+      )}
+      <StepView />
     </div>
   )
 }

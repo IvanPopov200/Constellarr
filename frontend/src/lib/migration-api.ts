@@ -65,12 +65,23 @@ export type PlanCounts = {
   languages: number
 }
 
+// What Constellarr can do with one folder; hardlinks means it shares a filesystem with the download folder.
+export type PathCheck = {
+  path: string
+  visible: boolean
+  readable: boolean
+  writable: boolean
+  hardlinks?: boolean
+  problem?: string
+}
+
 export type RootPlan = {
   source: MigrationApp
-  media: 'movies' | 'tv'
+  media: 'movies' | 'tv' | 'music'
   path: string
   accessible: boolean
   suggestedLocalPath?: string
+  check?: PathCheck
 }
 
 export type ProfilePlan = {
@@ -197,7 +208,7 @@ export type MigrationPlan = {
   status: 'ready' | 'applying' | 'applied' | 'partial'
   createdAt: string
   expiresAt: string
-  sources: { app: MigrationApp; version: string }[] | null
+  sources: { app: MigrationApp; version: string; error?: string }[] | null
   counts: PlanCounts
   roots: RootPlan[] | null
   profiles: ProfilePlan[] | null
@@ -213,7 +224,12 @@ export type MigrationPlan = {
   unsupported: UnsupportedPlan[] | null
   totals: ItemTotals
   failures: PlanItem[] | null
+  skipped: PlanItem[] | null
 }
+
+export type AreaStatus = { area: 'movies' | 'tv' | 'music'; held: number; withFiles: number; missing: number; duplicates: number }
+export type MigrationStatus = { held: number; areas: AreaStatus[]; duplicates: string[] }
+export type FinishResult = { released: number; jellyfinRefreshed: boolean; jellyfinError?: string }
 
 export type MigrationApplyInput = {
   movies: boolean
@@ -260,4 +276,7 @@ export const migrationApi = {
     request<MigrationPlan>(`/migration/plans/${encodeURIComponent(id)}`, { signal }),
   apply: (id: string, input: MigrationApplyInput) =>
     request<MigrationApplyResult>(`/migration/plans/${encodeURIComponent(id)}/apply`, { method: 'POST', body: input }),
+  checkPaths: (paths: string[]) => request<{ results: PathCheck[] }>('/migration/paths/check', { method: 'POST', body: { paths } }),
+  status: (signal?: AbortSignal) => request<MigrationStatus>('/migration/status', { signal }),
+  finish: () => request<FinishResult>('/migration/finish', { method: 'POST', body: {} }),
 }

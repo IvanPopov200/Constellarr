@@ -1,15 +1,18 @@
 import { useSyncExternalStore } from 'react'
+import type { Status } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import {
   migrationApi,
   migrationAppCredentials,
-  migrationAppLabels,
   migrationApps,
+  type FinishResult,
   type MigrationApp,
   type MigrationApplyInput,
   type MigrationConnection,
   type MigrationPlan,
+  type MigrationStatus,
+  type PathCheck,
   type PlanItem,
 } from '@/lib/migration-api'
 
@@ -32,7 +35,15 @@ export type Options = Pick<
   MigrationApplyInput,
   'movies' | 'tv' | 'music' | 'files' | 'naming' | 'providers' | 'subtitles' | 'torrents' | 'torrentJobs' | 'createProfiles' | 'retryFailed'
 >
-export type Step = 'connect' | 'review' | 'import'
+export type Step = 'connect' | 'preview' | 'mappings' | 'apply' | 'verify' | 'finish'
+export const steps: [Step, string][] = [
+  ['connect', 'Connect'],
+  ['preview', 'Preview'],
+  ['mappings', 'Mappings'],
+  ['apply', 'Apply'],
+  ['verify', 'Verify'],
+  ['finish', 'Finish'],
+]
 
 type Wizard = {
   step: Step
@@ -48,6 +59,13 @@ type Wizard = {
   runError: string
   applied: PlanItem[]
   failures: PlanItem[]
+  // Folder checks by local path; the server never writes while checking.
+  checks: Record<string, PathCheck>
+  // Holds outlive a plan, so the verify and finish steps read them from the server.
+  status: MigrationStatus | null
+  statusError: string
+  finishing: boolean
+  finished: FinishResult | null
 }
 
 const storageKey = 'constellarr.migration'
@@ -71,6 +89,11 @@ let state: Wizard = {
   runError: '',
   applied: [],
   failures: [],
+  checks: {},
+  status: null,
+  statusError: '',
+  finishing: false,
+  finished: null,
 }
 const listeners = new Set<() => void>()
 
@@ -95,21 +118,6 @@ export function useWizard() {
   )
 }
 
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
-
-// Server errors arrive as "migration: invalid request: radarr requires an API key: migration: invalid request".
-// message suits the app's own row; full names the app for messages shown elsewhere.
-export function cleanError(raw: string) {
-  const text = raw.replace(/:?\s*migration: invalid request:?\s*/gi, ' ').replace(/^\s*migration:\s*/i, '').trim()
-  const match = text.match(new RegExp(`^(${migrationApps.join('|')})(:?)\\s*(.*)$`, 'i'))
-  if (!match) return { app: undefined, message: capitalize(text), full: capitalize(text) }
-  const app = match[1].toLowerCase() as MigrationApp
-  const label = migrationAppLabels[app]
-  return match[2]
-    ? { app, message: capitalize(match[3]), full: `${label}: ${match[3]}` }
-    : { app, message: `${label} ${match[3]}`, full: `${label} ${match[3]}` }
-}
-
 export function draftErrors(app: MigrationApp, draft: Draft) {
   const errors: { url?: string; apiKey?: string; login?: string } = {}
   let url: URL | null = null
@@ -126,6 +134,14 @@ export function draftErrors(app: MigrationApp, draft: Draft) {
   if (login && app === 'nzbget' && (!draft.username || !draft.password)) errors.login = 'Enter the username and password'
   if (login && app === 'transmission' && !draft.username !== !draft.password) errors.login = 'Enter both a username and password, or neither'
   return errors
+}
+
+// One line per folder: what Constellarr can do there before anything is applied.
+export function pathStatus(check: PathCheck): Status {
+  if (!check.visible || !check.readable) return { label: check.visible ? 'Not readable' : 'Not visible here', tone: 'destructive' }
+  if (!check.writable) return { label: 'Read-only', tone: 'signal' }
+  if (check.hardlinks === false) return { label: 'Readable and writable · no hardlinks', tone: 'signal' }
+  return { label: check.hardlinks ? 'Readable and writable · hardlinks work' : 'Readable and writable', tone: 'success' }
 }
 
 export function pathProblem(value: string | undefined) {
@@ -166,9 +182,9 @@ export async function testApp(app: MigrationApp) {
   let result: Test
   try {
     const [entry] = (await migrationApi.testConnections([connection(app)])).results
-    result = { pending: false, ok: entry.ok, version: entry.version, error: entry.error && cleanError(entry.error).message }
+    result = { pending: false, ok: entry.ok, version: entry.version, error: entry.error }
   } catch (cause) {
-    result = { pending: false, ok: false, error: cleanError(errorMessage(cause)).message }
+    result = { pending: false, ok: false, error: errorMessage(cause) }
   }
   set((current) => ({ tests: { ...current.tests, [app]: result } }))
 }
@@ -201,9 +217,13 @@ export async function preview(): Promise<'invalid' | 'failed' | 'ready'> {
     const offered = (state.plan?.torznab ?? []).map((candidate) => candidate.key)
     // An empty choice means "keep the current one", which is also a deliberate pick once a plan exists.
     const choose = (keys: string[], chosen: string) => (state.plan && (chosen === '' || keys.includes(chosen)) ? chosen : keys.length === 1 ? keys[0] : '')
+    // A source that could not be read is reported on its own row; the rest of the preview still works.
+    const tests = { ...state.tests }
+    for (const source of plan.sources ?? []) tests[source.app] = { pending: false, ok: !source.error, version: source.version, error: source.error }
     set({
       plan,
-      step: 'review',
+      tests,
+      step: 'preview',
       previewing: false,
       applied: [],
       failures: plan.failures ?? [],
@@ -224,12 +244,7 @@ export async function preview(): Promise<'invalid' | 'failed' | 'ready'> {
     window.scrollTo({ top: 0 })
     return 'ready'
   } catch (cause) {
-    const { app, message, full } = cleanError(errorMessage(cause))
-    set((current) => ({
-      previewing: false,
-      previewError: full,
-      tests: app ? { ...current.tests, [app]: { pending: false, ok: false, error: message } } : current.tests,
-    }))
+    set({ previewing: false, previewError: errorMessage(cause) })
     return 'failed'
   }
 }
@@ -242,8 +257,46 @@ export const setMapping = (patch: Partial<Mapping>) => set((current) => ({ mappi
 export const setOptions = (patch: Partial<Options>) => set((current) => ({ options: { ...current.options, ...patch } }))
 
 export function startOver() {
-  set({ plan: null, step: 'connect', tests: {}, attempted: false, applied: [], failures: [], runError: '', previewError: '', mapping: emptyMapping, options: defaultOptions })
+  set({ plan: null, step: 'connect', tests: {}, attempted: false, applied: [], failures: [], runError: '', previewError: '', mapping: emptyMapping, options: defaultOptions, checks: {}, finished: null })
 }
+
+export async function checkPaths(paths: string[]) {
+  const wanted = [...new Set(paths.map((path) => path.trim()).filter((path) => path && !pathProblem(path)))]
+  if (wanted.length === 0) return
+  try {
+    const { results } = await migrationApi.checkPaths(wanted)
+    set((current) => ({ checks: { ...current.checks, ...Object.fromEntries(results.map((check) => [check.path, check])) } }))
+  } catch {
+    // The checks are advisory; apply validates every folder again.
+  }
+}
+
+export const checkMappedPaths = () => checkPaths(Object.values(state.mapping.roots))
+
+export async function loadStatus() {
+  try {
+    set({ status: await migrationApi.status(), statusError: '' })
+  } catch (cause) {
+    set({ statusError: errorMessage(cause) })
+  }
+}
+
+export async function finishMigration() {
+  set({ finishing: true })
+  try {
+    const finished = await migrationApi.finish()
+    set({ finished })
+    toast(`${finished.released} ${finished.released === 1 ? 'item is' : 'items are'} back under automatic search.`)
+    await loadStatus()
+  } catch (cause) {
+    toast(errorMessage(cause))
+  } finally {
+    set({ finishing: false })
+  }
+}
+
+// Closing the tab stops the import between batches; the plan resumes from the server when the page opens again.
+const warnBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault()
 
 const handled = (plan: MigrationPlan) => plan.totals.done + plan.totals.skipped + plan.totals.failed
 
@@ -259,6 +312,7 @@ export async function runImport() {
   const connections = enabledApps().filter(valid).map(connection)
   let retryFailed = state.options.retryFailed
   set({ running: true, runError: '', applied: [] })
+  window.addEventListener('beforeunload', warnBeforeLeaving)
   try {
     for (;;) {
       const current = state.plan ?? plan
@@ -292,8 +346,9 @@ export async function runImport() {
     set({ plan: refreshed, failures: refreshed.failures ?? state.failures, options: { ...state.options, retryFailed: false } })
   } catch (cause) {
     const message = errorMessage(cause)
-    set({ runError: /expired/i.test(message) ? 'This plan expired. Start a new preview to continue.' : cleanError(message).message })
+    set({ runError: /expired/i.test(message) ? 'This plan expired. Start a new preview to continue.' : message })
   } finally {
+    window.removeEventListener('beforeunload', warnBeforeLeaving)
     set({ running: false })
   }
 }
@@ -304,6 +359,7 @@ let hydrated = false
 export async function hydrate() {
   if (hydrated || state.plan) return
   hydrated = true
+  void loadStatus()
   let saved: { planId: string; step: Step; mapping: Mapping; options: Options } | null
   try {
     saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')
@@ -313,7 +369,7 @@ export async function hydrate() {
   if (!saved?.planId) return
   try {
     const plan = await migrationApi.getPlan(saved.planId)
-    set({ plan, step: saved.step, mapping: { ...emptyMapping, ...saved.mapping }, options: { ...defaultOptions, ...saved.options }, failures: plan.failures ?? [] })
+    set({ plan, step: steps.some(([id]) => id === saved.step) ? saved.step : 'preview', mapping: { ...emptyMapping, ...saved.mapping }, options: { ...defaultOptions, ...saved.options }, failures: plan.failures ?? [] })
   } catch {
     set({ plan: null })
     toast('That migration preview expired. Connect your apps again to continue.')
