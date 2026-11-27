@@ -260,6 +260,12 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		if err != nil {
 			return "", err
 		}
+		// Add returns an existing catalogue entry unchanged, so approval must monitor it here.
+		if state.Monitored && !movie.Monitored {
+			if _, err := s.movies.Update(ctx, movie.ID, movies.Movie{Monitored: true, Tags: movie.Tags, Collection: movie.Collection}); err != nil {
+				return "", err
+			}
+		}
 		return movie.ID, nil
 	case MediaTV:
 		mode := state.MonitorMode
@@ -277,6 +283,11 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		})
 		if err != nil {
 			return "", err
+		}
+		if state.Monitored && !series.Monitored {
+			if _, err := s.tv.Update(ctx, series.ID, tv.Series{Monitored: true, MonitorMode: mode, Tags: series.Tags}); err != nil {
+				return "", err
+			}
 		}
 		return series.ID, nil
 	case MediaMusic:

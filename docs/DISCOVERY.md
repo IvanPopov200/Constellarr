@@ -101,12 +101,15 @@ Request lifecycle: `pending -> approving -> approved -> available`, plus `reject
 and `cancelled` (both allow the same media to be requested again). The active request
 is unique per user and media through a partial index, so concurrent submissions cannot
 duplicate; a duplicate submission returns the existing request instead of an error.
+A request starts as `available` only when the library already has the media's files;
+a catalogued title without files stays `pending` for an approver.
 
 Approval is idempotent and never claims success early: the request moves to
 `approving` under a row lock, the owning module's `Add` runs outside that lock, and
 only a successful add records `approved` with the exact library ID. Failures keep the
 request in `approving`, store a sanitized reason with the attempt count, and the
-background pass resumes the add (idempotent through the module's identity lookup) or,
+background pass resumes the add (idempotent through the module's identity lookup; an existing unmonitored item is
+monitored when the approval asks for monitoring) or,
 after five failed attempts, returns the request to `pending` with the reason. A
 successful approval queues one monitor/search pass in the owning module, and the
 background pass maps the library item's state onto `delivery` (phase, job progress,
