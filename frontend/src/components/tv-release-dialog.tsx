@@ -10,8 +10,9 @@ import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
-import { formatEpisodeCode, queueHref, strings } from '@/components/tv-shared'
-import { tvApi, type Target, type TvRelease } from '@/lib/tv-api'
+import { ReleaseName } from '@/components/download-row'
+import { availableFiles, formatEpisodeCode, queueHref, strings } from '@/components/tv-shared'
+import { tvApi, type Episode, type Target, type TvRelease } from '@/lib/tv-api'
 import { cn } from 'cn'
 
 function targetLabel(target: Target) {
@@ -37,17 +38,13 @@ function ReleaseSkeleton() {
   )
 }
 
-// Release names are long dotted tokens; break after dots, dashes, and underscores rather than mid-word.
-function breakable(title: string) {
-  return title.replace(/([._-])/g, '$1\u200B')
-}
-
 export function ReleaseDialog({
   open = true,
   active,
   seriesId,
   seriesTitle,
   target,
+  episodes,
   onClose,
   onGrabbed,
 }: {
@@ -56,6 +53,8 @@ export function ReleaseDialog({
   seriesId: string
   seriesTitle: string
   target: Target
+  // The series' current episodes, so an import of a grabbed release refreshes the list.
+  episodes?: Episode[] | null
   onClose: () => void
   onGrabbed?: (seriesId: string) => void
 }) {
@@ -68,6 +67,10 @@ export function ReleaseDialog({
   const [show, setShow] = useState<'allowed' | 'all'>('allowed')
   const [attempt, setAttempt] = useState(0)
   const { season, episode } = target
+  const files = (episodes ?? [])
+    .filter((item) => season < 0 || (item.season === season && (episode <= 0 || item.number === episode)))
+    .flatMap((item) => availableFiles(item).map((file) => file.path))
+    .join('|')
   const { can } = useAuth()
   // The queue pages need downloads.read; without it the link would only redirect to the overview.
   const canReadQueue = can(accessPermissions.downloadsRead)
@@ -87,12 +90,13 @@ export function ReleaseDialog({
       .then((found) => {
         if (controller.signal.aborted) return
         setReleases(found)
+        setGrabbed(new Set())
         if (!found.some((release) => release.decision.allowed)) setShow('all')
       })
       .catch((cause) => !controller.signal.aborted && setError(errorMessage(cause)))
       .finally(() => !controller.signal.aborted && setSearching(false))
     return () => controller.abort()
-  }, [seriesId, season, episode, attempt])
+  }, [seriesId, season, episode, attempt, files])
 
   const grab = async (release: TvRelease) => {
     setGrabbing(release.id)
@@ -190,7 +194,7 @@ export function ReleaseDialog({
               <li key={release.id} className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:gap-4">
                 <div className="min-w-0 flex-1">
                   <p className="text-[13px] leading-snug font-medium [overflow-wrap:anywhere]" title={release.title}>
-                    {breakable(release.title)}
+                    <ReleaseName text={release.title} />
                   </p>
                   <p className="figures mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground sm:gap-x-2 sm:[&>*+*]:before:mr-2 sm:[&>*+*]:before:text-faint-foreground sm:[&>*+*]:before:content-['·']">
                     {facts.map((fact) => (

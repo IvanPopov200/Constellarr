@@ -668,6 +668,7 @@ function WantedTab({
           seriesId={release.value.series.id}
           seriesTitle={release.value.series.metadata.title}
           target={release.value.target}
+          episodes={details[release.value.series.id]?.episodes}
           onClose={hideRelease}
           onGrabbed={onGrabbed}
         />

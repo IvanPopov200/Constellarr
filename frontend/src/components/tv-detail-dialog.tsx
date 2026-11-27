@@ -714,6 +714,7 @@ export function SeriesDetailDialog({
           seriesId={stored.id}
           seriesTitle={title}
           target={release.value}
+          episodes={stored.episodes}
           onClose={hideRelease}
           onGrabbed={(id) => {
             setHistoryKey((key) => key + 1)
