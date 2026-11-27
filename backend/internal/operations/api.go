@@ -57,10 +57,12 @@ func (s *Service) extendDeadlines(w http.ResponseWriter, r *http.Request, timeou
 }
 
 type storageView struct {
-	FreeBytes   int64   `json:"freeBytes"`
-	TotalBytes  int64   `json:"totalBytes"`
-	UsedPercent float64 `json:"usedPercent"`
-	Known       bool    `json:"known"`
+	FreeBytes     int64   `json:"freeBytes"`
+	TotalBytes    int64   `json:"totalBytes"`
+	UsedPercent   float64 `json:"usedPercent"`
+	Known         bool    `json:"known"`
+	DownloadBytes int64   `json:"downloadBytes"`
+	DownloadHold  string  `json:"downloadHold,omitempty"`
 }
 
 type downloadsView struct {
@@ -128,6 +130,7 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Storage: storageView{
 			FreeBytes: snapshot.Storage.Free, TotalBytes: snapshot.Storage.Total,
 			UsedPercent: storagePercent(snapshot.Storage.Free, snapshot.Storage.Total), Known: snapshot.Storage.Known,
+			DownloadBytes: snapshot.Storage.DownloadBytes, DownloadHold: snapshot.Storage.DownloadHold,
 		},
 	}
 	if !snapshot.DBUp {

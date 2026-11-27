@@ -67,8 +67,12 @@ func (s *Service) collect(parent context.Context) {
 		}
 	}
 	snapshot.Storage = s.storage()
+	if s.options.DownloadSpace != nil {
+		snapshot.Storage.DownloadBytes, snapshot.Storage.DownloadHold = s.options.DownloadSpace()
+	}
 	snapshot.AlertsFiring = s.evaluateAlerts(ctx, alertInputs{
 		freeBytes: snapshot.Storage.Free, totalBytes: snapshot.Storage.Total, storageKnown: snapshot.Storage.Known,
+		spaceHold:  snapshot.Storage.DownloadHold,
 		dbFailures: int(s.dbFailures.Load()),
 	})
 	s.metrics.setSnapshot(snapshot)
