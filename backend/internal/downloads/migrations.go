@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"slices"
 	"sort"
 	"strconv"
@@ -47,6 +48,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	appliedNow := []int{}
 	for _, migration := range migrations {
 		if slices.Contains(applied, migration.version) {
 			continue
@@ -61,10 +63,12 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, migration.version); err != nil {
 			return dbError("apply migrations", err)
 		}
+		appliedNow = append(appliedNow, migration.version)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return dbError("apply migrations", err)
 	}
+	slog.Info("database schema ready", "version", migrations[len(migrations)-1].version, "applied", appliedNow)
 	return nil
 }
 
