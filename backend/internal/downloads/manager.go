@@ -271,8 +271,11 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 
 // List returns every unfinished job of the protocol plus up to limit finished jobs, older than the before job when given.
 func (m *Manager) List(ctx context.Context, protocol string, limit int, before string) ([]Job, error) {
-	if (protocol != "usenet" && protocol != "torrent") || limit < 1 || limit > maxListLimit || len(before) > maxReleaseIDBytes {
-		return nil, ErrInvalid
+	if protocol != "usenet" && protocol != "torrent" {
+		return nil, fmt.Errorf("%w: protocol must be usenet or torrent", ErrInvalid)
+	}
+	if limit < 1 || limit > maxListLimit || len(before) > maxReleaseIDBytes {
+		return nil, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalid, maxListLimit)
 	}
 	return m.listJobs(ctx, m.pool, protocol, limit, before)
 }
