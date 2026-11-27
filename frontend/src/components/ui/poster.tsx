@@ -8,6 +8,11 @@ const kinds = {
   music: { icon: MusicIcon, hue: "var(--hue-music)" },
 }
 
+// Local artwork at double the rendered width, which the server snaps to a cached 96/192/384 px thumbnail.
+function thumbnailSrc(src: string | null | undefined, width?: number) {
+  return src && width && src.startsWith("/api/") ? `${src}${src.includes("?") ? "&" : "?"}w=${Math.ceil(width * 2)}` : src
+}
+
 // Artwork with a shimmer while loading and a typeset title card when missing or broken; thumbnails drop the title.
 function Poster({
   src,
@@ -25,7 +30,7 @@ function Poster({
   // Rendered width in CSS pixels; local artwork is then requested at a matching thumbnail size.
   width?: number
 }) {
-  const url = src && width && src.startsWith("/api/") ? `${src}${src.includes("?") ? "&" : "?"}w=${Math.ceil(width * 2)}` : src
+  const url = thumbnailSrc(src, width)
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading")
   const [shown, setShown] = useState(url)
   if (shown !== url) {
@@ -62,4 +67,4 @@ function Poster({
   )
 }
 
-export { Poster }
+export { Poster, thumbnailSrc }

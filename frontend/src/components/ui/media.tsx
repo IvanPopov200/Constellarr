@@ -4,7 +4,7 @@ import { StarIcon, XIcon } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { CheckboxInput } from "@/components/ui/checkbox"
-import { Poster } from "@/components/ui/poster"
+import { Poster, thumbnailSrc } from "@/components/ui/poster"
 import { ProgressBar } from "@/components/ui/progress"
 
 type Kind = "movie" | "tv" | "music"
@@ -50,7 +50,7 @@ function PosterCard({
           square ? "aspect-square" : "aspect-[2/3]",
         )}
       >
-        <Poster src={poster} title={title} kind={kind} className="absolute inset-0" />
+        <Poster src={poster} title={title} kind={kind} width={192} className="absolute inset-0" />
         <button
           type="button"
           onClick={onOpen}
@@ -143,7 +143,7 @@ function MediaHero({
     <header className="relative isolate shrink-0 overflow-hidden border-b border-border">
       {poster && (
         <div aria-hidden="true" className="absolute inset-0 -z-10">
-          <img src={poster} alt="" className="size-full scale-110 object-cover object-[50%_25%] opacity-40 blur-3xl" />
+          <img src={thumbnailSrc(poster, 48) ?? undefined} alt="" className="size-full scale-110 object-cover object-[50%_25%] opacity-40 blur-3xl" />
           <div className="absolute inset-0 bg-popover/80" />
         </div>
       )}
@@ -158,6 +158,7 @@ function MediaHero({
           title={title}
           kind={kind}
           eager
+          width={160}
           className={cn("w-24 shrink-0 self-start rounded-lg shadow-[0_20px_50px_-15px_rgb(0_0_0/90%)] ring-1 ring-foreground/10 sm:w-40", square ? "aspect-square" : "aspect-[2/3]")}
         />
         <div className="flex min-w-0 flex-1 flex-col pr-8">
