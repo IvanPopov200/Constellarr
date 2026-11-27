@@ -1125,15 +1125,14 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Movie, error) 
 	if path == "" || len(path) > maxPathBytes {
 		return Movie{}, fmt.Errorf("%w: a movie file path is required", ErrInvalid)
 	}
-	if handle, err := library.Open(sourceRoot.Path, path); err != nil {
+	info, err := statBelow(sourceRoot.Path, path)
+	if err != nil {
 		return Movie{}, fmt.Errorf("%w: the movie file is not available below the source root", ErrInvalid)
-	} else {
-		info, statErr := handle.Stat()
-		handle.Close()
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
-			return Movie{}, fmt.Errorf("%w: the movie file is not usable", ErrInvalid)
-		}
 	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 {
+		return Movie{}, fmt.Errorf("%w: the movie file is not usable", ErrInvalid)
+	}
+	size := info.Size()
 	movie, err := s.matchImportMovie(ctx, cfg, input, sourceRoot, path)
 	if err != nil {
 		return Movie{}, err
@@ -1144,6 +1143,15 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Movie, error) 
 		fresh, err := s.Store.Get(ctx, movie.ID)
 		if err != nil {
 			return err
+		}
+		catalog := CatalogFiles{}
+		for _, file := range presentFiles(cfg, fresh.Files) {
+			if root, ok := rootByID(cfg, file.RootID); ok {
+				catalog.Add(root.Path, file.Path, fresh.ID)
+			}
+		}
+		if _, held := catalog.Owner(ctx, sourceRoot.Path, path, size, true); held {
+			return fmt.Errorf("%w: this file is already in the catalog", ErrConflict)
 		}
 		var importErr error
 		saved, importErr = s.importSources(ctx, cfg, fresh, sourceRoot.Path, []library.Source{{Name: path}}, "", "")
@@ -1280,6 +1288,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 	byIMDb := map[string]string{}
 	byTitleYear := map[string][]string{}
 	byPath := map[string]string{}
+	catalog := CatalogFiles{}
 	for _, movie := range movies {
 		if movie.Metadata.IMDbID != "" {
 			byIMDb[strings.ToLower(movie.Metadata.IMDbID)] = movie.ID
@@ -1291,6 +1300,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 		for _, file := range movie.Files {
 			if file.RootID == root.ID {
 				byPath[file.Path] = movie.ID
+				catalog.Add(root.Path, file.Path, movie.ID)
 			}
 		}
 	}
@@ -1309,7 +1319,11 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 				item.MatchedMovieID = ids[0]
 			}
 		}
-		if owner, ok := byPath[candidate.Path]; ok {
+		owner, ok := byPath[candidate.Path]
+		if !ok {
+			owner, ok = catalog.Owner(ctx, root.Path, candidate.Path, candidate.Size, false)
+		}
+		if ok {
 			item.MatchedMovieID = owner
 			item.InLibrary = true
 		}

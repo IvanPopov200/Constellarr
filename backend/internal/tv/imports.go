@@ -1218,6 +1218,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 	byIMDb := map[string][]string{}
 	byTitleYear := map[string][]string{}
 	byPath := map[string]string{}
+	catalog := movies.CatalogFiles{}
 	for _, series := range seriesList {
 		if imdbID := strings.ToLower(strings.TrimSpace(series.Metadata.IMDbID)); imdbID != "" {
 			byIMDb[imdbID] = append(byIMDb[imdbID], series.ID)
@@ -1230,6 +1231,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 		for _, file := range episode.Files {
 			if file.RootID == root.ID {
 				byPath[file.Path] = episode.SeriesID
+				catalog.Add(root.Path, file.Path, episode.SeriesID)
 			}
 		}
 	}
@@ -1250,7 +1252,11 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 				item.MatchedSeriesID = ids[0]
 			}
 		}
-		if owner, ok := byPath[candidate.Path]; ok {
+		owner, ok := byPath[candidate.Path]
+		if !ok {
+			owner, ok = catalog.Owner(ctx, root.Path, candidate.Path, candidate.Size, false)
+		}
+		if ok {
 			item.MatchedSeriesID = owner
 			item.InLibrary = true
 		}
@@ -1348,6 +1354,17 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Series, error)
 		for _, episode := range episodes {
 			ids = append(ids, episode.ID)
 			needed[episode.ID] = true
+		}
+		catalog := movies.CatalogFiles{}
+		for _, episode := range episodes {
+			for _, file := range tvUsableFiles(episode.Files) {
+				if root, ok := rootFor(cfg, file.RootID); ok {
+					catalog.Add(root.Path, file.Path, episode.ID)
+				}
+			}
+		}
+		if _, held := catalog.Owner(ctx, sourceRoot.Path, filePath, info.Size(), true); held {
+			return fmt.Errorf("%w: this file is already in the catalog", ErrConflict)
 		}
 		source := importSource{Source: library.Source{Name: filePath, Size: info.Size()}, EpisodeIDs: ids}
 		acquisition := Acquisition{SeriesID: fresh.ID, EpisodeIDs: ids, Title: fresh.Metadata.Title, Status: "importing"}

@@ -774,6 +774,26 @@ func TestScanMatchesConservatively(t *testing.T) {
 	if match := byPath["Known Film (2003)/movie.mkv"]; match.MatchedMovieID != known.ID || !match.InLibrary || match.Error != "" {
 		t.Fatalf("known file candidate = %+v, want known movie flagged as in the library", match)
 	}
+	// A hard-linked import leaves its source in the root; rescans must not offer it again.
+	source := "Unique Film (2002)/movie.mkv"
+	if _, err := env.service.Import(ctx, movies.ImportInput{RootID: env.rootID, Path: source, MovieID: unique.ID}); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	rescanned, err := env.service.Scan(ctx, env.rootID)
+	if err != nil {
+		t.Fatalf("rescan: %v", err)
+	}
+	for _, candidate := range rescanned {
+		if candidate.Path == source && (!candidate.InLibrary || candidate.MatchedMovieID != unique.ID) {
+			t.Fatalf("imported source on rescan = %+v, want it in the library", candidate)
+		}
+	}
+	if _, err := env.service.Import(ctx, movies.ImportInput{RootID: env.rootID, Path: source, MovieID: unique.ID}); !errors.Is(err, movies.ErrConflict) {
+		t.Fatalf("second import error = %v, want ErrConflict", err)
+	}
+	if history, err := env.service.Store.History(ctx, unique.ID); err != nil || len(history) != 2 {
+		t.Fatalf("history after a refused repeat import = %+v, %v; want added and one imported", history, err)
+	}
 	if _, err := env.service.Scan(ctx, "unknown-root"); !errors.Is(err, movies.ErrInvalid) {
 		t.Fatalf("unknown root scan error = %v, want ErrInvalid", err)
 	}
