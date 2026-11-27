@@ -75,8 +75,9 @@ when a provider is not configured.
   pauses it until then, and skipped or failed indexers are named in
   `X-Indexer-Failures` on the album and free-text search responses. Half of the pair answering is a success: results are merged, deduplicated,
   and a single provider failure is silent while both failing returns the provider
-  errors. Torrent names that look like
-  video or ebooks are dropped, so films and shows never leak into music. Releases carry
+  errors. Newznab items tagged only with a non-audio category are dropped, for
+  indexers that ignore `cat`, and torrent names that look like video or ebooks are
+  dropped, so films and shows never leak into music. Releases carry
   `protocol`, `source`, and `seeders`; torrents without seeders are offered but marked
   "the torrent has no seeders" and are never grabbed automatically. Decisions compare
   format, lossless flag, bitrate, size, and the files already imported; with files in
@@ -84,7 +85,9 @@ when a provider is not configured.
 - **Monitoring.** The service runs a monitor loop without a browser: it imports
   finished downloads, retries failed albums with another release, refreshes monitored
   artists for new releases, matches the recent audio feed, and runs scheduled searches
-  and quality upgrades. Failed releases are blocklisted automatically.
+  and quality upgrades. Automation grabs the feed or search result it just evaluated
+  without searching again; a manual grab must appear in a fresh album search. Failed
+  releases are blocklisted automatically.
 - **Concurrent writes.** Every writer patches only the fields it owns through
   `PatchAlbum`/`PatchArtistData`, so a slow provider search or refresh can never replace
   an import that landed meanwhile, and an import never overwrites a monitoring, profile,
@@ -93,7 +96,9 @@ when a provider is not configured.
 - **Ownership.** A grab stores a durable `music_acquisitions` row and marks the
   download `media_type = 'music'`. Movie and TV adoption triggers refuse music
   downloads, and music refuses downloads another library already owns, with the
-  original ownership preserved.
+  original ownership preserved. A removed album's download stays music's, so the album
+  added again can grab the same release; when that download's files were already
+  imported or swept from the workspace, the grab downloads the release again.
 - **Imports.** `copy`, `hardlink` (torrent friendly) and `move` modes stage every file
   through a temp name and publish it without replacing a concurrent arrival. Every
   acquisition import asks `downloads.Manager.ImportMode` for the effective mode, so a
@@ -106,7 +111,7 @@ when a provider is not configured.
   sheets, `.lrc` lyrics, and rip logs travel next to the imported audio, including
   album-level files. An import
   that keeps failing gives up after three attempts, blocklists the release, and leaves
-  the album ready for another candidate.
+  the album ready for another candidate; later passes do not try it again.
 - **Identity.** Tracks match by MusicBrainz recording ID first, then disc/number, then
   a unique normalized title; unmatched files become bonus tracks. Ambiguous files fail
   the import instead of guessing. Multidisc layouts keep their disc number.
