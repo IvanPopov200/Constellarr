@@ -894,6 +894,7 @@ type storedEpisode struct {
 	Number       int           `json:"number"`
 	AirDate      string        `json:"airDate"`
 	Rating       *float64      `json:"rating"`
+	TVmazeID     int           `json:"tvmazeId,omitempty"`
 	Monitored    bool          `json:"monitored"`
 	Files        []movies.File `json:"files"`
 	LastSearchAt *time.Time    `json:"lastSearchAt"`
@@ -908,6 +909,7 @@ func storedEpisodeOf(episode Episode) storedEpisode {
 		Number:       episode.Number,
 		AirDate:      episode.AirDate,
 		Rating:       episode.Rating,
+		TVmazeID:     episode.TVmazeID,
 		Monitored:    episode.Monitored,
 		Files:        episode.Files,
 		LastSearchAt: episode.LastSearchAt,
@@ -974,6 +976,7 @@ func scanEpisode(row rowScanner) (Episode, error) {
 	episode.Title = stored.Title
 	episode.AirDate = stored.AirDate
 	episode.Rating = stored.Rating
+	episode.TVmazeID = stored.TVmazeID
 	episode.Monitored = stored.Monitored
 	episode.Files = stored.Files
 	episode.LastSearchAt = stored.LastSearchAt
@@ -1070,7 +1073,7 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 	if err != nil {
 		return Episode{}, err
 	}
-	// A season/number conflict refreshes only metadata; user state stays untouched, and an IMDb ID or rating the source lacks is kept.
+	// A season/number conflict refreshes only metadata; user state stays untouched, and an IMDb ID, rating, or TVmaze ID the source lacks is kept.
 	stored, err := scanEpisode(tx.QueryRow(ctx,
 		`INSERT INTO tv_episodes (id, series_id, season, number, data)
 		 VALUES ($1, $2, $3, $4, $5::jsonb)
@@ -1078,7 +1081,8 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 		     'title', EXCLUDED.data->'title',
 		     'airDate', EXCLUDED.data->'airDate') || jsonb_strip_nulls(jsonb_build_object(
 		     'imdbId', NULLIF(EXCLUDED.data->>'imdbId', ''),
-		     'rating', EXCLUDED.data->'rating'))
+		     'rating', EXCLUDED.data->'rating',
+		     'tvmazeId', EXCLUDED.data->'tvmazeId'))
 		 RETURNING `+episodeColumns,
 		episode.ID, episode.SeriesID, episode.Season, episode.Number, string(encoded)))
 	switch {

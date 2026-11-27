@@ -27,4 +27,6 @@ type Episode struct {
 	Number  int      `json:"number"`
 	AirDate string   `json:"airDate"`
 	Rating  *float64 `json:"rating"`
+	// TVmazeID identifies TVmaze episodes; its unnumbered specials arrive as season 0, number 0.
+	TVmazeID int `json:"tvmazeId,omitempty"`
 }

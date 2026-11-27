@@ -132,9 +132,9 @@ See [the movie-management scope](docs/MOVIES.md) for the shared package boundari
 Add series through metadata search or manual entry. Series, seasons, and individual
 episodes can be monitored independently. Choose all, future, missing, existing,
 first-season, latest-season, or no episodes when adding or editing a series.
-Episode lists, specials, and announced air dates come from TVmaze, which needs no
-key; OMDb supplies the series identity, ratings, and poster. Series TVmaze does
-not know fall back to OMDb seasons, loaded in bounded batches that resume after
+Once OMDb is configured, episode lists, specials, and announced air dates come from
+TVmaze, which needs no key of its own; OMDb supplies the series identity, ratings,
+and poster. Series TVmaze does not know or numbers by year fall back to OMDb seasons, loaded in bounded batches that resume after
 restarts. Set `TVMAZE_URL` to another TVmaze-compatible base URL, or to `off` to
 use only OMDb.
 

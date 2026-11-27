@@ -614,6 +614,11 @@ func (s *Service) refresh(ctx context.Context, id string, manual bool) (Series, 
 		if identityDue {
 			series, lookupErr = s.tvRefreshIdentity(ctx, client, series)
 		}
+		// A lookup that failed for a passing reason, such as the daily limit, stays due for the next refresh.
+		var providerErr *metadata.Error
+		if !manual && errors.As(lookupErr, &providerErr) && providerErr.Retry {
+			_, _ = s.pool.Exec(ctx, `DELETE FROM tv_automation WHERE name = $1`, tvIdentityTaskName(id))
+		}
 		if refreshed, err = s.tvLoadEpisodes(ctx, client, series, false); err != nil {
 			return err
 		}
@@ -652,7 +657,11 @@ func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, s
 	if s.tvmaze != nil {
 		fetched, err := s.tvmaze.Episodes(ctx, series.Metadata.IMDbID)
 		if err == nil {
+			fetched = tvNumberSpecials(episodes, fetched)
 			err = s.tvStoreEpisodes(ctx, series, existing, fetched)
+		}
+		if err == nil {
+			err = s.tvUnmonitorUnlisted(ctx, series.ID, episodes, fetched)
 		}
 		if !tvMetadataNotFound(err) {
 			if err != nil {
@@ -712,7 +721,7 @@ func (s *Service) tvStoreEpisodes(ctx context.Context, series Series, existing m
 	first, latest := tvCatalogBoundaries(all, 0)
 	for _, item := range episodes {
 		stored, err := s.Store.UpsertEpisode(ctx, Episode{
-			SeriesID: series.ID, IMDbID: item.IMDbID, Title: item.Title,
+			SeriesID: series.ID, IMDbID: item.IMDbID, Title: item.Title, TVmazeID: item.TVmazeID,
 			Season: item.Season, Number: item.Number, AirDate: item.AirDate, Rating: item.Rating,
 		})
 		if err != nil {
@@ -734,8 +743,81 @@ func (s *Service) tvStoreEpisodes(ctx context.Context, series Series, existing m
 	return nil
 }
 
+// tvNumberSpecials gives TVmaze's unnumbered specials stable S00 numbers: a special keeps the row carrying its TVmaze ID
+// or an untagged row with its title, and a new one takes the next free number, in air order with undated ones last.
+func tvNumberSpecials(stored []Episode, fetched []metadata.Episode) []metadata.Episode {
+	byID, byTitle, next := map[int]int{}, map[string]int{}, 0
+	for _, episode := range stored {
+		if episode.Season != 0 {
+			continue
+		}
+		next = max(next, episode.Number)
+		if episode.TVmazeID > 0 {
+			byID[episode.TVmazeID] = episode.Number
+		} else if title := strings.ToLower(episode.Title); title != "" {
+			byTitle[title] = episode.Number
+		}
+	}
+	numbered := make([]metadata.Episode, 0, len(fetched))
+	var specials []metadata.Episode
+	for _, item := range fetched {
+		if item.Season == 0 {
+			specials = append(specials, item)
+		} else {
+			numbered = append(numbered, item)
+		}
+	}
+	sort.SliceStable(specials, func(i, j int) bool {
+		a, b := specials[i].AirDate, specials[j].AirDate
+		return a != "" && (b == "" || a < b)
+	})
+	for _, item := range specials {
+		number, ok := byID[item.TVmazeID]
+		if title := strings.ToLower(item.Title); !ok && byTitle[title] > 0 {
+			number, ok = byTitle[title], true
+			delete(byTitle, title)
+		}
+		if !ok {
+			next++
+			number = next
+		}
+		if number <= maxEpisodeNumber {
+			item.Number = number
+			numbered = append(numbered, item)
+		}
+	}
+	return numbered
+}
+
+// tvUnmonitorUnlisted stops searching for episodes without files that TVmaze's complete list no longer contains.
+func (s *Service) tvUnmonitorUnlisted(ctx context.Context, seriesID string, stored []Episode, fetched []metadata.Episode) error {
+	listed := map[episodeKey]bool{}
+	for _, item := range fetched {
+		listed[episodeKey{season: item.Season, number: item.Number}] = true
+	}
+	labels := []string{}
+	for _, episode := range stored {
+		if !episode.Monitored || len(episode.Files) > 0 || listed[episodeKey{season: episode.Season, number: episode.Number}] {
+			continue
+		}
+		if _, err := s.Store.PatchEpisode(ctx, episode.ID, map[string]any{"monitored": false}); err != nil {
+			return err
+		}
+		labels = append(labels, fmt.Sprintf("S%02dE%02d", episode.Season, episode.Number))
+	}
+	if len(labels) > 0 {
+		_ = s.Store.Event(ctx, seriesID, "", "metadata-unlisted", truncate("Stopped monitoring episodes TVmaze does not list: "+strings.Join(labels, ", "), maxTextRunes))
+	}
+	return nil
+}
+
 func (s *Service) tvFinalizeRefresh(ctx context.Context, seriesID string, complete bool, failures []error) (Series, error) {
 	patch := map[string]any{"error": tvEpisodesLoading}
+	// The series shows the provider's reason, such as an outage or the daily limit, next to the loading state.
+	var providerErr *metadata.Error
+	if len(failures) > 0 && errors.As(failures[0], &providerErr) {
+		patch["error"] = tvEpisodesLoading + ": " + strings.TrimPrefix(providerErr.Error(), "metadata "+providerErr.Op+": ")
+	}
 	if complete && len(failures) == 0 {
 		patch = map[string]any{"error": "", "lastRefreshAt": time.Now().UTC()}
 	}

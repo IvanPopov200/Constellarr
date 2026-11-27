@@ -59,6 +59,7 @@ type Episode struct {
 	Number       int           `json:"number"`
 	AirDate      string        `json:"airDate"`
 	Rating       *float64      `json:"rating"`
+	TVmazeID     int           `json:"tvmazeId,omitempty"`
 	Monitored    bool          `json:"monitored"`
 	Files        []movies.File `json:"files"`
 	LastSearchAt *time.Time    `json:"lastSearchAt"`

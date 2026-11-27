@@ -87,7 +87,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="Movie and TV metadata"
-        description="OMDb supplies titles, ratings, and posters. TV episode lists come from TVmaze, which needs no key."
+        description="OMDb supplies titles, ratings, and posters. Once OMDb is set up, TV episode lists come from TVmaze, which needs no key."
         aside={<ServiceStatus doc={doc} service="metadata" resource={movie} fields={['metadataURL', 'metadataAPIKey']} configured={saved => saved.metadataConfigured} run={testMovies} />}
       >
         <Loaded resource={movie}>

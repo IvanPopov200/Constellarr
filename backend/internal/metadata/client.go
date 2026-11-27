@@ -237,10 +237,11 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, cacheabl
 	}
 	params.Set("apikey", c.apiKey)
 	target.RawQuery = params.Encode()
-	status, body, err := fetch(ctx, c.http, op, target, maxResponseBytes)
+	resp, body, err := fetch(ctx, c.http, op, target, maxResponseBytes)
 	if err != nil {
 		return nil, err
 	}
+	status := resp.StatusCode
 	message := envelopeError(body)
 	if providerErr := classifyProviderError(op, message, status); message != "" && providerErr.Kind == "rate limited" {
 		providerErr.Until = c.pause()
@@ -258,38 +259,38 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, cacheabl
 	return body, nil
 }
 
-// fetch performs one GET and maps transport failures to sanitized errors.
-func fetch(ctx context.Context, client *http.Client, op string, target url.URL, maxBytes int64) (int, []byte, error) {
+// fetch performs one GET, returning the closed response with its body, and maps transport failures to sanitized errors.
+func fetch(ctx context.Context, client *http.Client, op string, target url.URL, maxBytes int64) (*http.Response, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return 0, nil, &Error{Op: op, Kind: "request failed"}
+		return nil, nil, &Error{Op: op, Kind: "request failed"}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, nil, ctxErr
+			return nil, nil, ctxErr
 		}
 		if errors.Is(err, errCrossOriginRedirect) {
-			return 0, nil, &Error{Op: op, Kind: "cross-origin redirect"}
+			return nil, nil, &Error{Op: op, Kind: "cross-origin redirect"}
 		}
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) && urlErr.Timeout() {
-			return 0, nil, &Error{Op: op, Kind: "timed out", Retry: true}
+			return nil, nil, &Error{Op: op, Kind: "timed out", Retry: true}
 		}
-		return 0, nil, &Error{Op: op, Kind: "request failed", Retry: true}
+		return nil, nil, &Error{Op: op, Kind: "request failed", Retry: true}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, nil, ctxErr
+			return nil, nil, ctxErr
 		}
-		return 0, nil, &Error{Op: op, Kind: "request failed", Retry: true}
+		return nil, nil, &Error{Op: op, Kind: "request failed", Retry: true}
 	}
 	if int64(len(body)) > maxBytes {
-		return 0, nil, &Error{Op: op, Kind: "response too large"}
+		return nil, nil, &Error{Op: op, Kind: "response too large"}
 	}
-	return resp.StatusCode, body, nil
+	return resp, body, nil
 }
 
 // pause stops calls with this key until the next UTC day, when OMDb's daily quota resets.
