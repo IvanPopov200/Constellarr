@@ -181,7 +181,10 @@ func applyLimiter(limiter *rate.Limiter, eff Effective) {
 		return
 	}
 	if eff.LimitBytesPerSecond > 0 {
-		limiter.SetLimit(rate.Limit(eff.LimitBytesPerSecond))
+		now := time.Now()
+		limiter.SetLimitAt(now, rate.Limit(eff.LimitBytesPerSecond))
+		// A new cap starts empty, so tokens saved up while unlimited or paused cannot pass at line speed.
+		limiter.AllowN(now, int(limiter.TokensAt(now)))
 		return
 	}
 	limiter.SetLimit(rate.Inf)

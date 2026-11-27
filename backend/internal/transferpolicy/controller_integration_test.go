@@ -280,6 +280,10 @@ func TestControllerSharesOneLimiter(t *testing.T) {
 	if limiter != controller.Limiter() || limiter.Limit() != rate.Limit(512*1024) {
 		t.Fatalf("limiter after update = %v", limiter.Limit())
 	}
+	// The burst saved up while unlimited must not pass at line speed once a cap applies.
+	if tokens := limiter.Tokens(); tokens > 64<<10 {
+		t.Fatalf("a new cap starts with %.0f bytes of burst", tokens)
+	}
 	if _, err := controller.SetPaused(ctx, true); err != nil {
 		t.Fatal(err)
 	}
