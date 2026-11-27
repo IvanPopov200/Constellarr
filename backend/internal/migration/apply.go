@@ -104,10 +104,11 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET data = jsonb_set(data, '{input}', $2::jsonb) WHERE id = $1`, planID, saved); err != nil {
 		return ApplyResult{}, errors.New("the import choices could not be saved")
 	}
+	// Skips run again too: a file skipped because its album failed must follow the album once it imports, and other skips are idempotent.
 	if input.RetryFailed {
 		if _, err := s.pool.Exec(ctx,
 			`UPDATE migration_plan_items SET status = $2, message = '', updated_at = now()
-			 WHERE plan_id = $1 AND status = $3`, planID, itemPending, itemFailed); err != nil {
+			 WHERE plan_id = $1 AND status IN ($3, $4)`, planID, itemPending, itemFailed, itemSkipped); err != nil {
 			return ApplyResult{}, errors.New("migration: the failed items could not be reset")
 		}
 	}

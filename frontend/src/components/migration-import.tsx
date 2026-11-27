@@ -7,7 +7,7 @@ import { ErrorNote } from '@/components/ui/feedback'
 import { FieldGroup } from '@/components/ui/field'
 import { List, ListRow } from '@/components/ui/list'
 import { ProgressBar } from '@/components/ui/progress'
-import type { MigrationApp } from '@/lib/migration-api'
+import type { MigrationApp, PlanItem } from '@/lib/migration-api'
 import { runImport, setOptions, setStep, startOver, unmappedFolders, useWizard, type Options } from '@/lib/migration-wizard'
 import { cn } from 'cn'
 
@@ -97,7 +97,7 @@ export function MigrationImport() {
               {running
                 ? 'Importing. You can use other pages while this tab stays open.'
                 : complete
-                  ? totals.failed > 0 ? 'Applied. Some items need attention.' : 'Applied. Your current apps and files are unchanged.'
+                  ? totals.failed > 0 ? 'Applied. Some items need attention.' : totals.skipped > 0 ? 'Applied. Some items were skipped; see why below.' : 'Applied. Your current apps and files are unchanged.'
                   : 'Paused. Continue to pick up where the import stopped.'}
             </p>
           </div>
@@ -169,18 +169,24 @@ export function MigrationImport() {
         </section>
       )}
 
-      {applied.length > 0 && (
-        <Disclosure title={<span className="figures">Imported in this run · {applied.length}</span>}>
-          <ul className="max-h-96 divide-y divide-border overflow-y-auto overscroll-contain text-[13px]">
-            {applied.map((item) => (
-              <li key={`${item.position}-${item.target}`} className="py-2">
-                <span className="font-medium">{item.label}</span> <span className="text-muted-foreground">· {item.message}</span>
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
-      )}
+      <ItemDisclosure title="Imported in this run" items={applied} />
+      {complete && <ItemDisclosure title="Skipped" items={plan.skipped ?? []} />}
       {started && <Disclosure title="Import choices">{choices}</Disclosure>}
     </div>
+  )
+}
+
+function ItemDisclosure({ title, items }: { title: string; items: PlanItem[] }) {
+  if (items.length === 0) return null
+  return (
+    <Disclosure title={<span className="figures">{title} · {items.length}</span>}>
+      <ul className="max-h-96 divide-y divide-border overflow-y-auto overscroll-contain text-[13px]">
+        {items.map((item) => (
+          <li key={`${item.position}-${item.target}`} className="py-2">
+            <span className="font-medium">{item.label}</span> <span className="text-muted-foreground">· {item.message}</span>
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
   )
 }

@@ -1176,6 +1176,36 @@ func TestMigrationSerializesConcurrentApply(t *testing.T) {
 	}
 }
 
+// Files skipped because their album failed must import once a retry imports the album.
+func TestMigrationRetryRerunsItemsSkippedForAFailedParent(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+	setBrainz := func(url string) string {
+		cfg, err := env.music.ConfigView(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous := cfg.MusicBrainzURL
+		cfg.MusicBrainzURL = url
+		if _, err := env.music.SetConfig(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return previous
+	}
+	working := setBrainz("http://127.0.0.1:9/ws/2/")
+	env.connections = []Connection{env.connections[2]}
+	view := previewPlan(t, env.handler, env)
+	applyPlan(t, env.handler, view.ID, applyInput(env, nil))
+	if item := itemFor(t, env, view.ID, itemAlbumFiles, "10:100"); item.Status != itemSkipped {
+		t.Fatalf("files of an album that failed: %+v", item)
+	}
+	setBrainz(working)
+	applyPlan(t, env.handler, view.ID, applyInput(env, func(input *ApplyInput) { input.RetryFailed = true }))
+	if item := itemFor(t, env, view.ID, itemAlbumFiles, "10:100"); item.Status != itemDone {
+		t.Fatalf("files after the album imported on retry: %+v", item)
+	}
+}
+
 func TestMigrationResumesAfterRestartAndProviderSecrets(t *testing.T) {
 	env := newMigrationEnv(t, false)
 	view := previewPlan(t, env.handler, env)

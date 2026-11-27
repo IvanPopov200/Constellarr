@@ -215,8 +215,9 @@ The preview lists these instead of dropping them silently:
 
 Errors are single sentences. Expired plans return `410`. Apply is idempotent per
 item (`done`, `failed`, `skipped`), a crashed apply is reclaimed after two minutes,
-and `retryFailed` resets failed items. Skipped items need a new preview once their
-mapping is fixed. Repeating a migration does not duplicate catalog entries,
+and `retryFailed` runs failed and skipped items again, so files skipped because
+their movie, series, or album failed are registered once a retry imports it. A
+skip caused by a mapping needs a new preview once the mapping is fixed. Repeating a migration does not duplicate catalog entries,
 profiles, files, torrent jobs, or subtitle profiles.
 
 ## Credentials

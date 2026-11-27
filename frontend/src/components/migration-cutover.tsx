@@ -118,7 +118,7 @@ export function MigrationVerify() {
           {status.unregistered.length > 0 && (
             <Callout tone="warning" title={`${plural(status.unregistered.length, 'title')} the old apps had files for ${status.unregistered.length === 1 ? 'is' : 'are'} not registered`}>
               {status.unregistered.map((entry) => <span key={entry} className="block">{entry}</span>)}
-              Finishing leaves these unmonitored so Constellarr never downloads a second copy. To register them, fix their folder mapping and apply again.
+              Finishing leaves these unmonitored so Constellarr never downloads a second copy. To register them, check the import report for why they were skipped or failed, fix that (often a folder mapping), and apply again.
             </Callout>
           )}
           {status.duplicates.length > 0 && (
