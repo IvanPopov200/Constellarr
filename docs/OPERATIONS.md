@@ -25,7 +25,9 @@ handler := ops.WrapHTTP(mux)               // HTTP request metrics for the whole
 
 The migration ships with the downloads migration set and is applied by the existing
 runner, so `downloads.New` (or an equivalent migration step) must run before
-`operations.New`. `operations.New` fails with a clear message when the schema is
+`operations.New`. Startup logs `database schema ready` with the schema version and the
+migrations that run applied (`applied=[]` when the database was already current).
+`operations.New` fails with a clear message when the schema is
 missing. `Start` is optional for tests but required for collection, alert evaluation,
 webhook delivery, and scheduled backups.
 

@@ -53,7 +53,8 @@ small kind markers such as calendar dots and fallback posters only.
 - Tabs are text with a 2px underline; counts are tabular figures beside the
   label. `Segmented` is a filled pill control for view modes and quick filters.
 - Posters have an 8px radius and a subtle lift on hover. Missing artwork becomes
-  a solid title card.
+  a solid title card. Every `Poster` states its rendered width so local artwork
+  arrives as a cached thumbnail, never the original.
 - Progress bars are thin and orange while active.
 - `Callout` is a small card with a coloured left rule.
 - `EmptyState` is left-aligned: one line, one sentence, one action.
