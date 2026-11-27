@@ -83,7 +83,7 @@ function AccountMenu({ collapsed }: { collapsed: boolean }) {
       trigger={
         <button
           type="button"
-          aria-label={`Account: ${user?.name ?? ''}`}
+          aria-label={collapsed ? `Account: ${user?.name ?? ''}` : undefined}
           className={cn(
             'flex h-10 w-full items-center gap-2.5 rounded-md px-1.5 text-left outline-none transition-colors duration-150 hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.07] data-[state=open]:bg-foreground/[0.07]',
             collapsed && 'justify-center px-0',
@@ -92,7 +92,7 @@ function AccountMenu({ collapsed }: { collapsed: boolean }) {
           <Avatar name={user?.name ?? ''} className="w-7" />
           {!collapsed && (
             <>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{user?.name}</span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium"><span className="sr-only">Account: </span>{user?.name}</span>
               <ChevronsUpDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
             </>
           )}
@@ -143,7 +143,7 @@ function Sidebar({ route, badges, collapsed, onToggle, onSearch }: {
         <button
           type="button"
           onClick={onSearch}
-          aria-label="Search"
+          aria-label={collapsed ? 'Search' : undefined}
           aria-keyshortcuts="Meta+K Control+K"
           onMouseEnter={(event) => collapsed && setHint({ label: 'Search', top: event.currentTarget.getBoundingClientRect().top + 16 })}
           onMouseLeave={() => setHint(null)}

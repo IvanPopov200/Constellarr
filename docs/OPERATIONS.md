@@ -25,7 +25,9 @@ handler := ops.WrapHTTP(mux)               // HTTP request metrics for the whole
 
 The migration ships with the downloads migration set and is applied by the existing
 runner, so `downloads.New` (or an equivalent migration step) must run before
-`operations.New`. `operations.New` fails with a clear message when the schema is
+`operations.New`. Startup logs `database schema ready` with the schema version and the
+migrations that run applied (`applied=[]` when the database was already current).
+`operations.New` fails with a clear message when the schema is
 missing. `Start` is optional for tests but required for collection, alert evaluation,
 webhook delivery, and scheduled backups.
 
@@ -55,7 +57,8 @@ does.
   memory, and open file descriptors.
 - Pool statistics: `constellarr_db_pool_connections{state="total|idle|acquired|max|constructing"}`,
   acquisition counters, `constellarr_db_up`.
-- Transfers: `constellarr_downloads{state}` (Usenet rows only),
+- Transfers: `constellarr_downloads{state}` (Usenet rows only: queued, paused,
+  downloading, verifying, repairing, extracting, completed, failed),
   `constellarr_download_bytes_done{state}`, `constellarr_download_bytes_total{state}`,
   `constellarr_jobs_queued`, `constellarr_jobs_active`.
 - Torrents: `constellarr_torrents{state}` (queued, metadata, checking, downloading,
@@ -140,7 +143,8 @@ The manifest records the format version, the database schema version, the dump
 SHA-256, the creation time, the origin (`manual`, `scheduled`, `rollback`, `imported`),
 and the included and excluded data lists shown in the interface.
 
-- `GET /api/v1/operations/backups` — list (manifest read only).
+- `GET /api/v1/operations/backups` — list (manifest read only, so rows show origin and
+  size; checksums are re-verified by the detail route and the restore preview).
 - `POST /api/v1/operations/backups` — create now; consistent custom-format dump with
   `pg_dump`, validated with `pg_restore --list` before it is stored.
 - `GET /api/v1/operations/backups/{id}` — detail with both checksums re-verified.
@@ -150,10 +154,11 @@ and the included and excluded data lists shown in the interface.
   JSON base64 (up to 64 MB decoded) or a raw request stream. Entry names, duplicates,
   symlinks, path escapes, compression ratios, per-entry and total sizes, manifest
   version, schema version, checksums, and dump readability are validated before the
-  archive is stored; no SQL from the upload is executed during import.
+  archive is stored; no SQL from the upload is executed during import. The stored
+  manifest is relabelled with origin `imported`, whatever origin the archive had.
 - `GET|PUT /api/v1/operations/backups/config` — schedule (enabled, interval hours) and
   retention (backup count). Retention prunes the oldest automatic and manual backups;
-  rollback copies are never pruned automatically.
+  rollback copies and imported archives are never pruned automatically.
 
 `pg_dump` and `pg_restore` are resolved from `Options`, `PG_DUMP_PATH`/`PG_RESTORE_PATH`,
 or `PATH`. The client major version must be at least the server major version, matching
@@ -242,6 +247,11 @@ does not overwrite files in the data directory.
   disables and explains the restore actions when either permission is missing.
 
 ## Configuration notes
+
+- The embedded frontend needs no compressing proxy: text assets are gzipped once at
+  startup and sent to clients that accept gzip. Hashed `assets/*` files are cached for a
+  year as immutable, `index.html` is `no-cache`, other public files for a week, and every
+  file carries a content ETag so revalidation answers 304.
 
 - `Options.DataDir` defaults to `DOWNLOAD_DIR`; backups are created under
   `<DataDir>/backups` and never inside media roots.

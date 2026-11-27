@@ -10,7 +10,7 @@ import (
 // tags are the package prefixes wrapped errors carry for logs; readers do not need them.
 var tags = map[string]bool{
 	"ai": true, "discovery": true, "downloads": true, "library": true, "movies": true, "music": true,
-	"subtitles": true, "torrents": true, "tv": true, "usenet": true,
+	"operations": true, "subtitles": true, "torrents": true, "tv": true, "usenet": true,
 }
 
 // Message renders err as one readable sentence for API clients. It drops package tags, repeated parts,

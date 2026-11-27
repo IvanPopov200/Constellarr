@@ -105,7 +105,7 @@ function App() {
 
   const badges = useMemo<Record<string, NavBadge>>(() => {
     const all = [...(jobs ?? []), ...(torrents ?? [])]
-    const active = (jobs ?? []).filter(isActiveJob).length + (torrents ?? []).filter((torrent) => isActiveTorrent(torrent) && torrent.status !== 'seeding').length
+    const active = (jobs ?? []).filter((job) => isActiveJob(job) && job.status !== 'paused').length + (torrents ?? []).filter((torrent) => isActiveTorrent(torrent) && torrent.status !== 'seeding').length
     return { downloads: { active, failed: all.filter((job) => job.status === 'failed').length } }
   }, [jobs, torrents])
 

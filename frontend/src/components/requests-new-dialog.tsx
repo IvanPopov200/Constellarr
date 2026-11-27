@@ -23,6 +23,7 @@ type Props = {
 }
 
 const closed = new Set(['rejected', 'cancelled'])
+const requestNouns: Record<MediaType, string> = { movie: 'movie', tv: 'TV show', music: 'album' }
 
 export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenExisting }: Props) {
   const { can } = useAuth()
@@ -86,7 +87,7 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
               Back
             </Button>
             <Button type="submit" form="new-request" busy={submitting}>
-              Request {mediaTypeLabel(selected.mediaType).toLowerCase()}
+              Request {requestNouns[selected.mediaType]}
             </Button>
           </>
         )
@@ -150,7 +151,7 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
                 onValueChange={setQuery}
                 busy={searching}
                 placeholder={mediaType === 'music' ? 'Album or artist' : 'Title'}
-                aria-label={`Search ${mediaTypeLabel(mediaType).toLowerCase()} titles`}
+                aria-label={`Search ${requestNouns[mediaType]} titles`}
                 autoFocus
               />
             </form>
@@ -188,6 +189,7 @@ export function NewRequestDialog({ types, requests, onClose, onCreated, onOpenEx
                           src={result.poster}
                           title={result.title}
                           kind={result.mediaType}
+                          width={160}
                           className={cn('w-full rounded-lg ring-1 ring-foreground/[0.06] transition-transform duration-200 ease-out group-hover/result:scale-[1.03] group-active/result:scale-[0.99] motion-reduce:transform-none', posterAspect(result.mediaType))}
                         />
                         {match && (

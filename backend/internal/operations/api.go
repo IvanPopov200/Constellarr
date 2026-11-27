@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 )
 
 const (
@@ -68,6 +70,7 @@ type storageView struct {
 type downloadsView struct {
 	Queued     int64 `json:"queued"`
 	Active     int64 `json:"active"`
+	Paused     int64 `json:"paused"`
 	Failed     int64 `json:"failed"`
 	BytesDone  int64 `json:"bytesDone"`
 	BytesTotal int64 `json:"bytesTotal"`
@@ -77,6 +80,7 @@ type torrentsView struct {
 	Queued     int64 `json:"queued"`
 	Active     int64 `json:"active"`
 	Seeding    int64 `json:"seeding"`
+	Paused     int64 `json:"paused"`
 	Failed     int64 `json:"failed"`
 	BytesDone  int64 `json:"bytesDone"`
 	BytesTotal int64 `json:"bytesTotal"`
@@ -143,6 +147,8 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		switch stat.State {
 		case "queued":
 			view.Downloads.Queued = stat.Count
+		case "paused":
+			view.Downloads.Paused = stat.Count
 		case "failed":
 			view.Downloads.Failed = stat.Count
 		}
@@ -158,6 +164,8 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 			view.Torrents.Active += stat.Count
 		case "seeding":
 			view.Torrents.Seeding += stat.Count
+		case "paused":
+			view.Torrents.Paused = stat.Count
 		case "failed":
 			view.Torrents.Failed = stat.Count
 		}
@@ -565,15 +573,18 @@ func (s *Service) respondError(w http.ResponseWriter, err error) {
 	message := "the operations request failed"
 	switch {
 	case errors.Is(err, ErrNotFound):
-		status, message = http.StatusNotFound, err.Error()
+		status = http.StatusNotFound
 	case errors.Is(err, ErrInvalid):
-		status, message = http.StatusBadRequest, err.Error()
+		status = http.StatusBadRequest
 	case errors.Is(err, ErrConflict):
-		status, message = http.StatusConflict, err.Error()
+		status = http.StatusConflict
 	case errors.Is(err, ErrNotConfigured):
-		status, message = http.StatusServiceUnavailable, err.Error()
+		status = http.StatusServiceUnavailable
 	default:
 		s.logger.Warn("operations: request failed", "error", err.Error())
+	}
+	if status != http.StatusInternalServerError {
+		message = apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
 }

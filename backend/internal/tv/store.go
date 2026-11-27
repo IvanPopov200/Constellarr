@@ -165,14 +165,21 @@ func normalizeList(values []string) []string {
 	return normalized
 }
 
+// normalizeRoots gives new folders an ID and drops only blank rows, as music does.
 func normalizeRoots(roots []movies.RootFolder) []movies.RootFolder {
 	normalized := make([]movies.RootFolder, 0, len(roots))
 	for _, root := range roots {
-		path := strings.TrimSpace(root.Path)
+		id, path := strings.TrimSpace(root.ID), strings.TrimSpace(root.Path)
+		if id == "" && path == "" {
+			continue
+		}
+		if id == "" {
+			id = "tv-" + strings.ToLower(rand.Text()[:8])
+		}
 		if path != "" {
 			path = filepath.Clean(path)
 		}
-		normalized = append(normalized, movies.RootFolder{ID: strings.TrimSpace(root.ID), Path: path})
+		normalized = append(normalized, movies.RootFolder{ID: id, Path: path})
 	}
 	return normalized
 }
@@ -312,7 +319,7 @@ func validateConfig(cfg Config) error {
 	ids := make(map[string]bool, len(cfg.RootFolders))
 	for _, root := range cfg.RootFolders {
 		if !validID(root.ID) {
-			return fmt.Errorf("%w: root folder IDs must be non-empty and safe", ErrInvalid)
+			return fmt.Errorf("%w: root folder IDs may contain only letters, digits, dashes, and underscores", ErrInvalid)
 		}
 		if !filepath.IsAbs(root.Path) || len(root.Path) > maxPathBytes || root.Path == string(filepath.Separator) {
 			return fmt.Errorf("%w: root folder paths must be absolute", ErrInvalid)

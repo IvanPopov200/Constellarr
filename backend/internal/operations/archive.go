@@ -132,7 +132,7 @@ func extractBackupArchive(archivePath, destDir string) error {
 	case count >= 512 && string(header[257:262]) == "ustar":
 		return extractTarEntries(io.LimitReader(file, maxArchiveBytes), destDir, 0)
 	}
-	return InvalidError("the upload is not a supported tar or zip backup archive")
+	return InvalidError("this file isn't a Constellarr backup archive (tar or zip)")
 }
 
 // archiveBytes is the compressed size for ratio checks, or zero for an uncompressed tar.

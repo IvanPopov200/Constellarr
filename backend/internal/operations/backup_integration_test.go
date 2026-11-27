@@ -80,8 +80,11 @@ func TestBackupLifecycleImportAndTamperDetection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import backup: %v", err)
 	}
-	if imported.ID != backup.ID || !imported.Verified {
+	if imported.ID != backup.ID || !imported.Verified || imported.Origin != "imported" {
 		t.Fatalf("unexpected imported backup: %+v", imported)
+	}
+	if listed, err := service.ListBackups(ctx); err != nil || len(listed) != 1 || listed[0].Origin != "imported" {
+		t.Fatalf("an imported archive must stay labelled imported: %+v (%v)", listed, err)
 	}
 	if _, err := service.ImportBackup(ctx, bytes.NewReader(archive.Bytes()), 0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("importing the same backup twice must conflict, got %v", err)

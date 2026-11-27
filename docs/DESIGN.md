@@ -39,7 +39,8 @@ Icons appear in navigation, buttons, and inline status at 16px, stroke 1.5.
 
 `background` `#0a0a0b`, `card` `#141416`, `raised`/`popover` `#1c1c1e`,
 `foreground` `#f5f5f7`, `muted-foreground` `#a1a1a6`, `faint-foreground`
-`#6e6e73`, `signal` `#ff9f0a`, `destructive` `#ff453a`, `success` `#30d158`,
+`#8e8e93` (at least 4.5:1 on background, card and popover, so it is safe for small
+text), `signal` `#ff9f0a`, `destructive` `#ff453a`, `success` `#30d158`,
 `info` `#64d2ff`. Borders are white at 8% (`border`) or 14% (`border-strong`).
 The media hues (`hue-movies`, `hue-tv`, `hue-music`, `hue-subtitles`) are for
 small kind markers such as calendar dots and fallback posters only.
@@ -52,7 +53,8 @@ small kind markers such as calendar dots and fallback posters only.
 - Tabs are text with a 2px underline; counts are tabular figures beside the
   label. `Segmented` is a filled pill control for view modes and quick filters.
 - Posters have an 8px radius and a subtle lift on hover. Missing artwork becomes
-  a solid title card.
+  a solid title card. Every `Poster` states its rendered width so local artwork
+  arrives as a cached thumbnail, never the original.
 - Progress bars are thin and orange while active.
 - `Callout` is a small card with a coloured left rule.
 - `EmptyState` is left-aligned: one line, one sentence, one action.

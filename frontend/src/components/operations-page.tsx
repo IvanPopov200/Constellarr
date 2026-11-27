@@ -176,7 +176,7 @@ function Fact({ label, value, detail, href, tone, children }: { label: string; v
     <>
       <dt className="eyebrow">{label}</dt>
       <dd className={cn('mt-1 text-[15px] font-semibold figures', tone === 'warning' && 'text-signal', tone === 'destructive' && 'text-destructive')}>{value}</dd>
-      {children}
+      {children && <dd>{children}</dd>}
       {detail && <dd className="mt-1 text-[12.5px] leading-snug text-muted-foreground figures">{detail}</dd>}
     </>
   )
@@ -195,6 +195,7 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
   const firing = firingAlerts(alerts)
   const { storage, downloads, torrents, backups, library, failures } = status
   const transfersFailed = downloads.failed + torrents.failed
+  const transfersPaused = downloads.paused + torrents.paused
   const shown = expanded ? events ?? [] : (events ?? []).slice(0, 12)
 
   return (
@@ -243,7 +244,7 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
           value={`${downloads.active + torrents.active} active`}
           detail={
             <>
-              {[`${downloads.queued + torrents.queued} queued`, torrents.seeding > 0 && `${torrents.seeding} seeding`].filter(Boolean).join(' · ')}
+              {[`${downloads.queued + torrents.queued} queued`, transfersPaused > 0 && `${transfersPaused} paused`, torrents.seeding > 0 && `${torrents.seeding} seeding`].filter(Boolean).join(' · ')}
               {transfersFailed > 0 && <span className="text-destructive"> · {transfersFailed} failed</span>}
             </>
           }

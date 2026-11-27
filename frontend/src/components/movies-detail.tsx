@@ -10,7 +10,7 @@ import { Field, FieldGroup } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Rating } from '@/components/ui/media'
 import { MetaRow } from '@/components/ui/page'
-import { Poster } from '@/components/ui/poster'
+import { Poster, thumbnailSrc } from '@/components/ui/poster'
 import { Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
 import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
@@ -47,12 +47,12 @@ function MovieHero({ movie, facts, actions }: { movie: Movie; facts: ReactNode[]
     <header className="relative isolate overflow-hidden">
       {poster && (
         <div aria-hidden="true" className="absolute inset-0 -z-10">
-          <img src={poster} alt="" className="size-full scale-110 object-cover object-[50%_25%] opacity-40 blur-3xl" />
+          <img src={thumbnailSrc(poster, 48) ?? undefined} alt="" className="size-full scale-110 object-cover object-[50%_25%] opacity-40 blur-3xl" />
           <div className="absolute inset-0 bg-popover/80" />
         </div>
       )}
       <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-4 gap-y-4 px-5 pt-5 pb-6 sm:grid-cols-[10rem_minmax(0,1fr)] sm:grid-rows-[auto_1fr] sm:gap-x-6 sm:px-6 sm:pt-6">
-        <Poster src={poster} title={title} kind="movie" eager className="aspect-[2/3] self-start rounded-lg ring-1 ring-foreground/10 sm:row-span-2" />
+        <Poster src={poster} title={title} kind="movie" eager width={160} className="aspect-[2/3] self-start rounded-lg ring-1 ring-foreground/10 sm:row-span-2" />
         <div className="min-w-0 self-end pr-10 sm:self-start">
           {movie.collection && <p className="eyebrow mb-1">{movie.collection}</p>}
           <DialogTitle className="font-display text-[24px] leading-tight sm:text-[34px]">{title}</DialogTitle>

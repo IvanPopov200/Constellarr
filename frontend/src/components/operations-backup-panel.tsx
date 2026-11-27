@@ -199,7 +199,7 @@ export function BackupPanel() {
                 <NumberInput id="backup-retention" suffix="backups" min={1} max={200} value={draft.retentionCount} onChange={(retentionCount) => setDraft({ ...draft, retentionCount })} />
               </Field>
             </fieldset>
-            <p className="text-xs text-muted-foreground">Older manual and scheduled backups are removed beyond this count. Rollback copies are kept.</p>
+            <p className="text-xs text-muted-foreground">Older manual and scheduled backups are removed beyond this count. Rollback copies and imported archives are kept.</p>
           </SettingsSection>
           <SaveBar
             dirty={dirty}
@@ -233,21 +233,14 @@ export function BackupPanel() {
 }
 
 function BackupRow({ backup, canRestore, disabled, onRestore, onDeleted }: { backup: Backup; canRestore: boolean; disabled: boolean; onRestore: () => void; onDeleted: () => void }) {
-  const details = [originLabels[backup.origin], formatBytes(backup.bytes), backup.verified && 'verified'].filter(Boolean).join(' · ')
+  // The list reads manifests only; checksums are verified in the restore preview.
   return (
     <ListRow
-      wrap={Boolean(backup.problem)}
       title={<span className="figures">{formatDate(backup.createdAt)}</span>}
-      subtitle={
-        backup.problem ? (
-          <span className="text-destructive">Damaged: {backup.problem}</span>
-        ) : (
-          <span className="figures" title={backup.id}>{details}</span>
-        )
-      }
+      subtitle={<span className="figures" title={backup.id}>{originLabels[backup.origin]} · {formatBytes(backup.bytes)}</span>}
       trailing={
         <>
-          <Button size="sm" variant="outline" className="pointer-coarse:h-11" disabled={disabled || !canRestore || Boolean(backup.problem)} title={canRestore ? undefined : 'Restoring needs full administration'} onClick={onRestore}>
+          <Button size="sm" variant="outline" className="pointer-coarse:h-11" disabled={disabled || !canRestore} title={canRestore ? undefined : 'Restoring needs full administration'} onClick={onRestore}>
             Restore
           </Button>
           <Button asChild size="icon-sm" variant="ghost" className="pointer-coarse:size-11">

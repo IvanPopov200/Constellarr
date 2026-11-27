@@ -242,11 +242,6 @@ export const musicSpec: ResourceSpec<MusicConfig, MusicDraft> = {
   },
 }
 
-// Music folders need client IDs, and the server drops folders without one.
-export function newMusicFolderId() {
-  return `music-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-}
-
 export type AIDraft = Omit<AISettingsView, 'maxTokens' | 'temperature'> & { apiKey: string; maxTokens: number | null; temperature: number | null }
 
 export const aiSpec: ResourceSpec<AISettingsView, AIDraft> = {

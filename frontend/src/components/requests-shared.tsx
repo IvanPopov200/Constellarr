@@ -16,7 +16,7 @@ export function MediaKind({ type, label = mediaTypeLabel(type), className }: { t
 // Small artwork for rows; missing art is a neutral block with the initial rather than a tinted icon tile.
 export function Thumb({ src, title, kind, className }: { src: string; title: string; kind: MediaType; className?: string }) {
   const shape = cn('shrink-0', posterAspect(kind), className)
-  if (src) return <Poster src={src} title={title} kind={kind} className={cn('[&_svg]:hidden', shape)} />
+  if (src) return <Poster src={src} title={title} kind={kind} width={64} className={cn('[&_svg]:hidden', shape)} />
   return (
     <span aria-hidden="true" className={cn('grid place-items-center bg-foreground/[0.06] text-[13px] font-semibold text-faint-foreground', shape)}>
       {title.trim()[0]?.toUpperCase()}

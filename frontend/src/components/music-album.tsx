@@ -129,7 +129,7 @@ export function AlbumView({
   return (
     <div className="flex flex-col gap-9">
       <header className="flex flex-col items-start gap-5 sm:flex-row sm:items-end sm:gap-7">
-        <Poster src={albumCover(album)} title={album.title} kind="music" eager className="aspect-square w-40 shrink-0 rounded-lg ring-1 ring-foreground/10 sm:w-52" />
+        <Poster src={albumCover(album)} title={album.title} kind="music" eager width={208} className="aspect-square w-40 shrink-0 rounded-lg ring-1 ring-foreground/10 sm:w-52" />
         <div className="min-w-0 flex-1">
           <p className="eyebrow">{[typeLabel(album.type), album.year || ''].filter(Boolean).join(' · ')}</p>
           <h2 ref={headingRef} tabIndex={-1} className="mt-1 font-display text-[26px] leading-tight break-words outline-none sm:text-[32px]">

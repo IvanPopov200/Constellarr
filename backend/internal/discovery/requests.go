@@ -165,7 +165,7 @@ func (s *Service) typeAvailable(mediaType string) bool {
 	}
 }
 
-// libraryIdentity reports whether the media already exists in the library.
+// libraryIdentity finds the library item for the media; Create decides from its delivery whether it is available.
 func (s *Service) libraryIdentity(ctx context.Context, mediaType, providerID string) (string, bool) {
 	switch mediaType {
 	case MediaMovie:
@@ -236,10 +236,13 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 		Message:    message,
 		Delivery:   Delivery{Phase: PhaseSearching},
 	}
+	// A catalogued title without files still needs an approver to monitor and fetch it.
 	if libraryID, ok := s.libraryIdentity(ctx, mediaType, providerID); ok {
-		request.Status = StatusAvailable
-		request.LibraryID = libraryID
-		request.Delivery = Delivery{Phase: PhaseAvailable, Available: true, Message: "Already in the library"}
+		if _, available, err := s.deliveryState(ctx, Request{MediaType: mediaType, LibraryID: libraryID}); err == nil && available {
+			request.Status = StatusAvailable
+			request.LibraryID = libraryID
+			request.Delivery = Delivery{Phase: PhaseAvailable, Available: true, Message: "Already in the library"}
+		}
 	}
 	if err := s.insertRequest(ctx, s.pool, request); err != nil {
 		if isUniqueViolation(err) {
