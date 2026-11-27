@@ -128,13 +128,8 @@ func (s *Service) checkPath(folder string) *PathCheck {
 	check.Readable = localDirectory(folder) == nil
 	check.Writable = syscall.Access(folder, 0x2) == nil
 	if s.downloads != nil {
-		if downloads := s.downloads.Config().Directory; downloads != "" {
-			if a, ok := device(folder); ok {
-				if b, ok := device(downloads); ok {
-					same := a == b
-					check.Hardlinks = &same
-				}
-			}
+		if same, known := sameMount(folder, s.downloads.Config().Directory); known {
+			check.Hardlinks = &same
 		}
 	}
 	switch {
@@ -143,21 +138,9 @@ func (s *Service) checkPath(folder string) *PathCheck {
 	case !check.Writable:
 		check.Problem = "This folder is read-only for Constellarr; existing files still import, but renames, subtitles, and new downloads cannot be saved here."
 	case check.Hardlinks != nil && !*check.Hardlinks:
-		check.Problem = "This folder is on a different filesystem from the download folder, so new downloads are copied instead of hard-linked."
+		check.Problem = "This folder is not on the same mount as the download folder, so new downloads are copied instead of hard-linked; mount one parent folder that holds both."
 	}
 	return check
-}
-
-func device(folder string) (uint64, bool) {
-	info, err := os.Stat(folder)
-	if err != nil {
-		return 0, false
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return uint64(stat.Dev), true
 }
 
 // Status counts held items, their registered files, and any folder holding two copies of the same title.
