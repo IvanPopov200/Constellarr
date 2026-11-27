@@ -31,7 +31,6 @@ import {
   formatDate,
   formatDateTime,
   historyEvent,
-  isWanted,
   monitorLabel,
   monitorModes,
   monitorValue,
@@ -168,7 +167,7 @@ function Season({
 }) {
   const label = seasonLabel(season)
   const downloaded = episodes.filter((episode) => bestFile(episode)).length
-  const wanted = episodes.filter((episode) => episode.monitored && isWanted(episode) && !bestFile(episode)).length
+  const wanted = episodes.filter((episode) => episodeState(episode).label === 'Missing').length
   const monitored = episodes.filter((episode) => episode.monitored).length
   const state = monitored === episodes.length ? true : monitored === 0 ? false : 'mixed'
   const listId = `tv-season-${season}`

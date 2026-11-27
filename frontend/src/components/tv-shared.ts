@@ -142,7 +142,8 @@ export function episodeState(episode: Episode): Status {
   if (activeStatuses.has(status)) return { label: activeLabels[status], tone: 'signal', live: true }
   if (status === 'failed' || status === 'import-failed') return { label: 'Failed', tone: 'destructive' }
   if (bestFile(episode)) return status === 'cutoff-unmet' ? { label: 'Upgrade wanted', tone: 'info' } : { label: 'Downloaded', tone: 'neutral' }
-  if (!episode.monitored) return { label: 'Unmonitored', tone: 'faint' }
+  // The server status also covers an unmonitored series, whatever the episode's own flag says.
+  if (!episode.monitored || status === 'unmonitored') return { label: 'Unmonitored', tone: 'faint' }
   if (!isAired(episode)) return { label: 'Coming soon', tone: 'neutral' }
   return { label: 'Missing', tone: 'signal' }
 }
@@ -170,8 +171,7 @@ export function seriesStateKey(series: Series): SeriesStateKey {
   const status = normalizeStatus(series.status)
   if (activeStatuses.has(status)) return 'downloading'
   if (status === 'failed' || status === 'import-failed') return 'failed'
-  // A monitored series whose mode covers no episodes yet (future only, say) is still unmonitored in practice.
-  if (!series.monitored || status === 'unmonitored') return 'unmonitored'
+  if (!series.monitored) return 'unmonitored'
   if (series.wanted > 0) return 'missing'
   if (status === 'cutoff-unmet') return 'upgrade'
   return series.total > 0 ? 'current' : 'empty'
