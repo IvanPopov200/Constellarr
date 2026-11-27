@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -358,6 +359,9 @@ func (s *Service) search(ctx context.Context, query, sourceID string, automatic 
 	if err != nil {
 		return SearchResponse{}, err
 	}
+	if automatic {
+		sources = slices.DeleteFunc(sources, rateLimited)
+	}
 	return fanOut(sources, func(source storedSource) ([]SearchResult, error) {
 		results, err := s.searchSource(ctx, source, query)
 		if automatic {
@@ -390,10 +394,10 @@ func (s *Service) Feed(ctx context.Context) ([]SearchResult, error) {
 		s.recordFeed(ctx, source, err)
 		return seeded(results, source.source.MinSeeders), err
 	})
-	s.feed = cachedFeed{at: now, results: response.Results}
 	if len(response.Results) == 0 && len(response.Errors) > 0 {
 		return nil, fmt.Errorf("torrent RSS failed: %s: %s", response.Errors[0].Source, response.Errors[0].Error)
 	}
+	s.feed = cachedFeed{at: now, results: response.Results}
 	return response.Results, nil
 }
 
@@ -422,6 +426,12 @@ func feedDelay(failures int, cause error) time.Duration {
 		delay = min(status.retryAfter, 24*time.Hour)
 	}
 	return delay
+}
+
+// rateLimited reports a source that asked to slow down, so automatic searches wait for its backoff too.
+func rateLimited(source storedSource) bool {
+	return source.source.RSSRetryAt != nil && time.Now().Before(*source.source.RSSRetryAt) &&
+		source.source.RSSError == errRateLimited.Error()
 }
 
 // seeded drops results below a minimum; results without a seeder count are kept.
@@ -492,7 +502,7 @@ func (s *Service) searchSource(ctx context.Context, source storedSource, query s
 	}
 	var feed torznabFeed
 	if err := xml.Unmarshal(body, &feed); err != nil {
-		return nil, errors.New("the source did not return a Torznab feed")
+		return nil, torznabError(body, source.apiKey)
 	}
 	results := make([]SearchResult, 0, len(feed.Channel.Items))
 	for _, item := range feed.Channel.Items {
@@ -635,7 +645,26 @@ type statusError struct {
 	retryAfter time.Duration
 }
 
-func (e statusError) Error() string { return fmt.Sprintf("the source returned HTTP %d", e.code) }
+var errRateLimited = errors.New("the source is rate limiting requests (HTTP 429)")
+
+func (e statusError) Error() string {
+	if e.code == http.StatusTooManyRequests {
+		return errRateLimited.Error()
+	}
+	return fmt.Sprintf("the source returned HTTP %d", e.code)
+}
+
+// torznabError explains a response that is not a feed, such as the error element indexers send with HTTP 200.
+func torznabError(body []byte, apiKey string) error {
+	var reported struct {
+		XMLName     xml.Name `xml:"error"`
+		Description string   `xml:"description,attr"`
+	}
+	if xml.Unmarshal(body, &reported) != nil || strings.TrimSpace(reported.Description) == "" {
+		return errors.New("the source did not return a Torznab feed")
+	}
+	return redactError(errors.New("the source reported: "+sanitizeDisplayName(reported.Description)), apiKey)
+}
 
 func retryAfter(header string) time.Duration {
 	if seconds, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && seconds > 0 {
