@@ -712,7 +712,7 @@ func (s *Service) applyNaming(ctx context.Context, plan *Plan, item PlanItem, in
 		return itemFailed, "the naming plan is missing"
 	}
 	if !naming.Applicable {
-		return itemFailed, fmt.Sprintf("naming uses tokens Constellarr cannot render: %s", strings.Join(naming.Unsupported, ", "))
+		return itemSkipped, fmt.Sprintf("naming uses tokens Constellarr cannot render: %s", strings.Join(naming.Unsupported, ", "))
 	}
 	switch media {
 	case MediaTV:

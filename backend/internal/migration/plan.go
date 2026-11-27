@@ -561,6 +561,11 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 			}
 		}
 	}
+	for _, naming := range append(append([]NamingPlan{}, plan.Naming...), musicNamingPlans(plan)...) {
+		if !naming.Applicable {
+			plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "naming", Detail: fmt.Sprintf("%s naming uses tokens Constellarr cannot render (%s); Constellarr keeps its own %s naming for new downloads", naming.Source.label(), strings.Join(naming.Unsupported, ", "), mediaLabel(naming.Media))})
+		}
+	}
 	plan.Counts = planCounts(plan, found)
 	if len(plan.Indexers) > 1 {
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d NZB indexers are available; select one in the wizard", len(plan.Indexers)))
@@ -622,6 +627,13 @@ func (s *Service) buildMusicPlan(found *musicSnapshot, plan *Plan) *MusicPlan {
 		plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "music", Detail: fmt.Sprintf("Lidarr artist tags are not imported yet (%d artists carry tags)", tagged)})
 	}
 	return music
+}
+
+func musicNamingPlans(plan *Plan) []NamingPlan {
+	if plan.Music == nil {
+		return nil
+	}
+	return plan.Music.Naming
 }
 
 func planCounts(plan *Plan, found snapshot) Counts {
