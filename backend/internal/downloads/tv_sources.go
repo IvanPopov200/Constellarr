@@ -25,9 +25,11 @@ func (m *Manager) SearchTV(ctx context.Context, imdbID, title string, season, ep
 }
 
 func (m *Manager) RSSTV(ctx context.Context) ([]indexer.Release, error) {
-	client := m.indexerClient()
-	if client == nil {
-		return nil, ErrNotConfigured
-	}
-	return client.RSSTV(ctx)
+	return m.rssMedia(ctx, func() ([]indexer.Release, error) {
+		client := m.indexerClient()
+		if client == nil {
+			return nil, ErrNotConfigured
+		}
+		return client.RSSTV(ctx)
+	})
 }
