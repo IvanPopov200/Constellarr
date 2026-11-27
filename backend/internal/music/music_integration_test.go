@@ -262,6 +262,15 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	if _, mediaType := env.downloadRow(t, "movie-job"); mediaType != "movie" {
 		t.Fatalf("original ownership changed to %q", mediaType)
 	}
+
+	// Removing the album drops its acquisition, and the album added again must be able to grab the same release.
+	if err := env.service.RemoveAlbum(ctx, album.ID, false); err != nil {
+		t.Fatalf("RemoveAlbum: %v", err)
+	}
+	again := env.addAlbum(t, "Muse", "Absolution", true)
+	if regrabbed, err := env.service.Grab(ctx, again.ID, "rel-flac-1", false); err != nil || regrabbed.ID != job.ID {
+		t.Fatalf("grab after removal = %+v, %v; want the earlier download", regrabbed, err)
+	}
 }
 
 func TestMusicImportReconcileSurvivesRestart(t *testing.T) {
