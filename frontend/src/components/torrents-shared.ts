@@ -83,6 +83,29 @@ export function formatRatio(ratio: number) {
   return Number.isFinite(ratio) && ratio > 0 ? ratio.toFixed(2) : '0.00'
 }
 
+export const minutesPerDay = 1440
+
+export function formatSeedTime(minutes: number) {
+  if (minutes >= minutesPerDay) {
+    const days = Math.round((minutes / minutesPerDay) * 10) / 10
+    return `${days} ${days === 1 ? 'day' : 'days'}`
+  }
+  return minutes >= 60 ? `${Math.round((minutes / 60) * 10) / 10} h` : `${minutes} min`
+}
+
+// A job's seed rule as a sentence: private torrents need both limits, public ones stop at the first.
+export function seedRuleText(job: TorrentJob) {
+  const parts = [job.seedRatioLimit > 0 && `ratio ${formatRatio(job.seedRatioLimit)}`, job.seedTimeLimitMinutes > 0 && formatSeedTime(job.seedTimeLimitMinutes)].filter(Boolean)
+  if (parts.length === 0) return 'Stops seeding when the download finishes'
+  return `Seeds until ${parts.join(job.seedRule === 'both' ? ' and ' : ' or ')}`
+}
+
+export function formatUntil(iso: string) {
+  const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60_000)
+  if (!Number.isFinite(minutes) || minutes <= 0) return 'soon'
+  return minutes < 60 ? `in ${minutes} min` : `in ${Math.round(minutes / 60)} h`
+}
+
 
 export function magnetIsValid(value: string) {
   return /^magnet:\?[^]*xt=urn:btih:[a-z0-9]+/i.test(value.trim())

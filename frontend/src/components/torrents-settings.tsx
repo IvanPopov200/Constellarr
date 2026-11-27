@@ -16,7 +16,8 @@ import { errorMessage, kibPerSecondToMib, mibPerSecondToKib } from '@/lib/api'
 import { torrentsApi, type TorrentSettings, type TorrentSource, type TorrentSourceInput } from '@/lib/torrents-api'
 import { holdFocus, usePoll, useRowAction } from '@/lib/use-downloads'
 import { RowAction } from '@/components/download-row'
-import { parseCategories, sentence } from '@/components/torrents-shared'
+import { formatAge } from '@/lib/format'
+import { formatRatio, formatSeedTime, formatUntil, minutesPerDay, parseCategories, sentence } from '@/components/torrents-shared'
 
 type Props = {
   sources: TorrentSource[] | null
@@ -33,7 +34,12 @@ type Draft = {
   uploadMib: number | null
   seedRatioLimit: number | null
   seedTimeLimitMinutes: number | null
+  privateSeedRatioLimit: number | null
+  privateSeedDays: number | null
 }
+
+const toDays = (minutes: number) => Math.round((minutes / minutesPerDay) * 100) / 100
+const toMinutes = (days: number) => Math.round(days * minutesPerDay)
 
 const draftOf = (settings: TorrentSettings): Draft => ({
   listenPort: settings.listenPort,
@@ -43,12 +49,24 @@ const draftOf = (settings: TorrentSettings): Draft => ({
   uploadMib: settings.uploadLimitKBps > 0 ? Number(kibPerSecondToMib(settings.uploadLimitKBps).toFixed(2)) : null,
   seedRatioLimit: settings.seedRatioLimit,
   seedTimeLimitMinutes: settings.seedTimeLimitMinutes,
+  privateSeedRatioLimit: settings.privateSeedRatioLimit,
+  privateSeedDays: toDays(settings.privateSeedTimeLimitMinutes),
 })
 
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b)
 
 function SourceDialog({ source, open, onClose, onSaved }: { source: TorrentSource | null; open: boolean; onClose: () => void; onSaved: () => void }) {
-  const [draft, setDraft] = useState<TorrentSourceInput>({ name: source?.name ?? '', url: source?.url ?? '', apiKey: '', categories: [], enabled: source?.enabled ?? true })
+  const [draft, setDraft] = useState<TorrentSourceInput>({
+    name: source?.name ?? '',
+    url: source?.url ?? '',
+    apiKey: '',
+    categories: [],
+    enabled: source?.enabled ?? true,
+    seedRatioLimit: source?.seedRatioLimit ?? null,
+    seedTimeLimitMinutes: source?.seedTimeLimitMinutes ?? null,
+    minSeeders: source?.minSeeders ?? 1,
+  })
+  const [seedDays, setSeedDays] = useState(source?.seedTimeLimitMinutes == null ? null : toDays(source.seedTimeLimitMinutes))
   const [categories, setCategories] = useState(source?.categories.join(', ') ?? '')
   const [errors, setErrors] = useState<{ name?: string; url?: string; categories?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
@@ -65,7 +83,7 @@ function SourceDialog({ source, open, onClose, onSaved }: { source: TorrentSourc
     if (found.name || found.url || !parsed) return
     setBusy(true)
     try {
-      const input = { ...draft, name: draft.name.trim(), url: draft.url.trim(), categories: parsed }
+      const input = { ...draft, name: draft.name.trim(), url: draft.url.trim(), categories: parsed, seedTimeLimitMinutes: seedDays === null ? null : toMinutes(seedDays) }
       if (source) await torrentsApi.updateSource(source.id, input)
       else await torrentsApi.createSource(input)
       onSaved()
@@ -109,7 +127,18 @@ function SourceDialog({ source, open, onClose, onSaved }: { source: TorrentSourc
         <Field label="Categories" hint="Leave empty to search all." error={errors.categories}>
           <Input inputMode="numeric" value={categories} onChange={(event) => setCategories(event.target.value)} placeholder="2000, 5000" />
         </Field>
-        <Switch label="Search this source" checked={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} />
+        <Field label="Minimum seeders" hint="Automatic grabs skip releases with fewer. Manual searches show everything.">
+          <NumberInput value={draft.minSeeders} onChange={(minSeeders) => setDraft({ ...draft, minSeeders: minSeeders ?? 0 })} min={0} step={1} />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Seed ratio" hint="Empty uses the defaults.">
+            <NumberInput value={draft.seedRatioLimit} onChange={(seedRatioLimit) => setDraft({ ...draft, seedRatioLimit })} min={0} step={0.1} placeholder="Default" />
+          </Field>
+          <Field label="Seed time" hint="Private torrents need both.">
+            <NumberInput value={seedDays} onChange={setSeedDays} min={0} step={0.5} suffix="days" placeholder="Default" />
+          </Field>
+        </div>
+        <Switch label="Search this source" description="Also polled for new releases with the indexer RSS." checked={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} />
       </form>
     </DialogShell>
   )
@@ -119,6 +148,8 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
   const [pending, run] = useRowAction()
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
   const caps = source.caps ?? []
+  const overrides = [source.seedRatioLimit !== null && `ratio ${formatRatio(source.seedRatioLimit)}`, source.seedTimeLimitMinutes !== null && formatSeedTime(source.seedTimeLimitMinutes)].filter(Boolean)
+  const rssFailing = Boolean(source.rssError && source.rssRetryAt)
   const test = () =>
     void run('test', async () => {
       setResult(null)
@@ -136,8 +167,23 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
         </p>
         <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>
         <p className="mt-1 text-[12.5px] text-muted-foreground">
-          {[source.categories.length > 0 ? `Categories ${source.categories.join(', ')}` : 'All categories', source.apiKeyConfigured && 'API key saved', !result && caps.length > 0 && caps.join(', ')].filter(Boolean).join(' · ')}
+          {[
+            source.categories.length > 0 ? `Categories ${source.categories.join(', ')}` : 'All categories',
+            `${source.minSeeders === 1 ? '1 seeder' : `${source.minSeeders} seeders`} minimum`,
+            overrides.length > 0 && `Seeds to ${overrides.join(' and ')}`,
+            source.apiKeyConfigured && 'API key saved',
+            !result && caps.length > 0 && caps.join(', '),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
+        {source.enabled && rssFailing ? (
+          <p className="mt-1 text-[12.5px] text-destructive">
+            RSS failed: {sentence(source.rssError ?? '')} · retrying {formatUntil(source.rssRetryAt ?? '')}
+          </p>
+        ) : (
+          source.enabled && source.rssCheckedAt && <p className="mt-1 text-[12.5px] text-muted-foreground">RSS checked {formatAge(source.rssCheckedAt)}</p>
+        )}
         {result && (
           <p role="status" className={result.ok ? 'mt-1 text-[12.5px] text-success' : 'mt-1 text-[12.5px] text-destructive'}>
             {result.text}
@@ -189,6 +235,8 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
   const issues = draft && {
     listenPort: draft.listenPort === null || draft.listenPort < 1 || draft.listenPort > 65535 ? 'Enter a port from 1 to 65535.' : undefined,
     maxActiveJobs: draft.maxActiveJobs === null || draft.maxActiveJobs < 1 ? 'Enter at least 1.' : undefined,
+    privateSeedRatioLimit: draft.privateSeedRatioLimit === null ? 'Enter a ratio, 0 or more.' : undefined,
+    privateSeedDays: draft.privateSeedDays === null ? 'Enter the days, 0 or more.' : undefined,
   }
   const shown = attempted ? issues : null
 
@@ -198,7 +246,7 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
     event.preventDefault()
     if (!draft || !base) return
     setAttempted(true)
-    if (issues?.listenPort || issues?.maxActiveJobs) return
+    if (issues && Object.values(issues).some(Boolean)) return
     setSaving(true)
     try {
       const saved = await torrentsApi.saveSettings({
@@ -210,6 +258,8 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
         uploadLimitKBps: draft.uploadMib ? mibPerSecondToKib(draft.uploadMib) : 0,
         seedRatioLimit: draft.seedRatioLimit ?? 0,
         seedTimeLimitMinutes: draft.seedTimeLimitMinutes ?? 0,
+        privateSeedRatioLimit: draft.privateSeedRatioLimit ?? base.privateSeedRatioLimit,
+        privateSeedTimeLimitMinutes: draft.privateSeedDays === null ? base.privateSeedTimeLimitMinutes : toMinutes(draft.privateSeedDays),
       })
       setBase(saved)
       setDraft(draftOf(saved))
@@ -251,7 +301,7 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
               <Switch label="DHT" description="Find peers without a tracker." checked={draft.dhtEnabled} onChange={(dhtEnabled) => patch({ dhtEnabled })} />
               <Switch label="Peer exchange" description="Learn about peers from connected peers." checked={draft.pexEnabled} onChange={(pexEnabled) => patch({ pexEnabled })} />
             </SettingsSection>
-            <SettingsSection title="Upload and seeding" description="Download caps and schedules are shared with Usenet under Speed & schedule.">
+            <SettingsSection title="Public torrents" description="Download caps and schedules are shared with Usenet under Speed & schedule.">
               <div className="grid gap-4 sm:grid-cols-3">
                 <Field label="Upload limit" hint="Empty means no limit.">
                   <NumberInput value={draft.uploadMib} onChange={(uploadMib) => patch({ uploadMib })} min={0} step={0.1} suffix="MB/s" />
@@ -264,12 +314,25 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
                 </Field>
               </div>
             </SettingsSection>
+            <SettingsSection title="Private trackers" description="Private torrents seed until both are reached, so a quick ratio never ends seeding early. Sources and single torrents can override this.">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Seed until ratio" error={shown?.privateSeedRatioLimit}>
+                  <NumberInput value={draft.privateSeedRatioLimit} onChange={(privateSeedRatioLimit) => patch({ privateSeedRatioLimit })} min={0} step={0.1} />
+                </Field>
+                <Field label="And at least" hint="Trackers often ask for 3 to 14 days." error={shown?.privateSeedDays}>
+                  <NumberInput value={draft.privateSeedDays} onChange={(privateSeedDays) => patch({ privateSeedDays })} min={0} step={0.5} suffix="days" />
+                </Field>
+              </div>
+              {draft.privateSeedRatioLimit === 0 && draft.privateSeedDays === 0 && (
+                <Callout tone="warning">Private torrents will stop seeding as soon as they finish, which most trackers count as a hit-and-run.</Callout>
+              )}
+            </SettingsSection>
           </fieldset>
         )}
         {canWrite && dirty && <SaveBar dirty saving={saving} onDiscard={() => base && setDraft(draftOf(base))} saveLabel="Save settings" className="mb-2" />}
       </form>
 
-      <SettingsSection title="Torznab sources" description="Indexers searched from the Search tab. API keys stay on the server.">
+      <SettingsSection title="Torznab sources" description="Indexers searched from the Search tab and polled for automatic grabs. API keys stay on the server.">
         {sources === null ? (
           sourcesError ? <ErrorNote onRetry={onSourcesChanged}>Could not load sources. {sourcesError}</ErrorNote> : <SkeletonRows rows={2} />
         ) : sources.length === 0 ? (

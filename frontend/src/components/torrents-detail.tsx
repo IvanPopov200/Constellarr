@@ -20,8 +20,11 @@ import {
   displayStatus,
   formatRate,
   formatRatio,
+  formatSeedTime,
   isFinishedTorrent,
+  minutesPerDay,
   progressPercent,
+  seedRuleText,
   sourceLabels,
   stageTones,
   statusLabels,
@@ -32,42 +35,69 @@ import {
 
 type Props = { id: string; open: boolean; canWrite: boolean; onClose: () => void; onChanged: (job: TorrentJob) => void; onRemoved: (id: string) => void }
 
+const limitOrigins: Record<TorrentJob['seedLimitsFrom'], string> = {
+  default: 'From the defaults.',
+  source: 'From its Torznab source.',
+  torrent: 'Set for this torrent.',
+}
+
 function SeedLimits({ job, canWrite, onSaved }: { job: TorrentJob; canWrite: boolean; onSaved: (job: TorrentJob) => void }) {
+  // Private rules are counted in days, like tracker requirements; public ones in minutes.
+  const scale = job.seedRule === 'both' ? minutesPerDay : 1
   const [ratio, setRatio] = useState<number | null>(job.seedRatioLimit)
-  const [minutes, setMinutes] = useState<number | null>(job.seedTimeLimitMinutes)
-  const [saving, setSaving] = useState(false)
+  const [time, setTime] = useState<number | null>(Math.round((job.seedTimeLimitMinutes / scale) * 100) / 100)
+  const [saving, setSaving] = useState<'save' | 'reset' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const minutes = time === null ? null : Math.round(time * scale)
   const dirty = ratio !== job.seedRatioLimit || minutes !== job.seedTimeLimitMinutes
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    if (ratio === null || minutes === null || !Number.isInteger(minutes)) return setError('Enter a ratio and whole minutes, 0 or more.')
-    setSaving(true)
+  const save = async (limits: [number | null, number | null], mode: 'save' | 'reset') => {
+    setSaving(mode)
     setError(null)
     try {
-      onSaved(await torrentsApi.setLimits(job.id, ratio, minutes))
-      toast('Seeding limits saved', { tone: 'success' })
+      onSaved(await torrentsApi.setLimits(job.id, ...limits))
+      toast(mode === 'reset' ? 'Seeding follows the defaults again' : 'Seeding limits saved', { tone: 'success' })
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
-      setSaving(false)
+      setSaving(null)
     }
   }
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (ratio === null || minutes === null) return setError('Enter a ratio and a time, 0 or more.')
+    void save([ratio, minutes], 'save')
+  }
+  const seeded = job.seedingElapsedSeconds > 0 && `seeded ${formatSeedTime(Math.floor(job.seedingElapsedSeconds / 60))} so far`
 
   return (
-    <form className="grid grid-cols-2 items-start gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}>
-      <Field label="Stop at ratio" hint="0 stops when the download completes." error={error}>
-        <NumberInput value={ratio} onChange={setRatio} min={0} step={0.1} disabled={!canWrite} />
-      </Field>
-      <Field label="Or after" hint="0 means no time limit.">
-        <NumberInput value={minutes} onChange={setMinutes} min={0} step={1} suffix="min" disabled={!canWrite} />
-      </Field>
-      {canWrite && (
-        <Button type="submit" variant="outline" disabled={saving || !dirty} className="col-span-2 sm:col-span-1 sm:mt-[26px]" busy={saving}>
-          Save
-        </Button>
-      )}
-    </form>
+    <div className="space-y-4">
+      <p className="text-[13px] text-muted-foreground">
+        <span className="text-foreground">{seedRuleText(job)}</span>
+        {job.seedRule === 'both' && ' — private torrents need both'}. {limitOrigins[job.seedLimitsFrom]}
+        {seeded && ` Ratio ${formatRatio(job.ratio)}, ${seeded}.`}
+      </p>
+      <form className="grid grid-cols-2 items-start gap-4 sm:grid-cols-[1fr_1fr_auto]" onSubmit={submit}>
+        <Field label={job.seedRule === 'both' ? 'Seed until ratio' : 'Stop at ratio'} hint="0 means no ratio limit." error={error}>
+          <NumberInput value={ratio} onChange={setRatio} min={0} step={0.1} disabled={!canWrite} />
+        </Field>
+        <Field label={job.seedRule === 'both' ? 'And at least' : 'Or after'} hint="0 means no time limit.">
+          <NumberInput value={time} onChange={setTime} min={0} step={job.seedRule === 'both' ? 0.5 : 1} suffix={job.seedRule === 'both' ? 'days' : 'min'} disabled={!canWrite} />
+        </Field>
+        {canWrite && (
+          <div className="col-span-2 flex gap-2 sm:col-span-1 sm:mt-[26px]">
+            <Button type="submit" variant="outline" disabled={saving !== null || !dirty} busy={saving === 'save'}>
+              Save
+            </Button>
+            {job.seedLimitsFrom === 'torrent' && (
+              <Button type="button" variant="ghost" disabled={saving !== null} busy={saving === 'reset'} onClick={() => void save([null, null], 'reset')}>
+                Use defaults
+              </Button>
+            )}
+          </div>
+        )}
+      </form>
+    </div>
   )
 }
 
@@ -119,7 +149,11 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
               <ConfirmDialog
                 trigger={<Button variant="outline" size="sm">Stop seeding</Button>}
                 title="Stop seeding now?"
-                description="The seed limits drop to zero, so this torrent finishes and frees its upload."
+                description={
+                  job.private
+                    ? 'This is a private torrent. Stopping before the tracker’s ratio and seed time can count as a hit-and-run.'
+                    : 'The seed limits drop to zero, so this torrent finishes and frees its upload.'
+                }
                 confirmLabel="Stop seeding"
                 tone="default"
                 onConfirm={action((torrent) => torrentsApi.setLimits(torrent, 0, 0), 'Seeding stopped')}
@@ -196,7 +230,7 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
 
             <section>
               <Heading>Seeding limits</Heading>
-              <SeedLimits key={`${job.seedRatioLimit}-${job.seedTimeLimitMinutes}`} job={job} canWrite={canWrite} onSaved={changed} />
+              <SeedLimits key={`${job.seedRule}-${job.seedRatioLimit}-${job.seedTimeLimitMinutes}`} job={job} canWrite={canWrite} onSaved={changed} />
             </section>
 
             <section>

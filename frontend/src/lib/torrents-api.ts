@@ -37,8 +37,12 @@ export type TorrentJob = {
   piecesDone: number
   piecesTotal: number
   etaSeconds: number
+  sourceId?: string
+  // Effective seed limits: private torrents need both, public ones stop at either.
   seedRatioLimit: number
   seedTimeLimitMinutes: number
+  seedRule: 'both' | 'either'
+  seedLimitsFrom: 'torrent' | 'source' | 'default'
   seedingElapsedSeconds: number
   addedAt: string
   updatedAt: string
@@ -83,6 +87,13 @@ export type TorrentSource = {
   enabled: boolean
   apiKeyConfigured: boolean
   caps?: string[]
+  // Null follows the default seed limits.
+  seedRatioLimit: number | null
+  seedTimeLimitMinutes: number | null
+  minSeeders: number
+  rssCheckedAt?: string
+  rssRetryAt?: string
+  rssError?: string
 }
 
 export type TorrentSourceInput = {
@@ -91,6 +102,9 @@ export type TorrentSourceInput = {
   apiKey?: string
   categories: number[]
   enabled: boolean
+  seedRatioLimit: number | null
+  seedTimeLimitMinutes: number | null
+  minSeeders: number
 }
 
 export type TorrentSourceTest = { ok: boolean; caps: string[]; error?: string }
@@ -105,6 +119,8 @@ export type TorrentSettings = {
   uploadLimitKBps: number
   seedRatioLimit: number
   seedTimeLimitMinutes: number
+  privateSeedRatioLimit: number
+  privateSeedTimeLimitMinutes: number
   restartRequired?: boolean
 }
 
@@ -117,6 +133,8 @@ export type TorrentSettingsUpdate = {
   uploadLimitKBps: number
   seedRatioLimit: number
   seedTimeLimitMinutes: number
+  privateSeedRatioLimit: number
+  privateSeedTimeLimitMinutes: number
 }
 
 export type TorrentHealth = {
@@ -155,7 +173,8 @@ export const torrentsApi = {
   resume: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   cancel: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   recheck: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/recheck`, { method: 'POST' }),
-  setLimits: (id: string, seedRatioLimit: number, seedTimeLimitMinutes: number) =>
+  // Null limits follow the torrent's source and then the defaults.
+  setLimits: (id: string, seedRatioLimit: number | null, seedTimeLimitMinutes: number | null) =>
     request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/limits`, {
       method: 'PUT',
       body: { seedRatioLimit, seedTimeLimitMinutes },
