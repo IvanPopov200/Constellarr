@@ -513,6 +513,11 @@ func TestAddAppliesMonitorModes(t *testing.T) {
 			t.Fatalf("future mode must not monitor episode %d", number)
 		}
 	}
+	// A monitored series whose mode covers no episode is still monitored.
+	idle, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, MonitorMode: "none", ProfileID: series.ProfileID, RootID: series.RootID, Tags: series.Tags})
+	if err != nil || idle.Status == "unmonitored" {
+		t.Fatalf("monitored series without monitored episodes = %q, %v", idle.Status, err)
+	}
 	// An explicit mode change re-applies the selection to existing episodes.
 	updated, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, MonitorMode: "all", ProfileID: series.ProfileID, RootID: series.RootID, Tags: series.Tags})
 	if err != nil {

@@ -285,12 +285,8 @@ func tvSummarize(series Series, episodes []Episode, profile quality.Profile) Ser
 	series.Downloaded, series.Wanted = 0, 0
 	downloading, importing, failed, paused, cancelled := false, false, false, false, false
 	cutoffUnmet := false
-	monitored := 0
 	failure := ""
 	for _, episode := range episodes {
-		if episode.Monitored {
-			monitored++
-		}
 		if len(tvUsableFiles(episode.Files)) > 0 {
 			series.Downloaded++
 		}
@@ -328,7 +324,7 @@ func tvSummarize(series Series, episodes []Episode, profile quality.Profile) Ser
 		if series.Error == "" {
 			series.Error = truncate(failure, maxTextRunes)
 		}
-	case !series.Monitored || (series.Total > 0 && monitored == 0):
+	case !series.Monitored:
 		series.Status = "unmonitored"
 	case series.Wanted > 0:
 		series.Status = "wanted"
