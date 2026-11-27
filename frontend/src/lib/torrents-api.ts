@@ -42,7 +42,8 @@ export type TorrentJob = {
   seedRatioLimit: number
   seedTimeLimitMinutes: number
   seedRule: 'both' | 'either'
-  seedLimitsFrom: 'torrent' | 'source' | 'default'
+  seedRatioFrom: SeedLimitOrigin
+  seedTimeFrom: SeedLimitOrigin
   seedingElapsedSeconds: number
   addedAt: string
   updatedAt: string
@@ -95,6 +96,11 @@ export type TorrentSource = {
   rssRetryAt?: string
   rssError?: string
 }
+
+export type SeedLimitOrigin = 'torrent' | 'source' | 'default'
+
+// An omitted limit stays as it is; null follows the torrent's source and then the defaults.
+export type TorrentLimits = { seedRatioLimit?: number | null; seedTimeLimitMinutes?: number | null }
 
 export type TorrentSourceInput = {
   name: string
@@ -173,12 +179,7 @@ export const torrentsApi = {
   resume: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   cancel: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   recheck: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/recheck`, { method: 'POST' }),
-  // Null limits follow the torrent's source and then the defaults.
-  setLimits: (id: string, seedRatioLimit: number | null, seedTimeLimitMinutes: number | null) =>
-    request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/limits`, {
-      method: 'PUT',
-      body: { seedRatioLimit, seedTimeLimitMinutes },
-    }),
+  setLimits: (id: string, limits: TorrentLimits) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/limits`, { method: 'PUT', body: limits }),
   remove: (id: string, files: boolean) =>
     request<{ id: string; filesRemoved: boolean }>(
       `/torrents/${encodeURIComponent(id)}?files=${files ? 'true' : 'false'}`,

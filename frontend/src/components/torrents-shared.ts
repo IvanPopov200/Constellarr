@@ -1,6 +1,6 @@
 import type { Tone } from '@/components/download-row'
 import { formatAge, formatBytes } from '@/lib/format'
-import type { TorrentJob, TorrentStatus } from '@/lib/torrents-api'
+import type { SeedLimitOrigin, TorrentJob, TorrentStatus } from '@/lib/torrents-api'
 
 export type TorrentDisplayStatus = TorrentStatus | 'extracting'
 
@@ -83,7 +83,7 @@ export function formatRatio(ratio: number) {
   return Number.isFinite(ratio) && ratio > 0 ? ratio.toFixed(2) : '0.00'
 }
 
-export const minutesPerDay = 1440
+const minutesPerDay = 1440
 
 export function formatSeedTime(minutes: number) {
   if (minutes >= minutesPerDay) {
@@ -100,12 +100,15 @@ export function seedRuleText(job: TorrentJob) {
   return `Seeds until ${parts.join(job.seedRule === 'both' ? ' and ' : ' or ')}`
 }
 
-export function formatUntil(iso: string) {
-  const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60_000)
-  if (!Number.isFinite(minutes) || minutes <= 0) return 'soon'
-  return minutes < 60 ? `in ${minutes} min` : `in ${Math.round(minutes / 60)} h`
-}
+// What 0 means for a limit under each rule, worded the same in settings and on the torrent sheet.
+export const zeroLimitHint = { both: '0 counts as already met.', either: '0 turns this limit off.' } as const
 
+const limitOrigins: Record<SeedLimitOrigin, string> = { default: 'from the defaults', source: 'from its Torznab source', torrent: 'set for this torrent' }
+
+export function seedOriginText(job: TorrentJob) {
+  if (job.seedRatioFrom === job.seedTimeFrom) return `${sentence(limitOrigins[job.seedRatioFrom])}.`
+  return `Ratio ${limitOrigins[job.seedRatioFrom]}, time ${limitOrigins[job.seedTimeFrom]}.`
+}
 
 export function magnetIsValid(value: string) {
   return /^magnet:\?[^]*xt=urn:btih:[a-z0-9]+/i.test(value.trim())
