@@ -654,6 +654,13 @@ func TestTVManualScanImportRenameAndOpenFile(t *testing.T) {
 	}) {
 		t.Fatalf("rescan = %+v, %v; want the imported file flagged as in the library", rescanned, err)
 	}
+	// The hard-linked source is the same file, so it is neither offered nor imported again.
+	if !slices.ContainsFunc(rescanned, func(candidate tv.Candidate) bool { return candidate.Path == source && candidate.InLibrary }) {
+		t.Fatalf("rescan = %+v; want the linked source flagged as in the library", rescanned)
+	}
+	if _, err := env.service.Import(ctx, tv.ImportInput{RootID: "tv", Path: source, SeriesID: series.ID}); !errors.Is(err, tv.ErrConflict) {
+		t.Fatalf("repeat import = %v, want ErrConflict", err)
+	}
 	handle, err := env.service.OpenFile(ctx, imported.ID, episode.Files[0].Path)
 	if err != nil {
 		t.Fatalf("OpenFile: %v", err)

@@ -6,7 +6,7 @@ import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { toast } from '@/components/ui/toast'
 import { CopyButton, QueueSection, QueueSkeleton, QueueSkeletonRows, ReleaseName, RowAction, StageMeta, TransferRow, type Tone } from '@/components/download-row'
 import { DownloadActions } from '@/components/download-controls'
-import { formatETA, formatRate, sentence } from '@/components/torrents-shared'
+import { failureText, formatETA, formatRate } from '@/components/torrents-shared'
 import { formatEpisodeCode } from '@/components/tv-shared'
 import { Poster } from '@/components/ui/poster'
 import { api, downloadPage, errorMessage, isActiveJob, type Job, type JobLink, type JobStatus } from '@/lib/api'
@@ -73,13 +73,6 @@ function jobPercent(job: Job) {
   return 0
 }
 
-// Say what the par2 stage's failures mean; the segment counts are already in the details.
-function failureText(error: string) {
-  if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
-  if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
-  return sentence(error)
-}
-
 // The item a job is for: a title with its episode codes or artist, and where it lives in the library.
 function linkLabel(link: JobLink) {
   if (link.mediaType === 'music') return link.artist ? `${link.artist} – ${link.title}` : link.title
@@ -102,9 +95,17 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
   const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
-  const stage = waiting ? { label: 'Held', tone: 'muted' as const } : job.replaced ? { label: 'Failed', tone: 'quiet' as const } : stages[job.status]
+  const stage = waiting
+    ? { label: 'Held', tone: 'muted' as const }
+    : job.replaced
+      ? { label: 'Failed', tone: 'quiet' as const }
+      : job.status === 'completed' && job.link?.import === 'pending'
+        ? { label: 'Importing', tone: 'live' as const }
+        : job.status === 'completed' && job.link?.import === 'failed'
+          ? { label: 'Failed', tone: 'danger' as const }
+          : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
-  const notice = job.error ? failureText(job.error) : null
+  const notice = job.error ? failureText(job.error) : job.status === 'completed' && job.link?.import === 'failed' ? 'The library could not import this download.' : null
   const failed = job.status === 'failed' && !job.replaced
 
   const parts =
@@ -134,7 +135,7 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
           </a>
         )
       }
-      meta={<StageMeta stage={inHistory && job.status === 'completed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
+      meta={<StageMeta stage={inHistory && job.status === 'completed' && job.link?.import !== 'pending' && job.link?.import !== 'failed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
       figure={
         (job.status === 'downloading' || job.status === 'paused') && size ? (
           <>

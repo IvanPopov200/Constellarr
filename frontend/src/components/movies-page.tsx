@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorNote, Skeleton, SkeletonPosters } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/toast'
 import { AddMovieDialog } from '@/components/movies-add'
 import { MovieDetail, type DetailTab } from '@/components/movies-detail'
 import { LibraryView } from '@/components/movies-library'
@@ -17,7 +18,8 @@ import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { moviesApi, type AddMovieInput, type BulkEditInput, type Movie, type MovieConfig, type MovieProfile } from '@/lib/movies-api'
-import { clearRouteQuery, readRouteQuery, routeOf } from '@/lib/navigation'
+import { useItemLink } from '@/lib/item-link'
+import { routeOf } from '@/lib/navigation'
 
 // TV reuses the profile editor from here.
 export { QualityProfilesTab }
@@ -113,19 +115,18 @@ export function MoviesPage() {
   useEffect(() => () => watchTimers.current.forEach((timer) => window.clearTimeout(timer)), [])
 
   // A link such as #movies?open=<id> opens that movie once the catalog has loaded.
-  const loaded = movies !== null
-  useEffect(() => {
-    if (!loaded) return
-    const openRequested = () => {
-      const id = readRouteQuery().get('open')
-      if (!id || !onMoviesRoute()) return
-      clearRouteQuery()
-      setDetail({ id, tab: 'overview', open: true, at: Date.now() })
-    }
-    openRequested()
-    window.addEventListener('hashchange', openRequested)
-    return () => window.removeEventListener('hashchange', openRequested)
-  }, [loaded])
+  const closeLink = useItemLink({
+    route: 'movies',
+    ids: useMemo(() => movies?.map((movie) => movie.id) ?? null, [movies]),
+    fetch: (id) =>
+      moviesApi.get(id).then(
+        (movie) => (setMovies((list) => list && [movie, ...list.filter((item) => item.id !== movie.id)]), true),
+        () => false,
+      ),
+    open: (id) => setDetail({ id, tab: 'overview', open: true, at: Date.now() }),
+    close: () => setDetail((current) => current && { ...current, open: false }),
+    missing: () => toast('That movie is no longer in the library', { tone: 'error' }),
+  })
 
   // Replaces changed movies in place; unchanged ones keep their identity so polling does not re-render the grid.
   const merge = useCallback((updates: Movie[]) => {
@@ -277,7 +278,12 @@ export function MoviesPage() {
             {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}
             {panel('upcoming', <UpcomingList movies={movies} onOpenMovie={openMovie} />)}
             {panel('activity', <ActivityList movies={movies} refreshKey={catalogVersion} onOpenMovie={openMovie} />)}
-            {panel('profiles', <QualityProfilesTab profiles={profiles} canWrite={can(accessPermissions.settingsWrite)} onChanged={() => void loadSettings()} />)}
+            {/* Profiles stay mounted so an unsaved draft survives a tab switch. */}
+            {canReadSettings && (
+              <div {...tabPanelProps('movies', 'profiles', activeTab === 'profiles')}>
+                <QualityProfilesTab profiles={profiles} canWrite={can(accessPermissions.settingsWrite)} onChanged={() => void loadSettings()} />
+              </div>
+            )}
             {panel('watchlists', <WatchlistsTab profiles={profiles} roots={roots} canWrite={can(accessPermissions.settingsWrite)} onCatalogChanged={() => void loadCatalog()} />)}
           </div>
         </>
@@ -299,7 +305,10 @@ export function MoviesPage() {
           profiles={profiles}
           roots={roots}
           initialTab={detail.tab}
-          onClose={() => setDetail({ ...detail, open: false })}
+          onClose={() => {
+            setDetail({ ...detail, open: false })
+            closeLink()
+          }}
           onSave={saveMovie}
           onRemove={removeMovie}
           onMerge={(movie) => merge([movie])}

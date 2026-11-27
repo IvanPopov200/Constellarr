@@ -11,6 +11,7 @@ import { toast } from '@/components/ui/toast'
 import type { DetailTab } from '@/components/movies-detail'
 import { formatDate, formatDateTime, movieState, movieStatus, pluralize, releasedTimestamp, startOfToday, titleOf, useLoad, wantedMovies } from '@/components/movies-model'
 import { Thumb } from '@/components/movies-shared'
+import { failureText } from '@/components/torrents-shared'
 import { formatAge } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 
@@ -38,18 +39,18 @@ export function WantedList({ movies, canWrite, onOpenMovie, onCatalogChanged }: 
       <Summary
         action={
           canWrite &&
-          wanted.length > 0 && (
+          wanted.some((movie) => movie.autoDownload) && (
             <ConfirmDialog
               tone="default"
-              title="Search every monitored movie?"
-              description="Constellarr searches your indexers and queues the best allowed release for each movie. Watchlists sync at the same time."
-              confirmLabel="Search now"
+              title="Search for automatic downloads?"
+              description="Constellarr searches your indexers for every monitored movie set to download automatically and queues the best allowed release. Other movies wait here until you choose a release. Watchlists sync at the same time."
+              confirmLabel="Search"
               onConfirm={async () => {
                 const result = await moviesApi.sync()
                 onCatalogChanged()
                 toast(`Searched ${pluralize(result.searched, 'movie')}, queued ${result.queued}`, { tone: 'success' })
               }}
-              trigger={<Button variant="outline" size="sm">Search all</Button>}
+              trigger={<Button variant="outline" size="sm">Search now</Button>}
             />
           )
         }
@@ -70,7 +71,7 @@ export function WantedList({ movies, canWrite, onOpenMovie, onCatalogChanged }: 
                 <span className="line-clamp-2">
                   <StatusLabel state={movieStatus(movie)} />
                   <span aria-hidden="true" className="text-faint-foreground"> · </span>
-                  {movie.error || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}
+                  {(movie.error && failureText(movie.error)) || [movie.metadata.year > 0 ? movie.metadata.year : null, movie.lastSearchAt ? `searched ${formatAge(movie.lastSearchAt)}` : 'never searched'].filter(Boolean).join(' · ')}
                 </span>
               }
               onClick={() => onOpenMovie(movie.id)}

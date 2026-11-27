@@ -57,6 +57,7 @@ export type Movie = {
   id: string
   metadata: Title
   monitored: boolean
+  autoDownload: boolean
   profileId: string
   rootId: string
   tags: string[] | null
@@ -67,6 +68,8 @@ export type Movie = {
   updatedAt: string
   lastSearchAt: string | null
   error: string
+  // The download behind a running, paused, or failed state.
+  jobId?: string
 }
 
 export type HistoryEntry = {
@@ -172,6 +175,7 @@ export type AddMovieInput = {
   imdbId?: string
   metadata?: Title
   monitored: boolean
+  autoDownload: boolean
   profileId: string
   rootId: string
   tags?: string[]
@@ -181,6 +185,7 @@ export type AddMovieInput = {
 export type BulkEditInput = {
   ids: string[]
   monitored?: boolean
+  autoDownload?: boolean
   profileId?: string
   rootId?: string
   tags?: string[]

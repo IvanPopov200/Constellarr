@@ -89,23 +89,24 @@ func (m *Manager) jobByRelease(ctx context.Context, q querier, releaseID string)
 
 // linkColumns name the movie, series episodes, or album each job was grabbed for.
 const linkColumns = `coalesce(link_type, ''), coalesce(link_id, ''), coalesce(link_title, ''),
-	coalesce(link_artist, ''), coalesce(link_year, 0), coalesce(link_poster, ''), coalesce(link_episodes, '[]')`
+	coalesce(link_artist, ''), coalesce(link_year, 0), coalesce(link_poster, ''), coalesce(link_episodes, '[]'),
+	CASE WHEN link_status IN ('imported', 'superseded') THEN 'imported' WHEN link_status = 'import-failed' THEN 'failed' ELSE 'pending' END`
 
 const linkJoin = `LEFT JOIN LATERAL (
 	SELECT 'movie' AS link_type, m.id AS link_id, m.data->'metadata'->>'title' AS link_title, '' AS link_artist,
 		(m.data->'metadata'->>'year')::int AS link_year,
 		CASE WHEN m.data->'metadata'->>'poster' <> '' AND m.imdb_id IS NOT NULL THEN '/api/v1/movie-poster?imdbId=' || m.imdb_id END AS link_poster,
-		NULL::jsonb AS link_episodes
+		NULL::jsonb AS link_episodes, a.status AS link_status
 	FROM movie_acquisitions a JOIN movies m ON m.id = a.movie_id WHERE a.job_id = downloads.id
 	UNION ALL
 	SELECT 'tv', s.id, s.data->'metadata'->>'title', '', (s.data->'metadata'->>'year')::int,
 		CASE WHEN s.data->'metadata'->>'poster' <> '' AND s.imdb_id IS NOT NULL THEN '/api/v1/movie-poster?imdbId=' || s.imdb_id END,
 		(SELECT jsonb_agg(jsonb_build_object('season', e.season, 'episode', e.number) ORDER BY e.season, e.number)
-		 FROM tv_episodes e WHERE e.id IN (SELECT jsonb_array_elements_text(a.release->'episodeIds')))
+		 FROM tv_episodes e WHERE e.id IN (SELECT jsonb_array_elements_text(a.release->'episodeIds'))), a.status
 	FROM tv_acquisitions a JOIN tv_series s ON s.id = a.series_id WHERE a.job_id = downloads.id
 	UNION ALL
 	SELECT 'music', al.id, al.title, ar.name, NULL,
-		CASE WHEN al.musicbrainz_id IS NOT NULL OR al.data->>'coverPath' <> '' THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL
+		CASE WHEN al.musicbrainz_id IS NOT NULL OR al.data->>'coverPath' <> '' THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL, a.status
 	FROM music_acquisitions a JOIN music_albums al ON al.id = a.album_id JOIN music_artists ar ON ar.id = al.artist_id
 	WHERE a.job_id = downloads.id
 	LIMIT 1
@@ -151,7 +152,7 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 		var link Link
 		var episodes []byte
 		var replaced bool
-		job, err := scanJob(rows, &replaced, &link.MediaType, &link.LibraryID, &link.Title, &link.Artist, &link.Year, &link.Poster, &episodes)
+		job, err := scanJob(rows, &replaced, &link.MediaType, &link.LibraryID, &link.Title, &link.Artist, &link.Year, &link.Poster, &episodes, &link.Import)
 		if err == nil {
 			err = json.Unmarshal(episodes, &link.Episodes)
 		}

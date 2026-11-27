@@ -261,10 +261,10 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 			return "", err
 		}
 		// Add returns an existing catalogue entry unchanged, so the approver's choices are applied here.
-		if _, err := s.movies.Update(ctx, movie.ID, movies.Movie{
+		if _, err := s.movies.Update(ctx, movie.ID, movies.UpdateInput{Movie: movies.Movie{
 			Monitored: movie.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID,
 			Tags: movie.Tags, Collection: movie.Collection,
-		}); err != nil {
+		}}); err != nil {
 			return "", err
 		}
 		return movie.ID, nil

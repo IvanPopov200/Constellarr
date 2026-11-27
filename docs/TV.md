@@ -7,12 +7,15 @@ built-in Usenet queue. Jellyfin remains the player.
 - Series, season, and individual episode monitoring; all, future, missing, existing,
   first-season, latest-season, and unmonitored selection when adding a series.
 - Poster library, metadata filters and sorting, bulk edits, wanted episodes,
-  an air-date calendar, and acquisition history. A failed download is recorded on
+  an air-date calendar for any date range with each episode's status, and acquisition history.
+  A series reads unmonitored only when the series itself is; one whose mode covers no
+  current episode is still monitored. A failed download is recorded on
   its episode, or once on the series for a multi-episode release; a series detail always carries an `episodes` list.
 - Shared quality profiles and scored release rules, interactive episode and season-pack
   searches, clear rejection reasons, and automatic RSS and scheduled acquisition.
 - Episode-aware imports, season folders, configurable naming, rename previews,
-  existing-library scans (files already imported carry `inLibrary`), manual episode
+  existing-library scans (files already imported carry `inLibrary`, as do hard links of
+  them; importing such a file again is refused), manual episode
   matching, and recoverable quality upgrades.
 - Persistent download ownership and import journals that survive restarts and keep
   TV files out of movie adoption. Imports preserve unrelated episodes and source media.

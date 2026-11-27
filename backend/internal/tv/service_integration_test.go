@@ -513,6 +513,11 @@ func TestAddAppliesMonitorModes(t *testing.T) {
 			t.Fatalf("future mode must not monitor episode %d", number)
 		}
 	}
+	// A monitored series whose mode covers no episode is still monitored.
+	idle, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, MonitorMode: "none", ProfileID: series.ProfileID, RootID: series.RootID, Tags: series.Tags})
+	if err != nil || idle.Status == "unmonitored" {
+		t.Fatalf("monitored series without monitored episodes = %q, %v", idle.Status, err)
+	}
 	// An explicit mode change re-applies the selection to existing episodes.
 	updated, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, MonitorMode: "all", ProfileID: series.ProfileID, RootID: series.RootID, Tags: series.Tags})
 	if err != nil {
@@ -523,12 +528,17 @@ func TestAddAppliesMonitorModes(t *testing.T) {
 			t.Fatalf("all mode must monitor S%02dE%02d", episode.Season, episode.Number)
 		}
 	}
-	calendar, err := env.service.Calendar(ctx)
+	calendar, err := env.service.Calendar(ctx, time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("Calendar: %v", err)
 	}
-	if len(calendar) != 1 || calendar[0].SeriesTitle != "Future Show" || calendar[0].Number != 2 {
-		t.Fatalf("Calendar = %+v, want the upcoming episode", calendar)
+	if len(calendar) != 1 || calendar[0].SeriesTitle != "Future Show" || calendar[0].Number != 2 || calendar[0].Status != "missing" {
+		t.Fatalf("Calendar = %+v, want the upcoming episode with its status", calendar)
+	}
+	// A past range returns aired episodes, still wanted without a file.
+	day := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if past, err := env.service.Calendar(ctx, day, day); err != nil || len(past) != 1 || past[0].Number != 1 || past[0].Status != "wanted" {
+		t.Fatalf("Calendar for 2000-01-01 = %+v, %v; want the aired episode as wanted", past, err)
 	}
 }
 
@@ -1038,7 +1048,7 @@ func TestUnmonitoredSeriesWantedAndCalendar(t *testing.T) {
 			t.Fatalf("S%02dE%02d status = %q, want unmonitored", episode.Season, episode.Number, episode.Status)
 		}
 	}
-	calendar, err := env.service.Calendar(ctx)
+	calendar, err := env.service.Calendar(ctx, time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("Calendar: %v", err)
 	}

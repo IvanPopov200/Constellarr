@@ -63,10 +63,12 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager, sh
 			return nil, fmt.Errorf("tv: TVMAZE_URL: %w", err)
 		}
 	}
-	return &Service{
+	service := &Service{
 		Store: store, Shared: shared, Downloads: manager, pool: pool,
-		lockSlots: shared.OperationSlots(), tvmaze: tvmaze,
-	}, nil
+		lockSlots: shared.OperationSlots(), tvmaze: tvmaze, wake: make(chan struct{}, 1),
+	}
+	manager.OnFinished(service.Wake)
+	return service, nil
 }
 
 func defaultConfig(directory string) Config {
@@ -283,12 +285,8 @@ func tvSummarize(series Series, episodes []Episode, profile quality.Profile) Ser
 	series.Downloaded, series.Wanted = 0, 0
 	downloading, importing, failed, paused, cancelled := false, false, false, false, false
 	cutoffUnmet := false
-	monitored := 0
 	failure := ""
 	for _, episode := range episodes {
-		if episode.Monitored {
-			monitored++
-		}
 		if len(tvUsableFiles(episode.Files)) > 0 {
 			series.Downloaded++
 		}
@@ -326,7 +324,7 @@ func tvSummarize(series Series, episodes []Episode, profile quality.Profile) Ser
 		if series.Error == "" {
 			series.Error = truncate(failure, maxTextRunes)
 		}
-	case !series.Monitored || (series.Total > 0 && monitored == 0):
+	case !series.Monitored:
 		series.Status = "unmonitored"
 	case series.Wanted > 0:
 		series.Status = "wanted"
@@ -1376,7 +1374,8 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 	})
 }
 
-func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
+// Calendar lists episodes airing between from and to inclusive, with their status; a zero to leaves the range open.
+func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
 	series, err := s.Store.List(ctx)
 	if err != nil {
 		return nil, err
@@ -1385,12 +1384,14 @@ func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg, profiles, acquisitions, err := s.tvDecorationInputs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	byID := make(map[string]Series, len(series))
 	for _, item := range series {
 		byID[item.ID] = item
 	}
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	type dated struct {
 		entry CalendarEntry
 		date  time.Time
@@ -1398,13 +1399,14 @@ func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
 	upcoming := make([]dated, 0, len(episodes))
 	for _, episode := range episodes {
 		date, ok := tvAirDate(episode.AirDate)
-		if !ok || date.Before(today) {
+		if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
 			continue
 		}
 		item, ok := byID[episode.SeriesID]
 		if !ok {
 			continue
 		}
+		episode = decorateEpisode(profiles[item.ProfileID], item, episode, cfg.RootFolders, acquisitions)
 		upcoming = append(upcoming, dated{
 			entry: CalendarEntry{
 				SeriesID: item.ID, SeriesTitle: item.Metadata.Title,

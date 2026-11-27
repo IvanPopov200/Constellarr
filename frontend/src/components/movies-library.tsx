@@ -116,7 +116,7 @@ const subscribeHover = (onChange: () => void) => {
   return () => media.removeEventListener('change', onChange)
 }
 
-const emptyBulk = { monitored: 'keep', profileId: 'keep', rootId: 'keep', tags: '', clearTags: false, collection: '', clearCollection: false }
+const emptyBulk = { monitored: 'keep', autoDownload: 'keep', profileId: 'keep', rootId: 'keep', tags: '', clearTags: false, collection: '', clearCollection: false }
 
 export function LibraryView({
   movies,
@@ -528,6 +528,7 @@ function BulkEditDialog({
 
   const changes: Omit<BulkEditInput, 'ids'> = {}
   if (bulk.monitored !== 'keep') changes.monitored = bulk.monitored === 'monitored'
+  if (bulk.autoDownload !== 'keep') changes.autoDownload = bulk.autoDownload === 'on'
   if (bulk.profileId !== 'keep') changes.profileId = bulk.profileId
   if (bulk.rootId !== 'keep') changes.rootId = bulk.rootId
   if (bulk.clearTags) changes.tags = []
@@ -569,13 +570,22 @@ function BulkEditDialog({
           if (!empty && !busy) void apply()
         }}
       >
-        <Field label="Monitoring" htmlFor="bulk-monitored">
-          <Select id="bulk-monitored" className="w-full" value={bulk.monitored} onChange={(event) => setBulk({ ...bulk, monitored: event.target.value })}>
-            <option value="keep">Keep as is</option>
-            <option value="monitored">Monitored</option>
-            <option value="unmonitored">Unmonitored</option>
-          </Select>
-        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Monitoring" htmlFor="bulk-monitored">
+            <Select id="bulk-monitored" className="w-full" value={bulk.monitored} onChange={(event) => setBulk({ ...bulk, monitored: event.target.value })}>
+              <option value="keep">Keep as is</option>
+              <option value="monitored">Monitored</option>
+              <option value="unmonitored">Unmonitored</option>
+            </Select>
+          </Field>
+          <Field label="Download automatically" htmlFor="bulk-auto">
+            <Select id="bulk-auto" className="w-full" value={bulk.autoDownload} onChange={(event) => setBulk({ ...bulk, autoDownload: event.target.value })}>
+              <option value="keep">Keep as is</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </Select>
+          </Field>
+        </div>
         {canReadSettings && (
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Quality profile" htmlFor="bulk-profile">

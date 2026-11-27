@@ -8,7 +8,14 @@ The implementation scope is:
   runtime, languages, certification, posters, and refresh.
 - Sorting and filters over metadata, monitoring, tags, quality, and availability.
 - Individual and bulk monitoring, release availability, scheduled searches,
-  RSS discovery, and an upcoming-release calendar.
+  RSS discovery, and a release calendar for any date range.
+- Monitoring lists a released movie without a file in Wanted. Automatic searches and
+  grabs also need `autoDownload` ("Download automatically"), which is off for new
+  movies in the app. `POST /movies` without it follows `monitored`; `PUT /movies/{id}`
+  without it keeps the saved value, and bulk edits change it only when sent. Wanted's
+  **Search now** searches the movies with automatic downloads; the rest wait for a
+  release choice.
+  Upgrades below the cutoff are wanted only for monitored movies.
 - Ordered quality profiles, upgrade cutoffs, size and language limits, and scored
   release rules for codecs, audio, HDR, editions, and preferred or rejected terms.
 - Interactive search with rejection explanations and automatic release selection.
@@ -30,7 +37,11 @@ it and otherwise from the public poster URL in the title lookup, so free keys sh
 request; JPEG, or PNG when the artwork has transparency), cached next to the poster and
 rebuilt when the original changes. Wider or malformed widths, and originals above 25
 megapixels, get the original; at most two thumbnails are built at once.
-Library scans flag files the library already owns with `inLibrary` instead of an error. Provider credentials stay on the
+Library scans flag files the library already owns with `inLibrary` instead of an error,
+including hard links of catalog files under another path; a manual import of a file the
+catalog already holds, linked or byte-identical, is refused. A finished download is
+imported as soon as the download manager reports it, and a movie's `jobId` names the
+download behind a running, paused, or failed state. Provider credentials stay on the
 server. An IMDb rating remains distinct from other rating sources; unavailable
 values stay unknown. Saved metadata supports browsing while the provider is offline.
 

@@ -18,6 +18,7 @@ type Service struct {
 	cancel    context.CancelFunc
 	workers   sync.WaitGroup
 	lockSlots chan struct{}
+	wake      chan struct{}
 }
 
 type Release struct {

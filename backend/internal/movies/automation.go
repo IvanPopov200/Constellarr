@@ -34,10 +34,19 @@ func (s *Service) Start(ctx context.Context) {
 				case <-runCtx.Done():
 					return
 				case <-ticker.C:
+				case <-s.wake:
 				}
 			}
 		})
 	})
+}
+
+// Wake runs automation now, so a finished download imports without waiting for the next tick.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Service) Close() {
@@ -266,7 +275,7 @@ func (s *Service) recordTask(ctx context.Context, name string) error {
 }
 
 func automaticCandidate(movie Movie, cfg Config) bool {
-	if !movie.Monitored || movie.Status == "downloading" || movie.Status == "paused" || movie.Status == "cancelled" || movie.Status == "importing" || movie.Status == "available" || movie.Status == "import-failed" || (!cfg.RetryFailed && movie.Error != "") {
+	if !movie.Monitored || !movie.AutoDownload || movie.Status == "downloading" || movie.Status == "paused" || movie.Status == "cancelled" || movie.Status == "importing" || movie.Status == "available" || movie.Status == "import-failed" || (!cfg.RetryFailed && movie.Error != "") {
 		return false
 	}
 	return availabilityReached(movie, cfg)

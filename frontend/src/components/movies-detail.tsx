@@ -14,10 +14,11 @@ import { Poster, thumbnailSrc } from '@/components/ui/poster'
 import { Tabs, tabPanelProps, type TabItem } from '@/components/ui/tabs'
 import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
-import { activeStates, formatDate, formatDateTime, movieState, movieStatus, pluralize, profileName, ratingValue, releasedTimestamp, runtimeText, splitList, strings, titleOf, useLoad } from '@/components/movies-model'
+import { failureText } from '@/components/torrents-shared'
+import { activeStates, bestFile, formatDate, formatDateTime, movieState, movieStatus, pluralize, profileName, ratingValue, releasedTimestamp, runtimeText, splitList, startOfToday, strings, titleOf, useLoad } from '@/components/movies-model'
 import { MovieReleases } from '@/components/movies-releases'
 import { MovieDialog, ProfileSelect, RootSelect } from '@/components/movies-shared'
-import { errorMessage } from '@/lib/api'
+import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
 import { moviesApi, type Movie, type MovieProfile, type RenameResult, type RootFolder } from '@/lib/movies-api'
@@ -26,6 +27,7 @@ export type DetailTab = 'overview' | 'releases' | 'history' | 'settings'
 
 const formOf = (movie: Movie) => ({
   monitored: movie.monitored,
+  autoDownload: movie.autoDownload,
   profileId: movie.profileId,
   rootId: movie.rootId,
   tags: strings(movie.tags).join(', '),
@@ -113,6 +115,8 @@ export function MovieDetail({
   const [refreshing, setRefreshing] = useState(false)
   const [renaming, setRenaming] = useState<'preview' | 'apply' | null>(null)
   const [rename, setRename] = useState<RenameResult | null>(null)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const [queueAction, setQueueAction] = useState(false)
   const history = useLoad((signal) => moviesApi.history(movie.id, signal), `${movie.id}:${movie.updatedAt}:${movie.status}`)
 
   const state = movieState(movie)
@@ -122,6 +126,23 @@ export function MovieDetail({
   const present = files.some((file) => !file.missing)
   const rating = ratingValue(movie)
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(movie))
+
+  // Escape or X on the discard prompt means keep editing.
+  const requestClose = () => (confirmClose ? setConfirmClose(false) : dirty ? setConfirmClose(true) : onClose())
+
+  // Resume a paused download or retry a failed one, then show the movie's new state.
+  const runQueueAction = async (action: 'resume' | 'retry') => {
+    if (!movie.jobId) return
+    setQueueAction(true)
+    try {
+      await (action === 'resume' ? api.resumeDownload(movie.jobId) : api.retryDownload(movie.jobId))
+      onMerge(await moviesApi.get(movie.id))
+    } catch (cause) {
+      toast(`Could not ${action} the download. ${errorMessage(cause)}`, { tone: 'error' })
+    } finally {
+      setQueueAction(false)
+    }
+  }
 
   const show = (next: DetailTab) => {
     setTab(next)
@@ -176,7 +197,10 @@ export function MovieDetail({
     ...(canWrite ? [{ id: 'settings' as const, label: 'Settings' }] : []),
   ]
   const panel = (id: DetailTab) => tabPanelProps('movie-detail', id, tab === id)
-  const wantsRelease = ['missing', 'failed', 'paused', 'upgrade', 'unmonitored'].includes(state) && tab !== 'releases'
+  // A paused download still holds the movie, and an unmonitored movie with a file needs nothing.
+  const wantsRelease = (['missing', 'failed', 'upgrade'].includes(state) || (state === 'unmonitored' && !present)) && tab !== 'releases'
+  const queued = (activeStates.has(state) || state === 'paused' || state === 'failed') && !!movie.jobId
+  const queueLink = movie.jobId?.startsWith('torrent_') ? '#torrents' : '#usenet'
   const facts = [
     metadata.year > 0 && <span className="figures">{metadata.year}</span>,
     runtimeText(movie),
@@ -185,15 +209,27 @@ export function MovieDetail({
     state !== 'downloaded' && <StatusLabel state={movieStatus(movie)} />,
   ].filter(Boolean)
   const actions = [
-    canWrite && wantsRelease && <Button key="release" onClick={() => show('releases')}>{state === 'upgrade' ? 'Find an upgrade' : state === 'failed' ? 'Choose another release' : 'Choose release'}</Button>,
-    activeStates.has(state) && can('downloads.read') && (
-      <Button key="queue" asChild>
-        <a href="#usenet">View in queue</a>
+    (state === 'paused' || state === 'failed') && queued && can('downloads.write') && (
+      <Button key="resume" busy={queueAction} onClick={() => void runQueueAction(state === 'paused' ? 'resume' : 'retry')}>
+        {state === 'paused' ? 'Resume download' : 'Retry download'}
+      </Button>
+    ),
+    canWrite && wantsRelease && <Button key="release" variant={state === 'failed' && queued ? 'outline' : undefined} onClick={() => show('releases')}>{state === 'upgrade' ? 'Find an upgrade' : state === 'failed' ? 'Choose another release' : 'Choose release'}</Button>,
+    queued && state !== 'failed' && can('downloads.read') && (
+      <Button key="queue" asChild variant={state === 'paused' ? 'outline' : undefined}>
+        <a href={queueLink}>View in queue</a>
       </Button>
     ),
     present && can('subtitles.read') && (
       <Button key="subtitles" asChild variant="outline">
-        <a href={`#subtitles?kind=movie&id=${encodeURIComponent(movie.id)}`} onClick={onClose}>
+        <a
+          href={`#subtitles?kind=movie&id=${encodeURIComponent(movie.id)}`}
+          onClick={(event) => {
+            if (!dirty) return onClose()
+            event.preventDefault()
+            setConfirmClose(true)
+          }}
+        >
           <CaptionsIcon data-icon="inline-start" />
           Subtitles
         </a>
@@ -207,7 +243,7 @@ export function MovieDetail({
       title={title}
       variant="sheet"
       size="lg"
-      onClose={onClose}
+      onClose={requestClose}
       // The close button floats over the sheet so it stays reachable after the hero scrolls away.
       header={
         <DialogClose asChild>
@@ -217,7 +253,13 @@ export function MovieDetail({
         </DialogClose>
       }
       footer={
-        tab === 'settings' && dirty ? (
+        confirmClose ? (
+          <>
+            <p role="alert" className="mr-auto text-[13px] font-medium">Discard your changes?</p>
+            <Button variant="ghost" autoFocus onClick={() => setConfirmClose(false)}>Keep editing</Button>
+            <Button variant="destructive" onClick={onClose}>Discard</Button>
+          </>
+        ) : tab === 'settings' && dirty ? (
           <>
             <p role="status" className="mr-auto flex items-center gap-2 text-[13px] text-muted-foreground">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-signal" />
@@ -241,7 +283,7 @@ export function MovieDetail({
         <div {...panel('overview')} className="space-y-8">
           {state === 'failed' && movie.error && (
             <Callout tone="danger" title="Download failed">
-              {movie.error}
+              {failureText(movie.error)}
             </Callout>
           )}
           {(files.length > 0 || state !== 'soon') && (
@@ -251,7 +293,9 @@ export function MovieDetail({
                 <p className="text-[13px] text-muted-foreground">
                   {activeStates.has(state)
                     ? 'Downloading. The file appears here once it is imported.'
-                    : state === 'searching'
+                    : state === 'paused'
+                      ? 'Download paused. Resume it to continue; the file appears here once it is imported.'
+                      : state === 'searching'
                       ? 'Searching indexers for a release.'
                       : `No file yet. ${movie.lastSearchAt ? `Last searched ${formatAge(movie.lastSearchAt)}.` : 'Never searched.'}`}
                 </p>
@@ -284,7 +328,7 @@ export function MovieDetail({
           <section>
             <h3 className="mb-1 text-[14px] font-semibold">Details</h3>
             <dl className="grid divide-y divide-border sm:grid-cols-2 sm:gap-x-10 sm:divide-y-0">
-              <MetaRow label="Released">{formatDate(releasedTimestamp(movie))}</MetaRow>
+              <MetaRow label={(releasedTimestamp(movie) ?? 0) >= startOfToday() ? 'Releases' : 'Released'}>{formatDate(releasedTimestamp(movie))}</MetaRow>
               {strings(metadata.genres).length > 0 && <MetaRow label="Genres">{strings(metadata.genres).join(', ')}</MetaRow>}
               {strings(metadata.directors).length > 0 && <MetaRow label="Director">{strings(metadata.directors).join(', ')}</MetaRow>}
               {strings(metadata.cast).length > 0 && <MetaRow label="Cast">{strings(metadata.cast).join(', ')}</MetaRow>}
@@ -313,7 +357,8 @@ export function MovieDetail({
 
         {visited.has('releases') && canWrite && (
           <div {...panel('releases')}>
-            <MovieReleases movie={movie} onGrabbed={onGrabbed} />
+            {/* A new file changes every release decision, so the list searches again after an import. */}
+            <MovieReleases key={bestFile(movie)?.path ?? ''} movie={movie} onGrabbed={onGrabbed} />
           </div>
         )}
 
@@ -335,7 +380,7 @@ export function MovieDetail({
             <ul className="divide-y divide-border">
               {history.data.map((entry) => (
                 <li key={entry.id} className="py-2.5">
-                  <p className="text-[13.5px] [overflow-wrap:anywhere]">{entry.message}</p>
+                  <p className="text-[13.5px] [overflow-wrap:anywhere]">{failedEvents.has(entry.type) ? failureText(entry.message.replace(/^(download|import) failed: /i, '')) : entry.message}</p>
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground">
                     <span className={failedEvents.has(entry.type) ? 'text-destructive' : undefined}>{eventLabel(entry.type)}</span>
                     {' · '}
@@ -357,7 +402,8 @@ export function MovieDetail({
               }}
             >
               <FieldGroup>
-                <Switch id="detail-monitored" label="Monitored" description="Search for releases and download the best one automatically." checked={form.monitored} onChange={(monitored) => setForm({ ...form, monitored })} />
+                <Switch id="detail-monitored" label="Monitored" description="List it in Wanted until it has a file." checked={form.monitored} onChange={(monitored) => setForm({ ...form, monitored })} />
+                <Switch id="detail-auto" label="Download automatically" description="Search in the background and download the best release, then upgrades up to the profile cutoff." checked={form.monitored && form.autoDownload} disabled={!form.monitored} onChange={(autoDownload) => setForm({ ...form, autoDownload })} />
                 <div className="grid gap-4 sm:grid-cols-2">
                   {canReadSettings && (
                     <Field label="Quality profile" htmlFor="detail-profile">

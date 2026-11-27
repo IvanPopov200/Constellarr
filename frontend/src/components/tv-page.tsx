@@ -26,7 +26,7 @@ import { formatAge } from '@/lib/format'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { moviesApi, type MovieProfile } from '@/lib/movies-api'
-import { clearRouteQuery, readRouteQuery, routeOf } from '@/lib/navigation'
+import { useItemLink } from '@/lib/item-link'
 import { QualityProfilesTab } from '@/components/movies-page'
 import {
   activeStatuses,
@@ -668,6 +668,7 @@ function WantedTab({
           seriesId={release.value.series.id}
           seriesTitle={release.value.series.metadata.title}
           target={release.value.target}
+          episodes={details[release.value.series.id]?.episodes}
           onClose={hideRelease}
           onGrabbed={onGrabbed}
         />
@@ -1031,19 +1032,18 @@ export function TVPage({ active }: { active: boolean }) {
     [hideDialog, showDetail, loadDetail],
   )
 
-  // #tv-shows?open=<id> opens that series once the library has loaded, then drops the query.
-  useEffect(() => {
-    const openLinked = () => {
-      if (series === null || routeOf(window.location.hash) !== 'tv-shows') return
-      const id = readRouteQuery().get('open')
-      if (!id) return
-      clearRouteQuery()
-      if (series.some((item) => item.id === id)) openSeries(id)
-    }
-    openLinked()
-    window.addEventListener('hashchange', openLinked)
-    return () => window.removeEventListener('hashchange', openLinked)
-  }, [series, openSeries])
+  // #tv-shows?open=<id> opens that series once the library has loaded.
+  const closeLink = useItemLink({
+    route: 'tv-shows',
+    ids: useMemo(() => series?.map((item) => item.id) ?? null, [series]),
+    fetch: async (id) => (await loadDetails([id])).length === 0,
+    open: openSeries,
+    close: () => {
+      hideDetail()
+      detailIdRef.current = null
+    },
+    missing: () => toast('That series is no longer in the library', { tone: 'error' }),
+  })
 
   const addSeries = useCallback(
     async (input: AddSeriesInput) => {
@@ -1145,8 +1145,9 @@ export function TVPage({ active }: { active: boolean }) {
           {activeTab === 'calendar' && <CalendarTab entries={calendar} error={calendarError} onRetry={() => void loadSetup()} onOpenSeries={openSeries} />}
         </div>
         <div {...panel('history')}>{activeTab === 'history' && <HistoryTab series={series} onOpenSeries={openSeries} />}</div>
+        {/* Profiles stay mounted so an unsaved draft survives a tab switch. */}
         <div {...panel('profiles')}>
-          {activeTab === 'profiles' && <QualityProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void loadSetup()} />}
+          {canReadSettings && <QualityProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void loadSetup()} />}
         </div>
       </>
     )
@@ -1212,6 +1213,7 @@ export function TVPage({ active }: { active: boolean }) {
           onClose={() => {
             hideDetail()
             detailIdRef.current = null
+            closeLink()
           }}
           onSave={saveSeries}
           onReload={() => loadDetail(detailSeries.id)}

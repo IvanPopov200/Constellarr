@@ -78,6 +78,8 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
   const allowed = sorted.filter((release) => release.decision.allowed)
   const rejected = sorted.filter((release) => !release.decision.allowed)
   const current = bestFile(movie)
+  // When every release is held back for one reason, such as a file that meets the cutoff, say that instead.
+  const shared = strings(rejected[0]?.decision.reasons).find((reason) => rejected.every((release) => strings(release.decision.reasons).includes(reason)))
 
   const grab = async (release: MovieRelease) => {
     setGrabbing(release.id)
@@ -120,8 +122,8 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
           ) : (
             <ConfirmDialog
               tone="default"
-              title="Download a rejected release?"
-              description={`It doesn’t meet the quality profile. ${reasons.map(sentence).join('. ') || 'Not allowed'}.`}
+              title="Download this release anyway?"
+              description={`${reasons.map(sentence).join('. ') || 'It is not allowed by the quality profile'}.`}
               confirmLabel="Download anyway"
               onConfirm={() => grab(release)}
               trigger={<Button variant="ghost" size="sm" className="max-sm:-ml-3 sm:-mr-3" disabled={grabbing !== ''} aria-label={`Download ${release.title} anyway`}>Download anyway</Button>}
@@ -168,7 +170,9 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
           {allowed.length > 0 ? (
             <ul className="divide-y divide-border border-t border-border">{allowed.map(row)}</ul>
           ) : (
-            <p className="border-t border-border pt-3 text-[13px] text-muted-foreground">None of the {pluralize(rejected.length, 'release')} meet the quality profile.</p>
+            <p className="border-t border-border pt-3 text-[13px] text-muted-foreground">
+              {shared ? `${sentence(shared)}, so none of the ${pluralize(rejected.length, 'release')} is chosen automatically.` : `None of the ${pluralize(rejected.length, 'release')} meet the quality profile.`}
+            </p>
           )}
           {rejected.length > 0 && (
             <div>

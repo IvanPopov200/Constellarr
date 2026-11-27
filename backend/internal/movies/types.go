@@ -52,6 +52,7 @@ type Movie struct {
 	ID           string         `json:"id"`
 	Metadata     metadata.Title `json:"metadata"`
 	Monitored    bool           `json:"monitored"`
+	AutoDownload bool           `json:"autoDownload"`
 	ProfileID    string         `json:"profileId"`
 	RootID       string         `json:"rootId"`
 	Tags         []string       `json:"tags"`
@@ -62,6 +63,8 @@ type Movie struct {
 	UpdatedAt    time.Time      `json:"updatedAt"`
 	LastSearchAt *time.Time     `json:"lastSearchAt"`
 	Error        string         `json:"error"`
+	// JobID names the download behind a running, paused, or failed state, for queue actions.
+	JobID string `json:"jobId,omitempty"`
 }
 
 type History struct {
@@ -97,22 +100,31 @@ type Watchlist struct {
 }
 
 type AddInput struct {
-	IMDbID     string         `json:"imdbId"`
-	Metadata   metadata.Title `json:"metadata"`
-	Monitored  bool           `json:"monitored"`
-	ProfileID  string         `json:"profileId"`
-	RootID     string         `json:"rootId"`
-	Tags       []string       `json:"tags"`
-	Collection string         `json:"collection"`
+	IMDbID    string         `json:"imdbId"`
+	Metadata  metadata.Title `json:"metadata"`
+	Monitored bool           `json:"monitored"`
+	// AutoDownload omitted follows Monitored, which is what monitoring meant before the two were separate.
+	AutoDownload *bool    `json:"autoDownload"`
+	ProfileID    string   `json:"profileId"`
+	RootID       string   `json:"rootId"`
+	Tags         []string `json:"tags"`
+	Collection   string   `json:"collection"`
+}
+
+// UpdateInput takes a whole movie; an omitted autoDownload keeps the saved choice for clients that predate it.
+type UpdateInput struct {
+	Movie
+	AutoDownload *bool `json:"autoDownload"`
 }
 
 type BulkInput struct {
-	IDs        []string  `json:"ids"`
-	Monitored  *bool     `json:"monitored"`
-	ProfileID  *string   `json:"profileId"`
-	RootID     *string   `json:"rootId"`
-	Tags       *[]string `json:"tags"`
-	Collection *string   `json:"collection"`
+	IDs          []string  `json:"ids"`
+	Monitored    *bool     `json:"monitored"`
+	AutoDownload *bool     `json:"autoDownload"`
+	ProfileID    *string   `json:"profileId"`
+	RootID       *string   `json:"rootId"`
+	Tags         *[]string `json:"tags"`
+	Collection   *string   `json:"collection"`
 }
 
 type ImportInput struct {

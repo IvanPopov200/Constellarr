@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -916,6 +918,56 @@ func fileSHA256(ctx context.Context, rootPath, name string) (string, error) {
 		}
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// CatalogFiles indexes library files by identity, so a hard link or copy of one under another path is recognised.
+type CatalogFiles map[int64][]catalogFile
+
+type catalogFile struct {
+	info       fs.FileInfo
+	root, path string
+	owner      string
+}
+
+func statBelow(rootPath, name string) (fs.FileInfo, error) {
+	handle, err := library.Open(rootPath, name)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	return handle.Stat()
+}
+
+func (c CatalogFiles) Add(rootPath, name, owner string) {
+	if info, err := statBelow(rootPath, name); err == nil {
+		c[info.Size()] = append(c[info.Size()], catalogFile{info, rootPath, name, owner})
+	}
+}
+
+// Owner reports who already holds the file as a hard link, or with identical bytes when compare is set.
+func (c CatalogFiles) Owner(ctx context.Context, rootPath, name string, size int64, compare bool) (string, bool) {
+	if len(c[size]) == 0 {
+		return "", false
+	}
+	info, err := statBelow(rootPath, name)
+	if err != nil {
+		return "", false
+	}
+	sum := ""
+	for _, file := range c[info.Size()] {
+		if os.SameFile(info, file.info) {
+			return file.owner, true
+		}
+		if compare && sum == "" {
+			if sum, err = fileSHA256(ctx, rootPath, name); err != nil {
+				return "", false
+			}
+		}
+		if compare && fileMatchesSHA256(ctx, file.root, file.path, sum) {
+			return file.owner, true
+		}
+	}
+	return "", false
 }
 
 func fileMatchesSHA256(ctx context.Context, rootPath, name, expected string) bool {
