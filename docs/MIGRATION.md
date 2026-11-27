@@ -41,13 +41,16 @@ duplicate catalog entries, profiles, torrent jobs, or subtitle profiles.
   folders, and artist/track naming formats. Existing music files are not imported;
   use the library scan after migration.
 - Indexers: every enabled Prowlarr Usenet indexer with a readable URL and API key
-  is added in Prowlarr priority order after the existing indexers; one with the
-  same URL is updated instead of duplicated. Torrent indexers are offered as
+  is added in Prowlarr priority order after the existing indexers; for one with the
+  same URL only the API key is refreshed, so names, categories, and on/off switches
+  edited in Constellarr stay. Torrent indexers are offered as
   Torznab sources for the built-in torrent module and can be multi-selected.
 - News servers: every enabled SABnzbd and NZBGet server is added with its own
   account, port, TLS, and connection count. Servers with the best SABnzbd priority
-  or NZBGet level 0 are primaries; the rest become backup servers. A server with
-  the same host, port, and username is updated instead of duplicated.
+  or NZBGet level 0 are primaries; the rest become backup servers. For a server with
+  the same host, port, and username only the password is refreshed. If the download
+  client's server list changed since the preview, that server fails with a request
+  to preview again instead of mixing two servers' settings.
 - Subtitles (Bazarr): language profiles, the default profile, score cutoff, search
   cadence, sync offset limit, and the OpenSubtitles account are applied. Providers
   without a Constellarr adapter, Bazarr's upgrade schedule, and its alignment
