@@ -31,20 +31,16 @@ func TestTestConnectsAndAuthenticates(t *testing.T) {
 	tlsCfg, roots := testTLSMaterial(t)
 	withTestRoots(t, roots)
 	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", map[string][]byte{"body@test": yencPart(t, "x.bin", pattern(64), 1, 1, 0, 64)})
-	fallback := newFakeNNTP(t, tlsCfg, fmt.Sprintf("[::1]:%d", primary.port()), "user", "secret", nil)
 
-	cfg := Config{Host: "127.0.0.1", Port: primary.port(), Username: "user", Password: "secret", Connections: 2, FallbackHosts: []string{"::1"}}
-	if err := Test(context.Background(), cfg); err != nil {
+	server := testServer(primary, 2)
+	if err := Test(context.Background(), server); err != nil {
 		t.Fatalf("valid credentials: %v", err)
-	}
-	if fallback.connections() == 0 {
-		t.Fatal("the fallback host was never contacted")
 	}
 	if primary.fetchCount("body@test") != 0 {
 		t.Fatal("Test fetched an article body")
 	}
 
-	bad := cfg
+	bad := server
 	bad.Password = "wrong-password"
 	err := Test(context.Background(), bad)
 	if err == nil {
@@ -57,7 +53,7 @@ func TestTestConnectsAndAuthenticates(t *testing.T) {
 		t.Fatalf("error does not name the failing host: %v", err)
 	}
 
-	unreachable := Config{Host: "127.0.0.1", Port: 1, Username: "user", Password: "secret"}
+	unreachable := Server{Host: "127.0.0.1", Port: 1, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}
 	err = Test(context.Background(), unreachable)
 	if err == nil {
 		t.Fatal("unreachable host was reported as healthy")
@@ -291,7 +287,7 @@ func TestDownloadRejectsWrongArticlePartAndRetriesFallback(t *testing.T) {
 	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", map[string][]byte{
 		id: yencPart(t, "unrelated.bin", content[64:], 2, 2, 64, 128),
 	})
-	fallback := newFakeNNTP(t, tlsCfg, fmt.Sprintf("[::1]:%d", primary.port()), "user", "secret", map[string][]byte{
+	fallback := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", map[string][]byte{
 		id: yencPart(t, "video.mkv", content, 1, 1, 0, 128),
 	})
 	dir := t.TempDir()
@@ -303,7 +299,7 @@ func TestDownloadRejectsWrongArticlePartAndRetriesFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := testConfig(primary, 1)
-	cfg.FallbackHosts = []string{"::1"}
+	cfg.Servers = append(cfg.Servers, backupServer(fallback))
 	nzb := buildNZB(nzbSpec{subject: `"video.mkv" yEnc (1/1)`, ids: []string{id}})
 	result, err := Download(context.Background(), nzb, dir, cfg, nil)
 	if err != nil || len(result.Files) != 1 || result.MissingSegments != 0 {
@@ -316,7 +312,7 @@ func TestDownloadRejectsWrongArticlePartAndRetriesFallback(t *testing.T) {
 	if primary.fetchCount(id) == 0 || fallback.fetchCount(id) != 1 {
 		t.Fatal("invalid cached or primary article prevented fallback")
 	}
-	cfg.FallbackHosts = nil
+	cfg.Servers = cfg.Servers[:1]
 	if _, err := Download(context.Background(), nzb, t.TempDir(), cfg, nil); err == nil {
 		t.Fatal("wrong multipart article was accepted without a valid fallback")
 	}
@@ -339,12 +335,12 @@ func TestDownloadUsesFallbackHostForMissingArticle(t *testing.T) {
 		}
 	}
 	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", primaryArticles)
-	fallback := newFakeNNTP(t, tlsCfg, fmt.Sprintf("[::1]:%d", primary.port()), "user", "secret", fallbackArticles)
+	fallback := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", fallbackArticles)
 
 	nzb := buildNZB(nzbSpec{subject: `[1/3] "fallback.mkv" yEnc (1/3)`, ids: ids})
 	dir := t.TempDir()
 	cfg := testConfig(primary, 3)
-	cfg.FallbackHosts = []string{"::1"}
+	cfg.Servers = append(cfg.Servers, backupServer(fallback))
 	result, err := Download(context.Background(), nzb, dir, cfg, nil)
 	if err != nil {
 		t.Fatalf("download with fallback: %v", err)
@@ -363,7 +359,7 @@ func TestDownloadUsesFallbackHostForMissingArticle(t *testing.T) {
 		t.Fatal("the fallback host did not serve the missing article")
 	}
 
-	cfg.FallbackHosts = nil
+	cfg.Servers = cfg.Servers[:1]
 	dirNoFallback := t.TempDir()
 	result, err = Download(context.Background(), nzb, dirNoFallback, cfg, nil)
 	if err != nil {
@@ -390,21 +386,15 @@ func TestDownloadTriesEveryHostInOrderOnBODYMiss(t *testing.T) {
 	gone := "gone@test"
 	article := yencPart(t, "ordered.mkv", content, 1, 2, 0, 800)
 
-	primary := newFakeNNTPBehavior("user", "secret", nil)
-	first := newFakeNNTPBehavior("user", "secret", nil)
-	final := newFakeNNTPBehavior("user", "secret", map[string][]byte{served: article})
+	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	first := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	final := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", map[string][]byte{served: article})
 	for _, host := range []*fakeNNTP{primary, first} {
 		host.statAvailable = map[string]bool{served: true, gone: true}
 	}
 
-	router := newSNIRouter(t, tlsCfg, "127.0.0.1:0")
-	router.add("", primary)
-	router.add("localhost", first)
-	v6 := newSNIRouter(t, tlsCfg, fmt.Sprintf("[::1]:%d", router.port()))
-	v6.add("", final)
-	v6.add("localhost", first)
-
-	cfg := Config{Host: "127.0.0.1", Port: router.port(), Username: "user", Password: "secret", Connections: 2, FallbackHosts: []string{"localhost", "::1"}}
+	cfg := testConfig(primary, 2)
+	cfg.Servers = append(cfg.Servers, backupServer(first), backupServer(final))
 	nzb := buildNZB(nzbSpec{subject: `[1/2] "ordered.mkv" yEnc (1/2)`, ids: []string{served, gone}})
 	var progress []Progress
 	result, err := Download(context.Background(), nzb, t.TempDir(), cfg, func(p Progress) {
@@ -431,6 +421,60 @@ func TestDownloadTriesEveryHostInOrderOnBODYMiss(t *testing.T) {
 	last := progress[len(progress)-1]
 	if last.TotalSegments != 2 || last.CompletedSegments != 1 || last.MissingSegments != 1 {
 		t.Fatalf("final progress %+v, want 1 of 2 complete", last)
+	}
+}
+
+// Primaries share the work with their own accounts; a block account only serves what every primary lacks.
+func TestDownloadSharesPrimariesAndKeepsBackupForMissingArticles(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	content := pattern(800)
+	ids := []string{"s1@test", "s2@test", "s3@test", "s4@test", "s5@test", "s6@test", "s7@test", "s8@test"}
+	all := map[string][]byte{}
+	for i, id := range ids {
+		all[id] = yencPart(t, "shared.mkv", content[i*100:(i+1)*100], i+1, len(ids), int64(i*100), int64(len(content)))
+	}
+	withoutLast := func() map[string][]byte {
+		articles := map[string][]byte{}
+		for _, id := range ids[:len(ids)-1] {
+			articles[id] = all[id]
+		}
+		return articles
+	}
+	plain := newFakeNNTP(t, nil, "127.0.0.1:0", "plain-user", "plain-pass", withoutLast())
+	secure := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "tls-user", "tls-pass", withoutLast())
+	block := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "block-user", "block-pass", all)
+	plain.delay, secure.delay = 20*time.Millisecond, 20*time.Millisecond
+	plainServer := testServer(plain, 1)
+	plainServer.TLS = false
+	disabled := testServer(block, 1)
+	disabled.Enabled, disabled.Port = false, 1
+	cfg := Config{Servers: []Server{disabled, backupServer(block), plainServer, testServer(secure, 1)}}
+
+	result, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/8] "shared.mkv" yEnc (1/8)`, ids: ids}), t.TempDir(), cfg, nil)
+	if err != nil || result.MissingSegments != 0 || len(result.Files) != 1 {
+		t.Fatalf("download = %+v, %v", result, err)
+	}
+	if got, err := os.ReadFile(result.Files[0]); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("assembled file differs: %v", err)
+	}
+	served := func(host *fakeNNTP) (total int) {
+		for _, id := range ids[:len(ids)-1] {
+			total += host.fetchCount(id)
+		}
+		return total
+	}
+	if served(plain) == 0 || served(secure) == 0 || served(plain)+served(secure) != len(ids)-1 {
+		t.Fatalf("primaries served %d and %d of %d articles, want both to share the work", served(plain), served(secure), len(ids)-1)
+	}
+	if served(block) != 0 || block.fetchCount(ids[len(ids)-1]) != 1 {
+		t.Fatalf("backup fetched %d available and %d missing articles, want only the missing one", served(block), block.fetchCount(ids[len(ids)-1]))
+	}
+
+	onlyBackups := Config{Servers: []Server{backupServer(block)}}
+	if _, err := Download(context.Background(), buildNZB(nzbSpec{subject: `"x" yEnc`, ids: ids[:1]}), t.TempDir(), onlyBackups, nil); err == nil || !strings.Contains(err.Error(), "backup") {
+		t.Fatalf("backup-only configuration error = %v, want an explanation", err)
 	}
 }
 
@@ -612,7 +656,7 @@ func TestDownloadReportsAuthenticationFailure(t *testing.T) {
 	server := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", map[string][]byte{"auth@test": article})
 
 	cfg := testConfig(server, 1)
-	cfg.Password = "wrong-password"
+	cfg.Servers[0].Password = "wrong-password"
 	dir := t.TempDir()
 	result, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/1] "auth.bin" yEnc`, ids: []string{"auth@test"}}), dir, cfg, nil)
 	if err == nil {
@@ -640,11 +684,11 @@ func TestProviderErrorsHideHostileServerText(t *testing.T) {
 	server.authMessage = `login failed for user usenetuser with password s3cr3t-pw`
 
 	cfg := testConfig(server, 1)
-	cfg.Username = "usenetuser"
-	cfg.Password = "s3cr3t-pw-wrong"
+	cfg.Servers[0].Username = "usenetuser"
+	cfg.Servers[0].Password = "s3cr3t-pw-wrong"
 	hostile := []string{"s3cr3t-pw", "usenetuser", "login failed"}
 
-	if err := Test(context.Background(), cfg); err == nil {
+	if err := Test(context.Background(), cfg.Servers[0]); err == nil {
 		t.Fatal("Test accepted the hostile rejection")
 	} else if leaked(err, hostile) {
 		t.Fatalf("Test error leaks server or credential text: %v", err)
@@ -711,7 +755,17 @@ func TestDownloadRejectsHostnameMismatch(t *testing.T) {
 }
 
 func testConfig(server *fakeNNTP, connections int) Config {
-	return Config{Host: server.host(), Port: server.port(), Username: "user", Password: "secret", Connections: connections}
+	return Config{Servers: []Server{testServer(server, connections)}}
+}
+
+func testServer(server *fakeNNTP, connections int) Server {
+	return Server{Host: server.host(), Port: server.port(), TLS: true, Username: server.user, Password: server.pass, Connections: connections, Enabled: true}
+}
+
+func backupServer(server *fakeNNTP) Server {
+	backup := testServer(server, 1)
+	backup.Backup = true
+	return backup
 }
 
 func testTLSMaterial(t *testing.T) (*tls.Config, *x509.CertPool) {
@@ -793,9 +847,13 @@ type fakeNNTP struct {
 	wg            sync.WaitGroup
 }
 
+// newFakeNNTP serves TLS, or plain TCP when tlsCfg is nil.
 func newFakeNNTP(t *testing.T, tlsCfg *tls.Config, addr, user, pass string, articles map[string][]byte) *fakeNNTP {
 	t.Helper()
-	ln, err := tls.Listen("tcp", addr, tlsCfg)
+	ln, err := net.Listen("tcp", addr)
+	if err == nil && tlsCfg != nil {
+		ln = tls.NewListener(ln, tlsCfg)
+	}
 	if err != nil {
 		t.Fatalf("listen %s: %v", addr, err)
 	}
@@ -828,78 +886,6 @@ func newFakeNNTPBehavior(user, pass string, articles map[string][]byte) *fakeNNT
 		articles = map[string][]byte{}
 	}
 	return &fakeNNTP{user: user, pass: pass, authMessage: "authentication rejected", articles: articles, fetches: map[string]int{}}
-}
-
-// sniRouter runs several fake hosts behind one address, dispatching on the TLS server name.
-type sniRouter struct {
-	ln          net.Listener
-	tlsCfg      *tls.Config
-	mu          sync.Mutex
-	routes      map[string]*fakeNNTP
-	defaultHost *fakeNNTP
-	wg          sync.WaitGroup
-}
-
-func newSNIRouter(t *testing.T, tlsCfg *tls.Config, addr string) *sniRouter {
-	t.Helper()
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		t.Fatalf("listen %s: %v", addr, err)
-	}
-	router := &sniRouter{ln: ln, tlsCfg: tlsCfg, routes: map[string]*fakeNNTP{}}
-	router.wg.Add(1)
-	go func() {
-		defer router.wg.Done()
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			router.wg.Add(1)
-			go func() {
-				defer router.wg.Done()
-				router.route(conn)
-			}()
-		}
-	}()
-	t.Cleanup(func() {
-		_ = ln.Close()
-		router.wg.Wait()
-	})
-	return router
-}
-
-func (r *sniRouter) add(serverName string, host *fakeNNTP) {
-	r.mu.Lock()
-	if serverName == "" {
-		r.defaultHost = host
-	} else {
-		r.routes[serverName] = host
-	}
-	r.mu.Unlock()
-}
-
-func (r *sniRouter) port() int {
-	return r.ln.Addr().(*net.TCPAddr).Port
-}
-
-func (r *sniRouter) route(raw net.Conn) {
-	defer raw.Close()
-	conn := tls.Server(raw, r.tlsCfg)
-	if err := conn.Handshake(); err != nil {
-		return
-	}
-	// Clients dialing a literal address send no SNI, so those fall to the listener's default host.
-	r.mu.Lock()
-	host := r.routes[conn.ConnectionState().ServerName]
-	if host == nil {
-		host = r.defaultHost
-	}
-	r.mu.Unlock()
-	if host == nil {
-		return
-	}
-	host.serve(conn)
 }
 
 func (s *fakeNNTP) host() string {

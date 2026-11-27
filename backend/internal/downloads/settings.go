@@ -2,9 +2,12 @@ package downloads
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +19,10 @@ import (
 const (
 	maxURLBytes        = 2048
 	maxCredentialBytes = 512
+	maxNameRunes       = 100
+	maxIndexers        = 20
+	maxServers         = 16
+	maxCategories      = 20
 )
 
 type InvalidSettingError string
@@ -24,23 +31,21 @@ func (e InvalidSettingError) Error() string { return string(e) }
 
 func (e InvalidSettingError) Is(target error) bool { return target == ErrInvalid }
 
+// SettingsUpdate replaces both source lists in priority order; a blank secret keeps the saved one of the same ID.
 type SettingsUpdate struct {
-	IndexerURL     string
-	APIKey         string
-	UsenetHost     string
-	UsenetPort     int
-	UsenetUsername string
-	UsenetPassword string
-	Connections    int
-	FallbackHosts  []string
+	Indexers []Indexer
+	Servers  []usenet.Server
 }
 
 // Attach the runtime limiter only to snapshots so it cannot be persisted as a setting.
 func (m *Manager) Config() Config {
 	m.configMu.RLock()
 	cfg := m.cfg
+	legacy, _ := legacySource(m.sources)
 	m.configMu.RUnlock()
-	cfg.Usenet.FallbackHosts = append([]string{}, cfg.Usenet.FallbackHosts...)
+	cfg.Indexers = slices.Clone(cfg.Indexers)
+	cfg.Usenet.Servers = slices.Clone(cfg.Usenet.Servers)
+	cfg.IndexerURL, cfg.APIKey = legacy.URL, legacy.APIKey
 	if m.policy != nil {
 		cfg.Usenet.Limiter = m.policy.Limiter()
 	}
@@ -48,173 +53,213 @@ func (m *Manager) Config() Config {
 }
 
 func (m *Manager) UpdateSettings(ctx context.Context, update SettingsUpdate) error {
+	return m.editSettings(ctx, func(current Config) SettingsUpdate { return update })
+}
+
+// AddIndexer saves an indexer, replacing the one with the same URL so repeated imports stay idempotent.
+func (m *Manager) AddIndexer(ctx context.Context, item Indexer) error {
+	return m.editSettings(ctx, func(current Config) SettingsUpdate {
+		same := func(saved Indexer) bool {
+			return strings.EqualFold(strings.TrimRight(saved.URL, "/"), strings.TrimRight(strings.TrimSpace(item.URL), "/"))
+		}
+		update := SettingsUpdate{Indexers: current.Indexers, Servers: current.Usenet.Servers}
+		if i := slices.IndexFunc(update.Indexers, same); i >= 0 {
+			item.ID, update.Indexers[i] = update.Indexers[i].ID, item
+		} else {
+			item.ID, update.Indexers = "", append(update.Indexers, item)
+		}
+		return update
+	})
+}
+
+// AddServer saves a news server, replacing the one with the same host, port, and username.
+func (m *Manager) AddServer(ctx context.Context, server usenet.Server) error {
+	return m.editSettings(ctx, func(current Config) SettingsUpdate {
+		same := func(saved usenet.Server) bool {
+			return strings.EqualFold(saved.Host, strings.TrimSpace(server.Host)) && saved.Port == server.Port && saved.Username == strings.TrimSpace(server.Username)
+		}
+		update := SettingsUpdate{Indexers: current.Indexers, Servers: current.Usenet.Servers}
+		if i := slices.IndexFunc(update.Servers, same); i >= 0 {
+			server.ID, update.Servers[i] = update.Servers[i].ID, server
+		} else {
+			server.ID, update.Servers = "", append(update.Servers, server)
+		}
+		return update
+	})
+}
+
+// editSettings serializes load-merge-save across instances so blank secrets cannot roll back rotations.
+func (m *Manager) editSettings(ctx context.Context, edit func(Config) SettingsUpdate) error {
 	m.updateMu.Lock()
 	defer m.updateMu.Unlock()
-	merged, client, err := m.saveMerged(ctx, update)
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return dbError("save settings", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, settingsLock); err != nil {
+		return dbError("save settings", err)
+	}
+	current := m.Config()
+	if err := loadSettings(ctx, tx, &current); err != nil {
+		return err
+	}
+	merged, err := mergeSettings(current, edit(current))
 	if err != nil {
 		return err
 	}
+	sources, err := buildSources(merged.Indexers)
+	if err != nil {
+		return err
+	}
+	if err := saveSettings(ctx, tx, merged); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError("save settings", err)
+	}
 	m.configMu.Lock()
-	m.cfg, m.indexer = merged, client
+	m.cfg, m.sources = merged, sources
 	m.configMu.Unlock()
 	return nil
 }
 
-// saveMerged serializes load-merge-save across instances so blank secrets cannot roll back rotations.
-func (m *Manager) saveMerged(ctx context.Context, update SettingsUpdate) (Config, *indexer.Client, error) {
-	tx, err := m.pool.Begin(ctx)
-	if err != nil {
-		return Config{}, nil, dbError("save settings", err)
+// mergeSettings validates both lists and keeps saved secrets that the update leaves blank.
+func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
+	if len(update.Indexers) > maxIndexers || len(update.Servers) > maxServers {
+		return Config{}, InvalidSettingError(fmt.Sprintf("add at most %d indexers and %d news servers", maxIndexers, maxServers))
 	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, settingsLock); err != nil {
-		return Config{}, nil, dbError("save settings", err)
+	merged := Config{Directory: current.Directory, Indexers: []Indexer{}, Usenet: usenet.Config{Servers: []usenet.Server{}}}
+	ids := map[string]bool{}
+	for _, item := range update.Indexers {
+		saved := findByID(current.Indexers, item.ID, func(saved Indexer) string { return saved.ID })
+		item.ID = sourceID(saved.ID, ids)
+		item.URL = strings.TrimSpace(item.URL)
+		item.Name = sourceName(item.Name, strings.TrimPrefix(hostOf(item.URL), "api."))
+		if item.URL == "" || len(item.URL) > maxURLBytes {
+			return Config{}, InvalidSettingError(item.Name + ": the URL is not a valid absolute HTTP(S) URL")
+		}
+		if _, err := indexer.New(item.URL, ""); err != nil {
+			return Config{}, InvalidSettingError(item.Name + ": " + err.Error())
+		}
+		if item.APIKey = strings.TrimSpace(item.APIKey); item.APIKey == "" || item.APIKey == saved.APIKey {
+			item.APIKey = saved.APIKey
+		} else if len(item.APIKey) > maxCredentialBytes {
+			return Config{}, InvalidSettingError(item.Name + ": the API key is too long")
+		}
+		if item.Enabled && item.APIKey == "" {
+			return Config{}, InvalidSettingError(item.Name + ": enter the indexer's API key")
+		}
+		if len(item.Categories) > maxCategories || slices.ContainsFunc(item.Categories, func(c int) bool { return c < 1000 || c > 99999 }) {
+			return Config{}, InvalidSettingError(fmt.Sprintf("%s: use up to %d Newznab category numbers such as 2000 or 5040", item.Name, maxCategories))
+		}
+		item.Categories = append([]int{}, item.Categories...)
+		merged.Indexers = append(merged.Indexers, item)
 	}
-	current := m.Config()
-	if err := loadSettings(ctx, tx, &current); err != nil {
-		return Config{}, nil, err
-	}
-	merged, client, err := mergeSettings(current, update)
-	if err != nil {
-		return Config{}, nil, err
-	}
-	if err := saveSettings(ctx, tx, merged); err != nil {
-		return Config{}, nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Config{}, nil, dbError("save settings", err)
-	}
-	return merged, client, nil
-}
-
-func (m *Manager) indexerClient() *indexer.Client {
-	m.configMu.RLock()
-	defer m.configMu.RUnlock()
-	return m.indexer
-}
-
-func indexerClient(cfg Config) (*indexer.Client, error) {
-	if cfg.IndexerURL == "" || cfg.APIKey == "" {
-		return nil, nil
-	}
-	client, err := indexer.New(cfg.IndexerURL, cfg.APIKey)
-	if err != nil {
-		return nil, fmt.Errorf("downloads: %w", err)
-	}
-	return client, nil
-}
-
-// mergeSettings keeps saved secrets when the update leaves them blank.
-func mergeSettings(current Config, update SettingsUpdate) (Config, *indexer.Client, error) {
-	url := strings.TrimSpace(update.IndexerURL)
-	if url == "" || len(url) > maxURLBytes {
-		return Config{}, nil, InvalidSettingError("indexer URL is not a valid absolute HTTP(S) URL")
-	}
-	apiKey := strings.TrimSpace(update.APIKey)
-	if apiKey != "" && len(apiKey) > maxCredentialBytes {
-		return Config{}, nil, InvalidSettingError("indexer API key is too long")
-	}
-	if apiKey == "" {
-		apiKey = current.APIKey
-	}
-	client, err := indexer.New(url, apiKey)
-	if err != nil {
-		return Config{}, nil, InvalidSettingError(err.Error())
-	}
-	if apiKey == "" {
-		client = nil
-	}
-	host, err := usenet.ValidateHost(update.UsenetHost)
-	if err != nil {
-		return Config{}, nil, InvalidSettingError(usenetMessage(err))
-	}
-	if update.UsenetPort < 1 || update.UsenetPort > 65535 {
-		return Config{}, nil, InvalidSettingError("usenet port must be between 1 and 65535")
-	}
-	if update.Connections < 1 || update.Connections > 32 {
-		return Config{}, nil, InvalidSettingError("usenet connections must be between 1 and 32")
-	}
-	username := strings.TrimSpace(update.UsenetUsername)
-	if len(username) > maxCredentialBytes {
-		return Config{}, nil, InvalidSettingError("usenet username is too long")
-	}
-	password := update.UsenetPassword
-	if strings.TrimSpace(password) == "" {
-		password = current.Usenet.Password
-	} else if len(password) > maxCredentialBytes {
-		return Config{}, nil, InvalidSettingError("usenet password is too long")
-	}
-	if username != "" && password == "" {
-		return Config{}, nil, InvalidSettingError("usenet password is required when a username is set")
-	}
-	fallbacks := make([]string, 0, len(update.FallbackHosts))
-	seen := map[string]bool{strings.ToLower(host): true}
-	for i, raw := range update.FallbackHosts {
-		fallback, err := usenet.ValidateHost(raw)
+	ids = map[string]bool{}
+	for _, server := range update.Servers {
+		saved := findByID(current.Usenet.Servers, server.ID, func(saved usenet.Server) string { return saved.ID })
+		server.ID = sourceID(saved.ID, ids)
+		host, err := usenet.ValidateHost(server.Host)
 		if err != nil {
-			return Config{}, nil, InvalidSettingError(fmt.Sprintf("fallback host %d: %s", i+1, usenetMessage(err)))
+			return Config{}, InvalidSettingError(sourceName(server.Name, "news server") + ": " + usenetMessage(err))
 		}
-		key := strings.ToLower(fallback)
-		if seen[key] {
-			continue
+		server.Host, server.Name = host, sourceName(server.Name, host)
+		if server.Username = strings.TrimSpace(server.Username); len(server.Username) > maxCredentialBytes {
+			return Config{}, InvalidSettingError(server.Name + ": the username is too long")
 		}
-		if len(fallbacks) >= usenet.MaxFallbackHosts {
-			return Config{}, nil, InvalidSettingError(fmt.Sprintf("usenet supports at most %d unique fallback hosts", usenet.MaxFallbackHosts))
+		if strings.TrimSpace(server.Password) == "" || server.Password == saved.Password {
+			server.Password = saved.Password
+		} else if len(server.Password) > maxCredentialBytes {
+			return Config{}, InvalidSettingError(server.Name + ": the password is too long")
 		}
-		seen[key] = true
-		fallbacks = append(fallbacks, fallback)
+		if err := server.Validate(); err != nil {
+			return Config{}, InvalidSettingError(server.Name + ": " + usenetMessage(err))
+		}
+		merged.Usenet.Servers = append(merged.Usenet.Servers, server)
 	}
-	return Config{
-		IndexerURL: url,
-		APIKey:     apiKey,
-		Directory:  current.Directory,
-		Usenet: usenet.Config{
-			Host: host, Port: update.UsenetPort, Username: username, Password: password,
-			Connections: update.Connections, FallbackHosts: fallbacks,
-		},
-	}, client, nil
+	return merged, nil
+}
+
+func findByID[T any](items []T, id string, idOf func(T) string) T {
+	var zero T
+	if id == "" {
+		return zero
+	}
+	if i := slices.IndexFunc(items, func(item T) bool { return idOf(item) == id }); i >= 0 {
+		return items[i]
+	}
+	return zero
+}
+
+// sourceID keeps a known ID and mints a fresh one otherwise, so release IDs never point at a reused indexer ID.
+func sourceID(saved string, used map[string]bool) string {
+	id := saved
+	if id == "" || used[id] {
+		id = strings.ToLower(rand.Text()[:8])
+	}
+	used[id] = true
+	return id
+}
+
+func sourceName(name, fallback string) string {
+	if name = strings.TrimSpace(name); name == "" {
+		name = fallback
+	}
+	if runes := []rune(name); len(runes) > maxNameRunes {
+		name = string(runes[:maxNameRunes])
+	}
+	return name
+}
+
+func hostOf(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Hostname() == "" {
+		return "indexer"
+	}
+	return parsed.Hostname()
 }
 
 func usenetMessage(err error) string {
 	return strings.TrimPrefix(err.Error(), "usenet: ")
 }
 
-const settingsColumns = `indexer_url, indexer_api_key, usenet_host, usenet_port, ` +
-	`usenet_username, usenet_password, usenet_connections, usenet_fallback_hosts`
+// seedIndexer turns the bootstrap indexer URL and key into the first indexer when no list was given.
+func seedIndexer(cfg *Config) {
+	if len(cfg.Indexers) == 0 && cfg.IndexerURL != "" && cfg.APIKey != "" {
+		cfg.Indexers = []Indexer{{ID: defaultID, Name: strings.TrimPrefix(hostOf(cfg.IndexerURL), "api."), URL: cfg.IndexerURL, APIKey: cfg.APIKey, Enabled: true}}
+	}
+}
 
+// loadSettings replaces the bootstrap lists once settings have been saved.
 func loadSettings(ctx context.Context, q querier, cfg *Config) error {
-	var fallbacks []byte
-	err := q.QueryRow(ctx, `SELECT `+settingsColumns+` FROM settings WHERE id`).Scan(
-		&cfg.IndexerURL, &cfg.APIKey, &cfg.Usenet.Host, &cfg.Usenet.Port, &cfg.Usenet.Username,
-		&cfg.Usenet.Password, &cfg.Usenet.Connections, &fallbacks)
+	var indexers, servers []byte
+	err := q.QueryRow(ctx, `SELECT indexers, servers FROM settings WHERE id`).Scan(&indexers, &servers)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return dbError("load settings", err)
 	}
-	if err := json.Unmarshal(fallbacks, &cfg.Usenet.FallbackHosts); err != nil {
+	cfg.Indexers, cfg.Usenet.Servers = nil, nil
+	if json.Unmarshal(indexers, &cfg.Indexers) != nil || json.Unmarshal(servers, &cfg.Usenet.Servers) != nil {
 		return errors.New("downloads: saved settings are invalid")
 	}
 	return nil
 }
 
 func saveSettings(ctx context.Context, q querier, cfg Config) error {
-	fallbacks, err := json.Marshal(cfg.Usenet.FallbackHosts)
+	indexers, err := json.Marshal(cfg.Indexers)
 	if err != nil {
 		return errors.New("downloads: settings could not be encoded")
 	}
-	_, err = q.Exec(ctx,
-		`INSERT INTO settings (id, `+settingsColumns+`)
-		 VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-		 ON CONFLICT (id) DO UPDATE SET
-		 indexer_url = EXCLUDED.indexer_url, indexer_api_key = EXCLUDED.indexer_api_key,
-		 usenet_host = EXCLUDED.usenet_host, usenet_port = EXCLUDED.usenet_port,
-		 usenet_username = EXCLUDED.usenet_username, usenet_password = EXCLUDED.usenet_password,
-		 usenet_connections = EXCLUDED.usenet_connections, usenet_fallback_hosts = EXCLUDED.usenet_fallback_hosts,
-		 updated_at = now()`,
-		cfg.IndexerURL, cfg.APIKey, cfg.Usenet.Host, cfg.Usenet.Port, cfg.Usenet.Username,
-		cfg.Usenet.Password, cfg.Usenet.Connections, string(fallbacks))
+	servers, err := json.Marshal(cfg.Usenet.Servers)
+	if err != nil {
+		return errors.New("downloads: settings could not be encoded")
+	}
+	_, err = q.Exec(ctx, `INSERT INTO settings (id, indexers, servers) VALUES (true, $1::jsonb, $2::jsonb)
+		 ON CONFLICT (id) DO UPDATE SET indexers = EXCLUDED.indexers, servers = EXCLUDED.servers, updated_at = now()`,
+		string(indexers), string(servers))
 	if err != nil {
 		return dbError("save settings", err)
 	}

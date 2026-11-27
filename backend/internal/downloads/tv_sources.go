@@ -16,18 +16,12 @@ func (m *Manager) SearchTV(ctx context.Context, imdbID, title string, season, ep
 		query += fmt.Sprintf("E%02d", episode)
 	}
 	return m.searchMedia(ctx, query, func() ([]indexer.Release, error) {
-		client := m.indexerClient()
-		if client == nil {
-			return nil, ErrNotConfigured
-		}
-		return client.SearchTV(ctx, imdbID, title, season, episode)
+		return m.searchIndexers(ctx, tvCategory, func(client *indexer.Client) ([]indexer.Release, error) {
+			return client.SearchTV(ctx, imdbID, title, season, episode)
+		})
 	})
 }
 
 func (m *Manager) RSSTV(ctx context.Context) ([]indexer.Release, error) {
-	client := m.indexerClient()
-	if client == nil {
-		return nil, ErrNotConfigured
-	}
-	return client.RSSTV(ctx)
+	return m.searchIndexers(ctx, tvCategory, func(client *indexer.Client) ([]indexer.Release, error) { return client.RSSTV(ctx) })
 }

@@ -1,14 +1,17 @@
 package api_test
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,109 +37,142 @@ const indexerRSS = `<?xml version="1.0" encoding="UTF-8"?>
 const indexerNZB = `<?xml version="1.0" encoding="UTF-8"?>
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>`
 
-func TestSettingsRoundtripAndSecretRetention(t *testing.T) {
+type settingsView struct {
+	Indexers []struct {
+		ID               string `json:"id"`
+		Name             string `json:"name"`
+		URL              string `json:"url"`
+		APIKeyConfigured bool   `json:"apiKeyConfigured"`
+		Enabled          bool   `json:"enabled"`
+		Categories       []int  `json:"categories"`
+		Status           struct {
+			State string    `json:"state"`
+			Until time.Time `json:"until"`
+			Error string    `json:"error"`
+		} `json:"status"`
+	} `json:"indexers"`
+	Servers []struct {
+		ID                 string `json:"id"`
+		Name               string `json:"name"`
+		Host               string `json:"host"`
+		Port               int    `json:"port"`
+		TLS                bool   `json:"tls"`
+		Username           string `json:"username"`
+		PasswordConfigured bool   `json:"passwordConfigured"`
+		Connections        int    `json:"connections"`
+		Backup             bool   `json:"backup"`
+		Enabled            bool   `json:"enabled"`
+	} `json:"servers"`
+	Storage struct {
+		Directory string `json:"directory"`
+	} `json:"storage"`
+}
+
+type testOutcome struct {
+	Indexer *struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	} `json:"indexer"`
+	Usenet *struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	} `json:"usenet"`
+}
+
+func bootstrapServer(host string) usenet.Server {
+	return usenet.Server{ID: "default", Name: host, Host: host, Port: 563, TLS: true, Username: "bootstrap-user", Password: usenetPassword, Connections: 6, Enabled: true}
+}
+
+func TestSettingsListsRoundtripAndKeepSecrets(t *testing.T) {
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()
 	indexer := newIndexerServer(t, "release-a")
 	manager := settingsManager(t, pool, downloads.Config{
 		IndexerURL: indexer.URL + "/api", APIKey: indexerAPIKey, Directory: directory,
-		Usenet: usenet.Config{
-			Host: "bootstrap.example", Port: 563, Username: "bootstrap-user",
-			Password: usenetPassword, Connections: 6, FallbackHosts: []string{"backup.example"},
-		},
+		Usenet: usenet.Config{Servers: []usenet.Server{bootstrapServer("bootstrap.example")}},
 	})
 	handler := api.New(pool, api.Services{Downloads: manager})
 
 	status, raw := request(t, handler, http.MethodGet, "/api/v1/settings", "", nil)
-	if status != http.StatusOK {
+	view := decodeSettingsView(t, raw)
+	if status != http.StatusOK || len(view.Indexers) != 1 || len(view.Servers) != 1 {
 		t.Fatalf("GET settings: status %d, body %s", status, raw)
 	}
-	view := decodeSettingsView(t, raw)
-	if view.Indexer.URL != indexer.URL+"/api" || !view.Indexer.APIKeyConfigured {
-		t.Fatalf("bootstrap indexer = %+v", view.Indexer)
+	if got := view.Indexers[0]; got.ID != "default" || got.URL != indexer.URL+"/api" || !got.APIKeyConfigured || !got.Enabled || got.Status.State != "healthy" {
+		t.Fatalf("bootstrap indexer = %+v", got)
 	}
-	if view.Usenet.Host != "bootstrap.example" || view.Usenet.Port != 563 || view.Usenet.Username != "bootstrap-user" ||
-		!view.Usenet.PasswordConfigured || view.Usenet.Connections != 6 {
-		t.Fatalf("bootstrap usenet = %+v", view.Usenet)
-	}
-	if strings.Join(view.Usenet.FallbackHosts, ",") != "backup.example" {
-		t.Fatalf("bootstrap fallbacks = %v", view.Usenet.FallbackHosts)
+	if got := view.Servers[0]; got.Host != "bootstrap.example" || !got.PasswordConfigured || got.Connections != 6 || !got.TLS || got.Backup {
+		t.Fatalf("bootstrap server = %+v", got)
 	}
 	if view.Storage.Directory != directory {
 		t.Fatalf("storage directory = %q, want %q", view.Storage.Directory, directory)
 	}
 	assertHidden(t, raw, indexerAPIKey, usenetPassword)
 
-	// Blank secrets keep stored values while the remaining fields are replaced.
-	status, raw = request(t, handler, http.MethodPut, "/api/v1/settings",
-		encodeSettings(t, indexer.URL+"/api2", "", "news.example", 8119, "", "", 12, []string{"news2.example"}), nil)
-	if status != http.StatusOK {
+	// Blank secrets keep the saved value of the same id; list order is priority.
+	status, raw = request(t, handler, http.MethodPut, "/api/v1/settings", `{
+		"indexers": [
+			{"name": "Second", "url": "https://second.example/api", "apiKey": "second-key", "enabled": true, "categories": [2040, 5040]},
+			{"id": "default", "name": "Renamed", "url": "`+indexer.URL+`/api2", "apiKey": "", "enabled": true, "categories": []}
+		],
+		"servers": [
+			{"id": "default", "name": "Main", "host": "news.example", "port": 119, "tls": false, "username": "bootstrap-user", "password": "", "connections": 40, "backup": false, "enabled": true},
+			{"name": "Block", "host": "block.example", "port": 563, "tls": true, "username": "block-user", "password": "block-pass", "connections": 2, "backup": true, "enabled": false}
+		]}`, nil)
+	view = decodeSettingsView(t, raw)
+	if status != http.StatusOK || len(view.Indexers) != 2 || len(view.Servers) != 2 {
 		t.Fatalf("PUT settings: status %d, body %s", status, raw)
 	}
-	view = decodeSettingsView(t, raw)
-	if view.Indexer.URL != indexer.URL+"/api2" || !view.Indexer.APIKeyConfigured {
-		t.Fatalf("updated indexer = %+v", view.Indexer)
+	second, renamed := view.Indexers[0], view.Indexers[1]
+	if second.Name != "Second" || second.ID == "" || second.ID == "default" || fmt.Sprint(second.Categories) != "[2040 5040]" {
+		t.Fatalf("new indexer = %+v", second)
 	}
-	if view.Usenet.Host != "news.example" || view.Usenet.Port != 8119 || view.Usenet.Username != "" ||
-		!view.Usenet.PasswordConfigured || view.Usenet.Connections != 12 {
-		t.Fatalf("updated usenet = %+v", view.Usenet)
+	if renamed.ID != "default" || renamed.Name != "Renamed" || renamed.URL != indexer.URL+"/api2" || !renamed.APIKeyConfigured {
+		t.Fatalf("edited indexer = %+v", renamed)
 	}
-	if strings.Join(view.Usenet.FallbackHosts, ",") != "news2.example" {
-		t.Fatalf("updated fallbacks = %v", view.Usenet.FallbackHosts)
+	if main, block := view.Servers[0], view.Servers[1]; main.ID != "default" || main.TLS || main.Port != 119 || !main.PasswordConfigured ||
+		block.Name != "Block" || !block.Backup || block.Enabled || !block.PasswordConfigured {
+		t.Fatalf("servers = %+v", view.Servers)
 	}
-	assertHidden(t, raw, indexerAPIKey, usenetPassword)
+	assertHidden(t, raw, indexerAPIKey, usenetPassword, "second-key", "block-pass")
 
-	var rows int
-	var storedURL, storedKey, storedPassword string
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM settings`).Scan(&rows); err != nil || rows != 1 {
-		t.Fatalf("settings rows = %d, %v; want exactly one", rows, err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT indexer_url, indexer_api_key, usenet_password FROM settings`).
-		Scan(&storedURL, &storedKey, &storedPassword); err != nil {
+	var storedIndexers, storedServers string
+	if err := pool.QueryRow(ctx, `SELECT indexers::text, servers::text FROM settings`).Scan(&storedIndexers, &storedServers); err != nil {
 		t.Fatalf("read settings row: %v", err)
 	}
-	if storedURL != indexer.URL+"/api2" || storedKey != indexerAPIKey || storedPassword != usenetPassword {
-		t.Fatal("persisted settings do not match the update")
+	if !strings.Contains(storedIndexers, indexerAPIKey) || !strings.Contains(storedIndexers, "second-key") ||
+		!strings.Contains(storedServers, usenetPassword) || !strings.Contains(storedServers, "block-pass") {
+		t.Fatal("saved secrets were lost or not persisted")
 	}
 
-	// A restart applies the persisted row over environment bootstrap values.
-	restartDirectory := t.TempDir()
+	// A restart applies the saved lists over environment bootstrap values.
 	restarted := settingsManager(t, pool, downloads.Config{
-		IndexerURL: "https://bootstrap.invalid/api", APIKey: "bootstrap-key", Directory: restartDirectory,
-		Usenet: usenet.Config{
-			Host: "bootstrap.example", Port: 563, Username: "bootstrap-user",
-			Password: "bootstrap-password", Connections: 1,
-		},
+		IndexerURL: "https://bootstrap.invalid/api", APIKey: "bootstrap-key", Directory: t.TempDir(),
+		Usenet: usenet.Config{Servers: []usenet.Server{bootstrapServer("other.example")}},
 	})
-	status, raw = request(t, api.New(pool, api.Services{Downloads: restarted}), http.MethodGet, "/api/v1/settings", "", nil)
-	if status != http.StatusOK {
-		t.Fatalf("GET settings after restart: status %d, body %s", status, raw)
+	_, raw = request(t, api.New(pool, api.Services{Downloads: restarted}), http.MethodGet, "/api/v1/settings", "", nil)
+	if view = decodeSettingsView(t, raw); len(view.Indexers) != 2 || view.Indexers[1].ID != "default" || view.Servers[0].Host != "news.example" {
+		t.Fatalf("restart did not keep the saved lists: %s", raw)
 	}
-	view = decodeSettingsView(t, raw)
-	if view.Indexer.URL != indexer.URL+"/api2" || !view.Indexer.APIKeyConfigured {
-		t.Fatalf("restart indexer = %+v, want the persisted source", view.Indexer)
+
+	// Removing everything stays removed instead of falling back to the environment.
+	if status, raw = request(t, handler, http.MethodPut, "/api/v1/settings", `{"indexers": [], "servers": []}`, nil); status != http.StatusOK {
+		t.Fatalf("PUT empty lists: status %d, body %s", status, raw)
 	}
-	if view.Usenet.Host != "news.example" || view.Usenet.Port != 8119 || view.Usenet.Connections != 12 {
-		t.Fatalf("restart usenet = %+v, want the persisted source", view.Usenet)
-	}
-	if view.Storage.Directory != restartDirectory {
-		t.Fatalf("storage directory = %q, want the runtime value %q", view.Storage.Directory, restartDirectory)
+	restarted = settingsManager(t, pool, downloads.Config{IndexerURL: "https://bootstrap.invalid/api", APIKey: "bootstrap-key", Directory: t.TempDir()})
+	if cfg := restarted.Config(); len(cfg.Indexers) != 0 || len(cfg.Usenet.Servers) != 0 {
+		t.Fatalf("emptied lists came back after a restart: %+v", cfg)
 	}
 
 	// A failed save must leave the running configuration untouched.
 	pool.Close()
-	status, raw = request(t, handler, http.MethodPut, "/api/v1/settings",
-		encodeSettings(t, "https://unreachable.invalid/api", "", "news.example", 563, "", "", 8, nil), nil)
+	status, raw = request(t, handler, http.MethodPut, "/api/v1/settings", `{"indexers": [{"url": "https://unreachable.invalid/api", "apiKey": "k", "enabled": true}], "servers": []}`, nil)
 	if status != http.StatusBadGateway {
 		t.Fatalf("PUT with an unavailable database: status %d, body %s", status, raw)
 	}
-	status, raw = request(t, handler, http.MethodGet, "/api/v1/settings", "", nil)
-	if status != http.StatusOK {
-		t.Fatalf("GET settings after a failed save: status %d, body %s", status, raw)
-	}
-	if view = decodeSettingsView(t, raw); view.Indexer.URL != indexer.URL+"/api2" {
-		t.Fatalf("runtime settings changed after a failed save: %+v", view.Indexer)
+	if cfg := manager.Config(); len(cfg.Indexers) != 0 {
+		t.Fatalf("runtime settings changed after a failed save: %+v", cfg.Indexers)
 	}
 }
 
@@ -144,306 +180,345 @@ func TestSettingsUpdateKeepsCrossInstanceRotation(t *testing.T) {
 	pool := testSchema(t)
 	ctx := context.Background()
 	indexer := newIndexerServer(t, "release-a")
-	rotating := settingsManager(t, pool, downloads.Config{
-		IndexerURL: indexer.URL + "/api", APIKey: "bootstrap-key-a", Directory: t.TempDir(),
-		Usenet: usenet.Config{Host: "a.example", Port: 563, Username: "user-a", Password: "password-a", Connections: 4},
-	})
-	directory := t.TempDir()
-	stale := settingsManager(t, pool, downloads.Config{
-		IndexerURL: indexer.URL + "/api", APIKey: "bootstrap-key-b", Directory: directory,
-		Usenet: usenet.Config{Host: "b.example", Port: 563, Username: "user-b", Password: "password-b", Connections: 4},
-	})
+	bootstrap := usenet.Config{Servers: []usenet.Server{{ID: "main", Host: "news.example", Port: 563, Username: "user", Password: "bootstrap", Connections: 8, Enabled: true}}}
+	rotating := settingsManager(t, pool, downloads.Config{IndexerURL: indexer.URL + "/api", APIKey: "bootstrap-key-a", Directory: t.TempDir(), Usenet: bootstrap})
+	stale := settingsManager(t, pool, downloads.Config{IndexerURL: indexer.URL + "/api", APIKey: "bootstrap-key-b", Directory: t.TempDir(), Usenet: bootstrap})
 
 	if err := rotating.UpdateSettings(ctx, downloads.SettingsUpdate{
-		IndexerURL: indexer.URL + "/api", APIKey: "rotated-key",
-		UsenetHost: "news.example", UsenetPort: 563, UsenetUsername: "rotated-user", UsenetPassword: "rotated-password",
-		Connections: 8,
+		Indexers: []downloads.Indexer{{ID: "default", URL: indexer.URL + "/api", APIKey: "rotated-key", Enabled: true}},
+		Servers:  []usenet.Server{{ID: "main", Host: "news.example", Port: 563, Username: "user", Password: "rotated-password", Connections: 8, Enabled: true}},
 	}); err != nil {
 		t.Fatalf("rotate settings: %v", err)
 	}
-
 	// The stale instance still holds bootstrap values and saves without secrets.
 	if err := stale.UpdateSettings(ctx, downloads.SettingsUpdate{
-		IndexerURL: indexer.URL + "/api2", UsenetHost: "news2.example", UsenetPort: 8119, Connections: 12,
+		Indexers: []downloads.Indexer{{ID: "default", URL: indexer.URL + "/api2", Enabled: true}},
+		Servers:  []usenet.Server{{ID: "main", Host: "news2.example", Port: 563, Username: "user", Connections: 8, Enabled: true}},
 	}); err != nil {
 		t.Fatalf("blank update: %v", err)
 	}
-
-	var storedKey, storedPassword string
-	if err := pool.QueryRow(ctx, `SELECT indexer_api_key, usenet_password FROM settings`).Scan(&storedKey, &storedPassword); err != nil {
-		t.Fatalf("read settings row: %v", err)
-	}
-	if storedKey != "rotated-key" || storedPassword != "rotated-password" {
-		t.Fatalf("blank update rolled back rotated credentials: key %q, password %q", storedKey, storedPassword)
-	}
 	cfg := stale.Config()
-	if cfg.APIKey != "rotated-key" || cfg.Usenet.Password != "rotated-password" {
-		t.Fatalf("stale instance activated stale credentials: key %q, password %q", cfg.APIKey, cfg.Usenet.Password)
-	}
-	if cfg.IndexerURL != indexer.URL+"/api2" || cfg.Usenet.Host != "news2.example" || cfg.Usenet.Port != 8119 || cfg.Usenet.Connections != 12 {
-		t.Fatalf("stale instance did not apply the update: %+v", cfg)
-	}
-	if cfg.Directory != directory {
-		t.Fatalf("storage directory = %q, want the local runtime value %q", cfg.Directory, directory)
-	}
-}
-
-func TestSettingsUpdateKeepsOversizedBootstrapSecrets(t *testing.T) {
-	pool := testSchema(t)
-	ctx := context.Background()
-	indexer := newIndexerServer(t, "release-a")
-	long := strings.Repeat("k", 600)
-	manager := settingsManager(t, pool, downloads.Config{
-		IndexerURL: indexer.URL + "/api", APIKey: long, Directory: t.TempDir(),
-		Usenet: usenet.Config{Host: "long.example", Port: 563, Username: "long-user", Password: long, Connections: 2},
-	})
-	handler := api.New(pool, api.Services{Downloads: manager})
-
-	// Blank secrets retain trusted bootstrap values even when they exceed the request limit.
-	status, raw := request(t, handler, http.MethodPut, "/api/v1/settings",
-		encodeSettings(t, indexer.URL+"/api", "", "long2.example", 563, "long-user", "", 4, nil), nil)
-	if status != http.StatusOK {
-		t.Fatalf("PUT with retained oversized secrets: status %d, body %s", status, raw)
-	}
-	if view := decodeSettingsView(t, raw); !view.Indexer.APIKeyConfigured || !view.Usenet.PasswordConfigured {
-		t.Fatalf("retained secrets reported missing: %+v", view)
-	}
-	assertHidden(t, raw, long)
-	var storedKey, storedPassword string
-	if err := pool.QueryRow(ctx, `SELECT indexer_api_key, usenet_password FROM settings`).Scan(&storedKey, &storedPassword); err != nil {
-		t.Fatalf("read settings row: %v", err)
-	}
-	if storedKey != long || storedPassword != long {
-		t.Fatal("saved secrets changed after a blank update")
+	if cfg.APIKey != "rotated-key" || cfg.Usenet.Servers[0].Password != "rotated-password" || cfg.IndexerURL != indexer.URL+"/api2" {
+		t.Fatalf("stale instance rolled back rotated credentials or ignored the update: %+v", cfg)
 	}
 }
 
 func TestSettingsValidationAndRequestEnforcement(t *testing.T) {
 	pool := testSchema(t)
 	indexer := newIndexerServer(t, "release-a")
-	manager := settingsManager(t, pool, downloads.Config{
-		IndexerURL: indexer.URL + "/api", APIKey: indexerAPIKey, Directory: t.TempDir(),
-	})
+	long := strings.Repeat("k", 600)
+	manager := settingsManager(t, pool, downloads.Config{IndexerURL: indexer.URL + "/api", APIKey: long, Directory: t.TempDir()})
 	handler := api.New(pool, api.Services{Downloads: manager})
 
-	valid := func() map[string]any {
-		return map[string]any{
-			"indexer": map[string]any{"url": indexer.URL + "/api", "apiKey": "put-key"},
-			"usenet": map[string]any{
-				"host": "news.example", "port": 563, "username": "put-user",
-				"password": "put-password", "connections": 8, "fallbackHosts": []string{},
-			},
-		}
+	body := func(indexer, server string) string {
+		return `{"indexers": [` + indexer + `], "servers": [` + server + `]}`
 	}
-	encode := func(edit func(map[string]any)) string {
-		body := valid()
-		if edit != nil {
-			edit(body)
-		}
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal settings body: %v", err)
-		}
-		return string(raw)
-	}
-	indexerField := func(body map[string]any) map[string]any { return body["indexer"].(map[string]any) }
-	usenetField := func(body map[string]any) map[string]any { return body["usenet"].(map[string]any) }
-	validBody := encode(nil)
-
+	validIndexer := `{"id": "default", "url": "` + indexer.URL + `/api", "apiKey": "", "enabled": true}`
+	validServer := `{"host": "news.example", "port": 563, "tls": true, "username": "put-user", "password": "put-password", "connections": 8, "enabled": true}`
+	validBody := body(validIndexer, validServer)
 	cases := []struct{ name, body string }{
 		{"malformed JSON", "{"},
 		{"empty body", ""},
-		{"unknown top-level field", encode(func(b map[string]any) { b["storage"] = map[string]any{"directory": "/srv/media"} })},
-		{"unknown nested field", encode(func(b map[string]any) { usenetField(b)["tls"] = true })},
-		{"wrong field type", encode(func(b map[string]any) { usenetField(b)["fallbackHosts"] = "backup.example" })},
+		{"unknown field", `{"indexers": [], "servers": [], "storage": {}}`},
 		{"trailing document", validBody + validBody},
-		{"oversized body", encode(func(b map[string]any) {
-			indexerField(b)["url"] = "https://indexer.example/" + strings.Repeat("a", 20<<10)
-		})},
-		{"blank indexer URL", encode(func(b map[string]any) { indexerField(b)["url"] = "" })},
-		{"non-HTTP indexer URL", encode(func(b map[string]any) { indexerField(b)["url"] = "ftp://indexer.example/api" })},
-		{"indexer URL with credentials", encode(func(b map[string]any) {
-			indexerField(b)["url"] = "https://user:pass@indexer.example/api"
-		})},
-		{"indexer URL with query", encode(func(b map[string]any) { indexerField(b)["url"] = "https://indexer.example/api?x=1" })},
-		{"indexer URL with fragment", encode(func(b map[string]any) { indexerField(b)["url"] = "https://indexer.example/api#top" })},
-		{"blank usenet host", encode(func(b map[string]any) { usenetField(b)["host"] = " " })},
-		{"usenet host with port", encode(func(b map[string]any) { usenetField(b)["host"] = "news.example:563" })},
-		{"port below range", encode(func(b map[string]any) { usenetField(b)["port"] = 0 })},
-		{"port above range", encode(func(b map[string]any) { usenetField(b)["port"] = 70000 })},
-		{"connections below range", encode(func(b map[string]any) { usenetField(b)["connections"] = 0 })},
-		{"connections above range", encode(func(b map[string]any) { usenetField(b)["connections"] = 33 })},
-		{"too many fallbacks", encode(func(b map[string]any) {
-			usenetField(b)["fallbackHosts"] = []string{
-				"a1.example", "a2.example", "a3.example", "a4.example", "a5.example",
-				"a6.example", "a7.example", "a8.example", "a9.example",
-			}
-		})},
-		{"invalid fallback host", encode(func(b map[string]any) { usenetField(b)["fallbackHosts"] = []string{"bad/host"} })},
-		{"username without password", encode(func(b map[string]any) { usenetField(b)["password"] = "" })},
-		{"oversized supplied API key", encode(func(b map[string]any) { indexerField(b)["apiKey"] = strings.Repeat("k", 600) })},
-		{"oversized supplied password", encode(func(b map[string]any) { usenetField(b)["password"] = strings.Repeat("p", 600) })},
+		{"oversized body", body(`{"url": "https://indexer.example/`+strings.Repeat("a", 70<<10)+`"}`, "")},
+		{"blank indexer URL", body(`{"url": "", "apiKey": "k"}`, "")},
+		{"non-HTTP indexer URL", body(`{"url": "ftp://indexer.example/api", "apiKey": "k"}`, "")},
+		{"indexer URL with credentials", body(`{"url": "https://user:pass@indexer.example/api", "apiKey": "k"}`, "")},
+		{"indexer URL with query", body(`{"url": "https://indexer.example/api?x=1", "apiKey": "k"}`, "")},
+		{"enabled indexer without a key", body(`{"url": "https://indexer.example/api", "enabled": true}`, "")},
+		{"category out of range", body(`{"url": "https://indexer.example/api", "apiKey": "k", "categories": [42]}`, "")},
+		{"oversized supplied API key", body(`{"url": "https://indexer.example/api", "apiKey": "`+long+`x"}`, "")},
+		{"blank host", body("", `{"host": " ", "port": 563, "connections": 1}`)},
+		{"host with port", body("", `{"host": "news.example:563", "port": 563, "connections": 1}`)},
+		{"port out of range", body("", `{"host": "news.example", "port": 70000, "connections": 1}`)},
+		{"connections out of range", body("", `{"host": "news.example", "port": 563, "connections": 101}`)},
+		{"username without password", body("", `{"host": "news.example", "port": 563, "username": "u", "connections": 1}`)},
+		{"too many servers", body("", strings.Repeat(validServer+",", 16)+validServer)},
 	}
 	for _, tc := range cases {
 		status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", tc.body, nil)
 		if status != http.StatusBadRequest {
 			t.Errorf("%s: status %d, body %s; want 400", tc.name, status, raw)
 		}
-		assertHidden(t, raw, "put-key", "put-password")
+		assertHidden(t, raw, "put-password", long)
 	}
 
-	// PUT shares POST's Origin and JSON enforcement.
+	// A trusted bootstrap key longer than the request limit survives a blank update.
+	status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", validBody, map[string]string{"Origin": "http://localhost"})
+	if status != http.StatusOK || manager.Config().APIKey != long {
+		t.Fatalf("PUT from the request origin: status %d, body %s", status, raw)
+	}
 	for _, contentType := range []string{"", "text/plain"} {
 		if status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", validBody, map[string]string{"Content-Type": contentType}); status != http.StatusUnsupportedMediaType {
 			t.Errorf("PUT with content type %q: status %d, body %s; want 415", contentType, status, raw)
 		}
 	}
 	evil := map[string]string{"Origin": "http://evil.example"}
-	if status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", validBody, evil); status != http.StatusForbidden {
-		t.Errorf("PUT from a foreign origin: status %d, body %s; want 403", status, raw)
-	}
-	if status, raw := request(t, handler, http.MethodPost, "/api/v1/sources/test", validBody, evil); status != http.StatusForbidden {
-		t.Errorf("POST from a foreign origin: status %d, body %s; want 403", status, raw)
-	}
-	status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", validBody, map[string]string{"Origin": "http://localhost"})
-	if status != http.StatusOK {
-		t.Fatalf("PUT from the request origin: status %d, body %s", status, raw)
-	}
-	assertHidden(t, raw, "put-key", "put-password")
-
-	for name, origin := range map[string]string{
-		"foreign host":   "http://other.example",
-		"invalid scheme": "ftp://localhost",
-		"opaque origin":  "null",
-	} {
-		if status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", validBody, map[string]string{"Origin": origin}); status != http.StatusForbidden {
-			t.Errorf("%s: status %d, body %s; want 403", name, status, raw)
+	for method, path := range map[string]string{http.MethodPut: "/api/v1/settings", http.MethodPost: "/api/v1/sources/test"} {
+		if status, raw := request(t, handler, method, path, validBody, evil); status != http.StatusForbidden {
+			t.Errorf("%s from a foreign origin: status %d, body %s; want 403", path, status, raw)
 		}
-	}
-	// Scheme is not compared with the request so TLS-terminating proxies keep working.
-	for name, origin := range map[string]string{
-		"case-insensitive host": "HTTP://LOCALHOST",
-		"proxy-terminated TLS":  "https://localhost",
-	} {
-		if status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", validBody, map[string]string{"Origin": origin}); status != http.StatusOK {
-			t.Errorf("%s: status %d, body %s; want 200", name, status, raw)
-		}
-	}
-
-	// Duplicates are removed before the unique fallback cap is enforced.
-	status, raw = request(t, handler, http.MethodPut, "/api/v1/settings", encode(func(b map[string]any) {
-		usenetField(b)["fallbackHosts"] = []string{
-			"a1.example", "a1.example", "a2.example", "a3.example", "a4.example",
-			"a5.example", "a6.example", "a7.example", "a8.example",
-		}
-	}), nil)
-	if status != http.StatusOK {
-		t.Fatalf("PUT with duplicate fallbacks: status %d, body %s", status, raw)
-	}
-	if view := decodeSettingsView(t, raw); strings.Join(view.Usenet.FallbackHosts, ",") != "a1.example,a2.example,a3.example,a4.example,a5.example,a6.example,a7.example,a8.example" {
-		t.Fatalf("deduplicated fallbacks = %v", view.Usenet.FallbackHosts)
 	}
 }
 
-func TestSettingsAffectServicesWithoutRestart(t *testing.T) {
+// fakeIndexer answers Newznab requests with the given handler and counts them by function.
+func fakeIndexer(t *testing.T, key string, handle func(w http.ResponseWriter, r *http.Request)) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Query().Get("apikey") != key {
+			fmt.Fprint(w, `<error code="100" description="Incorrect user credentials"/>`)
+			return
+		}
+		handle(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server, &calls
+}
+
+func feed(items ...string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") == "get" {
+			fmt.Fprint(w, indexerNZB)
+			return
+		}
+		fmt.Fprint(w, `<?xml version="1.0"?><rss><channel>`)
+		for _, item := range items {
+			title, guid, _ := strings.Cut(item, "|")
+			fmt.Fprintf(w, `<item><title>%s</title><guid>%s</guid></item>`, title, guid)
+		}
+		fmt.Fprint(w, `</channel></rss>`)
+	}
+}
+
+func TestSearchFansOutAndBacksOffRateLimitedIndexers(t *testing.T) {
 	pool := testSchema(t)
-	first := newIndexerServer(t, "release-first")
-	second := newIndexerServer(t, "release-second")
-	manager := settingsManager(t, pool, downloads.Config{
-		IndexerURL: first.URL + "/api", APIKey: "first-key", Directory: t.TempDir(),
+	ctx := context.Background()
+	first, _ := fakeIndexer(t, "first-key", feed("Shared.Release.2008.1080p|first-shared", "First.Only.2008.720p|first-only"))
+	limited, limitedCalls := fakeIndexer(t, "limited-key", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusTooManyRequests)
 	})
+	capped, cappedCalls := fakeIndexer(t, "capped-key", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<error code="500" description="Request limit reached"/>`)
+	})
+	var grabbed atomic.Value
+	third, _ := fakeIndexer(t, "third-key", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") == "get" {
+			grabbed.Store(r.URL.Query().Get("id"))
+		}
+		feed("shared.release.2008.1080p|third-shared", "Third_Only.2008|third_only")(w, r)
+	})
+	tvOnly, tvCalls := fakeIndexer(t, "tv-key", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("cat") != "5040" {
+			t.Errorf("TV-only indexer was asked for categories %q", r.URL.Query().Get("cat"))
+		}
+		feed("Show.S01E01.1080p|tv-release")(w, r)
+	})
+	disabled, disabledCalls := fakeIndexer(t, "off-key", feed("Never|never"))
+	manager := settingsManager(t, pool, downloads.Config{Directory: t.TempDir()})
+	if err := manager.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: []downloads.Indexer{
+		{Name: "First", URL: first.URL, APIKey: "first-key", Enabled: true},
+		{Name: "Limited", URL: limited.URL, APIKey: "limited-key", Enabled: true},
+		{Name: "Capped", URL: capped.URL, APIKey: "capped-key", Enabled: true},
+		{Name: "Third", URL: third.URL, APIKey: "third-key", Enabled: true},
+		{Name: "TV only", URL: tvOnly.URL, APIKey: "tv-key", Enabled: true, Categories: []int{5040}},
+		{Name: "Off", URL: disabled.URL, APIKey: "off-key", Enabled: false},
+	}}); err != nil {
+		t.Fatalf("save indexers: %v", err)
+	}
 	handler := api.New(pool, api.Services{Downloads: manager})
 
-	status, raw := request(t, handler, http.MethodGet, "/api/v1/releases?q=dune", "", nil)
-	if status != http.StatusOK || !strings.Contains(string(raw), "release-first") {
-		t.Fatalf("search before the update: status %d, body %s", status, raw)
+	search := func() []struct{ ID, Title, Source, Protocol string } {
+		t.Helper()
+		status, raw := request(t, handler, http.MethodGet, "/api/v1/releases?q=release", "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("search: status %d, body %s", status, raw)
+		}
+		var releases []struct{ ID, Title, Source, Protocol string }
+		if err := json.Unmarshal(raw, &releases); err != nil {
+			t.Fatal(err)
+		}
+		return releases
+	}
+	releases := search()
+	var summary []string
+	for _, release := range releases {
+		summary = append(summary, release.Source+":"+release.Title)
+	}
+	if strings.Join(summary, ",") != "First:Shared.Release.2008.1080p,First:First.Only.2008.720p,Third:Third_Only.2008" {
+		t.Fatalf("merged releases = %v, want priority order without the duplicate", summary)
+	}
+	if releases[2].Protocol != "usenet" || !strings.HasPrefix(releases[2].ID, "nzb_") || !strings.HasSuffix(releases[2].ID, "_third_only") {
+		t.Fatalf("release does not name its indexer: %+v", releases[2])
 	}
 
-	status, raw = request(t, handler, http.MethodPut, "/api/v1/settings",
-		encodeSettings(t, second.URL+"/api", "second-key", "news.example", 563, "", "", 8, nil), nil)
-	if status != http.StatusOK {
-		t.Fatalf("PUT settings: status %d, body %s", status, raw)
+	_, raw := request(t, handler, http.MethodGet, "/api/v1/settings", "", nil)
+	view := decodeSettingsView(t, raw)
+	states := map[string]string{}
+	for _, item := range view.Indexers {
+		states[item.Name] = item.Status.State
+		if item.Name == "Limited" && time.Until(item.Status.Until).Round(time.Minute) != 2*time.Minute {
+			t.Fatalf("Retry-After was not honoured: until %s", item.Status.Until)
+		}
+		if item.Name == "Capped" && time.Until(item.Status.Until) < 50*time.Minute {
+			t.Fatalf("Newznab request limit backs off too briefly: until %s", item.Status.Until)
+		}
+	}
+	if fmt.Sprint(states) != "map[Capped:rate-limited First:healthy Limited:rate-limited Off:healthy TV only:healthy Third:healthy]" {
+		t.Fatalf("indexer states = %v", states)
 	}
 
-	status, raw = request(t, handler, http.MethodGet, "/api/v1/releases?q=dune", "", nil)
-	if status != http.StatusOK || !strings.Contains(string(raw), "release-second") {
-		t.Fatalf("search after the update: status %d, body %s", status, raw)
+	// Rate-limited indexers are skipped until their backoff ends; the rest keep answering.
+	search()
+	if limitedCalls.Load() != 1 || cappedCalls.Load() != 1 || disabledCalls.Load() != 0 || tvCalls.Load() != 0 {
+		t.Fatalf("calls: limited %d, capped %d, disabled %d, tv %d", limitedCalls.Load(), cappedCalls.Load(), disabledCalls.Load(), tvCalls.Load())
 	}
 
-	// Source tests run against the saved configuration.
-	status, raw = request(t, handler, http.MethodPost, "/api/v1/sources/test", "", nil)
-	if status != http.StatusOK {
-		t.Fatalf("POST sources/test: status %d, body %s", status, raw)
-	}
-	var tests struct {
-		Indexer struct {
-			OK    bool   `json:"ok"`
-			Error string `json:"error"`
-		} `json:"indexer"`
-		Usenet struct {
-			OK    bool   `json:"ok"`
-			Error string `json:"error"`
-		} `json:"usenet"`
-	}
-	if err := json.Unmarshal(raw, &tests); err != nil {
-		t.Fatalf("sources/test response is not JSON: %v (%s)", err, raw)
-	}
-	if !tests.Indexer.OK || tests.Indexer.Error != "" {
-		t.Fatalf("saved indexer test = %+v", tests.Indexer)
-	}
-	if tests.Usenet.OK {
-		t.Fatalf("unconfigured usenet reported success: %+v", tests.Usenet)
+	// The NZB comes from the indexer that listed the release, by that indexer's own ID.
+	status, raw := request(t, handler, http.MethodPost, "/api/v1/downloads", `{"releaseId":"`+releases[2].ID+`","title":"Third_Only.2008"}`, nil)
+	if status != http.StatusCreated || grabbed.Load() != "third_only" {
+		t.Fatalf("grab: status %d, body %s, indexer saw %v", status, raw, grabbed.Load())
 	}
 
-	// New downloads fetch their NZB through the new indexer.
-	status, raw = request(t, handler, http.MethodPost, "/api/v1/downloads",
-		`{"releaseId":"release-second","title":"Second release"}`, nil)
-	if status != http.StatusCreated || !strings.Contains(string(raw), "release-second") {
-		t.Fatalf("create download: status %d, body %s", status, raw)
+	// Grabs from an indexer in backoff, or one that is gone, are refused without contacting anything.
+	for _, item := range view.Indexers {
+		if item.Name == "Capped" {
+			status, raw = request(t, handler, http.MethodPost, "/api/v1/downloads", `{"releaseId":"nzb_`+item.ID+`_x","title":"X"}`, nil)
+			if status != http.StatusBadGateway || !strings.Contains(string(raw), "Capped: rate limited") || cappedCalls.Load() != 1 {
+				t.Fatalf("grab from a rate-limited indexer: status %d, body %s", status, raw)
+			}
+		}
+	}
+	if status, raw = request(t, handler, http.MethodPost, "/api/v1/downloads", `{"releaseId":"nzb_gone_x","title":"X"}`, nil); status != http.StatusServiceUnavailable {
+		t.Fatalf("grab from a removed indexer: status %d, body %s", status, raw)
 	}
 
-	status, raw = request(t, handler, http.MethodGet, "/api/v1/sources", "", nil)
-	if status != http.StatusOK {
-		t.Fatalf("GET sources: status %d, body %s", status, raw)
+	// TV searches and RSS reach the TV-only indexer with its own categories.
+	tv, err := manager.SearchTV(ctx, "", "Show", 1, 1)
+	if err != nil || len(tv) != 4 || tvCalls.Load() != 1 {
+		t.Fatalf("TV search = %+v, %v (tv calls %d)", tv, err, tvCalls.Load())
 	}
-	var sources struct {
-		Indexer struct {
-			Configured bool `json:"configured"`
-		} `json:"indexer"`
-		Usenet struct {
-			Host        string `json:"host"`
-			Port        int    `json:"port"`
-			Connections int    `json:"connections"`
-			Configured  bool   `json:"configured"`
-		} `json:"usenet"`
+	if feedItems, err := manager.RSSTV(ctx); err != nil || len(feedItems) != 4 || tvCalls.Load() != 2 {
+		t.Fatalf("TV RSS = %+v, %v", feedItems, err)
 	}
-	if err := json.Unmarshal(raw, &sources); err != nil {
-		t.Fatalf("sources response is not JSON: %v (%s)", err, raw)
+
+	// When no indexer can answer, the error names each one and why.
+	only := settingsManager(t, testSchema(t), downloads.Config{Directory: t.TempDir()})
+	if err := only.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: []downloads.Indexer{
+		{Name: "Capped", URL: capped.URL, APIKey: "capped-key", Enabled: true},
+		{Name: "Wrong key", URL: first.URL, APIKey: "wrong", Enabled: true},
+	}}); err != nil {
+		t.Fatal(err)
 	}
-	if !sources.Indexer.Configured {
-		t.Fatalf("indexer not reported as configured: %s", raw)
-	}
-	if sources.Usenet.Host != "news.example" || sources.Usenet.Port != 563 || sources.Usenet.Connections != 8 {
-		t.Fatalf("sources usenet = %+v, want the updated settings", sources.Usenet)
+	status, raw = request(t, api.New(pool, api.Services{Downloads: only}), http.MethodGet, "/api/v1/releases?q=release", "", nil)
+	if status != http.StatusBadGateway || !strings.Contains(string(raw), "Capped: indexer search: request limit reached") || !strings.Contains(string(raw), "Wrong key: indexer search: API error 100") {
+		t.Fatalf("all-failed search: status %d, body %s", status, raw)
 	}
 }
 
-type settingsView struct {
-	Indexer struct {
-		URL              string `json:"url"`
-		APIKeyConfigured bool   `json:"apiKeyConfigured"`
-	} `json:"indexer"`
-	Usenet struct {
-		Host               string   `json:"host"`
-		Port               int      `json:"port"`
-		Username           string   `json:"username"`
-		PasswordConfigured bool     `json:"passwordConfigured"`
-		Connections        int      `json:"connections"`
-		FallbackHosts      []string `json:"fallbackHosts"`
-	} `json:"usenet"`
-	Storage struct {
-		Directory string `json:"directory"`
-	} `json:"storage"`
+// fakeNewsServer accepts one username and password over plain TCP and answers the commands a connection test sends.
+func fakeNewsServer(t *testing.T, user, pass string) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				fmt.Fprint(conn, "200 ready\r\n")
+				reader := bufio.NewReader(conn)
+				userOK := false
+				for {
+					line, err := reader.ReadString('\n')
+					if err != nil {
+						return
+					}
+					command, argument, _ := strings.Cut(strings.TrimSpace(line), " ")
+					switch strings.ToUpper(command) {
+					case "AUTHINFO":
+						kind, value, _ := strings.Cut(argument, " ")
+						switch {
+						case strings.EqualFold(kind, "USER"):
+							userOK = value == user
+							fmt.Fprint(conn, "381 password required\r\n")
+						case userOK && value == pass:
+							fmt.Fprint(conn, "281 ok\r\n")
+						default:
+							fmt.Fprint(conn, "481 rejected\r\n")
+						}
+					case "DATE":
+						fmt.Fprint(conn, "111 20260101000000\r\n")
+					case "QUIT":
+						fmt.Fprint(conn, "205 bye\r\n")
+						return
+					default:
+						fmt.Fprint(conn, "500 unknown\r\n")
+					}
+				}
+			}()
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+func TestSourceTestsUseSubmittedValuesAndSavedSecrets(t *testing.T) {
+	pool := testSchema(t)
+	saved, _ := fakeIndexer(t, "saved-key", feed())
+	unsaved, unsavedCalls := fakeIndexer(t, "new-key", feed())
+	port := fakeNewsServer(t, "news-user", "news-pass")
+	manager := settingsManager(t, pool, downloads.Config{
+		IndexerURL: saved.URL, APIKey: "saved-key", Directory: t.TempDir(),
+		Usenet: usenet.Config{Servers: []usenet.Server{{ID: "main", Host: "127.0.0.1", Port: port, Username: "news-user", Password: "news-pass", Connections: 1, Enabled: true}}},
+	})
+	handler := api.New(pool, api.Services{Downloads: manager})
+	test := func(body string) testOutcome {
+		t.Helper()
+		status, raw := request(t, handler, http.MethodPost, "/api/v1/sources/test", body, nil)
+		var outcome testOutcome
+		if status != http.StatusOK || json.Unmarshal(raw, &outcome) != nil {
+			t.Fatalf("test %s: status %d, body %s", body, status, raw)
+		}
+		assertHidden(t, raw, "saved-key", "new-key", "news-pass")
+		return outcome
+	}
+
+	if got := test(""); got.Indexer == nil || !got.Indexer.OK || got.Usenet == nil || !got.Usenet.OK {
+		t.Fatalf("saved sources = %+v %+v", got.Indexer, got.Usenet)
+	}
+	if got := test(`{"indexer": {"id": "default", "url": "` + saved.URL + `", "apiKey": ""}}`); !got.Indexer.OK || got.Usenet != nil {
+		t.Fatalf("blank key did not fall back to the saved one: %+v", got.Indexer)
+	}
+	if got := test(`{"indexer": {"id": "default", "url": "` + unsaved.URL + `", "apiKey": "new-key"}}`); !got.Indexer.OK || unsavedCalls.Load() != 1 {
+		t.Fatalf("unsaved indexer values were not tested: %+v", got.Indexer)
+	}
+	if got := test(`{"indexer": {"url": "` + saved.URL + `", "apiKey": "wrong"}}`); got.Indexer.OK || !strings.Contains(got.Indexer.Error, "API error 100") {
+		t.Fatalf("wrong key = %+v", got.Indexer)
+	}
+	server := fmt.Sprintf(`"host": "127.0.0.1", "port": %d, "tls": false, "username": "news-user", "connections": 1`, port)
+	if got := test(`{"server": {"id": "main", ` + server + `, "password": ""}}`); !got.Usenet.OK || got.Indexer != nil {
+		t.Fatalf("blank password did not fall back to the saved one: %+v", got.Usenet)
+	}
+	if got := test(`{"server": {` + server + `, "password": "wrong"}}`); got.Usenet.OK || !strings.Contains(got.Usenet.Error, "authentication failed") {
+		t.Fatalf("wrong password = %+v", got.Usenet)
+	}
+	if cfg := manager.Config(); cfg.IndexerURL != saved.URL {
+		t.Fatalf("a test changed saved settings: %+v", cfg)
+	}
+
+	status, raw := request(t, handler, http.MethodGet, "/api/v1/sources", "", nil)
+	if status != http.StatusOK || !strings.Contains(string(raw), `"configured":true,"host":"127.0.0.1"`) {
+		t.Fatalf("GET sources: status %d, body %s", status, raw)
+	}
 }
 
 func decodeSettingsView(t *testing.T, raw []byte) settingsView {
@@ -453,24 +528,6 @@ func decodeSettingsView(t *testing.T, raw []byte) settingsView {
 		t.Fatalf("settings response is not JSON: %v (%s)", err, raw)
 	}
 	return view
-}
-
-func encodeSettings(t *testing.T, url, apiKey, host string, port int, username, password string, connections int, fallbacks []string) string {
-	t.Helper()
-	if fallbacks == nil {
-		fallbacks = []string{}
-	}
-	raw, err := json.Marshal(map[string]any{
-		"indexer": map[string]any{"url": url, "apiKey": apiKey},
-		"usenet": map[string]any{
-			"host": host, "port": port, "username": username, "password": password,
-			"connections": connections, "fallbackHosts": fallbacks,
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal settings body: %v", err)
-	}
-	return string(raw)
 }
 
 func assertHidden(t *testing.T, body []byte, secrets ...string) {

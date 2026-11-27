@@ -332,13 +332,10 @@ func newMusicIndexer(t *testing.T, releaseID string) *httptest.Server {
 }
 
 // useMusicIndexer points the download manager at the fixture so music searches can run.
-// The update also carries a placeholder NNTP host, which settings validation requires.
 func useMusicIndexer(t *testing.T, manager *downloads.Manager, indexerURL string) {
 	t.Helper()
 	if err := manager.UpdateSettings(context.Background(), downloads.SettingsUpdate{
-		IndexerURL: indexerURL + "/api", APIKey: "synthetic-indexer-key",
-		UsenetHost: "news.example", UsenetPort: 563, Connections: 1,
-		UsenetUsername: "synthetic-user", UsenetPassword: "synthetic-password",
+		Indexers: []downloads.Indexer{{URL: indexerURL + "/api", APIKey: "synthetic-indexer-key", Enabled: true}},
 	}); err != nil {
 		t.Fatalf("configure the indexer: %v", err)
 	}

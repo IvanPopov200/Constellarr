@@ -138,7 +138,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	directory := t.TempDir()
 	manager, err := downloads.New(ctx, pool, downloads.Config{
 		Directory: directory, IndexerURL: "http://127.0.0.1:9/api", APIKey: "initial-key",
-		Usenet: usenet.Config{Host: "initial.example.com", Port: 563, Username: "initial-user", Password: "initial-pass", Connections: 4},
+		Usenet: usenet.Config{Servers: []usenet.Server{{ID: "initial", Host: "initial.example.com", Port: 563, Username: "initial-user", Password: "initial-pass", Connections: 4, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("downloads.New: %v", err)
@@ -596,8 +596,8 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if view.Torrents == nil || !view.Torrents.SpeedDownEnabled || view.Torrents.DownloadQueueSize != 5 {
 		t.Fatalf("torrent plan: %+v", view.Torrents)
 	}
-	if len(view.Failures) != 0 || len(view.Warnings) == 0 {
-		t.Fatalf("multiple candidates must be flagged: %+v", view.Warnings)
+	if len(view.Failures) != 0 || len(view.Indexers) != 1 || len(view.UsenetSources) != 2 {
+		t.Fatalf("every indexer and news server must be planned: %+v %+v %+v", view.Failures, view.Indexers, view.UsenetSources)
 	}
 	assertNoSecrets(t, raw)
 
@@ -699,18 +699,18 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 		t.Fatalf("music naming must apply: %+v", item)
 	}
 
+	// Imported sources join the existing ones after them, each with its own credentials and role.
 	settings := env.manager.Config()
-	if settings.IndexerURL != "https://api.nzbgeek.info/api" || settings.APIKey != radarrKey {
-		t.Fatalf("indexer settings: %+v", settings)
+	if len(settings.Indexers) != 2 || settings.Indexers[1].URL != "https://api.nzbgeek.info/api" || settings.Indexers[1].APIKey != radarrKey {
+		t.Fatalf("indexer settings: %+v", settings.Indexers)
 	}
-	if settings.Usenet.Host != "news.example.com" || settings.Usenet.Username != sabUser || settings.Usenet.Password != sabPassword {
-		t.Fatalf("usenet settings: %+v", settings.Usenet)
+	servers := settings.Usenet.Servers
+	if len(servers) != 3 || servers[0].Host != "initial.example.com" || servers[1].Host != "news.example.com" || servers[1].Username != sabUser ||
+		servers[1].Password != sabPassword || servers[2].Host != "fallback.example.com" || servers[2].Backup || !servers[2].TLS {
+		t.Fatalf("usenet settings: %+v", servers)
 	}
-	if len(settings.Usenet.FallbackHosts) != 1 || settings.Usenet.FallbackHosts[0] != "fallback.example.com" {
-		t.Fatalf("compatible fallback hosts: %+v", settings.Usenet.FallbackHosts)
-	}
-	if item := itemFor(t, env, view.ID, itemUsenet, "nzbget"); item.Status != itemDone || !strings.Contains(item.Message, "fallback") {
-		t.Fatalf("the fallback source must be reported: %+v", item)
+	if item := itemFor(t, env, view.ID, itemUsenet, "nzbget:1"); item.Status != itemDone || !strings.Contains(item.Message, "primary") {
+		t.Fatalf("the NZBGet server must be imported: %+v", item)
 	}
 
 	movieCfg, err := env.movies.ConfigView(ctx)
@@ -855,7 +855,7 @@ func TestMigrationSettingsOnlyImportSkipsTheCatalogs(t *testing.T) {
 	if movieCfg.FolderTemplate != "{title} ({year}) [imdb-{imdbId}]" {
 		t.Fatalf("naming changed without being requested: %+v", movieCfg.FolderTemplate)
 	}
-	if settings := env.manager.Config(); settings.APIKey != radarrKey {
+	if settings := env.manager.Config(); len(settings.Indexers) != 2 || settings.Indexers[1].APIKey != radarrKey {
 		t.Fatalf("provider settings were not applied: %+v", settings)
 	}
 	if subtitleCfg, err := env.subtitles.Config(ctx); err != nil || subtitleCfg.CutoffScore != 90 {
@@ -1139,7 +1139,7 @@ func TestMigrationResumesAfterRestartAndProviderSecrets(t *testing.T) {
 		t.Fatalf("retry result: %+v", result)
 	}
 	settings := env.manager.Config()
-	if settings.APIKey != radarrKey || settings.Usenet.Password != sabPassword {
+	if len(settings.Indexers) != 2 || settings.Indexers[1].APIKey != radarrKey || len(settings.Usenet.Servers) != 3 || settings.Usenet.Servers[1].Password != sabPassword {
 		t.Fatalf("rediscovered settings were not applied: %+v", settings)
 	}
 	if cfg, err := env.subtitles.Config(context.Background()); err != nil || len(cfg.Providers) == 0 || cfg.Providers[0].Username != subtitleUser {

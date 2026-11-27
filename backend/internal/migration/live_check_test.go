@@ -144,7 +144,7 @@ func TestLiveDevStackPreviewApply(t *testing.T) {
 	directory := t.TempDir()
 	manager, err := downloads.New(ctx, pool, downloads.Config{
 		Directory: directory, IndexerURL: "http://127.0.0.1:9/api", APIKey: "live-initial",
-		Usenet: usenet.Config{Host: "news.example.com", Port: 563, Username: "live-initial", Password: "live-initial", Connections: 4},
+		Usenet: usenet.Config{Servers: []usenet.Server{{Host: "news.example.com", Port: 563, Username: "live-initial", Password: "live-initial", Connections: 4, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("downloads.New: %v", err)
@@ -282,8 +282,7 @@ func TestLiveDevStackPreviewApply(t *testing.T) {
 		}
 	}
 	settings := manager.Config()
-	t.Logf("live settings: indexerURL=%t indexerKey=%t usenetHost=%t usenetUser=%t usenetConnections=%d",
-		settings.IndexerURL != "", settings.APIKey != "", settings.Usenet.Host != "", settings.Usenet.Username != "", settings.Usenet.Connections)
+	t.Logf("live settings: indexers=%d servers=%d", len(settings.Indexers), len(settings.Usenet.Servers))
 	subtitleCfg, err := subtitleService.Config(ctx)
 	if err != nil {
 		t.Fatalf("subtitle config: %v", err)
