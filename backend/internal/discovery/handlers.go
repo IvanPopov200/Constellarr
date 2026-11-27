@@ -372,7 +372,7 @@ func (s *Service) caller(w http.ResponseWriter, r *http.Request) (string, bool, 
 func boundedID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
 	id := r.PathValue("id")
 	if id == "" || len(id) > identifierBytes {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " id"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " id"})
 		return "", false
 	}
 	return id, true
@@ -387,11 +387,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, body any, required bool,
 		return true
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " request"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one " + name + " request"})
 		return false
 	}
 	return true

@@ -7,11 +7,11 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
-import { musicApi, type Album, type Candidate, type MusicConfig } from '@/lib/music-api'
+import { musicApi, type Candidate, type MusicConfig } from '@/lib/music-api'
 import { plural } from '@/components/music-shared'
 
 // Scanning is read-only, so it runs as soon as the dialog opens; nothing moves until Import.
-export function ImportDialog({ config, albums, onClose, onChanged, onFind }: { config: MusicConfig; albums: Map<string, Album>; onClose: () => void; onChanged: () => void; onFind: (query: string) => void }) {
+export function ImportDialog({ config, onClose, onChanged, onFind }: { config: MusicConfig; onClose: () => void; onChanged: () => void; onFind: (query: string) => void }) {
   const [rootId, setRootId] = useState(config.rootFolders[0]?.id ?? '')
   const [attempt, setAttempt] = useState(0)
   const [candidates, setCandidates] = useState<Candidate[] | null>(null)
@@ -20,8 +20,7 @@ export function ImportDialog({ config, albums, onClose, onChanged, onFind }: { c
   const [busy, setBusy] = useState('')
   const [rowError, setRowError] = useState({ path: '', message: '' })
   const root = config.rootFolders.find((item) => item.id === rootId)
-  // Scans list every album folder; matches that already have files are in the library.
-  const isDone = (candidate: Candidate) => imported[candidate.path] !== undefined || (albums.get(candidate.matchedAlbumId ?? '')?.size ?? 0) > 0
+  const isDone = (candidate: Candidate) => imported[candidate.path] !== undefined || !!candidate.inLibrary
   // Folders still to import sort first once per scan, so rows don't jump as they are imported.
   const [sorted, setSorted] = useState<Candidate[] | null>(null)
   if (candidates && !sorted) setSorted([...candidates].sort((a, b) => Number(isDone(a)) - Number(isDone(b))))

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 )
 
 const maxSubtitleRequestBytes = 64 << 10
@@ -44,12 +46,12 @@ func (s *Service) Register(mux *http.ServeMux) {
 		kind := strings.TrimSpace(r.URL.Query().Get("kind"))
 		id := strings.TrimSpace(r.URL.Query().Get("id"))
 		if id != "" && (kind == "" || len(id) > 128) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid history request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid history request"})
 			return
 		}
 		limit, err := intParam(r, "limit", 1, maxHistoryLimit, 100)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": apierr.Message(err)})
 			return
 		}
 		entries, err := s.History(r.Context(), kind, id, limit)
@@ -59,7 +61,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		activeOnly := r.URL.Query().Get("active") != ""
 		limit, err := intParam(r, "limit", 1, maxJobLimit, 20)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": apierr.Message(err)})
 			return
 		}
 		jobs, err := s.Jobs(r.Context(), activeOnly, limit)
@@ -127,7 +129,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		}
 		limit, err := intParam(r, "historyLimit", 1, maxHistoryLimit, 50)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": apierr.Message(err)})
 			return
 		}
 		detail, err := s.Detail(r.Context(), kind, id, limit)
@@ -210,7 +212,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		}
 		rel := r.URL.Query().Get("path")
 		if rel == "" || len(rel) > maxPathBytes {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a subtitle path is required"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "A subtitle path is required"})
 			return
 		}
 		file, err := s.OpenSidecar(r.Context(), kind, id, rel)
@@ -288,11 +290,11 @@ func videoPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
 	id := r.PathValue("id")
 	if kind != KindMovie && kind != KindEpisode {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "video kind must be movie or episode"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Video kind must be movie or episode"})
 		return "", "", false
 	}
 	if id == "" || len(id) > 128 || strings.ContainsAny(id, `/\`) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid video id"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid video id"})
 		return "", "", false
 	}
 	return kind, id, true
@@ -305,24 +307,24 @@ func libraryFilter(w http.ResponseWriter, r *http.Request) (LibraryFilter, bool)
 		Kind:  strings.ToLower(strings.TrimSpace(query.Get("kind"))),
 	}
 	if utf8.RuneCountInString(filter.Query) > 200 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "search text is too long"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Search text is too long"})
 		return filter, false
 	}
 	if filter.Kind != "" && filter.Kind != KindMovie && filter.Kind != KindEpisode {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "video kind must be movie or episode"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Video kind must be movie or episode"})
 		return filter, false
 	}
 	switch status := strings.ToLower(strings.TrimSpace(query.Get("status"))); status {
 	case "", "missing", "satisfied", "unmonitored":
 		filter.Status = status
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "status must be missing, satisfied, or unmonitored"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Status must be missing, satisfied, or unmonitored"})
 		return filter, false
 	}
 	filter.Missing = query.Get("missing") == "1" || query.Get("missing") == "true"
 	limit, err := intParam(r, "limit", 1, maxLibraryLimit, libraryLimit)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": apierr.Message(err)})
 		return filter, false
 	}
 	filter.Limit = limit
@@ -350,11 +352,11 @@ func decodeSubtitleBody(w http.ResponseWriter, r *http.Request, body any, requir
 		return true
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " request"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one " + name + " request"})
 		return false
 	}
 	return true

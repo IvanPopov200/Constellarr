@@ -229,11 +229,11 @@ func bodyHandler[T any](status int, required bool, action func(context.Context, 
 			return
 		}
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid music request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid music request"})
 			return
 		}
 		if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one music request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one music request"})
 			return
 		}
 		result, err := action(r.Context(), id, input)
@@ -244,7 +244,7 @@ func bodyHandler[T any](status int, required bool, action func(context.Context, 
 func boundedID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("id")
 	if id == "" || len(id) > maxIDBytes {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid music id"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid music id"})
 		return "", false
 	}
 	return id, true
@@ -257,7 +257,7 @@ func boolQuery(w http.ResponseWriter, r *http.Request, name string) (bool, bool)
 	}
 	value, err := strconv.ParseBool(raw)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " value"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " value"})
 		return false, false
 	}
 	return value, true
@@ -270,7 +270,7 @@ func intQuery(w http.ResponseWriter, r *http.Request, name string, min, max int)
 	}
 	value, err := strconv.Atoi(raw)
 	if err != nil || value < min || value > max {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " value"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " value"})
 		return 0, false
 	}
 	return value, true

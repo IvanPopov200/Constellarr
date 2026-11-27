@@ -74,7 +74,7 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 	mux.HandleFunc("GET /api/v1/releases", func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if query == "" || utf8.RuneCountInString(query) > 256 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter a movie title up to 256 characters"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Enter a movie title up to 256 characters"})
 			return
 		}
 		releases, err := m.Search(r.Context(), query)
@@ -95,11 +95,11 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid download request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid download request"})
 			return
 		}
 		if err := decoder.Decode(&struct{}{}); err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one download request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one download request"})
 			return
 		}
 		job, err := m.Add(r.Context(), input.ReleaseID, input.Title)
@@ -129,11 +129,11 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPolicyBytes))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid transfer policy request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid transfer policy request"})
 			return
 		}
 		if err := decoder.Decode(&struct{}{}); err != io.EOF {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one transfer policy request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one transfer policy request"})
 			return
 		}
 		snapshot, err := m.UpdatePolicy(r.Context(), input)

@@ -20,7 +20,7 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 	mux.HandleFunc("GET /api/v1/movie-poster", func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("imdbId")
 		if !metadata.ValidIMDbID(id) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid IMDb ID"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid IMDb ID"})
 			return
 		}
 		cache := filepath.Join(service.Downloads.Config().Directory, "posters")
@@ -162,7 +162,7 @@ func servePoster(w http.ResponseWriter, r *http.Request, root *os.Root, file *os
 }
 
 func posterError(w http.ResponseWriter) {
-	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "movie poster is currently unavailable"})
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Movie poster is currently unavailable"})
 }
 
 func posterURLs(body any) any {

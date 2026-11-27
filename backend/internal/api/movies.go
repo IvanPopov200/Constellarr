@@ -77,14 +77,14 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 	mux.HandleFunc("GET /api/v1/movies/discover", func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if query == "" || utf8.RuneCountInString(query) > 256 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter a movie title up to 256 characters"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Enter a movie title up to 256 characters"})
 			return
 		}
 		page := 1
 		if raw := r.URL.Query().Get("page"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil || parsed < 1 || parsed > 100 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter a page between 1 and 100"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Enter a page between 1 and 100"})
 				return
 			}
 			page = parsed
@@ -131,7 +131,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		if raw := r.URL.Query().Get("deleteFiles"); raw != "" {
 			parsed, err := strconv.ParseBool(raw)
 			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "deleteFiles must be true or false"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "DeleteFiles must be true or false"})
 				return
 			}
 			deleteFiles = parsed
@@ -208,7 +208,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		}
 		path := r.URL.Query().Get("path")
 		if path == "" || len(path) > 4096 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a file path is required"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "A file path is required"})
 			return
 		}
 		file, err := service.OpenFile(r.Context(), id, path)
@@ -315,7 +315,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 func boundedPathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
 	id := r.PathValue("id")
 	if id == "" || len(id) > 128 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " id"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " id"})
 		return "", false
 	}
 	return id, true
@@ -330,11 +330,11 @@ func decodeMovieBody(w http.ResponseWriter, r *http.Request, body any, required 
 		return true
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " request"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one " + name + " request"})
 		return false
 	}
 	return true

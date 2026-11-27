@@ -56,7 +56,10 @@ func (m *Manager) searchMedia(ctx context.Context, query string, search func() (
 	}
 	results := make(chan result, 2)
 	go func() { items, err := usenet(); results <- result{items, err} }()
-	go func() { items, err := source.Search(ctx, query); results <- result{labelProtocol(items, "torrent"), err} }()
+	go func() {
+		items, err := source.Search(ctx, query)
+		results <- result{labelProtocol(items, "torrent"), err}
+	}()
 	items := []indexer.Release{}
 	var failures []error
 	for range 2 {

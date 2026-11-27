@@ -120,7 +120,7 @@ func TestSubtitleAPIValidationAndErrorShape(t *testing.T) {
 	}
 	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/movie/movie-1/download",
 		`{"providerId":"opensubtitles","fileId":"42","language":"en","unexpected":1}`)
-	if status != http.StatusBadRequest || !strings.Contains(string(raw), "invalid download request") {
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "Invalid download request") {
 		t.Fatalf("unknown field download: %d %s", status, raw)
 	}
 	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/movie/movie-1/translate",
