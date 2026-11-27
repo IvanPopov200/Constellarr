@@ -73,7 +73,7 @@ function jobPercent(job: Job) {
   return 0
 }
 
-// The par2 stage's errors already end in "retry the download", next to a Retry button; say what went wrong instead.
+// Say what the par2 stage's failures mean; the segment counts are already in the details.
 function failureText(error: string) {
   if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
   if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
@@ -174,6 +174,11 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
                 }}
               />
             )}
+            {job.status === 'failed' && link && (
+              <Button asChild size="sm" variant="outline">
+                <a href={linkHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`}>Choose another release</a>
+              </Button>
+            )}
             {(job.status === 'failed' || job.status === 'cancelled') && (
               <RowAction label="Retry" icon={RotateCwIcon} busy={pending === 'retry'} onClick={() => void run('retry', () => actions.onRetry(job), 'Download queued again')} />
             )}
@@ -182,7 +187,6 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
       }
       details={
         <div className="space-y-2.5">
-          {job.error && notice !== sentence(job.error) && <p className="[overflow-wrap:anywhere]">{sentence(job.error)}</p>}
           <div className="flex items-start justify-between gap-3">
             <p className="figures">
               {[
@@ -278,8 +282,8 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))]
   const hasOlder = moreOlder ?? recent.length >= downloadPage
   const loadOlder = async () => {
-    // The next page starts after the oldest finished job already shown.
-    const cursor = older.at(-1) ?? recent[recent.length - 1]
+    // The next page starts after the oldest job of the first page's finished history; older failures ride along on that page.
+    const cursor = older.at(-1) ?? recent[Math.min(recent.length, downloadPage) - 1]
     setLoadingOlder(true)
     try {
       const page = await api.listDownloads(undefined, cursor.id)
@@ -298,7 +302,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
     <div className="flex flex-col gap-8">
       {jobs && refreshError}
       <QueueSection
-        title="Active"
+        title="Queue"
         count={jobs ? active.length : undefined}
         aside={
           <>

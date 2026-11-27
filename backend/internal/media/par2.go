@@ -29,7 +29,7 @@ const (
 )
 
 var (
-	errPAR2Unreadable = errors.New("PAR2 recovery data is unreadable; retry the download")
+	errPAR2Unreadable = errors.New("PAR2 recovery data is unreadable")
 	errPAR2Names      = errors.New("PAR2 recovery data contains unusable file names; refusing to repair")
 	par2VolumeName    = regexp.MustCompile(`(?i)\.vol[0-9]+[+\-][0-9]+\.par2$`)
 )
@@ -41,7 +41,7 @@ func verifyAndRepair(ctx context.Context, dir string, missingSegments int, setSt
 	}
 	if set == "" {
 		if missingSegments > 0 {
-			return fmt.Errorf("download has %d missing segment(s) and no PAR2 recovery data is available; retry the download", missingSegments)
+			return fmt.Errorf("download has %d missing segment(s) and no PAR2 recovery data is available", missingSegments)
 		}
 		return nil
 	}
@@ -61,7 +61,7 @@ func verifyAndRepair(ctx context.Context, dir string, missingSegments int, setSt
 
 func unrepaired(missingSegments int, err error) error {
 	if missingSegments > 0 {
-		return fmt.Errorf("download has %d missing segment(s) and PAR2 recovery could not repair the payload; retry the download: %w", missingSegments, err)
+		return fmt.Errorf("download has %d missing segment(s) and PAR2 recovery could not repair the payload: %w", missingSegments, err)
 	}
 	return err
 }
