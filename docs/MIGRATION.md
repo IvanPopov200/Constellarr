@@ -89,7 +89,7 @@ MergerFS, hardlinks also need a path-preserving create policy such as
    (`cd1`, `part2`), and extras (`-featurette`, `-behindthescenes`) are not counted.
    Music folders are not checked. A clean migration shows zero folders to review.
    Finish stays disabled while any item is still waiting to be applied.
-6. **Finish.** Switch off the old apps' automation first:
+6. **Finish.** Switch off the old apps' automation and check Constellarr's sources first:
    - Radarr, Sonarr, Lidarr: set RSS sync to 0 and turn off automatic search on
      every indexer, or unmonitor everything.
    - Prowlarr: remove the Radarr, Sonarr, and Lidarr apps so it stops syncing.
@@ -97,6 +97,9 @@ MergerFS, hardlinks also need a path-preserving create policy such as
    - Transmission: pause every torrent; they are already in Constellarr, paused.
    - Bazarr: stop it.
    - Jellyfin: keep it running.
+   - Constellarr: review the torrent indexers imported from Prowlarr under
+     Downloads › Torrents › Settings. Automatic searches use every enabled one after
+     you finish, so turning off the Usenet indexer alone does not stop torrent grabs.
 
    Finishing leaves each title without a registered file unmonitored (and lists
    it), releases the hold, and asks Jellyfin for one library scan. It is refused
