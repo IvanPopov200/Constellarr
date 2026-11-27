@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
@@ -41,6 +42,7 @@ var (
 		music.ErrInvalid, music.ErrNotFound, music.ErrConflict,
 		subtitles.ErrInvalid, subtitles.ErrNotFound, subtitles.ErrConflict,
 		torrents.ErrInvalid, torrents.ErrNotFound, torrents.ErrConflict,
+		library.ErrSource, library.ErrUnsafe,
 	}
 )
 

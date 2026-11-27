@@ -26,10 +26,10 @@ func Adopt(rootPath, name string) (File, error) {
 	}
 	info, err := root.Lstat(rel)
 	if err != nil {
-		return File{}, fmt.Errorf("%w: %s is not present", ErrSource, rel)
+		return File{}, fmt.Errorf("%w: the file %s is not present", ErrSource, rel)
 	}
 	if !info.Mode().IsRegular() || info.Size() <= 0 {
-		return File{}, fmt.Errorf("%w: %s is not a usable file", ErrSource, rel)
+		return File{}, fmt.Errorf("%w: the file %s is empty or not a regular file", ErrSource, rel)
 	}
 	return File{Path: rel, Size: info.Size()}, nil
 }
