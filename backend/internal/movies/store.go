@@ -762,7 +762,7 @@ func validateConfig(cfg Config) error {
 	ids := make(map[string]bool, len(cfg.RootFolders))
 	for _, root := range cfg.RootFolders {
 		if !validID(root.ID) {
-			return fmt.Errorf("%w: root folder IDs must be non-empty and safe", ErrInvalid)
+			return fmt.Errorf("%w: root folder IDs may contain only letters, digits, dashes, and underscores", ErrInvalid)
 		}
 		if !filepath.IsAbs(root.Path) || len(root.Path) > maxPathBytes || root.Path == string(filepath.Separator) {
 			return fmt.Errorf("%w: root folder paths must be absolute", ErrInvalid)
