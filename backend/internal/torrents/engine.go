@@ -44,6 +44,8 @@ type jobRun struct {
 	saved     bool
 	seedingAt time.Time
 	seedBase  int64
+	// uploadBase is the upload total from earlier sessions; engine counters restart with each attach.
+	uploadBase int64
 
 	metadataDeadline time.Time
 
@@ -61,6 +63,23 @@ func (r *jobRun) snapshot() storedJob {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.job
+}
+
+// uploaded reports the job's cumulative upload, including earlier sessions.
+func (r *jobRun) uploaded(tor *torrent.Torrent) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.uploadBase + count(tor.Stats().BytesWrittenData)
+}
+
+// seedSeconds reports the time spent seeding, including earlier sessions.
+func (r *jobRun) seedSeconds(now time.Time) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seedingAt.IsZero() {
+		return r.seedBase
+	}
+	return r.seedBase + int64(now.Sub(r.seedingAt).Seconds())
 }
 
 // torrent reads the attached torrent; moveRun swaps it for private torrents.
@@ -242,7 +261,7 @@ func (s *Service) startRun(ctx context.Context, job storedJob) {
 	started := time.Now()
 	run := &jobRun{
 		job: job, dir: dir, private: initialPrivate, store: newPieceStore(s.pool, job.ID, job.PiecesTotal, job.bits),
-		seedBase: job.SeedingElapsed, lastHashChange: started, metadataDeadline: started.Add(metadataTimeout),
+		seedBase: job.SeedingElapsed, uploadBase: job.Uploaded, lastHashChange: started, metadataDeadline: started.Add(metadataTimeout),
 	}
 	spec, err := s.torrentSpec(run)
 	if err != nil {
@@ -451,6 +470,9 @@ func (s *Service) moveRun(run *jobRun) error {
 	if err != nil {
 		return err
 	}
+	run.mu.Lock()
+	run.uploadBase += count(run.tor.Stats().BytesWrittenData)
+	run.mu.Unlock()
 	run.tor.Drop()
 	spec, err := s.torrentSpec(run)
 	if err != nil {
@@ -545,9 +567,8 @@ func (s *Service) activeRunCount() int {
 }
 
 func (s *Service) advance(ctx context.Context, run *jobRun) {
-	stats := run.tor.Stats()
 	bytesDone := run.tor.BytesCompleted()
-	uploaded := count(stats.BytesWrittenData)
+	uploaded := run.uploaded(run.tor)
 	updateRates(run, bytesDone, uploaded)
 	run.mu.Lock()
 	paused, completed, saved, cancelled := run.paused, run.completed, run.saved, run.cancelled
@@ -592,10 +613,7 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 	case completed:
 		return
 	case run.tor.Complete().Bool():
-		run.mu.Lock()
-		ratioLimit, timeLimit := run.job.SeedRatioLimit, run.job.SeedTimeLimitMinutes
-		run.mu.Unlock()
-		if err := s.finishDownload(ctx, run, time.Now(), uploaded, ratioLimit, timeLimit); err != nil {
+		if err := s.finishDownload(ctx, run, time.Now(), uploaded); err != nil {
 			s.setEngineError(err.Error())
 		}
 	case held:
@@ -635,42 +653,28 @@ func (s *Service) persistRunNow(run *jobRun) {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	piecesDone, bits := run.store.completed()
-	uploaded := count(tor.Stats().BytesWrittenData)
-	if err := s.saveProgress(ctx, s.pool, run.job.ID, tor.BytesCompleted(), uploaded, piecesDone, bits); err != nil {
+	if err := s.saveProgress(ctx, s.pool, run.job.ID, tor.BytesCompleted(), run.uploaded(tor), piecesDone, bits,
+		run.seedSeconds(time.Now())); err != nil {
 		s.setEngineError(safeRunError(err))
 	}
 }
 
-// finishDownload moves a completed transfer into seeding or completes it under the seed policy.
-func (s *Service) finishDownload(ctx context.Context, run *jobRun, now time.Time, uploaded int64, seedRatio float64, seedMinutes int) error {
-	ratioLimit, timeLimit := seedPolicy(seedRatio, seedMinutes)
-	if ratioLimit <= 0 && timeLimit <= 0 {
-		run.tor.DisallowDataUpload()
-		run.mu.Lock()
-		run.completed = true
-		run.mu.Unlock()
-		if err := s.markCompleted(ctx, s.pool, run.job.ID, run.seedBase); err != nil {
-			return err
-		}
-		s.dropRun(run)
-		return nil
-	}
-	seeding := !run.seedingAt.IsZero()
-	if !seeding {
-		run.seedingAt = now
-		run.mu.Lock()
-		run.job.Status = statusSeeding
-		run.mu.Unlock()
-		return s.markSeeding(ctx, s.pool, run.job.ID, now)
-	}
-	elapsed := run.seedBase + int64(now.Sub(run.seedingAt).Seconds())
-	ratio := 0.0
-	if run.tor.Length() > 0 {
-		ratio = float64(uploaded) / float64(run.tor.Length())
-	}
-	reached := (ratioLimit > 0 && ratio >= ratioLimit) || (timeLimit > 0 && elapsed >= int64(timeLimit)*60)
-	if !reached {
+// finishDownload keeps a completed transfer seeding until its seed rule is met, then completes it.
+func (s *Service) finishDownload(ctx context.Context, run *jobRun, now time.Time, uploaded int64) error {
+	job := run.snapshot().Job
+	s.applySeedRule(&job)
+	elapsed := run.seedSeconds(now)
+	if !seedingDone(job, ratioOf(uploaded, run.tor.Length()), elapsed) {
 		run.tor.AllowDataUpload()
+		run.mu.Lock()
+		starting := run.seedingAt.IsZero()
+		if starting {
+			run.seedingAt, run.job.Status = now, statusSeeding
+		}
+		run.mu.Unlock()
+		if starting {
+			return s.markSeeding(ctx, s.pool, run.job.ID, now)
+		}
 		return nil
 	}
 	run.tor.DisallowDataUpload()
@@ -713,7 +717,7 @@ func (s *Service) persistProgress(ctx context.Context, run *jobRun, bytesDone, u
 	run.job.BytesDone, run.job.Uploaded, run.job.PiecesDone = bytesDone, uploaded, piecesDone
 	run.job.UpdatedAt = time.Now()
 	run.mu.Unlock()
-	return s.saveProgress(ctx, s.pool, run.job.ID, bytesDone, uploaded, piecesDone, bits)
+	return s.saveProgress(ctx, s.pool, run.job.ID, bytesDone, uploaded, piecesDone, bits, run.seedSeconds(time.Now()))
 }
 
 // setEngineStatus records an engine-driven transition; a concurrent pause or cancel always wins.

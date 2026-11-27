@@ -35,8 +35,12 @@ type Service struct {
 	root      string
 	testing   bool
 
-	configMu sync.RWMutex
-	cfg      Settings
+	configMu     sync.RWMutex
+	cfg          Settings
+	sourceLimits map[string]seedLimits
+
+	feedMu sync.Mutex
+	feed   cachedFeed
 
 	engineMu      sync.Mutex
 	publicClient  *torrent.Client
@@ -118,6 +122,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, er
 		cfg = Settings{
 			ListenPort: defaultListenPort, DHTEnabled: true, PEXEnabled: true,
 			MaxActiveJobs: 3, SeedRatioLimit: 1,
+			PrivateSeedRatio: defaultPrivateSeedRatio, PrivateSeedMinutes: defaultPrivateSeedMinutes,
 		}
 		if options.ListenPort > 0 && options.ListenPort <= 65535 {
 			cfg.ListenPort = options.ListenPort
@@ -125,6 +130,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, er
 	}
 	service.cfg = cfg
 	service.applyRuntimeSettings(cfg)
+	if err := service.loadSourceLimits(ctx); err != nil {
+		return nil, err
+	}
 	return service, nil
 }
 
@@ -139,6 +147,10 @@ func (s *Service) Start(ctx context.Context) {
 	s.cancelMu.Lock()
 	s.cancel = cancel
 	s.cancelMu.Unlock()
+	// Transfers and seeding interrupted by the previous exit start again instead of staying idle.
+	if err := s.requeueRunning(runCtx, s.pool); err != nil {
+		s.setEngineError(err.Error())
+	}
 	if err := s.resumeProcessing(runCtx, s.pool); err != nil {
 		s.setEngineError(err.Error())
 	}
@@ -160,13 +172,12 @@ func (s *Service) Close() {
 	ctx, cancelTimeout := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelTimeout()
 	for _, run := range s.runList() {
-		stats := run.tor.Stats()
 		if err := run.store.flush(ctx); err != nil {
 			s.setEngineError(safeRunError(err))
 		}
 		piecesDone, bits := run.store.completed()
-		_ = s.saveProgress(ctx, s.pool, run.job.ID, run.tor.BytesCompleted(),
-			count(stats.BytesWrittenData), piecesDone, bits)
+		_ = s.saveProgress(ctx, s.pool, run.job.ID, run.tor.BytesCompleted(), run.uploaded(run.tor),
+			piecesDone, bits, run.seedSeconds(time.Now()))
 		run.tor.Drop()
 	}
 	s.closeClients()
@@ -200,6 +211,7 @@ type AddInput struct {
 	Torrent   []byte
 	Filename  string
 	Source    string
+	SourceID  string
 	ReleaseID string
 	Title     string
 	// Private is a tracker-feed hint that pins the job away from DHT and PEX from the first attach.
@@ -225,6 +237,7 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Job, error) {
 	}
 	job := storedJob{}
 	job.Source = source
+	job.SourceID = strings.TrimSpace(input.SourceID)
 	job.ReleaseID = strings.TrimSpace(input.ReleaseID)
 	job.Title = strings.TrimSpace(input.Title)
 	if utf8.RuneCountInString(job.Title) > maxNameRunes || len(job.ReleaseID) > 200 {
@@ -269,8 +282,6 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Job, error) {
 	} else if !errors.Is(err, ErrNotFound) {
 		return Job{}, err
 	}
-	settings := s.Settings()
-	job.SeedRatioLimit, job.SeedTimeLimitMinutes = seedPolicy(settings.SeedRatioLimit, settings.SeedTimeLimitMinutes)
 	job.ID = rand.Text()
 	if filename := strings.TrimSpace(input.Filename); filename != "" && job.Name == "" {
 		if name := sanitizeDisplayName(filename); name != "" {
@@ -356,6 +367,7 @@ func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
 }
 
 func (s *Service) liveJob(job Job) Job {
+	s.applySeedRule(&job)
 	if job.Files == nil {
 		job.Files = []File{}
 	}
@@ -369,7 +381,7 @@ func (s *Service) liveJob(job Job) Job {
 	}
 	stats := tor.Stats()
 	job.BytesDone = tor.BytesCompleted()
-	job.Uploaded = count(stats.BytesWrittenData)
+	job.Uploaded = run.uploaded(tor)
 	// A magnet has no piece information until its metadata arrives.
 	if tor.Info() != nil {
 		if length := tor.Length(); length > 0 {
@@ -383,12 +395,8 @@ func (s *Service) liveJob(job Job) Job {
 	}
 	run.mu.Lock()
 	job.DownloadRate, job.UploadRate = int64(run.downRate), int64(run.upRate)
-	elapsed := run.seedBase
-	if !run.seedingAt.IsZero() {
-		elapsed += int64(time.Since(run.seedingAt).Seconds())
-	}
 	run.mu.Unlock()
-	job.SeedingElapsed = elapsed
+	job.SeedingElapsed = run.seedSeconds(time.Now())
 	if job.DownloadRate > 0 && job.BytesTotal > job.BytesDone {
 		job.ETASeconds = (job.BytesTotal - job.BytesDone) / job.DownloadRate
 	}
@@ -545,6 +553,11 @@ func (s *Service) pauseRun(ctx context.Context, run *jobRun) bool {
 	}
 	run.paused = true
 	run.job.Status, run.job.Error, run.job.UpdatedAt = statusPaused, "", time.Now()
+	// A paused torrent is not seeding, so its time no longer counts toward the seed time.
+	if !run.seedingAt.IsZero() {
+		run.seedBase += int64(time.Since(run.seedingAt).Seconds())
+		run.seedingAt = time.Time{}
+	}
 	run.mu.Unlock()
 	if tor := run.torrent(); tor != nil {
 		tor.DisallowDataDownload()
@@ -685,9 +698,10 @@ func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
 	return job, nil
 }
 
-func (s *Service) UpdateLimits(ctx context.Context, id string, ratio float64, minutes int) (Job, error) {
-	if ratio < 0 || ratio > 1000 || math.IsNaN(ratio) || minutes < 0 || minutes > 525_600 {
-		return Job{}, ErrInvalid
+// UpdateLimits sets a job's own seed limits; nil follows its source and then the defaults.
+func (s *Service) UpdateLimits(ctx context.Context, id string, ratio *float64, minutes *int) (Job, error) {
+	if err := validLimits(ratio, minutes); err != nil {
+		return Job{}, err
 	}
 	job, err := s.saveSeedLimits(ctx, s.pool, id, ratio, minutes)
 	if err != nil {
@@ -695,7 +709,7 @@ func (s *Service) UpdateLimits(ctx context.Context, id string, ratio float64, mi
 	}
 	if run := s.run(id); run != nil {
 		run.mu.Lock()
-		run.job.SeedRatioLimit, run.job.SeedTimeLimitMinutes = ratio, minutes
+		run.job.ratioOverride, run.job.minutesOverride = ratio, minutes
 		run.mu.Unlock()
 	}
 	return s.liveJob(job), nil

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -30,11 +31,22 @@ const (
 	searchTimeout       = 15 * time.Second
 	resultTTL           = 30 * time.Minute
 	maxCachedResults    = 2000
+	defaultMinSeeders   = 1
+	// The feed cache stays shorter than resultTTL so grabbed feed results are still resolvable.
+	feedRefresh    = 10 * time.Minute
+	feedBackoff    = 15 * time.Minute
+	feedBackoffMax = 6 * time.Hour
 )
 
+type cachedFeed struct {
+	at      time.Time
+	results []SearchResult
+}
+
 type storedSource struct {
-	source Source
-	apiKey string
+	source   Source
+	apiKey   string
+	failures int
 }
 
 type cachedResult struct {
@@ -157,34 +169,81 @@ func validateSourceInput(input SourceInput) error {
 			return invalidSource("the categories are out of range")
 		}
 	}
-	return nil
+	if input.MinSeeders != nil && (*input.MinSeeders < 0 || *input.MinSeeders > 10_000) {
+		return invalidSource("the minimum seeders must be between 0 and 10000")
+	}
+	return validLimits(input.SeedRatioLimit, input.SeedTimeLimitMinutes)
 }
 
-func (s *Service) ListSources(ctx context.Context) ([]Source, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, url, api_key, categories, enabled FROM torrent_sources
-		ORDER BY name, id`)
+const sourceColumns = `id, name, url, api_key, categories, enabled, seed_ratio_limit, seed_time_limit_minutes,
+	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error`
+
+func scanSource(row pgx.Row) (storedSource, error) {
+	var (
+		stored     storedSource
+		categories []byte
+	)
+	source := &stored.source
+	err := row.Scan(&source.ID, &source.Name, &source.URL, &stored.apiKey, &categories, &source.Enabled,
+		&source.SeedRatioLimit, &source.SeedTimeLimitMinutes, &source.MinSeeders, &source.RSSCheckedAt,
+		&source.RSSRetryAt, &stored.failures, &source.RSSError)
+	if err != nil {
+		return storedSource{}, err
+	}
+	source.APIKeyConfigured = stored.apiKey != ""
+	source.Categories = decodeCategories(categories)
+	return stored, nil
+}
+
+func (s *Service) storedSources(ctx context.Context) ([]storedSource, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+sourceColumns+` FROM torrent_sources ORDER BY name, id`)
 	if err != nil {
 		return nil, storeError("list sources", err)
 	}
 	defer rows.Close()
-	sources := make([]Source, 0)
+	sources := make([]storedSource, 0)
 	for rows.Next() {
-		var (
-			source     Source
-			apiKey     string
-			categories []byte
-		)
-		if err := rows.Scan(&source.ID, &source.Name, &source.URL, &apiKey, &categories, &source.Enabled); err != nil {
+		source, err := scanSource(rows)
+		if err != nil {
 			return nil, storeError("list sources", err)
 		}
-		source.APIKeyConfigured = apiKey != ""
-		source.Categories = decodeCategories(categories)
 		sources = append(sources, source)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, storeError("list sources", err)
 	}
 	return sources, nil
+}
+
+func (s *Service) ListSources(ctx context.Context) ([]Source, error) {
+	stored, err := s.storedSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sources := make([]Source, 0, len(stored))
+	for _, source := range stored {
+		sources = append(sources, source.source)
+	}
+	return sources, nil
+}
+
+// loadSourceLimits refreshes the per-source seed overrides that running jobs resolve against.
+func (s *Service) loadSourceLimits(ctx context.Context) error {
+	sources, err := s.storedSources(ctx)
+	if err != nil {
+		return err
+	}
+	limits := make(map[string]seedLimits, len(sources))
+	for _, source := range sources {
+		limits[source.source.ID] = seedLimits{ratio: source.source.SeedRatioLimit, minutes: source.source.SeedTimeLimitMinutes}
+	}
+	s.configMu.Lock()
+	s.sourceLimits = limits
+	s.configMu.Unlock()
+	s.feedMu.Lock()
+	s.feed = cachedFeed{}
+	s.feedMu.Unlock()
+	return nil
 }
 
 func decodeCategories(raw []byte) []int {
@@ -198,86 +257,59 @@ func decodeCategories(raw []byte) []int {
 }
 
 func (s *Service) sourceByID(ctx context.Context, id string) (storedSource, error) {
-	var (
-		source     storedSource
-		categories []byte
-	)
-	err := s.pool.QueryRow(ctx, `SELECT id, name, url, api_key, categories, enabled FROM torrent_sources WHERE id = $1`, id).
-		Scan(&source.source.ID, &source.source.Name, &source.source.URL, &source.apiKey, &categories, &source.source.Enabled)
+	source, err := scanSource(s.pool.QueryRow(ctx, `SELECT `+sourceColumns+` FROM torrent_sources WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedSource{}, ErrNotFound
 	}
 	if err != nil {
 		return storedSource{}, storeError("load source", err)
 	}
-	source.source.Categories = decodeCategories(categories)
-	source.source.APIKeyConfigured = source.apiKey != ""
 	return source, nil
 }
 
 func (s *Service) CreateSource(ctx context.Context, input SourceInput) (Source, error) {
-	if err := validateSourceInput(input); err != nil {
-		return Source{}, err
+	if input.MinSeeders == nil {
+		input.MinSeeders = new(defaultMinSeeders)
 	}
-	sourceURL, _ := validateSourceURL(input.URL)
-	encoded, err := json.Marshal(input.Categories)
-	if err != nil {
-		return Source{}, ErrInvalid
-	}
-	var (
-		source     Source
-		apiKey     string
-		categories []byte
-	)
-	err = s.pool.QueryRow(ctx, `INSERT INTO torrent_sources (id, name, url, api_key, categories, enabled)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-		RETURNING id, name, url, api_key, categories, enabled`,
-		rand.Text(), strings.TrimSpace(input.Name), sourceURL, input.APIKey, string(encoded), input.Enabled).
-		Scan(&source.ID, &source.Name, &source.URL, &apiKey, &categories, &source.Enabled)
-	if err != nil {
-		return Source{}, storeError("create source", err)
-	}
-	source.APIKeyConfigured = apiKey != ""
-	source.Categories = decodeCategories(categories)
-	return source, nil
+	return s.saveSource(ctx, `INSERT INTO torrent_sources (id, name, url, api_key, categories, enabled,
+		seed_ratio_limit, seed_time_limit_minutes, min_seeders) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)
+		RETURNING `+sourceColumns, rand.Text(), input)
 }
 
 func (s *Service) UpdateSource(ctx context.Context, id string, input SourceInput) (Source, error) {
-	if err := validateSourceInput(input); err != nil {
-		return Source{}, err
-	}
 	current, err := s.sourceByID(ctx, id)
 	if err != nil {
 		return Source{}, err
 	}
-	sourceURL, _ := validateSourceURL(input.URL)
-	apiKey := input.APIKey
-	if strings.TrimSpace(apiKey) == "" {
-		apiKey = current.apiKey
+	if strings.TrimSpace(input.APIKey) == "" {
+		input.APIKey = current.apiKey
 	}
+	if input.MinSeeders == nil {
+		input.MinSeeders = &current.source.MinSeeders
+	}
+	return s.saveSource(ctx, `UPDATE torrent_sources SET name = $2, url = $3, api_key = $4, categories = $5::jsonb,
+		enabled = $6, seed_ratio_limit = $7, seed_time_limit_minutes = $8, min_seeders = $9, updated_at = now()
+		WHERE id = $1 RETURNING `+sourceColumns, id, input)
+}
+
+func (s *Service) saveSource(ctx context.Context, statement, id string, input SourceInput) (Source, error) {
+	if err := validateSourceInput(input); err != nil {
+		return Source{}, err
+	}
+	sourceURL, _ := validateSourceURL(input.URL)
 	encoded, err := json.Marshal(input.Categories)
 	if err != nil {
 		return Source{}, ErrInvalid
 	}
-	var (
-		source     Source
-		storedKey  string
-		categories []byte
-	)
-	err = s.pool.QueryRow(ctx, `UPDATE torrent_sources SET name = $2, url = $3, api_key = $4, categories = $5::jsonb,
-		enabled = $6, updated_at = now() WHERE id = $1
-		RETURNING id, name, url, api_key, categories, enabled`,
-		id, strings.TrimSpace(input.Name), sourceURL, apiKey, string(encoded), input.Enabled).
-		Scan(&source.ID, &source.Name, &source.URL, &storedKey, &categories, &source.Enabled)
+	saved, err := scanSource(s.pool.QueryRow(ctx, statement, id, strings.TrimSpace(input.Name), sourceURL,
+		input.APIKey, string(encoded), input.Enabled, input.SeedRatioLimit, input.SeedTimeLimitMinutes, *input.MinSeeders))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Source{}, ErrNotFound
 	}
 	if err != nil {
-		return Source{}, storeError("update source", err)
+		return Source{}, storeError("save source", err)
 	}
-	source.APIKeyConfigured = storedKey != ""
-	source.Categories = decodeCategories(categories)
-	return source, nil
+	return saved.source, s.loadSourceLimits(ctx)
 }
 
 func (s *Service) DeleteSource(ctx context.Context, id string) error {
@@ -288,7 +320,7 @@ func (s *Service) DeleteSource(ctx context.Context, id string) error {
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return s.loadSourceLimits(ctx)
 }
 
 func (s *Service) TestSource(ctx context.Context, id string) (SourceTest, error) {
@@ -307,55 +339,146 @@ func (s *Service) TestSource(ctx context.Context, id string) (SourceTest, error)
 	return SourceTest{OK: true, Caps: caps.available()}, nil
 }
 
+// Search queries the enabled sources and shows every result, so people judge the seeders themselves.
 func (s *Service) Search(ctx context.Context, query, sourceID string) (SearchResponse, error) {
+	return s.search(ctx, query, sourceID, false)
+}
+
+// MediaSearch backs movie, TV and music acquisition and drops results below each source's minimum seeders.
+func (s *Service) MediaSearch(ctx context.Context, query string) (SearchResponse, error) {
+	return s.search(ctx, query, "", true)
+}
+
+func (s *Service) search(ctx context.Context, query, sourceID string, automatic bool) (SearchResponse, error) {
 	query = strings.TrimSpace(query)
 	if query == "" || utf8.RuneCountInString(query) > 200 {
 		return SearchResponse{}, ErrInvalid
 	}
-	sources, err := s.ListSources(ctx)
+	sources, err := s.enabledSources(ctx, sourceID)
 	if err != nil {
 		return SearchResponse{}, err
 	}
-	selected := make([]Source, 0, len(sources))
-	for _, source := range sources {
-		if !source.Enabled || (sourceID != "" && source.ID != sourceID) {
-			continue
+	return fanOut(sources, func(source storedSource) ([]SearchResult, error) {
+		results, err := s.searchSource(ctx, source, query)
+		if automatic {
+			results = seeded(results, source.source.MinSeeders)
 		}
-		selected = append(selected, source)
+		return results, err
+	}), nil
+}
+
+// Feed returns recent releases from every enabled source for automatic grabs; each failing source backs off on its own.
+func (s *Service) Feed(ctx context.Context) ([]SearchResult, error) {
+	s.feedMu.Lock()
+	defer s.feedMu.Unlock()
+	if !s.feed.at.IsZero() && time.Since(s.feed.at) < feedRefresh {
+		return s.feed.results, nil
+	}
+	sources, err := s.enabledSources(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	due := make([]storedSource, 0, len(sources))
+	for _, source := range sources {
+		if source.source.RSSRetryAt == nil || !now.Before(*source.source.RSSRetryAt) {
+			due = append(due, source)
+		}
+	}
+	response := fanOut(due, func(source storedSource) ([]SearchResult, error) {
+		results, err := s.searchSource(ctx, source, "")
+		s.recordFeed(ctx, source, err)
+		return seeded(results, source.source.MinSeeders), err
+	})
+	s.feed = cachedFeed{at: now, results: response.Results}
+	if len(response.Results) == 0 && len(response.Errors) > 0 {
+		return nil, fmt.Errorf("torrent RSS failed: %s: %s", response.Errors[0].Source, response.Errors[0].Error)
+	}
+	return response.Results, nil
+}
+
+// recordFeed keeps each source's RSS health and backoff in the database so restarts honour it.
+func (s *Service) recordFeed(ctx context.Context, source storedSource, cause error) {
+	var err error
+	if cause == nil {
+		_, err = s.pool.Exec(ctx, `UPDATE torrent_sources SET rss_checked_at = now(), rss_retry_at = NULL,
+			rss_failures = 0, rss_error = '' WHERE id = $1`, source.source.ID)
+	} else {
+		failures := source.failures + 1
+		_, err = s.pool.Exec(ctx, `UPDATE torrent_sources SET rss_checked_at = now(),
+			rss_retry_at = now() + make_interval(secs => $2), rss_failures = $3, rss_error = $4 WHERE id = $1`,
+			source.source.ID, feedDelay(failures, cause).Seconds(), failures, cause.Error())
+	}
+	if err != nil {
+		s.setEngineError(storeError("record source feed", err).Error())
+	}
+}
+
+// feedDelay doubles from 15 minutes up to 6 hours, or longer when the source sent Retry-After.
+func feedDelay(failures int, cause error) time.Duration {
+	delay := min(feedBackoff<<min(max(failures-1, 0), 5), feedBackoffMax)
+	var status statusError
+	if errors.As(cause, &status) && status.retryAfter > delay {
+		delay = min(status.retryAfter, 24*time.Hour)
+	}
+	return delay
+}
+
+// seeded drops results below a minimum; results without a seeder count are kept.
+func seeded(results []SearchResult, minimum int) []SearchResult {
+	kept := make([]SearchResult, 0, len(results))
+	for _, result := range results {
+		if result.Seeders < 0 || result.Seeders >= minimum {
+			kept = append(kept, result)
+		}
+	}
+	return kept
+}
+
+func (s *Service) enabledSources(ctx context.Context, sourceID string) ([]storedSource, error) {
+	sources, err := s.storedSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	selected := make([]storedSource, 0, len(sources))
+	for _, source := range sources {
+		if source.source.Enabled && (sourceID == "" || source.source.ID == sourceID) {
+			selected = append(selected, source)
+		}
 	}
 	if len(selected) == 0 {
-		return SearchResponse{}, ErrNotConfigured
+		return nil, ErrNotConfigured
 	}
+	return selected, nil
+}
+
+// fanOut queries sources in parallel and reports each failure under the source's name.
+func fanOut(sources []storedSource, query func(storedSource) ([]SearchResult, error)) SearchResponse {
 	response := SearchResponse{Results: []SearchResult{}}
 	var mu sync.Mutex
 	var wait sync.WaitGroup
-	for _, source := range selected {
-		wait.Add(1)
-		go func(source Source) {
-			defer wait.Done()
-			stored, err := s.sourceByID(ctx, source.ID)
-			if err != nil {
-				mu.Lock()
-				response.Errors = append(response.Errors, SearchError{Source: source.Name, Error: "the source is no longer available"})
-				mu.Unlock()
-				return
-			}
-			results, err := s.searchSource(ctx, stored, query)
+	for _, source := range sources {
+		wait.Go(func() {
+			results, err := query(source)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				response.Errors = append(response.Errors, SearchError{Source: source.Name, Error: err.Error()})
+				response.Errors = append(response.Errors, SearchError{Source: source.source.Name, Error: err.Error()})
 				return
 			}
 			response.Results = append(response.Results, results...)
-		}(source)
+		})
 	}
 	wait.Wait()
-	return response, nil
+	return response
 }
 
 func (s *Service) searchSource(ctx context.Context, source storedSource, query string) ([]SearchResult, error) {
-	params := url.Values{"t": {"search"}, "q": {query}, "limit": {"100"}}
+	params := url.Values{"t": {"search"}, "limit": {"100"}}
+	// An empty query asks the indexer for its recent releases, which is how Torznab serves RSS.
+	if query != "" {
+		params.Set("q", query)
+	}
 	if len(source.source.Categories) > 0 {
 		ids := make([]string, 0, len(source.source.Categories))
 		for _, category := range source.source.Categories {
@@ -442,7 +565,7 @@ func (s *Service) AddFromResult(ctx context.Context, sourceID, resultID, title s
 		if entry.magnet == "" {
 			return Job{}, ErrNotConfigured
 		}
-		return s.Add(ctx, AddInput{Magnet: entry.magnet, Source: sourceTorznab, ReleaseID: resultID,
+		return s.Add(ctx, AddInput{Magnet: entry.magnet, Source: sourceTorznab, SourceID: sourceID, ReleaseID: resultID,
 			Private: entry.private, Title: firstNonEmpty(title, entry.title)})
 	}
 	body, err := s.fetch(ctx, source, entry.url)
@@ -452,7 +575,7 @@ func (s *Service) AddFromResult(ctx context.Context, sourceID, resultID, title s
 	if _, _, err := loadMetainfo(body); err != nil {
 		return Job{}, err
 	}
-	return s.Add(ctx, AddInput{Torrent: body, Source: sourceTorznab, ReleaseID: resultID,
+	return s.Add(ctx, AddInput{Torrent: body, Source: sourceTorznab, SourceID: sourceID, ReleaseID: resultID,
 		Private: entry.private, Title: firstNonEmpty(title, entry.title)})
 }
 
@@ -494,7 +617,7 @@ func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, redactError(errors.New("the source returned an unexpected status"), source.apiKey)
+		return nil, statusError{code: response.StatusCode, retryAfter: retryAfter(response.Header.Get("Retry-After"))}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxFeedBytes+1))
 	if err != nil {
@@ -504,6 +627,24 @@ func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string)
 		return nil, errors.New("the source response is too large")
 	}
 	return body, nil
+}
+
+// statusError reports an unexpected HTTP status and the wait a rate-limited source asked for.
+type statusError struct {
+	code       int
+	retryAfter time.Duration
+}
+
+func (e statusError) Error() string { return fmt.Sprintf("the source returned HTTP %d", e.code) }
+
+func retryAfter(header string) time.Duration {
+	if seconds, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return time.Until(at)
+	}
+	return 0
 }
 
 // redactError makes sure a configured API key never reaches clients or logs.

@@ -67,8 +67,11 @@ type Job struct {
 	PiecesDone           int         `json:"piecesDone"`
 	PiecesTotal          int         `json:"piecesTotal"`
 	ETASeconds           int64       `json:"etaSeconds"`
+	SourceID             string      `json:"sourceId,omitempty"`
 	SeedRatioLimit       float64     `json:"seedRatioLimit"`
 	SeedTimeLimitMinutes int         `json:"seedTimeLimitMinutes"`
+	SeedRule             string      `json:"seedRule"`
+	SeedLimitsFrom       string      `json:"seedLimitsFrom"`
 	SeedingElapsed       int64       `json:"seedingElapsedSeconds"`
 	AddedAt              time.Time   `json:"addedAt"`
 	UpdatedAt            time.Time   `json:"updatedAt"`
@@ -76,6 +79,10 @@ type Job struct {
 	Error                string      `json:"error,omitempty"`
 	Files                []File      `json:"files"`
 	Processing           *Processing `json:"processing,omitempty"`
+
+	// The job's own seed limits; nil follows its source and then the defaults.
+	ratioOverride   *float64
+	minutesOverride *int
 }
 
 type Peer struct {
@@ -121,15 +128,25 @@ type Source struct {
 	Enabled          bool     `json:"enabled"`
 	APIKeyConfigured bool     `json:"apiKeyConfigured"`
 	Caps             []string `json:"caps,omitempty"`
+	// Seed limit overrides for torrents from this source; nil follows the defaults.
+	SeedRatioLimit       *float64   `json:"seedRatioLimit"`
+	SeedTimeLimitMinutes *int       `json:"seedTimeLimitMinutes"`
+	MinSeeders           int        `json:"minSeeders"`
+	RSSCheckedAt         *time.Time `json:"rssCheckedAt,omitempty"`
+	RSSRetryAt           *time.Time `json:"rssRetryAt,omitempty"`
+	RSSError             string     `json:"rssError,omitempty"`
 }
 
-// SourceInput carries a Torznab source; an empty APIKey keeps the stored key.
+// SourceInput carries a Torznab source; an empty APIKey keeps the stored key and a nil MinSeeders keeps the stored minimum.
 type SourceInput struct {
-	Name       string
-	URL        string
-	APIKey     string
-	Categories []int
-	Enabled    bool
+	Name                 string
+	URL                  string
+	APIKey               string
+	Categories           []int
+	Enabled              bool
+	SeedRatioLimit       *float64
+	SeedTimeLimitMinutes *int
+	MinSeeders           *int
 }
 
 type SourceTest struct {
@@ -148,6 +165,8 @@ type Settings struct {
 	UploadLimitKBps      int     `json:"uploadLimitKBps"`
 	SeedRatioLimit       float64 `json:"seedRatioLimit"`
 	SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
+	PrivateSeedRatio     float64 `json:"privateSeedRatioLimit"`
+	PrivateSeedMinutes   int     `json:"privateSeedTimeLimitMinutes"`
 	RestartRequired      bool    `json:"restartRequired,omitempty"`
 }
 
@@ -160,6 +179,9 @@ type SettingsUpdate struct {
 	UploadLimitKBps      int
 	SeedRatioLimit       float64
 	SeedTimeLimitMinutes int
+	// Nil keeps the stored private-tracker rule so callers unaware of it never weaken it.
+	PrivateSeedRatio   *float64
+	PrivateSeedMinutes *int
 }
 
 type Health struct {

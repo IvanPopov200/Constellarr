@@ -1,0 +1,106 @@
+package torrents
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	directory := t.TempDir()
+	service, err := New(ctx, pool, Options{Directory: directory, Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracker, err := service.CreateSource(ctx, SourceInput{Name: "Tracker", URL: "http://127.0.0.1:9/api", Enabled: true,
+		SeedRatioLimit: new(0.0), SeedTimeLimitMinutes: new(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(name string, private bool, sourceID string, uploaded, seeded int64) Job {
+		files := map[string]string{name: name + " bytes"}
+		torrentBytes, pieces, hash := processingTorrent(t, files)
+		job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: sourceFile, Private: private, SourceID: sourceID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifiedPayload(t, service, job.ID, hash, pieces, files)
+		// Upload and seed time from an earlier session must count toward the rule.
+		if _, err := pool.Exec(ctx, `UPDATE torrent_jobs SET uploaded = $2, seeding_seconds = $3 WHERE id = $1`,
+			job.ID, uploaded, seeded); err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	public := add("public.mkv", false, "", 1000, 0)
+	private := add("private.mkv", true, "", 1000, 0)
+	fromTracker := add("tracker.mkv", true, tracker.ID, 0, 58)
+
+	service.Start(ctx)
+	t.Cleanup(service.Close)
+	waitUntil(t, 15*time.Second, "the public torrent to reach its stored ratio", func() bool {
+		return loadJob(t, service, public.ID).Status == statusCompleted
+	})
+	waitUntil(t, 15*time.Second, "the tracker torrent to reach the source's seed time", func() bool {
+		return loadJob(t, service, fromTracker.ID).Status == statusCompleted
+	})
+	if job := loadJob(t, service, fromTracker.ID); job.SeedLimitsFrom != "source" || job.SeedRule != seedBoth || job.SeedingElapsed < 60 {
+		t.Fatalf("the source override must decide the tracker torrent: %+v", job)
+	}
+	seeding := loadJob(t, service, private.ID)
+	if seeding.Status != statusSeeding || seeding.SeedRule != seedBoth || seeding.Ratio < 1 ||
+		seeding.SeedTimeLimitMinutes != defaultPrivateSeedMinutes || seeding.SeedLimitsFrom != "default" {
+		t.Fatalf("a private torrent past its ratio must keep seeding until the seed time: %+v", seeding)
+	}
+
+	if _, err := service.Pause(ctx, private.ID); err != nil {
+		t.Fatal(err)
+	}
+	paused := loadJob(t, service, private.ID).SeedingElapsed
+	time.Sleep(1500 * time.Millisecond)
+	if elapsed := loadJob(t, service, private.ID).SeedingElapsed; elapsed != paused {
+		t.Fatalf("paused time counted as seeding: %d then %d", paused, elapsed)
+	}
+	if _, err := service.Resume(ctx, private.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 10*time.Second, "the private torrent to seed for two more seconds", func() bool {
+		job := loadJob(t, service, private.ID)
+		return job.Status == statusSeeding && job.SeedingElapsed >= paused+2
+	})
+
+	service.Close()
+	var uploaded, seconds int64
+	if err := pool.QueryRow(ctx, `SELECT uploaded, seeding_seconds FROM torrent_jobs WHERE id = $1`, private.ID).
+		Scan(&uploaded, &seconds); err != nil {
+		t.Fatal(err)
+	}
+	if uploaded != 1000 || seconds < paused+2 {
+		t.Fatalf("a restart must keep the upload and seed time, got %d bytes and %d s", uploaded, seconds)
+	}
+	restarted, err := New(ctx, pool, Options{Directory: directory, Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.Start(ctx)
+	t.Cleanup(restarted.Close)
+	waitUntil(t, 15*time.Second, "the private torrent to resume seeding where it stopped", func() bool {
+		job := loadJob(t, restarted, private.ID)
+		return restarted.run(private.ID) != nil && job.Status == statusSeeding && job.SeedingElapsed >= seconds
+	})
+
+	// The torrent's own limits win; zero for both is an explicit choice to stop.
+	stopped, err := restarted.UpdateLimits(ctx, private.ID, new(0.0), new(0))
+	if err != nil || stopped.SeedLimitsFrom != "torrent" {
+		t.Fatalf("own limits = %+v, %v", stopped, err)
+	}
+	waitUntil(t, 10*time.Second, "explicit limits to stop seeding", func() bool {
+		return loadJob(t, restarted, private.ID).Status == statusCompleted
+	})
+	inherited, err := restarted.UpdateLimits(ctx, private.ID, nil, nil)
+	if err != nil || inherited.SeedLimitsFrom != "default" || inherited.SeedTimeLimitMinutes != defaultPrivateSeedMinutes {
+		t.Fatalf("clearing the limits must follow the defaults again: %+v, %v", inherited, err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -108,8 +109,13 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if migrations != len(files) || version != len(files) {
-		t.Fatalf("schema_migrations has %d rows and version %d, want migrations 1-%d applied once", migrations, version, len(files))
+	// Workstreams reserve migration numbers, so the newest version can be above the file count.
+	latest, err := strconv.Atoi(strings.SplitN(filepath.Base(files[len(files)-1]), "_", 2)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrations != len(files) || version != latest {
+		t.Fatalf("schema_migrations has %d rows and version %d, want %d migrations up to %d applied once", migrations, version, len(files), latest)
 	}
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM downloads LIMIT 1`); err != nil {
 		t.Fatalf("downloads table is missing: %v", err)
