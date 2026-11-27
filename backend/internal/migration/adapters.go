@@ -850,7 +850,13 @@ type transmissionTorrent struct {
 	LeftUntilDone int64    `json:"leftUntilDone"`
 	AddedDate     int64    `json:"addedDate"`
 	IsFinished    bool     `json:"isFinished"`
-	Trackers      []struct {
+	IsPrivate     bool     `json:"isPrivate"`
+	// Mode 1 means the torrent has its own limit; 0 follows the session and 2 is unlimited.
+	SeedRatioMode  int     `json:"seedRatioMode"`
+	SeedRatioLimit float64 `json:"seedRatioLimit"`
+	SeedIdleMode   int     `json:"seedIdleMode"`
+	SeedIdleLimit  int     `json:"seedIdleLimit"`
+	Trackers       []struct {
 		Announce string `json:"announce"`
 	} `json:"trackers"`
 	Files []struct {
@@ -893,7 +899,7 @@ func (s *Service) discoverTransmission(ctx context.Context, connection Connectio
 		"arguments": map[string]any{"fields": []string{
 			"id", "name", "hashString", "magnetLink", "status", "percentDone", "downloadDir", "labels",
 			"rateDownload", "uploadRatio", "totalSize", "leftUntilDone", "addedDate", "isFinished",
-			"trackers", "files",
+			"trackers", "files", "isPrivate", "seedRatioMode", "seedRatioLimit", "seedIdleMode", "seedIdleLimit",
 		}},
 	}, &torrents); err != nil {
 		return snapshot{}, providerSecrets{}, err
@@ -917,6 +923,13 @@ func (s *Service) discoverTransmission(ctx context.Context, connection Connectio
 			PercentDone: torrent.PercentDone, DownloadDir: torrent.DownloadDir, Labels: torrent.Labels,
 			BytesDone: torrent.TotalSize - torrent.LeftUntilDone, TotalSize: torrent.TotalSize,
 			UploadRatio: torrent.UploadRatio, AddedAt: time.Unix(torrent.AddedDate, 0).UTC(), Finished: torrent.IsFinished,
+			Private: torrent.IsPrivate,
+		}
+		if torrent.SeedRatioMode == 1 {
+			transfer.SeedRatioLimit = &torrent.SeedRatioLimit
+		}
+		if torrent.SeedIdleMode == 1 {
+			transfer.SeedIdleMinutes = &torrent.SeedIdleLimit
 		}
 		for _, label := range torrent.Labels {
 			labels[label] = true

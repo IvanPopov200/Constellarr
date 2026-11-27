@@ -413,12 +413,14 @@ func transmissionFixture(t *testing.T, calls *atomic.Int64) string {
 				"dht-enabled":true,"pex-enabled":false,"download-queue-size":5}}`))
 		case "torrent-get":
 			fmt.Fprintf(w, `{"result":"success","arguments":{"torrents":[
-				{"id":1,"name":"Example.Release","hashString":"%s","magnetLink":"magnet:?xt=urn:btih:%s&dn=Example.Release","status":6,"percentDone":1,
+				{"id":1,"name":"Example.Release","hashString":"%s","magnetLink":"magnet:?xt=urn:btih:%s&dn=Example.Release&tr=https%%3A%%2F%%2Ftracker.example%%2Fannounce","status":6,"percentDone":1,
 				 "downloadDir":"/downloads","labels":["tv"],"totalSize":64,"leftUntilDone":0,"addedDate":1700000000,"isFinished":true,
+				 "isPrivate":true,"seedRatioMode":1,"seedRatioLimit":3.5,"seedIdleMode":0,"seedIdleLimit":10,
 				 "trackers":[{"announce":"https://tracker.example/announce?passkey=secret-passkey"}],
 				 "files":[{"name":"Example.Release/file.mkv","length":64,"bytesCompleted":64}]},
 				{"id":2,"name":"Partial.Release","hashString":"%s","magnetLink":"magnet:?xt=urn:btih:%s&dn=Partial.Release","status":4,"percentDone":0.25,
 				 "downloadDir":"/downloads","labels":["tv"],"totalSize":100,"leftUntilDone":75,"addedDate":1700000100,"isFinished":false,
+				 "seedRatioMode":2,"seedRatioLimit":9,"seedIdleMode":1,"seedIdleLimit":90,
 				 "trackers":[],"files":[{"name":"Partial.Release/missing.mkv","length":100,"bytesCompleted":25}]}]}}`, completeHash, completeHash, partialHash, partialHash)
 		default:
 			http.Error(w, "unknown method", http.StatusBadRequest)
@@ -749,6 +751,17 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	if paused != 2 {
 		t.Fatalf("imported torrents must start paused: %+v", jobs)
+	}
+	// Each torrent keeps the limits Transmission set on it; the rest follow Constellarr's rule for its privacy.
+	for _, job := range jobs {
+		want := torrents.Job{Private: true, SeedRule: "both", SeedRatioLimit: 3.5, SeedTimeLimitMinutes: 14 * 24 * 60}
+		if job.InfoHash == partialHash {
+			want = torrents.Job{SeedRule: "either", SeedRatioLimit: 2, SeedTimeLimitMinutes: 90}
+		}
+		if job.Private != want.Private || job.SeedRule != want.SeedRule || job.SeedRatioLimit != want.SeedRatioLimit ||
+			job.SeedTimeLimitMinutes != want.SeedTimeLimitMinutes || job.SeedLimitsFrom != "torrent" {
+			t.Fatalf("Transmission seed limits were not kept for %s: %+v", job.Name, job)
+		}
 	}
 	placed := filepath.Join(env.directory, "torrents", completeHash, "Example.Release", "file.mkv")
 	if info, err := os.Stat(placed); err != nil || info.Size() != 64 {

@@ -1469,6 +1469,11 @@ func (s *Service) applyTorrentJob(ctx context.Context, plan *Plan, item PlanItem
 		if _, err := s.torrents.Pause(ctx, existing.ID); err != nil && !errors.Is(err, torrents.ErrConflict) {
 			return itemFailed, err.Error()
 		}
+		if note, err := s.keepSeedLimits(ctx, existing.ID, transfer); err != nil {
+			return itemFailed, err.Error()
+		} else if note != "" {
+			return itemDone, fmt.Sprintf("already imported as %s (left paused); %s", existing.Status, note)
+		}
 		return itemDone, fmt.Sprintf("already imported as %s (left paused)", existing.Status)
 	}
 	message := "imported paused; it will download again when resumed"
@@ -1490,8 +1495,10 @@ func (s *Service) applyTorrentJob(ctx context.Context, plan *Plan, item PlanItem
 			message = "imported paused; no existing data was found locally"
 		}
 	}
+	// Transmission's private flag keeps the job off DHT and PEX and under the private-tracker seed rule.
 	job, err := s.torrents.Add(ctx, torrents.AddInput{
 		Magnet: magnet, Source: "magnet", ReleaseID: "transmission:" + strings.ToLower(transfer.Hash), Title: transfer.Name,
+		Private: transfer.Private,
 	})
 	if err != nil {
 		return itemFailed, err.Error()
@@ -1499,7 +1506,26 @@ func (s *Service) applyTorrentJob(ctx context.Context, plan *Plan, item PlanItem
 	if _, err := s.torrents.Pause(ctx, job.ID); err != nil && !errors.Is(err, torrents.ErrConflict) {
 		return itemFailed, "the torrent was added but could not be paused: " + err.Error()
 	}
+	note, err := s.keepSeedLimits(ctx, job.ID, transfer)
+	if err != nil {
+		return itemFailed, "the torrent was added but its seed limits could not be kept: " + err.Error()
+	}
+	if note != "" {
+		message += "; " + note
+	}
 	return itemDone, message
+}
+
+// keepSeedLimits copies a torrent's own Transmission limits; the idle limit becomes the seed time, as for the session settings.
+func (s *Service) keepSeedLimits(ctx context.Context, id string, transfer TorrentTransfer) (string, error) {
+	if transfer.SeedRatioLimit == nil && transfer.SeedIdleMinutes == nil {
+		return "", nil
+	}
+	job, err := s.torrents.UpdateLimits(ctx, id, transfer.SeedRatioLimit, transfer.SeedIdleMinutes)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("kept its own seed limits (ratio %g, %d min)", job.SeedRatioLimit, job.SeedTimeLimitMinutes), nil
 }
 
 type reuseResult struct {
