@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 )
 
 const (
@@ -1310,4 +1312,60 @@ func yearString(year int) string {
 		return ""
 	}
 	return strconv.Itoa(year)
+}
+
+// AdoptFile is one existing track file that a migration registers where it already is.
+type AdoptFile struct {
+	Path        string
+	Format      string
+	BitrateKbps int
+	Disc        int
+	Number      int
+}
+
+// Adopt registers existing album files at their current paths: no rename, link, copy, move, or tag change.
+func (s *Service) Adopt(ctx context.Context, albumID, rootID string, adopted []AdoptFile) (Album, error) {
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return Album{}, err
+	}
+	root, ok := rootByID(cfg, rootID)
+	if !ok {
+		return Album{}, fmt.Errorf("%w: the root folder is not configured", ErrInvalid)
+	}
+	now := time.Now().UTC()
+	files := make([]File, 0, len(adopted))
+	for _, item := range adopted {
+		found, err := library.Adopt(root.Path, item.Path)
+		if err != nil {
+			return Album{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		format := firstNonEmpty(item.Format, formatFromExtension(found.Path))
+		files = append(files, File{
+			RootID: root.ID, Path: found.Path, Size: found.Size, Format: format, BitrateKbps: item.BitrateKbps,
+			Lossless: losslessFormats[format], Disc: item.Disc, Number: item.Number, ImportedAt: now,
+		})
+	}
+	err = s.withAlbumLock(ctx, albumID, func(ctx context.Context) error {
+		album, err := s.Store.Album(ctx, albumID)
+		if err != nil {
+			return err
+		}
+		profile, _ := profileByID(cfg, album.ProfileID)
+		for index := range files {
+			files[index].Score, _ = fileQuality(profile, files[index].Format, files[index].BitrateKbps, files[index].Lossless)
+		}
+		if err := s.Store.PatchAlbumData(ctx, album.ID, map[string]any{"files": mergePublished(album.Files, files), "error": ""}); err != nil {
+			return err
+		}
+		_ = s.Store.Event(ctx, album.ID, album.ArtistID, "imported", fmt.Sprintf("Registered %d existing file(s) in place", len(files)))
+		return nil
+	})
+	if errors.Is(err, errAlbumBusy) {
+		return Album{}, ErrConflict
+	}
+	if err != nil {
+		return Album{}, err
+	}
+	return s.Album(ctx, albumID)
 }

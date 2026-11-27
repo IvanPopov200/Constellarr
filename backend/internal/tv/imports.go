@@ -1357,6 +1357,60 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Series, error)
 	return saved, nil
 }
 
+// AdoptInput names an existing episode file that a migration registers where it already is.
+type AdoptInput struct {
+	SeriesID string
+	RootID   string
+	Path     string
+	Quality  string
+	Season   int
+	Episodes []int
+}
+
+// Adopt registers an existing episode file at its current path: no rename, link, copy, move, sidecar, or Jellyfin refresh.
+func (s *Service) Adopt(ctx context.Context, input AdoptInput) (Series, error) {
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return Series{}, err
+	}
+	root, ok := rootFor(cfg, input.RootID)
+	if !ok {
+		return Series{}, fmt.Errorf("%w: the root folder is not configured", ErrInvalid)
+	}
+	if input.Season < 0 || input.Season > maxSeason || len(input.Episodes) == 0 || len(input.Episodes) > maxEpisodeNumber {
+		return Series{}, fmt.Errorf("%w: a season and episode numbers are required", ErrInvalid)
+	}
+	file, err := library.Adopt(root.Path, input.Path)
+	if err != nil {
+		return Series{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	err = s.withSeriesLock(ctx, input.SeriesID, func(ctx context.Context) error {
+		series, err := s.Store.Get(ctx, input.SeriesID)
+		if err != nil {
+			return err
+		}
+		episodes, err := s.ensureEpisodes(ctx, series, input.Season, input.Episodes, true)
+		if err != nil {
+			return err
+		}
+		profile, _ := s.Shared.Profile(ctx, series.ProfileID)
+		item := evaluatedEpisodeFile(profile, importQuality{Quality: input.Quality}, importSource{Source: library.Source{Name: file.Path}}, file)
+		now := time.Now().UTC()
+		for _, episode := range episodes {
+			files := mergeEpisodeFiles(root, episode.Files, []evaluatedFile{item}, now)
+			if _, err := s.Store.PatchEpisode(ctx, episode.ID, map[string]any{"files": files, "error": ""}); err != nil {
+				return err
+			}
+			_ = s.Store.Event(ctx, series.ID, episode.ID, "imported", truncate("Registered the existing file "+file.Path+" in place", maxTextRunes))
+		}
+		return nil
+	})
+	if err != nil {
+		return Series{}, err
+	}
+	return s.Store.Get(ctx, input.SeriesID)
+}
+
 // ensureEpisodes resolves explicit season and episode numbers, adding missing catalog rows offline.
 func (s *Service) ensureEpisodes(ctx context.Context, series Series, season int, numbers []int, explicit bool) ([]Episode, error) {
 	catalog, err := s.Store.Episodes(ctx, series.ID)
