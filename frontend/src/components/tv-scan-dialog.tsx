@@ -47,7 +47,7 @@ function Prefixed({ prefix, children }: { prefix: string; children: ReactNode })
 }
 
 // The backend reports files it already owns as an error string; they are information, not failures.
-const inLibrary = (candidate: ScanCandidate) => /already in the library/i.test(candidate.error ?? '')
+const inLibrary = (candidate: ScanCandidate) => Boolean(candidate.inLibrary)
 
 export function ScanDialog({
   open,

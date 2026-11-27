@@ -166,6 +166,8 @@ export type Candidate = {
   format: string
   bitrateKbps: number
   matchedAlbumId?: string
+  // The library already owns this file or folder.
+  inLibrary?: boolean
   error?: string
 }
 

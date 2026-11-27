@@ -40,5 +40,5 @@ export function Thumb({ movie, className }: { movie: Movie; className?: string }
 }
 
 export function PosterThumb({ src, title, className }: { src?: string | null; title: string; className?: string }) {
-  return <Poster src={src} title={title} kind="movie" className={cn('aspect-[2/3] w-9 shrink-0 rounded-[5px] ring-1 ring-foreground/[0.06]', className)} />
+  return <Poster src={src} title={title} kind="movie" width={36} className={cn('aspect-[2/3] w-9 shrink-0 rounded-[5px] ring-1 ring-foreground/[0.06]', className)} />
 }

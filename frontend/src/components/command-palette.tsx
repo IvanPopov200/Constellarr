@@ -211,7 +211,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
                     className={cn('flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-3 py-1.5 text-[13.5px] pointer-coarse:min-h-11', selected ? 'bg-foreground/[0.07] text-foreground' : 'text-foreground/85')}
                   >
                     {entry.poster ? (
-                      <Poster src={entry.poster.src} title={entry.label} kind={entry.poster.kind} className="h-9 w-6 shrink-0 rounded-[4px]" />
+                      <Poster src={entry.poster.src} title={entry.label} kind={entry.poster.kind} width={24} className="h-9 w-6 shrink-0 rounded-[4px]" />
                     ) : (
                       Icon && <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                     )}

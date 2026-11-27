@@ -153,6 +153,8 @@ export type ScanCandidate = {
   imdbId: string
   quality: string
   matchedMovieId?: string
+  // The library already owns this file or folder.
+  inLibrary?: boolean
   error?: string
 }
 
