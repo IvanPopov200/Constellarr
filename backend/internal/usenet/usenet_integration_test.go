@@ -435,15 +435,16 @@ func TestDownloadSharesPrimariesAndKeepsBackupForMissingArticles(t *testing.T) {
 	for i, id := range ids {
 		all[id] = yencPart(t, "shared.mkv", content[i*100:(i+1)*100], i+1, len(ids), int64(i*100), int64(len(content)))
 	}
-	withoutLast := func() map[string][]byte {
+	firstOf := func(n int) map[string][]byte {
 		articles := map[string][]byte{}
-		for _, id := range ids[:len(ids)-1] {
+		for _, id := range ids[:n] {
 			articles[id] = all[id]
 		}
 		return articles
 	}
-	plain := newFakeNNTP(t, nil, "127.0.0.1:0", "plain-user", "plain-pass", withoutLast())
-	secure := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "tls-user", "tls-pass", withoutLast())
+	// Only the secure primary has s7 and only the backup has s8.
+	plain := newFakeNNTP(t, nil, "127.0.0.1:0", "plain-user", "plain-pass", firstOf(len(ids)-2))
+	secure := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "tls-user", "tls-pass", firstOf(len(ids)-1))
 	block := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "block-user", "block-pass", all)
 	plain.delay, secure.delay = 20*time.Millisecond, 20*time.Millisecond
 	plainServer := testServer(plain, 1)
@@ -460,13 +461,16 @@ func TestDownloadSharesPrimariesAndKeepsBackupForMissingArticles(t *testing.T) {
 		t.Fatalf("assembled file differs: %v", err)
 	}
 	served := func(host *fakeNNTP) (total int) {
-		for _, id := range ids[:len(ids)-1] {
+		for _, id := range ids[:len(ids)-2] {
 			total += host.fetchCount(id)
 		}
 		return total
 	}
-	if served(plain) == 0 || served(secure) == 0 || served(plain)+served(secure) != len(ids)-1 {
-		t.Fatalf("primaries served %d and %d of %d articles, want both to share the work", served(plain), served(secure), len(ids)-1)
+	if served(plain) == 0 || served(secure) == 0 || served(plain)+served(secure) != len(ids)-2 {
+		t.Fatalf("primaries served %d and %d of %d articles, want both to share the work", served(plain), served(secure), len(ids)-2)
+	}
+	if secure.fetchCount(ids[len(ids)-2]) != 1 || block.fetchCount(ids[len(ids)-2]) != 0 {
+		t.Fatal("an article missing on one primary was not taken from the other primary before the backup")
 	}
 	if served(block) != 0 || block.fetchCount(ids[len(ids)-1]) != 1 {
 		t.Fatalf("backup fetched %d available and %d missing articles, want only the missing one", served(block), block.fetchCount(ids[len(ids)-1]))
