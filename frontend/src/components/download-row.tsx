@@ -117,13 +117,15 @@ export function StageMeta({ stage, tone, parts }: { stage?: string; tone: Tone; 
   )
 }
 
-// One transfer: name, a thin progress bar while it runs, a meta line with figures, and trailing actions.
+// One transfer: optional artwork, name and secondary line, a thin progress bar while it runs, a meta line with figures, and trailing actions.
 // The whole row opens details (a sheet via onOpen, or an inline panel via details); actions stay independently clickable.
 // The action column has a minimum width so figures line up between rows with different actions; phones drop it when empty.
 export function TransferRow({
   id,
   label,
   title,
+  subtitle,
+  poster,
   meta,
   figure,
   progress,
@@ -135,6 +137,9 @@ export function TransferRow({
   id: string
   label: string
   title: ReactNode
+  subtitle?: ReactNode
+  // Stays clickable above the row's open button, so it can link elsewhere.
+  poster?: ReactNode
   meta: ReactNode
   figure?: ReactNode
   progress?: { value: number | null; tone?: ComponentProps<typeof ProgressBar>['tone'] }
@@ -159,8 +164,10 @@ export function TransferRow({
         />
       )}
       <div className="pointer-events-none relative flex items-start gap-3">
+        {poster && <div className="pointer-events-auto shrink-0">{poster}</div>}
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-[14px] leading-snug font-medium [overflow-wrap:anywhere]">{title}</p>
+          {subtitle && <p className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{subtitle}</p>}
           {progress && <ProgressBar value={progress.value} tone={progress.tone} label={`${label} progress`} className="mt-2" />}
           <p className="figures mt-1.5 flow-root text-[12.5px] text-muted-foreground">
             {figure && <span className="float-right ml-4 whitespace-nowrap">{figure}</span>}

@@ -15,21 +15,25 @@ function Poster({
   kind = "movie",
   className,
   eager = false,
+  width,
 }: {
   src?: string | null
   title: string
   kind?: keyof typeof kinds
   className?: string
   eager?: boolean
+  // Rendered width in CSS pixels; local artwork is then requested at a matching thumbnail size.
+  width?: number
 }) {
+  const url = src && width && src.startsWith("/api/") ? `${src}${src.includes("?") ? "&" : "?"}w=${Math.ceil(width * 2)}` : src
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading")
-  const [shown, setShown] = useState(src)
-  if (shown !== src) {
-    setShown(src)
+  const [shown, setShown] = useState(url)
+  if (shown !== url) {
+    setShown(url)
     setState("loading")
   }
   const { icon: Icon, hue } = kinds[kind]
-  const missing = !src || state === "failed"
+  const missing = !url || state === "failed"
   return (
     <div
       className={cn("@container relative isolate overflow-hidden bg-muted", className)}
@@ -44,7 +48,7 @@ function Poster({
         <>
           {state === "loading" && <div aria-hidden="true" className="skeleton absolute inset-0" />}
           <img
-            src={src}
+            src={url}
             alt=""
             loading={eager ? "eager" : "lazy"}
             decoding="async"
