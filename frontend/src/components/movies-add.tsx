@@ -164,7 +164,7 @@ export function AddMovieDialog({
         {addError?.key === key && <p role="alert" className="mt-1 text-[12.5px] text-destructive">{addError.message}</p>}
       </div>
       {match ? (
-        <Button variant="ghost" size="sm" className="w-[92px] shrink-0" aria-label={`Open ${title}`} onClick={() => (onClose(), onOpenMovie(match.id))}>
+        <Button variant="ghost" size="sm" className="w-[92px] shrink-0" aria-label={`${addedKeys.has(key) ? 'Added' : 'In library'}: open ${title}`} onClick={() => (onClose(), onOpenMovie(match.id))}>
           {addedKeys.has(key) ? <><CheckIcon data-icon="inline-start" className="text-success" />Added</> : 'In library'}
         </Button>
       ) : (

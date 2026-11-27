@@ -143,7 +143,7 @@ function Sidebar({ route, badges, collapsed, onToggle, onSearch }: {
         <button
           type="button"
           onClick={onSearch}
-          aria-label="Search"
+          aria-label={collapsed ? 'Search' : undefined}
           aria-keyshortcuts="Meta+K Control+K"
           onMouseEnter={(event) => collapsed && setHint({ label: 'Search', top: event.currentTarget.getBoundingClientRect().top + 16 })}
           onMouseLeave={() => setHint(null)}
