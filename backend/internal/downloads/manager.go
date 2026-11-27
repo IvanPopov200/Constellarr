@@ -98,6 +98,7 @@ type Episode struct {
 }
 
 type Manager struct {
+	Schema SchemaState
 	pool   *pgxpool.Pool
 	root   string
 	policy *transferpolicy.Controller
@@ -143,7 +144,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) 
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, errors.New("downloads: the download directory could not be created")
 	}
-	if err := migrate(ctx, pool); err != nil {
+	schema, err := migrate(ctx, pool)
+	if err != nil {
 		return nil, err
 	}
 	policy, err := transferpolicy.New(ctx, pool)
@@ -159,7 +161,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{pool: pool, root: root, policy: policy, cfg: cfg, sources: sources, health: map[string]*health{}, controls: map[string]*jobControl{}, wake: make(chan struct{}, 1)}, nil
+	return &Manager{Schema: schema, pool: pool, root: root, policy: policy, cfg: cfg, sources: sources, health: map[string]*health{}, controls: map[string]*jobControl{}, wake: make(chan struct{}, 1)}, nil
 }
 
 func (m *Manager) Start(ctx context.Context) {

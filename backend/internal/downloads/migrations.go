@@ -5,7 +5,6 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"slices"
 	"sort"
 	"strconv"
@@ -25,51 +24,56 @@ const (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
-func migrate(ctx context.Context, pool *pgxpool.Pool) error {
+// SchemaState is the schema version after startup and the migrations that startup applied.
+type SchemaState struct {
+	Version int
+	Applied []int
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool) (SchemaState, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return dbError("apply migrations", err)
+		return SchemaState{}, dbError("apply migrations", err)
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLock); err != nil {
-		return dbError("apply migrations", err)
+		return SchemaState{}, dbError("apply migrations", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		return dbError("apply migrations", err)
+		return SchemaState{}, dbError("apply migrations", err)
 	}
 	// Apply every missing version, not just those above the highest, so migrations merged out of order still run.
 	rows, _ := tx.Query(ctx, `SELECT version FROM schema_migrations`)
 	applied, err := pgx.CollectRows(rows, pgx.RowTo[int])
 	if err != nil {
-		return dbError("apply migrations", err)
+		return SchemaState{}, dbError("apply migrations", err)
 	}
 	migrations, err := migrationFiles()
 	if err != nil {
-		return err
+		return SchemaState{}, err
 	}
-	appliedNow := []int{}
+	state := SchemaState{Version: migrations[len(migrations)-1].version, Applied: []int{}}
 	for _, migration := range migrations {
 		if slices.Contains(applied, migration.version) {
 			continue
 		}
 		body, err := migrationsFS.ReadFile("migrations/" + migration.name)
 		if err != nil {
-			return fmt.Errorf("downloads: read migration %s: %w", migration.name, err)
+			return SchemaState{}, fmt.Errorf("downloads: read migration %s: %w", migration.name, err)
 		}
 		if _, err := tx.Exec(ctx, string(body)); err != nil {
-			return dbError("apply migration "+strconv.Itoa(migration.version), err)
+			return SchemaState{}, dbError("apply migration "+strconv.Itoa(migration.version), err)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, migration.version); err != nil {
-			return dbError("apply migrations", err)
+			return SchemaState{}, dbError("apply migrations", err)
 		}
-		appliedNow = append(appliedNow, migration.version)
+		state.Applied = append(state.Applied, migration.version)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return dbError("apply migrations", err)
+		return SchemaState{}, dbError("apply migrations", err)
 	}
-	slog.Info("database schema ready", "version", migrations[len(migrations)-1].version, "applied", appliedNow)
-	return nil
+	return state, nil
 }
 
 type migrationFile struct {

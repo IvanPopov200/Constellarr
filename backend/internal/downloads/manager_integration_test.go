@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,17 +119,13 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DROP TABLE migration_holds; DELETE FROM schema_migrations WHERE version = 21`); err != nil {
 		t.Fatalf("simulate a late migration: %v", err)
 	}
-	var startupLog strings.Builder
-	defaultLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&startupLog, nil)))
-	_, err = downloads.New(ctx, pool, downloads.Config{Directory: directory})
-	slog.SetDefault(defaultLogger)
+	// Startup logs this state so operators can confirm an upgrade.
+	upgraded, err := downloads.New(ctx, pool, downloads.Config{Directory: directory})
 	if err != nil {
 		t.Fatalf("New with a late migration: %v", err)
 	}
-	// Operators confirm an upgrade from the startup log alone.
-	if want := fmt.Sprintf("database schema ready\" version=%d applied=[21]", last); !strings.Contains(startupLog.String(), want) {
-		t.Fatalf("startup log = %q, want it to contain %q", startupLog.String(), want)
+	if upgraded.Schema.Version != last || !slices.Equal(upgraded.Schema.Applied, []int{21}) {
+		t.Fatalf("schema after a late migration = %+v, want version %d with [21] applied", upgraded.Schema, last)
 	}
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM migration_holds LIMIT 0`); err != nil {
 		t.Fatalf("late migration was not applied: %v", err)

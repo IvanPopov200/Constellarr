@@ -95,6 +95,7 @@ func runServer(shutdown context.Context, addr, databaseURL string) (restart bool
 	if err != nil {
 		return false, err
 	}
+	slog.Info("database schema ready", "version", manager.Schema.Version, "applied", manager.Schema.Applied)
 	automation.add(manager.Close)
 	movieLibrary, err := movies.New(workersCtx, pool, manager)
 	if err != nil {
