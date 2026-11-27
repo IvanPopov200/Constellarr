@@ -275,7 +275,7 @@ across Usenet and torrents. Choose a fixed rate or a percentage of your entered
 connection speed. Weekly windows can allow full speed, apply a limit, or pause
 downloads. Choose to pause outside those windows for overnight-only
 downloading. Windows use the saved timezone, support overnight periods, and may
-not overlap; an unnamed window is called "Window 2" and so on by its position, and
+not overlap; an unnamed window is called "Window 2" and so on by its current position, and
 a new one starts where the last one ends. Setting a cap applies it from that moment,
 without a burst saved up while downloads were unlimited. A global pause takes precedence; resuming returns to the schedule
 and keeps individually paused jobs stopped. Completed torrents can continue
