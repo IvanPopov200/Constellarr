@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -108,8 +109,19 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if newest, _, _ := strings.Cut(filepath.Base(files[len(files)-1]), "_"); migrations != len(files) || fmt.Sprintf("%03d", version) != newest {
-		t.Fatalf("schema_migrations has %d rows and version %d, want all %d migrations applied once", migrations, version, len(files))
+	prefix, _, _ := strings.Cut(filepath.Base(files[len(files)-1]), "_")
+	if last, _ := strconv.Atoi(prefix); migrations != len(files) || version != last {
+		t.Fatalf("schema_migrations has %d rows and version %d, want each of the %d migrations applied once", migrations, version, len(files))
+	}
+	// A lower version merged after a higher one has run must still apply.
+	if _, err := pool.Exec(ctx, `DROP TABLE migration_holds; DELETE FROM schema_migrations WHERE version = 21`); err != nil {
+		t.Fatalf("simulate a late migration: %v", err)
+	}
+	if _, err := downloads.New(ctx, pool, downloads.Config{Directory: directory}); err != nil {
+		t.Fatalf("New with a late migration: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `SELECT 1 FROM migration_holds LIMIT 0`); err != nil {
+		t.Fatalf("late migration was not applied: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM downloads LIMIT 1`); err != nil {
 		t.Fatalf("downloads table is missing: %v", err)

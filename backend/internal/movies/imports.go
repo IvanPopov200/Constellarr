@@ -619,6 +619,49 @@ func (s *Service) importSourcesResult(ctx context.Context, cfg Config, movie Mov
 	return decorated, publishedPaths(published), nil
 }
 
+// AdoptInput names an existing library file that a migration registers where it already is.
+type AdoptInput struct {
+	MovieID string
+	RootID  string
+	Path    string
+	Quality string
+}
+
+// Adopt registers an existing file at its current path: no rename, link, copy, move, sidecar, or Jellyfin refresh.
+func (s *Service) Adopt(ctx context.Context, input AdoptInput) (Movie, error) {
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return Movie{}, err
+	}
+	root, ok := rootByID(cfg, input.RootID)
+	if !ok {
+		return Movie{}, fmt.Errorf("%w: the root folder is not configured", ErrInvalid)
+	}
+	file, err := library.Adopt(root.Path, input.Path)
+	if err != nil {
+		return Movie{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	var saved Movie
+	err = s.withMovieLock(ctx, input.MovieID, func(ctx context.Context) error {
+		movie, err := s.Store.Get(ctx, input.MovieID)
+		if err != nil {
+			return err
+		}
+		profile, _ := s.Store.Profile(ctx, movie.ProfileID)
+		evaluated := evaluatePublished(profile, importQuality{Quality: input.Quality}, []library.Source{{Name: file.Path}}, []library.File{file})
+		files := mergePublishedFiles(root, movie.Files, evaluated, time.Now().UTC())
+		if saved, err = s.Store.Patch(ctx, movie.ID, map[string]any{"files": files, "error": ""}); err != nil {
+			return err
+		}
+		_ = s.Store.Event(ctx, movie.ID, "imported", truncate("Registered the existing file "+file.Path+" in place", maxTextRunes))
+		return nil
+	})
+	if err != nil {
+		return Movie{}, err
+	}
+	return s.decorated(ctx, saved)
+}
+
 func evaluatePublished(profile quality.Profile, info importQuality, present []library.Source, published []library.File) []evaluatedFile {
 	evaluated := make([]evaluatedFile, 0, len(published))
 	for i, file := range published {

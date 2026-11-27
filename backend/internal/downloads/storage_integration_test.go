@@ -218,8 +218,8 @@ func heldQueue(t *testing.T, free func() int64) (context.Context, *pgxpool.Pool,
 	downloads.FakeFreeSpace(t, free)
 	server := newNZBServer(t)
 	manager, err := downloads.New(ctx, pool, downloads.Config{
-		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: t.TempDir(),
-		Usenet: usenet.Config{Host: "127.0.0.1", Port: closedPort(t), Username: "user", Password: "secret", Connections: 1},
+		Indexers: []downloads.Indexer{{URL: server.URL + "/api", APIKey: testAPIKey, Enabled: true}}, Directory: t.TempDir(),
+		Usenet: usenet.Config{Servers: []usenet.Server{{Host: "127.0.0.1", Port: closedPort(t), TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -134,6 +136,11 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 	if err != nil {
 		return result, err
 	}
+	heldByMigration, err := holds.Held(ctx, s.pool, holds.Series)
+	if err != nil {
+		return result, err
+	}
+	seriesList = slices.DeleteFunc(seriesList, func(series Series) bool { return heldByMigration[series.Metadata.IMDbID] })
 	work, err := s.seriesWork(ctx, cfg, seriesList, byProfile, fallbackProfile)
 	if err != nil {
 		return result, err

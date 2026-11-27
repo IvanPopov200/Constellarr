@@ -1,19 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { ArrowRightIcon } from 'lucide-react'
+import { StepFooter } from '@/components/migration-cutover'
 import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
-import { Disclosure } from '@/components/ui/disclosure'
-import { Callout } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
+import { StatusLabel } from '@/components/ui/status'
 import { useAuth } from '@/lib/auth-context'
 import { formatBytes } from '@/lib/format'
-import { migrationAppLabels, type MigrationPlan } from '@/lib/migration-api'
+import { migrationAppLabels } from '@/lib/migration-api'
 import { moviesApi, type MovieProfile } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { pathProblem, setMapping, setStep, unmappedFolders, useWizard } from '@/lib/migration-wizard'
+import { checkMappedPaths, checkPaths, pathProblem, pathStatus, setMapping, unmappedFolders, useWizard } from '@/lib/migration-wizard'
 import { cn } from 'cn'
 
 const mediaLabels = { movies: 'Movies', tv: 'TV', music: 'Music' }
@@ -24,7 +23,7 @@ const elementId = (prefix: string, value: string) => `${prefix}-${value.replace(
 const toggle = (list: string[], key: string, on: boolean) => (on ? [...list, key] : list.filter((entry) => entry !== key))
 
 export function MigrationReview() {
-  const { plan, mapping } = useWizard()
+  const { plan, mapping, checks } = useWizard()
   const { can } = useAuth()
   const [profiles, setProfiles] = useState<MovieProfile[]>([])
   const [musicProfiles, setMusicProfiles] = useState<{ id: string; name: string }[]>([])
@@ -39,6 +38,11 @@ export function MigrationReview() {
     return () => controller.abort()
   }, [can])
 
+  // Check the mapped folders once on arrival; each edit is checked again when the field loses focus.
+  useEffect(() => {
+    void checkMappedPaths()
+  }, [])
+
   if (!plan) return null
   const roots = [...(plan.roots ?? []), ...(plan.music?.roots ?? [])]
   const transfers = plan.torrents?.transfers ?? []
@@ -50,29 +54,29 @@ export function MigrationReview() {
 
   return (
     <div className="flex flex-col">
-      <Summary plan={plan} />
-
-      {(plan.warnings ?? []).length > 0 && <Callout tone="warning" className="mb-2">{plan.warnings?.join(' ')}</Callout>}
 
       {(roots.length > 0 || transfers.length > 0) && (
         <SettingsSection
           title="Folders"
           aside={unmapped > 0 && <span className="figures text-xs font-medium text-signal">{unmapped} to map</span>}
-          description="Where each source folder is on this server. Constellarr adds these as library folders."
+          description="Where each source folder is on this server. Files inside are registered where they are; nothing is renamed or moved."
         >
           <div className="divide-y divide-border">
             {roots.map((root) => {
               const key = `${root.media}|${root.path}`
+              const local = mapping.roots[key]?.trim() ?? ''
+              const check = pathProblem(local) ? undefined : checks[local]
               return (
                 <MappingRow
                   key={key}
                   id={elementId('root', key)}
                   source={<span className="font-mono text-[12.5px]" title={root.path}>{root.path}</span>}
                   detail={`${mediaLabels[root.media]} · ${migrationAppLabels[root.source]}${root.accessible ? '' : ' · unreachable from ' + migrationAppLabels[root.source]}`}
-                  problem={pathProblem(mapping.roots[key])}
-                  tone={mapping.roots[key]?.trim() ? 'error' : 'muted'}
+                  problem={pathProblem(local) || check?.problem}
+                  tone={local && (pathProblem(local) || !check?.visible || !check.readable) ? 'error' : 'muted'}
+                  status={check && !check.problem && <StatusLabel state={pathStatus(check)} className="text-xs" />}
                 >
-                  <PathInput id={elementId('root', key)} described={Boolean(pathProblem(mapping.roots[key]))} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} />
+                  <PathInput id={elementId('root', key)} described={Boolean(pathProblem(local) || check?.problem)} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} onBlur={() => void checkPaths([local])} />
                 </MappingRow>
               )
             })}
@@ -223,58 +227,12 @@ export function MigrationReview() {
         </SettingsSection>
       )}
 
-      {(plan.unsupported ?? []).length > 0 && (
-        <Disclosure title={`${plan.unsupported?.length} things stay behind`} description="Settings Constellarr does not import. They stay in your current apps." className="mt-2">
-          <ul className="space-y-1.5 text-[13px] text-muted-foreground">
-            {plan.unsupported?.map((entry, index) => (
-              <li key={index}><span className="text-foreground/90 capitalize">{entry.area}</span> · {entry.detail}</li>
-            ))}
-          </ul>
-        </Disclosure>
-      )}
-
-      <div className="mt-6 flex items-center justify-between gap-2 border-t border-border pt-5">
-        <Button variant="ghost" onClick={() => setStep('connect')}>
-          <ChevronLeftIcon data-icon="inline-start" /> Connect
-        </Button>
-        <div className="flex items-center gap-3">
+      <div className="mt-6">
+        <StepFooter back="preview" next="apply" nextLabel="Apply">
           {unmapped > 0 && <span className="figures hidden text-[13px] text-signal sm:inline">{unmapped} {unmapped === 1 ? 'folder is' : 'folders are'} not mapped</span>}
-          <Button onClick={() => setStep('import')}>
-            Continue <ChevronRightIcon data-icon="inline-end" />
-          </Button>
-        </div>
+        </StepFooter>
       </div>
     </div>
-  )
-}
-
-function Summary({ plan }: { plan: MigrationPlan }) {
-  const counts = [
-    [plan.counts.movies, 'movies'],
-    [plan.counts.series, 'series'],
-    [plan.counts.artists, 'artists'],
-    [plan.counts.albums, 'albums'],
-    [plan.counts.files, 'existing files'],
-    [plan.counts.indexers, 'indexers'],
-    [plan.counts.newsServers, plan.counts.newsServers === 1 ? 'news server' : 'news servers'],
-    [plan.counts.torrents, 'torrents'],
-  ].filter(([count]) => Number(count) > 0)
-  return (
-    <section aria-label="Found in your apps" className="space-y-2 pb-6">
-      <p className="figures text-[22px] leading-snug font-semibold tracking-[-0.015em]">
-        {counts.map(([count, label], index) => (
-          <span key={label}>
-            <span className="whitespace-nowrap">{count} <span className="font-normal text-muted-foreground">{label}</span></span>
-            {index < counts.length - 1 && <span aria-hidden="true" className="px-2 font-normal text-faint-foreground">·</span>}{' '}
-          </span>
-        ))}
-      </p>
-      <p className="text-[13px] text-muted-foreground">
-        From {(plan.sources ?? []).map((source) => `${migrationAppLabels[source.app]}${source.version ? ` ${source.version}` : ''}`).join(', ')}
-        {plan.jellyfin && `, Jellyfin ${plan.jellyfin.version}`}. This preview is valid until{' '}
-        {new Date(plan.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
-      </p>
-    </section>
   )
 }
 
@@ -287,7 +245,7 @@ function ReviewFact({ label, children }: { label: string; children: ReactNode })
   )
 }
 
-function MappingRow({ id, source, detail, problem, tone = 'muted', children }: { id: string; source: ReactNode; detail: string; problem?: string; tone?: 'error' | 'muted'; children: ReactNode }) {
+function MappingRow({ id, source, detail, problem, tone = 'muted', status, children }: { id: string; source: ReactNode; detail: string; problem?: string; tone?: 'error' | 'muted'; status?: ReactNode; children: ReactNode }) {
   return (
     <div className="grid gap-x-4 gap-y-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_1rem_minmax(0,1fr)] sm:items-start">
       <label htmlFor={id} className="min-w-0 sm:pt-1.5">
@@ -297,13 +255,14 @@ function MappingRow({ id, source, detail, problem, tone = 'muted', children }: {
       <ArrowRightIcon aria-hidden="true" className="mt-2.5 hidden size-4 text-faint-foreground sm:block" />
       <div className="min-w-0 space-y-1.5">
         {children}
+        {status}
         {problem && <p id={`${id}-problem`} className={cn('text-xs', tone === 'error' ? 'text-destructive' : 'text-muted-foreground')}>{problem}</p>}
       </div>
     </div>
   )
 }
 
-function PathInput({ id, value, described, onChange }: { id: string; value: string; described: boolean; onChange: (value: string) => void }) {
+function PathInput({ id, value, described, onChange, onBlur }: { id: string; value: string; described: boolean; onChange: (value: string) => void; onBlur?: () => void }) {
   return (
     <Input
       id={id}
@@ -314,6 +273,7 @@ function PathInput({ id, value, described, onChange }: { id: string; value: stri
       aria-describedby={described ? `${id}-problem` : undefined}
       className="font-mono text-[12.5px]"
       onChange={(event) => onChange(event.target.value)}
+      onBlur={onBlur}
     />
   )
 }

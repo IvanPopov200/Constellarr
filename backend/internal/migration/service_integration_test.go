@@ -209,6 +209,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	}
 	writeTestFile(t, filepath.Join(env.moviesRoot, "The Dark Knight (2008)", "The.Dark.Knight.2008.1080p.mkv"), "movie payload")
 	writeTestFile(t, filepath.Join(env.tvRoot, "The Office", "Season 1", "The.Office.S01E01.480p.DVDRip.mkv"), "episode payload")
+	writeTestFile(t, filepath.Join(env.musicRoot, "Example Artist", "First Album (2019)", "01 - Intro.flac"), "fLaC track")
 	completeFile := filepath.Join(env.torrentRoot, "Example.Release", "file.mkv")
 	writeTestFile(t, completeFile, strings.Repeat("x", 64))
 
@@ -222,7 +223,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 		"/api/v3/movie": `[
 			{"id":1,"title":"The Dark Knight","year":2008,"imdbId":"tt0468569","monitored":true,"tags":[1],
 			 "qualityProfileId":3,"rootFolderPath":"/media/movies","path":"/media/movies/The Dark Knight (2008)","hasFile":true,
-			 "movieFile":{"relativePath":"The.Dark.Knight.2008.1080p.mkv","path":"/media/movies/The Dark Knight (2008)/The.Dark.Knight.2008.1080p.mkv","size":14}},
+			 "movieFile":{"relativePath":"The.Dark.Knight.2008.1080p.mkv","path":"/media/movies/The Dark Knight (2008)/The.Dark.Knight.2008.1080p.mkv","size":14,"quality":{"quality":{"name":"Bluray-1080p"}}}},
 			{"id":2,"title":"Catalog Only","year":1999,"imdbId":"tt0000002","monitored":false,"tags":[],
 			 "qualityProfileId":3,"rootFolderPath":"/media/movies","path":"/media/movies/Catalog Only (1999)","hasFile":true,
 			 "movieFile":{"relativePath":"Catalog.Only.1999.mkv","path":"/media/movies/Catalog Only (1999)/Catalog.Only.1999.mkv","size":14}}]`,
@@ -240,7 +241,8 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 			"statistics":{"episodeFileCount":1},
 			"seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":false}]}]`,
 		"/api/v3/episodefile": `[{"id":1,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/The.Office.S01E01.480p.DVDRip.mkv",
-			"path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":15}]`,
+			"path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":15,"quality":{"quality":{"name":"DVD"}}}]`,
+		"/api/v3/episode":       `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0}]`,
 		"/api/v3/config/naming": `{"seriesFolderFormat":"{Series Title}","seasonFolderFormat":"Season {season}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}`,
 	}, sonarrKey, false)
 	lidarr := arrFixture(t, upstream, map[string]string{
@@ -253,8 +255,10 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 		"/api/v1/artist": `[{"id":10,"artistName":"Example Artist","sortName":"Example Artist","foreignArtistId":"` + artistMBID + `",
 			"monitored":true,"monitorNewItems":"new","qualityProfileId":2,"rootFolderPath":"/media/music","path":"/media/music/Example Artist","tags":[1]}]`,
 		"/api/v1/album": `[{"id":100,"artistId":10,"title":"First Album","foreignAlbumId":"` + albumMBID + `",
-			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":1},
+			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":2},
 			{"id":101,"artistId":10,"title":"Unmatched Single","foreignAlbumId":"","albumType":"Single","releaseDate":"2020-01-01","monitored":false}]`,
+		"/api/v1/trackfile":     `[{"id":5,"albumId":100,"path":"/media/music/Example Artist/First Album (2019)/01 - Intro.flac","size":10,"quality":{"quality":{"name":"FLAC"}}}]`,
+		"/api/v1/track":         `[{"trackFileId":0,"mediumNumber":1,"trackNumber":"1","absoluteTrackNumber":1},{"trackFileId":5,"mediumNumber":2,"trackNumber":"1","absoluteTrackNumber":2}]`,
 		"/api/v1/config/naming": `{"artistFolderFormat":"{Artist Name}","standardTrackFormat":"{Artist Name} - {Album Title} - {track:00} - {Track Title}","multiDiscTrackFormat":"{Medium Number}-{track:00}"}`,
 	}, lidarrKey, false)
 	prowlarr := arrFixture(t, upstream, map[string]string{
@@ -292,6 +296,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	transmission := transmissionFixture(t, upstream)
 	jellyfin := arrFixture(t, upstream, map[string]string{
 		"/System/Info":            `{"ServerName":"media","Version":"10.10.7","ProductName":"Jellyfin Server"}`,
+		"/Library/Refresh":        ``,
 		"/Library/VirtualFolders": `[{"Name":"Movies","CollectionType":"movies","Locations":["/media/movies"]},{"Name":"Shows","CollectionType":"tvshows","Locations":["/media/tv"]}]`,
 	}, jellyfinKey, false)
 
@@ -347,6 +352,8 @@ func nzbgetFixture(t *testing.T, calls *atomic.Int64) string {
 		switch payload.Method {
 		case "version":
 			_, _ = w.Write([]byte(`{"result":"25.4"}`))
+		case "listgroups":
+			_, _ = w.Write([]byte(`{"result":[{"NZBID":1}]}`))
 		case "config":
 			_, _ = w.Write([]byte(`{"result":[
 				{"Name":"Server1.Active","Value":"yes"},{"Name":"Server1.Host","Value":"fallback.example.com"},
@@ -566,7 +573,7 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 
 	view := previewPlan(t, env.handler, env)
-	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 3 || view.Counts.Seasons != 1 {
+	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 4 || view.Counts.Seasons != 1 {
 		t.Fatalf("catalog counts: %+v", view.Counts)
 	}
 	if view.Counts.Artists != 1 || view.Counts.Albums != 1 {
@@ -1217,7 +1224,14 @@ func TestMigrationTorrentReuseNeedsVerifiedDataOrExplicitRedownload(t *testing.T
 
 func TestMigrationConnectionTestReportsSanitizedFailures(t *testing.T) {
 	env := newMigrationEnv(t, true)
-	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/connections/test", connectionsJSON(t, env.connections))
+	// One incomplete entry and one rejected key must still leave a result for every app.
+	connections := append([]Connection{}, env.connections...)
+	for i := range connections {
+		if connections[i].App == AppLidarr {
+			connections[i].APIKey = ""
+		}
+	}
+	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/connections/test", connectionsJSON(t, connections))
 	if status != http.StatusOK {
 		t.Fatalf("connections test: %d %s", status, raw)
 	}
@@ -1227,22 +1241,49 @@ func TestMigrationConnectionTestReportsSanitizedFailures(t *testing.T) {
 	if err := json.Unmarshal(raw, &tests); err != nil {
 		t.Fatal(err)
 	}
-	var radarr connectionTest
+	byApp := map[App]connectionTest{}
 	for _, result := range tests.Results {
-		if result.App == AppRadarr {
-			radarr = result
-		}
+		byApp[result.App] = result
 	}
-	if radarr.OK || !strings.Contains(radarr.Error, "authorization failed") {
-		t.Fatalf("a rejected key must be reported: %+v", radarr)
+	if len(byApp) != len(connections) || !byApp[AppSonarr].OK {
+		t.Fatalf("every app needs its own result: %+v", tests.Results)
+	}
+	if radarr := byApp[AppRadarr]; radarr.OK || radarr.Error != "Authorization failed; check the API key or credentials." {
+		t.Fatalf("a rejected key must be reported as one clean sentence: %+v", radarr)
+	}
+	if lidarr := byApp[AppLidarr]; lidarr.OK || lidarr.Error != "Lidarr requires an API key." {
+		t.Fatalf("an incomplete entry must be reported on its own row: %+v", lidarr)
 	}
 	assertNoSecrets(t, raw)
 
+	// Preview keeps going without the unreachable source and says which one is missing.
 	status, raw = migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/preview", connectionsJSON(t, env.connections))
-	if status != http.StatusBadGateway || !strings.Contains(string(raw), "authorization failed") {
+	if status != http.StatusCreated {
 		t.Fatalf("preview with a rejected key: %d %s", status, raw)
 	}
+	var view PlanView
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	failed := ""
+	for _, source := range view.Sources {
+		if source.App == AppRadarr {
+			failed = source.Error
+		}
+	}
+	if failed != "Authorization failed; check the API key or credentials." || view.Counts.Movies != 0 || view.Counts.Series != 1 {
+		t.Fatalf("partial preview: %q %+v", failed, view.Counts)
+	}
+	if !strings.Contains(strings.Join(view.Warnings, " "), "Radarr could not be read") {
+		t.Fatalf("the missing source must be named: %+v", view.Warnings)
+	}
 	assertNoSecrets(t, raw)
+
+	// Request errors are one sentence without wrapped sentinel prefixes.
+	status, raw = migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/preview", `{"connections":[{"app":"sonarr","url":"http://host:8989"}]}`)
+	if status != http.StatusBadRequest || string(raw) != `{"error":"Sonarr requires an API key."}`+"\n" {
+		t.Fatalf("a clean validation error: %d %s", status, raw)
+	}
 }
 
 func TestMigrationRequestDecodingIsStrict(t *testing.T) {

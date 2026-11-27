@@ -71,7 +71,7 @@ tokens can still call any other route their scopes and roles allow, including
 | `POST /api/v1/requests/{id}/approve`, `/requests/{id}/reject` | `requests.approve` |
 | settings, sources, movie/tv/music config, profiles, watchlists, torrent settings, torrent-sources, `ai/config`, `ai/models` | `settings.read` (GET) / `settings.write` (writes and connection tests) |
 | `GET /api/v1/operations/alerts/config` | `monitoring.read`; `PUT` uses `settings.write` |
-| migration plans, preview, connection tests, apply | `migration.manage` |
+| migration plans, preview, connection tests, path checks, apply, active import, status, finish | `migration.manage` |
 | `GET/POST/PUT/DELETE /api/v1/operations/backups`, config, import, download, restore | `backups.manage` |
 | health, `/metrics`, operations status, events, alerts, alert history | `monitoring.read` |
 
@@ -82,7 +82,7 @@ registered route has no rule, so a new endpoint cannot ship unprotected.
 
 No module registers these paths today, so they stay denied until a rule is
 added: `/api/v1/downloads/{id}` (GET, DELETE), `/api/v1/releases/{id}`,
-`/api/v1/migration` status or plan creation, alert acknowledgement or mute
+bare `/api/v1/migration` or plan creation without `/preview`, alert acknowledgement or mute
 routes, `/api/v1/torrents/sources*` (renamed to `/api/v1/torrent-sources`),
 `/api/v1/subtitles/{kind}` without an id, and any `/api/v1/system` or
 `/api/v1/metrics` alias of the operations routes.

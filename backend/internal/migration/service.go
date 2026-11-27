@@ -9,12 +9,17 @@ import (
 	"hash/fnv"
 	"io"
 	"net/http"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
@@ -23,12 +28,26 @@ import (
 )
 
 var (
-	ErrInvalid  = errors.New("migration: invalid request")
-	ErrNotFound = errors.New("migration: plan not found")
-	ErrExpired  = errors.New("migration: the plan expired")
-	ErrConflict = errors.New("migration: the plan is being applied")
-	ErrUnready  = errors.New("migration: library services are not available")
+	ErrInvalid  = errors.New("invalid migration request")
+	ErrNotFound = errors.New("the migration plan was not found")
+	ErrExpired  = errors.New("the migration plan expired; run a new preview")
+	ErrConflict = errors.New("the migration plan is being applied")
+	ErrUnready  = errors.New("library services are not available")
+
+	// sentinels keep their HTTP status through sanitizing and are trimmed from client text.
+	sentinels = []error{
+		ErrInvalid, ErrNotFound, ErrExpired, ErrConflict, ErrUnready,
+		downloads.ErrInvalid, downloads.ErrNotFound, downloads.ErrConflict, downloads.ErrNotConfigured,
+		movies.ErrInvalid, movies.ErrNotFound, movies.ErrConflict,
+		tv.ErrInvalid, tv.ErrNotFound, tv.ErrConflict,
+		music.ErrInvalid, music.ErrNotFound, music.ErrConflict,
+		subtitles.ErrInvalid, subtitles.ErrNotFound, subtitles.ErrConflict,
+		torrents.ErrInvalid, torrents.ErrNotFound, torrents.ErrConflict,
+		library.ErrSource, library.ErrUnsafe,
+	}
 )
+
+var packagePrefix = regexp.MustCompile(`^(migration|movies|tv|music|metadata|library|subtitles|torrents|downloads): `)
 
 const (
 	defaultPlanTTL     = 30 * time.Minute
@@ -210,7 +229,35 @@ func respond(w http.ResponseWriter, status int, body any, err error) {
 		errors.Is(err, music.ErrConflict), errors.Is(err, subtitles.ErrConflict), errors.Is(err, torrents.ErrConflict):
 		status = http.StatusConflict
 	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeJSON(w, status, map[string]string{"error": sentence(trimSentinels(err.Error()))})
+}
+
+// trimSentinels drops the "invalid migration request: " and "movies: " style prefixes that error wrapping adds.
+func trimSentinels(message string) string {
+	for {
+		trimmed := packagePrefix.ReplaceAllString(message, "")
+		for _, sentinel := range sentinels {
+			trimmed = strings.TrimPrefix(trimmed, sentinel.Error()+": ")
+		}
+		if trimmed == message || trimmed == "" {
+			return message
+		}
+		message = trimmed
+	}
+}
+
+// sentence capitalizes a message and ends it with a period for display.
+func sentence(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return text
+	}
+	first, size := utf8.DecodeRuneInString(text)
+	text = string(unicode.ToUpper(first)) + text[size:]
+	if !strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "?") {
+		text += "."
+	}
+	return text
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

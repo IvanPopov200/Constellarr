@@ -37,6 +37,21 @@ func (s *Service) notifyImport(ctx context.Context, cfg Config, movie Movie, pat
 	}
 }
 
+// RefreshJellyfin asks Jellyfin for one library scan; it reports false when Jellyfin is not configured.
+func (s *Service) RefreshJellyfin(ctx context.Context) (bool, error) {
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return false, err
+	}
+	if cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "" {
+		return false, nil
+	}
+	if err := jellyfinRefresh(ctx, cfg); err != nil {
+		return false, errors.New(sanitizeMessage(cfg, err.Error()))
+	}
+	return true, nil
+}
+
 func jellyfinRefresh(ctx context.Context, cfg Config) error {
 	return jellyfinRequest(ctx, cfg, http.MethodPost, "/Library/Refresh")
 }

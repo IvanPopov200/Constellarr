@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -124,12 +125,14 @@ func sonarrRoutes() map[string]string {
 			{"id":1,"title":"The Office","year":2005,"imdbId":"tt0386676","tvdbId":73244,"monitored":true,
 			 "monitorNewItems":"none","tags":[],"qualityProfileId":2,"rootFolderPath":"/media/tv","path":"/media/tv/The Office",
 			 "monitorMode":"all","seasons":[{"seasonNumber":0,"monitored":false},{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":false}],
-			 "statistics":{"episodeFileCount":2},
+			 "statistics":{"episodeFileCount":3},
 			 "overview":"office plot","images":[{"coverType":"poster","remoteUrl":"http://poster.example/tv.jpg"}]}]`,
 		"/api/v3/episodefile": `[
 			{"id":1,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/The.Office.S01E01.480p.DVDRip.mkv",
 			 "path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":1024},
-			{"id":2,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/some.release.name.mkv","path":"/media/tv/The Office/Season 1/some.release.name.mkv","size":1024}]`,
+			{"id":2,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/some.release.name.mkv","path":"/media/tv/The Office/Season 1/some.release.name.mkv","size":1024},
+			{"id":3,"seriesId":1,"seasonNumber":0,"relativePath":"Specials/office.special.mkv","path":"/media/tv/The Office/Specials/office.special.mkv","size":1024}]`,
+		"/api/v3/episode":       `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1},{"seasonNumber":0,"episodeNumber":1,"episodeFileId":3},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0}]`,
 		"/api/v3/config/naming": `{"seriesFolderFormat":"{Series Title}","seasonFolderFormat":"Season {season}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}`,
 	}
 }
@@ -153,8 +156,12 @@ func TestDiscoverSonarrContract(t *testing.T) {
 	if len(series.UnmonitoredSeasons) != 1 || series.UnmonitoredSeasons[0] != 2 {
 		t.Fatalf("season 0 and 2 are unmonitored, plan keeps season 2: %+v", series.UnmonitoredSeasons)
 	}
-	if len(series.Files) != 2 {
-		t.Fatalf("files: %+v", series.Files)
+	if len(series.Files) != 3 || !slices.Equal(series.Owned, []string{"1:1", "0:1"}) {
+		t.Fatalf("files and owned episodes: %+v %v", series.Files, series.Owned)
+	}
+	// Sonarr's episode links, not the file name, number a special.
+	if special := series.Files[2]; special.Season != 0 || !slices.Equal(special.Numbers, []int{1}) || special.Unsupported != "" {
+		t.Fatalf("special: %+v", special)
 	}
 	if series.Files[0].Season != 1 || len(series.Files[0].Numbers) != 1 || series.Files[0].Numbers[0] != 1 {
 		t.Fatalf("episode identity: %+v", series.Files[0])
@@ -163,7 +170,7 @@ func TestDiscoverSonarrContract(t *testing.T) {
 		t.Fatalf("relative path: %+v", series.Files[0])
 	}
 	if series.Files[1].Unsupported == "" {
-		t.Fatalf("unparseable file names must be reported: %+v", series.Files[1])
+		t.Fatalf("files Sonarr does not link to an episode must be reported: %+v", series.Files[1])
 	}
 	naming := out.Naming[0]
 	if naming.Folder != "{title}/Season {season}" || naming.File != "{title} - S{season}E{episode} - {episodeTitle} {quality}" || !naming.Applicable {
@@ -954,5 +961,17 @@ func TestConnectionValidation(t *testing.T) {
 	}
 	if err := (Connection{App: AppTransmission, URL: "http://host:9091/"}).normalize().validate(); err != nil {
 		t.Fatalf("transmission without auth is valid: %v", err)
+	}
+}
+
+func TestItemMessagesDropWrappingPrefixes(t *testing.T) {
+	for raw, want := range map[string]string{
+		"invalid movie request: library: unusable source file: the file a.mkv is not present": "The file a.mkv is not present.",
+		"movies: metadata lookup: title was not found":                                        "Metadata lookup: title was not found.",
+		"invalid migration request: invalid migration request: x":                             "X.",
+	} {
+		if got := sentence(trimSentinels(raw)); got != want {
+			t.Errorf("%q = %q, want %q", raw, got, want)
+		}
 	}
 }

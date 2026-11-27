@@ -18,21 +18,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
-	"github.com/IvanPopov200/Constellarr/backend/internal/library"
-	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
-	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
 type upstreamError struct {
-	app     App
-	status  int
-	message string
+	app    App
+	status int
+	reason string
 }
 
-func (e *upstreamError) Error() string { return e.message }
+func (e *upstreamError) Error() string { return e.app.label() + ": " + e.reason }
 
 func (e *upstreamError) retryable() bool {
 	return e.status == http.StatusTooManyRequests || e.status >= 500
@@ -51,7 +47,7 @@ func (s *Service) request(ctx context.Context, connection Connection, method, ta
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return &upstreamError{app: connection.App, message: fmt.Sprintf("%s: %s", connection.App, requestFailure(ctx.Err()))}
+				return &upstreamError{app: connection.App, reason: requestFailure(ctx.Err())}
 			case <-time.After(s.retryDelay * time.Duration(attempt)):
 			}
 		}
@@ -61,7 +57,7 @@ func (s *Service) request(ctx context.Context, connection Connection, method, ta
 		}
 		req, err := http.NewRequestWithContext(ctx, method, target, body)
 		if err != nil {
-			return &upstreamError{app: connection.App, message: fmt.Sprintf("%s: the request could not be built", connection.App)}
+			return &upstreamError{app: connection.App, reason: "the request could not be built"}
 		}
 		for key, value := range headers {
 			req.Header.Set(key, value)
@@ -74,7 +70,7 @@ func (s *Service) request(ctx context.Context, connection Connection, method, ta
 		}
 		resp, err := s.http.Do(req)
 		if err != nil {
-			lastErr = &upstreamError{app: connection.App, message: fmt.Sprintf("%s: %s", connection.App, requestFailure(err))}
+			lastErr = &upstreamError{app: connection.App, reason: requestFailure(err)}
 			if ctx.Err() != nil || redirectRefused(err) {
 				return lastErr
 			}
@@ -95,7 +91,7 @@ func (s *Service) request(ctx context.Context, connection Connection, method, ta
 func readResponse(resp *http.Response, app App, limit int64, out any) error {
 	defer resp.Body.Close()
 	fail := func(message string) error {
-		return &upstreamError{app: app, status: resp.StatusCode, message: fmt.Sprintf("%s: %s", app, message)}
+		return &upstreamError{app: app, status: resp.StatusCode, reason: message}
 	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
@@ -210,7 +206,7 @@ func (s *Service) requestJSON(ctx context.Context, connection Connection, method
 	if in != nil {
 		encoded, err := json.Marshal(in)
 		if err != nil {
-			return &upstreamError{app: connection.App, message: fmt.Sprintf("%s: the request could not be encoded", connection.App)}
+			return &upstreamError{app: connection.App, reason: "the request could not be encoded"}
 		}
 		payload = encoded
 	}
@@ -229,11 +225,23 @@ type arrQualityItem struct {
 }
 
 type arrProfile struct {
-	ID             int              `json:"id"`
-	Name           string           `json:"name"`
-	UpgradeAllowed bool             `json:"upgradeAllowed"`
-	Cutoff         int              `json:"cutoff"`
-	Items          []arrQualityItem `json:"items"`
+	ID                int              `json:"id"`
+	Name              string           `json:"name"`
+	UpgradeAllowed    bool             `json:"upgradeAllowed"`
+	Cutoff            int              `json:"cutoff"`
+	Items             []arrQualityItem `json:"items"`
+	MinFormatScore    int              `json:"minFormatScore"`
+	CutoffFormatScore int              `json:"cutoffFormatScore"`
+	FormatItems       []struct {
+		Score int `json:"score"`
+	} `json:"formatItems"`
+}
+
+// arrFileQuality is the quality Radarr or Sonarr recorded for a file it already owns.
+type arrFileQuality struct {
+	Quality struct {
+		Name string `json:"name"`
+	} `json:"quality"`
 }
 
 type arrStatus struct {
@@ -258,21 +266,23 @@ type arrImage struct {
 }
 
 type arrMovie struct {
-	ID               int    `json:"id"`
-	Title            string `json:"title"`
-	Year             int    `json:"year"`
-	IMDbID           string `json:"imdbId"`
-	Monitored        bool   `json:"monitored"`
-	Tags             []int  `json:"tags"`
-	QualityProfileID int    `json:"qualityProfileId"`
-	RootFolderPath   string `json:"rootFolderPath"`
-	Path             string `json:"path"`
-	HasFile          bool   `json:"hasFile"`
-	Overview         string `json:"overview"`
-	MovieFile        *struct {
-		RelativePath string `json:"relativePath"`
-		Path         string `json:"path"`
-		Size         int64  `json:"size"`
+	ID                  int    `json:"id"`
+	Title               string `json:"title"`
+	Year                int    `json:"year"`
+	IMDbID              string `json:"imdbId"`
+	Monitored           bool   `json:"monitored"`
+	Tags                []int  `json:"tags"`
+	QualityProfileID    int    `json:"qualityProfileId"`
+	RootFolderPath      string `json:"rootFolderPath"`
+	Path                string `json:"path"`
+	HasFile             bool   `json:"hasFile"`
+	Overview            string `json:"overview"`
+	MinimumAvailability string `json:"minimumAvailability"`
+	MovieFile           *struct {
+		RelativePath string         `json:"relativePath"`
+		Path         string         `json:"path"`
+		Size         int64          `json:"size"`
+		Quality      arrFileQuality `json:"quality"`
 	} `json:"movieFile"`
 	Images []arrImage `json:"images"`
 }
@@ -290,6 +300,7 @@ type arrSeries struct {
 	RootFolderPath   string `json:"rootFolderPath"`
 	Path             string `json:"path"`
 	Overview         string `json:"overview"`
+	SeriesType       string `json:"seriesType"`
 	Seasons          []struct {
 		SeasonNumber int  `json:"seasonNumber"`
 		Monitored    bool `json:"monitored"`
@@ -301,11 +312,25 @@ type arrSeries struct {
 }
 
 type arrEpisodeFile struct {
-	ID           int    `json:"id"`
-	SeriesID     int    `json:"seriesId"`
-	RelativePath string `json:"relativePath"`
-	Path         string `json:"path"`
-	Size         int64  `json:"size"`
+	ID           int            `json:"id"`
+	SeriesID     int            `json:"seriesId"`
+	RelativePath string         `json:"relativePath"`
+	Path         string         `json:"path"`
+	Size         int64          `json:"size"`
+	Quality      arrFileQuality `json:"quality"`
+}
+
+// arrEpisode links Sonarr's episode numbers to the file that holds them, including specials and anime or daily series.
+type arrEpisode struct {
+	SeasonNumber  int `json:"seasonNumber"`
+	EpisodeNumber int `json:"episodeNumber"`
+	EpisodeFileID int `json:"episodeFileId"`
+}
+
+// arrSeriesFiles is one series' files and the episodes that point at them.
+type arrSeriesFiles struct {
+	files    []arrEpisodeFile
+	episodes []arrEpisode
 }
 
 type arrNaming struct {
@@ -344,17 +369,26 @@ func (s *Service) discoverRadarr(ctx context.Context, connection Connection) (sn
 		out.Roots = append(out.Roots, RootPlan{Source: AppRadarr, Media: MediaMovies, Path: root.Path, Accessible: root.Accessible})
 	}
 	out.Profiles = append(out.Profiles, arrProfiles(AppRadarr, profiles)...)
+	out.Unsupported = append(out.Unsupported, s.arrDecisionLimits(ctx, connection, headers, profiles)...)
+	early := 0
 	for _, movie := range movies {
+		if availability := strings.ToLower(movie.MinimumAvailability); availability != "" && availability != "released" {
+			early++
+		}
 		item := MoviePlan{
 			Source: AppRadarr, ID: movie.ID, Title: movie.Title, Year: movie.Year,
 			IMDbID: strings.ToLower(strings.TrimSpace(movie.IMDbID)), Monitored: movie.Monitored,
 			Tags: labelsFor(labels, movie.Tags), ProfileKey: profileKey(AppRadarr, movie.QualityProfileID),
-			RootPath: movie.RootFolderPath, Plot: movie.Overview, Poster: posterURL(movie.Images),
+			RootPath: movie.RootFolderPath, Plot: movie.Overview, Poster: posterURL(movie.Images), Owned: movie.HasFile,
 		}
 		if movie.HasFile && movie.MovieFile != nil {
 			item.FilePath, item.FileSize = sourceFile(movie.RootFolderPath, movie.Path, movie.MovieFile.Path, movie.MovieFile.RelativePath, movie.MovieFile.Size)
+			item.FileQuality, _ = mapQualityName(movie.MovieFile.Quality.Quality.Name)
 		}
 		out.Movies = append(out.Movies, item)
+	}
+	if early > 0 {
+		out.Unsupported = append(out.Unsupported, Unsupported{Area: "movie", Detail: fmt.Sprintf("%d movies use an earlier Radarr minimum availability (announced or in cinemas); Constellarr applies its own availability setting to every movie", early)})
 	}
 	var naming arrNaming
 	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api/v3/config/naming", headers, nil, &naming); err != nil {
@@ -391,12 +425,13 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 	labels := tagLabels(tags)
 	out := snapshot{Versions: map[App]string{AppSonarr: status.Version}}
 	if missingFiles > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episode files for %d series could not be read", missingFiles))
+		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episode files for %d series could not be read; those series are imported without files and are left unmonitored when you finish", missingFiles))
 	}
 	for _, root := range roots {
 		out.Roots = append(out.Roots, RootPlan{Source: AppSonarr, Media: MediaTV, Path: root.Path, Accessible: root.Accessible})
 	}
 	out.Profiles = append(out.Profiles, arrProfiles(AppSonarr, profiles)...)
+	out.Unsupported = append(out.Unsupported, s.arrDecisionLimits(ctx, connection, headers, profiles)...)
 	for _, show := range series {
 		item := SeriesPlan{
 			Source: AppSonarr, ID: show.ID, Title: show.Title, Year: show.Year,
@@ -410,15 +445,38 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 				item.UnmonitoredSeasons = append(item.UnmonitoredSeasons, season.SeasonNumber)
 			}
 		}
-		for _, file := range files[show.ID] {
+		if seriesType := strings.ToLower(show.SeriesType); seriesType == "anime" || seriesType == "daily" {
+			out.Unsupported = append(out.Unsupported, Unsupported{Area: "series", Detail: fmt.Sprintf("%s is a Sonarr %s series; its files are registered by Sonarr's season and episode numbers, but Constellarr searches new episodes by season and episode only, so check them after the migration", show.Title, seriesType)})
+		}
+		listing, read := files[show.ID]
+		if !read && show.Statistics.EpisodeFileCount > 0 {
+			item.Owned = []string{"*"}
+		}
+		byFile := map[int][]arrEpisode{}
+		for _, episode := range listing.episodes {
+			if episode.EpisodeFileID > 0 {
+				byFile[episode.EpisodeFileID] = append(byFile[episode.EpisodeFileID], episode)
+				item.Owned = append(item.Owned, fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber))
+			}
+		}
+		var leftOut []string
+		for _, file := range listing.files {
 			relPath, size := sourceFile(show.RootFolderPath, show.Path, file.Path, file.RelativePath, file.Size)
 			episodeFile := EpisodeFilePlan{Key: fmt.Sprintf("%d:%d", show.ID, file.ID), RelativePath: relPath, Size: size}
-			if identity, ok := library.ParseEpisode(relPath); ok && identity.Season > 0 && len(identity.Numbers) > 0 {
-				episodeFile.Season, episodeFile.Numbers = identity.Season, identity.Numbers
-			} else {
-				episodeFile.Unsupported = "episode numbers could not be read from this file name"
+			episodeFile.Quality, _ = mapQualityName(file.Quality.Quality.Name)
+			for _, episode := range byFile[file.ID] {
+				if len(episodeFile.Numbers) == 0 || episode.SeasonNumber == episodeFile.Season {
+					episodeFile.Season, episodeFile.Numbers = episode.SeasonNumber, append(episodeFile.Numbers, episode.EpisodeNumber)
+				}
+			}
+			if len(episodeFile.Numbers) == 0 {
+				episodeFile.Unsupported = "Sonarr does not link this file to an episode"
+				leftOut = append(leftOut, path.Base(firstNonEmpty(relPath, file.RelativePath)))
 			}
 			item.Files = append(item.Files, episodeFile)
+		}
+		if len(leftOut) > 0 {
+			out.Unsupported = append(out.Unsupported, Unsupported{Area: "episode files", Detail: fmt.Sprintf("%s: %d file(s) are not linked to an episode in Sonarr (%s); they stay on disk but are not registered", show.Title, len(leftOut), leftOut[0])})
 		}
 		out.Series = append(out.Series, item)
 	}
@@ -431,9 +489,36 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 	return out, nil
 }
 
-// seriesEpisodeFiles reads per-series files; Sonarr rejects the bulk endpoint without a series id.
-func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int][]arrEpisodeFile, int) {
-	filesBySeries := make(map[int][]arrEpisodeFile, len(series))
+// arrDecisionLimits reports custom format scores and delay profiles, which change grabs but have no Constellarr equivalent.
+func (s *Service) arrDecisionLimits(ctx context.Context, connection Connection, headers map[string]string, profiles []arrProfile) []Unsupported {
+	var out []Unsupported
+	for _, profile := range profiles {
+		scored := profile.MinFormatScore != 0 || profile.CutoffFormatScore != 0
+		for _, item := range profile.FormatItems {
+			scored = scored || item.Score != 0
+		}
+		if scored {
+			out = append(out, Unsupported{Area: "profile", Detail: fmt.Sprintf("%s profile %q scores custom formats; custom formats and their scores are not imported, so Constellarr ranks releases by quality only", connection.App.label(), profile.Name)})
+		}
+	}
+	var delays []struct {
+		UsenetDelay  int `json:"usenetDelay"`
+		TorrentDelay int `json:"torrentDelay"`
+	}
+	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api/v3/delayprofile", headers, nil, &delays); err == nil {
+		for _, delay := range delays {
+			if delay.UsenetDelay > 0 || delay.TorrentDelay > 0 {
+				out = append(out, Unsupported{Area: "delay profile", Detail: fmt.Sprintf("%s delay profiles are not imported; Constellarr grabs an allowed release as soon as it finds one", connection.App.label())})
+				break
+			}
+		}
+	}
+	return out
+}
+
+// seriesEpisodeFiles reads per-series files and episodes; Sonarr rejects the bulk endpoints without a series id.
+func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int]arrSeriesFiles, int) {
+	bySeries := make(map[int]arrSeriesFiles, len(series))
 	missing := 0
 	var mu sync.Mutex
 	var group sync.WaitGroup
@@ -442,26 +527,25 @@ func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection,
 		if show.Statistics.EpisodeFileCount == 0 {
 			continue
 		}
-		group.Add(1)
-		go func(show arrSeries) {
-			defer group.Done()
+		group.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			var files []arrEpisodeFile
-			if err := s.requestJSON(ctx, connection, http.MethodGet,
-				fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &files); err != nil {
-				mu.Lock()
-				missing++
-				mu.Unlock()
-				return
+			var listing arrSeriesFiles
+			err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &listing.files)
+			if err == nil {
+				err = s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episode?seriesId=%d", show.ID), headers, nil, &listing.episodes)
 			}
 			mu.Lock()
-			filesBySeries[show.ID] = files
-			mu.Unlock()
-		}(show)
+			defer mu.Unlock()
+			if err != nil {
+				missing++
+				return
+			}
+			bySeries[show.ID] = listing
+		})
 	}
 	group.Wait()
-	return filesBySeries, missing
+	return bySeries, missing
 }
 
 func tagLabels(tags []arrTag) map[int]string {
@@ -985,13 +1069,13 @@ func (s *Service) transmissionCall(ctx context.Context, connection Connection, p
 	ctx = withCredentials(ctx, connection)
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return &upstreamError{app: AppTransmission, message: "transmission: the request could not be encoded"}
+		return &upstreamError{app: AppTransmission, reason: "the request could not be encoded"}
 	}
 	session := ""
 	for attempt := 0; attempt < 2; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, connection.URL+"/transmission/rpc", bytes.NewReader(body))
 		if err != nil {
-			return &upstreamError{app: AppTransmission, message: "transmission: the request could not be built"}
+			return &upstreamError{app: AppTransmission, reason: "the request could not be built"}
 		}
 		req.Header.Set("Content-Type", "application/json")
 		if session != "" {
@@ -1002,13 +1086,13 @@ func (s *Service) transmissionCall(ctx context.Context, connection Connection, p
 		}
 		resp, err := s.http.Do(req)
 		if err != nil {
-			return &upstreamError{app: AppTransmission, message: fmt.Sprintf("transmission: %s", requestFailure(err))}
+			return &upstreamError{app: AppTransmission, reason: requestFailure(err)}
 		}
 		if resp.StatusCode == http.StatusConflict {
 			session = resp.Header.Get("X-Transmission-Session-Id")
 			resp.Body.Close()
 			if session == "" {
-				return &upstreamError{app: AppTransmission, message: "transmission: the RPC session was rejected"}
+				return &upstreamError{app: AppTransmission, reason: "the RPC session was rejected"}
 			}
 			continue
 		}
@@ -1019,7 +1103,7 @@ func (s *Service) transmissionCall(ctx context.Context, connection Connection, p
 		}
 		return err
 	}
-	return &upstreamError{app: AppTransmission, message: "transmission: the RPC session could not be established"}
+	return &upstreamError{app: AppTransmission, reason: "the RPC session could not be established"}
 }
 
 func (s *Service) discoverJellyfin(ctx context.Context, connection Connection) (*JellyfinPlan, error) {
@@ -1107,7 +1191,7 @@ func (s *Service) connect(ctx context.Context, connection Connection) (string, e
 	return "", fmt.Errorf("%w: %s is not a supported application", ErrInvalid, connection.App)
 }
 
-// discoverAll inspects every connection concurrently and fails if any application is unreachable.
+// discoverAll inspects every connection concurrently; an unreachable source is reported and the others still preview.
 func (s *Service) discoverAll(ctx context.Context, connections []Connection) (snapshot, providerSecrets, error) {
 	results := make([]snapshot, len(connections))
 	failures := make([]error, len(connections))
@@ -1115,9 +1199,7 @@ func (s *Service) discoverAll(ctx context.Context, connections []Connection) (sn
 	var mu sync.Mutex
 	var group sync.WaitGroup
 	for i, connection := range connections {
-		group.Add(1)
-		go func(i int, connection Connection) {
-			defer group.Done()
+		group.Go(func() {
 			out, appSecrets, err := s.discoverOne(ctx, connection)
 			if err != nil {
 				failures[i] = err
@@ -1127,17 +1209,30 @@ func (s *Service) discoverAll(ctx context.Context, connections []Connection) (sn
 			mu.Lock()
 			mergeSecrets(&secrets, appSecrets)
 			mu.Unlock()
-		}(i, connection)
+		})
 	}
 	group.Wait()
-	merged := snapshot{}
+	merged := snapshot{Failed: map[App]string{}}
 	for i, result := range results {
 		if failures[i] != nil {
-			return snapshot{}, providerSecrets{}, sanitizeErr(failures[i], connections[i].secrets())
+			merged.Failed[connections[i].App] = appError(failures[i], connections[i].secrets())
+			continue
 		}
 		mergeSnapshot(&merged, result)
 	}
+	if len(merged.Failed) == len(connections) {
+		return snapshot{}, providerSecrets{}, sanitizeErr(failures[0], connections[0].secrets())
+	}
 	return merged, secrets, nil
+}
+
+// appError is the clean sentence shown on one app's own row, without the app name repeated.
+func appError(err error, secrets []string) string {
+	var upstream *upstreamError
+	if errors.As(err, &upstream) {
+		return sentence(sanitize(upstream.reason, secrets))
+	}
+	return sentence(trimSentinels(sanitize(err.Error(), secrets)))
 }
 
 // discoverProviderSecrets re-reads provider credentials so a restarted service can finish a plan.
@@ -1184,8 +1279,14 @@ func (s *Service) discoverOne(ctx context.Context, connection Connection) (snaps
 	case AppSonarr:
 		out, err := s.discoverSonarr(ctx, connection)
 		return out, providerSecrets{}, err
-	case AppProwlarr, AppSABnzbd, AppNZBGet:
+	case AppProwlarr:
 		return s.discoverProvider(ctx, connection)
+	case AppSABnzbd, AppNZBGet:
+		out, secrets, err := s.discoverProvider(ctx, connection)
+		if err == nil {
+			out.Unsupported = append(out.Unsupported, s.queueNotes(ctx, connection)...)
+		}
+		return out, secrets, err
 	case AppLidarr:
 		out, err := s.discoverLidarr(ctx, connection)
 		return out, providerSecrets{}, err
@@ -1198,6 +1299,35 @@ func (s *Service) discoverOne(ctx context.Context, connection Connection) (snaps
 		return snapshot{Jellyfin: plan}, providerSecrets{}, err
 	}
 	return snapshot{}, providerSecrets{}, fmt.Errorf("%w: %s is not a supported application", ErrInvalid, connection.App)
+}
+
+// queueNotes reports downloads still running in SABnzbd or NZBGet; their state is not migrated, so they must drain first.
+func (s *Service) queueNotes(ctx context.Context, connection Connection) []Unsupported {
+	count := 0
+	if connection.App == AppSABnzbd {
+		var queue struct {
+			Queue struct {
+				Slots []json.RawMessage `json:"slots"`
+			} `json:"queue"`
+		}
+		query := url.Values{"mode": {"queue"}, "output": {"json"}, "apikey": {connection.APIKey}}
+		if err := s.requestJSON(ctx, connection, http.MethodGet, "/api?"+query.Encode(), nil, nil, &queue); err != nil {
+			return []Unsupported{{Area: "downloads", Detail: "the SABnzbd queue could not be read; make sure it is empty before you finish the migration"}}
+		}
+		count = len(queue.Queue.Slots)
+	} else {
+		var groups struct {
+			Result []json.RawMessage `json:"result"`
+		}
+		if err := s.requestJSON(ctx, connection, http.MethodPost, "/jsonrpc", nil, map[string]any{"method": "listgroups"}, &groups); err != nil {
+			return []Unsupported{{Area: "downloads", Detail: "the NZBGet queue could not be read; make sure it is empty before you finish the migration"}}
+		}
+		count = len(groups.Result)
+	}
+	if count == 0 {
+		return nil
+	}
+	return []Unsupported{{Area: "downloads", Detail: fmt.Sprintf("%s still has %d download(s) in its queue; queue state is not migrated, so let them finish and import in Radarr or Sonarr first", connection.App.label(), count)}}
 }
 
 func (s *Service) discoverProvider(ctx context.Context, connection Connection) (snapshot, providerSecrets, error) {
@@ -1250,17 +1380,21 @@ func mergeSnapshot(into *snapshot, from snapshot) {
 
 func sortStrings(values []string) { sort.Strings(values) }
 
+// clientError carries one clean message while keeping the sentinel that decides the HTTP status.
+type clientError struct {
+	message string
+	kind    error
+}
+
+func (e *clientError) Error() string { return e.message }
+func (e *clientError) Unwrap() error { return e.kind }
+
 // sanitizeErr strips credential values from an error headed to a client and keeps sentinels for status codes.
 func sanitizeErr(err error, secrets []string) error {
-	message := sanitize(err.Error(), secrets)
-	for _, sentinel := range []error{
-		ErrInvalid, ErrNotFound, ErrExpired, ErrConflict, ErrUnready,
-		downloads.ErrInvalid, downloads.ErrNotFound, downloads.ErrConflict, downloads.ErrNotConfigured,
-		movies.ErrInvalid, movies.ErrNotFound, movies.ErrConflict,
-		tv.ErrInvalid, tv.ErrNotFound, tv.ErrConflict,
-	} {
+	message := trimSentinels(sanitize(err.Error(), secrets))
+	for _, sentinel := range sentinels {
 		if errors.Is(err, sentinel) {
-			return fmt.Errorf("%s: %w", message, sentinel)
+			return &clientError{message: message, kind: sentinel}
 		}
 	}
 	return errors.New(message)

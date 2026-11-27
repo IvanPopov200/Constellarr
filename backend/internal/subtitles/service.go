@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -226,6 +227,10 @@ func (s *Service) schedule(ctx context.Context) {
 		}
 	}
 	if !cfg.AutoSearch {
+		return
+	}
+	// A running migration adopts live library folders; nothing writes sidecars there until the user finishes it.
+	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return
 	}
 	if len(s.configuredProviders(cfg)) == 0 {

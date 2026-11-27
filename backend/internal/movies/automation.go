@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -117,6 +118,10 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	if err != nil {
 		return result, err
 	}
+	heldByMigration, err := holds.Held(ctx, s.Store.pool, holds.Movie)
+	if err != nil {
+		return result, err
+	}
 	profiles, err := s.Store.Profiles(ctx)
 	if err != nil {
 		return result, err
@@ -127,7 +132,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	}
 	eligible := []Movie{}
 	for _, movie := range movies {
-		if automaticCandidate(movie, cfg) {
+		if automaticCandidate(movie, cfg) && !heldByMigration[movie.Metadata.IMDbID] {
 			eligible = append(eligible, movie)
 		}
 	}
@@ -187,7 +192,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		if result.Searched >= 10 || ctx.Err() != nil {
 			break
 		}
-		if !automaticCandidate(movie, cfg) || (!force && movie.LastSearchAt != nil && time.Since(*movie.LastSearchAt) < time.Duration(cfg.SearchHours)*time.Hour) {
+		if heldByMigration[movie.Metadata.IMDbID] || !automaticCandidate(movie, cfg) || (!force && movie.LastSearchAt != nil && time.Since(*movie.LastSearchAt) < time.Duration(cfg.SearchHours)*time.Hour) {
 			continue
 		}
 		if !cfg.RetryFailed && movie.Error != "" {
