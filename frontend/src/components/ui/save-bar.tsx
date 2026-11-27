@@ -40,7 +40,8 @@ function SaveBar({
       <div className="flex flex-wrap items-center gap-2">
         {extra}
         {onDiscard && (
-          <Button type="button" variant="ghost" size="sm" disabled={!dirty || saving} onClick={onDiscard}>
+          // Keeping focus in the edited field stops its blur from moving this button between press and release.
+          <Button type="button" variant="ghost" size="sm" disabled={!dirty || saving} onMouseDown={(event) => event.preventDefault()} onClick={onDiscard}>
             Discard
           </Button>
         )}
