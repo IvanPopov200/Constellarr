@@ -65,7 +65,7 @@ func settingsView(m *downloads.Manager) settingsResponse {
 	for _, item := range cfg.Indexers {
 		view.Indexers = append(view.Indexers, indexerView{
 			ID: item.ID, Name: item.Name, URL: item.URL, APIKeyConfigured: item.APIKey != "",
-			Enabled: item.Enabled, Categories: item.Categories, Status: m.IndexerStatus(item.ID),
+			Enabled: item.Enabled, Categories: append([]int{}, item.Categories...), Status: m.IndexerStatus(item.ID),
 		})
 	}
 	for _, s := range cfg.Usenet.Servers {
