@@ -1226,12 +1226,17 @@ func duplicateReason(acquisitions []Acquisition, releaseID string) string {
 	return ""
 }
 
-// Grab queues a release for the album and records durable music ownership of the download.
+// Grab queues a release from a fresh search for the album and records durable music ownership of the download.
 func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override bool) (downloads.Job, error) {
 	releaseID = strings.TrimSpace(releaseID)
-	if releaseID == "" {
+	if releaseID == "" || len(releaseID) > maxReleaseBytes {
 		return downloads.Job{}, fmt.Errorf("%w: a release ID is required", ErrInvalid)
 	}
+	return s.grab(ctx, albumID, releaseID, nil, override)
+}
+
+// grab takes the release automation just found as known, so it is not searched for again.
+func (s *Service) grab(ctx context.Context, albumID, releaseID string, known *Release, override bool) (downloads.Job, error) {
 	var job downloads.Job
 	err := s.withAlbumLock(ctx, albumID, func(ctx context.Context) error {
 		album, err := s.Store.Album(ctx, albumID)
@@ -1246,20 +1251,18 @@ func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override 
 		if !ok {
 			return fmt.Errorf("%w: the quality profile does not exist", ErrInvalid)
 		}
-		artist := s.artistName(ctx, album)
-		releases, err := s.searchProviders(ctx, releaseQuery{Artist: artist, Album: album.Title, Year: album.Year})
-		if err != nil {
-			return err
-		}
-		chosen, found := findRelease(releases, releaseID)
-		if !found {
-			// Scheduler RSS grabs come from the usenet feed, which is not part of an album search.
-			if feed, err := s.Downloads.RSSMusic(ctx); err == nil {
-				chosen, found = findRelease(usenetReleases(feed), releaseID)
+		chosen := Release{}
+		if known != nil {
+			chosen = *known
+		} else {
+			releases, err := s.searchProviders(ctx, releaseQuery{Artist: s.artistName(ctx, album), Album: album.Title, Year: album.Year})
+			if err != nil {
+				return err
 			}
-		}
-		if !found {
-			return fmt.Errorf("%w: the release does not appear in a fresh search", ErrInvalid)
+			found := false
+			if chosen, found = findRelease(releases, releaseID); !found {
+				return fmt.Errorf("%w: the release does not appear in a fresh search", ErrInvalid)
+			}
 		}
 		decision := evaluate(profile, chosen.Title, chosen.Size, bestCurrent(profile, album.Files))
 		if !override && !releaseMatchesAlbum(album, chosen) {

@@ -19,11 +19,17 @@ const musicFeed = `<?xml version="1.0" encoding="UTF-8"?>
       <newznab:attr name="artist" value="Muse"/>
       <newznab:attr name="album" value="Absolution"/>
       <newznab:attr name="year" value="2003"/>
+      <newznab:attr name="category" value="3040"/>
+    </item>
+    <item>
+      <title>Muse Absolution Live 2003 1080p</title>
+      <guid>https://api.example/get/def456</guid>
+      <newznab:attr name="category" value="2040"/>
     </item>
   </channel>
 </rss>`
 
-// Indexers without the Newznab audio function answer t=music with an error envelope, so the search repeats as t=search.
+// Indexers without t=music answer with an error envelope, so the search repeats as t=search and drops non-audio items.
 func TestSearchMusicFallsBackToPlainSearchAndReadsAudioAttributes(t *testing.T) {
 	var requests []url.Values
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -381,7 +381,8 @@ func parseSearch(body []byte, op string) ([]Release, error) {
 	}
 	releases := make([]Release, 0, len(feed.Channel.Items))
 	for _, item := range feed.Channel.Items {
-		if release, ok := item.release(); ok {
+		// Indexers that ignore cat can answer an audio search with other media, which music must not grab.
+		if release, ok := item.release(); ok && (!strings.HasPrefix(op, "music") || item.inGroup(musicCategory)) {
 			releases = append(releases, release)
 		}
 	}
@@ -489,6 +490,25 @@ func (item rssItem) attributeFold(name string) string {
 		}
 	}
 	return ""
+}
+
+// inGroup reports whether the item is untagged or tagged with a category in base's 1000-wide group.
+func (item rssItem) inGroup(base int) bool {
+	tagged := false
+	for _, attr := range item.Attributes {
+		if !strings.EqualFold(strings.TrimSpace(attr.Name), "category") {
+			continue
+		}
+		for _, field := range strings.FieldsFunc(attr.Value, func(r rune) bool { return r == ',' || r == ' ' }) {
+			if number, err := strconv.Atoi(field); err == nil && number >= 1000 && number < 10000 {
+				if number >= base && number < base+1000 {
+					return true
+				}
+				tagged = true
+			}
+		}
+	}
+	return !tagged
 }
 
 // positiveValue parses a numeric attribute strictly, treating missing or invalid values as unknown.

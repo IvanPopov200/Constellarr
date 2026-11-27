@@ -249,7 +249,7 @@ func (s *Service) syncFeed(ctx context.Context, cfg Config, force bool, result *
 			if !release.Decision.Allowed {
 				continue
 			}
-			if _, err := s.Grab(ctx, album.ID, release.ID, false); err == nil {
+			if _, err := s.grab(ctx, album.ID, release.ID, &release, false); err == nil {
 				result.Queued++
 				break
 			} else if !errors.Is(err, ErrConflict) {
@@ -292,7 +292,7 @@ func (s *Service) runScheduledSearches(ctx context.Context, cfg Config, force bo
 			if !release.Decision.Allowed {
 				continue
 			}
-			if _, err := s.Grab(ctx, album.ID, release.ID, false); err == nil {
+			if _, err := s.grab(ctx, album.ID, release.ID, &release, false); err == nil {
 				result.Queued++
 			} else if !errors.Is(err, ErrConflict) {
 				_ = s.Store.Block(ctx, album.ID, release.ID)
