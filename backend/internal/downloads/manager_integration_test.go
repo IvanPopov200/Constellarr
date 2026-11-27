@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
 const testAPIKey = "synthetic-key-123"
@@ -663,5 +664,33 @@ func TestMigrationsApplyMissingVersionsBelowTheNewest(t *testing.T) {
 	}
 	if _, err := manager.Storage(ctx); err != nil {
 		t.Fatalf("Storage after the missing migration ran: %v", err)
+	}
+}
+
+// A transfer that stalls right after a burst of updates must still store the newest one, not the first of the burst.
+func TestProgressSavesTheLastUpdateBeforeAStall(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	insertJob(t, ctx, pool, "stalled-job", "stalled-release", "downloading", "[]")
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	downloads.ReportProgress(manager, conn, "stalled-job",
+		usenet.Progress{TotalSegments: 8, TotalBytes: 800},
+		usenet.Progress{TotalSegments: 8, TotalBytes: 800, CompletedSegments: 3, DownloadedBytes: 300})
+	deadline := time.Now().Add(3 * time.Second)
+	for segments := 0; segments != 3; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("stored segments = %d after the stall, want the last reported 3", segments)
+		}
+		if err := pool.QueryRow(ctx, `SELECT segments_done FROM downloads WHERE id = 'stalled-job'`).Scan(&segments); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
