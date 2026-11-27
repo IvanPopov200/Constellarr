@@ -11,7 +11,10 @@ The implementation scope is:
   RSS discovery, and a release calendar for any date range.
 - Monitoring lists a released movie without a file in Wanted. Automatic searches and
   grabs also need `autoDownload` ("Download automatically"), which is off for new
-  movies in the app; API clients that omit it get the value of `monitored`.
+  movies in the app. `POST /movies` without it follows `monitored`; `PUT /movies/{id}`
+  without it keeps the saved value, and bulk edits change it only when sent. Wanted's
+  **Search now** searches the movies with automatic downloads; the rest wait for a
+  release choice.
   Upgrades below the cutoff are wanted only for monitored movies.
 - Ordered quality profiles, upgrade cutoffs, size and language limits, and scored
   release rules for codecs, audio, HDR, editions, and preferred or rejected terms.

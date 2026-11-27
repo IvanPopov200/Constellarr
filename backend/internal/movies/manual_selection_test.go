@@ -2,6 +2,7 @@ package movies_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -51,6 +52,34 @@ func TestManualMovieDoesNotAuthorizeAutomaticDownload(t *testing.T) {
 	job, err := env.service.Grab(ctx, movie.ID, releases[0].ID, false)
 	if err != nil || job.Status != "queued" {
 		t.Fatalf("explicit release selection = %+v, %v", job, err)
+	}
+}
+
+func TestUpdatesKeepDownloadAutomaticallyUnlessTheyChangeIt(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	movie := env.manualMovie(t, "Kept Film", 2005, true)
+	update := func(body string) movies.Movie {
+		var input movies.UpdateInput
+		if err := json.Unmarshal([]byte(body), &input); err != nil {
+			t.Fatal(err)
+		}
+		updated, err := env.service.Update(ctx, movie.ID, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return updated
+	}
+	// Clients that predate Download automatically send the whole movie without it.
+	if !update(`{"monitored":true,"tags":["kept"]}`).AutoDownload {
+		t.Fatal("an update without autoDownload turned automatic downloads off")
+	}
+	if update(`{"monitored":true,"autoDownload":false}`).AutoDownload {
+		t.Fatal("an update could not turn automatic downloads off")
+	}
+	on := true
+	if list, err := env.service.Bulk(ctx, movies.BulkInput{IDs: []string{movie.ID}, AutoDownload: &on}); err != nil || len(list) != 1 || !list[0].AutoDownload {
+		t.Fatalf("bulk turning automatic downloads on = %+v, %v", list, err)
 	}
 }
 

@@ -115,7 +115,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		if !ok {
 			return
 		}
-		var input movies.Movie
+		var input movies.UpdateInput
 		if !decodeMovieBody(w, r, &input, true, "movie") {
 			return
 		}

@@ -452,12 +452,14 @@ func movieLabel(movie Movie) string {
 	return label
 }
 
-func (s *Service) Update(ctx context.Context, id string, input Movie) (Movie, error) {
+func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (Movie, error) {
 	fields := map[string]any{
-		"monitored":    input.Monitored,
-		"autoDownload": input.AutoDownload,
-		"tags":         normalizeList(input.Tags),
-		"collection":   strings.TrimSpace(input.Collection),
+		"monitored":  input.Monitored,
+		"tags":       normalizeList(input.Tags),
+		"collection": strings.TrimSpace(input.Collection),
+	}
+	if input.AutoDownload != nil {
+		fields["autoDownload"] = *input.AutoDownload
 	}
 	if profileID := strings.TrimSpace(input.ProfileID); profileID != "" {
 		if _, err := s.requireProfileByID(ctx, profileID); err != nil {
@@ -561,6 +563,9 @@ func (s *Service) Bulk(ctx context.Context, input BulkInput) ([]Movie, error) {
 	fields := map[string]any{}
 	if input.Monitored != nil {
 		fields["monitored"] = *input.Monitored
+	}
+	if input.AutoDownload != nil {
+		fields["autoDownload"] = *input.AutoDownload
 	}
 	if input.ProfileID != nil {
 		fields["profileId"] = profileID

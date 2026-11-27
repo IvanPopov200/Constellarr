@@ -111,13 +111,20 @@ type AddInput struct {
 	Collection   string   `json:"collection"`
 }
 
+// UpdateInput takes a whole movie; an omitted autoDownload keeps the saved choice for clients that predate it.
+type UpdateInput struct {
+	Movie
+	AutoDownload *bool `json:"autoDownload"`
+}
+
 type BulkInput struct {
-	IDs        []string  `json:"ids"`
-	Monitored  *bool     `json:"monitored"`
-	ProfileID  *string   `json:"profileId"`
-	RootID     *string   `json:"rootId"`
-	Tags       *[]string `json:"tags"`
-	Collection *string   `json:"collection"`
+	IDs          []string  `json:"ids"`
+	Monitored    *bool     `json:"monitored"`
+	AutoDownload *bool     `json:"autoDownload"`
+	ProfileID    *string   `json:"profileId"`
+	RootID       *string   `json:"rootId"`
+	Tags         *[]string `json:"tags"`
+	Collection   *string   `json:"collection"`
 }
 
 type ImportInput struct {

@@ -185,6 +185,7 @@ export type AddMovieInput = {
 export type BulkEditInput = {
   ids: string[]
   monitored?: boolean
+  autoDownload?: boolean
   profileId?: string
   rootId?: string
   tags?: string[]
