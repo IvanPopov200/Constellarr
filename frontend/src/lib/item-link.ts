@@ -5,6 +5,8 @@ type ItemLink = {
   route: string
   // Null until the library has loaded.
   ids: string[] | null
+  // Loads an item the list does not hold yet, such as one added since the list loaded; resolves false when it is gone.
+  fetch: (id: string) => Promise<boolean>
   open: (id: string) => void
   close: () => void
   missing: () => void
@@ -21,20 +23,23 @@ export function useItemLink(link: ItemLink) {
   const route = link.route
   useEffect(() => {
     if (!ready) return
-    const follow = (event?: HashChangeEvent) => {
+    const follow = async (event?: HashChangeEvent) => {
       if (routeOf(window.location.hash) !== route) return
       const id = readRouteQuery().get('open')
       if (!id) return latest.current.close()
-      if (!latest.current.ids?.includes(id)) {
+      if (!latest.current.ids?.includes(id) && !(await latest.current.fetch(id))) {
+        if (readRouteQuery().get('open') !== id) return
         clearRouteQuery()
         return latest.current.missing()
       }
+      if (readRouteQuery().get('open') !== id) return
       followed.current = event !== undefined
       latest.current.open(id)
     }
-    follow()
-    window.addEventListener('hashchange', follow)
-    return () => window.removeEventListener('hashchange', follow)
+    void follow()
+    const onHash = (event: HashChangeEvent) => void follow(event)
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
   }, [ready, route])
   // Closing returns to the page the link was followed from, or drops the query when the link opened the app.
   return useCallback(() => {

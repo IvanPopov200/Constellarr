@@ -1036,6 +1036,7 @@ export function TVPage({ active }: { active: boolean }) {
   const closeLink = useItemLink({
     route: 'tv-shows',
     ids: useMemo(() => series?.map((item) => item.id) ?? null, [series]),
+    fetch: async (id) => (await loadDetails([id])).length === 0,
     open: openSeries,
     close: () => {
       hideDetail()

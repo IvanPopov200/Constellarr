@@ -118,6 +118,11 @@ export function MoviesPage() {
   const closeLink = useItemLink({
     route: 'movies',
     ids: useMemo(() => movies?.map((movie) => movie.id) ?? null, [movies]),
+    fetch: (id) =>
+      moviesApi.get(id).then(
+        (movie) => (setMovies((list) => list && [movie, ...list.filter((item) => item.id !== movie.id)]), true),
+        () => false,
+      ),
     open: (id) => setDetail({ id, tab: 'overview', open: true, at: Date.now() }),
     close: () => setDetail((current) => current && { ...current, open: false }),
     missing: () => toast('That movie is no longer in the library', { tone: 'error' }),
