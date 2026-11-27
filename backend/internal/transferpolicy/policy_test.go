@@ -379,6 +379,26 @@ func TestEvaluateManualPauseOverridesSchedule(t *testing.T) {
 	}
 }
 
+// An unnamed window is saved without a name, so its label keeps following its position when an earlier window goes.
+func TestUnnamedWindowLabelFollowsPosition(t *testing.T) {
+	monday := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	cfg := Config{Timezone: "UTC", ScheduleEnabled: true, Windows: []Window{
+		{ID: "sunday", Days: []int{0}, Start: "00:00", End: "01:00", Action: ActionPaused},
+		{ID: "monday", Days: []int{1}, Start: "00:00", End: "00:00", Action: ActionPaused},
+	}}
+	for _, want := range []string{"Window 2", "Window 1"} {
+		saved, err := validate(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if eff := Evaluate(saved, monday); saved.Windows[len(saved.Windows)-1].Name != "" || eff.Reason != `window "`+want+`" is paused` {
+			t.Fatalf("saved %+v, reason %q, want %s", saved.Windows, eff.Reason, want)
+		}
+		cfg = saved
+		cfg.Windows = saved.Windows[1:]
+	}
+}
+
 func TestEvaluateOutsideSchedulePaused(t *testing.T) {
 	cfg := Config{
 		Timezone: "UTC", ScheduleEnabled: true, OutsideSchedule: OutsidePaused,
@@ -550,7 +570,7 @@ func TestSnapshotCopiesSlicesAndPointers(t *testing.T) {
 	snapshot.Config.Windows = append(snapshot.Config.Windows, Window{ID: "extra"})
 	*snapshot.Effective.NextChange = monday
 	again := c.Snapshot()
-	if again.Config.Windows[0].Days[0] != 1 || again.Config.Windows[0].Name != "Window 1" || len(again.Config.Windows) != 1 {
+	if again.Config.Windows[0].Days[0] != 1 || again.Config.Windows[0].Name != "" || len(again.Config.Windows) != 1 {
 		t.Fatalf("snapshot shares config state: %+v", again.Config)
 	}
 	if !again.Effective.NextChange.Equal(monday.Add(time.Hour)) {
