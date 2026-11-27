@@ -19,7 +19,7 @@ settings, otherwise the first enabled one.
 | `importMode` | `copy` | `copy`, `hardlink`, or `move`; hardlink keeps torrent sources seeding |
 | `ffprobePath` | `FFPROBE_PATH` or `ffprobe` | Real metadata is preferred; file names are the fallback |
 | `musicBrainzURL` | `https://musicbrainz.org/ws/2/` | Official JSON service, configurable host |
-| `musicBrainzRateMs` | `1100` | Minimum spacing between MusicBrainz requests |
+| `musicBrainzRateMs` | `1100` | Minimum spacing between all MusicBrainz requests to one host; a 503 or 429 waits for its `Retry-After` and is retried up to three times |
 | `coverArtURL` | `https://coverartarchive.org/` | Empty disables the optional image provider |
 | `pollMinutes` | `30` | Feed/monitor interval |
 | `searchHours` | `12` | Per-album scheduled search interval |
