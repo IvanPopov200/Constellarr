@@ -1,8 +1,11 @@
 package movies_test
 
 import (
+	"bufio"
+	"bytes"
 	"context"
-	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +16,8 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
+	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
+	"github.com/mnightingale/rapidyenc"
 )
 
 func nestedOutputFile(t *testing.T, env *testEnv, jobID, name, content string) downloads.OutputFile {
@@ -355,33 +360,94 @@ func TestCatalogUsesPreferredQualityBeforeScore(t *testing.T) {
 
 func TestFinishedDownloadImportsWithoutWaitingForTheTick(t *testing.T) {
 	ctx := context.Background()
-	env := newTestEnv(t, "")
-	movie := env.manualMovie(t, "Prompt Film", 2018, false)
-	env.service.Start(ctx)
-	t.Cleanup(env.service.Close)
-	for _, err := env.service.Sync(ctx, false); errors.Is(err, movies.ErrConflict); _, err = env.service.Sync(ctx, false) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	source := env.outputFile(t, "job-prompt", "Prompt.Film.2018.1080p.BluRay.x264-GRP.mkv", "film-bytes")
-	env.completedJob(t, "job-prompt", "rel-prompt", "Prompt Film 2018 1080p BluRay", []downloads.OutputFile{source})
-	if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: "job-prompt", ReleaseID: "rel-prompt", Status: "queued"}); err != nil {
+	indexer := indexerServer(t, map[string][]releaseFixture{"": {{title: "Prompt Film 2018 1080p BluRay x264-GRP", guid: "rel-prompt", size: 2 << 30}}})
+	env := newTestEnv(t, indexer.URL)
+	if err := env.manager.AddServer(ctx, usenet.Server{Host: "127.0.0.1", Port: nntpServer(t, []byte("prompt-film-bytes")), Connections: 1, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	// The queue reads "Importing" until the library holds the file.
-	importState := func() string {
+	importState := func(jobID string) string {
 		jobs, err := env.manager.List(ctx, "usenet", 10, "")
-		if err != nil || len(jobs) != 1 || jobs[0].Link == nil {
-			t.Fatalf("queue = %+v, %v", jobs, err)
+		for _, job := range jobs {
+			if job.ID == jobID && job.Link != nil {
+				return job.Link.Import
+			}
 		}
-		return jobs[0].Link.Import
+		t.Fatalf("queue = %+v, %v", jobs, err)
+		return ""
 	}
-	if state := importState(); state != "pending" {
+	waitImported := func(jobID string) {
+		for deadline := time.Now().Add(5 * time.Second); importState(jobID) != "imported"; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("download %s was not imported promptly", jobID)
+			}
+		}
+	}
+	// The queue reads "Importing" until the library holds the file; the first automation pass imports this one.
+	earlier := env.manualMovie(t, "Earlier Film", 2017, false)
+	source := env.outputFile(t, "job-earlier", "Earlier.Film.2017.1080p.BluRay.x264-GRP.mkv", "film-bytes")
+	env.completedJob(t, "job-earlier", "rel-earlier", "Earlier Film 2017 1080p BluRay", []downloads.OutputFile{source})
+	if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: earlier.ID, JobID: "job-earlier", ReleaseID: "rel-earlier", Status: "queued"}); err != nil {
+		t.Fatal(err)
+	}
+	if state := importState("job-earlier"); state != "pending" {
 		t.Fatalf("finished job before import = %q, want pending", state)
 	}
-	env.service.Wake()
-	for deadline := time.Now().Add(5 * time.Second); importState() != "imported"; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("finished download was not imported promptly; movie = %+v", statusOf(t, env, movie.ID))
-		}
+	env.service.Start(ctx)
+	t.Cleanup(env.service.Close)
+	waitImported("job-earlier")
+	// The next tick is 20 s away, so only the download manager's completion hook can import this in time.
+	movie := env.manualMovie(t, "Prompt Film", 2018, false)
+	job, err := env.service.Grab(ctx, movie.ID, "rel-prompt", false)
+	if err != nil {
+		t.Fatal(err)
 	}
+	env.manager.Start(ctx)
+	t.Cleanup(env.manager.Close)
+	waitImported(job.ID)
+}
+
+// nntpServer serves every article as one yEnc part holding payload.
+func nntpServer(t *testing.T, payload []byte) int {
+	var article bytes.Buffer
+	encoder, err := rapidyenc.NewEncoder(&article, rapidyenc.Meta{FileName: "movie.mkv", FileSize: int64(len(payload)), PartNumber: 1, TotalParts: 1, PartSize: int64(len(payload))})
+	if err == nil {
+		_, err = encoder.Write(payload)
+	}
+	if err != nil || encoder.Close() != nil {
+		t.Fatalf("yEnc encode: %v", err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, _ = io.WriteString(conn, "200 ready\r\n")
+				lines := bufio.NewScanner(conn)
+				for lines.Scan() {
+					switch command := strings.ToUpper(lines.Text()); {
+					case strings.HasPrefix(command, "BODY"):
+						_, _ = io.WriteString(conn, "222 0 body\r\n"+article.String()+".\r\n")
+					case strings.HasPrefix(command, "STAT"):
+						_, _ = io.WriteString(conn, "223 0 stat\r\n")
+					case command == "DATE":
+						_, _ = io.WriteString(conn, "111 20261003000000\r\n")
+					case command == "QUIT":
+						_, _ = io.WriteString(conn, "221 bye\r\n")
+						return
+					default:
+						_, _ = io.WriteString(conn, "500 unknown\r\n")
+					}
+				}
+			}()
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port
 }
