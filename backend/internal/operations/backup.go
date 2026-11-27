@@ -361,9 +361,14 @@ func (s *Service) ImportBackup(ctx context.Context, source io.Reader, limit int6
 	if err := validateTOC(parseTOC(output)); err != nil {
 		return Backup{}, err
 	}
+	// An outside archive is labelled imported and kept out of retention, whatever origin it had.
+	value.Origin, value.RollbackFor = "imported", ""
+	if err := writeManifest(tempDir, value); err != nil {
+		return Backup{}, err
+	}
 	finalDir := s.backupDir(value.ID)
 	if _, err := os.Stat(finalDir); err == nil {
-		return Backup{}, ConflictError("a backup with this identifier already exists")
+		return Backup{}, ConflictError("this backup is already in the list")
 	}
 	if err := os.Rename(tempDir, finalDir); err != nil {
 		return Backup{}, errors.New("operations: the backup could not be stored")

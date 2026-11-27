@@ -417,8 +417,9 @@ func TestAlertsAPIReadsAndValidatesConfiguration(t *testing.T) {
 	invalid := `{"rules":[{"name":"job_stuck","enabled":true,"severity":"warning","thresholds":{"stuckMinutes":0}}]}`
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/api/v1/operations/alerts/config", strings.NewReader(invalid)))
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "error") {
-		t.Fatalf("invalid thresholds must be rejected: %d %s", response.Code, response.Body.String())
+	// Clients see a sentence, not the package tag the error carries for logs.
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `{"error":"`) || strings.Contains(response.Body.String(), "operations:") {
+		t.Fatalf("invalid thresholds must be rejected with a plain message: %d %s", response.Code, response.Body.String())
 	}
 	unknownField := `{"rules":[],"nonsense":true}`
 	response = httptest.NewRecorder()

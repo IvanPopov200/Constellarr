@@ -141,7 +141,8 @@ The manifest records the format version, the database schema version, the dump
 SHA-256, the creation time, the origin (`manual`, `scheduled`, `rollback`, `imported`),
 and the included and excluded data lists shown in the interface.
 
-- `GET /api/v1/operations/backups` — list (manifest read only).
+- `GET /api/v1/operations/backups` — list (manifest read only, so rows show origin and
+  size; checksums are re-verified by the detail route and the restore preview).
 - `POST /api/v1/operations/backups` — create now; consistent custom-format dump with
   `pg_dump`, validated with `pg_restore --list` before it is stored.
 - `GET /api/v1/operations/backups/{id}` — detail with both checksums re-verified.
@@ -151,10 +152,11 @@ and the included and excluded data lists shown in the interface.
   JSON base64 (up to 64 MB decoded) or a raw request stream. Entry names, duplicates,
   symlinks, path escapes, compression ratios, per-entry and total sizes, manifest
   version, schema version, checksums, and dump readability are validated before the
-  archive is stored; no SQL from the upload is executed during import.
+  archive is stored; no SQL from the upload is executed during import. The stored
+  manifest is relabelled with origin `imported`, whatever origin the archive had.
 - `GET|PUT /api/v1/operations/backups/config` — schedule (enabled, interval hours) and
   retention (backup count). Retention prunes the oldest automatic and manual backups;
-  rollback copies are never pruned automatically.
+  rollback copies and imported archives are never pruned automatically.
 
 `pg_dump` and `pg_restore` are resolved from `Options`, `PG_DUMP_PATH`/`PG_RESTORE_PATH`,
 or `PATH`. The client major version must be at least the server major version, matching

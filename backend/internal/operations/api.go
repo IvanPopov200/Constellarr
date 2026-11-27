@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 )
 
 const (
@@ -571,15 +573,18 @@ func (s *Service) respondError(w http.ResponseWriter, err error) {
 	message := "the operations request failed"
 	switch {
 	case errors.Is(err, ErrNotFound):
-		status, message = http.StatusNotFound, err.Error()
+		status = http.StatusNotFound
 	case errors.Is(err, ErrInvalid):
-		status, message = http.StatusBadRequest, err.Error()
+		status = http.StatusBadRequest
 	case errors.Is(err, ErrConflict):
-		status, message = http.StatusConflict, err.Error()
+		status = http.StatusConflict
 	case errors.Is(err, ErrNotConfigured):
-		status, message = http.StatusServiceUnavailable, err.Error()
+		status = http.StatusServiceUnavailable
 	default:
 		s.logger.Warn("operations: request failed", "error", err.Error())
+	}
+	if status != http.StatusInternalServerError {
+		message = apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
 }
