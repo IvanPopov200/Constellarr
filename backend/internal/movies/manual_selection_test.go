@@ -34,7 +34,7 @@ func TestManualMovieDoesNotAuthorizeAutomaticDownload(t *testing.T) {
 	if err != nil || len(releases) != 1 {
 		t.Fatalf("manual release search = %+v, %v", releases, err)
 	}
-	jobs, err := env.manager.List(ctx)
+	jobs, err := env.manager.List(ctx, "usenet", 50, "")
 	if err != nil || len(jobs) != 0 {
 		t.Fatalf("searching releases queued a download: %+v, %v", jobs, err)
 	}

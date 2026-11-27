@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,7 +80,10 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		respond(w, http.StatusOK, releases, err)
 	})
 	mux.HandleFunc("GET /api/v1/downloads", func(w http.ResponseWriter, r *http.Request) {
-		jobs, err := m.List(r.Context())
+		query := r.URL.Query()
+		// A malformed limit parses as 0, which List rejects.
+		limit, _ := strconv.Atoi(cmp.Or(query.Get("limit"), "50"))
+		jobs, err := m.List(r.Context(), cmp.Or(query.Get("protocol"), "usenet"), limit, query.Get("before"))
 		respond(w, http.StatusOK, jobs, err)
 	})
 	mux.HandleFunc("POST /api/v1/downloads", func(w http.ResponseWriter, r *http.Request) {

@@ -37,7 +37,7 @@ const (
 	statusFailed      = "failed"
 	statusCompleted   = "completed"
 
-	listLimit         = 50
+	maxListLimit      = 200
 	maxReleaseIDBytes = 128
 	maxTitleRunes     = 300
 	maxErrorRunes     = 300
@@ -77,6 +77,23 @@ type Job struct {
 	UpdatedAt       time.Time    `json:"updatedAt"`
 	Error           string       `json:"error,omitempty"`
 	Files           []OutputFile `json:"files"`
+	Link            *Link        `json:"link,omitempty"`
+}
+
+// Link is the library item a job was grabbed for; Poster is a local artwork URL when one exists.
+type Link struct {
+	MediaType string    `json:"mediaType"`
+	LibraryID string    `json:"libraryId"`
+	Title     string    `json:"title"`
+	Artist    string    `json:"artist,omitempty"`
+	Year      int       `json:"year,omitempty"`
+	Poster    string    `json:"poster,omitempty"`
+	Episodes  []Episode `json:"episodes,omitempty"`
+}
+
+type Episode struct {
+	Season  int `json:"season"`
+	Episode int `json:"episode"`
 }
 
 type Manager struct {
@@ -252,15 +269,12 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	return job, nil
 }
 
-func (m *Manager) List(ctx context.Context) ([]Job, error) {
-	jobs, err := m.listJobs(ctx, m.pool)
-	if err != nil {
-		return nil, err
+// List returns every unfinished job of the protocol plus up to limit finished jobs, older than the before job when given.
+func (m *Manager) List(ctx context.Context, protocol string, limit int, before string) ([]Job, error) {
+	if (protocol != "usenet" && protocol != "torrent") || limit < 1 || limit > maxListLimit || len(before) > maxReleaseIDBytes {
+		return nil, ErrInvalid
 	}
-	if jobs == nil {
-		jobs = []Job{}
-	}
-	return jobs, nil
+	return m.listJobs(ctx, m.pool, protocol, limit, before)
 }
 
 func (m *Manager) Get(ctx context.Context, id string) (Job, error) {

@@ -32,6 +32,8 @@ func dbError(op string, cause error) error {
 const jobColumns = `id, release_id, title, protocol, status, pause_reason, bytes_done, bytes_total, segments_done, ` +
 	`segments_total, missing_segments, error, files, created_at, updated_at`
 
+const finishedStatuses = `('completed', 'failed', 'cancelled')`
+
 // activeStatuses are the states a running worker may write through; anything else owns the row.
 const activeStatuses = `('downloading', 'verifying', 'repairing', 'extracting')`
 
@@ -87,17 +89,58 @@ func (m *Manager) jobByRelease(ctx context.Context, q querier, releaseID string)
 	return job, nil
 }
 
-func (m *Manager) listJobs(ctx context.Context, q querier) ([]Job, error) {
-	rows, err := q.Query(ctx, `SELECT `+jobColumns+` FROM downloads WHERE protocol = 'usenet' ORDER BY created_at DESC, id DESC LIMIT $1`, listLimit)
+// linkColumns name the movie, series episodes, or album each job was grabbed for.
+const linkColumns = `coalesce(link_type, ''), coalesce(link_id, ''), coalesce(link_title, ''),
+	coalesce(link_artist, ''), coalesce(link_year, 0), coalesce(link_poster, ''), coalesce(link_episodes, '[]')`
+
+const linkJoin = `LEFT JOIN LATERAL (
+	SELECT 'movie' AS link_type, m.id AS link_id, m.data->'metadata'->>'title' AS link_title, '' AS link_artist,
+		(m.data->'metadata'->>'year')::int AS link_year,
+		CASE WHEN m.data->'metadata'->>'poster' <> '' AND m.imdb_id IS NOT NULL THEN '/api/v1/movie-poster?imdbId=' || m.imdb_id END AS link_poster,
+		NULL::jsonb AS link_episodes
+	FROM movie_acquisitions a JOIN movies m ON m.id = a.movie_id WHERE a.job_id = downloads.id
+	UNION ALL
+	SELECT 'tv', s.id, s.data->'metadata'->>'title', '', (s.data->'metadata'->>'year')::int,
+		CASE WHEN s.data->'metadata'->>'poster' <> '' AND s.imdb_id IS NOT NULL THEN '/api/v1/movie-poster?imdbId=' || s.imdb_id END,
+		(SELECT jsonb_agg(jsonb_build_object('season', e.season, 'episode', e.number) ORDER BY e.season, e.number)
+		 FROM tv_episodes e WHERE e.id IN (SELECT jsonb_array_elements_text(a.release->'episodeIds')))
+	FROM tv_acquisitions a JOIN tv_series s ON s.id = a.series_id WHERE a.job_id = downloads.id
+	UNION ALL
+	SELECT 'music', al.id, al.title, ar.name, NULL,
+		CASE WHEN al.musicbrainz_id IS NOT NULL THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL
+	FROM music_acquisitions a JOIN music_albums al ON al.id = a.album_id JOIN music_artists ar ON ar.id = al.artist_id
+	WHERE a.job_id = downloads.id
+	LIMIT 1
+) link ON true`
+
+// listJobs returns every unfinished job of the protocol and one page of finished ones, newest first.
+// A before cursor pages further back through finished jobs only.
+func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limit int, before string) ([]Job, error) {
+	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+linkColumns+` FROM downloads `+linkJoin+`
+		WHERE downloads.id IN (
+			SELECT id FROM downloads WHERE protocol = $1 AND status NOT IN `+finishedStatuses+` AND $3 = ''
+			UNION ALL
+			(SELECT id FROM downloads WHERE protocol = $1 AND status IN `+finishedStatuses+`
+			 AND ($3 = '' OR (created_at, id) < (SELECT created_at, id FROM downloads WHERE id = $3))
+			 ORDER BY created_at DESC, id DESC LIMIT $2))
+		ORDER BY created_at DESC, id DESC`, protocol, limit, before)
 	if err != nil {
 		return nil, dbError("list downloads", err)
 	}
 	defer rows.Close()
-	jobs := make([]Job, 0, listLimit)
+	jobs := []Job{}
 	for rows.Next() {
-		job, err := scanJob(rows)
+		var link Link
+		var episodes []byte
+		job, err := scanJob(rows, &link.MediaType, &link.LibraryID, &link.Title, &link.Artist, &link.Year, &link.Poster, &episodes)
+		if err == nil {
+			err = json.Unmarshal(episodes, &link.Episodes)
+		}
 		if err != nil {
 			return nil, dbError("list downloads", err)
+		}
+		if link.MediaType != "" {
+			job.Link = &link
 		}
 		jobs = append(jobs, job)
 	}
