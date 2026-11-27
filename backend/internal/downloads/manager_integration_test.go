@@ -108,8 +108,8 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if migrations != len(files) || version != len(files) {
-		t.Fatalf("schema_migrations has %d rows and version %d, want migrations 1-%d applied once", migrations, version, len(files))
+	if newest, _, _ := strings.Cut(filepath.Base(files[len(files)-1]), "_"); migrations != len(files) || fmt.Sprintf("%03d", version) != newest {
+		t.Fatalf("schema_migrations has %d rows and version %d, want all %d migrations applied once", migrations, version, len(files))
 	}
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM downloads LIMIT 1`); err != nil {
 		t.Fatalf("downloads table is missing: %v", err)
@@ -594,4 +594,25 @@ func waitForStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, st
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("job %s never reached status %q", id, status)
+}
+
+// Workstreams merge migrations out of order, so a version below the newest applied one must still run.
+func TestMigrationsApplyMissingVersionsBelowTheNewest(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	directory := t.TempDir()
+	if _, err := downloads.New(ctx, pool, downloads.Config{Directory: directory}); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DROP TABLE download_storage; DELETE FROM schema_migrations WHERE version = 20;
+		INSERT INTO schema_migrations (version) VALUES (999)`); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: directory})
+	if err != nil {
+		t.Fatalf("New after a gap: %v", err)
+	}
+	if _, err := manager.Storage(ctx); err != nil {
+		t.Fatalf("Storage after the missing migration ran: %v", err)
+	}
 }

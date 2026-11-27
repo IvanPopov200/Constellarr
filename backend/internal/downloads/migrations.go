@@ -5,10 +5,12 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -35,8 +37,10 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		`CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return dbError("apply migrations", err)
 	}
-	var current int
-	if err := tx.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+	// Apply every missing version, not just those above the highest, so migrations merged out of order still run.
+	rows, _ := tx.Query(ctx, `SELECT version FROM schema_migrations`)
+	applied, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
 		return dbError("apply migrations", err)
 	}
 	migrations, err := migrationFiles()
@@ -44,7 +48,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	for _, migration := range migrations {
-		if migration.version <= current {
+		if slices.Contains(applied, migration.version) {
 			continue
 		}
 		body, err := migrationsFS.ReadFile("migrations/" + migration.name)
