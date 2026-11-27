@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -663,11 +664,30 @@ func TestRequestForCataloguedTitleWithoutFilesNeedsApproval(t *testing.T) {
 	if status != http.StatusCreated || request.Status != discovery.StatusPending {
 		t.Fatalf("request for a series without files: status %d, body %s; want 201 pending", status, raw)
 	}
-	if status, raw = env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{}`,
+	// The approver's profile and folder must reach the catalogued series too.
+	cfg, err := env.tv.Config(context.Background())
+	if err != nil {
+		t.Fatalf("tv config: %v", err)
+	}
+	cfg.RootFolders = append(cfg.RootFolders, movies.RootFolder{ID: "tv-approved", Path: t.TempDir()})
+	if _, err := env.tv.SetConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("add root folder: %v", err)
+	}
+	profiles, err := env.tv.Shared.Profiles(context.Background())
+	if err != nil || len(profiles) < 2 {
+		t.Fatalf("profiles = %+v, %v; want at least two", profiles, err)
+	}
+	profileID := profiles[0].ID
+	if profileID == series.ProfileID {
+		profileID = profiles[1].ID
+	}
+	body := fmt.Sprintf(`{"profileId":%q,"rootId":"tv-approved","monitorMode":"first"}`, profileID)
+	if status, raw = env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", body,
 		callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
 		t.Fatalf("approve: status %d, body %s", status, raw)
 	}
-	if series, err = env.tv.Get(context.Background(), series.ID); err != nil || !series.Monitored {
-		t.Fatalf("series after approval = %+v, %v; want monitored", series, err)
+	series, err = env.tv.Get(context.Background(), series.ID)
+	if err != nil || !series.Monitored || series.MonitorMode != "first" || series.ProfileID != profileID || series.RootID != "tv-approved" {
+		t.Fatalf("series after approval = %+v, %v; want monitored first-season with the approver's profile and folder", series, err)
 	}
 }
