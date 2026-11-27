@@ -203,6 +203,9 @@ export type RequestOptions = {
   signal?: AbortSignal
 }
 
+// One indexer notice at a time: each search replaces it instead of stacking identical notices.
+let indexerNotice: number | undefined
+
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, signal } = options
   let response: Response
@@ -230,11 +233,11 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (response.status === 401) window.dispatchEvent(new Event('constellarr:unauthorized'))
     const detail = (await response.json().catch(() => null)) as { error?: unknown } | null
     const message = typeof detail?.error === 'string' ? detail.error : `The backend returned HTTP ${response.status}.`
-    // The server's text has UTC retry times on one line per indexer; the header gives the same failures in local time.
+    // The server's text lists one indexer per line; the header gives the same failures on one line with local retry times.
     throw new ApiError(failures && /^no indexer answered/i.test(message) ? `No indexer answered. ${failures}` : message)
   }
 
-  if (failures) toast(`Not searched. ${failures}`, { tone: 'error', action: { label: 'Connections', run: () => (window.location.hash = 'connections') } })
+  if (failures) indexerNotice = toast(`Not searched. ${failures}`, { id: indexerNotice, tone: 'error', action: { label: 'Connections', run: () => (window.location.hash = 'connections') } })
   if (method !== 'GET') window.dispatchEvent(new Event(changedEvent))
   return (await response.json()) as T
 }
