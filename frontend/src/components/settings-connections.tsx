@@ -3,6 +3,7 @@ import { Loaded, ServiceError, ServiceStatus, SettingsForm } from '@/components/
 import { aiSpec, movieSpec, musicSpec, sourcesSpec, useResource, useSettingsDocument } from '@/components/settings-resources'
 import { SecretField } from '@/components/settings-shared'
 import { Disclosure } from '@/components/ui/disclosure'
+import { Callout } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
@@ -86,6 +87,7 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="Movie and TV metadata"
+        description="OMDb supplies titles, ratings, and posters. TV episode lists come from TVmaze, which needs no key."
         aside={<ServiceStatus doc={doc} service="metadata" resource={movie} fields={['metadataURL', 'metadataAPIKey']} configured={saved => saved.metadataConfigured} run={testMovies} />}
       >
         <Loaded resource={movie}>
@@ -97,6 +99,11 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
                 </Field>
                 <SecretField id="metadata-key" label="OMDb API key" configured={saved.metadataConfigured} value={draft.metadataAPIKey} onChange={metadataAPIKey => movie.set({ metadataAPIKey })} />
               </div>
+              {saved.metadataPausedUntil && (
+                <Callout tone="warning">
+                  OMDb’s daily request limit is used up. Lookups resume {new Date(saved.metadataPausedUntil).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}; TV episode lists keep updating from TVmaze.
+                </Callout>
+              )}
               <ServiceError doc={doc} service="metadata" />
             </>
           )}
