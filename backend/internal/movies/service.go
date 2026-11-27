@@ -50,7 +50,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager) (*
 	if err := os.MkdirAll(defaults.RootFolders[0].Path, 0o755); err != nil {
 		return nil, errors.New("movies: the default library root could not be created")
 	}
-	return &Service{Store: store, Downloads: manager, lockSlots: store.OperationSlots()}, nil
+	service := &Service{Store: store, Downloads: manager, lockSlots: store.OperationSlots(), wake: make(chan struct{}, 1)}
+	manager.OnFinished(service.Wake)
+	return service, nil
 }
 
 func defaultConfig(directory string) Config {

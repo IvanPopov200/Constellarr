@@ -90,6 +90,8 @@ type Link struct {
 	Year      int       `json:"year,omitempty"`
 	Poster    string    `json:"poster,omitempty"`
 	Episodes  []Episode `json:"episodes,omitempty"`
+	// Import is pending until the library has taken the finished files, then imported or failed.
+	Import string `json:"import"`
 }
 
 type Episode struct {
@@ -115,6 +117,7 @@ type Manager struct {
 	controls   map[string]*jobControl
 
 	wake      chan struct{}
+	finished  []func()
 	spaceMu   sync.Mutex
 	spaceHold string
 	spaceJob  string
@@ -566,10 +569,19 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		return
 	}
 	// A paused or cancelled row is not the worker's to overwrite.
-	if err := m.complete(session.ctx, session.conn, job.ID, outputs); err != nil && !errors.Is(err, ErrConflict) {
+	if err := m.complete(session.ctx, session.conn, job.ID, outputs); err == nil {
+		for _, notify := range m.finished {
+			notify()
+		}
+	} else if !errors.Is(err, ErrConflict) {
 		session.fail()
 	}
 	m.Tidy()
+}
+
+// OnFinished registers a non-blocking callback for completed downloads; call it before Start.
+func (m *Manager) OnFinished(notify func()) {
+	m.finished = append(m.finished, notify)
 }
 
 func (m *Manager) stopForControl(session *lockSession, id string, control *jobControl) {

@@ -2,10 +2,12 @@ package movies_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -348,5 +350,38 @@ func TestCatalogUsesPreferredQualityBeforeScore(t *testing.T) {
 	}
 	if state := statusOf(t, env, movie.ID); state.Status != "available" {
 		t.Fatalf("lower quality with a higher score hid the cutoff file: %s", state.Status)
+	}
+}
+
+func TestFinishedDownloadImportsWithoutWaitingForTheTick(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	movie := env.manualMovie(t, "Prompt Film", 2018, false)
+	env.service.Start(ctx)
+	t.Cleanup(env.service.Close)
+	for _, err := env.service.Sync(ctx, false); errors.Is(err, movies.ErrConflict); _, err = env.service.Sync(ctx, false) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	source := env.outputFile(t, "job-prompt", "Prompt.Film.2018.1080p.BluRay.x264-GRP.mkv", "film-bytes")
+	env.completedJob(t, "job-prompt", "rel-prompt", "Prompt Film 2018 1080p BluRay", []downloads.OutputFile{source})
+	if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: "job-prompt", ReleaseID: "rel-prompt", Status: "queued"}); err != nil {
+		t.Fatal(err)
+	}
+	// The queue reads "Importing" until the library holds the file.
+	importState := func() string {
+		jobs, err := env.manager.List(ctx, "usenet", 10, "")
+		if err != nil || len(jobs) != 1 || jobs[0].Link == nil {
+			t.Fatalf("queue = %+v, %v", jobs, err)
+		}
+		return jobs[0].Link.Import
+	}
+	if state := importState(); state != "pending" {
+		t.Fatalf("finished job before import = %q, want pending", state)
+	}
+	env.service.Wake()
+	for deadline := time.Now().Add(5 * time.Second); importState() != "imported"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("finished download was not imported promptly; movie = %+v", statusOf(t, env, movie.ID))
+		}
 	}
 }

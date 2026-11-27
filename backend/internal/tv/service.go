@@ -63,10 +63,12 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager, sh
 			return nil, fmt.Errorf("tv: TVMAZE_URL: %w", err)
 		}
 	}
-	return &Service{
+	service := &Service{
 		Store: store, Shared: shared, Downloads: manager, pool: pool,
-		lockSlots: shared.OperationSlots(), tvmaze: tvmaze,
-	}, nil
+		lockSlots: shared.OperationSlots(), tvmaze: tvmaze, wake: make(chan struct{}, 1),
+	}
+	manager.OnFinished(service.Wake)
+	return service, nil
 }
 
 func defaultConfig(directory string) Config {

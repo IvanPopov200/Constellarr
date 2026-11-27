@@ -34,10 +34,19 @@ func (s *Service) Start(ctx context.Context) {
 				case <-runCtx.Done():
 					return
 				case <-ticker.C:
+				case <-s.wake:
 				}
 			}
 		})
 	})
+}
+
+// Wake runs automation now, so a finished download imports without waiting for the next tick.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Service) Close() {
