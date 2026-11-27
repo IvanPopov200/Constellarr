@@ -32,7 +32,7 @@ func TestDownloadStorageEndpoint(t *testing.T) {
 	if storage := read(raw); status != http.StatusOK || storage.RetentionHours != 24 || storage.ReserveBytes != 2<<30 {
 		t.Fatalf("PUT storage: status %d, body %s", status, raw)
 	}
-	for _, body := range []string{`{"retentionHours":-1,"reserveBytes":0}`, `{"retentionHours":1,"reserveBytes":0,"directory":"/srv"}`, `{}{}`} {
+	for _, body := range []string{`{"retentionHours":-1,"reserveBytes":0}`, `{"retentionHours":1,"reserveBytes":0,"directory":"/srv"}`, `{}{}`, `{"retentionHours":1}`, `{"reserveBytes":0}`} {
 		if status, raw := request(t, handler, http.MethodPut, "/api/v1/downloads/storage", body, nil); status != http.StatusBadRequest {
 			t.Fatalf("PUT %s: status %d, body %s", body, status, raw)
 		}
