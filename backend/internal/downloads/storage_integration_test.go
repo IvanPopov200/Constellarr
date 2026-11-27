@@ -7,11 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/sys/unix"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
@@ -57,13 +58,34 @@ func waitFor(t *testing.T, what string, done func() bool) {
 	}
 }
 
-// sweepOnce wakes the sweeper and waits for a pass to finish; the sentinel sorts after every job name.
+// jobID pads a readable name into the job-ID shape Add generates, which the sweeper requires.
+func jobID(name string) string {
+	return strings.ToUpper(name) + strings.Repeat("A", 26-len(name))
+}
+
+// age backdates everything under path so the sweeper sees it as idle for two days.
+func age(t *testing.T, path string) {
+	t.Helper()
+	old := time.Now().Add(-48 * time.Hour)
+	err := filepath.Walk(path, func(p string, _ os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(p, old, old)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sweepOnce wakes the sweeper and waits for a pass to finish; the idle orphan sentinel sorts after every job name.
 func sweepOnce(t *testing.T, manager *downloads.Manager, root string) {
 	t.Helper()
-	sentinel := filepath.Join(root, "zzzz-sentinel")
+	sentinel := filepath.Join(root, strings.Repeat("Z", 26))
 	if err := os.Mkdir(sentinel, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	age(t, sentinel)
 	manager.Tidy()
 	waitFor(t, "a sweep", func() bool { return !exists(sentinel) })
 }
@@ -79,63 +101,85 @@ func TestWorkspaceSweepRemovesOnlyUnneededData(t *testing.T) {
 	}
 	t.Cleanup(manager.Close)
 
-	for id, status := range map[string]string{
+	for name, status := range map[string]string{
 		"imported": "completed", "pending": "completed", "importfail": "completed", "superseded": "completed",
-		"cancelold": "cancelled", "cancelnew": "cancelled", "failedjob": "failed", "pausedjob": "paused",
+		"tvimported": "completed", "tvfailed": "completed", "albumimported": "completed",
+		"cancelold": "cancelled", "cancelnew": "cancelled", "failedold": "failed", "failednew": "failed", "pausedjob": "paused",
 	} {
-		insertJob(t, ctx, pool, id, id+"-release", status, "[]")
-		writeWorkspace(t, root, id)
+		insertJob(t, ctx, pool, jobID(name), name+"-release", status, "[]")
+		writeWorkspace(t, root, jobID(name))
 	}
-	writeWorkspace(t, root, "orphan")
-	writeWorkspace(t, root, ".trash-leftover")
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET updated_at = now() - interval '2 minutes' WHERE id = 'cancelold';
+	// Idle orphans go; a fresh orphan may belong to a restored database, and foreign folders were never ours.
+	for _, name := range []string{jobID("orphan"), jobID("freshorphan"), ".constellarr-trash-" + jobID("leftover"), ".trash-foreign", "complete", "incomplete", "movies"} {
+		writeWorkspace(t, root, name)
+	}
+	for _, name := range []string{jobID("orphan"), ".trash-foreign", "complete", "incomplete", "movies"} {
+		age(t, filepath.Join(root, name))
+	}
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET updated_at = now() - interval '25 hours' WHERE id = $1;
+		UPDATE downloads SET updated_at = now() - interval '8 days' WHERE id = $2;
+		UPDATE downloads SET updated_at = now() - interval '2 days' WHERE id = $3;
 		INSERT INTO movies (id, data) VALUES ('m1', '{}'), ('m2', '{}'), ('m3', '{}');
 		INSERT INTO movie_acquisitions (job_id, movie_id, status) VALUES
-		('imported', 'm1', 'imported'), ('importfail', 'm2', 'failed'), ('superseded', 'm3', 'superseded')`); err != nil {
+		($4, 'm1', 'imported'), ($5, 'm2', 'import-failed'), ($6, 'm3', 'superseded');
+		INSERT INTO tv_series (id, data) VALUES ('s1', '{}');
+		INSERT INTO tv_acquisitions (job_id, series_id, status) VALUES ($7, 's1', 'imported'), ($8, 's1', 'import-failed');
+		INSERT INTO music_artists (id, name, data) VALUES ('a1', 'Artist', '{}');
+		INSERT INTO music_albums (id, artist_id, title, data) VALUES ('b1', 'a1', 'Album', '{}');
+		INSERT INTO music_acquisitions (job_id, album_id, status) VALUES ($9, 'b1', 'imported')`, pgx.QueryExecModeSimpleProtocol,
+		jobID("cancelold"), jobID("failedold"), jobID("failednew"), jobID("imported"), jobID("importfail"), jobID("superseded"),
+		jobID("tvimported"), jobID("tvfailed"), jobID("albumimported")); err != nil {
 		t.Fatalf("seed jobs: %v", err)
 	}
 	// Library files hardlinked from the output and folders reached through a link must survive.
 	library := t.TempDir()
-	if err := os.Link(filepath.Join(root, "imported", "output", "movie.mkv"), filepath.Join(library, "movie.mkv")); err != nil {
+	if err := os.Link(filepath.Join(root, jobID("imported"), "output", "movie.mkv"), filepath.Join(library, "movie.mkv")); err != nil {
 		t.Fatal(err)
 	}
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "keep.mkv"), []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(root, jobID("linked"))); err != nil {
 		t.Fatal(err)
 	}
 
 	manager.Start(ctx)
 	sweepOnce(t, manager, root)
 
-	for id, want := range map[string]string{
-		"imported": "", "superseded": "", "cancelold": "", "orphan": "", ".trash-leftover": "",
-		"pending": "output", "importfail": "output",
-		"cancelnew": "input+output", "failedjob": "input+output", "pausedjob": "input+output",
+	want := map[string]string{
+		"complete": "input+output", "incomplete": "input+output", "movies": "input+output", ".trash-foreign": "input+output",
+		jobID("orphan"): "", jobID("freshorphan"): "input+output", ".constellarr-trash-" + jobID("leftover"): "",
+	}
+	for name, kept := range map[string]string{
+		"imported": "", "superseded": "", "tvimported": "", "albumimported": "", "cancelold": "", "failedold": "",
+		"pending": "output", "importfail": "output", "tvfailed": "output",
+		"cancelnew": "input+output", "failednew": "input+output", "pausedjob": "input+output",
 	} {
+		want[jobID(name)] = kept
+	}
+	for name, kept := range want {
 		got := []string{}
 		for _, part := range []string{"input", "output"} {
-			if exists(filepath.Join(root, id, part)) {
+			if exists(filepath.Join(root, name, part)) {
 				got = append(got, part)
 			}
 		}
-		if strings.Join(got, "+") != want {
-			t.Errorf("workspace %s keeps %q, want %q", id, strings.Join(got, "+"), want)
+		if strings.Join(got, "+") != kept {
+			t.Errorf("workspace %s keeps %q, want %q", name, strings.Join(got, "+"), kept)
 		}
 	}
 	if body, err := os.ReadFile(filepath.Join(library, "movie.mkv")); err != nil || string(body) != "video" {
 		t.Fatalf("library file after cleanup = %q, %v", body, err)
 	}
-	if !exists(filepath.Join(root, "linked")) || !exists(filepath.Join(outside, "keep.mkv")) {
+	if !exists(filepath.Join(root, jobID("linked"))) || !exists(filepath.Join(outside, "keep.mkv")) {
 		t.Fatal("the sweep followed or removed a link out of the download directory")
 	}
-	// Two outputs of 5 bytes plus three whole workspaces of 13 bytes remain.
+	// Three outputs of 5 bytes plus eight whole workspaces of 13 bytes remain.
 	var storage downloads.Storage
 	waitFor(t, "the usage figure", func() bool {
 		storage, err = manager.Storage(ctx)
-		return err == nil && storage.UsedBytes == 2*5+3*13
+		return err == nil && storage.UsedBytes == 3*5+8*13
 	})
 	if storage.FreeBytes <= 0 || storage.TotalBytes < storage.FreeBytes || storage.Directory != directory {
 		t.Fatalf("storage = %+v, want the volume's free space", storage)
@@ -145,48 +189,42 @@ func TestWorkspaceSweepRemovesOnlyUnneededData(t *testing.T) {
 	if _, err := manager.UpdateStorage(ctx, downloads.StorageSettings{RetentionHours: 1, ReserveBytes: 0}); err != nil {
 		t.Fatalf("UpdateStorage: %v", err)
 	}
-	insertJob(t, ctx, pool, "recent", "recent-release", "completed", "[]")
-	writeWorkspace(t, root, "recent")
+	recent := jobID("recent")
+	insertJob(t, ctx, pool, recent, "recent-release", "completed", "[]")
+	writeWorkspace(t, root, recent)
 	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m4', '{}');
-		INSERT INTO movie_acquisitions (job_id, movie_id, status) VALUES ('recent', 'm4', 'imported')`); err != nil {
+		INSERT INTO movie_acquisitions (job_id, movie_id, status) VALUES ($1, 'm4', 'imported')`, pgx.QueryExecModeSimpleProtocol, recent); err != nil {
 		t.Fatal(err)
 	}
 	sweepOnce(t, manager, root)
-	if !exists(filepath.Join(root, "recent", "input")) || !exists(filepath.Join(root, "recent", "output")) {
+	if !exists(filepath.Join(root, recent, "input")) || !exists(filepath.Join(root, recent, "output")) {
 		t.Fatal("a workspace inside the retention period was removed")
 	}
-	if _, err := pool.Exec(ctx, `UPDATE movie_acquisitions SET updated_at = now() - interval '2 hours' WHERE job_id = 'recent';
-		UPDATE downloads SET updated_at = now() - interval '2 hours' WHERE id = 'recent'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE movie_acquisitions SET updated_at = now() - interval '2 hours' WHERE job_id = $1;
+		UPDATE downloads SET updated_at = now() - interval '2 hours' WHERE id = $1`, pgx.QueryExecModeSimpleProtocol, recent); err != nil {
 		t.Fatal(err)
 	}
 	sweepOnce(t, manager, root)
-	if exists(filepath.Join(root, "recent")) {
+	if exists(filepath.Join(root, recent)) {
 		t.Fatal("a workspace past the retention period was kept")
 	}
 }
 
-// heldQueue starts a manager whose only job cannot fit under a 1 TB reserve and waits for the space hold.
-func heldQueue(t *testing.T) (context.Context, *pgxpool.Pool, *downloads.Manager, downloads.Job) {
+// heldQueue starts a manager whose only job cannot fit in the simulated free space and waits for the space hold.
+func heldQueue(t *testing.T, free func() int64) (context.Context, *pgxpool.Pool, *downloads.Manager, downloads.Job) {
 	t.Helper()
 	pool := testSchema(t)
 	ctx := context.Background()
-	directory := t.TempDir()
-	var stat unix.Statfs_t
-	if err := unix.Statfs(directory, &stat); err != nil || int64(stat.Bavail)*int64(stat.Bsize) >= 1<<40 {
-		t.Skip("needs a volume with less than 1 TB free to simulate a full disk")
-	}
+	downloads.FakeFreeSpace(t, free)
 	server := newNZBServer(t)
 	manager, err := downloads.New(ctx, pool, downloads.Config{
-		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: directory,
+		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: t.TempDir(),
 		Usenet: usenet.Config{Host: "127.0.0.1", Port: closedPort(t), Username: "user", Password: "secret", Connections: 1},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(manager.Close)
-	if _, err := manager.UpdateStorage(ctx, downloads.StorageSettings{ReserveBytes: 1 << 40}); err != nil {
-		t.Fatalf("UpdateStorage: %v", err)
-	}
 	job, err := manager.Add(ctx, "space-release", "Space release")
 	if err != nil {
 		t.Fatalf("Add: %v", err)
@@ -196,11 +234,13 @@ func heldQueue(t *testing.T) (context.Context, *pgxpool.Pool, *downloads.Manager
 	return ctx, pool, manager, job
 }
 
-// A job that cannot fit holds the whole queue with a readable reason and resumes by itself once space allows.
+// A job that cannot fit holds the whole queue with a readable reason and resumes by itself once space returns.
 func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
-	ctx, pool, manager, job := heldQueue(t)
+	var free atomic.Int64
+	free.Store(512 << 20)
+	ctx, pool, manager, job := heldQueue(t, free.Load)
 	snapshot := manager.PolicySnapshot()
-	if !snapshot.Effective.Paused || !strings.Contains(snapshot.Effective.Reason, "free, needs 1.0 TB") || manager.Policy().Allowed() {
+	if !snapshot.Effective.Paused || snapshot.Effective.Reason != "512 MB free, needs 1.0 GB" || manager.Policy().Allowed() {
 		t.Fatalf("held policy = %+v", snapshot.Effective)
 	}
 	if storage, err := manager.Storage(ctx); err != nil || storage.Hold != snapshot.Effective.Reason {
@@ -211,10 +251,8 @@ func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
 	}
 	waitForStatus(t, ctx, pool, job.ID, "queued")
 
-	// Lowering the reserve frees the queue; the job then fails only because no Usenet server listens.
-	if _, err := manager.UpdateStorage(ctx, downloads.StorageSettings{ReserveBytes: 0}); err != nil {
-		t.Fatalf("UpdateStorage: %v", err)
-	}
+	// Space returns; the job then fails only because no Usenet server listens.
+	free.Store(100 << 30)
 	waitForStatus(t, ctx, pool, job.ID, "failed")
 	if snapshot := manager.PolicySnapshot(); snapshot.Effective.Held || snapshot.Effective.Paused {
 		t.Fatalf("policy after space returned = %+v", snapshot.Effective)
@@ -228,9 +266,31 @@ func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
 	}
 }
 
+// A step that fails once the disk has filled mid-job, as a full assembly or PAR2 repair would, waits for space instead of failing.
+func TestFailureAfterDiskFillsWaitsForSpace(t *testing.T) {
+	var checks atomic.Int64
+	// The transfer preflight sees room; every later check sees a nearly full disk.
+	ctx, pool, manager, job := heldQueue(t, func() int64 {
+		if checks.Add(1) == 1 {
+			return 100 << 30
+		}
+		return 1 << 20
+	})
+	if current, err := manager.Get(ctx, job.ID); err != nil || current.Status != "queued" || current.Error != "" {
+		t.Fatalf("job waiting for space = %+v, %v", current, err)
+	}
+	if reason := manager.PolicySnapshot().Effective.Reason; reason != "1.0 MB free, needs 1.0 GB" {
+		t.Fatalf("hold reason = %q", reason)
+	}
+	var failures int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE status = 'failed'`).Scan(&failures); err != nil || failures != 0 {
+		t.Fatalf("failed jobs = %d, %v", failures, err)
+	}
+}
+
 // Cancelling the job that waits for space must not leave the rest of the queue paused.
 func TestSpaceHoldLiftsWhenWaitingJobIsCancelled(t *testing.T) {
-	ctx, _, manager, job := heldQueue(t)
+	ctx, _, manager, job := heldQueue(t, func() int64 { return 512 << 20 })
 	if _, err := manager.Cancel(ctx, job.ID); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}

@@ -24,7 +24,9 @@ const (
 	maxReserveBytes     = 1 << 40
 	maxRetentionHours   = 8760
 	tidyInterval        = 5 * time.Minute
-	trashPrefix         = ".trash-"
+	// Workspaces with no job row may belong to a restored or fresh database, so they must sit idle this long first.
+	orphanAge   = 24 * time.Hour
+	trashPrefix = ".constellarr-trash-"
 	// A Usenet job peaks at its article cache, assembled files, and extracted output side by side.
 	footprintFactor = 3
 )
@@ -41,8 +43,9 @@ type Storage struct {
 	FreeBytes  int64  `json:"freeBytes"`
 	TotalBytes int64  `json:"totalBytes"`
 	// UsedBytes covers Usenet workspaces and torrent data as of the last sweep.
-	UsedBytes int64  `json:"usedBytes"`
-	Hold      string `json:"hold,omitempty"`
+	UsedBytes int64 `json:"usedBytes"`
+	// Hold says how much space is free and needed while downloads wait for it.
+	Hold string `json:"hold,omitempty"`
 }
 
 // SpaceError stops a job before it writes more than the disk can hold.
@@ -53,8 +56,10 @@ type SpaceError struct {
 	projected int64
 }
 
-func (e *SpaceError) Error() string {
-	return "not enough disk space: " + formatBytes(e.Free) + " free, needs " + formatBytes(e.Need)
+func (e *SpaceError) Error() string { return "not enough disk space: " + e.reason() }
+
+func (e *SpaceError) reason() string {
+	return formatBytes(e.Free) + " free, needs " + formatBytes(e.Need)
 }
 
 // formatBytes matches the web interface: binary units, one decimal below ten.
@@ -128,7 +133,8 @@ func (m *Manager) Tidy() {
 	}
 }
 
-func diskSpace(path string) (int64, int64, error) {
+// diskSpace is a variable so tests can simulate a full disk.
+var diskSpace = func(path string) (int64, int64, error) {
 	var stat unix.Statfs_t
 	if err := unix.Statfs(path, &stat); err != nil {
 		return 0, 0, err
@@ -145,7 +151,8 @@ func (m *Manager) checkSpace(ctx context.Context, workspace string, size int64) 
 }
 
 func projected(workspace string, size int64) int64 {
-	return max(footprintFactor*size-dirBytes(workspace), 0)
+	used, _ := usage(workspace)
+	return max(footprintFactor*size-used, 0)
 }
 
 // shortfall returns the space error for a projected need; a write that already hit a full disk always waits.
@@ -167,11 +174,18 @@ func (m *Manager) shortfall(ctx context.Context, need int64, full bool) *SpaceEr
 // waitForSpace holds the queue and requeues the job when err shows the disk cannot take it.
 func (m *Manager) waitForSpace(session *lockSession, id, workspace string, size int64, err error) bool {
 	var short *SpaceError
+	if err == nil {
+		return false
+	}
 	if !errors.As(err, &short) {
-		if !errors.Is(err, media.ErrNoSpace) && !errors.Is(err, syscall.ENOSPC) {
+		full := errors.Is(err, media.ErrNoSpace) || errors.Is(err, syscall.ENOSPC)
+		if !full && size == 0 {
 			return false
 		}
-		short = m.shortfall(session.ctx, projected(workspace, size), true)
+		// A step that failed while the disk cannot hold the rest of the job, such as a PAR2 repair, waits for space too.
+		if short = m.shortfall(session.ctx, projected(workspace, size), full); short == nil {
+			return false
+		}
 	}
 	// Requeue first: the hold lifts by itself once its job is no longer queued.
 	if err := m.requeueHeld(session.ctx, session.conn, id); err != nil && !errors.Is(err, ErrConflict) {
@@ -181,7 +195,7 @@ func (m *Manager) waitForSpace(session *lockSession, id, workspace string, size 
 	m.spaceMu.Lock()
 	m.spaceJob, m.spaceNeed = id, short.projected
 	m.spaceMu.Unlock()
-	m.holdForSpace(short.Error())
+	m.holdForSpace(short.reason())
 	return true
 }
 
@@ -206,25 +220,40 @@ func (m *Manager) recheckSpace(ctx context.Context) {
 		return
 	}
 	var status string
-	_ = m.pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id = $1`, id).Scan(&status)
+	if err := m.pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id = $1`, id).Scan(&status); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
 	reason := ""
 	if status == statusQueued && free < need+settings.ReserveBytes {
-		reason = (&SpaceError{Free: free, Need: need + settings.ReserveBytes}).Error()
+		reason = (&SpaceError{Free: free, Need: need + settings.ReserveBytes}).reason()
 	}
 	m.holdForSpace(reason)
 }
 
-func dirBytes(path string) int64 {
+// usage sums regular file sizes under path without following links and reports the newest change.
+func usage(path string) (int64, time.Time) {
 	var total int64
+	var newest time.Time
 	_ = filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.Type().IsRegular() {
-			if info, infoErr := entry.Info(); infoErr == nil {
+		if err != nil {
+			return nil
+		}
+		if info, infoErr := entry.Info(); infoErr == nil {
+			if entry.Type().IsRegular() {
 				total += info.Size()
+			}
+			if info.ModTime().After(newest) {
+				newest = info.ModTime()
 			}
 		}
 		return nil
 	})
-	return total
+	return total, newest
+}
+
+// isJobID matches the rand.Text names Add gives jobs, so folders Constellarr did not create are never swept.
+func isJobID(name string) bool {
+	return len(name) == 26 && strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == ""
 }
 
 func (m *Manager) tidy(ctx context.Context) {
@@ -251,15 +280,17 @@ func (m *Manager) sweep(ctx context.Context) {
 	for _, entry := range entries {
 		name := entry.Name()
 		switch {
-		case strings.HasPrefix(name, trashPrefix):
+		case strings.HasPrefix(name, trashPrefix) && isJobID(strings.TrimPrefix(name, trashPrefix)):
 			m.removeTrash(name)
-		case entry.IsDir() && validReleaseID(name) && !m.running(name):
+		case entry.IsDir() && isJobID(name) && !m.running(name):
 			if err := m.tidyWorkspace(ctx, name, settings.RetentionHours); err != nil && ctx.Err() == nil {
 				slog.Warn("downloads: workspace cleanup failed", "job", name, "error", err.Error())
 			}
 		}
 	}
-	used := dirBytes(m.root) + dirBytes(filepath.Join(filepath.Dir(m.root), "torrents"))
+	workspaces, _ := usage(m.root)
+	torrents, _ := usage(filepath.Join(filepath.Dir(m.root), "torrents"))
+	used := workspaces + torrents
 	m.spaceMu.Lock()
 	m.usedBytes = used
 	m.spaceMu.Unlock()
@@ -274,7 +305,8 @@ func (m *Manager) tidyWorkspace(ctx context.Context, id string, retentionHours i
 	defer tx.Rollback(ctx)
 	var scope string
 	err = tx.QueryRow(ctx, `SELECT CASE
-		WHEN status = 'cancelled' AND updated_at <= now() - make_interval(hours => $2) - interval '1 minute' THEN 'all'
+		WHEN status = 'cancelled' AND updated_at <= now() - make_interval(hours => greatest($2, 24)) THEN 'all'
+		WHEN status = 'failed' AND updated_at <= now() - make_interval(hours => greatest($2, 168)) THEN 'all'
 		WHEN status <> 'completed' THEN ''
 		WHEN EXISTS (SELECT 1 FROM (
 			SELECT updated_at, status FROM movie_acquisitions WHERE job_id = d.id
@@ -284,13 +316,16 @@ func (m *Manager) tidyWorkspace(ctx context.Context, id string, retentionHours i
 		WHEN updated_at <= now() - make_interval(hours => $2) THEN 'input'
 		ELSE '' END
 		FROM downloads d WHERE id = $1 FOR UPDATE`, id, retentionHours).Scan(&scope)
+	target := filepath.Join(m.root, id)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		if _, newest := usage(target); time.Since(newest) < orphanAge {
+			return nil
+		}
 		scope = "all"
 	case err != nil:
 		return dbError("clean workspace", err)
 	}
-	target := filepath.Join(m.root, id)
 	switch scope {
 	case "":
 		return nil
