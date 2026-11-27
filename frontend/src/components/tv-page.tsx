@@ -26,7 +26,7 @@ import { formatAge } from '@/lib/format'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { moviesApi, type MovieProfile } from '@/lib/movies-api'
-import { clearRouteQuery, readRouteQuery, routeOf } from '@/lib/navigation'
+import { useItemLink } from '@/lib/item-link'
 import { QualityProfilesTab } from '@/components/movies-page'
 import {
   activeStatuses,
@@ -1031,19 +1031,17 @@ export function TVPage({ active }: { active: boolean }) {
     [hideDialog, showDetail, loadDetail],
   )
 
-  // #tv-shows?open=<id> opens that series once the library has loaded, then drops the query.
-  useEffect(() => {
-    const openLinked = () => {
-      if (series === null || routeOf(window.location.hash) !== 'tv-shows') return
-      const id = readRouteQuery().get('open')
-      if (!id) return
-      clearRouteQuery()
-      if (series.some((item) => item.id === id)) openSeries(id)
-    }
-    openLinked()
-    window.addEventListener('hashchange', openLinked)
-    return () => window.removeEventListener('hashchange', openLinked)
-  }, [series, openSeries])
+  // #tv-shows?open=<id> opens that series once the library has loaded.
+  const closeLink = useItemLink({
+    route: 'tv-shows',
+    ids: useMemo(() => series?.map((item) => item.id) ?? null, [series]),
+    open: openSeries,
+    close: () => {
+      hideDetail()
+      detailIdRef.current = null
+    },
+    missing: () => toast('That series is no longer in the library', { tone: 'error' }),
+  })
 
   const addSeries = useCallback(
     async (input: AddSeriesInput) => {
@@ -1213,6 +1211,7 @@ export function TVPage({ active }: { active: boolean }) {
           onClose={() => {
             hideDetail()
             detailIdRef.current = null
+            closeLink()
           }}
           onSave={saveSeries}
           onReload={() => loadDetail(detailSeries.id)}
