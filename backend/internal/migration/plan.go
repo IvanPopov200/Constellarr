@@ -545,8 +545,8 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 		if profiles, err := s.movies.Store.Profiles(ctx); err == nil {
 			for i := range plan.Profiles {
 				plan.Profiles[i].Suggested = suggestProfile(profiles, plan.Profiles[i])
-				for _, unsupported := range plan.Profiles[i].Unsupported {
-					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "profile", Detail: fmt.Sprintf("%s profile %q quality %q has no Constellarr equivalent", plan.Profiles[i].Source, plan.Profiles[i].Name, unsupported)})
+				if missing := plan.Profiles[i].Unsupported; len(missing) > 0 {
+					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "profile", Detail: fmt.Sprintf("%s profile %q: %s have no Constellarr equivalent", plan.Profiles[i].Source.label(), plan.Profiles[i].Name, strings.Join(missing, ", "))})
 				}
 			}
 		}
@@ -555,8 +555,8 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 		if cfg, err := s.music.ConfigView(ctx); err == nil {
 			for i := range plan.Music.Profiles {
 				plan.Music.Profiles[i].Suggested = suggestMusicProfile(cfg.QualityProfiles, plan.Music.Profiles[i])
-				for _, unsupported := range plan.Music.Profiles[i].Unsupported {
-					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "music profile", Detail: fmt.Sprintf("Lidarr profile %q quality %q has no Constellarr equivalent", plan.Music.Profiles[i].Name, unsupported)})
+				if missing := plan.Music.Profiles[i].Unsupported; len(missing) > 0 {
+					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "music profile", Detail: fmt.Sprintf("Lidarr profile %q: %s have no Constellarr equivalent", plan.Music.Profiles[i].Name, strings.Join(missing, ", "))})
 				}
 			}
 		}
