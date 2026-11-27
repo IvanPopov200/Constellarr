@@ -32,6 +32,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/migration/plans/{id}/apply", s.handleApply)
 	mux.HandleFunc("POST /api/v1/migration/paths/check", s.handlePaths)
 	mux.HandleFunc("GET /api/v1/migration/status", s.handleStatus)
+	mux.HandleFunc("GET /api/v1/migration/active", s.handleActive)
 	mux.HandleFunc("POST /api/v1/migration/finish", s.handleFinish)
 }
 

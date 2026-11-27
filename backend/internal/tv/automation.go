@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -135,7 +136,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 	if err != nil {
 		return result, err
 	}
-	heldByMigration, err := movies.HeldByMigration(ctx, s.pool, "series")
+	heldByMigration, err := holds.Held(ctx, s.pool, holds.Series)
 	if err != nil {
 		return result, err
 	}

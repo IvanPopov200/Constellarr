@@ -236,6 +236,30 @@ func TestServiceScanWantedAndAutoDownload(t *testing.T) {
 	}
 }
 
+// A migration adopts live library folders, so no sidecar may be written there until the user finishes it.
+func TestServiceAutoSearchWaitsForMigrationHold(t *testing.T) {
+	hits := 0
+	fixture := newServiceFixture(t, nil)
+	fixture.provider = httptest.NewServer(openSubtitlesFixture(t, "1\n00:00:01,000 --> 00:00:02,000\nHello\n", &hits))
+	defer fixture.provider.Close()
+	fixture.configureProviders(t, fixture.provider.URL)
+	ctx := context.Background()
+	if _, err := fixture.service.pool.Exec(ctx, `INSERT INTO migration_holds (kind, key) VALUES ('movie', 'tt0000001')`); err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.schedule(ctx)
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 0 || hits != 0 {
+		t.Fatalf("a held migration must pause subtitle searches: jobs = %+v, hits = %d, %v", jobs, hits, err)
+	}
+	if _, err := fixture.service.pool.Exec(ctx, `DELETE FROM migration_holds`); err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.schedule(ctx)
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 1 {
+		t.Fatalf("finishing the migration must resume subtitle searches: jobs = %+v, %v", jobs, err)
+	}
+}
+
 func TestServiceAutoSearchSkipsUnconfiguredProviders(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
 	ctx := context.Background()

@@ -8,22 +8,23 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
-// Hold kinds match the automation checks in the movies, tv, and music packages.
 const (
-	holdMovie  = "movie"
-	holdSeries = "series"
-	holdArtist = "artist"
-
 	maxPathChecks  = 64
-	maxDuplicates  = 50
+	maxListed      = 50
 	pathsBodyBytes = 64 << 10
 )
 
@@ -33,34 +34,60 @@ type PathCheck struct {
 	Visible  bool   `json:"visible"`
 	Readable bool   `json:"readable"`
 	Writable bool   `json:"writable"`
-	// Hardlinks is true when the folder shares a filesystem with the download folder.
+	// Hardlinks is true when the folder shares a mount with the download folder, and absent when that cannot be told.
 	Hardlinks *bool  `json:"hardlinks,omitempty"`
 	Problem   string `json:"problem,omitempty"`
 }
 
 type AreaStatus struct {
-	Area       string `json:"area"`
-	Held       int    `json:"held"`
-	WithFiles  int    `json:"withFiles"`
-	Missing    int    `json:"missing"`
-	Duplicates int    `json:"duplicates"`
+	Area              string `json:"area"`
+	Held              int    `json:"held"`
+	WithFiles         int    `json:"withFiles"`
+	Missing           int    `json:"missing"`
+	Unregistered      int    `json:"unregistered"`
+	Duplicates        int    `json:"duplicates"`
+	DuplicatesChecked bool   `json:"duplicatesChecked"`
 }
 
 // StatusView is the verify step: what the migration holds and whether the library folders stayed clean.
 type StatusView struct {
-	Held       int          `json:"held"`
+	Held int `json:"held"`
+	// Importing is true while a started import still has items left; Finish waits for it.
+	Importing  bool         `json:"importing"`
 	Areas      []AreaStatus `json:"areas"`
 	Duplicates []string     `json:"duplicates"`
+	// Unregistered names what the old apps had on disk that Constellarr did not register; Finish leaves it unmonitored.
+	Unregistered []string `json:"unregistered"`
+}
+
+// ActiveView is cheap enough for every page load: the hold count and the import to resume, if any.
+type ActiveView struct {
+	Held      int         `json:"held"`
+	Importing bool        `json:"importing"`
+	Plan      *PlanView   `json:"plan,omitempty"`
+	Input     *ApplyInput `json:"input,omitempty"`
 }
 
 type FinishResult struct {
-	Released          int    `json:"released"`
-	JellyfinRefreshed bool   `json:"jellyfinRefreshed"`
-	JellyfinError     string `json:"jellyfinError,omitempty"`
+	Released          int      `json:"released"`
+	Unmonitored       []string `json:"unmonitored"`
+	JellyfinRefreshed bool     `json:"jellyfinRefreshed"`
+	JellyfinError     string   `json:"jellyfinError,omitempty"`
+}
+
+// ownedGap is something a source app had on disk that Constellarr never registered; searching for it would add a second copy.
+type ownedGap struct {
+	area, label string
+	unmonitor   func(context.Context) error
 }
 
 func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 	view, err := s.Status(r.Context())
+	respond(w, http.StatusOK, view, err)
+}
+
+func (s *Service) handleActive(w http.ResponseWriter, r *http.Request) {
+	view, err := s.Active(r.Context())
 	respond(w, http.StatusOK, view, err)
 }
 
@@ -87,9 +114,14 @@ func (s *Service) handlePaths(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
-// hold keeps a migrated catalog item out of automatic search until Finish releases it.
-func (s *Service) hold(ctx context.Context, kind, key string) error {
-	if _, err := s.pool.Exec(ctx, `INSERT INTO migration_holds (kind, key) VALUES ($1, $2) ON CONFLICT DO NOTHING`, kind, key); err != nil {
+// hold keeps a migrated catalog item out of automatic search until Finish releases it, remembering what the source owned.
+func (s *Service) hold(ctx context.Context, kind, key string, owned []string) error {
+	if owned == nil {
+		owned = []string{}
+	}
+	if _, err := s.pool.Exec(ctx,
+		`INSERT INTO migration_holds (kind, key, owned) VALUES ($1, $2, $3)
+		 ON CONFLICT (kind, key) DO UPDATE SET owned = EXCLUDED.owned`, kind, key, owned); err != nil {
 		return errors.New("the item could not be held from automatic search")
 	}
 	return nil
@@ -100,13 +132,76 @@ func (s *Service) unhold(ctx context.Context, kind, key string) {
 	_, _ = s.pool.Exec(ctx, `DELETE FROM migration_holds WHERE kind = $1 AND key = $2`, kind, key)
 }
 
-// Finish releases every migration hold and asks Jellyfin for the single library scan the migration skipped.
+// importing reports a started plan that is still applying or has items left; an abandoned one stops counting when it expires.
+func (s *Service) importing(ctx context.Context) (bool, error) {
+	var busy bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM migration_plans p WHERE p.expires_at > now() AND p.data ? 'input'
+		   AND (p.status = $1 OR EXISTS (SELECT 1 FROM migration_plan_items i WHERE i.plan_id = p.id AND i.status = $2)))`,
+		statusApplying, itemPending).Scan(&busy)
+	if err != nil {
+		return false, errors.New("the import progress could not be read")
+	}
+	return busy, nil
+}
+
+// Active returns the hold count and the most recent started import so any tab or device can resume it.
+func (s *Service) Active(ctx context.Context) (ActiveView, error) {
+	var view ActiveView
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM migration_holds`).Scan(&view.Held); err != nil {
+		return view, errors.New("the migration hold could not be read")
+	}
+	importing, err := s.importing(ctx)
+	if err != nil {
+		return view, err
+	}
+	view.Importing = importing
+	var id string
+	err = s.pool.QueryRow(ctx,
+		`SELECT id FROM migration_plans WHERE expires_at > now() AND data ? 'input' ORDER BY updated_at DESC LIMIT 1`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return view, nil
+	}
+	if err != nil {
+		return view, errors.New("the import progress could not be read")
+	}
+	plan, err := s.load(ctx, id)
+	if err != nil {
+		return view, err
+	}
+	planView, err := s.view(ctx, plan)
+	if err != nil {
+		return view, err
+	}
+	view.Plan, view.Input = &planView, plan.Input
+	return view, nil
+}
+
+// Finish unmonitors what the old apps owned but Constellarr did not register, releases every hold, and asks Jellyfin for one scan.
 func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
+	importing, err := s.importing(ctx)
+	if err != nil {
+		return FinishResult{}, err
+	}
+	if importing {
+		return FinishResult{}, fmt.Errorf("%w: an import still has items left; continue it from the Apply step first, or wait %d minutes after its last batch for it to expire", ErrConflict, int(s.ttl.Minutes()))
+	}
+	gaps, err := s.ownedGaps(ctx)
+	if err != nil {
+		return FinishResult{}, err
+	}
+	result := FinishResult{Unmonitored: []string{}}
+	for _, gap := range gaps {
+		if err := gap.unmonitor(ctx); err != nil {
+			return FinishResult{}, fmt.Errorf("%s could not be unmonitored, so the migration hold stays in place", gap.label)
+		}
+		result.Unmonitored = append(result.Unmonitored, gap.label)
+	}
 	tag, err := s.pool.Exec(ctx, `DELETE FROM migration_holds`)
 	if err != nil {
 		return FinishResult{}, errors.New("the migration hold could not be released")
 	}
-	result := FinishResult{Released: int(tag.RowsAffected())}
+	result.Released = int(tag.RowsAffected())
 	if s.movies != nil {
 		refreshed, err := s.movies.RefreshJellyfin(ctx)
 		result.JellyfinRefreshed = refreshed
@@ -115,6 +210,113 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// ownedGaps compares what each held item's source owned with the files Constellarr registered for it.
+func (s *Service) ownedGaps(ctx context.Context) ([]ownedGap, error) {
+	rows, err := s.pool.Query(ctx, `SELECT kind, key, owned FROM migration_holds WHERE cardinality(owned) > 0 ORDER BY kind, key`)
+	if err != nil {
+		return nil, errors.New("the migration hold could not be read")
+	}
+	type held struct {
+		Kind, Key string
+		Owned     []string
+	}
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[held])
+	if err != nil {
+		return nil, errors.New("the migration hold could not be read")
+	}
+	var gaps []ownedGap
+	for _, entry := range entries {
+		var found []ownedGap
+		switch {
+		case entry.Kind == holds.Movie && s.movies != nil:
+			found, err = s.movieGaps(ctx, entry.Key)
+		case entry.Kind == holds.Series && s.tv != nil:
+			found, err = s.seriesGaps(ctx, entry.Key, entry.Owned)
+		case entry.Kind == holds.Artist && s.music != nil:
+			found, err = s.albumGaps(ctx, entry.Key, entry.Owned)
+		}
+		if err != nil {
+			return nil, err
+		}
+		gaps = append(gaps, found...)
+	}
+	return gaps, nil
+}
+
+func (s *Service) movieGaps(ctx context.Context, imdbID string) ([]ownedGap, error) {
+	movie, err := s.movies.Store.FindIMDb(ctx, imdbID)
+	if errors.Is(err, movies.ErrNotFound) || (err == nil && (!movie.Monitored || len(movie.Files) > 0)) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.New("the movie catalog could not be read")
+	}
+	return []ownedGap{{area: "movies", label: movieLabel(movie.Metadata.Title, movie.Metadata.Year), unmonitor: func(ctx context.Context) error {
+		_, err := s.movies.Store.Patch(ctx, movie.ID, map[string]any{"monitored": false})
+		return err
+	}}}, nil
+}
+
+func (s *Service) seriesGaps(ctx context.Context, imdbID string, owned []string) ([]ownedGap, error) {
+	series, err := s.tv.Store.FindIMDb(ctx, imdbID)
+	if errors.Is(err, tv.ErrNotFound) || (err == nil && !series.Monitored) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.New("the TV catalog could not be read")
+	}
+	label := movieLabel(series.Metadata.Title, series.Metadata.Year)
+	if slices.Contains(owned, "*") {
+		return []ownedGap{{area: "tv", label: label + ": episode files could not be read from Sonarr", unmonitor: func(ctx context.Context) error {
+			_, err := s.tv.Store.Patch(ctx, series.ID, map[string]any{"monitored": false})
+			return err
+		}}}, nil
+	}
+	episodes, err := s.tv.Store.Episodes(ctx, series.ID)
+	if err != nil {
+		return nil, errors.New("the episode list could not be read")
+	}
+	var ids, names []string
+	for _, episode := range episodes {
+		if episode.Monitored && len(episode.Files) == 0 && slices.Contains(owned, fmt.Sprintf("%d:%d", episode.Season, episode.Number)) {
+			ids = append(ids, episode.ID)
+			names = append(names, fmt.Sprintf("S%02dE%02d", episode.Season, episode.Number))
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return []ownedGap{{area: "tv", label: label + ": " + strings.Join(names, ", "), unmonitor: func(ctx context.Context) error {
+		_, err := s.tv.Monitor(ctx, series.ID, tv.MonitorInput{EpisodeIDs: ids, Monitored: false})
+		return err
+	}}}, nil
+}
+
+func (s *Service) albumGaps(ctx context.Context, artistMBID string, owned []string) ([]ownedGap, error) {
+	artist, err := s.music.Store.ArtistByMusicBrainz(ctx, artistMBID)
+	if errors.Is(err, music.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.New("the music catalog could not be read")
+	}
+	var gaps []ownedGap
+	for _, mbid := range owned {
+		album, err := s.music.Store.AlbumByMusicBrainz(ctx, mbid)
+		if errors.Is(err, music.ErrNotFound) || (err == nil && (!album.Monitored || len(album.Files) > 0)) {
+			continue
+		}
+		if err != nil {
+			return nil, errors.New("the music catalog could not be read")
+		}
+		gaps = append(gaps, ownedGap{area: "music", label: artist.Name + " - " + album.Title, unmonitor: func(ctx context.Context) error {
+			_, err := s.music.MonitorAlbum(ctx, album.ID, music.AlbumMonitorInput{Monitored: false})
+			return err
+		}})
+	}
+	return gaps, nil
 }
 
 // checkPath never writes: writability comes from access(2) so a watched library sees no test files.
@@ -148,44 +350,52 @@ func (s *Service) checkPath(folder string) *PathCheck {
 	return check
 }
 
-// Status counts held items, their registered files, and any folder holding two copies of the same title.
+// Status counts held items, their registered files, unregistered source files, and folders Jellyfin may show twice.
 func (s *Service) Status(ctx context.Context) (StatusView, error) {
-	view := StatusView{Areas: []AreaStatus{}, Duplicates: []string{}}
+	view := StatusView{Areas: []AreaStatus{}, Duplicates: []string{}, Unregistered: []string{}}
+	importing, err := s.importing(ctx)
+	if err != nil {
+		return StatusView{}, err
+	}
+	view.Importing = importing
 	duplicate := func(root, dir string, names []string) {
-		if len(view.Duplicates) < maxDuplicates {
+		if len(view.Duplicates) < maxListed {
 			view.Duplicates = append(view.Duplicates, fmt.Sprintf("%s: %s", filepath.Join(root, dir), strings.Join(names, ", ")))
 		}
 	}
-	if s.movies != nil {
-		area, err := s.movieStatus(ctx, duplicate)
+	gaps, err := s.ownedGaps(ctx)
+	if err != nil {
+		return StatusView{}, err
+	}
+	unregistered := map[string]int{}
+	for _, gap := range gaps {
+		unregistered[gap.area]++
+		if len(view.Unregistered) < maxListed {
+			view.Unregistered = append(view.Unregistered, gap.label)
+		}
+	}
+	areas := []struct {
+		ready bool
+		read  func(context.Context, func(root, dir string, names []string)) (AreaStatus, error)
+	}{{s.movies != nil, s.movieStatus}, {s.tv != nil, s.seriesStatus}, {s.music != nil, s.musicStatus}}
+	for _, entry := range areas {
+		if !entry.ready {
+			continue
+		}
+		area, err := entry.read(ctx, duplicate)
 		if err != nil {
 			return StatusView{}, err
 		}
-		view.Areas = append(view.Areas, area)
-	}
-	if s.tv != nil {
-		area, err := s.seriesStatus(ctx, duplicate)
-		if err != nil {
-			return StatusView{}, err
-		}
-		view.Areas = append(view.Areas, area)
-	}
-	if s.music != nil {
-		area, err := s.musicStatus(ctx)
-		if err != nil {
-			return StatusView{}, err
-		}
-		view.Areas = append(view.Areas, area)
-	}
-	for _, area := range view.Areas {
+		area.Unregistered = unregistered[area.Area]
 		view.Held += area.Held
+		view.Areas = append(view.Areas, area)
 	}
 	return view, nil
 }
 
 func (s *Service) movieStatus(ctx context.Context, duplicate func(root, dir string, names []string)) (AreaStatus, error) {
-	area := AreaStatus{Area: "movies"}
-	held, err := movies.HeldByMigration(ctx, s.pool, holdMovie)
+	area := AreaStatus{Area: "movies", DuplicatesChecked: true}
+	held, err := holds.Held(ctx, s.pool, holds.Movie)
 	if err != nil || len(held) == 0 {
 		return area, err
 	}
@@ -198,13 +408,17 @@ func (s *Service) movieStatus(ctx context.Context, duplicate func(root, dir stri
 		return area, errors.New("the movie catalog could not be read")
 	}
 	roots := rootPaths(cfg.RootFolders)
-	checked := map[string]bool{}
 	for _, movie := range catalog {
 		if !held[movie.Metadata.IMDbID] {
 			continue
 		}
 		area.Held++
+		registered := map[string]bool{}
+		for _, file := range movie.Files {
+			registered[roots[file.RootID]+"|"+file.Path] = true
+		}
 		present := 0
+		checked := map[string]bool{}
 		for _, file := range movie.Files {
 			root := roots[file.RootID]
 			if _, err := library.Adopt(root, file.Path); err != nil {
@@ -217,9 +431,9 @@ func (s *Service) movieStatus(ctx context.Context, duplicate func(root, dir stri
 				continue
 			}
 			checked[root+"|"+dir] = true
-			if videos, err := library.VideoFiles(root, dir); err == nil && len(videos) > 1 {
+			if names := extraCopies(root, dir, registered); len(names) > 0 {
 				area.Duplicates++
-				duplicate(root, dir, baseNames(videos))
+				duplicate(root, dir, names)
 			}
 		}
 		if present > 0 {
@@ -230,8 +444,8 @@ func (s *Service) movieStatus(ctx context.Context, duplicate func(root, dir stri
 }
 
 func (s *Service) seriesStatus(ctx context.Context, duplicate func(root, dir string, names []string)) (AreaStatus, error) {
-	area := AreaStatus{Area: "tv"}
-	held, err := movies.HeldByMigration(ctx, s.pool, holdSeries)
+	area := AreaStatus{Area: "tv", DuplicatesChecked: true}
+	held, err := holds.Held(ctx, s.pool, holds.Series)
 	if err != nil || len(held) == 0 {
 		return area, err
 	}
@@ -244,7 +458,6 @@ func (s *Service) seriesStatus(ctx context.Context, duplicate func(root, dir str
 		return area, errors.New("the TV catalog could not be read")
 	}
 	roots := rootPaths(cfg.RootFolders)
-	checked := map[string]bool{}
 	for _, series := range catalog {
 		if !held[series.Metadata.IMDbID] {
 			continue
@@ -254,6 +467,13 @@ func (s *Service) seriesStatus(ctx context.Context, duplicate func(root, dir str
 		if err != nil {
 			return area, errors.New("the episode list could not be read")
 		}
+		registered := map[string]bool{}
+		for _, episode := range episodes {
+			for _, file := range episode.Files {
+				registered[roots[file.RootID]+"|"+file.Path] = true
+			}
+		}
+		checked := map[string]bool{}
 		for _, episode := range episodes {
 			present := false
 			for _, file := range episode.Files {
@@ -268,7 +488,7 @@ func (s *Service) seriesStatus(ctx context.Context, duplicate func(root, dir str
 					continue
 				}
 				checked[root+"|"+dir] = true
-				if names := sameEpisodeVideos(root, dir); len(names) > 0 {
+				if names := sameEpisodeVideos(root, dir, registered); len(names) > 0 {
 					area.Duplicates++
 					duplicate(root, dir, names)
 				}
@@ -281,9 +501,10 @@ func (s *Service) seriesStatus(ctx context.Context, duplicate func(root, dir str
 	return area, nil
 }
 
-func (s *Service) musicStatus(ctx context.Context) (AreaStatus, error) {
+// musicStatus leaves duplicates unchecked: tracks have no reliable second-copy signal.
+func (s *Service) musicStatus(ctx context.Context, _ func(root, dir string, names []string)) (AreaStatus, error) {
 	area := AreaStatus{Area: "music"}
-	held, err := movies.HeldByMigration(ctx, s.pool, holdArtist)
+	held, err := holds.Held(ctx, s.pool, holds.Artist)
 	if err != nil || len(held) == 0 {
 		return area, err
 	}
@@ -313,8 +534,35 @@ func (s *Service) musicStatus(ctx context.Context) (AreaStatus, error) {
 	return area, nil
 }
 
-// sameEpisodeVideos returns the videos in one folder that claim an episode another video there also claims.
-func sameEpisodeVideos(root, dir string) []string {
+var (
+	// Jellyfin stacks cd1/part1 files and lists -featurette style files as extras, so neither is a second copy.
+	stackedPart = regexp.MustCompile(`(?i)[ ._\-\[(](cd|dvd|part|pt|dis[ck])[ ._-]*\d+`)
+	extraSuffix = regexp.MustCompile(`(?i)-(behindthescenes|deleted|deletedscene|featurette|interview|scene|short|extra|clip|other|trailer|sample)$`)
+)
+
+func jellyfinCompanion(video string) bool {
+	stem := strings.TrimSuffix(path.Base(video), path.Ext(video))
+	return stackedPart.MatchString(stem) || extraSuffix.MatchString(stem)
+}
+
+// extraCopies lists unregistered videos beside a registered movie, skipping Jellyfin versions ("Folder - 2160p"), parts and extras.
+func extraCopies(root, dir string, registered map[string]bool) []string {
+	videos, err := library.VideoFiles(root, dir)
+	if err != nil {
+		return nil
+	}
+	var extra []string
+	for _, video := range videos {
+		if registered[root+"|"+video] || jellyfinCompanion(video) || strings.HasPrefix(path.Base(video), path.Base(dir)+" - ") {
+			continue
+		}
+		extra = append(extra, path.Base(video))
+	}
+	return extra
+}
+
+// sameEpisodeVideos returns videos in one folder that claim an episode another video there also claims, when one is unregistered.
+func sameEpisodeVideos(root, dir string, registered map[string]bool) []string {
 	videos, err := library.VideoFiles(root, dir)
 	if err != nil || len(videos) < 2 {
 		return nil
@@ -322,17 +570,17 @@ func sameEpisodeVideos(root, dir string) []string {
 	byEpisode := map[string][]string{}
 	for _, video := range videos {
 		identity, ok := library.ParseEpisode(video)
-		if !ok {
+		if !ok || jellyfinCompanion(video) {
 			continue
 		}
 		for _, number := range identity.Numbers {
 			key := fmt.Sprintf("%d:%d", identity.Season, number)
-			byEpisode[key] = append(byEpisode[key], path.Base(video))
+			byEpisode[key] = append(byEpisode[key], video)
 		}
 	}
-	for _, names := range byEpisode {
-		if len(names) > 1 {
-			return names
+	for _, claimed := range byEpisode {
+		if len(claimed) > 1 && slices.ContainsFunc(claimed, func(video string) bool { return !registered[root+"|"+video] }) {
+			return baseNames(claimed)
 		}
 	}
 	return nil
@@ -403,7 +651,8 @@ func (s *Service) applyAlbumFiles(ctx context.Context, plan *Plan, item PlanItem
 	missing := 0
 	for _, file := range album.Files {
 		relative := cleanRelativePath(file.Path)
-		if relative == "" || localFileExists(mapping, relative) != nil {
+		// One unusable track (absent, empty, or a symlink) must not keep the rest of the album out.
+		if _, err := library.Adopt(mapping, relative); relative == "" || err != nil {
 			missing++
 			continue
 		}
@@ -412,7 +661,7 @@ func (s *Service) applyAlbumFiles(ctx context.Context, plan *Plan, item PlanItem
 		}
 	}
 	if len(adopt) == 0 && missing == len(album.Files) {
-		return itemSkipped, "none of the album's files are present at the mapped local path; nothing was changed"
+		return itemSkipped, "none of the album's files are usable at the mapped local path; nothing was changed"
 	}
 	if len(adopt) > 0 {
 		if _, err := s.music.Adopt(ctx, stored.ID, rootID, adopt); err != nil {
@@ -421,7 +670,7 @@ func (s *Service) applyAlbumFiles(ctx context.Context, plan *Plan, item PlanItem
 	}
 	message := fmt.Sprintf("%d existing file(s) registered in place", len(album.Files)-missing)
 	if missing > 0 {
-		message += fmt.Sprintf("; %d file(s) were not found at the mapped local path", missing)
+		message += fmt.Sprintf("; %d file(s) were missing or unusable at the mapped local path", missing)
 	}
 	return itemDone, message
 }

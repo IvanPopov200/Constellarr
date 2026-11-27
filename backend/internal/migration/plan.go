@@ -141,8 +141,10 @@ type MoviePlan struct {
 	FilePath    string   `json:"filePath,omitempty"`
 	FileSize    int64    `json:"fileSize,omitempty"`
 	FileQuality string   `json:"fileQuality,omitempty"`
-	Poster      string   `json:"poster,omitempty"`
-	Plot        string   `json:"plot,omitempty"`
+	// Owned records that the source had a file, even one this migration cannot register.
+	Owned  bool   `json:"owned,omitempty"`
+	Poster string `json:"poster,omitempty"`
+	Plot   string `json:"plot,omitempty"`
 }
 
 type EpisodeFilePlan struct {
@@ -169,8 +171,10 @@ type SeriesPlan struct {
 	RootPath           string            `json:"rootPath"`
 	UnmonitoredSeasons []int             `json:"unmonitoredSeasons,omitempty"`
 	Files              []EpisodeFilePlan `json:"files,omitempty"`
-	Poster             string            `json:"poster,omitempty"`
-	Plot               string            `json:"plot,omitempty"`
+	// Owned lists the season:episode pairs the source had files for, or * when its files could not be read.
+	Owned  []string `json:"owned,omitempty"`
+	Poster string   `json:"poster,omitempty"`
+	Plot   string   `json:"plot,omitempty"`
 }
 
 type NamingPlan struct {
@@ -235,6 +239,7 @@ type MusicAlbumPlan struct {
 	Monitored     bool            `json:"monitored"`
 	Unsupported   string          `json:"unsupported,omitempty"`
 	Files         []TrackFilePlan `json:"files,omitempty"`
+	Owned         bool            `json:"owned,omitempty"`
 }
 
 // TrackFilePlan is one Lidarr track file, relative to the artist's root folder.
@@ -413,6 +418,8 @@ type Plan struct {
 	Unsupported   []Unsupported `json:"unsupported"`
 	Movies        []MoviePlan   `json:"movies"`
 	Series        []SeriesPlan  `json:"series"`
+	// Input is the last apply request without credentials, so another tab or device can resume the import.
+	Input *ApplyInput `json:"input,omitempty"`
 }
 
 type PlanItem struct {

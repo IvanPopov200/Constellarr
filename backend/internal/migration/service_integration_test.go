@@ -240,6 +240,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 			"seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":false}]}]`,
 		"/api/v3/episodefile": `[{"id":1,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/The.Office.S01E01.480p.DVDRip.mkv",
 			"path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":15,"quality":{"quality":{"name":"DVD"}}}]`,
+		"/api/v3/episode":       `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0}]`,
 		"/api/v3/config/naming": `{"seriesFolderFormat":"{Series Title}","seasonFolderFormat":"Season {season}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}`,
 	}, sonarrKey, false)
 	lidarr := arrFixture(t, upstream, map[string]string{
@@ -252,10 +253,10 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 		"/api/v1/artist": `[{"id":10,"artistName":"Example Artist","sortName":"Example Artist","foreignArtistId":"` + artistMBID + `",
 			"monitored":true,"monitorNewItems":"new","qualityProfileId":2,"rootFolderPath":"/media/music","path":"/media/music/Example Artist","tags":[1]}]`,
 		"/api/v1/album": `[{"id":100,"artistId":10,"title":"First Album","foreignAlbumId":"` + albumMBID + `",
-			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":1},
+			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":2},
 			{"id":101,"artistId":10,"title":"Unmatched Single","foreignAlbumId":"","albumType":"Single","releaseDate":"2020-01-01","monitored":false}]`,
 		"/api/v1/trackfile":     `[{"id":5,"albumId":100,"path":"/media/music/Example Artist/First Album (2019)/01 - Intro.flac","size":10,"quality":{"quality":{"name":"FLAC"}}}]`,
-		"/api/v1/track":         `[{"trackFileId":5,"mediumNumber":1,"absoluteTrackNumber":1},{"trackFileId":0,"mediumNumber":1,"absoluteTrackNumber":2}]`,
+		"/api/v1/track":         `[{"trackFileId":0,"mediumNumber":1,"trackNumber":"1","absoluteTrackNumber":1},{"trackFileId":5,"mediumNumber":2,"trackNumber":"1","absoluteTrackNumber":2}]`,
 		"/api/v1/config/naming": `{"artistFolderFormat":"{Artist Name}","standardTrackFormat":"{Artist Name} - {Album Title} - {track:00} - {Track Title}","multiDiscTrackFormat":"{Medium Number}-{track:00}"}`,
 	}, lidarrKey, false)
 	prowlarr := arrFixture(t, upstream, map[string]string{

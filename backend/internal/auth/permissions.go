@@ -345,6 +345,7 @@ var routeRules = []routeRule{
 		"/api/v1/migration/connections/test",
 		"/api/v1/migration/paths/check",
 		"/api/v1/migration/status",
+		"/api/v1/migration/active",
 		"/api/v1/migration/finish",
 	}},
 	{permission: PermBackupsManage, methods: readWrite, patterns: []string{

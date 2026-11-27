@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 )
 
 const (
@@ -312,7 +312,7 @@ func (s *Service) candidates(ctx context.Context, cfg Config) ([]Album, error) {
 	if err != nil {
 		return nil, err
 	}
-	heldByMigration, err := movies.HeldByMigration(ctx, s.Store.pool, "artist")
+	heldByMigration, err := holds.Held(ctx, s.Store.pool, holds.Artist)
 	if err != nil {
 		return nil, err
 	}

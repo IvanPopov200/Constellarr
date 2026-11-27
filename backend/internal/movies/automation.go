@@ -10,9 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -119,7 +117,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	if err != nil {
 		return result, err
 	}
-	heldByMigration, err := HeldByMigration(ctx, s.Store.pool, "movie")
+	heldByMigration, err := holds.Held(ctx, s.Store.pool, holds.Movie)
 	if err != nil {
 		return result, err
 	}
@@ -281,21 +279,4 @@ func normalizeReleaseTitle(title string) string {
 		}
 		return -1
 	}, title)
-}
-
-// HeldByMigration lists the identities (IMDb or MusicBrainz IDs) a migration keeps out of automatic search.
-func HeldByMigration(ctx context.Context, pool *pgxpool.Pool, kind string) (map[string]bool, error) {
-	rows, err := pool.Query(ctx, `SELECT key FROM migration_holds WHERE kind = $1`, kind)
-	if err != nil {
-		return nil, errors.New("the migration hold could not be read")
-	}
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, errors.New("the migration hold could not be read")
-	}
-	held := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		held[key] = true
-	}
-	return held, nil
 }

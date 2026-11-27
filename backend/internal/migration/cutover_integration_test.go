@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -166,22 +167,31 @@ func TestMigrationAdoptsFilesInPlaceAndHoldsAutomationUntilFinished(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(album.Files) != 1 || album.Files[0].Path != "Example Artist/First Album (2019)/01 - Intro.flac" || album.Files[0].Format != "flac" || album.Files[0].Number != 1 {
-		t.Fatalf("the Lidarr track file must be registered in place: %+v", album.Files)
+	if len(album.Files) != 1 || album.Files[0].Path != "Example Artist/First Album (2019)/01 - Intro.flac" || album.Files[0].Format != "flac" || album.Files[0].Disc != 2 || album.Files[0].Number != 1 {
+		t.Fatalf("the Lidarr track file must be registered in place with its per-disc number: %+v", album.Files)
 	}
 
 	status := migrationStatus(t, env)
-	if status.Held != 4 || area(status, "movies").WithFiles != 1 || area(status, "tv").WithFiles != 1 || area(status, "music").WithFiles != 1 || len(status.Duplicates) != 0 {
+	if status.Held != 4 || area(status, "movies").WithFiles != 1 || area(status, "tv").WithFiles != 1 || area(status, "music").WithFiles != 1 || len(status.Duplicates) != 0 || len(status.Unregistered) != 0 {
 		t.Fatalf("verify after a clean migration: %+v", status)
 	}
-	// A second copy of a title next to the original is what verify exists to catch.
+	// Jellyfin versions and extras beside the original are not copies; an unregistered second copy is.
+	companions := []string{"The Dark Knight (2008) - 2160p.mkv", "The Dark Knight-behindthescenes.mkv"}
+	for _, name := range companions {
+		writeTestFile(t, filepath.Join(movieFolder, name), "companion")
+	}
+	if status := migrationStatus(t, env); area(status, "movies").Duplicates != 0 {
+		t.Fatalf("versions and extras must not be reported as duplicates: %+v", status)
+	}
 	extra := filepath.Join(movieFolder, "The Dark Knight (2008).mkv")
 	writeTestFile(t, extra, "second copy")
-	if status := migrationStatus(t, env); area(status, "movies").Duplicates != 1 || len(status.Duplicates) != 1 {
-		t.Fatalf("a duplicate on disk must be reported: %+v", status)
+	if status := migrationStatus(t, env); area(status, "movies").Duplicates != 1 || len(status.Duplicates) != 1 || !strings.HasSuffix(status.Duplicates[0], ": The Dark Knight (2008).mkv") {
+		t.Fatalf("a second copy on disk must be reported: %+v", status)
 	}
-	if err := os.Remove(extra); err != nil {
-		t.Fatal(err)
+	for _, name := range append(companions, filepath.Base(extra)) {
+		if err := os.Remove(filepath.Join(movieFolder, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Held items stay out of automatic search, even when monitored and wanted.
@@ -196,9 +206,14 @@ func TestMigrationAdoptsFilesInPlaceAndHoldsAutomationUntilFinished(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	searched := func() (bool, bool) {
+	// Lidarr owned this album; with its file unregistered it is wanted, which is exactly what must never be downloaded again.
+	if err := env.music.Store.PatchAlbumData(ctx, album.ID, map[string]any{"files": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	searched := func() (bool, bool, bool) {
 		_, _ = env.movies.Sync(ctx, true)
 		_, _ = env.tv.Sync(ctx, true)
+		_, _ = env.music.Sync(ctx, true)
 		movie, err := env.movies.Store.Get(ctx, catalogOnly.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -211,30 +226,38 @@ func TestMigrationAdoptsFilesInPlaceAndHoldsAutomationUntilFinished(t *testing.T
 		for _, episode := range episodes {
 			episodeSearched = episodeSearched || (episode.ID == wanted.ID && episode.LastSearchAt != nil)
 		}
-		return movie.LastSearchAt != nil, episodeSearched
+		stored, err := env.music.Store.Album(ctx, album.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return movie.LastSearchAt != nil, episodeSearched, stored.LastSearchAt != nil
 	}
-	if movieSearched, episodeSearched := searched(); movieSearched || episodeSearched {
-		t.Fatalf("held items were searched: movie=%v episode=%v", movieSearched, episodeSearched)
+	if movieSearched, episodeSearched, albumSearched := searched(); movieSearched || episodeSearched || albumSearched {
+		t.Fatalf("held items were searched: movie=%v episode=%v album=%v", movieSearched, episodeSearched, albumSearched)
+	}
+	if status := migrationStatus(t, env); !slices.Equal(status.Unregistered, []string{"Example Artist - First Album", "Catalog Only (1999)"}) || area(status, "movies").Unregistered != 1 {
+		t.Fatalf("files the old apps owned but Constellarr did not register must be listed: %+v", status)
 	}
 
 	calls = env.upstream.Load()
 	code, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/finish", "{}")
 	var finished FinishResult
-	if code != http.StatusOK || json.Unmarshal(raw, &finished) != nil || finished.Released != 4 || !finished.JellyfinRefreshed {
+	if code != http.StatusOK || json.Unmarshal(raw, &finished) != nil || finished.Released != 4 || !finished.JellyfinRefreshed || len(finished.Unmonitored) != 2 {
 		t.Fatalf("finish: %d %s", code, raw)
 	}
 	if delta := env.upstream.Load() - calls; delta != 1 {
 		t.Fatalf("finish must refresh Jellyfin exactly once: %d calls", delta)
 	}
-	if movieSearched, episodeSearched := searched(); !movieSearched || !episodeSearched {
-		t.Fatalf("released items must be searched again: movie=%v episode=%v", movieSearched, episodeSearched)
+	// Only the episode nobody owned is searched; owned titles without a registered file are left unmonitored.
+	if movieSearched, episodeSearched, albumSearched := searched(); movieSearched || !episodeSearched || albumSearched {
+		t.Fatalf("after finish: movie=%v episode=%v album=%v", movieSearched, episodeSearched, albumSearched)
 	}
 	if status := migrationStatus(t, env); status.Held != 0 {
 		t.Fatalf("finish must release every hold: %+v", status)
 	}
 }
 
-func TestMigrationPathCheckAndExpiryExtension(t *testing.T) {
+func TestMigrationPathCheckResumeAndFinishGuard(t *testing.T) {
 	env := newMigrationEnv(t, false)
 	body, _ := json.Marshal(map[string][]string{"paths": {env.moviesRoot, filepath.Join(env.directory, "absent"), "relative/path"}})
 	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/paths/check", string(body))
@@ -255,13 +278,14 @@ func TestMigrationPathCheckAndExpiryExtension(t *testing.T) {
 	}
 
 	// Each apply batch pushes the plan expiry out so a long import never expires midway.
-	_, handler := newTestService(t, env, Options{ApplyBatch: 2})
+	_, handler := newTestService(t, env, Options{ApplyBatch: 4})
 	view := previewPlan(t, handler, env)
 	ctx := context.Background()
 	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET expires_at = now() + interval '1 minute' WHERE id = $1`, view.ID); err != nil {
 		t.Fatal(err)
 	}
-	encoded, _ := json.Marshal(applyInput(env, nil))
+	input := applyInput(env, nil)
+	encoded, _ := json.Marshal(input)
 	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/plans/"+view.ID+"/apply", string(encoded)); status != http.StatusOK {
 		t.Fatalf("apply: %d %s", status, raw)
 	}
@@ -271,5 +295,24 @@ func TestMigrationPathCheckAndExpiryExtension(t *testing.T) {
 	}
 	if time.Until(expires) < 20*time.Minute {
 		t.Fatalf("apply must extend the plan expiry: %v", expires)
+	}
+
+	// Finishing between batches would release catalog items before their files are registered.
+	status, raw = migrationCall(t, handler, http.MethodPost, "/api/v1/migration/finish", "{}")
+	if status != http.StatusConflict || !strings.Contains(string(raw), `"An import still has items left;`) {
+		t.Fatalf("finish during an import: %d %s", status, raw)
+	}
+	// Another tab or device resumes from the server: the plan and the choices, never the credentials.
+	status, raw = migrationCall(t, handler, http.MethodGet, "/api/v1/migration/active", "")
+	var active ActiveView
+	if status != http.StatusOK || json.Unmarshal(raw, &active) != nil || !active.Importing || active.Plan == nil || active.Plan.ID != view.ID || active.Input == nil {
+		t.Fatalf("active import: %d %s", status, raw)
+	}
+	if !maps.Equal(active.Input.MoviesRoots, input.MoviesRoots) || len(active.Input.Connections) != 0 || strings.Contains(string(raw), radarrKey) {
+		t.Fatalf("resumed choices: %s", raw)
+	}
+	applyPlan(t, handler, view.ID, input)
+	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/finish", "{}"); status != http.StatusOK {
+		t.Fatalf("finish after the import: %d %s", status, raw)
 	}
 }

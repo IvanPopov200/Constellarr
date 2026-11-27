@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 )
 
@@ -320,6 +319,19 @@ type arrEpisodeFile struct {
 	Quality      arrFileQuality `json:"quality"`
 }
 
+// arrEpisode links Sonarr's episode numbers to the file that holds them, including specials and anime or daily series.
+type arrEpisode struct {
+	SeasonNumber  int `json:"seasonNumber"`
+	EpisodeNumber int `json:"episodeNumber"`
+	EpisodeFileID int `json:"episodeFileId"`
+}
+
+// arrSeriesFiles is one series' files and the episodes that point at them.
+type arrSeriesFiles struct {
+	files    []arrEpisodeFile
+	episodes []arrEpisode
+}
+
 type arrNaming struct {
 	MovieFolderFormat     string `json:"movieFolderFormat"`
 	StandardMovieFormat   string `json:"standardMovieFormat"`
@@ -366,7 +378,7 @@ func (s *Service) discoverRadarr(ctx context.Context, connection Connection) (sn
 			Source: AppRadarr, ID: movie.ID, Title: movie.Title, Year: movie.Year,
 			IMDbID: strings.ToLower(strings.TrimSpace(movie.IMDbID)), Monitored: movie.Monitored,
 			Tags: labelsFor(labels, movie.Tags), ProfileKey: profileKey(AppRadarr, movie.QualityProfileID),
-			RootPath: movie.RootFolderPath, Plot: movie.Overview, Poster: posterURL(movie.Images),
+			RootPath: movie.RootFolderPath, Plot: movie.Overview, Poster: posterURL(movie.Images), Owned: movie.HasFile,
 		}
 		if movie.HasFile && movie.MovieFile != nil {
 			item.FilePath, item.FileSize = sourceFile(movie.RootFolderPath, movie.Path, movie.MovieFile.Path, movie.MovieFile.RelativePath, movie.MovieFile.Size)
@@ -412,7 +424,7 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 	labels := tagLabels(tags)
 	out := snapshot{Versions: map[App]string{AppSonarr: status.Version}}
 	if missingFiles > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episode files for %d series could not be read", missingFiles))
+		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episode files for %d series could not be read; those series are imported without files and are left unmonitored when you finish", missingFiles))
 	}
 	for _, root := range roots {
 		out.Roots = append(out.Roots, RootPlan{Source: AppSonarr, Media: MediaTV, Path: root.Path, Accessible: root.Accessible})
@@ -433,23 +445,37 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 			}
 		}
 		if seriesType := strings.ToLower(show.SeriesType); seriesType == "anime" || seriesType == "daily" {
-			out.Unsupported = append(out.Unsupported, Unsupported{Area: "series", Detail: fmt.Sprintf("%s is a Sonarr %s series; Constellarr numbers its files by season and episode only, so check them after the migration", show.Title, seriesType)})
+			out.Unsupported = append(out.Unsupported, Unsupported{Area: "series", Detail: fmt.Sprintf("%s is a Sonarr %s series; its files are registered by Sonarr's season and episode numbers, but Constellarr searches new episodes by season and episode only, so check them after the migration", show.Title, seriesType)})
+		}
+		listing, read := files[show.ID]
+		if !read && show.Statistics.EpisodeFileCount > 0 {
+			item.Owned = []string{"*"}
+		}
+		byFile := map[int][]arrEpisode{}
+		for _, episode := range listing.episodes {
+			if episode.EpisodeFileID > 0 {
+				byFile[episode.EpisodeFileID] = append(byFile[episode.EpisodeFileID], episode)
+				item.Owned = append(item.Owned, fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber))
+			}
 		}
 		var leftOut []string
-		for _, file := range files[show.ID] {
+		for _, file := range listing.files {
 			relPath, size := sourceFile(show.RootFolderPath, show.Path, file.Path, file.RelativePath, file.Size)
 			episodeFile := EpisodeFilePlan{Key: fmt.Sprintf("%d:%d", show.ID, file.ID), RelativePath: relPath, Size: size}
 			episodeFile.Quality, _ = mapQualityName(file.Quality.Quality.Name)
-			if identity, ok := library.ParseEpisode(relPath); ok && identity.Season > 0 && len(identity.Numbers) > 0 {
-				episodeFile.Season, episodeFile.Numbers = identity.Season, identity.Numbers
-			} else {
-				episodeFile.Unsupported = "episode numbers could not be read from this file name"
+			for _, episode := range byFile[file.ID] {
+				if len(episodeFile.Numbers) == 0 || episode.SeasonNumber == episodeFile.Season {
+					episodeFile.Season, episodeFile.Numbers = episode.SeasonNumber, append(episodeFile.Numbers, episode.EpisodeNumber)
+				}
+			}
+			if len(episodeFile.Numbers) == 0 {
+				episodeFile.Unsupported = "Sonarr does not link this file to an episode"
 				leftOut = append(leftOut, path.Base(firstNonEmpty(relPath, file.RelativePath)))
 			}
 			item.Files = append(item.Files, episodeFile)
 		}
 		if len(leftOut) > 0 {
-			out.Unsupported = append(out.Unsupported, Unsupported{Area: "episode files", Detail: fmt.Sprintf("%s: %d file(s) are specials or have names Constellarr cannot number (%s); they stay on disk but are not registered", show.Title, len(leftOut), leftOut[0])})
+			out.Unsupported = append(out.Unsupported, Unsupported{Area: "episode files", Detail: fmt.Sprintf("%s: %d file(s) are not linked to an episode in Sonarr (%s); they stay on disk but are not registered", show.Title, len(leftOut), leftOut[0])})
 		}
 		out.Series = append(out.Series, item)
 	}
@@ -489,9 +515,9 @@ func (s *Service) arrDecisionLimits(ctx context.Context, connection Connection, 
 	return out
 }
 
-// seriesEpisodeFiles reads per-series files; Sonarr rejects the bulk endpoint without a series id.
-func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int][]arrEpisodeFile, int) {
-	filesBySeries := make(map[int][]arrEpisodeFile, len(series))
+// seriesEpisodeFiles reads per-series files and episodes; Sonarr rejects the bulk endpoints without a series id.
+func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int]arrSeriesFiles, int) {
+	bySeries := make(map[int]arrSeriesFiles, len(series))
 	missing := 0
 	var mu sync.Mutex
 	var group sync.WaitGroup
@@ -500,26 +526,25 @@ func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection,
 		if show.Statistics.EpisodeFileCount == 0 {
 			continue
 		}
-		group.Add(1)
-		go func(show arrSeries) {
-			defer group.Done()
+		group.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			var files []arrEpisodeFile
-			if err := s.requestJSON(ctx, connection, http.MethodGet,
-				fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &files); err != nil {
-				mu.Lock()
-				missing++
-				mu.Unlock()
-				return
+			var listing arrSeriesFiles
+			err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &listing.files)
+			if err == nil {
+				err = s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episode?seriesId=%d", show.ID), headers, nil, &listing.episodes)
 			}
 			mu.Lock()
-			filesBySeries[show.ID] = files
-			mu.Unlock()
-		}(show)
+			defer mu.Unlock()
+			if err != nil {
+				missing++
+				return
+			}
+			bySeries[show.ID] = listing
+		})
 	}
 	group.Wait()
-	return filesBySeries, missing
+	return bySeries, missing
 }
 
 func tagLabels(tags []arrTag) map[int]string {

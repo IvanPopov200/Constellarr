@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
@@ -94,6 +95,11 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	}
 	// Each apply keeps the plan and its held credentials alive for another full TTL.
 	s.secrets.extend(planID, s.now().Add(s.ttl))
+	saved := input
+	saved.Connections, saved.RetryFailed = nil, false
+	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET data = jsonb_set(data, '{input}', $2::jsonb) WHERE id = $1`, planID, saved); err != nil {
+		return ApplyResult{}, errors.New("the import choices could not be saved")
+	}
 	if input.RetryFailed {
 		if _, err := s.pool.Exec(ctx,
 			`UPDATE migration_plan_items SET status = $2, message = '', updated_at = now()
@@ -783,15 +789,22 @@ func (s *Service) applyMovie(ctx context.Context, plan *Plan, item PlanItem, res
 	if reason != "" {
 		return itemStatus(skip), reason
 	}
-	if err := s.hold(ctx, holdMovie, movie.IMDbID); err != nil {
+	var owned []string
+	if movie.Owned {
+		owned = []string{"file"}
+	}
+	if err := s.hold(ctx, holds.Movie, movie.IMDbID, owned); err != nil {
 		return itemFailed, err.Error()
+	}
+	if existing, err := s.movies.Store.FindIMDb(ctx, movie.IMDbID); err == nil {
+		return itemDone, fmt.Sprintf("already in Constellarr as %s; held from automatic search until you finish", movieLabel(existing.Metadata.Title, existing.Metadata.Year))
 	}
 	saved, err := s.movies.Add(ctx, movies.AddInput{
 		IMDbID: movie.IMDbID, Monitored: movie.Monitored, ProfileID: profileID, RootID: rootID, Tags: movie.Tags,
 		Metadata: metadata.Title{IMDbID: movie.IMDbID, Title: movie.Title, Year: movie.Year, Type: "movie", Poster: movie.Poster, Plot: movie.Plot},
 	})
 	if err != nil {
-		s.unhold(ctx, holdMovie, movie.IMDbID)
+		s.unhold(ctx, holds.Movie, movie.IMDbID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", movieLabel(saved.Metadata.Title, saved.Metadata.Year))
@@ -824,12 +837,15 @@ func (s *Service) applySeries(ctx context.Context, plan *Plan, item PlanItem, re
 	if reason != "" {
 		return itemStatus(skip), reason
 	}
-	if err := s.hold(ctx, holdSeries, series.IMDbID); err != nil {
+	if err := s.hold(ctx, holds.Series, series.IMDbID, series.Owned); err != nil {
 		return itemFailed, err.Error()
+	}
+	if existing, err := s.tv.Store.FindIMDb(ctx, series.IMDbID); err == nil {
+		return itemDone, fmt.Sprintf("already in Constellarr as %s; held from automatic search until you finish", movieLabel(existing.Metadata.Title, existing.Metadata.Year))
 	}
 	saved, err := s.tv.Add(ctx, tvAddInput(series, profileID, rootID))
 	if err != nil {
-		s.unhold(ctx, holdSeries, series.IMDbID)
+		s.unhold(ctx, holds.Series, series.IMDbID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", movieLabel(saved.Metadata.Title, saved.Metadata.Year))
@@ -985,7 +1001,13 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 	if reason != "" {
 		return itemStatus(skip), reason
 	}
-	if err := s.hold(ctx, holdArtist, artist.MusicBrainzID); err != nil {
+	var owned []string
+	for _, album := range artist.Albums {
+		if album.Owned {
+			owned = append(owned, album.MusicBrainzID)
+		}
+	}
+	if err := s.hold(ctx, holds.Artist, artist.MusicBrainzID, owned); err != nil {
 		return itemFailed, err.Error()
 	}
 	// Lidarr already supplies the MusicBrainz identity; importing it needs no metadata lookup.
@@ -995,7 +1017,7 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 		if err != nil {
 			return itemFailed, err.Error()
 		}
-		return itemDone, fmt.Sprintf("already in the library as %s", saved.Name)
+		return itemDone, fmt.Sprintf("already in Constellarr as %s; held from automatic search until you finish", saved.Name)
 	} else if !errors.Is(err, music.ErrNotFound) {
 		return itemFailed, "the music catalog could not be read"
 	}
@@ -1005,7 +1027,7 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 		MonitorOption: artist.MonitorOption, ProfileID: profileID, RootID: rootID,
 	})
 	if err != nil {
-		s.unhold(ctx, holdArtist, artist.MusicBrainzID)
+		s.unhold(ctx, holds.Artist, artist.MusicBrainzID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", saved.Name)
