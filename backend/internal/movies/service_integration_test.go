@@ -1048,6 +1048,10 @@ func TestUpgradeImportUsesProfileCutoff(t *testing.T) {
 			t.Fatalf("movie status = %q, want cutoff-unmet", item.Status)
 		}
 	}
+	// No upgrade is wanted for a title nobody monitors, so it reads as available.
+	if unmonitored, err := env.service.Update(ctx, movie.ID, movies.Movie{}); err != nil || unmonitored.Status != "available" {
+		t.Fatalf("unmonitored movie below the cutoff = %q, %v; want available", unmonitored.Status, err)
+	}
 	releases, err := env.service.Search(ctx, movie.ID)
 	if err != nil {
 		t.Fatalf("Search: %v", err)

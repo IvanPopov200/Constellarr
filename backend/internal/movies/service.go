@@ -153,7 +153,7 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 		movie.Status = "failed"
 		movie.Error = truncate(latest.Error, maxTextRunes)
 	case len(present) > 0:
-		if !hasProfile || !profile.Upgrade || quality.Satisfied(profile, *bestCurrent(profile, present)) {
+		if !movie.Monitored || !hasProfile || !profile.Upgrade || quality.Satisfied(profile, *bestCurrent(profile, present)) {
 			movie.Status = "available"
 		} else {
 			movie.Status = "cutoff-unmet"
