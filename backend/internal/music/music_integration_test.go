@@ -332,6 +332,14 @@ func TestMusicImportReconcileSurvivesRestart(t *testing.T) {
 	if err != nil || len(again.Files) != 2 {
 		t.Fatalf("album after second reconcile = %d files, %v", len(again.Files), err)
 	}
+
+	// Recycling the artist's files must not leave its emptied artist and album folders in the library.
+	if err := restarted.RemoveArtist(ctx, again.ArtistID, true); err != nil {
+		t.Fatalf("RemoveArtist: %v", err)
+	}
+	if entries, err := os.ReadDir(root.Path); err != nil || len(entries) != 1 || entries[0].Name() != ".recycle" {
+		t.Fatalf("music root after removal = %v, %v; want only .recycle", entries, err)
+	}
 }
 
 func TestMusicImportRejectsMixedAlbums(t *testing.T) {

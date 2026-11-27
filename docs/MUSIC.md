@@ -44,12 +44,12 @@ when a provider is not configured.
 | GET/PUT | `/music/config` | Read or replace configuration |
 | POST | `/music/config/test` | Test MusicBrainz, the indexer, and ffprobe |
 | GET/POST | `/music/artists` | List artists with their albums; add an artist (MusicBrainz ID or manual name) |
-| GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files) |
+| GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
 | POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`) |
 | POST | `/music/artists/{id}/refresh` | Re-read metadata and pick up new releases |
 | GET | `/music/artists/{id}/history` | Artist events, including download and import failures of its albums |
 | GET/POST | `/music/albums` | List the album library; add an album for an artist |
-| GET/PUT/DELETE | `/music/albums/{id}` | Album detail (tracks + files); update; delete (`?deleteFiles=true` recycles files) |
+| GET/PUT/DELETE | `/music/albums/{id}` | Album detail (tracks + files); update; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
 | POST | `/music/albums/{id}/monitor` | Set `{monitored, profileId}` |
 | POST | `/music/albums/{id}/search` | Scored release candidates with quality decisions |
 | POST | `/music/albums/{id}/grab` | `{releaseId, override}` queues the download and records ownership |

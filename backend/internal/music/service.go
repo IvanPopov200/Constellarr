@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -854,16 +855,34 @@ func (s *Service) removeAlbumFiles(ctx context.Context, album Album) error {
 		if !ok {
 			continue
 		}
-		if err := library.Archive(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := recycleRemoved(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, err)
 		}
 	}
 	if album.CoverPath != "" {
 		if root, ok := rootByID(cfg, album.RootID); ok {
-			_ = library.Archive(root.Path, album.CoverPath)
+			_ = recycleRemoved(root.Path, album.CoverPath)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// recycleRemoved recycles a library file, then the album and artist folders it left empty; Remove keeps non-empty ones.
+func recycleRemoved(rootPath, rel string) error {
+	if err := library.Archive(rootPath, rel); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if root.Remove(dir) != nil {
+			break
+		}
+	}
+	return nil
 }
 
 func (s *Service) AddAlbum(ctx context.Context, input AddAlbumInput) (Album, error) {
