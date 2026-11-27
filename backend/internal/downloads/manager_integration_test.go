@@ -306,6 +306,13 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if err != nil || len(older) != extra+1-50 || older[0].ID != "extra-job-05" {
 		t.Fatalf("next page = %+v, %v; want the 6 oldest finished jobs", older, err)
 	}
+	// A failure stays on the first page however many jobs finish after it, until it is retried.
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET finished_at = now() - interval '1 hour' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 51 || listed[50].ID != first.ID {
+		t.Fatalf("first page = %d jobs, %v; want 50 finished jobs and the older failure", len(listed), err)
+	}
 	if _, err := restarted.List(ctx, "usenet", 50, "missing-job"); !errors.Is(err, downloads.ErrInvalid) {
 		t.Fatalf("List before an unknown job = %v, want ErrInvalid", err)
 	}

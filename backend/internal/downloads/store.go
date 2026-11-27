@@ -111,8 +111,8 @@ const linkJoin = `LEFT JOIN LATERAL (
 	LIMIT 1
 ) link ON true`
 
-// listJobs returns every unfinished job of the protocol and one page of finished ones, latest finished first.
-// A before cursor pages further back through finished jobs only.
+// listJobs returns every unfinished or failed job of the protocol and one page of finished ones, latest finished first.
+// Failures stay until retried so summaries never lose them; a before cursor pages further back through finished jobs only.
 func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limit int, before string) ([]Job, error) {
 	if before != "" {
 		var known bool
@@ -125,7 +125,7 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 	}
 	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+linkColumns+` FROM downloads `+linkJoin+`
 		WHERE downloads.id IN (
-			SELECT id FROM downloads WHERE protocol = $1 AND finished_at IS NULL AND $3 = ''
+			SELECT id FROM downloads WHERE protocol = $1 AND (finished_at IS NULL OR status = 'failed') AND $3 = ''
 			UNION ALL
 			(SELECT id FROM downloads WHERE protocol = $1 AND finished_at IS NOT NULL
 			 AND ($3 = '' OR (finished_at, id) < (SELECT finished_at, id FROM downloads WHERE id = $3))
