@@ -119,6 +119,8 @@ export type ScanCandidate = {
   episodes: number[] | null
   airDate: string
   matchedSeriesId?: string
+  // The library already owns this file or folder.
+  inLibrary?: boolean
   error?: string
 }
 

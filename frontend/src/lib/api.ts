@@ -68,9 +68,25 @@ export type Job = {
   missingSegments: number
   createdAt: string
   updatedAt: string
+  finishedAt?: string
   error?: string
   files: OutputFile[]
+  // The movie, episodes or album the job was grabbed for; absent for a release added by hand.
+  link?: JobLink
 }
+
+export type JobLink = {
+  mediaType: 'movie' | 'tv' | 'music'
+  libraryId: string
+  title: string
+  artist?: string
+  year?: number
+  poster?: string
+  episodes?: { season: number; episode: number }[]
+}
+
+// Every unfinished job comes back on each call; finished history arrives a page at a time, latest finished first, before the `before` job.
+export const downloadPage = 50
 
 export type DownloadLimitMode = 'unlimited' | 'kbps' | 'percent'
 
@@ -126,7 +142,7 @@ export class ApiError extends Error {}
 
 export function errorMessage(cause: unknown) {
   if (!(cause instanceof Error) || !cause.message) return 'Something went wrong.'
-  // Server errors arrive lowercase because they are wrapped Go errors.
+  // Most server errors arrive as sentences; capitalise the rest.
   return cause.message.charAt(0).toUpperCase() + cause.message.slice(1)
 }
 
@@ -209,7 +225,8 @@ export const api = {
     }),
   searchReleases: (query: string, signal?: AbortSignal) =>
     request<Release[]>(`/releases?q=${encodeURIComponent(query)}`, { signal }),
-  listDownloads: (signal?: AbortSignal) => request<Job[]>('/downloads', { signal }),
+  listDownloads: (signal?: AbortSignal, before?: string) =>
+    request<Job[]>(`/downloads?limit=${downloadPage}${before ? `&before=${encodeURIComponent(before)}` : ''}`, { signal }),
   createDownload: (release: Release) =>
     request<Job>('/downloads', {
       method: 'POST',

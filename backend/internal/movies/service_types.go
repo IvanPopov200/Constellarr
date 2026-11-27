@@ -27,6 +27,7 @@ type Release struct {
 type Candidate struct {
 	library.Candidate
 	MatchedMovieID string `json:"matchedMovieId,omitempty"`
+	InLibrary      bool   `json:"inLibrary,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 

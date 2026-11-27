@@ -98,7 +98,7 @@ export function queueOrder(a: { createdAt: string; updatedAt: string; done: bool
 
 const sortJobs = (jobs: Job[]) =>
   jobs
-    .map((job) => ({ job, createdAt: job.createdAt, updatedAt: job.updatedAt, done: !isActiveJob(job) }))
+    .map((job) => ({ job, createdAt: job.createdAt, updatedAt: job.finishedAt ?? job.updatedAt, done: !isActiveJob(job) }))
     .sort(queueOrder)
     .map((entry) => entry.job)
 
@@ -111,7 +111,11 @@ export function useDownloads(enabled = true) {
 
   const apply = useCallback(
     (job: Job) => {
-      setData((current) => sortJobs([...(current ?? []).filter((item) => item.id !== job.id), job]))
+      // Action responses carry no library link; keep the one the list already has.
+      setData((current) => {
+        const link = job.link ?? current?.find((item) => item.id === job.id)?.link
+        return sortJobs([...(current ?? []).filter((item) => item.id !== job.id), { ...job, link }])
+      })
       refresh()
     },
     [refresh, setData],

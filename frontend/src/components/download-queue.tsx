@@ -7,10 +7,13 @@ import { toast } from '@/components/ui/toast'
 import { CopyButton, QueueSection, QueueSkeleton, QueueSkeletonRows, ReleaseName, RowAction, StageMeta, TransferRow, type Tone } from '@/components/download-row'
 import { DownloadActions } from '@/components/download-controls'
 import { formatETA, formatRate, sentence } from '@/components/torrents-shared'
-import { isActiveJob, type Job, type JobStatus } from '@/lib/api'
+import { formatEpisodeCode } from '@/components/tv-shared'
+import { Poster } from '@/components/ui/poster'
+import { api, downloadPage, errorMessage, isActiveJob, type Job, type JobLink, type JobStatus } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
+import { itemLink } from '@/lib/navigation'
 import { holdFocus, usePolicy, useRowAction } from '@/lib/use-downloads'
 
 const stages: Record<JobStatus, { label: string; tone: Tone }> = {
@@ -77,6 +80,26 @@ function failureText(error: string) {
   return sentence(error)
 }
 
+// The item a job is for: a title with its episode codes or artist, and where it lives in the library.
+function linkLabel(link: JobLink) {
+  if (link.mediaType === 'music') return link.artist ? `${link.artist} – ${link.title}` : link.title
+  const episodes = link.episodes ?? []
+  if (link.mediaType === 'movie' || episodes.length === 0) return link.title
+  const [first, last] = [episodes[0], episodes[episodes.length - 1]]
+  const code =
+    episodes.length === 1
+      ? formatEpisodeCode(first.season, first.episode)
+      : first.season === last.season && last.episode - first.episode === episodes.length - 1
+        ? `${formatEpisodeCode(first.season, first.episode)}–E${String(last.episode).padStart(2, '0')}`
+        : `${episodes.length} episodes`
+  return `${link.title} · ${code}`
+}
+
+function linkHref(link: JobLink) {
+  if (link.mediaType === 'music') return `#music?album=${encodeURIComponent(link.libraryId)}`
+  return itemLink(link.mediaType === 'movie' ? 'movies' : 'tv-shows', link.libraryId)
+}
+
 function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job; rate?: number; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
   const [pending, run] = useRowAction(job.id)
   const active = isActiveJob(job)
@@ -101,11 +124,20 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
               ? [`added ${formatAge(job.createdAt)}`]
               : [formatAge(job.updatedAt), job.files.length > 0 && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
 
+  const link = job.link
   return (
     <TransferRow
       id={job.id}
-      label={job.title}
-      title={<ReleaseName text={job.title} />}
+      label={link ? linkLabel(link) : job.title}
+      title={link ? linkLabel(link) : <ReleaseName text={job.title} />}
+      subtitle={link && job.title}
+      poster={
+        link && (
+          <a href={linkHref(link)} aria-label={`Open ${link.title}`} className="block rounded-[4px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Poster src={link.poster} title={link.title} kind={link.mediaType} width={32} className={`w-8 rounded-[4px] ring-1 ring-foreground/[0.06] ${link.mediaType === 'music' ? 'aspect-square' : 'aspect-[2/3]'}`} />
+          </a>
+        )
+      }
       meta={<StageMeta stage={inHistory && job.status === 'completed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
       figure={
         (job.status === 'downloading' || job.status === 'paused') && size ? (
@@ -203,6 +235,17 @@ type Props = {
 
 export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCancel, onRefresh, limit, emptyAction }: Props) {
   const [historyShown, setHistoryShown] = useState(historyPage)
+  // Finished jobs past the first page, fetched on request; null until a fetch says whether more exist.
+  const [older, setOlder] = useState<Job[]>([])
+  const [moreOlder, setMoreOlder] = useState<boolean | null>(null)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const [previous, setPrevious] = useState(jobs)
+  if (previous !== jobs) {
+    setPrevious(jobs)
+    // Once older pages are shown, finished jobs that slide off the first page join them so no gap opens between the two.
+    const slid = (previous ?? []).filter((job) => !isActiveJob(job) && !jobs?.some((current) => current.id === job.id))
+    if (older.length > 0 && slid.length > 0) setOlder([...slid, ...older])
+  }
   const { can } = useAuth()
   const canWrite = can(accessPermissions.downloadsWrite)
   const rates = useTransferRates(jobs)
@@ -229,10 +272,26 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
     )
   }
 
-  // Torrent jobs also come back from /downloads; the Torrents tab shows them with their own controls.
-  const usenet = jobs?.filter((job) => job.protocol !== 'torrent') ?? []
+  const usenet = jobs ?? []
   const active = usenet.filter(isActiveJob)
-  const finished = usenet.filter((job) => !isActiveJob(job))
+  const recent = usenet.filter((job) => !isActiveJob(job))
+  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))]
+  const hasOlder = moreOlder ?? recent.length >= downloadPage
+  const loadOlder = async () => {
+    // The next page starts after the oldest finished job already shown.
+    const cursor = older.at(-1) ?? recent[recent.length - 1]
+    setLoadingOlder(true)
+    try {
+      const page = await api.listDownloads(undefined, cursor.id)
+      setOlder((current) => [...current, ...page])
+      setMoreOlder(page.length >= downloadPage)
+      setHistoryShown(finished.length + page.length)
+    } catch (cause) {
+      toast(`Could not load older downloads. ${errorMessage(cause)}`, { tone: 'error' })
+    } finally {
+      setLoadingOlder(false)
+    }
+  }
   const totalRate = Object.values(rates).reduce((sum, rate) => sum + rate, 0)
 
   return (
@@ -260,14 +319,19 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
         )}
       </QueueSection>
       {finished.length > 0 && (
-        // The server returns the 50 newest jobs, so a full page means older history is not shown.
-        <QueueSection title="Finished" count={finished.length} aside={jobs!.length >= 50 && 'Latest 50 downloads'}>
+        <QueueSection title="Finished" count={hasOlder ? undefined : finished.length}>
           {finished.slice(0, historyShown).map((job) => row(job, true))}
-          {finished.length > historyShown && (
+          {(finished.length > historyShown || hasOlder) && (
             <li className="pt-2">
-              <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setHistoryShown(finished.length)}>
-                Show {finished.length - historyShown} more
-              </Button>
+              {finished.length > historyShown ? (
+                <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setHistoryShown(finished.length)}>
+                  Show {finished.length - historyShown} more
+                </Button>
+              ) : (
+                <Button variant="ghost" size="sm" className="-ml-3" busy={loadingOlder} onClick={() => void loadOlder()}>
+                  Show older downloads
+                </Button>
+              )}
             </li>
           )}
         </QueueSection>

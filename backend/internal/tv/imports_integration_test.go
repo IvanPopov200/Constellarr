@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -646,6 +647,12 @@ func TestTVManualScanImportRenameAndOpenFile(t *testing.T) {
 	}
 	if got := env.readFile(t, episode.Files[0].Path); got != "manual-scan" {
 		t.Fatalf("imported content = %q", got)
+	}
+	rescanned, err := env.service.Scan(ctx, "tv")
+	if err != nil || !slices.ContainsFunc(rescanned, func(candidate tv.Candidate) bool {
+		return candidate.Path == episode.Files[0].Path && candidate.InLibrary && candidate.Error == ""
+	}) {
+		t.Fatalf("rescan = %+v, %v; want the imported file flagged as in the library", rescanned, err)
 	}
 	handle, err := env.service.OpenFile(ctx, imported.ID, episode.Files[0].Path)
 	if err != nil {

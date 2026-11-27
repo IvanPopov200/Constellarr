@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -351,7 +352,7 @@ func (s *Service) resolveCandidates(ctx context.Context, candidates []Candidate)
 		resolved = append(resolved, candidate)
 	}
 	for _, mediaType := range []string{MediaMovie, MediaTV, MediaMusic} {
-		if message, ok := blocked[mediaType]; ok {
+		if message, ok := blocked[mediaType]; ok && !slices.Contains(warnings, message) {
 			warnings = append(warnings, message)
 		}
 	}

@@ -86,9 +86,12 @@ func TestTorrentAcquisitionPersistsAndKeepsSeedingFiles(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id=$1`, job.ID).Scan(&status); err != nil || status != "downloading" {
 		t.Fatalf("Usenet worker touched torrent: %s, %v", status, err)
 	}
-	list, err := manager.List(ctx)
+	list, err := manager.List(ctx, "usenet", 50, "")
 	if err != nil || len(list) != 1 || list[0].ID != "usenet-job" {
 		t.Fatalf("Usenet queue includes torrent: %v, %v", list, err)
+	}
+	if list, err := manager.List(ctx, "torrent", 50, ""); err != nil || len(list) != 1 || list[0].ID != job.ID {
+		t.Fatalf("torrent filter = %v, %v", list, err)
 	}
 	fixture.job.Status = "completed"
 	fixture.job.Files = []downloads.OutputFile{{Name: "Sintel.mkv", Size: 5}}

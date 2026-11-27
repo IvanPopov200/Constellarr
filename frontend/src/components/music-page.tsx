@@ -252,7 +252,7 @@ export function MusicPage() {
           }}
         />
       )}
-      {dialog?.kind === 'import' && config && <ImportDialog config={config} albums={albumsById} onClose={() => setDialog(null)} onChanged={refresh} onFind={(query) => setDialog({ kind: 'add', query, fromImport: true })} />}
+      {dialog?.kind === 'import' && config && <ImportDialog config={config} onClose={() => setDialog(null)} onChanged={refresh} onFind={(query) => setDialog({ kind: 'add', query, fromImport: true })} />}
     </div>
   )
 }

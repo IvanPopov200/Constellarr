@@ -149,6 +149,7 @@ export function Thumb({ video, className }: { video: SubtitleVideo; className?: 
       src={posterUrl(video)}
       title={video.seriesTitle ?? video.title}
       kind={video.kind === 'episode' ? 'tv' : 'movie'}
+      width={32}
       className={cn('h-12 w-8 shrink-0 rounded-[5px] ring-1 ring-foreground/[0.06]', className)}
     />
   )

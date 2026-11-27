@@ -43,7 +43,7 @@ type Series struct {
 	UpdatedAt     time.Time      `json:"updatedAt"`
 	LastRefreshAt *time.Time     `json:"lastRefreshAt"`
 	Error         string         `json:"error"`
-	Episodes      []Episode      `json:"episodes,omitempty"`
+	Episodes      []Episode      `json:"episodes,omitzero"`
 	Status        string         `json:"status"`
 	Downloaded    int            `json:"downloaded"`
 	Total         int            `json:"total"`
@@ -150,6 +150,7 @@ type Candidate struct {
 	Episodes        []int  `json:"episodes"`
 	AirDate         string `json:"airDate"`
 	MatchedSeriesID string `json:"matchedSeriesId,omitempty"`
+	InLibrary       bool   `json:"inLibrary,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
 

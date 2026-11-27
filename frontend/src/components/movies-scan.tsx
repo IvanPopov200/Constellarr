@@ -5,7 +5,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
-import { availableFiles, pluralize } from '@/components/movies-model'
+import { pluralize } from '@/components/movies-model'
 import { MovieDialog } from '@/components/movies-shared'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
@@ -76,7 +76,7 @@ export function ScanDialog({
   }
   const imdbOf = (candidate: ScanCandidate) => (imdbIds[candidate.path] ?? candidate.imdbId ?? '').trim()
   const isImported = (candidate: ScanCandidate) =>
-    imported.has(candidate.path) || movies.some((movie) => availableFiles(movie).some((file) => file.rootId === scan?.rootId && file.path === candidate.path))
+    imported.has(candidate.path) || !!candidate.inLibrary
   // Files that were already in the catalog before this scan are summarised, not listed.
   const shown = (scan?.candidates ?? []).filter((candidate) => imported.has(candidate.path) || !isImported(candidate))
   const known = (scan?.candidates.length ?? 0) - shown.length

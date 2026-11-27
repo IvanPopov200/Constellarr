@@ -313,7 +313,13 @@ compose.dev.yaml  Local database port override
 `GET /api/v1/health` reports PostgreSQL readiness; `GET /healthz` reports process
 liveness. `GET` and `PUT /api/v1/settings` read and save connection configuration.
 `/api/v1/sources`, `/releases`, and `/downloads` expose the first
-workflow. `/api/v1/movies`, `/movie-profiles`, `/movie-config`, and `/movie-watchlists`
+workflow. `GET /api/v1/downloads` returns every unfinished job plus the most recently
+finished ones (`limit`, default 50, at most 200), ordered by `finishedAt`, so a long-queued
+job that just failed is never hidden; `before=<finished job id>` pages further back
+through finished jobs, and `protocol=usenet|torrent` (default `usenet`) selects
+the queue. Each job grabbed for the library carries a `link` naming the movie,
+series episodes, or album, its title, and a local artwork URL. Errors come back as
+`{"error": "..."}` with one readable sentence. `/api/v1/movies`, `/movie-profiles`, `/movie-config`, and `/movie-watchlists`
 expose catalog, profiles, import settings, and watchlists. `/api/v1/tv` and `/tv-config`
 expose series, episode monitoring, searches, imports, and TV settings.
 Completed file endpoints support HTTP range requests. Unknown API

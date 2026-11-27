@@ -436,7 +436,7 @@ function LibraryView({
                       }}
                       className="flex items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" className="h-12 w-8 shrink-0 rounded" />
+                      <Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" width={32} className="h-12 w-8 shrink-0 rounded" />
                       <span className="min-w-0">
                         <span className="block font-medium">{item.metadata.title || 'Untitled'}</span>
                         <span className="figures block text-xs text-muted-foreground">{item.metadata.year > 0 ? item.metadata.year : ''}</span>
@@ -590,7 +590,7 @@ function WantedTab({
               <section key={item.id} className="border-b border-border py-3 first:pt-0">
                 <div className="flex items-center gap-3">
                   <button type="button" onClick={() => onOpenSeries(item.id)} className="group flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" className="h-12 w-8 shrink-0 rounded" />
+                    <Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" width={32} className="h-12 w-8 shrink-0 rounded" />
                     <span className="min-w-0">
                       <span className="block truncate text-[14px] font-semibold group-hover:underline group-hover:decoration-foreground/30 group-hover:underline-offset-4">{item.metadata.title || 'Untitled'}</span>
                       <span className="figures block text-xs text-muted-foreground">
@@ -748,7 +748,7 @@ function CalendarTab({
                   <ListRow
                     key={entry.id}
                     onClick={() => onOpenSeries(entry.seriesId)}
-                    leading={<Poster title={entry.seriesTitle} src={entry.poster} kind="tv" className="h-12 w-8 rounded" />}
+                    leading={<Poster title={entry.seriesTitle} src={entry.poster} kind="tv" width={32} className="h-12 w-8 rounded" />}
                     title={entry.seriesTitle || 'Untitled series'}
                     subtitle={`${episodeCode(entry)}${entry.title ? ` · ${entry.title}` : ''}`}
                     trailing={state.tone !== 'neutral' && state.tone !== 'faint' ? <StatusLabel state={state} className="text-xs font-medium" /> : undefined}
@@ -803,7 +803,7 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
               <ListRow
                 key={item.id}
                 onClick={() => onOpenSeries(item.id)}
-                leading={<Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" className="h-12 w-8 rounded" />}
+                leading={<Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" width={32} className="h-12 w-8 rounded" />}
                 title={item.metadata.title || 'Untitled'}
                 subtitle={<span className="text-destructive first-letter:uppercase">{item.error}</span>}
                 wrap

@@ -12,6 +12,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/thumbnail"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -19,7 +20,7 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 	mux.HandleFunc("GET /api/v1/movie-poster", func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("imdbId")
 		if !metadata.ValidIMDbID(id) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid IMDb ID"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid IMDb ID"})
 			return
 		}
 		cache := filepath.Join(service.Downloads.Config().Directory, "posters")
@@ -38,7 +39,7 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 			info, statErr := file.Stat()
 			if statErr == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) < 24*time.Hour {
 				defer file.Close()
-				servePoster(w, r, file)
+				servePoster(w, r, root, file, id)
 				return
 			}
 			file.Close()
@@ -56,13 +57,13 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 		if ok {
 			target.RawQuery = url.Values{"i": {id}, "h": {"900"}, "apikey": {cfg.MetadataAPIKey}}.Encode()
 			if cachePoster(r, root, name, target) {
-				servePosterFile(w, r, root, name)
+				servePosterFile(w, r, root, id)
 				return
 			}
 		}
 		// The poster API needs a paid OMDb key; free keys still get the public poster URL from the title lookup.
 		if fallback, ok := lookupPoster(r, cfg.MetadataURL, cfg.MetadataAPIKey, id); ok && cachePoster(r, root, name, fallback) {
-			servePosterFile(w, r, root, name)
+			servePosterFile(w, r, root, id)
 			return
 		}
 		posterError(w)
@@ -134,14 +135,14 @@ func cachePoster(r *http.Request, root *os.Root, name string, source url.URL) bo
 	return valid && root.Rename(temporary, name) == nil
 }
 
-func servePosterFile(w http.ResponseWriter, r *http.Request, root *os.Root, name string) {
-	file, err := root.Open(name)
+func servePosterFile(w http.ResponseWriter, r *http.Request, root *os.Root, id string) {
+	file, err := root.Open(id + ".image")
 	if err != nil {
 		posterError(w)
 		return
 	}
 	defer file.Close()
-	servePoster(w, r, file)
+	servePoster(w, r, root, file, id)
 }
 
 func posterType(file *os.File) string {
@@ -154,21 +155,14 @@ func posterType(file *os.File) string {
 	return ""
 }
 
-func servePoster(w http.ResponseWriter, r *http.Request, file *os.File) {
-	info, err := file.Stat()
-	kind := posterType(file)
-	if err != nil || kind == "" {
+func servePoster(w http.ResponseWriter, r *http.Request, root *os.Root, file *os.File, id string) {
+	if posterType(file) == "" || !thumbnail.Serve(w, r, file, root, id) {
 		posterError(w)
-		return
 	}
-	w.Header().Set("Content-Type", kind)
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
 func posterError(w http.ResponseWriter) {
-	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "movie poster is currently unavailable"})
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Movie poster is currently unavailable"})
 }
 
 func posterURLs(body any) any {

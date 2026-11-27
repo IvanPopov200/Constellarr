@@ -145,7 +145,7 @@ function RetryButton({ job, title, onRetry }: { job: Job; title: string; onRetry
 
 type Attention = { id: string; title: string; detail: string; leading: ReactNode; href: string; trailing?: ReactNode }
 
-const thumb = (match: Match) => <Poster src={match.poster} title={match.title} kind={match.kind} className="aspect-[2/3] w-8 rounded-[4px]" />
+const thumb = (match: Match) => <Poster src={match.poster} title={match.title} kind={match.kind} width={32} className="aspect-[2/3] w-8 rounded-[4px]" />
 const mark = (Icon: typeof PlugIcon, tone: string) => <span className="grid w-8 place-items-center"><Icon aria-hidden="true" className={cn('size-4', tone)} /></span>
 
 function NeedsAttention({ items }: { items: Attention[] }) {

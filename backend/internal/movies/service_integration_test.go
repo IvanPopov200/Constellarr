@@ -771,8 +771,8 @@ func TestScanMatchesConservatively(t *testing.T) {
 	if match := byPath["Unique Film (2002)/movie.mkv"]; match.MatchedMovieID != unique.ID {
 		t.Fatalf("unique candidate = %+v, want %s", match, unique.ID)
 	}
-	if match := byPath["Known Film (2003)/movie.mkv"]; match.MatchedMovieID != known.ID || match.Error == "" {
-		t.Fatalf("known file candidate = %+v, want known movie with an error", match)
+	if match := byPath["Known Film (2003)/movie.mkv"]; match.MatchedMovieID != known.ID || !match.InLibrary || match.Error != "" {
+		t.Fatalf("known file candidate = %+v, want known movie flagged as in the library", match)
 	}
 	if _, err := env.service.Scan(ctx, "unknown-root"); !errors.Is(err, movies.ErrInvalid) {
 		t.Fatalf("unknown root scan error = %v, want ErrInvalid", err)

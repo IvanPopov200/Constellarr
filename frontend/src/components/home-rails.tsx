@@ -161,7 +161,7 @@ export function ComingUp({ live, limit = 8 }: { live: Live<CalendarView>; limit?
                 {items.map((entry) => (
                   <li key={entry.id}>
                     <a href={upcomingHref(entry)} className="flex items-center gap-3 rounded-lg px-2 py-1.5 outline-none transition-colors duration-150 hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.07]">
-                      <Poster src={entry.poster} title={entry.title} kind={entry.mediaType} className={cn('w-8 shrink-0 rounded-[4px]', entry.mediaType === 'music' ? 'aspect-square' : 'aspect-[2/3]')} />
+                      <Poster src={entry.poster} title={entry.title} kind={entry.mediaType} width={32} className={cn('w-8 shrink-0 rounded-[4px]', entry.mediaType === 'music' ? 'aspect-square' : 'aspect-[2/3]')} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13.5px] font-medium">{entry.title}</span>
                         <span className="block truncate text-[12.5px] text-muted-foreground">{upcomingDetail(entry)}</span>

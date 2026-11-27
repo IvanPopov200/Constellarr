@@ -135,7 +135,7 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if _, err := idle.Add(ctx, "release-one", "Title"); !errors.Is(err, downloads.ErrNotConfigured) {
 		t.Fatalf("Add without an indexer: got %v, want ErrNotConfigured", err)
 	}
-	if jobs, err := idle.List(ctx); err != nil || jobs == nil || len(jobs) != 0 {
+	if jobs, err := idle.List(ctx, "usenet", 50, ""); err != nil || jobs == nil || len(jobs) != 0 {
 		t.Fatalf("List without sources: got %+v, %v", jobs, err)
 	}
 	if _, err := idle.Get(ctx, "missing-job"); !errors.Is(err, downloads.ErrNotFound) {
@@ -258,12 +258,12 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if reloaded.ID != first.ID || reloaded.ReleaseID != first.ReleaseID || reloaded.Status != "queued" || reloaded.Title != first.Title {
 		t.Fatalf("reloaded job = %+v, want the original queued job", reloaded)
 	}
-	listed, err := restarted.List(ctx)
+	listed, err := restarted.List(ctx, "usenet", 50, "")
 	if err != nil || len(listed) != 1 || listed[0].ID != first.ID {
 		t.Fatalf("List after restart = %+v, %v", listed, err)
 	}
 
-	// List returns only the newest 50 jobs.
+	// Unfinished jobs are never cut off; finished ones come a page at a time, newest first.
 	const extra = 55
 	for i := 0; i < extra; i++ {
 		id := fmt.Sprintf("extra-job-%02d", i)
@@ -274,12 +274,42 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 			t.Fatalf("insert extra job: %v", err)
 		}
 	}
-	listed, err = restarted.List(ctx)
-	if err != nil {
-		t.Fatalf("List: %v", err)
+	listed, err = restarted.List(ctx, "usenet", 50, "")
+	if err != nil || len(listed) != extra+1 {
+		t.Fatalf("List of queued jobs = %d jobs, %v; want all %d", len(listed), err, extra+1)
 	}
-	if len(listed) != 50 || listed[0].ID != fmt.Sprintf("extra-job-%02d", extra-1) {
-		t.Fatalf("List returned %d jobs starting at %s, want the newest 50", len(listed), listed[0].ID)
+	// The extra jobs finished in creation order; the long-queued first job finishes last and must lead the first page.
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed',
+		finished_at = now() - ((55 - substr(id, 11)::int) * interval '1 second') WHERE id LIKE 'extra-job-%'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'articles are missing' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = restarted.List(ctx, "usenet", 50, "")
+	if err != nil || len(listed) != 50 || listed[0].ID != first.ID || listed[0].FinishedAt == nil || listed[1].ID != fmt.Sprintf("extra-job-%02d", extra-1) {
+		t.Fatalf("first page = %d jobs, %v; want the just-failed job and then the latest finished", len(listed), err)
+	}
+	older, err := restarted.List(ctx, "usenet", 50, listed[49].ID)
+	if err != nil || len(older) != extra+1-50 || older[0].ID != "extra-job-05" {
+		t.Fatalf("next page = %+v, %v; want the 6 oldest finished jobs", older, err)
+	}
+	if _, err := restarted.List(ctx, "usenet", 50, "missing-job"); !errors.Is(err, downloads.ErrInvalid) {
+		t.Fatalf("List before an unknown job = %v, want ErrInvalid", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'queued' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 1, ""); err != nil || len(listed) != 2 || listed[0].ID != first.ID || listed[0].FinishedAt != nil {
+		t.Fatalf("after a retry = %+v, %v; want the job unfinished and listed first", listed, err)
+	}
+	for _, bad := range []struct {
+		protocol string
+		limit    int
+	}{{"nzb", 50}, {"usenet", 0}, {"usenet", 201}} {
+		if _, err := restarted.List(ctx, bad.protocol, bad.limit, ""); !errors.Is(err, downloads.ErrInvalid) {
+			t.Fatalf("List(%q, %d) = %v, want ErrInvalid", bad.protocol, bad.limit, err)
+		}
 	}
 }
 

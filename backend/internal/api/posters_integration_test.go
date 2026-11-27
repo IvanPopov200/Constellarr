@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/jpeg"
 	"image/png"
 	"net/http"
@@ -157,7 +158,7 @@ func TestMoviePosterProxyServesCachedImages(t *testing.T) {
 
 	for _, invalid := range []string{"", "nm0000209", "tt123456", "tt0133093x"} {
 		status, raw := request(t, handler, http.MethodGet, "/api/v1/movie-poster?imdbId="+url.QueryEscape(invalid), "", nil)
-		if status != http.StatusBadRequest || !strings.Contains(string(raw), "invalid IMDb ID") {
+		if status != http.StatusBadRequest || !strings.Contains(string(raw), "Invalid IMDb ID") {
 			t.Fatalf("poster with IMDb ID %q: status %d, body %s; want 400", invalid, status, raw)
 		}
 	}
@@ -252,7 +253,7 @@ func TestMoviePosterProviderFailuresHideCredential(t *testing.T) {
 		if recorder.Code != http.StatusBadGateway {
 			t.Fatalf("%s: status %d, body %s; want 502", tc.failure, recorder.Code, recorder.Body)
 		}
-		if !strings.Contains(recorder.Body.String(), "movie poster is currently unavailable") {
+		if !strings.Contains(recorder.Body.String(), "Movie poster is currently unavailable") {
 			t.Fatalf("%s: body %s; want the sanitized poster error", tc.failure, recorder.Body)
 		}
 		if strings.Contains(recorder.Body.String(), tc.id) {
@@ -428,6 +429,61 @@ func TestMoviePosterURLsHideMetadataKey(t *testing.T) {
 	for _, query := range queries {
 		if query.Get("apikey") != syntheticPosterKey {
 			t.Fatalf("provider query = %v; want the synthetic key upstream", query)
+		}
+	}
+}
+
+func TestMoviePosterServesCachedThumbnails(t *testing.T) {
+	clearProviderEnvironment(t)
+	_, manager, service, handler := movieEnvironment(t, downloads.Config{Directory: t.TempDir()})
+	// Left half red, right half blue, so a thumbnail with swapped or shifted channels fails.
+	halves := func(left, right color.RGBA) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 300, 450))
+		draw.Draw(img, image.Rect(0, 0, 150, 450), image.NewUniform(left), image.Point{}, draw.Src)
+		draw.Draw(img, image.Rect(150, 0, 300, 450), image.NewUniform(right), image.Point{}, draw.Src)
+		var encoded bytes.Buffer
+		if err := png.Encode(&encoded, img); err != nil {
+			t.Fatal(err)
+		}
+		return encoded.Bytes()
+	}
+	red, blue, green := color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255}, color.RGBA{G: 255, A: 255}
+	poster := halves(red, blue)
+	upstream := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(poster) })
+	t.Setenv("OMDB_POSTER_URL", upstream.URL)
+	saveProviderConfig(t, service, upstream.URL)
+	near := func(got color.Color, want color.RGBA) bool {
+		r, g, b, _ := got.RGBA()
+		return max(r>>8, uint32(want.R))-min(r>>8, uint32(want.R)) < 24 && max(g>>8, uint32(want.G))-min(g>>8, uint32(want.G)) < 24 && max(b>>8, uint32(want.B))-min(b>>8, uint32(want.B)) < 24
+	}
+	thumbnail := func(left, right color.RGBA) {
+		t.Helper()
+		thumb := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w=80", "", nil)
+		img, err := jpeg.Decode(thumb.Body)
+		if thumb.Code != http.StatusOK || thumb.Header().Get("Content-Type") != "image/jpeg" || err != nil || img.Bounds().Dx() != 96 || img.Bounds().Dy() != 144 {
+			t.Fatalf("thumbnail = %d %q %v; want a 96x144 JPEG", thumb.Code, thumb.Header().Get("Content-Type"), err)
+		}
+		if !near(img.At(10, 72), left) || !near(img.At(85, 72), right) {
+			t.Fatalf("thumbnail pixels = %v and %v; want %v and %v", img.At(10, 72), img.At(85, 72), left, right)
+		}
+	}
+
+	for range 2 {
+		thumbnail(red, blue)
+	}
+	posters := filepath.Join(manager.Config().Directory, "posters")
+	if _, err := os.Stat(filepath.Join(posters, "tt0133093.w96")); err != nil || upstream.count() != 1 {
+		t.Fatalf("thumbnail cache = %v with %d provider requests; want one cached file and one request", err, upstream.count())
+	}
+	// A refreshed original replaces the cached thumbnail.
+	refreshed := halves(green, red)
+	if err := os.WriteFile(filepath.Join(posters, "tt0133093.image"), refreshed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	thumbnail(green, red)
+	for _, width := range []string{"1000", "wide"} {
+		if original := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w="+width, "", nil); !bytes.Equal(original.Body.Bytes(), refreshed) {
+			t.Fatalf("w=%s served %d bytes; want the refreshed original poster", width, original.Body.Len())
 		}
 	}
 }

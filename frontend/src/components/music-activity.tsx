@@ -15,7 +15,7 @@ import { StatusLabel } from '@/components/ui/status'
 export type CalendarEntry = Awaited<ReturnType<typeof musicApi.calendar>>[number]
 
 function Thumb({ id, title, cover }: { id?: string; title: string; cover?: string | null }) {
-  return <Poster src={cover ?? (id ? musicApi.coverUrl(id) : null)} title={title} kind="music" className="size-10 rounded-md ring-1 ring-foreground/[0.06]" />
+  return <Poster src={cover ?? (id ? musicApi.coverUrl(id) : null)} title={title} kind="music" width={40} className="size-10 rounded-md ring-1 ring-foreground/[0.06]" />
 }
 
 export function WantedList({

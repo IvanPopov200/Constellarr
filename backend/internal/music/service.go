@@ -2,6 +2,7 @@ package music
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -27,6 +28,7 @@ const (
 	maxArtistsRefresh    = 5
 	maxScheduledSearches = 10
 	providerTimeout      = 20 * time.Second
+	coverCacheAge        = 30 * 24 * time.Hour
 )
 
 // errAlbumBusy reports that another process already holds the album lock.
@@ -133,16 +135,18 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	return s.ConfigView(ctx)
 }
 
+// normalizeRoots gives new folders an ID and drops only blank rows; validateConfig rejects duplicates.
 func normalizeRoots(roots []RootFolder) []RootFolder {
 	normalized := make([]RootFolder, 0, len(roots))
-	seen := map[string]bool{}
 	for _, root := range roots {
 		id := strings.TrimSpace(root.ID)
 		path := strings.TrimSpace(root.Path)
-		if id == "" || path == "" || seen[id] {
+		if id == "" && path == "" {
 			continue
 		}
-		seen[id] = true
+		if id == "" {
+			id = "music-" + strings.ToLower(rand.Text()[:8])
+		}
 		normalized = append(normalized, RootFolder{ID: id, Path: path})
 	}
 	return normalized
@@ -179,6 +183,13 @@ func normalizeConfig(cfg Config) Config {
 func validateConfig(cfg Config) error {
 	if len(cfg.RootFolders) == 0 || len(cfg.RootFolders) > maxRoots {
 		return fmt.Errorf("%w: configure between 1 and %d music root folders", ErrInvalid, maxRoots)
+	}
+	rootIDs := map[string]bool{}
+	for _, root := range cfg.RootFolders {
+		if !validID(root.ID) || rootIDs[root.ID] {
+			return fmt.Errorf("%w: every music root folder needs its own ID", ErrInvalid)
+		}
+		rootIDs[root.ID] = true
 	}
 	if err := validateMusicTemplate(cfg.FolderTemplate, false); err != nil {
 		return err
@@ -1381,30 +1392,74 @@ func (s *Service) ArtistHistory(ctx context.Context, artistID string) ([]History
 	return s.Store.ArtistHistory(ctx, artistID)
 }
 
-// Cover streams the album cover from the configured provider.
-func (s *Service) Cover(ctx context.Context, albumID string) ([]byte, string, error) {
+// Cover opens the album's imported cover, or a provider copy cached in cache, so a warm cache never waits on the provider.
+func (s *Service) Cover(ctx context.Context, cache *os.Root, albumID string) (*os.File, error) {
 	album, err := s.Store.Album(ctx, albumID)
 	if err != nil {
-		return nil, "", err
-	}
-	if album.MusicBrainzID == "" {
-		return nil, "", fmt.Errorf("%w: the album has no MusicBrainz ID", ErrInvalid)
+		return nil, err
 	}
 	cfg, err := s.Store.Config(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, err
+	}
+	if root, ok := rootByID(cfg, album.RootID); ok && album.CoverPath != "" {
+		if folder, err := os.OpenRoot(root.Path); err == nil {
+			file, err := folder.Open(album.CoverPath)
+			folder.Close()
+			if err == nil {
+				return file, nil
+			}
+		}
+	}
+	if album.MusicBrainzID == "" {
+		return nil, fmt.Errorf("%w: the album has no MusicBrainz ID", ErrInvalid)
+	}
+	name := album.MusicBrainzID + ".image"
+	if file, err := cache.Open(name); err == nil {
+		if info, err := file.Stat(); err == nil && time.Since(info.ModTime()) < coverCacheAge {
+			return file, nil
+		}
+		file.Close()
+	}
+	// Most albums without art stay without it, so a recent miss is remembered instead of asking again.
+	if info, err := cache.Stat(name + ".missing"); err == nil && time.Since(info.ModTime()) < 24*time.Hour {
+		return nil, errCoverUnavailable
 	}
 	imageBase, err := coverImageBase(cfg.CoverArtURL)
 	if err != nil || imageBase == nil {
-		return nil, "", fmt.Errorf("%w: cover art is disabled", ErrNotConfigured)
+		return nil, fmt.Errorf("%w: cover art is disabled", ErrNotConfigured)
 	}
 	client, err := s.brainz(cfg)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	coverCtx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	return client.cover(coverCtx, imageBase, album.MusicBrainzID)
+	data, _, err := client.cover(coverCtx, imageBase, album.MusicBrainzID)
+	if errors.Is(err, errCoverUnavailable) {
+		_ = cache.WriteFile(name+".missing", nil, 0o600)
+	}
+	if err != nil {
+		return nil, err
+	}
+	temporary := name + "." + rand.Text() + ".tmp"
+	defer cache.Remove(temporary)
+	if err := cache.WriteFile(temporary, data, 0o600); err != nil {
+		return nil, fmt.Errorf("%w: the cover cache is not writable", ErrUnsafe)
+	}
+	if err := cache.Rename(temporary, name); err != nil {
+		return nil, fmt.Errorf("%w: the cover cache is not writable", ErrUnsafe)
+	}
+	return cache.Open(name)
+}
+
+// CoverCache opens the provider cover cache below the download directory.
+func (s *Service) CoverCache() (*os.Root, error) {
+	directory := filepath.Join(s.Downloads.Config().Directory, "covers")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return nil, fmt.Errorf("%w: the cover cache is not writable", ErrUnsafe)
+	}
+	return os.OpenRoot(directory)
 }
 
 // TestConnections checks the metadata provider, the indexer, and the probe helper.

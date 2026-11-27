@@ -46,7 +46,7 @@ when a provider is not configured.
 | GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files) |
 | POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`) |
 | POST | `/music/artists/{id}/refresh` | Re-read metadata and pick up new releases |
-| GET | `/music/artists/{id}/history` | Artist events |
+| GET | `/music/artists/{id}/history` | Artist events, including download and import failures of its albums |
 | GET/POST | `/music/albums` | List the album library; add an album for an artist |
 | GET/PUT/DELETE | `/music/albums/{id}` | Album detail (tracks + files); update; delete (`?deleteFiles=true` recycles files) |
 | POST | `/music/albums/{id}/monitor` | Set `{monitored, profileId}` |
@@ -55,13 +55,13 @@ when a provider is not configured.
 | POST | `/music/albums/{id}/refresh` | Re-read release metadata and the tracklist |
 | POST | `/music/albums/{id}/rename` | `{preview}` renders or applies the naming templates |
 | GET | `/music/albums/{id}/history` | Album events |
-| GET | `/music/albums/{id}/cover` | Proxied Cover Art Archive image (when enabled) |
+| GET | `/music/albums/{id}/cover` | The imported cover file, else a Cover Art Archive image cached for 30 days under the download directory (a miss is remembered for a day); `?w=` returns a cached thumbnail as for movie posters |
 | GET | `/music/history` | Newest events across the library |
 | GET | `/music/discover?q=&page=` | MusicBrainz artist and album search |
 | GET | `/music/search?q=&albumId=` | Manual release search; `albumId` applies the album profile and duplicate checks |
 | GET | `/music/wanted` | Monitored albums missing files or below cutoff |
 | GET | `/music/calendar` | Album releases within a thirty-day window backwards and one year forwards |
-| POST | `/music/scan` | `{rootId}` lists folder candidates with their catalog match |
+| POST | `/music/scan` | `{rootId}` lists folder candidates with their catalog match; folders already imported carry `inLibrary` |
 | POST | `/music/import` | `{path, albumId?}` imports a folder or file below a music root, the download directory, or a torrent payload folder |
 | POST | `/music/sync` | `{force}` runs the automation pass on demand |
 
