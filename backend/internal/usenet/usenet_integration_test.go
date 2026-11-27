@@ -58,9 +58,15 @@ func TestTestConnectsAndAuthenticates(t *testing.T) {
 	plain.TLS = false
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	started := time.Now()
-	if err := Test(ctx, plain); err == nil || !strings.Contains(err.Error(), "check the TLS setting") || time.Since(started) > 5*time.Second {
-		t.Fatalf("plain text to a TLS port = %v after %s", err, time.Since(started))
+	result := make(chan error, 1)
+	go func() { result <- Test(ctx, plain) }()
+	select {
+	case err := <-result:
+		if err == nil || !strings.Contains(err.Error(), "check the TLS setting") {
+			t.Fatalf("plain text to a TLS port = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("plain text to a TLS port was still waiting 4 s after the test's deadline")
 	}
 
 	unreachable := Server{Host: "127.0.0.1", Port: 1, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}
