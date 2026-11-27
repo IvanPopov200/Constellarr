@@ -5,7 +5,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
-import { pluralize } from '@/components/movies-model'
+import { imdbPattern, pluralize } from '@/components/movies-model'
 import { MovieDialog } from '@/components/movies-shared'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
@@ -74,7 +74,9 @@ export function ScanDialog({
     const text = matchText[candidate.path]
     return text === undefined ? byId.get(candidate.matchedMovieId ?? '') : byLabel.get(text)
   }
-  const imdbOf = (candidate: ScanCandidate) => (imdbIds[candidate.path] ?? candidate.imdbId ?? '').trim()
+  const imdbText = (candidate: ScanCandidate) => (imdbIds[candidate.path] ?? candidate.imdbId ?? '').trim()
+  // Only an ID the server accepts makes a file ready; other text is flagged on the field.
+  const imdbOf = (candidate: ScanCandidate) => (imdbPattern.test(imdbText(candidate)) ? imdbText(candidate) : '')
   const isImported = (candidate: ScanCandidate) =>
     imported.has(candidate.path) || !!candidate.inLibrary
   // Files that were already in the catalog before this scan are summarised, not listed.
@@ -200,6 +202,7 @@ export function ScanDialog({
                       </p>
                     </div>
                     {!done && (candidate.error || rowErrors[candidate.path]) && <p role="alert" className="text-[12.5px] text-destructive">{rowErrors[candidate.path] || candidate.error}</p>}
+                    {!done && !movie && imdbText(candidate) !== '' && !imdbOf(candidate) && <p id={`scan-imdb-${candidate.path}`} className="text-[12.5px] text-destructive">IMDb ID must look like tt1234567.</p>}
                     {!done && (
                       <div className="flex flex-wrap items-center gap-2">
                         <Input
@@ -215,6 +218,8 @@ export function ScanDialog({
                           placeholder="or IMDb ID"
                           className="w-32 font-mono text-xs max-sm:flex-1"
                           disabled={Boolean(movie)}
+                          aria-invalid={!movie && imdbText(candidate) !== '' && !imdbOf(candidate)}
+                          aria-describedby={!movie && imdbText(candidate) !== '' && !imdbOf(candidate) ? `scan-imdb-${candidate.path}` : undefined}
                           value={movie ? '' : (imdbIds[candidate.path] ?? candidate.imdbId ?? '')}
                           onChange={(event) => setImdbIds({ ...imdbIds, [candidate.path]: event.target.value })}
                         />

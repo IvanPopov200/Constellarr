@@ -10,7 +10,7 @@ import { Field } from '@/components/ui/field'
 import { Input, Textarea } from '@/components/ui/input'
 import { Rating } from '@/components/ui/media'
 import { toast } from '@/components/ui/toast'
-import { readStored, splitList, strings, writeStored } from '@/components/movies-model'
+import { imdbPattern, readStored, splitList, strings, writeStored } from '@/components/movies-model'
 import { MovieDialog, PosterThumb, ProfileSelect, RootSelect } from '@/components/movies-shared'
 import { errorMessage } from '@/lib/api'
 import { moviesApi, type AddMovieInput, type Movie, type MovieProfile, type RootFolder, type Title } from '@/lib/movies-api'
@@ -18,7 +18,6 @@ import { moviesApi, type AddMovieInput, type Movie, type MovieProfile, type Root
 const pageSize = 10
 // Versioned so the Monitored default reaches viewers who stored the earlier one.
 const optionsKey = 'constellarr.movies.add.v2'
-const imdbPattern = /^tt\d{6,}$/i
 
 const manualKeys = ['title', 'year', 'imdbId', 'released', 'runtime', 'certification', 'genres', 'directors', 'cast', 'poster', 'plot'] as const
 type ManualFields = Record<(typeof manualKeys)[number], string>
@@ -183,7 +182,8 @@ export function AddMovieDialog({
         className="sticky -top-5 z-10 -mx-5 -mt-5 space-y-3 border-b border-border bg-popover px-5 pt-5 pb-4"
         onSubmit={(event) => {
           event.preventDefault()
-          void search(term)
+          // An IMDb ID is added directly; the title search cannot find it.
+          if (!imdbPattern.test(term)) void search(term)
         }}
       >
         <SearchInput

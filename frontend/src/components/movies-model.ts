@@ -19,6 +19,9 @@ export function pluralize(count: number, singular: string, plural = `${singular}
   return `${count.toLocaleString()} ${count === 1 ? singular : plural}`
 }
 
+// The server's IMDb ID rule: tt and 7 to 12 digits.
+export const imdbPattern = /^tt\d{7,12}$/i
+
 export function titleOf(movie: Movie) {
   return movie.metadata.title || 'Untitled'
 }
