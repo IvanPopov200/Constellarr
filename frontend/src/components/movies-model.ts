@@ -82,9 +82,10 @@ export type MovieState = 'downloaded' | 'upgrade' | 'missing' | 'soon' | 'search
 // One presentational state per movie, used for labels, filters, counts, and Wanted membership.
 export function movieState(movie: Movie): MovieState {
   switch (movie.status) {
+    // Like series, a title nobody monitors reads Unmonitored even with a file.
     case 'available':
     case 'downloaded':
-      return 'downloaded'
+      return movie.monitored ? 'downloaded' : 'unmonitored'
     case 'cutoff-unmet':
       return 'upgrade'
     case 'searching':
@@ -105,8 +106,8 @@ export function movieState(movie: Movie): MovieState {
     case 'missing':
       return 'soon'
   }
-  if (availableFiles(movie).length > 0) return 'downloaded'
-  return movie.monitored ? 'missing' : 'unmonitored'
+  if (!movie.monitored) return 'unmonitored'
+  return availableFiles(movie).length > 0 ? 'downloaded' : 'missing'
 }
 
 const wantedOrder: MovieState[] = ['failed', 'missing', 'paused']
