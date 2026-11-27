@@ -52,6 +52,7 @@ type Movie struct {
 	ID           string         `json:"id"`
 	Metadata     metadata.Title `json:"metadata"`
 	Monitored    bool           `json:"monitored"`
+	AutoDownload bool           `json:"autoDownload"`
 	ProfileID    string         `json:"profileId"`
 	RootID       string         `json:"rootId"`
 	Tags         []string       `json:"tags"`
@@ -97,13 +98,15 @@ type Watchlist struct {
 }
 
 type AddInput struct {
-	IMDbID     string         `json:"imdbId"`
-	Metadata   metadata.Title `json:"metadata"`
-	Monitored  bool           `json:"monitored"`
-	ProfileID  string         `json:"profileId"`
-	RootID     string         `json:"rootId"`
-	Tags       []string       `json:"tags"`
-	Collection string         `json:"collection"`
+	IMDbID    string         `json:"imdbId"`
+	Metadata  metadata.Title `json:"metadata"`
+	Monitored bool           `json:"monitored"`
+	// AutoDownload omitted follows Monitored, which is what monitoring meant before the two were separate.
+	AutoDownload *bool    `json:"autoDownload"`
+	ProfileID    string   `json:"profileId"`
+	RootID       string   `json:"rootId"`
+	Tags         []string `json:"tags"`
+	Collection   string   `json:"collection"`
 }
 
 type BulkInput struct {

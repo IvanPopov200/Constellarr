@@ -388,14 +388,18 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		}
 	}
 	movie := Movie{
-		ID:         rand.Text(),
-		Metadata:   input.Metadata,
-		Monitored:  input.Monitored,
-		ProfileID:  profile.ID,
-		RootID:     root.ID,
-		Tags:       normalizeList(input.Tags),
-		Collection: strings.TrimSpace(input.Collection),
-		Files:      []File{},
+		ID:           rand.Text(),
+		Metadata:     input.Metadata,
+		Monitored:    input.Monitored,
+		AutoDownload: input.Monitored,
+		ProfileID:    profile.ID,
+		RootID:       root.ID,
+		Tags:         normalizeList(input.Tags),
+		Collection:   strings.TrimSpace(input.Collection),
+		Files:        []File{},
+	}
+	if input.AutoDownload != nil {
+		movie.AutoDownload = *input.AutoDownload
 	}
 	looked := false
 	switch {
@@ -449,9 +453,10 @@ func movieLabel(movie Movie) string {
 
 func (s *Service) Update(ctx context.Context, id string, input Movie) (Movie, error) {
 	fields := map[string]any{
-		"monitored":  input.Monitored,
-		"tags":       normalizeList(input.Tags),
-		"collection": strings.TrimSpace(input.Collection),
+		"monitored":    input.Monitored,
+		"autoDownload": input.AutoDownload,
+		"tags":         normalizeList(input.Tags),
+		"collection":   strings.TrimSpace(input.Collection),
 	}
 	if profileID := strings.TrimSpace(input.ProfileID); profileID != "" {
 		if _, err := s.requireProfileByID(ctx, profileID); err != nil {
