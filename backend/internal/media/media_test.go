@@ -3,9 +3,11 @@ package media
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -181,5 +183,17 @@ func TestProcessPreservesMusicAndSubtitlePayloads(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
+
+// A full disk must stay recognisable so the download waits for space instead of failing as damaged.
+func TestCopyReportsFullDisk(t *testing.T) {
+	_, err := copyLimited(context.Background(), fullDisk{}, strings.NewReader("payload"), 1<<20)
+	if !errors.Is(err, ErrNoSpace) || !passthrough(err) {
+		t.Fatalf("copy onto a full disk returned %v, want ErrNoSpace passed through extraction", err)
 	}
 }

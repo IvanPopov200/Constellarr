@@ -226,8 +226,14 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
         <Fact
           label="Data volume"
           value={storage.known ? `${formatBytes(storage.freeBytes)} free` : 'Unknown'}
-          tone={storage.known && storage.usedPercent > 90 ? 'warning' : undefined}
-          detail={storage.known ? `${Math.round(storage.usedPercent)}% of ${formatBytes(storage.totalBytes)} used` : 'Could not be inspected'}
+          tone={storage.downloadHold || (storage.known && storage.usedPercent > 90) ? 'warning' : undefined}
+          detail={
+            storage.downloadHold
+              ? `Downloads paused: ${storage.downloadHold}`
+              : storage.known
+                ? `${Math.round(storage.usedPercent)}% of ${formatBytes(storage.totalBytes)} used · downloads ${formatBytes(storage.downloadBytes)}`
+                : 'Could not be inspected'
+          }
         >
           {storage.known && <ProgressBar value={storage.usedPercent} label="Data volume used" size="sm" tone={storage.usedPercent > 90 ? 'primary' : 'muted'} className="mt-2" />}
         </Fact>

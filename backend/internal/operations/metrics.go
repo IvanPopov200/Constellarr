@@ -23,9 +23,11 @@ var libraryKinds = []string{"movies", "series", "episodes", "artists", "albums",
 var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 
 type storageStats struct {
-	Free  int64
-	Total int64
-	Known bool
+	Free          int64
+	Total         int64
+	Known         bool
+	DownloadBytes int64
+	DownloadHold  string
 }
 
 type metricsSnapshot struct {

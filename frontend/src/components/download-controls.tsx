@@ -183,6 +183,7 @@ function describeState({ config, effective }: DownloadPolicySnapshot) {
   const next = effective.nextChange && clock(effective.nextChange)
   const window = /^window "(.+?)"/.exec(effective.reason)?.[1]
   if (config.paused) return { tone: 'warning' as const, label: 'Paused', detail: 'Downloads wait until you resume.' }
+  if (effective.held) return { tone: 'warning' as const, label: 'Paused', detail: [effective.reason, 'resumes when space frees up'] }
   if (effective.paused) return { tone: 'warning' as const, label: 'Paused by schedule', detail: [window ?? 'Outside download hours', next && `resumes ${next}`] }
   if (effective.limitBytesPerSecond > 0) {
     return { tone: 'info' as const, label: `Limited to ${formatSpeedLimit(effective.limitBytesPerSecond / 1024)}`, detail: [window, next && `changes ${next}`] }

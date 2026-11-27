@@ -296,6 +296,7 @@ var routeRules = []routeRule{
 		"/api/v1/requests/{id}/reject",
 	}},
 	{permission: PermSettingsRead, methods: getOnly, patterns: []string{
+		"/api/v1/downloads/storage",
 		"/api/v1/settings",
 		"/api/v1/sources",
 		"/api/v1/movie-config",
@@ -313,6 +314,7 @@ var routeRules = []routeRule{
 	}},
 	{permission: PermSettingsWrite, methods: writeOnly, patterns: []string{
 		"/api/v1/downloads/policy",
+		"/api/v1/downloads/storage",
 		"/api/v1/settings",
 		"/api/v1/sources/test",
 		"/api/v1/movie-config",

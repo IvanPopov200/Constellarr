@@ -16,6 +16,7 @@ ops, err := operations.New(ctx, pool, operations.Options{
     Resume:      workers.Resume,           // must make services reconnect or restart
     AllowLiveRestore: true,                // explicit opt-in for replacing the live database
     AutoRestart:      true,                // Resume restarts or reconnects services itself
+    DownloadSpace:    manager.SpaceStatus, // download-folder usage and any wait for disk space
 })
 ops.Start(ctx)                             // collection, alerts, webhooks, schedule
 ops.Register(mux)                          // /metrics and /api/v1/operations/*
@@ -112,7 +113,7 @@ transitions in `operations_alert_events`):
 
 | Rule | Default | Fires when |
 | --- | --- | --- |
-| `filesystem_low_space` | 10 GiB or 10% free | Free space below either threshold |
+| `filesystem_low_space` | 10 GiB or 10% free | Free space below either threshold, or downloads paused for disk space |
 | `provider_failures` | 3 in 60 minutes | More provider failures than the threshold in the window |
 | `download_import_failures` | 3 in 60 minutes | More download/import failures than the threshold |
 | `job_stuck` | 120 minutes | Any active job has not progressed for the configured time |

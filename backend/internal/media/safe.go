@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -20,6 +22,8 @@ var (
 	errUnsafeEntry   = errors.New("archive contains an unusable entry path; refusing to extract")
 	errOutputFile    = errors.New("download output file could not be written")
 	errMediaTooLarge = errors.New("media exceeds the download size limit")
+	// ErrNoSpace reports a full disk so callers can wait for space instead of failing the download.
+	ErrNoSpace = fmt.Errorf("%w: the disk is full", errOutputFile)
 )
 
 type writer struct {
@@ -82,11 +86,11 @@ func (w *writer) copyFrom(ctx context.Context, name string, src io.Reader, size 
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		w.root.Remove(tmpName)
-		return errOutputFile
+		return outputError(err)
 	}
 	if err := tmp.Close(); err != nil {
 		w.root.Remove(tmpName)
-		return errOutputFile
+		return outputError(err)
 	}
 	if err := w.root.Chmod(tmpName, 0o644); err != nil {
 		w.root.Remove(tmpName)
@@ -162,7 +166,7 @@ func copyLimited(ctx context.Context, dst io.Writer, src io.Reader, limit int64)
 			wrote, writeErr := dst.Write(buf[:n])
 			written += int64(wrote)
 			if writeErr != nil || wrote != n {
-				return written, errOutputFile
+				return written, outputError(writeErr)
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -172,6 +176,13 @@ func copyLimited(ctx context.Context, dst io.Writer, src io.Reader, limit int64)
 			return written, err
 		}
 	}
+}
+
+func outputError(err error) error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return ErrNoSpace
+	}
+	return errOutputFile
 }
 
 func passthrough(err error) bool {

@@ -164,8 +164,8 @@ func runServer(shutdown context.Context, addr, databaseURL string) (restart bool
 	reload := make(chan struct{}, 1)
 	ops, err = operations.New(shutdown, pool, operations.Options{
 		DataDir: settings.Directory, DatabaseURL: databaseURL, AllowLiveRestore: true,
-		AutoRestart: true,
-		Quiesce:     automation.quiesce,
+		AutoRestart: true, DownloadSpace: manager.SpaceStatus,
+		Quiesce: automation.quiesce,
 		Resume: func(context.Context) error {
 			select {
 			case reload <- struct{}{}:

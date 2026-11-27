@@ -186,12 +186,41 @@ two separate bind mounts cannot share hardlinks even on the same disk. The web
 interface listens on localhost; set `APP_BIND=0.0.0.0` (with `ALLOWED_HOSTS` for
 named hosts) to reach it from phones and other devices on your network. Jobs use
 `data/downloads/<job-id>/input` for verified article caches and assembled files,
-and `data/downloads/<job-id>/output` for extracted media. PostgreSQL stores the
-NZB, queue, processing state, and output manifest. Versioned SQL migrations run
-at startup. One job runs at a time; duplicate release selections reuse its job.
-Pause, resume, or cancel jobs from the queue. Cancellation keeps the partial data
-and history; retrying reuses verified article parts. Paused and cancelled jobs stay
-stopped after restarts, while interrupted active jobs recover automatically.
+and `data/downloads/<job-id>/output` for extracted media. That `downloads` folder
+belongs to Constellarr alone: never point another download client or library at it.
+PostgreSQL stores the NZB, queue, processing state, and output manifest. Versioned
+SQL migrations run at startup; every version not yet recorded is applied, even one
+numbered below the newest. One job runs at a time; duplicate release selections reuse its job.
+Pause, resume, or cancel jobs from the queue. Resuming or retrying a job reuses
+verified article parts. Paused and cancelled jobs stay stopped after restarts, while
+interrupted active jobs recover automatically.
+
+Settings › Storage & paths controls how long finished downloads keep their working
+files (0 hours by default) and how much space downloads leave free (1 GB by default).
+Once a Usenet job completes, its article cache and assembled files are removed; once
+its movie, episode, or album import finishes or is superseded, the extracted output
+goes too. Output stays while an import is pending, has failed, or waits for a manual
+import; paused jobs keep everything. Cancelled jobs keep their working files for a
+day and failed jobs for a week, or for the retention period if that is longer, so a
+retry can reuse them. A sweep at startup and every five minutes also removes
+workspaces whose job no longer exists once nothing in them has changed for a day.
+The sweep only touches folders named like Constellarr job IDs, so anything else in
+`downloads` is left alone. Removal renames a workspace into a
+`.constellarr-trash-*` folder before deleting it, so an interrupted sweep finishes
+on the next pass; links and library files outside the download folder are never
+followed or touched. Torrent payloads are not swept or preflighted yet.
+
+Before a transfer, before assembly, and before extraction, a Usenet job checks that the
+disk can hold the rest of its expected footprint (about three times the release
+size, less what is already on disk) plus the free-space reserve. If it cannot, the
+job returns to the queue and every download pauses with the reason, such as
+"3.1 GB free, needs 8.4 GB"; downloads resume by themselves once space returns.
+A step that hits a full disk, or fails while the disk cannot hold the rest of the
+job, waits the same way instead of failing.
+The low-space alert fires while downloads wait for space. `GET /api/v1/downloads/storage`
+reports the settings, free and total space, the size of Usenet workspaces and torrent
+data, and any space hold, and needs `settings.read`; System Health shows the same
+usage and hold.
 
 **Speed & schedule** on either download page controls one shared download cap
 across Usenet and torrents. Choose a fixed rate or a percentage of your entered
@@ -208,9 +237,8 @@ keep the seeding payload in place, using hardlinks or copies. Public and private
 torrents use separate listeners; private transfers disable DHT and peer exchange.
 
 Keep both the PostgreSQL volume and download directory when moving installations
-or making backups. Completed downloads retain input/cache files for recovery;
-automatic download-cache cleanup is not implemented yet. Imported library files
-and the `.recycle` directory also need to be included in backups.
+or making backups. Imported library files and the `.recycle` directory also need to
+be included in backups.
 Encrypted archives are currently unsupported.
 
 ## Verification

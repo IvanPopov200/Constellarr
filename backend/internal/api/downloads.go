@@ -133,6 +133,29 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		snapshot, err := m.UpdatePolicy(r.Context(), input)
 		respond(w, http.StatusOK, snapshot, err)
 	})
+	mux.HandleFunc("GET /api/v1/downloads/storage", func(w http.ResponseWriter, r *http.Request) {
+		storage, err := m.Storage(r.Context())
+		respond(w, http.StatusOK, storage, err)
+	})
+	mux.HandleFunc("PUT /api/v1/downloads/storage", func(w http.ResponseWriter, r *http.Request) {
+		// Pointers make a missing field an error instead of silently zeroing the reserve.
+		var input struct {
+			RetentionHours *int   `json:"retentionHours"`
+			ReserveBytes   *int64 `json:"reserveBytes"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid storage settings request"})
+			return
+		}
+		if input.RetentionHours == nil || input.ReserveBytes == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "retentionHours and reserveBytes are required"})
+			return
+		}
+		storage, err := m.UpdateStorage(r.Context(), downloads.StorageSettings{RetentionHours: *input.RetentionHours, ReserveBytes: *input.ReserveBytes})
+		respond(w, http.StatusOK, storage, err)
+	})
 	for _, endpoint := range []struct {
 		path   string
 		paused bool

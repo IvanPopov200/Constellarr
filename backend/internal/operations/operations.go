@@ -61,11 +61,13 @@ type Options struct {
 	AutoRestart bool
 	// DisableRestoreVerification skips the isolated scratch-database trial restore used before a live restore.
 	DisableRestoreVerification bool
-	MonitorInterval            time.Duration
-	BackupTimeout              time.Duration
-	RestoreTimeout             time.Duration
-	HTTPClient                 *http.Client
-	Logger                     *slog.Logger
+	// DownloadSpace reports download-folder usage and why downloads wait for disk space, if they do.
+	DownloadSpace   func() (usedBytes int64, hold string)
+	MonitorInterval time.Duration
+	BackupTimeout   time.Duration
+	RestoreTimeout  time.Duration
+	HTTPClient      *http.Client
+	Logger          *slog.Logger
 }
 
 type Service struct {
