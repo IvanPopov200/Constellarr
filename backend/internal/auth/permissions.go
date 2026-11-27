@@ -234,6 +234,7 @@ var routeRules = []routeRule{
 	{permission: PermDownloadsRead, methods: getOnly, patterns: []string{
 		"/api/v1/downloads",
 		"/api/v1/downloads/policy",
+		"/api/v1/downloads/storage",
 		"/api/v1/downloads/{id}/file",
 		"/api/v1/releases",
 		"/api/v1/torrents",
@@ -313,6 +314,7 @@ var routeRules = []routeRule{
 	}},
 	{permission: PermSettingsWrite, methods: writeOnly, patterns: []string{
 		"/api/v1/downloads/policy",
+		"/api/v1/downloads/storage",
 		"/api/v1/settings",
 		"/api/v1/sources/test",
 		"/api/v1/movie-config",
