@@ -24,11 +24,11 @@ services:
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
       IMPORT_WEBHOOK_URL: ${IMPORT_WEBHOOK_URL:-}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
-      DOWNLOAD_DIR: /data
+      DOWNLOAD_DIR: ${APP_DATA_PATH:-/data}
     volumes:
       - ${DOWNLOAD_DIR:-./data}:/data
     ports:
-      - 127.0.0.1:${APP_PORT:-8080}:8080
+      - ${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080
       - ${TORRENT_PORT:-51413}:51413/tcp
       - ${TORRENT_PORT:-51413}:51413/udp
       - ${TORRENT_PRIVATE_PORT:-51414}:51414/tcp

@@ -177,7 +177,14 @@ their own backup; database backups preserve catalog state and credentials.
 
 ## Downloads and storage
 
-`DOWNLOAD_DIR` defaults to `./data`. Jobs use
+`DOWNLOAD_DIR` is the host folder mounted at `/data` (default `./data`), and
+`APP_DATA_PATH` is where Constellarr keeps its data inside that mount (default
+`/data`). To let imports hardlink instead of copy, mount one host folder that holds
+both downloads and media, for example `DOWNLOAD_DIR=/mnt/media` with
+`APP_DATA_PATH=/data/constellarr` and library roots `/data/movies` and `/data/tv`;
+two separate bind mounts cannot share hardlinks even on the same disk. The web
+interface listens on localhost; set `APP_BIND=0.0.0.0` (with `ALLOWED_HOSTS` for
+named hosts) to reach it from phones and other devices on your network. Jobs use
 `data/downloads/<job-id>/input` for verified article caches and assembled files,
 and `data/downloads/<job-id>/output` for extracted media. PostgreSQL stores the
 NZB, queue, processing state, and output manifest. Versioned SQL migrations run
