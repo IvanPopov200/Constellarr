@@ -476,9 +476,14 @@ func TestRequestLimitsAndCategories(t *testing.T) {
 		limited bool
 		wait    time.Duration
 	}{
-		"HTTP 429":        {func(w http.ResponseWriter) { w.Header().Set("Retry-After", "30"); w.WriteHeader(http.StatusTooManyRequests) }, true, 30 * time.Second},
-		"request limit":   {func(w http.ResponseWriter) { fmt.Fprint(w, `<error code="500" description="Request limit reached"/>`) }, true, 0},
-		"bad credentials": {func(w http.ResponseWriter) { fmt.Fprint(w, `<error code="100" description="Incorrect user credentials"/>`) }, false, 0},
+		"HTTP 429": {func(w http.ResponseWriter) {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}, true, 30 * time.Second},
+		"request limit": {func(w http.ResponseWriter) { fmt.Fprint(w, `<error code="500" description="Request limit reached"/>`) }, true, 0},
+		"bad credentials": {func(w http.ResponseWriter) {
+			fmt.Fprint(w, `<error code="100" description="Incorrect user credentials"/>`)
+		}, false, 0},
 	} {
 		answer = tc.answer
 		_, err := client.SearchTV(context.Background(), "", "Show", 1, 1)

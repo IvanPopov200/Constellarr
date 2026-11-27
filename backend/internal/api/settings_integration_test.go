@@ -486,7 +486,7 @@ func TestSameReleaseFromAnotherIndexerKeepsItsDownload(t *testing.T) {
 			if r.URL.Query().Get("t") == "get" {
 				grabs.Add(1)
 			}
-			feed("Same.Movie.2008.1080p|" + guid)(w, r)
+			feed("Same.Movie.2008.1080p|"+guid)(w, r)
 		}
 	}
 	a, _ := fakeIndexer(t, "a-key", listing("ga"))
