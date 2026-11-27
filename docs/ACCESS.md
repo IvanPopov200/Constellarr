@@ -29,8 +29,9 @@ re-seeded from code at every start.
 `Middleware` passes static assets and `/healthz` through, allows
 `/api/v1/auth/status`, `setup`, `login`, and `logout` without credentials, and
 requires a valid session or API token for every other `/api` route and for
-`/metrics`. Unknown API routes are denied by default; a mapped route without a
-handler returns 404, and a mapped path with an unmapped method returns 405.
+`/metrics`. Unknown API routes are refused with 404 before any handler runs
+(signed-out callers still get 401 first); a mapped route without a handler
+returns 404, and a mapped path with an unmapped method returns 405.
 Literal patterns win over `{id}` patterns, so `/api/v1/torrents/settings` can
 never fall through to `/api/v1/torrents/{id}`. `Require(permission)` adds a
 stricter per-handler check where one route needs it.
