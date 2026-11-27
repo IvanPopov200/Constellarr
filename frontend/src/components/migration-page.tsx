@@ -31,7 +31,7 @@ const stepViews = { preview: MigrationPreview, mappings: MigrationReview, apply:
 export function MigrationPage() {
   const wizard = useWizard()
   const current = steps.findIndex(([id]) => id === wizard.step)
-  const held = wizard.status?.held ?? 0
+  const { held, importing } = wizard
   // The hold outlives the plan, so verify and finish stay reachable after a preview expires.
   const step = wizard.step === 'connect' || (!wizard.plan && wizard.step !== 'verify' && wizard.step !== 'finish') ? 'connect' : wizard.step
   const StepView = step === 'connect' ? ConnectStep : stepViews[step]
@@ -69,9 +69,13 @@ export function MigrationPage() {
           })}
         </ol>
       </nav>
-      {held > 0 && step !== 'verify' && step !== 'finish' && (
+      {importing && step !== 'apply' && wizard.plan ? (
+        <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('apply')}>Continue import</Button>}>
+          An import still has items left. Continue it before you finish the migration.
+        </Callout>
+      ) : held > 0 && step !== 'verify' && step !== 'finish' && (
         <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('verify')}>Verify and finish</Button>}>
-          {held} migrated {held === 1 ? 'item is' : 'items are'} held from automatic search until you finish the migration.
+          {held} migrated {held === 1 ? 'item is' : 'items are'} held from automatic search, and subtitle searches are paused, until you finish the migration.
         </Callout>
       )}
       <StepView />

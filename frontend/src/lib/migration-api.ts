@@ -227,9 +227,20 @@ export type MigrationPlan = {
   skipped: PlanItem[] | null
 }
 
-export type AreaStatus = { area: 'movies' | 'tv' | 'music'; held: number; withFiles: number; missing: number; duplicates: number }
-export type MigrationStatus = { held: number; areas: AreaStatus[]; duplicates: string[] }
-export type FinishResult = { released: number; jellyfinRefreshed: boolean; jellyfinError?: string }
+export type AreaStatus = {
+  area: 'movies' | 'tv' | 'music'
+  held: number
+  withFiles: number
+  missing: number
+  unregistered: number
+  duplicates: number
+  duplicatesChecked: boolean
+}
+// unregistered names titles the old apps had files for that Constellarr did not register; finishing leaves them unmonitored.
+export type MigrationStatus = { held: number; importing: boolean; areas: AreaStatus[]; duplicates: string[]; unregistered: string[] }
+// The import to resume from any tab or device; the choices never include credentials.
+export type ActiveMigration = { held: number; importing: boolean; plan?: MigrationPlan; input?: MigrationApplyInput }
+export type FinishResult = { released: number; unmonitored: string[]; jellyfinRefreshed: boolean; jellyfinError?: string }
 
 export type MigrationApplyInput = {
   movies: boolean
@@ -278,5 +289,6 @@ export const migrationApi = {
     request<MigrationApplyResult>(`/migration/plans/${encodeURIComponent(id)}/apply`, { method: 'POST', body: input }),
   checkPaths: (paths: string[]) => request<{ results: PathCheck[] }>('/migration/paths/check', { method: 'POST', body: { paths } }),
   status: (signal?: AbortSignal) => request<MigrationStatus>('/migration/status', { signal }),
+  active: () => request<ActiveMigration>('/migration/active'),
   finish: () => request<FinishResult>('/migration/finish', { method: 'POST', body: {} }),
 }

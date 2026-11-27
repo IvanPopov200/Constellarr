@@ -7,6 +7,7 @@ import {
   migrationAppCredentials,
   migrationApps,
   type FinishResult,
+  type ActiveMigration,
   type MigrationApp,
   type MigrationApplyInput,
   type MigrationConnection,
@@ -17,7 +18,7 @@ import {
 } from '@/lib/migration-api'
 
 // The wizard lives outside React so an import keeps running when the user leaves the page.
-// Only non-secret progress (plan id, step, mappings, options) is kept in sessionStorage.
+// This tab keeps its non-secret progress in sessionStorage; a started import also resumes from the server in any tab.
 
 export type Draft = { enabled: boolean; url: string; apiKey: string; username: string; password: string }
 export type Test = { pending: true } | { pending: false; ok: boolean; version?: string; error?: string }
@@ -61,7 +62,9 @@ type Wizard = {
   failures: PlanItem[]
   // Folder checks by local path; the server never writes while checking.
   checks: Record<string, PathCheck>
-  // Holds outlive a plan, so the verify and finish steps read them from the server.
+  // Holds outlive a plan: the count is cheap to read on every visit, the full status only on verify and finish.
+  held: number
+  importing: boolean
   status: MigrationStatus | null
   statusError: string
   finishing: boolean
@@ -90,6 +93,8 @@ let state: Wizard = {
   applied: [],
   failures: [],
   checks: {},
+  held: 0,
+  importing: false,
   status: null,
   statusError: '',
   finishing: false,
@@ -275,9 +280,21 @@ export const checkMappedPaths = () => checkPaths(Object.values(state.mapping.roo
 
 export async function loadStatus() {
   try {
-    set({ status: await migrationApi.status(), statusError: '' })
+    const status = await migrationApi.status()
+    set({ status, statusError: '', held: status.held, importing: status.importing })
   } catch (cause) {
     set({ statusError: errorMessage(cause) })
+  }
+}
+
+async function loadActive(): Promise<ActiveMigration | null> {
+  try {
+    const active = await migrationApi.active()
+    set({ held: active.held, importing: active.importing })
+    return active
+  } catch {
+    // The banner is advisory; verify and finish read the full status themselves.
+    return null
   }
 }
 
@@ -286,10 +303,12 @@ export async function finishMigration() {
   try {
     const finished = await migrationApi.finish()
     set({ finished })
-    toast(`${finished.released} ${finished.released === 1 ? 'item is' : 'items are'} back under automatic search.`)
+    const unmonitored = finished.unmonitored.length
+    toast(`${finished.released} ${finished.released === 1 ? 'item is' : 'items are'} back under automatic search${unmonitored > 0 ? `; ${unmonitored} without a registered file ${unmonitored === 1 ? 'is' : 'are'} unmonitored` : ''}.`)
     await loadStatus()
   } catch (cause) {
     toast(errorMessage(cause))
+    await loadStatus()
   } finally {
     set({ finishing: false })
   }
@@ -350,28 +369,55 @@ export async function runImport() {
   } finally {
     window.removeEventListener('beforeunload', warnBeforeLeaving)
     set({ running: false })
+    void loadActive()
   }
 }
 
 let hydrated = false
 
-// Picks up a plan from this browser session after a reload; credentials are not stored, so they are not restored.
+// Rebuilds the wizard choices from the last apply the server kept, so another tab or device continues the same import.
+function resumed(input: MigrationApplyInput): Pick<Wizard, 'mapping' | 'options'> {
+  const roots: Record<string, string> = {}
+  for (const [kind, paths] of [['movies', input.moviesRoots], ['tv', input.tvRoots], ['music', input.musicRoots], ['torrent', input.torrentRoots]] as const) {
+    for (const [source, local] of Object.entries(paths ?? {})) roots[`${kind}|${source}`] = local
+  }
+  const options = { ...defaultOptions }
+  for (const key of Object.keys(defaultOptions) as (keyof Options)[]) options[key] = Boolean(input[key])
+  return {
+    mapping: {
+      roots,
+      profiles: input.profiles ?? {},
+      musicProfiles: input.musicProfiles ?? {},
+      indexer: input.indexer,
+      usenet: input.usenet,
+      fallbacks: input.usenetFallbacks ?? [],
+      torznab: input.torznab ?? [],
+      redownload: input.redownload ?? [],
+    },
+    options: { ...options, retryFailed: false },
+  }
+}
+
+// Picks up this tab's plan after a reload, or else the import the server is keeping; credentials are never restored.
 export async function hydrate() {
   if (hydrated || state.plan) return
   hydrated = true
-  void loadStatus()
-  let saved: { planId: string; step: Step; mapping: Mapping; options: Options } | null
+  let saved: { planId: string; step: Step; mapping: Mapping; options: Options } | null = null
   try {
     saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')
   } catch {
-    return
+    // Storage can be unavailable; the server copy below still resumes a started import.
   }
-  if (!saved?.planId) return
-  try {
-    const plan = await migrationApi.getPlan(saved.planId)
-    set({ plan, step: steps.some(([id]) => id === saved.step) ? saved.step : 'preview', mapping: { ...emptyMapping, ...saved.mapping }, options: { ...defaultOptions, ...saved.options }, failures: plan.failures ?? [] })
-  } catch {
-    set({ plan: null })
-    toast('That migration preview expired. Connect your apps again to continue.')
+  const active = await loadActive()
+  if (saved?.planId) {
+    try {
+      const plan = await migrationApi.getPlan(saved.planId)
+      set({ plan, step: steps.some(([id]) => id === saved.step) ? saved.step : 'preview', mapping: { ...emptyMapping, ...saved.mapping }, options: { ...defaultOptions, ...saved.options }, failures: plan.failures ?? [] })
+      return
+    } catch {
+      set({ plan: null })
+      if (!active?.plan) toast('That migration preview expired. Connect your apps again to continue.')
+    }
   }
+  if (active?.plan && active.input) set({ plan: active.plan, step: 'apply', failures: active.plan.failures ?? [], ...resumed(active.input) })
 }

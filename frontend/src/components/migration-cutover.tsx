@@ -6,8 +6,8 @@ import { ConfirmDialog } from '@/components/ui/confirm'
 import { Callout, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { List, ListRow } from '@/components/ui/list'
 import { SectionHeader } from '@/components/ui/page'
-import { StatusLabel } from '@/components/ui/status'
-import { migrationAppLabels, type MigrationPlan, type PlanItem } from '@/lib/migration-api'
+import { StatusLabel, type Status } from '@/components/ui/status'
+import { migrationAppLabels, type AreaStatus, type MigrationPlan, type PlanItem } from '@/lib/migration-api'
 import { finishMigration, loadStatus, pathStatus, setStep, useWizard, type Step } from '@/lib/migration-wizard'
 
 const mediaLabels = { movies: 'Movies', tv: 'TV', music: 'Music' }
@@ -83,6 +83,7 @@ export function MigrationVerify() {
   }, [])
 
   const problems: PlanItem[] = [...(plan?.failures ?? []), ...(plan?.skipped ?? [])]
+  const waiting = Boolean(status?.importing) || (plan?.totals.pending ?? 0) > 0
   return (
     <div className="flex flex-col gap-8">
       {statusError && <ErrorNote onRetry={() => void refresh()}>{statusError}</ErrorNote>}
@@ -101,17 +102,29 @@ export function MigrationVerify() {
                   key={area.area}
                   wrap
                   title={label}
-                  subtitle={<span className="figures">{plural(area.held, 'held item')} · {area.withFiles} {files}{area.missing > 0 && ` · ${plural(area.missing, 'registered file')} missing on disk`}</span>}
-                  trailing={<StatusLabel state={area.duplicates > 0 ? { label: plural(area.duplicates, 'duplicate'), tone: 'destructive' } : { label: 'No duplicates', tone: 'success' }} />}
+                  subtitle={
+                    <span className="figures">
+                      {plural(area.held, 'held item')} · {area.withFiles} {files}
+                      {area.missing > 0 && ` · ${plural(area.missing, 'registered file')} missing on disk`}
+                      {area.unregistered > 0 && <span className="text-signal"> · {area.unregistered} not registered</span>}
+                    </span>
+                  }
+                  trailing={<StatusLabel state={duplicateStatus(area)} />}
                 />
               )
             })}
             {status.held === 0 && <ListRow title="Nothing is held" subtitle="Either the migration is finished or nothing has been imported yet." />}
           </List>
+          {status.unregistered.length > 0 && (
+            <Callout tone="warning" title={`${plural(status.unregistered.length, 'title')} the old apps had files for ${status.unregistered.length === 1 ? 'is' : 'are'} not registered`}>
+              {status.unregistered.map((entry) => <span key={entry} className="block">{entry}</span>)}
+              Finishing leaves these unmonitored so Constellarr never downloads a second copy. To register them, fix their folder mapping and apply again.
+            </Callout>
+          )}
           {status.duplicates.length > 0 && (
-            <Callout tone="danger" title="Folders with two copies of the same title">
+            <Callout tone="warning" title="Folders to review">
               {status.duplicates.map((entry) => <span key={entry} className="block font-mono text-[12px]">{entry}</span>)}
-              Jellyfin shows these twice. Remove the extra copy before you finish.
+              Each holds a video Constellarr did not register next to one it did, so Jellyfin may show the title twice. Keep it if it is a version or extra you want.
             </Callout>
           )}
         </section>
@@ -141,9 +154,16 @@ export function MigrationVerify() {
         </section>
       )}
 
-      <StepFooter back={plan ? 'apply' : undefined} next="finish" nextLabel="Finish" />
+      <StepFooter back={plan ? 'apply' : undefined} next="finish" nextLabel="Finish" nextDisabled={waiting}>
+        {waiting && <span className="text-[13px] text-signal">Apply the remaining items first</span>}
+      </StepFooter>
     </div>
   )
+}
+
+function duplicateStatus(area: AreaStatus): Status {
+  if (!area.duplicatesChecked) return { label: 'Duplicates not checked', tone: 'faint' }
+  return area.duplicates > 0 ? { label: plural(area.duplicates, 'folder') + ' to review', tone: 'signal' } : { label: 'No duplicates', tone: 'success' }
 }
 
 const checklist: [string, ReactNode][] = [
@@ -151,7 +171,7 @@ const checklist: [string, ReactNode][] = [
   ['prowlarr', 'Prowlarr: remove or disable the Radarr, Sonarr and Lidarr apps so it stops syncing indexers to them.'],
   ['downloads', 'SABnzbd or NZBGet: let the queue finish and import, then pause it.'],
   ['transmission', 'Transmission: pause every torrent. They are already in Constellarr, paused.'],
-  ['bazarr', 'Bazarr: stop it so two tools never write subtitles for the same file.'],
+  ['bazarr', 'Bazarr: stop it. Constellarr starts searching for subtitles when you finish, and two tools must never write subtitles for the same file.'],
   ['jellyfin', 'Jellyfin: keep it running. It watches the same folders, and finishing asks it for one library scan.'],
 ]
 
@@ -160,10 +180,11 @@ export function MigrationFinish() {
   const [done, setDone] = useState<Record<string, boolean>>({})
   const ticked = checklist.filter(([key]) => done[key]).length
   const held = status?.held ?? 0
+  const unregistered = status?.unregistered.length ?? 0
 
   useEffect(() => {
-    if (!status) void loadStatus()
-  }, [status])
+    void loadStatus()
+  }, [])
 
   return (
     <div className="flex flex-col gap-8">
@@ -179,21 +200,38 @@ export function MigrationFinish() {
 
       {finished ? (
         <Callout tone="success" live title={`${plural(finished.released, 'item')} released to automatic search`}>
+          {finished.unmonitored.length > 0 && (
+            <span className="mb-2 block">
+              Left unmonitored because their files were not registered: {finished.unmonitored.join('; ')}.
+            </span>
+          )}
           {finished.jellyfinRefreshed ? 'Jellyfin was asked to scan its libraries once.' : finished.jellyfinError ? `Jellyfin could not be asked to scan: ${finished.jellyfinError}` : 'Jellyfin is not connected, so no scan was requested.'}
           {' '}Files keep their current names. To use Constellarr's naming, open a movie or series and use Rename, which previews every change before applying it.
         </Callout>
       ) : (
-        <div className="flex flex-wrap items-center gap-3 border-t border-border pt-5">
-          <ConfirmDialog
-            title="Finish the migration?"
-            tone="default"
-            description={`${plural(held, 'held item')} start${held === 1 ? 's' : ''} getting automatic searches, upgrades and RSS grabs on Constellarr's next cycle. Pause the old apps first so two tools never grab the same title.`}
-            confirmLabel="Finish migration"
-            onConfirm={finishMigration}
-            trigger={<Button busy={finishing} disabled={!status}>Finish migration</Button>}
-          />
-          {ticked < checklist.length && <span className="figures text-[13px] text-signal">{checklist.length - ticked} old-app {checklist.length - ticked === 1 ? 'step is' : 'steps are'} not ticked</span>}
-        </div>
+        <>
+          {status?.importing && (
+            <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('apply')}>Continue import</Button>}>
+              An import still has items left. Finishing now would release titles before their files are registered.
+            </Callout>
+          )}
+          <div className="flex flex-wrap items-center gap-3 border-t border-border pt-5">
+            <ConfirmDialog
+              title="Finish the migration?"
+              tone="default"
+              description={
+                <>
+                  {plural(held, 'held item')} start{held === 1 ? 's' : ''} getting automatic searches, upgrades, RSS grabs and subtitle searches on Constellarr's next cycle. Pause the old apps first so two tools never grab the same title.
+                  {unregistered > 0 && <span className="mt-2 block">{plural(unregistered, 'title')} without a registered file {unregistered === 1 ? 'is' : 'are'} set to unmonitored instead.</span>}
+                </>
+              }
+              confirmLabel="Finish migration"
+              onConfirm={finishMigration}
+              trigger={<Button busy={finishing} disabled={!status || status.importing}>Finish migration</Button>}
+            />
+            {ticked < checklist.length && <span className="figures text-[13px] text-signal">{checklist.length - ticked} old-app {checklist.length - ticked === 1 ? 'step is' : 'steps are'} not ticked</span>}
+          </div>
+        </>
       )}
     </div>
   )
@@ -230,7 +268,7 @@ export function Summary({ plan }: { plan: MigrationPlan }) {
   )
 }
 
-export function StepFooter({ back, next, nextLabel, children }: { back?: Step; next?: Step; nextLabel?: string; children?: ReactNode }) {
+export function StepFooter({ back, next, nextLabel, nextDisabled, children }: { back?: Step; next?: Step; nextLabel?: string; nextDisabled?: boolean; children?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-2 border-t border-border pt-5">
       {back ? (
@@ -241,7 +279,7 @@ export function StepFooter({ back, next, nextLabel, children }: { back?: Step; n
       <div className="flex items-center gap-3">
         {children}
         {next && (
-          <Button onClick={() => setStep(next)}>
+          <Button disabled={nextDisabled} onClick={() => setStep(next)}>
             {nextLabel} <ChevronRightIcon data-icon="inline-end" />
           </Button>
         )}
