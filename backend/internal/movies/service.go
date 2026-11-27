@@ -129,11 +129,17 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	files, present := annotateFiles(cfg, movie.Files)
 	movie.Files = files
 	movie.Error = ""
+	movie.JobID = ""
 	latest := latestAcquisition(acquisitions)
 	switch {
-	case latest != nil && latest.Status != "failed" && latest.Status != "import-failed" && latest.Status != "imported":
+	case latest != nil && latest.Status != "import-failed" && latest.Status != "imported":
+		movie.JobID = latest.JobID
 		job, err := s.Downloads.Get(ctx, latest.JobID)
 		switch {
+		// A failed download stays failed until it is retried from the queue.
+		case latest.Status == "failed" && (err != nil || job.Status == "completed" || job.Status == "failed" || job.Status == "cancelled"):
+			movie.Status = "failed"
+			movie.Error = truncate(latest.Error, maxTextRunes)
 		case err == nil && job.Status == "completed":
 			movie.Status = "importing"
 		case err == nil && (job.Status == "paused" || job.Status == "cancelled"):
@@ -141,16 +147,11 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 		case err == nil && job.Status == "failed":
 			movie.Status = "failed"
 			movie.Error = truncate(firstNonEmpty(latest.Error, job.Error, "download failed"), maxTextRunes)
-		case err == nil:
-			movie.Status = "downloading"
 		default:
 			movie.Status = "downloading"
 		}
 	case latest != nil && latest.Status == "import-failed":
 		movie.Status = "import-failed"
-		movie.Error = truncate(latest.Error, maxTextRunes)
-	case latest != nil && latest.Status == "failed":
-		movie.Status = "failed"
 		movie.Error = truncate(latest.Error, maxTextRunes)
 	case len(present) > 0:
 		if !movie.Monitored || !hasProfile || !profile.Upgrade || quality.Satisfied(profile, *bestCurrent(profile, present)) {

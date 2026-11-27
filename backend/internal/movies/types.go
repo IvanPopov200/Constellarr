@@ -63,6 +63,8 @@ type Movie struct {
 	UpdatedAt    time.Time      `json:"updatedAt"`
 	LastSearchAt *time.Time     `json:"lastSearchAt"`
 	Error        string         `json:"error"`
+	// JobID names the download behind a running, paused, or failed state, for queue actions.
+	JobID string `json:"jobId,omitempty"`
 }
 
 type History struct {

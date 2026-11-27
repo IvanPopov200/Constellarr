@@ -68,8 +68,8 @@ func TestPausedAndCancelledMovieDownloadsStayStopped(t *testing.T) {
 	if _, err := env.manager.Pause(ctx, job.ID); err != nil {
 		t.Fatal(err)
 	}
-	if movie := statusOf(t, env, movie.ID); movie.Status != "paused" {
-		t.Fatalf("movie after pause = %q", movie.Status)
+	if movie := statusOf(t, env, movie.ID); movie.Status != "paused" || movie.JobID != job.ID {
+		t.Fatalf("movie after pause = %q with job %q", movie.Status, movie.JobID)
 	}
 	result, err := env.service.Sync(ctx, true)
 	if err != nil || result.Searched != 0 || result.Queued != 0 {
@@ -98,5 +98,21 @@ func TestPausedAndCancelledMovieDownloadsStayStopped(t *testing.T) {
 	retried, err := env.service.Grab(ctx, movie.ID, releases[0].ID, false)
 	if err != nil || retried.ID != job.ID || retried.Status != "queued" {
 		t.Fatalf("explicitly retrying a cancelled release = %+v, %v", retried, err)
+	}
+	// A failed download retried from the movie sheet is pending again, not still failed.
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'broken' WHERE id = $1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.SyncDownloads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if movie := statusOf(t, env, movie.ID); movie.Status != "failed" || movie.JobID != job.ID {
+		t.Fatalf("movie after a failed download = %q with job %q", movie.Status, movie.JobID)
+	}
+	if _, err := env.manager.Retry(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if movie := statusOf(t, env, movie.ID); movie.Status != "downloading" {
+		t.Fatalf("movie after retrying its download = %q, want downloading", movie.Status)
 	}
 }
