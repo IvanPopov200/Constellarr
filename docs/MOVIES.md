@@ -9,6 +9,10 @@ The implementation scope is:
 - Sorting and filters over metadata, monitoring, tags, quality, and availability.
 - Individual and bulk monitoring, release availability, scheduled searches,
   RSS discovery, and an upcoming-release calendar.
+- Monitoring lists a released movie without a file in Wanted. Automatic searches and
+  grabs also need `autoDownload` ("Download automatically"), which is off for new
+  movies in the app; API clients that omit it get the value of `monitored`.
+  Upgrades below the cutoff are wanted only for monitored movies.
 - Ordered quality profiles, upgrade cutoffs, size and language limits, and scored
   release rules for codecs, audio, HDR, editions, and preferred or rejected terms.
 - Interactive search with rejection explanations and automatic release selection.

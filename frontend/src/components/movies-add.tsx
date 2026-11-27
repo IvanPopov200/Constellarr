@@ -16,7 +16,8 @@ import { errorMessage } from '@/lib/api'
 import { moviesApi, type AddMovieInput, type Movie, type MovieProfile, type RootFolder, type Title } from '@/lib/movies-api'
 
 const pageSize = 10
-const optionsKey = 'constellarr.movies.add'
+// Versioned so the Monitored default reaches viewers who stored the earlier one.
+const optionsKey = 'constellarr.movies.add.v2'
 const imdbPattern = /^tt\d{6,}$/i
 
 const manualKeys = ['title', 'year', 'imdbId', 'released', 'runtime', 'certification', 'genres', 'directors', 'cast', 'poster', 'plot'] as const
@@ -81,7 +82,7 @@ export function AddMovieDialog({
   const [adding, setAdding] = useState('')
   const [addError, setAddError] = useState<{ key: string; message: string } | null>(null)
   const [addedKeys, setAddedKeys] = useState<Set<string>>(new Set())
-  const [options, setOptions] = useState(() => readStored(optionsKey, { monitored: false, profileId: '', rootId: '' }))
+  const [options, setOptions] = useState(() => readStored(optionsKey, { monitored: true, autoDownload: false, profileId: '', rootId: '' }))
   const [extra, setExtra] = useState({ tags: '', collection: '' })
   const [moreOpen, setMoreOpen] = useState(false)
   const [fields, setFields] = useState<ManualFields>(() => Object.fromEntries(manualKeys.map((key) => [key, ''])) as ManualFields)
@@ -121,11 +122,11 @@ export function AddMovieDialog({
     }
   }
 
-  const add = async (key: string, input: Omit<AddMovieInput, 'monitored' | 'profileId' | 'rootId'>) => {
+  const add = async (key: string, input: Omit<AddMovieInput, 'monitored' | 'autoDownload' | 'profileId' | 'rootId'>) => {
     setAdding(key)
     setAddError(null)
     try {
-      const movie = await onAdded({ ...input, monitored: options.monitored, profileId: options.profileId, rootId: options.rootId, tags: splitList(extra.tags), collection: extra.collection.trim() })
+      const movie = await onAdded({ ...input, monitored: options.monitored, autoDownload: options.monitored && options.autoDownload, profileId: options.profileId, rootId: options.rootId, tags: splitList(extra.tags), collection: extra.collection.trim() })
       setAddedKeys((previous) => new Set(previous).add(key))
       toast(`Added ${movie.metadata.title || 'movie'}`, { tone: 'success', action: { label: 'Open', run: () => (onClose(), onOpenMovie(movie.id)) } })
       return true
@@ -154,7 +155,7 @@ export function AddMovieDialog({
     } else if (value.length >= 2) timer.current = window.setTimeout(() => void search(value), 400)
   }
 
-  const row = (key: string, title: string, subtitle: React.ReactNode, poster: string | undefined, input: Omit<AddMovieInput, 'monitored' | 'profileId' | 'rootId'>, match?: Movie, plot?: string) => (
+  const row = (key: string, title: string, subtitle: React.ReactNode, poster: string | undefined, input: Omit<AddMovieInput, 'monitored' | 'autoDownload' | 'profileId' | 'rootId'>, match?: Movie, plot?: string) => (
     <li key={key} className="flex items-center gap-3 py-2.5">
       <PosterThumb src={poster} title={title} className="w-11" />
       <div className="min-w-0 flex-1">
@@ -205,6 +206,16 @@ export function AddMovieDialog({
               <ChevronDownIcon data-icon="inline-end" className={cn('transition-transform duration-200 motion-reduce:transition-none', moreOpen && 'rotate-180')} />
             </Button>
           </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <p className="min-w-0 flex-1 basis-56 text-[12.5px] text-muted-foreground">
+            {!options.monitored
+              ? 'Not listed in Wanted. Choose a release whenever you like.'
+              : options.autoDownload
+                ? 'Waits in Wanted while Constellarr searches and downloads the best release.'
+                : 'Waits in Wanted until you choose a release or turn on automatic downloads.'}
+          </p>
+          <Switch id="add-auto" label="Download automatically" checked={options.monitored && options.autoDownload} disabled={!options.monitored} onChange={(autoDownload) => setOption({ autoDownload })} className="items-center" />
         </div>
         {moreOpen && (
           <div id="add-more" className="grid grid-cols-2 gap-2 sm:gap-3">

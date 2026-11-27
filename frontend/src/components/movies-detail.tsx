@@ -26,6 +26,7 @@ export type DetailTab = 'overview' | 'releases' | 'history' | 'settings'
 
 const formOf = (movie: Movie) => ({
   monitored: movie.monitored,
+  autoDownload: movie.autoDownload,
   profileId: movie.profileId,
   rootId: movie.rootId,
   tags: strings(movie.tags).join(', '),
@@ -357,7 +358,8 @@ export function MovieDetail({
               }}
             >
               <FieldGroup>
-                <Switch id="detail-monitored" label="Monitored" description="Search for releases and download the best one automatically." checked={form.monitored} onChange={(monitored) => setForm({ ...form, monitored })} />
+                <Switch id="detail-monitored" label="Monitored" description="List it in Wanted until it has a file." checked={form.monitored} onChange={(monitored) => setForm({ ...form, monitored })} />
+                <Switch id="detail-auto" label="Download automatically" description="Search in the background and download the best release, then upgrades up to the profile cutoff." checked={form.monitored && form.autoDownload} disabled={!form.monitored} onChange={(autoDownload) => setForm({ ...form, autoDownload })} />
                 <div className="grid gap-4 sm:grid-cols-2">
                   {canReadSettings && (
                     <Field label="Quality profile" htmlFor="detail-profile">

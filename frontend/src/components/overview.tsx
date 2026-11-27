@@ -286,7 +286,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
             { id: 'storage', title: 'Choose where media is stored', detail: 'Library folders for movies, series, and music.', href: '#storage', action: 'Choose folders', done: config.rootFolders.length > 0 },
           ]
         : []),
-      { id: 'title', title: 'Add your first title', detail: 'Pick a movie and Constellarr fetches it.', href: '#movies', action: 'Add a movie', done: false },
+      { id: 'title', title: 'Add your first title', detail: 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.', href: '#movies', action: 'Add a movie', done: false },
     ]
     return <SetupChecklist steps={steps} />
   }

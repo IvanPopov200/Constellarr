@@ -131,11 +131,12 @@ for an hour, and when OMDb reports its daily limit, lookups pause until the next
 UTC day with the reason shown under Connections.
 
 The library supports poster and table views, metadata sorting and filters, tags,
-collections, and bulk editing. New movies use manual release selection by default:
-adding a title puts it in Wanted, and **Choose release** lets you compare downloads.
-Enable **Download automatically** to authorize background acquisition.
-Monitored movies are searched on the server, with
-RSS polling and scheduled searches continuing after browser closure or restart.
+collections, and bulk editing. New movies are monitored and use manual release
+selection by default: a monitored title waits in Wanted until you choose a release
+with **Choose release** or turn on **Download automatically** for it. Movies with
+automatic downloads are searched on the server, with RSS polling and scheduled
+searches continuing after browser closure or restart. Upgrades below the profile
+cutoff are wanted only for monitored movies.
 Quality profiles order allowed qualities best first, set an upgrade cutoff,
 limit size/language, and score or reject release patterns. Interactive search
 explains rejected releases and allows an explicit override of quality rules.
