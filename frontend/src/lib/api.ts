@@ -168,6 +168,11 @@ export function isActiveJob(job: Job) {
   return job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled'
 }
 
+// Work that is running now: what "active" means on badges and in System health; queued and paused jobs wait.
+export function isRunningJob(job: Job) {
+  return job.status === 'downloading' || job.status === 'verifying' || job.status === 'repairing' || job.status === 'extracting'
+}
+
 // Transfer limits travel as KiB/s; the interface shows MB/s (binary, like every size) and connection speeds in Mbps.
 export function mibPerSecondToKib(mibPerSecond: number) {
   return Math.round(mibPerSecond * 1024)
@@ -220,29 +225,31 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     )
   }
 
+  const failures = indexerFailures(response.headers.get('X-Indexer-Failures'))
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('constellarr:unauthorized'))
     const detail = (await response.json().catch(() => null)) as { error?: unknown } | null
-    throw new ApiError(
-      typeof detail?.error === 'string'
-        ? detail.error
-        : `The backend returned HTTP ${response.status}.`,
-    )
+    const message = typeof detail?.error === 'string' ? detail.error : `The backend returned HTTP ${response.status}.`
+    // The server's text has UTC retry times on one line per indexer; the header gives the same failures in local time.
+    throw new ApiError(failures && /^no indexer answered/i.test(message) ? `No indexer answered. ${failures}` : message)
   }
 
-  const failures = response.headers.get('X-Indexer-Failures')
-  if (failures) reportIndexerFailures(failures)
+  if (failures) toast(`Not searched. ${failures}`, { tone: 'error', action: { label: 'Connections', run: () => (window.location.hash = 'connections') } })
+  if (method !== 'GET') window.dispatchEvent(new Event(changedEvent))
   return (await response.json()) as T
 }
 
-// Release searches still answer when some indexers fail; say which ones were left out and why.
-function reportIndexerFailures(header: string) {
+// Fired after every successful change, so lists that other pages can affect, such as the download queue, refresh at once.
+export const changedEvent = 'constellarr:changed'
+
+// Release searches name the indexers that failed or were skipped; one readable line, with retry times in local time.
+export function indexerFailures(header: string | null) {
   try {
-    const failures = JSON.parse(decodeURIComponent(header)) as { indexer: string; error: string; until?: string }[]
-    const reasons = failures.map(({ indexer, error, until }) => `${indexer} (${error}${until ? ` until ${formatUntil(until)}` : ''})`)
-    toast(`Not searched: ${reasons.join(', ')}`)
+    const failures = JSON.parse(decodeURIComponent(header ?? '')) as { indexer: string; error: string; until?: string }[]
+    return failures.map(({ indexer, error, until }) => `${indexer}: ${error}${until ? `, skipped until ${formatUntil(until)}` : ''}`).join('; ') || null
   } catch {
     // A malformed header only loses the notice, never the results.
+    return null
   }
 }
 

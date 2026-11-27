@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
-import { isActiveJob } from '@/lib/api'
-import { isActiveTorrent, torrentsApi, type TorrentJob } from '@/lib/torrents-api'
+import { isRunningJob } from '@/lib/api'
+import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { useDownloads } from '@/lib/use-downloads'
 
 // Pages other than Home load on first visit so the first paint does not wait for every area.
@@ -105,7 +105,8 @@ function App() {
 
   const badges = useMemo<Record<string, NavBadge>>(() => {
     const all = [...(jobs ?? []), ...(torrents ?? [])]
-    const active = (jobs ?? []).filter(isActiveJob).length + (torrents ?? []).filter((torrent) => isActiveTorrent(torrent) && torrent.status !== 'seeding').length
+    // Counts running work the way System health does, so the badge and that page agree.
+    const active = (jobs ?? []).filter(isRunningJob).length + (torrents ?? []).filter((torrent) => torrent.status === 'checking' || torrent.status === 'downloading').length
     return { downloads: { active, failed: all.filter((job) => job.status === 'failed').length } }
   }, [jobs, torrents])
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { CheckIcon, CircleAlertIcon, InboxIcon, PlugIcon } from 'lucide-react'
+import { CheckIcon, CircleAlertIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, Rail, railCard, RecentlyAdded, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
@@ -18,6 +18,7 @@ import { musicApi } from '@/lib/music-api'
 import { itemLink } from '@/lib/navigation'
 import type { TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
+import { usePolicy } from '@/lib/use-downloads'
 import { cn } from 'cn'
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -90,7 +91,9 @@ type Transfer = { id: string; release: string; status: string; done: number; tot
 
 const stages: Record<string, string> = { queued: 'Queued', metadata: 'Finding peers', checking: 'Checking', verifying: 'Verifying', repairing: 'Repairing', extracting: 'Extracting' }
 
-function transferState(transfer: Transfer) {
+// held names a global pause or disk-space hold, which keeps queued and downloading work waiting.
+function transferState(transfer: Transfer, held: string) {
+  if (held && (transfer.status === 'queued' || transfer.status === 'downloading')) return { text: held, progress: undefined }
   const percent = transfer.total > 0 ? Math.floor((transfer.done / transfer.total) * 100) : null
   if (transfer.status === 'paused') return { text: percent ? `Paused at ${percent}%` : 'Paused', progress: undefined }
   if (transfer.status !== 'downloading') return { text: stages[transfer.status] ?? transfer.status, progress: transfer.status === 'queued' ? undefined : null }
@@ -98,13 +101,13 @@ function transferState(transfer: Transfer) {
   return { text: [percent !== null && `${percent}%`, size].filter(Boolean).join(' · ') || 'Starting', progress: percent }
 }
 
-function Downloading({ transfers, movies, series }: { transfers: Transfer[]; movies: Movie[]; series: Series[] }) {
+function Downloading({ transfers, held, movies, series }: { transfers: Transfer[]; held: string; movies: Movie[]; series: Series[] }) {
   if (transfers.length === 0) return null
   return (
-    <Rail title="Downloading" count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
+    <Rail title="Queue" count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
       {transfers.map((transfer) => {
         const match = matchRelease(transfer.release, movies, series)
-        const state = transferState(transfer)
+        const state = transferState(transfer, held)
         const meta = [match.detail, state.text].filter(Boolean).join(' · ')
         return (
           <PosterCard
@@ -162,14 +165,22 @@ function NeedsAttention({ items }: { items: Attention[] }) {
   )
 }
 
-// Backend failures end with advice the Retry button already gives; missing-segment failures get a short form.
+// Missing-segment failures get a short form.
 function failureReason(error: string) {
   const missing = /(\d+) missing segment/.exec(error)
   if (missing) return `Missing ${plural(Number(missing[1]), 'segment')} · ${error.includes('no PAR2') ? 'no repair data' : 'repair failed'}`
-  return sentence(error.replace(/;\s*retry\b.*$/i, '')) || 'The download failed.'
+  return sentence(error) || 'The download failed.'
 }
 
 type Step = { id: string; title: string; detail: string; href: string; action: string; done: boolean }
+
+// Every install starts with a movie folder inside its own data folder, so only a different folder counts as chosen.
+function storageStep(roots: string[], directory = '') {
+  const builtIn = `${directory.replace(/\/+$/, '')}/library/movies`
+  const done = roots.some((root) => root !== builtIn)
+  const detail = roots.length ? `Media goes to ${roots[0]}, inside Constellarr’s data folder. Choose your library folders.` : 'Library folders for movies, series, and music.'
+  return { id: 'storage', title: 'Choose where media is stored', detail, href: '#storage', action: 'Choose folders', done }
+}
 
 // A fresh install gets an ordered checklist instead of empty widgets; the next step's button is the only emphasis.
 function SetupChecklist({ steps }: { steps: Step[] }) {
@@ -262,6 +273,8 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const libraryKnown = !canLibrary || libraries.every(settled)
   const fresh = canLibrary && libraryKnown && loaded.length > 0 && loaded.every((live) => live.data?.length === 0)
   const movieConfig = useLive(moviesApi.config, canSettings && canLibrary && (!libraryKnown || fresh), 15_000)
+  const storage = useLive(api.getDownloadStorage, canSettings && canLibrary && (!libraryKnown || fresh), 15_000)
+  const effective = usePolicy(canDownloads).snapshot?.effective
 
   if (!canLibrary && !canDownloads && !canSettings) {
     if (canRequests) return <RequesterHome />
@@ -271,7 +284,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const sourcesData = sources.data
   const config = movieConfig.data
   const ready = libraryKnown && (!canSettings || settled(sources)) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
-  if (!ready || (fresh && canSettings && !settled(movieConfig))) return <HomeSkeleton />
+  if (!ready || (fresh && canSettings && (!settled(movieConfig) || !settled(storage)))) return <HomeSkeleton />
   if (fresh) {
     const steps: Step[] = [
       ...(sourcesData
@@ -283,10 +296,10 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       ...(config
         ? [
             { id: 'metadata', title: 'Add a metadata key', detail: 'Titles, posters, and release dates for your library.', href: '#connections', action: 'Add key', done: config.metadataConfigured },
-            { id: 'storage', title: 'Choose where media is stored', detail: 'Library folders for movies, series, and music.', href: '#storage', action: 'Choose folders', done: config.rootFolders.length > 0 },
+            storageStep(config.rootFolders.map((root) => root.path), storage.data?.directory),
           ]
         : []),
-      { id: 'title', title: 'Add your first title', detail: 'Pick a movie and Constellarr fetches it.', href: '#movies', action: 'Add a movie', done: false },
+      { id: 'title', title: 'Add your first title', detail: 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.', href: '#movies', action: 'Add a movie', done: false },
     ]
     return <SetupChecklist steps={steps} />
   }
@@ -299,13 +312,14 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   ]
 
   const attention: Attention[] = []
+  if (canDownloads && effective?.held) attention.push({ id: 'disk', title: 'Downloads paused for disk space', detail: sentence(effective.reason), leading: mark(HardDriveIcon, 'text-signal'), href: '#usenet' })
   const failed = canDownloads ? (jobs ?? []).filter((job) => job.status === 'failed') : []
   for (const job of failed.slice(0, 3)) {
     const match = matchRelease(job.title, movieList, seriesList)
     const title = [match.title, match.detail].filter(Boolean).join(' · ')
     attention.push({ id: job.id, title, detail: failureReason(job.error ?? ''), leading: thumb(match), href: '#usenet', trailing: can('downloads.write') ? <RetryButton job={job} title={title} onRetry={onRetry} /> : undefined })
   }
-  if (failed.length > 3) attention.push({ id: 'failed-more', title: `${plural(failed.length - 3, 'more failed download')}`, detail: 'Retry or remove them from the queue.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#usenet' })
+  if (failed.length > 3) attention.push({ id: 'failed-more', title: `${plural(failed.length - 3, 'more failed download')}`, detail: 'Open the download queue to retry them or choose another release.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#usenet' })
   const failedTorrents = (torrents ?? []).filter((torrent) => torrent.status === 'failed').length
   if (failedTorrents) attention.push({ id: 'torrents', title: plural(failedTorrents, 'torrent failed', 'torrents failed'), detail: 'Open the torrent queue for details.', leading: mark(CircleAlertIcon, 'text-destructive'), href: '#torrents' })
   for (const movie of movieList.filter((item) => item.status === 'import-failed').slice(0, 3)) {
@@ -338,7 +352,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       <NeedsAttention items={attention} />
       <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-12">
         <div className="flex min-w-0 flex-col gap-10">
-          <Downloading transfers={transfers} movies={movieList} series={seriesList} />
+          <Downloading transfers={transfers} held={!effective?.paused ? '' : effective.held ? 'Waiting for disk space' : 'Downloads paused'} movies={movieList} series={seriesList} />
           {canLibrary && <RecentlyAdded movies={movies} series={series} />}
         </div>
         {canLibrary && <ComingUp live={upcoming} />}
