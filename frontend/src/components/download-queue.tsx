@@ -105,10 +105,10 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
     : job.status === 'completed' && job.link?.import === 'pending'
       ? { label: 'Importing', tone: 'live' as const }
       : job.status === 'completed' && job.link?.import === 'failed'
-        ? { label: 'Import failed', tone: 'danger' as const }
+        ? { label: 'Failed', tone: 'danger' as const }
         : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
-  const notice = job.error ? failureText(job.error) : null
+  const notice = job.error ? failureText(job.error) : job.status === 'completed' && job.link?.import === 'failed' ? 'The library could not import this download.' : null
 
   const parts =
     job.status === 'downloading' && !waiting
@@ -137,7 +137,7 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
           </a>
         )
       }
-      meta={<StageMeta stage={inHistory && job.status === 'completed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
+      meta={<StageMeta stage={inHistory && job.status === 'completed' && job.link?.import !== 'pending' && job.link?.import !== 'failed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
       figure={
         (job.status === 'downloading' || job.status === 'paused') && size ? (
           <>
