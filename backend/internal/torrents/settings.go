@@ -104,14 +104,20 @@ func validateSettings(update SettingsUpdate) error {
 
 // validLimits checks seed limits; nil values are not being set.
 func validLimits(ratio *float64, minutes *int) error {
-	if ratio != nil && (*ratio < 0 || *ratio > 1000 || math.IsNaN(*ratio)) {
+	if ratio != nil && (*ratio < 0 || *ratio > MaxSeedRatio || math.IsNaN(*ratio)) {
 		return invalid("the seed ratio limit must be between 0 and 1000")
 	}
-	if minutes != nil && (*minutes < 0 || *minutes > 525_600) {
+	if minutes != nil && (*minutes < 0 || *minutes > MaxSeedMinutes) {
 		return invalid("the seed time limit must be between 0 and 525600 minutes")
 	}
 	return nil
 }
+
+// The largest seed limits; together they stand for seeding without a limit.
+const (
+	MaxSeedRatio   = 1000.0
+	MaxSeedMinutes = 525_600
+)
 
 const (
 	seedBoth   = "both"
@@ -132,7 +138,7 @@ func (s *Service) applySeedRule(job *Job) {
 	s.configMu.RLock()
 	cfg, source := s.cfg, s.sourceLimits[job.SourceID]
 	s.configMu.RUnlock()
-	job.SeedRule, job.SeedLimitsFrom = seedEither, "default"
+	job.SeedRule, job.SeedRatioFrom, job.SeedTimeFrom = seedEither, "default", "default"
 	job.SeedRatioLimit, job.SeedTimeLimitMinutes = cfg.SeedRatioLimit, cfg.SeedTimeLimitMinutes
 	if job.Private {
 		job.SeedRule = seedBoth
@@ -144,10 +150,10 @@ func (s *Service) applySeedRule(job *Job) {
 		minutes *int
 	}{{"source", source.ratio, source.minutes}, {"torrent", job.ratioOverride, job.minutesOverride}} {
 		if layer.ratio != nil {
-			job.SeedRatioLimit, job.SeedLimitsFrom = *layer.ratio, layer.name
+			job.SeedRatioLimit, job.SeedRatioFrom = *layer.ratio, layer.name
 		}
 		if layer.minutes != nil {
-			job.SeedTimeLimitMinutes, job.SeedLimitsFrom = *layer.minutes, layer.name
+			job.SeedTimeLimitMinutes, job.SeedTimeFrom = *layer.minutes, layer.name
 		}
 	}
 }

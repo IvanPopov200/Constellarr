@@ -310,7 +310,8 @@ func (s *Service) startRun(ctx context.Context, job storedJob) {
 		return
 	}
 	// A hold that started during the attach must not fetch metadata or data.
-	if !run.paused && !s.policyAllowed() && !(infoKnown && tor.Complete().Bool()) {
+	seeding := job.Status == statusSeeding
+	if !run.paused && !seeding && !s.policyAllowed() && !(infoKnown && tor.Complete().Bool()) {
 		s.dropRun(run)
 		if err := s.setQueuedState(ctx, s.pool, job.ID, s.holdReason()); err != nil {
 			s.setEngineError(err.Error())
@@ -321,6 +322,8 @@ func (s *Service) startRun(ctx context.Context, job storedJob) {
 	switch {
 	case run.paused:
 		status = statusPaused
+	case seeding:
+		status = statusSeeding
 	case !infoKnown:
 		status = statusMetadata
 	case directoryHasData(dir):
@@ -495,6 +498,9 @@ func (s *Service) tick(ctx context.Context) {
 	}
 	held := !s.policyAllowed()
 	s.syncQueuedHoldReason(ctx, held)
+	if err := s.attachSeeding(ctx); err != nil {
+		s.setEngineError(err.Error())
+	}
 	if !held {
 		if err := s.startQueued(ctx); err != nil {
 			s.setEngineError(err.Error())
@@ -552,12 +558,29 @@ func (s *Service) startQueued(ctx context.Context) error {
 	return nil
 }
 
-// activeRunCount counts transferring runs so paused and cancelled jobs cannot block queue capacity.
+// attachSeeding resumes seeding interrupted by a restart; seeding never waits for a download slot.
+func (s *Service) attachSeeding(ctx context.Context) error {
+	jobs, err := s.listJobs(ctx, s.pool, statusSeeding)
+	if err != nil {
+		return err
+	}
+	for _, job := range jobs {
+		if s.run(job.ID) != nil {
+			continue
+		}
+		if stored, err := s.storedByID(ctx, s.pool, job.ID); err == nil {
+			s.startRun(ctx, stored)
+		}
+	}
+	return nil
+}
+
+// activeRunCount counts downloading runs so paused, cancelled and seeding jobs cannot block queue capacity.
 func (s *Service) activeRunCount() int {
 	active := 0
 	for _, run := range s.runList() {
 		run.mu.Lock()
-		busy := !run.paused && !run.cancelled
+		busy := !run.paused && !run.cancelled && !run.completed && run.job.Status != statusSeeding
 		run.mu.Unlock()
 		if busy {
 			active++
@@ -572,6 +595,7 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 	updateRates(run, bytesDone, uploaded)
 	run.mu.Lock()
 	paused, completed, saved, cancelled := run.paused, run.completed, run.saved, run.cancelled
+	seeding := run.job.Status == statusSeeding
 	run.mu.Unlock()
 	if cancelled {
 		return
@@ -606,7 +630,10 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 			s.dropRun(run)
 			return
 		}
-		s.setEngineStatus(ctx, run, statusChecking, "")
+		// Seeding re-attached after a restart trusts its verified pieces and keeps reporting seeding.
+		if !seeding {
+			s.setEngineStatus(ctx, run, statusChecking, "")
+		}
 		return
 	}
 	switch {
@@ -616,8 +643,8 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 		if err := s.finishDownload(ctx, run, time.Now(), uploaded); err != nil {
 			s.setEngineError(err.Error())
 		}
-	case held:
-		// Complete seeding keeps uploading under the existing cap while the policy holds downloads.
+	case held || seeding:
+		// Seeding only uploads: holds keep it under the cap, and pieces lost from disk are not fetched again.
 		run.tor.DisallowDataDownload()
 	default:
 		run.tor.AllowDataDownload()

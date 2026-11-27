@@ -117,11 +117,16 @@ func (s *Service) handleRecheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleLimits(w http.ResponseWriter, r *http.Request) {
-	// A null limit follows the torrent's source and then the defaults.
-	var input struct {
+	current, err := s.jobByID(r.Context(), s.pool, r.PathValue("id"))
+	if err != nil {
+		respond(w, http.StatusOK, nil, err)
+		return
+	}
+	// An omitted limit keeps the torrent's own value; null follows its source and then the defaults.
+	input := struct {
 		SeedRatioLimit       *float64 `json:"seedRatioLimit"`
 		SeedTimeLimitMinutes *int     `json:"seedTimeLimitMinutes"`
-	}
+	}{current.ratioOverride, current.minutesOverride}
 	if !decodeBody(w, r, maxSmallBodyBytes, &input) {
 		return
 	}
@@ -224,7 +229,13 @@ func (s *Service) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleUpdateSource(w http.ResponseWriter, r *http.Request) {
-	var input sourceBody
+	current, err := s.sourceByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		respond(w, http.StatusOK, nil, err)
+		return
+	}
+	// Omitted seed limits keep the stored overrides; null clears them.
+	input := sourceBody{SeedRatioLimit: current.source.SeedRatioLimit, SeedTimeLimitMinutes: current.source.SeedTimeLimitMinutes}
 	if !decodeBody(w, r, maxSmallBodyBytes, &input) {
 		return
 	}

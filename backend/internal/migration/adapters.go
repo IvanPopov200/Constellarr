@@ -22,6 +22,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
+	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -835,6 +836,12 @@ func bazarrProviders(settings bazarrSettings) []SubtitleProviderPlan {
 	return plans
 }
 
+// Transmission's per-torrent "unlimited" maps to the largest seed limits Constellarr accepts.
+const (
+	unlimitedSeedRatio   = torrents.MaxSeedRatio
+	unlimitedSeedMinutes = torrents.MaxSeedMinutes
+)
+
 type transmissionTorrent struct {
 	ID            int      `json:"id"`
 	Name          string   `json:"name"`
@@ -925,11 +932,17 @@ func (s *Service) discoverTransmission(ctx context.Context, connection Connectio
 			UploadRatio: torrent.UploadRatio, AddedAt: time.Unix(torrent.AddedDate, 0).UTC(), Finished: torrent.IsFinished,
 			Private: torrent.IsPrivate,
 		}
-		if torrent.SeedRatioMode == 1 {
+		switch torrent.SeedRatioMode {
+		case 1:
 			transfer.SeedRatioLimit = &torrent.SeedRatioLimit
+		case 2:
+			transfer.SeedRatioLimit = new(unlimitedSeedRatio)
 		}
-		if torrent.SeedIdleMode == 1 {
+		switch torrent.SeedIdleMode {
+		case 1:
 			transfer.SeedIdleMinutes = &torrent.SeedIdleLimit
+		case 2:
+			transfer.SeedIdleMinutes = new(unlimitedSeedMinutes)
 		}
 		for _, label := range torrent.Labels {
 			labels[label] = true

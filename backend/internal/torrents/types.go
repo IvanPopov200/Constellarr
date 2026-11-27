@@ -71,7 +71,9 @@ type Job struct {
 	SeedRatioLimit       float64     `json:"seedRatioLimit"`
 	SeedTimeLimitMinutes int         `json:"seedTimeLimitMinutes"`
 	SeedRule             string      `json:"seedRule"`
-	SeedLimitsFrom       string      `json:"seedLimitsFrom"`
+	// Where each limit comes from: torrent, source or default.
+	SeedRatioFrom        string      `json:"seedRatioFrom"`
+	SeedTimeFrom         string      `json:"seedTimeFrom"`
 	SeedingElapsed       int64       `json:"seedingElapsedSeconds"`
 	AddedAt              time.Time   `json:"addedAt"`
 	UpdatedAt            time.Time   `json:"updatedAt"`

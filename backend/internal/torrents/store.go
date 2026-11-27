@@ -296,10 +296,10 @@ func (s *Service) saveSeedLimits(ctx context.Context, q querier, id string, rati
 	return job, nil
 }
 
-// requeueRunning resumes jobs that were transferring when the previous process exited.
+// requeueRunning resumes downloads that were transferring when the previous process exited; seeding jobs re-attach as they are.
 func (s *Service) requeueRunning(ctx context.Context, q querier) error {
-	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = $1, seeding_started_at = NULL, updated_at = now()
-		WHERE status IN ($2, $3, $4, $5)`, statusQueued, statusMetadata, statusChecking, statusDownloading, statusSeeding)
+	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = $1, updated_at = now()
+		WHERE status IN ($2, $3, $4)`, statusQueued, statusMetadata, statusChecking, statusDownloading)
 	if err != nil {
 		return storeError("resume jobs", err)
 	}

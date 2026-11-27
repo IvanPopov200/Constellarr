@@ -752,14 +752,18 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if paused != 2 {
 		t.Fatalf("imported torrents must start paused: %+v", jobs)
 	}
-	// Each torrent keeps the limits Transmission set on it; the rest follow Constellarr's rule for its privacy.
+	// Each torrent keeps the limits Transmission set on it, unlimited included; the rest follow Constellarr's rule for its privacy.
+	partialID := ""
 	for _, job := range jobs {
-		want := torrents.Job{Private: true, SeedRule: "both", SeedRatioLimit: 3.5, SeedTimeLimitMinutes: 14 * 24 * 60}
+		want := torrents.Job{Private: true, SeedRule: "both", SeedRatioLimit: 3.5, SeedTimeLimitMinutes: 14 * 24 * 60,
+			SeedRatioFrom: "torrent", SeedTimeFrom: "default"}
 		if job.InfoHash == partialHash {
-			want = torrents.Job{SeedRule: "either", SeedRatioLimit: 2, SeedTimeLimitMinutes: 90}
+			partialID = job.ID
+			want = torrents.Job{SeedRule: "either", SeedRatioLimit: torrents.MaxSeedRatio, SeedTimeLimitMinutes: 90,
+				SeedRatioFrom: "torrent", SeedTimeFrom: "torrent"}
 		}
 		if job.Private != want.Private || job.SeedRule != want.SeedRule || job.SeedRatioLimit != want.SeedRatioLimit ||
-			job.SeedTimeLimitMinutes != want.SeedTimeLimitMinutes || job.SeedLimitsFrom != "torrent" {
+			job.SeedTimeLimitMinutes != want.SeedTimeLimitMinutes || job.SeedRatioFrom != want.SeedRatioFrom || job.SeedTimeFrom != want.SeedTimeFrom {
 			t.Fatalf("Transmission seed limits were not kept for %s: %+v", job.Name, job)
 		}
 	}
@@ -805,6 +809,17 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	assertNoSecrets(t, raw)
 
+	// Edits made in Constellarr since the first import survive a repeat, even when the indexer URL changed.
+	if _, err := env.torrents.UpdateLimits(ctx, partialID, new(4.0), new(90)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.torrents.UpdateSource(ctx, sources[0].ID, torrents.SourceInput{
+		Name: sources[0].Name, URL: strings.Replace(sources[0].URL, "/2/api", "/9/api", 1), Categories: sources[0].Categories,
+		Enabled: true, SeedRatioLimit: new(2.0), SeedTimeLimitMinutes: new(7200), MinSeeders: new(5),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Repeating the migration must not duplicate catalog items, profiles, or jobs.
 	second := previewPlan(t, env.handler, env)
 	result = applyPlan(t, env.handler, second.ID, applyInput(env, nil))
@@ -816,6 +831,16 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	repeatJobs, _ := env.torrents.List(ctx)
 	if len(repeatMovies) != 2 || len(repeatAlbums) != 1 || len(repeatJobs) != 2 {
 		t.Fatalf("repeat duplicated data: movies=%d albums=%d jobs=%d", len(repeatMovies), len(repeatAlbums), len(repeatJobs))
+	}
+	for _, job := range repeatJobs {
+		if job.ID == partialID && (job.SeedRatioLimit != 4 || job.SeedTimeLimitMinutes != 90) {
+			t.Fatalf("a repeated import overwrote the torrent's own limits: %+v", job)
+		}
+	}
+	if moved, err := env.torrents.ListSources(ctx); err != nil || len(moved) != 1 || !strings.HasSuffix(moved[0].URL, "/2/api") ||
+		moved[0].SeedRatioLimit == nil || *moved[0].SeedRatioLimit != 2 || moved[0].SeedTimeLimitMinutes == nil ||
+		*moved[0].SeedTimeLimitMinutes != 7200 || moved[0].MinSeeders != 5 {
+		t.Fatalf("a repeated import must keep the source's seed rules: %+v %v", moved, err)
 	}
 	repeatProfiles, _ := env.subtitles.Profiles(ctx)
 	if len(repeatProfiles) != len(profiles) {

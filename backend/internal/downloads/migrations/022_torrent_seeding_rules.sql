@@ -18,8 +18,13 @@ ALTER TABLE torrent_jobs
     ALTER COLUMN seed_time_limit_minutes DROP NOT NULL,
     ALTER COLUMN seed_time_limit_minutes DROP DEFAULT;
 
--- Jobs that copied the defaults when they were added follow the defaults from now on, including the private rule.
+-- Jobs stored before the private flag was recorded take it from their metadata's bencoded private key.
+UPDATE torrent_jobs SET private = true
+WHERE NOT private AND position(convert_to('7:privatei1e', 'UTF8') IN coalesce(metainfo, ''::bytea)) > 0;
+
+-- Earlier versions copied the public defaults into every job: private jobs drop them for the private rule, public jobs that still match follow the defaults.
 UPDATE torrent_jobs SET seed_ratio_limit = NULL, seed_time_limit_minutes = NULL
 FROM (SELECT coalesce(max(seed_ratio_limit), 1) AS ratio, coalesce(max(seed_time_limit_minutes), 0) AS minutes
       FROM torrent_settings) AS defaults
-WHERE torrent_jobs.seed_ratio_limit = defaults.ratio AND torrent_jobs.seed_time_limit_minutes = defaults.minutes;
+WHERE torrent_jobs.private
+   OR (torrent_jobs.seed_ratio_limit = defaults.ratio AND torrent_jobs.seed_time_limit_minutes = defaults.minutes);
