@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,6 +135,11 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 	if err != nil {
 		return result, err
 	}
+	heldByMigration, err := movies.HeldByMigration(ctx, s.pool, "series")
+	if err != nil {
+		return result, err
+	}
+	seriesList = slices.DeleteFunc(seriesList, func(series Series) bool { return heldByMigration[series.Metadata.IMDbID] })
 	work, err := s.seriesWork(ctx, cfg, seriesList, byProfile, fallbackProfile)
 	if err != nil {
 		return result, err

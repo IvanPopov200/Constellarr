@@ -92,6 +92,8 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	if err := s.claim(ctx, planID); err != nil {
 		return ApplyResult{}, err
 	}
+	// Each apply keeps the plan and its held credentials alive for another full TTL.
+	s.secrets.extend(planID, s.now().Add(s.ttl))
 	if input.RetryFailed {
 		if _, err := s.pool.Exec(ctx,
 			`UPDATE migration_plan_items SET status = $2, message = '', updated_at = now()
@@ -133,7 +135,7 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 			break
 		}
 		status, message := s.applyItem(ctx, plan, item, resolver, entry)
-		message = sanitize(message, entry.sanitizer())
+		message = trimSentinels(sanitize(message, entry.sanitizer()))
 		if err := s.mark(ctx, planID, item.Position, status, message); err != nil {
 			return ApplyResult{}, err
 		}
@@ -172,10 +174,10 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 // claim prevents concurrent duplicate applies while letting a crashed apply be reclaimed.
 func (s *Service) claim(ctx context.Context, planID string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE migration_plans SET status = $2, updated_at = now()
+		`UPDATE migration_plans SET status = $2, updated_at = now(), expires_at = greatest(expires_at, $3)
 		 WHERE id = $1 AND expires_at > now()
 		   AND (status <> $2 OR updated_at < now() - interval '2 minutes')`,
-		planID, statusApplying)
+		planID, statusApplying, s.now().Add(s.ttl))
 	if err != nil {
 		return errors.New("migration: the plan could not be claimed")
 	}
@@ -642,6 +644,8 @@ func (s *Service) applyItem(ctx context.Context, plan *Plan, item PlanItem, reso
 		return s.applyArtist(ctx, plan, item, resolver)
 	case itemAlbum:
 		return s.applyAlbum(ctx, plan, item, resolver)
+	case itemAlbumFiles:
+		return s.applyAlbumFiles(ctx, plan, item, resolver)
 	case itemIndexer:
 		return s.applyIndexer(ctx, item, resolver.input, entry)
 	case itemUsenet:
@@ -779,6 +783,9 @@ func (s *Service) applyMovie(ctx context.Context, plan *Plan, item PlanItem, res
 	if reason != "" {
 		return itemStatus(skip), reason
 	}
+	if err := s.hold(ctx, holdMovie, movie.IMDbID); err != nil {
+		return itemFailed, err.Error()
+	}
 	saved, err := s.movies.Add(ctx, movies.AddInput{
 		IMDbID: movie.IMDbID, Monitored: movie.Monitored, ProfileID: profileID, RootID: rootID, Tags: movie.Tags,
 		Metadata: metadata.Title{IMDbID: movie.IMDbID, Title: movie.Title, Year: movie.Year, Type: "movie", Poster: movie.Poster, Plot: movie.Plot},
@@ -815,6 +822,9 @@ func (s *Service) applySeries(ctx context.Context, plan *Plan, item PlanItem, re
 	profileID, reason, skip := resolver.profile(series.ProfileKey)
 	if reason != "" {
 		return itemStatus(skip), reason
+	}
+	if err := s.hold(ctx, holdSeries, series.IMDbID); err != nil {
+		return itemFailed, err.Error()
 	}
 	saved, err := s.tv.Add(ctx, tvAddInput(series, profileID, rootID))
 	if err != nil {
@@ -888,13 +898,13 @@ func (s *Service) applyMovieFile(ctx context.Context, plan *Plan, item PlanItem,
 	if err != nil {
 		return itemSkipped, "the movie is not imported yet"
 	}
-	if hasLocalFile(stored.Files, relative) {
-		return itemDone, "the file is already associated"
+	if hasLocalFile(stored.Files, rootID, relative) {
+		return itemDone, "the file is already registered in place"
 	}
-	if _, err := s.movies.Import(ctx, movies.ImportInput{RootID: rootID, Path: relative, MovieID: stored.ID}); err != nil {
+	if _, err := s.movies.Adopt(ctx, movies.AdoptInput{MovieID: stored.ID, RootID: rootID, Path: relative, Quality: movie.FileQuality}); err != nil {
 		return itemFailed, err.Error()
 	}
-	return itemDone, "existing file imported"
+	return itemDone, "existing file registered in place"
 }
 
 func (s *Service) applyEpisodeFile(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
@@ -941,13 +951,13 @@ func (s *Service) applyEpisodeFile(ctx context.Context, plan *Plan, item PlanIte
 	if err != nil {
 		return itemFailed, "the episode list could not be read"
 	}
-	if episodesHaveFile(episodes, relative) {
-		return itemDone, "the file is already associated"
+	if episodesHaveFile(episodes, rootID, relative) {
+		return itemDone, "the file is already registered in place"
 	}
-	if _, err := s.tv.Import(ctx, tvImportInput(rootID, relative, stored.ID, file)); err != nil {
+	if _, err := s.tv.Adopt(ctx, tvAdoptInput(rootID, relative, stored.ID, file)); err != nil {
 		return itemFailed, err.Error()
 	}
-	return itemDone, "existing file imported"
+	return itemDone, "existing file registered in place"
 }
 
 func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
@@ -972,6 +982,9 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 	profileID, reason, skip := resolver.musicProfile(artist.ProfileKey)
 	if reason != "" {
 		return itemStatus(skip), reason
+	}
+	if err := s.hold(ctx, holdArtist, artist.MusicBrainzID); err != nil {
+		return itemFailed, err.Error()
 	}
 	// Lidarr already supplies the MusicBrainz identity; importing it needs no metadata lookup.
 	if existing, err := s.music.Store.ArtistByMusicBrainz(ctx, artist.MusicBrainzID); err == nil {
@@ -1634,13 +1647,9 @@ func localFileExists(mappedRoot, relative string) error {
 	return nil
 }
 
-func hasLocalFile(files []movies.File, relative string) bool {
-	target := filepath.Base(filepath.ToSlash(relative))
+func hasLocalFile(files []movies.File, rootID, relative string) bool {
 	for _, file := range files {
-		if file.Missing {
-			continue
-		}
-		if filepath.Base(filepath.ToSlash(file.Path)) == target {
+		if file.RootID == rootID && file.Path == relative {
 			return true
 		}
 	}

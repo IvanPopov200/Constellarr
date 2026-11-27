@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
 
 const (
@@ -310,9 +312,21 @@ func (s *Service) candidates(ctx context.Context, cfg Config) ([]Album, error) {
 	if err != nil {
 		return nil, err
 	}
+	heldByMigration, err := movies.HeldByMigration(ctx, s.Store.pool, "artist")
+	if err != nil {
+		return nil, err
+	}
+	artists, err := s.Store.Artists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held := map[string]bool{}
+	for _, artist := range artists {
+		held[artist.ID] = heldByMigration[artist.MusicBrainzID]
+	}
 	wanted := make([]Album, 0, 16)
 	for _, album := range albums {
-		if !album.Monitored || album.Status == "downloading" {
+		if !album.Monitored || album.Status == "downloading" || held[album.ArtistID] {
 			continue
 		}
 		profile, _ := profileByID(cfg, album.ProfileID)

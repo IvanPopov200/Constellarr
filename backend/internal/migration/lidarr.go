@@ -102,10 +102,15 @@ func (s *Service) discoverLidarr(ctx context.Context, connection Connection) (sn
 			if err != nil {
 				out.Warnings = append(out.Warnings, sanitize(fmt.Sprintf("Lidarr albums for %s could not be read: %s", plan.Name, err.Error()), connection.secrets()))
 			}
+			files, err := s.lidarrTrackFiles(ctx, connection, headers, artist)
+			if err != nil {
+				out.Unsupported = append(out.Unsupported, Unsupported{Area: "music files", Detail: sanitize(fmt.Sprintf("Lidarr track files for %s could not be read (%s); use the music library scan after the migration", plan.Name, err.Error()), connection.secrets())})
+			}
 			for _, album := range albums {
 				entry := MusicAlbumPlan{
 					ID: album.ID, Title: strings.TrimSpace(album.Title), MusicBrainzID: strings.ToLower(strings.TrimSpace(album.ForeignAlbumID)),
 					Year: yearFromDate(album.ReleaseDate), Type: strings.TrimSpace(album.AlbumType), Monitored: album.Monitored,
+					Files: files[album.ID],
 				}
 				if !validMusicBrainzID(entry.MusicBrainzID) {
 					entry.Unsupported = "the album has no MusicBrainz identifier; add it manually after migration"
@@ -133,6 +138,53 @@ func (s *Service) lidarrAlbums(ctx context.Context, connection Connection, heade
 		return nil, err
 	}
 	return albums, nil
+}
+
+// lidarrTrackFiles maps each album to its track files, relative to the artist's root folder, with disc and track numbers.
+func (s *Service) lidarrTrackFiles(ctx context.Context, connection Connection, headers map[string]string, artist lidarrArtist) (map[int][]TrackFilePlan, error) {
+	var files []struct {
+		ID      int            `json:"id"`
+		AlbumID int            `json:"albumId"`
+		Path    string         `json:"path"`
+		Size    int64          `json:"size"`
+		Quality arrFileQuality `json:"quality"`
+	}
+	if err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v1/trackfile?artistId=%d", artist.ID), headers, nil, &files); err != nil {
+		return nil, err
+	}
+	var tracks []struct {
+		TrackFileID         int `json:"trackFileId"`
+		MediumNumber        int `json:"mediumNumber"`
+		AbsoluteTrackNumber int `json:"absoluteTrackNumber"`
+	}
+	if len(files) > 0 {
+		if err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v1/track?artistId=%d", artist.ID), headers, nil, &tracks); err != nil {
+			return nil, err
+		}
+	}
+	positions := map[int][2]int{}
+	for _, track := range tracks {
+		if track.TrackFileID > 0 {
+			positions[track.TrackFileID] = [2]int{track.MediumNumber, track.AbsoluteTrackNumber}
+		}
+	}
+	byAlbum := map[int][]TrackFilePlan{}
+	for _, file := range files {
+		relative := relativeSourcePath(artist.RootFolderPath, file.Path)
+		if relative == "" {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(file.Quality.Quality.Name))
+		format, bitrate := lidarrFormats[name], lidarrBitrate(name)
+		if format == "" && strings.HasPrefix(name, "mp3") {
+			format = "mp3"
+		}
+		position := positions[file.ID]
+		byAlbum[file.AlbumID] = append(byAlbum[file.AlbumID], TrackFilePlan{
+			Path: relative, Size: file.Size, Format: format, BitrateKbps: bitrate, Disc: position[0], Number: position[1],
+		})
+	}
+	return byAlbum, nil
 }
 
 func lidarrMonitorOption(mode string) string {

@@ -23,9 +23,16 @@ const (
 	AppJellyfin     App = "jellyfin"
 )
 
-var apps = map[App]bool{
-	AppRadarr: true, AppSonarr: true, AppLidarr: true, AppProwlarr: true, AppBazarr: true,
-	AppSABnzbd: true, AppNZBGet: true, AppTransmission: true, AppJellyfin: true,
+var appLabels = map[App]string{
+	AppRadarr: "Radarr", AppSonarr: "Sonarr", AppLidarr: "Lidarr", AppProwlarr: "Prowlarr", AppBazarr: "Bazarr",
+	AppSABnzbd: "SABnzbd", AppNZBGet: "NZBGet", AppTransmission: "Transmission", AppJellyfin: "Jellyfin",
+}
+
+func (a App) label() string {
+	if label, ok := appLabels[a]; ok {
+		return label
+	}
+	return string(a)
 }
 
 // Connection describes one source application; credentials stay in memory for the live plan.
@@ -45,31 +52,32 @@ func (c Connection) normalize() Connection {
 }
 
 func (c Connection) validate() error {
-	if !apps[c.App] {
+	if _, ok := appLabels[c.App]; !ok {
 		return fmt.Errorf("%w: %q is not a supported application", ErrInvalid, c.App)
 	}
+	name := c.App.label()
 	parsed, err := url.Parse(c.URL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || len(c.URL) > 2048 {
-		return fmt.Errorf("%w: %s needs an absolute http or https URL", ErrInvalid, c.App)
+		return fmt.Errorf("%w: %s needs an absolute http or https URL", ErrInvalid, name)
 	}
 	if parsed.User != nil {
-		return fmt.Errorf("%w: %s credentials belong in the credential fields, not the URL", ErrInvalid, c.App)
+		return fmt.Errorf("%w: %s credentials belong in the credential fields, not the URL", ErrInvalid, name)
 	}
 	if len(c.APIKey) > 512 || len(c.Username) > 512 || len(c.Password) > 512 {
-		return fmt.Errorf("%w: %s credentials are too long", ErrInvalid, c.App)
+		return fmt.Errorf("%w: %s credentials are too long", ErrInvalid, name)
 	}
 	switch c.App {
 	case AppRadarr, AppSonarr, AppLidarr, AppProwlarr, AppBazarr, AppJellyfin, AppSABnzbd:
 		if c.APIKey == "" {
-			return fmt.Errorf("%w: %s requires an API key", ErrInvalid, c.App)
+			return fmt.Errorf("%w: %s requires an API key", ErrInvalid, name)
 		}
 	case AppNZBGet:
 		if c.Username == "" || c.Password == "" {
-			return fmt.Errorf("%w: %s requires a username and password", ErrInvalid, c.App)
+			return fmt.Errorf("%w: %s requires a username and password", ErrInvalid, name)
 		}
 	case AppTransmission:
 		if (c.Username == "") != (c.Password == "") {
-			return fmt.Errorf("%w: %s requires both a username and a password or neither", ErrInvalid, c.App)
+			return fmt.Errorf("%w: %s requires both a username and a password or neither", ErrInvalid, name)
 		}
 	}
 	return nil
@@ -92,7 +100,7 @@ func validateConnections(connections []Connection) ([]Connection, error) {
 			return nil, err
 		}
 		if seen[connection.App] {
-			return nil, fmt.Errorf("%w: %s is listed twice", ErrInvalid, connection.App)
+			return nil, fmt.Errorf("%w: %s is listed twice", ErrInvalid, connection.App.label())
 		}
 		seen[connection.App] = true
 		normalized = append(normalized, connection)
@@ -195,6 +203,15 @@ func (s *secretStore) get(planID string, now time.Time) *secretEntry {
 		return nil
 	}
 	return entry
+}
+
+// extend keeps live credentials for as long as the plan they belong to.
+func (s *secretStore) extend(planID string, expires time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, ok := s.entries[planID]; ok && entry.expires.Before(expires) {
+		entry.expires = expires
+	}
 }
 
 func (s *secretStore) drop(planID string) {

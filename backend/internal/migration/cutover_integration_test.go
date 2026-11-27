@@ -1,0 +1,275 @@
+package migration
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
+)
+
+type listedEntry struct {
+	inode uint64
+	size  int64
+	mode  fs.FileMode
+	mod   time.Time
+}
+
+// libraryListing records every entry below the library roots so any added, renamed, or replaced file shows up.
+func libraryListing(t *testing.T, roots ...string) map[string]listedEntry {
+	t.Helper()
+	listing := map[string]listedEntry{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			listing[name] = listedEntry{inode: info.Sys().(*syscall.Stat_t).Ino, size: info.Size(), mode: info.Mode(), mod: info.ModTime()}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("list %s: %v", root, err)
+		}
+	}
+	return listing
+}
+
+func inode(t *testing.T, name string) uint64 {
+	t.Helper()
+	info, err := os.Lstat(name)
+	if err != nil {
+		t.Fatalf("stat %s: %v", name, err)
+	}
+	return info.Sys().(*syscall.Stat_t).Ino
+}
+
+func migrationStatus(t *testing.T, env *migrationEnv) StatusView {
+	t.Helper()
+	status, raw := migrationCall(t, env.handler, http.MethodGet, "/api/v1/migration/status", "")
+	if status != http.StatusOK {
+		t.Fatalf("status: %d %s", status, raw)
+	}
+	var view StatusView
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	return view
+}
+
+func area(view StatusView, name string) AreaStatus {
+	for _, entry := range view.Areas {
+		if entry.Area == name {
+			return entry
+		}
+	}
+	return AreaStatus{}
+}
+
+func TestMigrationAdoptsFilesInPlaceAndHoldsAutomationUntilFinished(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+
+	// The library modes that used to relink, rename, and rewrite sidecars must not matter for adoption.
+	movieCfg, err := env.movies.Store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movieCfg.ImportMode, movieCfg.WriteNFO = "hardlink", true
+	movieCfg.JellyfinURL, movieCfg.JellyfinAPIKey = env.connections[len(env.connections)-1].URL, jellyfinKey
+	if _, err := env.movies.SetConfig(ctx, movieCfg); err != nil {
+		t.Fatal(err)
+	}
+	tvCfg, err := env.tv.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tvCfg.ImportMode, tvCfg.WriteNFO = "hardlink", true
+	if _, err := env.tv.SetConfig(ctx, tvCfg); err != nil {
+		t.Fatal(err)
+	}
+	movieFolder := filepath.Join(env.moviesRoot, "The Dark Knight (2008)")
+	writeTestFile(t, filepath.Join(movieFolder, "movie.nfo"), "<movie><title>From Radarr</title></movie>")
+	writeTestFile(t, filepath.Join(movieFolder, "The.Dark.Knight.2008.1080p.en.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n")
+	writeTestFile(t, filepath.Join(env.tvRoot, "The Office", "tvshow.nfo"), "<tvshow><title>From Sonarr</title></tvshow>")
+	movieFile := filepath.Join(movieFolder, "The.Dark.Knight.2008.1080p.mkv")
+	originalInode := inode(t, movieFile)
+	before := libraryListing(t, env.moviesRoot, env.tvRoot, env.musicRoot)
+
+	view := previewPlan(t, env.handler, env)
+	// The source apps' paths do not exist here, so the preview says so before anything is mapped.
+	for _, root := range view.Roots {
+		if root.Check == nil || root.Check.Visible || !strings.Contains(root.Check.Problem, "cannot see this folder") {
+			t.Fatalf("path preflight for %s: %+v", root.Path, root.Check)
+		}
+	}
+	unsupported, _ := json.Marshal(view.Unsupported)
+	if !strings.Contains(string(unsupported), "NZBGet still has 1 download") {
+		t.Fatalf("a busy download queue must be reported: %s", unsupported)
+	}
+
+	calls := env.upstream.Load()
+	result := applyPlan(t, env.handler, view.ID, applyInput(env, nil))
+	if result.Status != statusApplied || result.Totals.Failed != 0 {
+		t.Fatalf("apply: %+v %+v", result.Totals, result.Failures)
+	}
+	if delta := env.upstream.Load() - calls; delta != 0 {
+		t.Fatalf("apply must not refresh Jellyfin or call any source: %d calls", delta)
+	}
+	if after := libraryListing(t, env.moviesRoot, env.tvRoot, env.musicRoot); !maps.Equal(before, after) {
+		for name := range after {
+			if _, ok := before[name]; !ok {
+				t.Errorf("added: %s", name)
+			}
+		}
+		for name, entry := range before {
+			if after[name] != entry {
+				t.Errorf("changed or removed: %s", name)
+			}
+		}
+		t.Fatal("the library folders must contain exactly the original entries")
+	}
+
+	movie, err := env.movies.Store.FindIMDb(ctx, "tt0468569")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(movie.Files) != 1 || movie.Files[0].Path != "The Dark Knight (2008)/The.Dark.Knight.2008.1080p.mkv" || movie.Files[0].Quality != "Bluray-1080p" {
+		t.Fatalf("the movie file must be registered at its original path with Radarr's quality: %+v", movie.Files)
+	}
+	if inode(t, filepath.Join(env.moviesRoot, movie.Files[0].Path)) != originalInode {
+		t.Fatal("the registered file must be the original inode")
+	}
+	series, err := env.tv.Store.FindIMDb(ctx, "tt0386676")
+	if err != nil {
+		t.Fatal(err)
+	}
+	episodes, err := env.tv.Store.Episodes(ctx, series.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(episodes) != 1 || len(episodes[0].Files) != 1 || episodes[0].Files[0].Path != "The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv" {
+		t.Fatalf("the episode file must be registered at its original path: %+v", episodes)
+	}
+	album, err := env.music.Store.AlbumByMusicBrainz(ctx, albumMBID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(album.Files) != 1 || album.Files[0].Path != "Example Artist/First Album (2019)/01 - Intro.flac" || album.Files[0].Format != "flac" || album.Files[0].Number != 1 {
+		t.Fatalf("the Lidarr track file must be registered in place: %+v", album.Files)
+	}
+
+	status := migrationStatus(t, env)
+	if status.Held != 4 || area(status, "movies").WithFiles != 1 || area(status, "tv").WithFiles != 1 || area(status, "music").WithFiles != 1 || len(status.Duplicates) != 0 {
+		t.Fatalf("verify after a clean migration: %+v", status)
+	}
+	// A second copy of a title next to the original is what verify exists to catch.
+	extra := filepath.Join(movieFolder, "The Dark Knight (2008).mkv")
+	writeTestFile(t, extra, "second copy")
+	if status := migrationStatus(t, env); area(status, "movies").Duplicates != 1 || len(status.Duplicates) != 1 {
+		t.Fatalf("a duplicate on disk must be reported: %+v", status)
+	}
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+
+	// Held items stay out of automatic search, even when monitored and wanted.
+	catalogOnly, err := env.movies.Store.FindIMDb(ctx, "tt0000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.movies.Store.Patch(ctx, catalogOnly.ID, map[string]any{"monitored": true}); err != nil {
+		t.Fatal(err)
+	}
+	wanted, err := env.tv.Store.UpsertEpisode(ctx, tv.Episode{SeriesID: series.ID, Season: 1, Number: 2, Title: "Diversity Day", AirDate: "2005-03-29", Monitored: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	searched := func() (bool, bool) {
+		_, _ = env.movies.Sync(ctx, true)
+		_, _ = env.tv.Sync(ctx, true)
+		movie, err := env.movies.Store.Get(ctx, catalogOnly.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		episodes, err := env.tv.Store.Episodes(ctx, series.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		episodeSearched := false
+		for _, episode := range episodes {
+			episodeSearched = episodeSearched || (episode.ID == wanted.ID && episode.LastSearchAt != nil)
+		}
+		return movie.LastSearchAt != nil, episodeSearched
+	}
+	if movieSearched, episodeSearched := searched(); movieSearched || episodeSearched {
+		t.Fatalf("held items were searched: movie=%v episode=%v", movieSearched, episodeSearched)
+	}
+
+	calls = env.upstream.Load()
+	code, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/finish", "{}")
+	var finished FinishResult
+	if code != http.StatusOK || json.Unmarshal(raw, &finished) != nil || finished.Released != 4 || !finished.JellyfinRefreshed {
+		t.Fatalf("finish: %d %s", code, raw)
+	}
+	if delta := env.upstream.Load() - calls; delta != 1 {
+		t.Fatalf("finish must refresh Jellyfin exactly once: %d calls", delta)
+	}
+	if movieSearched, episodeSearched := searched(); !movieSearched || !episodeSearched {
+		t.Fatalf("released items must be searched again: movie=%v episode=%v", movieSearched, episodeSearched)
+	}
+	if status := migrationStatus(t, env); status.Held != 0 {
+		t.Fatalf("finish must release every hold: %+v", status)
+	}
+}
+
+func TestMigrationPathCheckAndExpiryExtension(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	body, _ := json.Marshal(map[string][]string{"paths": {env.moviesRoot, filepath.Join(env.directory, "absent"), "relative/path"}})
+	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/paths/check", string(body))
+	var checks struct {
+		Results []PathCheck `json:"results"`
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &checks) != nil || len(checks.Results) != 3 {
+		t.Fatalf("path check: %d %s", status, raw)
+	}
+	if ok := checks.Results[0]; !ok.Visible || !ok.Readable || !ok.Writable || ok.Hardlinks == nil || !*ok.Hardlinks || ok.Problem != "" {
+		t.Fatalf("a usable folder: %+v", ok)
+	}
+	if absent := checks.Results[1]; absent.Visible || !strings.Contains(absent.Problem, "cannot see this folder") {
+		t.Fatalf("a folder outside the container: %+v", absent)
+	}
+	if relative := checks.Results[2]; relative.Visible || relative.Problem == "" {
+		t.Fatalf("a relative path: %+v", relative)
+	}
+
+	// Each apply batch pushes the plan expiry out so a long import never expires midway.
+	_, handler := newTestService(t, env, Options{ApplyBatch: 2})
+	view := previewPlan(t, handler, env)
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET expires_at = now() + interval '1 minute' WHERE id = $1`, view.ID); err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(applyInput(env, nil))
+	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/plans/"+view.ID+"/apply", string(encoded)); status != http.StatusOK {
+		t.Fatalf("apply: %d %s", status, raw)
+	}
+	var expires time.Time
+	if err := env.pool.QueryRow(ctx, `SELECT expires_at FROM migration_plans WHERE id = $1`, view.ID).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	if time.Until(expires) < 20*time.Minute {
+		t.Fatalf("apply must extend the plan expiry: %v", expires)
+	}
+}
