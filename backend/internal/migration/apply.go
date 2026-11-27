@@ -791,6 +791,7 @@ func (s *Service) applyMovie(ctx context.Context, plan *Plan, item PlanItem, res
 		Metadata: metadata.Title{IMDbID: movie.IMDbID, Title: movie.Title, Year: movie.Year, Type: "movie", Poster: movie.Poster, Plot: movie.Plot},
 	})
 	if err != nil {
+		s.unhold(ctx, holdMovie, movie.IMDbID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", movieLabel(saved.Metadata.Title, saved.Metadata.Year))
@@ -828,6 +829,7 @@ func (s *Service) applySeries(ctx context.Context, plan *Plan, item PlanItem, re
 	}
 	saved, err := s.tv.Add(ctx, tvAddInput(series, profileID, rootID))
 	if err != nil {
+		s.unhold(ctx, holdSeries, series.IMDbID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", movieLabel(saved.Metadata.Title, saved.Metadata.Year))
@@ -1003,6 +1005,7 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 		MonitorOption: artist.MonitorOption, ProfileID: profileID, RootID: rootID,
 	})
 	if err != nil {
+		s.unhold(ctx, holdArtist, artist.MusicBrainzID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", saved.Name)

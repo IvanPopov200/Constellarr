@@ -95,6 +95,11 @@ func (s *Service) hold(ctx context.Context, kind, key string) error {
 	return nil
 }
 
+// unhold drops the hold for an item that could not be created, so verify counts only real catalog items.
+func (s *Service) unhold(ctx context.Context, kind, key string) {
+	_, _ = s.pool.Exec(ctx, `DELETE FROM migration_holds WHERE kind = $1 AND key = $2`, kind, key)
+}
+
 // Finish releases every migration hold and asks Jellyfin for the single library scan the migration skipped.
 func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM migration_holds`)
