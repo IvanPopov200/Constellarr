@@ -274,9 +274,9 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	bazarr := arrFixture(t, upstream, map[string]string{
 		"/api/system/status":             `{"data":{"bazarr_version":"1.5.6"}}`,
 		"/api/system/languages":          `[{"name":"English","code2":"en","enabled":true},{"name":"Polish","code2":"pl","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
-		"/api/system/languages/profiles": `[{"profileId":"1","name":"Anime","cutoff":"en","items":[{"language":"en","forced":true,"hi":false},{"language":"pl","forced":false,"hi":false}]}]`,
+		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":1,"items":[{"id":1,"language":"en","forced":"True","hi":"False"},{"id":2,"language":"pl","forced":"False","hi":"False"}]}]`,
 		"/api/system/settings": `{"general":{"single_language":false,"language_equals":[],"adaptive_searching":true,"minimum_score":90,"minimum_score_movie":70,
-			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":"1","movie_default_profile":"","wanted_search_frequency":6},
+			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":1,"movie_default_profile":"","wanted_search_frequency":6},
 			"subsync":{"use_subsync":true,"max_offset_seconds":60,"subsync_threshold":90,"subsync_movie_threshold":70},
 			"opensubtitlescom":{"username":"` + subtitleUser + `","password":"` + subtitlePass + `"}}`,
 	}, bazarrKey, false)

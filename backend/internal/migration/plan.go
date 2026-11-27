@@ -300,7 +300,6 @@ type SubtitlePlan struct {
 	Profiles          []SubtitleProfilePlan  `json:"profiles"`
 	ProviderPlans     []SubtitleProviderPlan `json:"providerPlans"`
 	Providers         []string               `json:"providers"`
-	PathMappings      []string               `json:"pathMappings,omitempty"`
 	Sync              SubtitleSyncPlan       `json:"sync"`
 }
 
@@ -331,7 +330,6 @@ type SubtitleProviderPlan struct {
 
 type SubtitleSyncPlan struct {
 	Enabled          bool `json:"enabled"`
-	Movies           bool `json:"movies"`
 	MaxOffsetSeconds int  `json:"maxOffsetSeconds"`
 	Threshold        int  `json:"threshold"`
 	MovieThreshold   int  `json:"movieThreshold"`

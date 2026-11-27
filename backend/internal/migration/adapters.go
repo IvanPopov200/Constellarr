@@ -732,30 +732,29 @@ func sortQualities(qualities []string) {
 
 type bazarrSettings struct {
 	General struct {
-		SingleLanguage    bool     `json:"single_language"`
-		LanguageEquals    []string `json:"language_equals"`
-		AdaptiveSearching bool     `json:"adaptive_searching"`
-		MinimumScore      int      `json:"minimum_score"`
-		MinimumScoreMovie int      `json:"minimum_score_movie"`
-		UpgradeSubs       bool     `json:"upgrade_subs"`
-		UpgradeFrequency  int      `json:"upgrade_frequency"`
-		DaysToUpgradeSubs int      `json:"days_to_upgrade_subs"`
-		EnabledProviders  []string `json:"enabled_providers"`
-		PathMappings      []string `json:"path_mappings"`
-		PathMappingsMovie []string `json:"path_mappings_movie"`
-		SerieProfile      string   `json:"serie_default_profile"`
-		MovieProfile      string   `json:"movie_default_profile"`
-		WantedSearchHours int      `json:"wanted_search_frequency"`
-		WantedMovieHours  int      `json:"wanted_search_frequency_movie"`
+		SingleLanguage    bool         `json:"single_language"`
+		LanguageEquals    []string     `json:"language_equals"`
+		AdaptiveSearching bool         `json:"adaptive_searching"`
+		MinimumScore      int          `json:"minimum_score"`
+		MinimumScoreMovie int          `json:"minimum_score_movie"`
+		UpgradeSubs       bool         `json:"upgrade_subs"`
+		UpgradeFrequency  int          `json:"upgrade_frequency"`
+		DaysToUpgradeSubs int          `json:"days_to_upgrade_subs"`
+		EnabledProviders  []string     `json:"enabled_providers"`
+		SerieProfile      bazarrScalar `json:"serie_default_profile"`
+		MovieProfile      bazarrScalar `json:"movie_default_profile"`
+		WantedSearchHours int          `json:"wanted_search_frequency"`
+		WantedMovieHours  int          `json:"wanted_search_frequency_movie"`
 	} `json:"general"`
 	Subsync struct {
-		UseSubsync       bool `json:"use_subsync"`
-		UseSubsyncMovie  bool `json:"use_subsync_movie"`
-		MaxOffsetSeconds int  `json:"max_offset_seconds"`
-		Threshold        int  `json:"subsync_threshold"`
-		MovieThreshold   int  `json:"subsync_movie_threshold"`
-		NoFixFramerate   bool `json:"no_fix_framerate"`
-		GSS              bool `json:"gss"`
+		UseSubsync        bool `json:"use_subsync"`
+		UseThreshold      bool `json:"use_subsync_threshold"`
+		UseMovieThreshold bool `json:"use_subsync_movie_threshold"`
+		MaxOffsetSeconds  int  `json:"max_offset_seconds"`
+		Threshold         int  `json:"subsync_threshold"`
+		MovieThreshold    int  `json:"subsync_movie_threshold"`
+		NoFixFramerate    bool `json:"no_fix_framerate"`
+		GSS               bool `json:"gss"`
 	} `json:"subsync"`
 	OpenSubtitlesCom struct {
 		Username       string `json:"username"`
@@ -766,17 +765,46 @@ type bazarrSettings struct {
 	} `json:"opensubtitlescom"`
 }
 
+// bazarrProfile's cutoff is the id of the item that ends searching, or bazarrAnyLanguage, or null for every item.
 type bazarrProfile struct {
-	ProfileID      string   `json:"profileId"`
-	Name           string   `json:"name"`
-	Cutoff         string   `json:"cutoff"`
-	MustContain    []string `json:"mustContain"`
-	MustNotContain []string `json:"mustNotContain"`
+	ProfileID      bazarrScalar `json:"profileId"`
+	Name           string       `json:"name"`
+	Cutoff         bazarrScalar `json:"cutoff"`
+	MustContain    []string     `json:"mustContain"`
+	MustNotContain []string     `json:"mustNotContain"`
 	Items          []struct {
-		Language string `json:"language"`
-		Forced   bool   `json:"forced"`
-		HI       bool   `json:"hi"`
+		ID       bazarrScalar `json:"id"`
+		Language string       `json:"language"`
+		Forced   bazarrScalar `json:"forced"`
+		HI       bazarrScalar `json:"hi"`
 	} `json:"items"`
+}
+
+const bazarrAnyLanguage = "65535"
+
+// bazarrScalar reads Bazarr's loosely typed values: numbers, strings, null, and "True"/"False" booleans.
+type bazarrScalar string
+
+func (v *bazarrScalar) UnmarshalJSON(data []byte) error {
+	var value any
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	switch value := value.(type) {
+	case nil:
+		*v = ""
+	case string:
+		*v = bazarrScalar(strings.TrimSpace(value))
+	case float64, bool:
+		*v = bazarrScalar(data)
+	default:
+		return errors.New("bazarr: expected a single value")
+	}
+	return nil
+}
+
+func (v bazarrScalar) on() bool {
+	return strings.EqualFold(string(v), "true")
 }
 
 // discoverBazarr reads languages, profiles, scoring, sync limits, and the OpenSubtitles account.
@@ -801,6 +829,10 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 	var profiles []bazarrProfile
 	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api/system/languages/profiles", headers, nil, &profiles); err != nil {
 		// Older Bazarr builds have no profile endpoint; enabled languages still describe the intent.
+		var upstream *upstreamError
+		if !errors.As(err, &upstream) || upstream.status != http.StatusNotFound {
+			return snapshot{}, providerSecrets{}, err
+		}
 		profiles = nil
 	}
 	var settings bazarrSettings
@@ -812,16 +844,20 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 		SingleLanguage: settings.General.SingleLanguage, LanguageEquals: settings.General.LanguageEquals,
 		MinimumScore: settings.General.MinimumScore, MinimumScoreMovie: settings.General.MinimumScoreMovie,
 		UpgradeSubtitles: settings.General.UpgradeSubs, AdaptiveSearching: settings.General.AdaptiveSearching,
-		SearchHours: settings.General.WantedSearchHours, DefaultProfile: settings.General.SerieProfile,
-		MovieProfile: settings.General.MovieProfile, Providers: settings.General.EnabledProviders,
-		PathMappings: append(append([]string{}, settings.General.PathMappings...), settings.General.PathMappingsMovie...),
+		SearchHours: settings.General.WantedSearchHours, DefaultProfile: string(settings.General.SerieProfile),
+		MovieProfile: string(settings.General.MovieProfile), Providers: settings.General.EnabledProviders,
 		Sync: SubtitleSyncPlan{
-			Enabled: settings.Subsync.UseSubsync, Movies: settings.Subsync.UseSubsyncMovie,
-			MaxOffsetSeconds: settings.Subsync.MaxOffsetSeconds, Threshold: settings.Subsync.Threshold,
-			MovieThreshold: settings.Subsync.MovieThreshold, NoFixFramerate: settings.Subsync.NoFixFramerate,
-			GoldenSection: settings.Subsync.GSS,
+			Enabled: settings.Subsync.UseSubsync, MaxOffsetSeconds: settings.Subsync.MaxOffsetSeconds,
+			NoFixFramerate: settings.Subsync.NoFixFramerate, GoldenSection: settings.Subsync.GSS,
 		},
 	}}
+	// Bazarr ignores a threshold until its own switch is on.
+	if settings.Subsync.UseThreshold {
+		out.Subtitles.Sync.Threshold = settings.Subsync.Threshold
+	}
+	if settings.Subsync.UseMovieThreshold {
+		out.Subtitles.Sync.MovieThreshold = settings.Subsync.MovieThreshold
+	}
 	enabled := map[string]bool{}
 	for _, language := range languages {
 		if !language.Enabled {
@@ -837,7 +873,7 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 	}
 	sortStrings(out.Subtitles.Languages)
 	for _, profile := range profiles {
-		plan := SubtitleProfilePlan{Key: strings.TrimSpace(profile.ProfileID), Name: strings.TrimSpace(profile.Name)}
+		plan := SubtitleProfilePlan{Key: string(profile.ProfileID), Name: strings.TrimSpace(profile.Name)}
 		if plan.Key == "" {
 			plan.Key = plan.Name
 		}
@@ -847,13 +883,16 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 				plan.Unsupported = append(plan.Unsupported, fmt.Sprintf("language %q", item.Language))
 				continue
 			}
-			plan.Languages = append(plan.Languages, SubtitleLanguagePlan{Code: code, Forced: item.Forced, HI: item.HI})
-			if cutoff, ok := subtitles.NormalizeLanguage(profile.Cutoff); ok && cutoff == code {
+			plan.Languages = append(plan.Languages, SubtitleLanguagePlan{Code: code, Forced: item.Forced.on(), HI: item.HI.on()})
+			if profile.Cutoff != "" && profile.Cutoff == item.ID {
 				plan.Cutoff = len(plan.Languages)
 			}
 		}
 		if len(plan.Languages) == 0 {
 			plan.Unsupported = append(plan.Unsupported, "no supported languages")
+		}
+		if profile.Cutoff == bazarrAnyLanguage {
+			plan.Cutoff = 1
 		}
 		if plan.Cutoff == 0 || plan.Cutoff > len(plan.Languages) {
 			plan.Cutoff = len(plan.Languages)

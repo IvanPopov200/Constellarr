@@ -161,8 +161,12 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
   the same host, port, and username only the password is refreshed. If the download
   client's server list changed since the preview, that server fails with a request
   to preview again instead of mixing two servers' settings.
-- Subtitles (Bazarr): language profiles, the default profile, score cutoff, search
-  cadence, sync offset limit, and the OpenSubtitles account.
+- Subtitles (Bazarr 1.x, read as Bazarr 1.5 returns it): language profiles with their
+  forced and hearing-impaired flags, the default profile, score cutoff, search
+  cadence, sync offset limit, and the OpenSubtitles account. A profile's cutoff
+  language becomes the number of languages that stop searching (Bazarr's "any
+  language" cutoff stops after one). If the profile list cannot be read, the
+  preview fails rather than importing Bazarr without its profiles.
 - Torrents (Transmission): bandwidth limits, queue size, DHT/PEX, and seeding
   limits are applied to public torrents; private torrents keep Constellarr's
   private-tracker rule. A torrent's own Transmission ratio or idle limit becomes its
@@ -192,7 +196,7 @@ The preview lists these instead of dropping them silently:
 - Lidarr artist tags, albums without a MusicBrainz ID, per-album profiles, and the
   multi-disc track format.
 - Bazarr providers without a Constellarr adapter, its upgrade schedule, and its
-  alignment threshold.
+  alignment threshold when that threshold is switched on.
 - Private tracker passkeys, which Transmission's RPC cannot export.
 - Download history, blocklists, and manual import records.
 

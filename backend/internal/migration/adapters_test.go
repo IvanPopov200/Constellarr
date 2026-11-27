@@ -418,10 +418,12 @@ func TestDiscoverBazarrContract(t *testing.T) {
 	routes := map[string]string{
 		"/api/system/status":             `{"data":{"bazarr_version":"1.5.6"}}`,
 		"/api/system/languages":          `[{"name":"English","code2":"en","enabled":true},{"name":"French","code2":"fr","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
-		"/api/system/languages/profiles": `[{"profileId":"1","name":"Anime","cutoff":"en","items":[{"language":"en","forced":true,"hi":false},{"language":"fr","forced":false,"hi":false}]},{"profileId":"2","name":"Odd","cutoff":null,"items":[{"language":"!!","forced":false,"hi":false}]}]`,
+		// Bazarr 1.5.6 shapes: numeric ids and default profiles, "True"/"False" flags, and a cutoff naming an item id.
+		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":7,"items":[{"id":7,"language":"en","forced":"True","hi":"False"},{"id":8,"language":"fr","forced":"False","hi":"True"}]},
+			{"profileId":2,"name":"Odd","cutoff":65535,"items":[{"id":1,"language":"!!","forced":"False","hi":"False"}]}]`,
 		"/api/system/settings": `{"general":{"single_language":false,"language_equals":[],"adaptive_searching":true,"minimum_score":90,"minimum_score_movie":70,
-			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":"1","movie_default_profile":"","wanted_search_frequency":6},
-			"subsync":{"use_subsync":true,"use_subsync_movie":false,"max_offset_seconds":60,"subsync_threshold":90,"subsync_movie_threshold":70,"no_fix_framerate":false,"gss":true},
+			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[["/tv","/data/tv"]],"serie_default_profile":1,"movie_default_profile":"","wanted_search_frequency":6},
+			"subsync":{"use_subsync":true,"use_subsync_threshold":false,"max_offset_seconds":60,"subsync_threshold":90,"subsync_movie_threshold":70,"no_fix_framerate":false,"gss":true},
 			"opensubtitlescom":{"username":"os-user","password":"os-pass","use_hash":true,"include_ai_translated":false,"include_machine_translated":false}}`,
 	}
 	server, _ := fixtureServer(t, routes)
@@ -438,14 +440,14 @@ func TestDiscoverBazarrContract(t *testing.T) {
 	if got := strings.Join(plan.Languages, ","); got != "en,fr" {
 		t.Fatalf("enabled languages: %s", got)
 	}
-	if plan.MinimumScore != 90 || plan.SearchHours != 6 || plan.Sync.MaxOffsetSeconds != 60 || !plan.Sync.GoldenSection {
+	if plan.MinimumScore != 90 || plan.SearchHours != 6 || plan.Sync.MaxOffsetSeconds != 60 || !plan.Sync.GoldenSection || plan.Sync.Threshold != 0 || plan.DefaultProfile != "1" {
 		t.Fatalf("subtitle settings: %+v", plan)
 	}
 	if len(plan.Profiles) != 2 {
 		t.Fatalf("language profiles: %+v", plan.Profiles)
 	}
 	anime := plan.Profiles[0]
-	if anime.Key != "1" || anime.Cutoff != 1 || len(anime.Languages) != 2 || !anime.Languages[0].Forced {
+	if anime.Key != "1" || anime.Cutoff != 1 || len(anime.Languages) != 2 || !anime.Languages[0].Forced || anime.Languages[0].HI || !anime.Languages[1].HI {
 		t.Fatalf("profile mapping: %+v", anime)
 	}
 	if len(plan.Profiles[1].Languages) != 0 || len(plan.Profiles[1].Unsupported) == 0 {
