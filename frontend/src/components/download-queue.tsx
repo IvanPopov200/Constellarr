@@ -77,13 +77,13 @@ function failureText(error: string) {
   return sentence(error)
 }
 
-function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job; rate?: number; held: boolean; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
+function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job; rate?: number; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
   const [pending, run] = useRowAction(job.id)
   const active = isActiveJob(job)
   const working = processing.includes(job.status)
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
-  const waiting = held && (job.status === 'queued' || job.status === 'downloading')
+  const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
   const stage = waiting ? { label: 'Held', tone: 'muted' as const } : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
   const notice = job.error ? failureText(job.error) : null
@@ -94,7 +94,7 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
       : working
         ? [job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing segments`]
         : waiting
-          ? ['downloads are paused']
+          ? [held]
           : job.status === 'paused'
             ? [`${percent}%`, job.pauseReason === 'manual' && 'by you']
             : active
@@ -206,7 +206,8 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const { can } = useAuth()
   const canWrite = can(accessPermissions.downloadsWrite)
   const rates = useTransferRates(jobs)
-  const held = usePolicy().snapshot?.effective.paused ?? false
+  const effective = usePolicy().snapshot?.effective
+  const held = !effective?.paused ? '' : effective.held ? 'waiting for disk space' : 'downloads are paused'
   const actions = { onRetry, onPause, onResume, onCancel }
   const row = (job: Job, inHistory?: boolean) => <UsenetRow key={job.id} job={job} rate={rates[job.id]} held={held} canWrite={canWrite} inHistory={inHistory} actions={actions} />
 

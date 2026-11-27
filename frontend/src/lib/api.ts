@@ -103,11 +103,23 @@ export type DownloadPolicyEffective = {
   reason: string
   limitBytesPerSecond: number
   nextChange?: string
+  // Set while downloads wait for disk space; reason then says how much is free and needed.
+  held?: boolean
 }
 
 export type DownloadPolicySnapshot = {
   config: DownloadPolicyConfig
   effective: DownloadPolicyEffective
+}
+
+export type DownloadStorageSettings = { retentionHours: number; reserveBytes: number }
+
+export type DownloadStorage = DownloadStorageSettings & {
+  directory: string
+  freeBytes: number
+  totalBytes: number
+  usedBytes: number
+  hold?: string
 }
 
 export class ApiError extends Error {}
@@ -215,6 +227,9 @@ export const api = {
     request<DownloadPolicySnapshot>('/downloads/policy', { signal }),
   saveDownloadPolicy: (config: DownloadPolicyConfig) =>
     request<DownloadPolicySnapshot>('/downloads/policy', { method: 'PUT', body: config }),
+  getDownloadStorage: (signal?: AbortSignal) => request<DownloadStorage>('/downloads/storage', { signal }),
+  saveDownloadStorage: (settings: DownloadStorageSettings) =>
+    request<DownloadStorage>('/downloads/storage', { method: 'PUT', body: settings }),
   pauseAllDownloads: () => request<DownloadPolicySnapshot>('/downloads/pause', { method: 'POST' }),
   resumeAllDownloads: () => request<DownloadPolicySnapshot>('/downloads/resume', { method: 'POST' }),
 }

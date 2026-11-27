@@ -1,5 +1,5 @@
 import { Loaded, SettingsForm } from '@/components/settings-document'
-import { movieSpec, musicSpec, newMusicFolderId, sourcesSpec, tvSpec, useResource, useSettingsDocument } from '@/components/settings-resources'
+import { movieSpec, musicSpec, need, newMusicFolderId, tvSpec, useResource, useSettingsDocument, type ResourceSpec } from '@/components/settings-resources'
 import { ChoiceSelect, ImportModeSelect, NamingTokens, RootFolders } from '@/components/settings-shared'
 import { StatusDot } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/checkbox'
@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { api, type DownloadStorage } from '@/lib/api'
+import { formatBytes } from '@/lib/format'
 
 const movieTokens = [
   { token: '{title}', label: 'Movie title' },
@@ -52,20 +54,57 @@ const availability = [
 
 const importHint = 'Hardlinks keep torrents seeding without using extra space.'
 
+const gib = 1024 ** 3
+
+type StorageDraft = { retentionHours: number | null; reserveGB: number | null }
+
+const storageSpec: ResourceSpec<DownloadStorage, StorageDraft> = {
+  load: signal => api.getDownloadStorage(signal),
+  toDraft: storage => ({ retentionHours: storage.retentionHours, reserveGB: Math.round((storage.reserveBytes / gib) * 10) / 10 }),
+  save: draft =>
+    api.saveDownloadStorage({
+      retentionHours: need(draft.retentionHours, 'Enter how many hours to keep finished downloads.', 'download-retention'),
+      reserveBytes: Math.round(need(draft.reserveGB, 'Enter how much free space downloads must leave.', 'download-reserve') * gib),
+    }),
+}
+
 // Settings › Storage & paths: where every library lives and how files are named, on one document with one save bar.
 export function StorageSettings({ canWrite }: { canWrite: boolean }) {
-  const sources = useResource(sourcesSpec)
+  const storage = useResource(storageSpec)
   const movie = useResource(movieSpec)
   const tv = useResource(tvSpec)
   const music = useResource(musicSpec)
-  const doc = useSettingsDocument([movie, tv, music])
+  const doc = useSettingsDocument([storage, movie, tv, music])
   const scheduleError = ['movie-poll', 'movie-search', 'tv-poll', 'tv-search'].map(doc.fieldError).find(Boolean)
 
   return (
     <SettingsForm doc={doc} canWrite={canWrite}>
       <SettingsSection title="Data folder" description="Keep this volume when updating.">
-        <Loaded resource={sources} rows={1}>
-          {(_, saved) => <p className="pt-0.5 font-mono text-[12.5px] break-all">{saved.storage.directory}</p>}
+        <Loaded resource={storage} rows={1}>
+          {(_, saved) => (
+            <div className="space-y-1.5">
+              <p className="pt-0.5 font-mono text-[12.5px] break-all">{saved.directory}</p>
+              <p className="figures text-[13px] text-muted-foreground">
+                Downloads use {formatBytes(saved.usedBytes)} · {formatBytes(saved.freeBytes)} free of {formatBytes(saved.totalBytes)}
+              </p>
+              {saved.hold && <StatusDot tone="warning" className="text-[13px]">Downloads paused: {saved.hold.replace(/^.*?: /, '')}</StatusDot>}
+            </div>
+          )}
+        </Loaded>
+      </SettingsSection>
+
+      <SettingsSection title="Downloads">
+        <Loaded resource={storage} rows={2}>
+          {draft => (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Keep finished downloads" htmlFor="download-retention" hint="Hours to keep working files after import; 0 removes them right away." error={doc.fieldError('download-retention')}>
+                <NumberInput id="download-retention" min={0} max={8760} suffix="h" value={draft.retentionHours} onChange={retentionHours => storage.set({ retentionHours })} />
+              </Field>
+              <Field label="Keep free" htmlFor="download-reserve" hint="Downloads pause instead of filling the disk." error={doc.fieldError('download-reserve')}>
+                <NumberInput id="download-reserve" min={0} max={1024} step={0.5} suffix="GB" value={draft.reserveGB} onChange={reserveGB => storage.set({ reserveGB })} />
+              </Field>
+            </div>
+          )}
         </Loaded>
       </SettingsSection>
 
