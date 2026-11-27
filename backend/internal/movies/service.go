@@ -337,12 +337,16 @@ func (s *Service) metadataClient(ctx context.Context) (*metadata.Client, error) 
 	return client, nil
 }
 
-func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string) (metadata.Title, error) {
+// lookup answers from the shared cache unless fresh, so adding a title just shown in search or a poster costs no request.
+func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string, fresh bool) (metadata.Title, error) {
 	client, err := metadata.New(cfg.MetadataURL, cfg.MetadataAPIKey)
 	if err != nil {
 		return metadata.Title{}, fmt.Errorf("movies: %w", err)
 	}
-	title, err := client.Fresh().Lookup(ctx, imdbID)
+	if fresh {
+		client = client.Fresh()
+	}
+	title, err := client.Lookup(ctx, imdbID)
 	if err != nil {
 		return metadata.Title{}, fmt.Errorf("movies: %w", err)
 	}
@@ -394,7 +398,7 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 	looked := false
 	switch {
 	case imdbID != "" && s.metadataConfigured(cfg):
-		title, err := s.lookup(ctx, cfg, imdbID)
+		title, err := s.lookup(ctx, cfg, imdbID, false)
 		if err != nil {
 			return Movie{}, err
 		}
@@ -930,7 +934,7 @@ func (s *Service) Refresh(ctx context.Context, id string) (Movie, error) {
 	if !s.metadataConfigured(cfg) {
 		return Movie{}, fmt.Errorf("movies: OMDb API key is not configured: %w", ErrNotConfigured)
 	}
-	title, err := s.lookup(ctx, cfg, movie.Metadata.IMDbID)
+	title, err := s.lookup(ctx, cfg, movie.Metadata.IMDbID, true)
 	if err != nil {
 		return Movie{}, err
 	}

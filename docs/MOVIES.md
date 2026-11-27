@@ -33,7 +33,8 @@ To stay within a free key's 1,000 daily requests, adding a movie counts as its f
 refresh. Scheduled refreshes then look up movies released in the last 90 days, upcoming,
 or undated once a day and the rest about once a week, with a fixed per-movie offset
 so a library imported at once does not fall due at once. Searches and title lookups
-are cached for an hour; Refresh metadata always asks OMDb. When OMDb reports its daily
+are cached for an hour, so adding a title just found costs no request; scheduled
+refreshes and Refresh metadata always ask OMDb. When OMDb reports its daily
 limit, lookups pause until 00:00 UTC and Connections shows when they resume.
 
 Reference behavior: [Radarr settings](https://wiki.servarr.com/radarr/settings)
