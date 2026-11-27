@@ -1145,8 +1145,9 @@ export function TVPage({ active }: { active: boolean }) {
           {activeTab === 'calendar' && <CalendarTab entries={calendar} error={calendarError} onRetry={() => void loadSetup()} onOpenSeries={openSeries} />}
         </div>
         <div {...panel('history')}>{activeTab === 'history' && <HistoryTab series={series} onOpenSeries={openSeries} />}</div>
+        {/* Profiles stay mounted so an unsaved draft survives a tab switch. */}
         <div {...panel('profiles')}>
-          {activeTab === 'profiles' && <QualityProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void loadSetup()} />}
+          {canReadSettings && <QualityProfilesTab profiles={profiles} canWrite={canWriteSettings} onChanged={() => void loadSetup()} />}
         </div>
       </>
     )

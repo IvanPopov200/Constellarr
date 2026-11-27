@@ -277,7 +277,12 @@ export function MoviesPage() {
             {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}
             {panel('upcoming', <UpcomingList movies={movies} onOpenMovie={openMovie} />)}
             {panel('activity', <ActivityList movies={movies} refreshKey={catalogVersion} onOpenMovie={openMovie} />)}
-            {panel('profiles', <QualityProfilesTab profiles={profiles} canWrite={can(accessPermissions.settingsWrite)} onChanged={() => void loadSettings()} />)}
+            {/* Profiles stay mounted so an unsaved draft survives a tab switch. */}
+            {canReadSettings && (
+              <div {...tabPanelProps('movies', 'profiles', activeTab === 'profiles')}>
+                <QualityProfilesTab profiles={profiles} canWrite={can(accessPermissions.settingsWrite)} onChanged={() => void loadSettings()} />
+              </div>
+            )}
             {panel('watchlists', <WatchlistsTab profiles={profiles} roots={roots} canWrite={can(accessPermissions.settingsWrite)} onCatalogChanged={() => void loadCatalog()} />)}
           </div>
         </>
