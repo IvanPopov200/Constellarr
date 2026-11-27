@@ -8,7 +8,7 @@ built-in Usenet queue. Jellyfin remains the player.
   first-season, latest-season, and unmonitored selection when adding a series.
 - Poster library, metadata filters and sorting, bulk edits, wanted episodes,
   an air-date calendar, and acquisition history. A failed download is recorded on
-  every episode the release covered; a series detail always carries an `episodes` list.
+  its episode, or once on the series for a multi-episode release; a series detail always carries an `episodes` list.
 - Shared quality profiles and scored release rules, interactive episode and season-pack
   searches, clear rejection reasons, and automatic RSS and scheduled acquisition.
 - Episode-aware imports, season folders, configurable naming, rename previews,

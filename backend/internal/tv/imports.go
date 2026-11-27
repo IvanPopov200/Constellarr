@@ -903,10 +903,12 @@ func (s *Service) failAcquisition(ctx context.Context, acquisition Acquisition, 
 	for _, id := range acquisition.EpisodeIDs {
 		_, _ = s.Store.PatchEpisode(ctx, id, map[string]any{"error": message})
 	}
-	// Each episode's activity shows the failure, as it shows imports.
-	for _, id := range acquisition.EpisodeIDs {
-		_ = s.Store.Event(ctx, acquisition.SeriesID, id, "download-failed", truncate("Download failed: "+message, maxTextRunes))
+	// A single episode's activity shows its failure; a pack records one series event instead of one per episode.
+	episodeID := ""
+	if len(acquisition.EpisodeIDs) == 1 {
+		episodeID = acquisition.EpisodeIDs[0]
 	}
+	_ = s.Store.Event(ctx, acquisition.SeriesID, episodeID, "download-failed", truncate("Download failed: "+message, maxTextRunes))
 	return nil
 }
 
