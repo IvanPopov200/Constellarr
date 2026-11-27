@@ -10,8 +10,9 @@ func sameMount(a, b string) (same, known bool) {
 	if unix.Statx(unix.AT_FDCWD, a, 0, unix.STATX_MNT_ID, &first) != nil || unix.Statx(unix.AT_FDCWD, b, 0, unix.STATX_MNT_ID, &second) != nil {
 		return false, false
 	}
+	// Kernels before 5.8 omit mount IDs, and device numbers cannot tell bind mounts apart.
 	if first.Mask&second.Mask&unix.STATX_MNT_ID == 0 {
-		return first.Dev_major == second.Dev_major && first.Dev_minor == second.Dev_minor, true
+		return false, false
 	}
 	return first.Mnt_id == second.Mnt_id, true
 }
