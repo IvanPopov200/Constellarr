@@ -199,7 +199,7 @@ export function BackupPanel() {
                 <NumberInput id="backup-retention" suffix="backups" min={1} max={200} value={draft.retentionCount} onChange={(retentionCount) => setDraft({ ...draft, retentionCount })} />
               </Field>
             </fieldset>
-            <p className="text-xs text-muted-foreground">Older manual and scheduled backups are removed beyond this count. Rollback copies are kept.</p>
+            <p className="text-xs text-muted-foreground">Older manual and scheduled backups are removed beyond this count. Rollback copies and imported archives are kept.</p>
           </SettingsSection>
           <SaveBar
             dirty={dirty}
