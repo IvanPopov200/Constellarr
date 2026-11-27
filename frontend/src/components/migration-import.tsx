@@ -101,7 +101,7 @@ export function MigrationImport() {
                   : 'Paused. Continue to pick up where the import stopped.'}
             </p>
           </div>
-          <ProgressBar value={running && handled === 0 ? null : percent} label="Import progress" tone={complete ? (totals.failed > 0 ? 'primary' : 'success') : 'primary'} />
+          <ProgressBar value={running && handled === 0 ? null : percent} label="Import progress" tone={complete && totals.failed + totals.skipped === 0 ? 'success' : 'primary'} />
           <p className="figures text-[13px] text-muted-foreground">
             {totals.done} imported · {totals.skipped} skipped · <span className={cn(totals.failed > 0 && 'text-destructive')}>{totals.failed} failed</span> · {totals.pending} left · {holdText}
           </p>
