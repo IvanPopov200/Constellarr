@@ -11,7 +11,7 @@ import (
 )
 
 func TestSafeErrorUsesOperationSnapshot(t *testing.T) {
-	used := Config{APIKey: "old-key", Usenet: usenet.Config{Username: "old-user", Password: "old-password"}}
+	used := Config{Indexers: []Indexer{{APIKey: "old-key"}}, Usenet: usenet.Config{Servers: []usenet.Server{{Username: "old-user", Password: "old-password"}}}}
 	message := safeError(errors.New("transfer failed for old-key with old-user/old-password"), used)
 	for _, secret := range []string{"old-key", "old-user", "old-password"} {
 		if strings.Contains(message, secret) {
@@ -24,14 +24,14 @@ func TestSafeErrorUsesOperationSnapshot(t *testing.T) {
 }
 
 func TestConfigSnapshotDuringRuntimeSwap(t *testing.T) {
-	manager := &Manager{cfg: Config{Usenet: usenet.Config{Password: "first"}}}
+	manager := &Manager{cfg: Config{Usenet: usenet.Config{Servers: []usenet.Server{{Password: "first"}}}}}
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				if cfg := manager.Config(); cfg.Usenet.Password == "" {
+				if cfg := manager.Config(); cfg.Usenet.Servers[0].Password == "" {
 					t.Error("Config returned an empty snapshot")
 					return
 				}
@@ -43,7 +43,7 @@ func TestConfigSnapshotDuringRuntimeSwap(t *testing.T) {
 		defer wg.Done()
 		for j := 0; j < 100; j++ {
 			manager.configMu.Lock()
-			manager.cfg.Usenet.Password = fmt.Sprintf("secret-%d", j)
+			manager.cfg.Usenet.Servers = []usenet.Server{{Password: fmt.Sprintf("secret-%d", j)}}
 			manager.configMu.Unlock()
 		}
 	}()

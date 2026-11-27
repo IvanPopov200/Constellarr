@@ -43,14 +43,22 @@ type Release struct {
 }
 
 type Error struct {
-	Op     string // call that failed: "test", "search", "movie", "tv", "rss", "tv rss", or "nzb"
-	Kind   string // stable category, for example "cross-origin redirect" or "invalid response"
-	Status int    // HTTP status code when the server answered
-	Code   int    // Newznab error code when the API returned an error envelope
+	Op         string        // call that failed: "test", "search", "movie", "tv", "rss", "tv rss", or "nzb"
+	Kind       string        // stable category, for example "cross-origin redirect" or "invalid response"
+	Status     int           // HTTP status code when the server answered
+	Code       int           // Newznab error code when the API returned an error envelope
+	RetryAfter time.Duration // server-requested wait when it reported a request limit
+}
+
+// RateLimited reports an HTTP 429 or a Newznab request or download limit (codes 429, 500 and 501).
+func (e *Error) RateLimited() bool {
+	return e.Kind == "rate limited"
 }
 
 func (e *Error) Error() string {
 	switch {
+	case e.RateLimited():
+		return "indexer " + e.Op + ": request limit reached"
 	case e.Code != 0:
 		return "indexer " + e.Op + ": API error " + strconv.Itoa(e.Code)
 	case e.Status != 0:
@@ -61,12 +69,14 @@ func (e *Error) Error() string {
 }
 
 type Client struct {
-	base   *url.URL
-	apiKey string
-	http   *http.Client
+	base       *url.URL
+	apiKey     string
+	categories []int
+	http       *http.Client
 }
 
-func New(baseURL, apiKey string) (*Client, error) {
+// New builds a Newznab client; categories, when given, replace the default movie (2000) and TV (5000) categories.
+func New(baseURL, apiKey string, categories ...int) (*Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Scheme == "" || base.Host == "" {
 		return nil, errors.New("indexer URL is not a valid absolute URL")
@@ -80,12 +90,30 @@ func New(baseURL, apiKey string) (*Client, error) {
 	if base.RawQuery != "" || base.Fragment != "" {
 		return nil, errors.New("indexer URL must not include a query or fragment")
 	}
-	client := &Client{base: base, apiKey: apiKey}
+	client := &Client{base: base, apiKey: apiKey, categories: categories}
 	client.http = &http.Client{
 		Timeout:       requestTimeout,
 		CheckRedirect: client.checkRedirect,
 	}
 	return client, nil
+}
+
+// Searches reports whether the configured categories include any in the 1000-wide group of base, such as 2000 for movies.
+func (c *Client) Searches(base int) bool {
+	return c.category(base) != ""
+}
+
+func (c *Client) category(base int) string {
+	if len(c.categories) == 0 {
+		return strconv.Itoa(base)
+	}
+	var picked []string
+	for _, category := range c.categories {
+		if category >= base && category < base+1000 {
+			picked = append(picked, strconv.Itoa(category))
+		}
+	}
+	return strings.Join(picked, ",")
 }
 
 func (c *Client) Test(ctx context.Context) error {
@@ -109,7 +137,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]Release, error) {
 	params := url.Values{
 		"t":        {"search"},
 		"q":        {query},
-		"cat":      {strconv.Itoa(movieCategory)},
+		"cat":      {c.category(movieCategory)},
 		"limit":    {strconv.Itoa(searchPageSize)},
 		"extended": {"1"},
 	}
@@ -139,7 +167,7 @@ func (c *Client) SearchMovie(ctx context.Context, imdbID, title string, year int
 	params := url.Values{
 		"t":      {"movie"},
 		"imdbid": {id},
-		"cat":    {strconv.Itoa(movieCategory)},
+		"cat":    {c.category(movieCategory)},
 	}
 	body, err := c.get(ctx, "movie", params, maxSearchBytes)
 	if err != nil {
@@ -169,7 +197,7 @@ func (c *Client) SearchTV(ctx context.Context, imdbID, title string, season, epi
 	params := url.Values{
 		"t":        {"tvsearch"},
 		"q":        {query},
-		"cat":      {strconv.Itoa(tvCategory)},
+		"cat":      {c.category(tvCategory)},
 		"limit":    {strconv.Itoa(searchPageSize)},
 		"extended": {"1"},
 	}
@@ -190,7 +218,7 @@ func (c *Client) SearchTV(ctx context.Context, imdbID, title string, season, epi
 func (c *Client) RSS(ctx context.Context) ([]Release, error) {
 	params := url.Values{
 		"t":        {"search"},
-		"cat":      {strconv.Itoa(movieCategory)},
+		"cat":      {c.category(movieCategory)},
 		"extended": {"1"},
 	}
 	body, err := c.get(ctx, "rss", params, maxSearchBytes)
@@ -204,7 +232,7 @@ func (c *Client) RSS(ctx context.Context) ([]Release, error) {
 func (c *Client) RSSTV(ctx context.Context) ([]Release, error) {
 	params := url.Values{
 		"t":        {"search"},
-		"cat":      {strconv.Itoa(tvCategory)},
+		"cat":      {c.category(tvCategory)},
 		"extended": {"1"},
 	}
 	body, err := c.get(ctx, "tv rss", params, maxSearchBytes)
@@ -227,7 +255,7 @@ func (c *Client) NZB(ctx context.Context, id string) ([]byte, error) {
 		return nil, &Error{Op: "nzb", Kind: "invalid response"}
 	}
 	if root == "error" {
-		return nil, &Error{Op: "nzb", Kind: "api", Code: errorCode(attrs)}
+		return nil, apiError("nzb", attrs)
 	}
 	if root != "nzb" {
 		return nil, &Error{Op: "nzb", Kind: "invalid response"}
@@ -272,6 +300,9 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, maxBytes
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, &Error{Op: op, Kind: "rate limited", Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, &Error{Op: op, Status: resp.StatusCode}
 	}
@@ -294,7 +325,7 @@ func parseSearch(body []byte, op string) ([]Release, error) {
 		return nil, &Error{Op: op, Kind: "invalid response"}
 	}
 	if root == "error" {
-		return nil, &Error{Op: op, Kind: "api", Code: errorCode(attrs)}
+		return nil, apiError(op, attrs)
 	}
 	if root != "rss" {
 		return nil, &Error{Op: op, Kind: "invalid response"}
@@ -329,9 +360,25 @@ func firstElement(body []byte) (string, map[string]string, error) {
 	}
 }
 
-func errorCode(attrs map[string]string) int {
+func apiError(op string, attrs map[string]string) *Error {
 	code, _ := strconv.Atoi(attrs["code"])
-	return code
+	kind := "api"
+	if code == 429 || code == 500 || code == 501 || strings.Contains(strings.ToLower(attrs["description"]), "limit") {
+		kind = "rate limited"
+	}
+	return &Error{Op: op, Kind: kind, Code: code}
+}
+
+// retryAfter accepts delta seconds or an HTTP date, the two forms RFC 9110 allows.
+func retryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 0
 }
 
 type rss struct {

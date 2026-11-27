@@ -22,16 +22,26 @@ const (
 	providerAttemptTimeout = 25 * time.Second
 	providerStallTimeout   = 25 * time.Second
 	testTimeout            = 30 * time.Second
-	MaxFallbackHosts       = 8
+	MaxConnections         = 100
 )
 
+// Server is one news server account. Backup accounts get no connections of their own and only serve articles the primaries lack.
+type Server struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	TLS         bool   `json:"tls"`
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	Connections int    `json:"connections"`
+	Backup      bool   `json:"backup"`
+	Enabled     bool   `json:"enabled"`
+}
+
 type Config struct {
-	Host          string
-	Port          int
-	Username      string
-	Password      string
-	Connections   int
-	FallbackHosts []string
+	// Servers are in priority order; missing articles fall through them in that order.
+	Servers []Server
 	// Limiter is shared runtime state and is never persisted in connection settings.
 	Limiter *rate.Limiter
 }
@@ -56,21 +66,15 @@ func tlsConfigFor(host string) *tls.Config {
 	return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: tlsRootCAs}
 }
 
-// Connectivity checks ignore the transfer policy so a pause cannot make them wait.
-func Test(ctx context.Context, cfg Config) error {
-	cfg.Limiter = nil
-	hosts, err := cfg.hosts()
-	if err != nil {
+// Test logs in to one server; it ignores the transfer policy so a pause cannot make it wait.
+func Test(ctx context.Context, server Server) error {
+	if err := server.Validate(); err != nil {
 		return err
 	}
-	for _, host := range hosts {
-		provider := providerFor(host, cfg)
-		tctx, cancel := context.WithTimeout(ctx, testTimeout)
-		res := nntppool.TestProvider(tctx, provider)
-		cancel()
-		if res.Err != nil {
-			return fmt.Errorf("usenet: %s: %w", host, sanitizeProviderError("", res.Err))
-		}
+	tctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	if res := nntppool.TestProvider(tctx, providerFor(server, nil)); res.Err != nil {
+		return fmt.Errorf("usenet: %s: %w", server.Host, sanitizeProviderError("", res.Err))
 	}
 	return nil
 }
@@ -80,9 +84,13 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if err != nil {
 		return Result{}, fmt.Errorf("usenet: %w", err)
 	}
-	hosts, err := cfg.hosts()
+	servers, primaries, err := cfg.active()
 	if err != nil {
 		return Result{}, err
+	}
+	hosts := make([]string, len(servers))
+	for i, server := range servers {
+		hosts[i] = server.Host
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("usenet: create download dir: %w", err)
@@ -107,7 +115,7 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 
 	jobCtx, jobCancel := context.WithCancel(ctx)
 	defer jobCancel()
-	clients, err := newClients(jobCtx, cfg, hosts)
+	clients, err := newClients(jobCtx, servers, cfg.Limiter)
 	if err != nil {
 		return Result{}, err
 	}
@@ -122,12 +130,13 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	taskCh := make(chan segmentTask)
 	resultCh := make(chan segmentResult)
 	var wg sync.WaitGroup
-	for i := 0; i < connectionCount(cfg); i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			worker(jobCtx, clients, cfg.Limiter, partsDir, cached, taskCh, resultCh)
-		}()
+	// Each primary gets workers for its own connections; a worker asks its own server first, then the rest in priority order.
+	for i := range primaries {
+		order := append([]*nntppool.Client{clients[i]}, clients[:i]...)
+		order = append(order, clients[i+1:]...)
+		for range connectionCount(servers[i]) {
+			wg.Go(func() { worker(jobCtx, order, cfg.Limiter, partsDir, cached, taskCh, resultCh) })
+		}
 	}
 	go func() {
 		defer close(taskCh)
@@ -239,11 +248,11 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 	return result, nil
 }
 
-// newClients gives each host its own lazy single-provider pool so configured host order is enforced here.
-func newClients(ctx context.Context, cfg Config, hosts []string) ([]*nntppool.Client, error) {
-	clients := make([]*nntppool.Client, 0, len(hosts))
-	for _, host := range hosts {
-		client, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(host, cfg)}, nntppool.WithStatProbe(false))
+// newClients gives each server its own lazy single-provider pool so priority order is enforced here.
+func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter) ([]*nntppool.Client, error) {
+	clients := make([]*nntppool.Client, 0, len(servers))
+	for _, server := range servers {
+		client, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter)}, nntppool.WithStatProbe(false))
 		if err != nil {
 			closeClients(clients)
 			return nil, fmt.Errorf("usenet: %w", err)
@@ -259,30 +268,31 @@ func closeClients(clients []*nntppool.Client) {
 	}
 }
 
-func providerFor(host string, cfg Config) nntppool.Provider {
+func providerFor(server Server, limiter *rate.Limiter) nntppool.Provider {
 	provider := nntppool.Provider{
-		Name:           host,
-		Host:           net.JoinHostPort(host, strconv.Itoa(cfg.Port)),
-		TLSConfig:      tlsConfigFor(host),
-		Auth:           nntppool.Auth{Username: cfg.Username, Password: cfg.Password},
-		Connections:    connectionCount(cfg),
+		Name:           server.Host,
+		Host:           net.JoinHostPort(server.Host, strconv.Itoa(server.Port)),
+		Auth:           nntppool.Auth{Username: server.Username, Password: server.Password},
+		Connections:    connectionCount(server),
 		SkipPing:       true,
 		AttemptTimeout: providerAttemptTimeout,
 		StallTimeout:   providerStallTimeout,
 		UserAgent:      "Constellarr",
 	}
-	if cfg.Limiter != nil {
+	if server.TLS {
+		provider.TLSConfig = tlsConfigFor(server.Host)
+	}
+	if limiter != nil {
 		// Queue and token waits use no short wall-clock budget; socket stalls remain bounded.
 		provider.AttemptTimeout = 365 * 24 * time.Hour
-		provider.Factory = dialFactory(host, cfg)
+		provider.Factory = dialFactory(server, limiter)
 	}
 	return provider
 }
 
-// dialFactory returns a verified-TLS dialer that routes reads through the shared transfer limiter.
-func dialFactory(host string, cfg Config) nntppool.ConnFactory {
-	address := net.JoinHostPort(host, strconv.Itoa(cfg.Port))
-	limiter := cfg.Limiter
+// dialFactory returns a dialer, verified-TLS when enabled, that routes reads through the shared transfer limiter.
+func dialFactory(server Server, limiter *rate.Limiter) nntppool.ConnFactory {
+	address := net.JoinHostPort(server.Host, strconv.Itoa(server.Port))
 	return func(ctx context.Context) (net.Conn, error) {
 		// Bound dial and handshake so a silent server cannot pin a connection slot forever.
 		dialCtx, cancel := context.WithTimeout(ctx, providerAttemptTimeout)
@@ -291,7 +301,10 @@ func dialFactory(host string, cfg Config) nntppool.ConnFactory {
 		if err != nil {
 			return nil, err
 		}
-		conn := tls.Client(raw, tlsConfigFor(host))
+		if !server.TLS {
+			return newLimitedConn(ctx, raw, limiter), nil
+		}
+		conn := tls.Client(raw, tlsConfigFor(server.Host))
 		if err := conn.HandshakeContext(dialCtx); err != nil {
 			_ = raw.Close()
 			return nil, err
@@ -300,41 +313,49 @@ func dialFactory(host string, cfg Config) nntppool.ConnFactory {
 	}
 }
 
-func connectionCount(cfg Config) int {
-	if cfg.Connections < 1 {
-		return 1
-	}
-	if cfg.Connections > 32 {
-		return 32
-	}
-	return cfg.Connections
+func connectionCount(server Server) int {
+	return min(max(server.Connections, 1), MaxConnections)
 }
 
-func (c Config) hosts() ([]string, error) {
-	host, err := ValidateHost(c.Host)
-	if err != nil {
-		return nil, err
-	}
-	if c.Port < 1 || c.Port > 65535 {
-		return nil, fmt.Errorf("usenet: port %d is out of range", c.Port)
-	}
-	if c.Username != "" && c.Password == "" {
-		return nil, errors.New("usenet: password is required when a username is set")
-	}
-	hosts := []string{host}
-	seen := map[string]bool{strings.ToLower(host): true}
-	for _, raw := range c.FallbackHosts {
-		fallback, err := ValidateHost(raw)
-		if err != nil || seen[strings.ToLower(fallback)] {
+// active returns the enabled servers, primaries first, each group in priority order, and how many are primaries.
+func (c Config) active() ([]Server, int, error) {
+	var primaries, backups []Server
+	for _, server := range c.Servers {
+		if !server.Enabled {
 			continue
 		}
-		if len(hosts) > MaxFallbackHosts {
-			return nil, fmt.Errorf("usenet: at most %d fallback hosts are supported", MaxFallbackHosts)
+		if err := server.Validate(); err != nil {
+			return nil, 0, err
 		}
-		seen[strings.ToLower(fallback)] = true
-		hosts = append(hosts, fallback)
+		if server.Backup {
+			backups = append(backups, server)
+		} else {
+			primaries = append(primaries, server)
+		}
 	}
-	return hosts, nil
+	if len(primaries) == 0 && len(backups) > 0 {
+		return nil, 0, errors.New("usenet: every enabled server is a backup; turn one into a primary server")
+	}
+	if len(primaries) == 0 {
+		return nil, 0, errors.New("usenet: no news server is enabled")
+	}
+	return append(primaries, backups...), len(primaries), nil
+}
+
+func (s Server) Validate() error {
+	if _, err := ValidateHost(s.Host); err != nil {
+		return err
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		return fmt.Errorf("usenet: port %d is out of range", s.Port)
+	}
+	if s.Connections < 1 || s.Connections > MaxConnections {
+		return fmt.Errorf("usenet: connections must be between 1 and %d", MaxConnections)
+	}
+	if s.Username != "" && s.Password == "" {
+		return errors.New("usenet: password is required when a username is set")
+	}
+	return nil
 }
 
 func ValidateHost(host string) (string, error) {

@@ -264,7 +264,7 @@ func TestManagerGlobalHoldStopsActiveUsenetJob(t *testing.T) {
 
 	manager, err := downloads.New(ctx, pool, downloads.Config{
 		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: t.TempDir(),
-		Usenet: usenet.Config{Host: "127.0.0.1", Port: port, Username: "user", Password: "secret", Connections: 1},
+		Usenet: usenet.Config{Servers: []usenet.Server{{Host: "127.0.0.1", Port: port, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -305,7 +305,7 @@ func TestManagerCancelStopsActiveUsenetJob(t *testing.T) {
 	directory := t.TempDir()
 	manager, err := downloads.New(ctx, pool, downloads.Config{
 		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: directory,
-		Usenet: usenet.Config{Host: "127.0.0.1", Port: port, Username: "user", Password: "secret", Connections: 1},
+		Usenet: usenet.Config{Servers: []usenet.Server{{Host: "127.0.0.1", Port: port, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

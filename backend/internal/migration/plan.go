@@ -175,7 +175,7 @@ type NamingPlan struct {
 	Unsupported []string `json:"unsupported,omitempty"`
 }
 
-// IndexerPlan is one NZB indexer candidate; the apply request selects exactly one.
+// IndexerPlan is one NZB indexer; every one is imported in priority order.
 type IndexerPlan struct {
 	Key       string `json:"key"`
 	Source    App    `json:"source"`
@@ -184,10 +184,12 @@ type IndexerPlan struct {
 	APIKeySet bool   `json:"apiKeySet"`
 }
 
-// UsenetPlan is one news server candidate; the apply request selects a primary and optional fallbacks.
+// UsenetPlan is one news server; every one is imported in priority order, keeping its primary or backup role.
 type UsenetPlan struct {
 	Key         string   `json:"key"`
 	Source      App      `json:"source"`
+	Name        string   `json:"name"`
+	Backup      bool     `json:"backup"`
 	Host        string   `json:"host"`
 	Port        int      `json:"port"`
 	UsernameSet bool     `json:"usernameSet"`
@@ -538,12 +540,6 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 		}
 	}
 	plan.Counts = planCounts(plan, found)
-	if len(plan.Indexers) > 1 {
-		plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d NZB indexers are available; select one in the wizard", len(plan.Indexers)))
-	}
-	if len(plan.UsenetSources) > 1 {
-		plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d news servers are available; select a primary and compatible fallbacks in the wizard", len(plan.UsenetSources)))
-	}
 	plan.Unsupported = append(plan.Unsupported,
 		Unsupported{Area: "general", Detail: "download history, queue state, and manual import records are not migrated"},
 		Unsupported{Area: "general", Detail: "source applications stay unchanged and keep working alongside Constellarr"},
