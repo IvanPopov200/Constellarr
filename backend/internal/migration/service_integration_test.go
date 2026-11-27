@@ -742,7 +742,8 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sources) != 1 || sources[0].Name != "Prowlarr: Public tracker" || !strings.HasSuffix(sources[0].URL, "/2/api") {
+	// A null category list blanked the torrent settings page, so an imported source must carry an empty list.
+	if len(sources) != 1 || sources[0].Name != "Prowlarr: Public tracker" || !strings.HasSuffix(sources[0].URL, "/2/api") || sources[0].Categories == nil {
 		t.Fatalf("torznab sources: %+v", sources)
 	}
 	torrentSettings := env.torrents.Settings()
