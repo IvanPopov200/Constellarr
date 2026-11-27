@@ -68,6 +68,7 @@ type Effective struct {
 	Reason              string     `json:"reason"`
 	LimitBytesPerSecond int64      `json:"limitBytesPerSecond"`
 	NextChange          *time.Time `json:"nextChange,omitempty"`
+	Held                bool       `json:"held,omitempty"`
 }
 
 type Snapshot struct {

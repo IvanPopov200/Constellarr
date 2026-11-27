@@ -134,6 +134,7 @@ func (s *Service) importCompleted(ctx context.Context, cfg Config, album Album, 
 		if err := s.Store.SaveAcquisition(ctx, acquisition); err != nil {
 			return err
 		}
+		s.Downloads.Tidy()
 		_ = s.Store.Event(ctx, saved.ID, saved.ArtistID, "imported", fmt.Sprintf("Imported %d file(s)", len(saved.Files)))
 		imported = 1
 		return nil

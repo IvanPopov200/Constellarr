@@ -34,6 +34,8 @@ type Config struct {
 	FallbackHosts []string
 	// Limiter is shared runtime state and is never persisted in connection settings.
 	Limiter *rate.Limiter
+	// Preflight runs with the NZB's total size before the transfer and before assembly; an error stops the download.
+	Preflight func(totalBytes int64) error
 }
 
 type Progress struct {
@@ -104,6 +106,9 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		}
 	}
 	emit(onProgress, state.snapshot())
+	if err := preflight(cfg, state.totalBytes); err != nil {
+		return Result{}, err
+	}
 
 	jobCtx, jobCancel := context.WithCancel(ctx)
 	defer jobCancel()
@@ -198,6 +203,9 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		return Result{MissingSegments: state.missing}, fmt.Errorf("usenet: none of the %d segments could be downloaded", state.totalSegments)
 	}
 
+	if err := preflight(cfg, state.totalBytes); err != nil {
+		return Result{MissingSegments: state.missing}, err
+	}
 	result, err := assembleAll(dir, partsDir, states, state)
 	if err != nil {
 		return result, err
@@ -206,6 +214,13 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		return result, fmt.Errorf("usenet: %d of %d segments failed: %w", state.missing, state.totalSegments, providerErr(hosts, hardErr))
 	}
 	return result, nil
+}
+
+func preflight(cfg Config, totalBytes int64) error {
+	if cfg.Preflight == nil {
+		return nil
+	}
+	return cfg.Preflight(totalBytes)
 }
 
 func assembleAll(dir, partsDir string, states []*fileState, state *progressState) (Result, error) {

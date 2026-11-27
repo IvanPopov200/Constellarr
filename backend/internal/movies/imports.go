@@ -340,6 +340,7 @@ func (s *Service) importJob(ctx context.Context, cfg Config, movie Movie, job do
 	}); err != nil {
 		return Movie{}, nil, err
 	}
+	s.Downloads.Tidy()
 	return saved, paths, nil
 }
 

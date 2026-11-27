@@ -93,6 +93,13 @@ type Manager struct {
 	controlsMu sync.Mutex
 	controls   map[string]*jobControl
 
+	wake      chan struct{}
+	spaceMu   sync.Mutex
+	spaceHold string
+	spaceJob  string
+	spaceNeed int64
+	usedBytes int64
+
 	started  atomic.Bool
 	cancelMu sync.Mutex
 	cancel   context.CancelFunc
@@ -130,7 +137,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{pool: pool, root: root, policy: policy, cfg: cfg, indexer: client, controls: map[string]*jobControl{}}, nil
+	return &Manager{pool: pool, root: root, policy: policy, cfg: cfg, indexer: client, controls: map[string]*jobControl{}, wake: make(chan struct{}, 1)}, nil
 }
 
 func (m *Manager) Start(ctx context.Context) {
@@ -144,7 +151,7 @@ func (m *Manager) Start(ctx context.Context) {
 	m.cancelMu.Lock()
 	m.cancel = cancel
 	m.cancelMu.Unlock()
-	m.workers.Add(3)
+	m.workers.Add(4)
 	go func() {
 		defer m.workers.Done()
 		m.policy.Run(runCtx)
@@ -156,6 +163,10 @@ func (m *Manager) Start(ctx context.Context) {
 	go func() {
 		defer m.workers.Done()
 		m.coordinate(runCtx)
+	}()
+	go func() {
+		defer m.workers.Done()
+		m.tidy(runCtx)
 	}()
 }
 
@@ -494,6 +505,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		m.recordFailure(session, job.ID, "Usenet source is not configured")
 		return
 	}
+	workspace, _ := m.jobDir(job.ID, "")
 	inputDir, ok := m.jobDir(job.ID, "input")
 	if !ok {
 		m.recordFailure(session, job.ID, "download directory is invalid")
@@ -502,6 +514,11 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 	if err := os.MkdirAll(inputDir, 0o700); err != nil {
 		m.recordFailure(session, job.ID, "download directory could not be created")
 		return
+	}
+	var size int64
+	cfg.Usenet.Preflight = func(total int64) error {
+		size = total
+		return m.checkSpace(jobCtx, workspace, total)
 	}
 	progress := &progressWriter{manager: m, session: session, id: job.ID}
 	result, err := usenet.Download(jobCtx, nzb, inputDir, cfg.Usenet, progress.report)
@@ -514,12 +531,17 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			m.stopForControl(session, job.ID, control)
 			return
 		}
-		m.recordFailure(session, job.ID, safeError(err, cfg))
+		if !m.waitForSpace(session, job.ID, workspace, size, err) {
+			m.recordFailure(session, job.ID, safeError(err, cfg))
+		}
 		return
 	}
 	outputDir, ok := m.jobDir(job.ID, "output")
 	if !ok {
 		m.recordFailure(session, job.ID, "download directory is invalid")
+		return
+	}
+	if m.waitForSpace(session, job.ID, workspace, size, m.checkSpace(jobCtx, workspace, size)) {
 		return
 	}
 	files, err := media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, func(stage string) {
@@ -540,7 +562,9 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			m.stopForControl(session, job.ID, control)
 			return
 		}
-		m.recordFailure(session, job.ID, safeError(err, cfg))
+		if !m.waitForSpace(session, job.ID, workspace, size, err) {
+			m.recordFailure(session, job.ID, safeError(err, cfg))
+		}
 		return
 	}
 	outputs, err := outputFiles(job.ID, outputDir, files)
@@ -552,6 +576,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 	if err := m.complete(session.ctx, session.conn, job.ID, outputs); err != nil && !errors.Is(err, ErrConflict) {
 		session.fail()
 	}
+	m.Tidy()
 }
 
 func (m *Manager) stopForControl(session *lockSession, id string, control *jobControl) {

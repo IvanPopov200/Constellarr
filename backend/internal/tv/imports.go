@@ -547,6 +547,7 @@ func (s *Service) importJob(ctx context.Context, cfg Config, series Series, job 
 		}); err != nil {
 			return Series{}, nil, nil, err
 		}
+		s.Downloads.Tidy()
 	}
 	if err := s.patchSeriesError(ctx, series.ID, ""); err != nil {
 		return Series{}, nil, nil, err
