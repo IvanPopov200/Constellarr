@@ -15,6 +15,7 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { StatusLabel } from '@/components/ui/status'
 import { libraryHref, providerLink } from '@/components/requests-media'
+import { monitorModes } from '@/components/tv-shared'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import {
@@ -39,15 +40,6 @@ type Props = {
   permissions: Permissions
   onClose: () => void
   onChanged: () => void
-}
-
-const monitorModes: Record<string, string> = {
-  all: 'All episodes',
-  future: 'Future episodes',
-  missing: 'Missing episodes',
-  existing: 'Existing episodes',
-  first: 'First episode',
-  latest: 'Latest episode',
 }
 
 const events: Record<string, { label: string; dot: string }> = {
@@ -336,14 +328,14 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
                 <Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} placeholder="Optional" />
               </Field>
             </div>
-            <Switch id="approve-monitored" label="Monitor and download" description={monitored ? undefined : 'The title is added but nothing is searched.'} checked={monitored} onChange={setMonitored} />
+            <Switch id="approve-monitored" label="Monitor" description={monitored ? 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.' : 'The title is added but nothing is searched.'} checked={monitored} onChange={setMonitored} />
             {request.mediaType === 'tv' && monitored && (
               <Field label="Episodes">
                 <Select value={monitorMode} onChange={(event) => setMonitorMode(event.target.value)} className="sm:w-64">
                   <option value="">Library default</option>
-                  {Object.entries(monitorModes).map(([mode, label]) => (
-                    <option key={mode} value={mode}>
-                      {label}
+                  {monitorModes.filter((mode) => mode.value !== 'none').map((mode) => (
+                    <option key={mode.value} value={mode.value}>
+                      {mode.label}
                     </option>
                   ))}
                 </Select>
