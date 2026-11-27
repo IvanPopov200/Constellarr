@@ -73,7 +73,7 @@ export function MigrationPage() {
         <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('apply')}>Continue import</Button>}>
           An import still has items left. Continue it before you finish the migration.
         </Callout>
-      ) : held > 0 && step !== 'verify' && step !== 'finish' && (
+      ) : held > 0 && !importing && step !== 'verify' && step !== 'finish' && (
         <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('verify')}>Verify and finish</Button>}>
           {held} migrated {held === 1 ? 'item is' : 'items are'} held from automatic search, and subtitle searches are paused, until you finish the migration.
         </Callout>

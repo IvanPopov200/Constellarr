@@ -996,3 +996,15 @@ func TestConnectionValidation(t *testing.T) {
 		t.Fatalf("transmission without auth is valid: %v", err)
 	}
 }
+
+func TestItemMessagesDropWrappingPrefixes(t *testing.T) {
+	for raw, want := range map[string]string{
+		"invalid movie request: library: unusable source file: the file a.mkv is not present": "The file a.mkv is not present.",
+		"movies: metadata lookup: title was not found":                                        "Metadata lookup: title was not found.",
+		"invalid migration request: invalid migration request: x":                             "X.",
+	} {
+		if got := sentence(trimSentinels(raw)); got != want {
+			t.Errorf("%q = %q, want %q", raw, got, want)
+		}
+	}
+}

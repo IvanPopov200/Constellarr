@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,8 @@ var (
 		library.ErrSource, library.ErrUnsafe,
 	}
 )
+
+var packagePrefix = regexp.MustCompile(`^(migration|movies|tv|music|metadata|library|subtitles|torrents|downloads): `)
 
 const (
 	defaultPlanTTL     = 30 * time.Minute
@@ -229,14 +232,18 @@ func respond(w http.ResponseWriter, status int, body any, err error) {
 	writeJSON(w, status, map[string]string{"error": sentence(trimSentinels(err.Error()))})
 }
 
-// trimSentinels drops the "invalid migration request: " style prefixes that error wrapping adds.
+// trimSentinels drops the "invalid migration request: " and "movies: " style prefixes that error wrapping adds.
 func trimSentinels(message string) string {
-	for _, sentinel := range sentinels {
-		if message != sentinel.Error() {
-			message = strings.TrimPrefix(message, sentinel.Error()+": ")
+	for {
+		trimmed := packagePrefix.ReplaceAllString(message, "")
+		for _, sentinel := range sentinels {
+			trimmed = strings.TrimPrefix(trimmed, sentinel.Error()+": ")
 		}
+		if trimmed == message || trimmed == "" {
+			return message
+		}
+		message = trimmed
 	}
-	return message
 }
 
 // sentence capitalizes a message and ends it with a period for display.
