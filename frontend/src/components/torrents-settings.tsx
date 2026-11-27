@@ -261,6 +261,8 @@ export function TorrentSettingsCard({ sources, sourcesError, canWrite, onSources
         privateSeedRatioLimit: draft.privateSeedRatioLimit ?? base.privateSeedRatioLimit,
         privateSeedTimeLimitMinutes: draft.privateSeedDays === null ? base.privateSeedTimeLimitMinutes : toMinutes(draft.privateSeedDays),
       })
+      // The poll keeps the pre-save values until its next run; replacing them stops the form reverting.
+      settings.setData(saved)
       setBase(saved)
       setDraft(draftOf(saved))
       setAttempted(false)
