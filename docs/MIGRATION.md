@@ -53,8 +53,10 @@ duplicate catalog entries, profiles, torrent jobs, or subtitle profiles.
 - Torrents (Transmission): bandwidth limits, queue size, DHT/PEX, and seeding
   limits are applied to public torrents; private torrents keep Constellarr's
   private-tracker rule. A torrent's own Transmission ratio or idle limit becomes its
-  own seed ratio or seed time, and Transmission's private flag keeps it off DHT and
-  PEX. Torrents are imported paused with their magnet link, and
+  own seed ratio or seed time (Transmission's per-torrent "unlimited" becomes the
+  largest limit, ratio 1000 or 365 days), and Transmission's private flag keeps it
+  off DHT and PEX. Running the import again only fills in limits a torrent does not
+  have yet, so limits changed in Constellarr are kept. Torrents are imported paused with their magnet link, and
   existing data is hard-linked into the torrent job directory only after every
   file verifies by name and size; otherwise the item asks for an explicit
   redownload instead of silently losing progress.
