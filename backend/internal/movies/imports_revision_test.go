@@ -362,7 +362,7 @@ func TestFinishedDownloadImportsWithoutWaitingForTheTick(t *testing.T) {
 	ctx := context.Background()
 	indexer := indexerServer(t, map[string][]releaseFixture{"": {{title: "Prompt Film 2018 1080p BluRay x264-GRP", guid: "rel-prompt", size: 2 << 30}}})
 	env := newTestEnv(t, indexer.URL)
-	if err := env.manager.AddServer(ctx, usenet.Server{Host: "127.0.0.1", Port: nntpServer(t, []byte("prompt-film-bytes")), Connections: 1, Enabled: true}); err != nil {
+	if _, err := env.manager.AddServer(ctx, usenet.Server{Host: "127.0.0.1", Port: nntpServer(t, []byte("prompt-film-bytes")), Connections: 1, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	importState := func(jobID string) string {

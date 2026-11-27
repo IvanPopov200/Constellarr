@@ -322,9 +322,10 @@ type arrEpisodeFile struct {
 
 // arrEpisode links Sonarr's episode numbers to the file that holds them, including specials and anime or daily series.
 type arrEpisode struct {
-	SeasonNumber  int `json:"seasonNumber"`
-	EpisodeNumber int `json:"episodeNumber"`
-	EpisodeFileID int `json:"episodeFileId"`
+	SeasonNumber  int  `json:"seasonNumber"`
+	EpisodeNumber int  `json:"episodeNumber"`
+	EpisodeFileID int  `json:"episodeFileId"`
+	Monitored     bool `json:"monitored"`
 }
 
 // arrSeriesFiles is one series' files and the episodes that point at them.
@@ -421,11 +422,11 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api/v3/series", headers, nil, &series); err != nil {
 		return snapshot{}, err
 	}
-	files, missingFiles := s.seriesEpisodeFiles(ctx, connection, headers, series)
+	files, missingFiles := s.seriesEpisodes(ctx, connection, headers, series)
 	labels := tagLabels(tags)
 	out := snapshot{Versions: map[App]string{AppSonarr: status.Version}}
 	if missingFiles > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episode files for %d series could not be read; those series are imported without files and are left unmonitored when you finish", missingFiles))
+		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episodes for %d series could not be read; those series are imported without files or episode monitoring and are left unmonitored when you finish", missingFiles))
 	}
 	for _, root := range roots {
 		out.Roots = append(out.Roots, RootPlan{Source: AppSonarr, Media: MediaTV, Path: root.Path, Accessible: root.Accessible})
@@ -440,20 +441,17 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 			ProfileKey: profileKey(AppSonarr, show.QualityProfileID), RootPath: show.RootFolderPath,
 			Plot: show.Overview, Poster: posterURL(show.Images),
 		}
-		for _, season := range show.Seasons {
-			if season.SeasonNumber > 0 && !season.Monitored {
-				item.UnmonitoredSeasons = append(item.UnmonitoredSeasons, season.SeasonNumber)
-			}
-		}
 		if seriesType := strings.ToLower(show.SeriesType); seriesType == "anime" || seriesType == "daily" {
 			out.Unsupported = append(out.Unsupported, Unsupported{Area: "series", Detail: fmt.Sprintf("%s is a Sonarr %s series; its files are registered by Sonarr's season and episode numbers, but Constellarr searches new episodes by season and episode only, so check them after the migration", show.Title, seriesType)})
 		}
 		listing, read := files[show.ID]
-		if !read && show.Statistics.EpisodeFileCount > 0 {
+		if !read {
 			item.Owned = []string{"*"}
 		}
 		byFile := map[int][]arrEpisode{}
+		item.Episodes = make(map[string]bool, len(listing.episodes))
 		for _, episode := range listing.episodes {
+			item.Episodes[fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber)] = episode.Monitored
 			if episode.EpisodeFileID > 0 {
 				byFile[episode.EpisodeFileID] = append(byFile[episode.EpisodeFileID], episode)
 				item.Owned = append(item.Owned, fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber))
@@ -516,24 +514,21 @@ func (s *Service) arrDecisionLimits(ctx context.Context, connection Connection, 
 	return out
 }
 
-// seriesEpisodeFiles reads per-series files and episodes; Sonarr rejects the bulk endpoints without a series id.
-func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int]arrSeriesFiles, int) {
+// seriesEpisodes reads per-series episodes and files; Sonarr rejects the bulk endpoints without a series id.
+func (s *Service) seriesEpisodes(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int]arrSeriesFiles, int) {
 	bySeries := make(map[int]arrSeriesFiles, len(series))
 	missing := 0
 	var mu sync.Mutex
 	var group sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for _, show := range series {
-		if show.Statistics.EpisodeFileCount == 0 {
-			continue
-		}
 		group.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			var listing arrSeriesFiles
-			err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &listing.files)
-			if err == nil {
-				err = s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episode?seriesId=%d", show.ID), headers, nil, &listing.episodes)
+			err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episode?seriesId=%d", show.ID), headers, nil, &listing.episodes)
+			if err == nil && show.Statistics.EpisodeFileCount > 0 {
+				err = s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &listing.files)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -737,30 +732,29 @@ func sortQualities(qualities []string) {
 
 type bazarrSettings struct {
 	General struct {
-		SingleLanguage    bool     `json:"single_language"`
-		LanguageEquals    []string `json:"language_equals"`
-		AdaptiveSearching bool     `json:"adaptive_searching"`
-		MinimumScore      int      `json:"minimum_score"`
-		MinimumScoreMovie int      `json:"minimum_score_movie"`
-		UpgradeSubs       bool     `json:"upgrade_subs"`
-		UpgradeFrequency  int      `json:"upgrade_frequency"`
-		DaysToUpgradeSubs int      `json:"days_to_upgrade_subs"`
-		EnabledProviders  []string `json:"enabled_providers"`
-		PathMappings      []string `json:"path_mappings"`
-		PathMappingsMovie []string `json:"path_mappings_movie"`
-		SerieProfile      string   `json:"serie_default_profile"`
-		MovieProfile      string   `json:"movie_default_profile"`
-		WantedSearchHours int      `json:"wanted_search_frequency"`
-		WantedMovieHours  int      `json:"wanted_search_frequency_movie"`
+		SingleLanguage    bool         `json:"single_language"`
+		LanguageEquals    []string     `json:"language_equals"`
+		AdaptiveSearching bool         `json:"adaptive_searching"`
+		MinimumScore      int          `json:"minimum_score"`
+		MinimumScoreMovie int          `json:"minimum_score_movie"`
+		UpgradeSubs       bool         `json:"upgrade_subs"`
+		UpgradeFrequency  int          `json:"upgrade_frequency"`
+		DaysToUpgradeSubs int          `json:"days_to_upgrade_subs"`
+		EnabledProviders  []string     `json:"enabled_providers"`
+		SerieProfile      bazarrScalar `json:"serie_default_profile"`
+		MovieProfile      bazarrScalar `json:"movie_default_profile"`
+		WantedSearchHours int          `json:"wanted_search_frequency"`
+		WantedMovieHours  int          `json:"wanted_search_frequency_movie"`
 	} `json:"general"`
 	Subsync struct {
-		UseSubsync       bool `json:"use_subsync"`
-		UseSubsyncMovie  bool `json:"use_subsync_movie"`
-		MaxOffsetSeconds int  `json:"max_offset_seconds"`
-		Threshold        int  `json:"subsync_threshold"`
-		MovieThreshold   int  `json:"subsync_movie_threshold"`
-		NoFixFramerate   bool `json:"no_fix_framerate"`
-		GSS              bool `json:"gss"`
+		UseSubsync        bool `json:"use_subsync"`
+		UseThreshold      bool `json:"use_subsync_threshold"`
+		UseMovieThreshold bool `json:"use_subsync_movie_threshold"`
+		MaxOffsetSeconds  int  `json:"max_offset_seconds"`
+		Threshold         int  `json:"subsync_threshold"`
+		MovieThreshold    int  `json:"subsync_movie_threshold"`
+		NoFixFramerate    bool `json:"no_fix_framerate"`
+		GSS               bool `json:"gss"`
 	} `json:"subsync"`
 	OpenSubtitlesCom struct {
 		Username       string `json:"username"`
@@ -771,17 +765,46 @@ type bazarrSettings struct {
 	} `json:"opensubtitlescom"`
 }
 
+// bazarrProfile's cutoff is the id of the item that ends searching, or bazarrAnyLanguage, or null for every item.
 type bazarrProfile struct {
-	ProfileID      string   `json:"profileId"`
-	Name           string   `json:"name"`
-	Cutoff         string   `json:"cutoff"`
-	MustContain    []string `json:"mustContain"`
-	MustNotContain []string `json:"mustNotContain"`
+	ProfileID      bazarrScalar `json:"profileId"`
+	Name           string       `json:"name"`
+	Cutoff         bazarrScalar `json:"cutoff"`
+	MustContain    []string     `json:"mustContain"`
+	MustNotContain []string     `json:"mustNotContain"`
 	Items          []struct {
-		Language string `json:"language"`
-		Forced   bool   `json:"forced"`
-		HI       bool   `json:"hi"`
+		ID       bazarrScalar `json:"id"`
+		Language string       `json:"language"`
+		Forced   bazarrScalar `json:"forced"`
+		HI       bazarrScalar `json:"hi"`
 	} `json:"items"`
+}
+
+const bazarrAnyLanguage = "65535"
+
+// bazarrScalar reads Bazarr's loosely typed values: numbers, strings, null, and "True"/"False" booleans.
+type bazarrScalar string
+
+func (v *bazarrScalar) UnmarshalJSON(data []byte) error {
+	var value any
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	switch value := value.(type) {
+	case nil:
+		*v = ""
+	case string:
+		*v = bazarrScalar(strings.TrimSpace(value))
+	case float64, bool:
+		*v = bazarrScalar(data)
+	default:
+		return errors.New("bazarr: expected a single value")
+	}
+	return nil
+}
+
+func (v bazarrScalar) on() bool {
+	return strings.EqualFold(string(v), "true")
 }
 
 // discoverBazarr reads languages, profiles, scoring, sync limits, and the OpenSubtitles account.
@@ -806,6 +829,10 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 	var profiles []bazarrProfile
 	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api/system/languages/profiles", headers, nil, &profiles); err != nil {
 		// Older Bazarr builds have no profile endpoint; enabled languages still describe the intent.
+		var upstream *upstreamError
+		if !errors.As(err, &upstream) || upstream.status != http.StatusNotFound {
+			return snapshot{}, providerSecrets{}, err
+		}
 		profiles = nil
 	}
 	var settings bazarrSettings
@@ -817,16 +844,20 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 		SingleLanguage: settings.General.SingleLanguage, LanguageEquals: settings.General.LanguageEquals,
 		MinimumScore: settings.General.MinimumScore, MinimumScoreMovie: settings.General.MinimumScoreMovie,
 		UpgradeSubtitles: settings.General.UpgradeSubs, AdaptiveSearching: settings.General.AdaptiveSearching,
-		SearchHours: settings.General.WantedSearchHours, DefaultProfile: settings.General.SerieProfile,
-		MovieProfile: settings.General.MovieProfile, Providers: settings.General.EnabledProviders,
-		PathMappings: append(append([]string{}, settings.General.PathMappings...), settings.General.PathMappingsMovie...),
+		SearchHours: settings.General.WantedSearchHours, DefaultProfile: string(settings.General.SerieProfile),
+		MovieProfile: string(settings.General.MovieProfile), Providers: settings.General.EnabledProviders,
 		Sync: SubtitleSyncPlan{
-			Enabled: settings.Subsync.UseSubsync, Movies: settings.Subsync.UseSubsyncMovie,
-			MaxOffsetSeconds: settings.Subsync.MaxOffsetSeconds, Threshold: settings.Subsync.Threshold,
-			MovieThreshold: settings.Subsync.MovieThreshold, NoFixFramerate: settings.Subsync.NoFixFramerate,
-			GoldenSection: settings.Subsync.GSS,
+			Enabled: settings.Subsync.UseSubsync, MaxOffsetSeconds: settings.Subsync.MaxOffsetSeconds,
+			NoFixFramerate: settings.Subsync.NoFixFramerate, GoldenSection: settings.Subsync.GSS,
 		},
 	}}
+	// Bazarr ignores a threshold until its own switch is on.
+	if settings.Subsync.UseThreshold {
+		out.Subtitles.Sync.Threshold = settings.Subsync.Threshold
+	}
+	if settings.Subsync.UseMovieThreshold {
+		out.Subtitles.Sync.MovieThreshold = settings.Subsync.MovieThreshold
+	}
 	enabled := map[string]bool{}
 	for _, language := range languages {
 		if !language.Enabled {
@@ -842,7 +873,7 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 	}
 	sortStrings(out.Subtitles.Languages)
 	for _, profile := range profiles {
-		plan := SubtitleProfilePlan{Key: strings.TrimSpace(profile.ProfileID), Name: strings.TrimSpace(profile.Name)}
+		plan := SubtitleProfilePlan{Key: string(profile.ProfileID), Name: strings.TrimSpace(profile.Name)}
 		if plan.Key == "" {
 			plan.Key = plan.Name
 		}
@@ -852,13 +883,16 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 				plan.Unsupported = append(plan.Unsupported, fmt.Sprintf("language %q", item.Language))
 				continue
 			}
-			plan.Languages = append(plan.Languages, SubtitleLanguagePlan{Code: code, Forced: item.Forced, HI: item.HI})
-			if cutoff, ok := subtitles.NormalizeLanguage(profile.Cutoff); ok && cutoff == code {
+			plan.Languages = append(plan.Languages, SubtitleLanguagePlan{Code: code, Forced: item.Forced.on(), HI: item.HI.on()})
+			if profile.Cutoff != "" && profile.Cutoff == item.ID {
 				plan.Cutoff = len(plan.Languages)
 			}
 		}
 		if len(plan.Languages) == 0 {
 			plan.Unsupported = append(plan.Unsupported, "no supported languages")
+		}
+		if profile.Cutoff == bazarrAnyLanguage {
+			plan.Cutoff = 1
 		}
 		if plan.Cutoff == 0 || plan.Cutoff > len(plan.Languages) {
 			plan.Cutoff = len(plan.Languages)

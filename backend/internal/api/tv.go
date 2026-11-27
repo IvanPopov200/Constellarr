@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -93,7 +94,7 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 	mux.HandleFunc("POST /api/v1/tv/{id}/monitor", tvBody(http.StatusOK, true, func(ctx context.Context, id string, input tv.MonitorInput) (any, error) {
 		return service.Monitor(ctx, id, input)
 	}))
-	mux.HandleFunc("POST /api/v1/tv/{id}/search", reportIndexerFailures(tvBody(http.StatusOK, true, func(ctx context.Context, id string, target tv.Target) (any, error) {
+	mux.HandleFunc("POST /api/v1/tv/{id}/search", downloads.ReportIndexerFailures(tvBody(http.StatusOK, true, func(ctx context.Context, id string, target tv.Target) (any, error) {
 		return service.Search(ctx, id, target)
 	})))
 	mux.HandleFunc("POST /api/v1/tv/{id}/grab", tvBody(http.StatusAccepted, true, func(ctx context.Context, id string, input tv.GrabInput) (any, error) {

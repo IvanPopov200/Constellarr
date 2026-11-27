@@ -910,18 +910,17 @@ func (s *Service) validateReference(video Video, rel string) (string, error) {
 	return clean, nil
 }
 
-// translatorFor returns the injected translator or builds the configured OpenAI-compatible client.
+// translatorFor returns the shared AI provider's translator once subtitle settings allow translation.
 func (s *Service) translatorFor(cfg Config) (Translator, error) {
-	s.translatorMu.RLock()
-	translator := s.translator
-	s.translatorMu.RUnlock()
-	if translator != nil {
-		return translator, nil
-	}
 	if !cfg.AI.Enabled {
+		return nil, fmt.Errorf("%w: allow translation in subtitle settings", ErrNoTranslator)
+	}
+	s.translatorMu.RLock()
+	defer s.translatorMu.RUnlock()
+	if s.translator == nil {
 		return nil, fmt.Errorf("%w: set up the shared AI provider in Connections", ErrNoTranslator)
 	}
-	return NewOpenAITranslator(cfg.AI)
+	return s.translator, nil
 }
 
 // audioStreamIndex maps an omitted or negative selection to automatic.

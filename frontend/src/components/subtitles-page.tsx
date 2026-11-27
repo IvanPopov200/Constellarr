@@ -14,6 +14,7 @@ import { SubtitleDetailDialog } from '@/components/subtitles-detail'
 import { SubtitleSettings } from '@/components/subtitles-settings'
 import { HistoryRow, JobLine, Thumb, VideoRow, activeJob, jobKindLabel, languageList, plural, variantText, videoTitle } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
+import { discoveryApi } from '@/lib/discovery-api'
 import {
   relativeTime,
   subtitlesApi,
@@ -100,7 +101,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
   const [jobs, setJobs] = useState<SubtitleJob[]>([])
   const [history, setHistory] = useState<SubtitleHistoryEntry[]>([])
   const [historyLimit, setHistoryLimit] = useState(historyPage)
-  const [settings, setSettings] = useState<{ profiles: SubtitleProfile[]; providers: SubtitleProviderStatus[]; config: SubtitleConfig } | null>(null)
+  const [settings, setSettings] = useState<{ profiles: SubtitleProfile[]; providers: SubtitleProviderStatus[]; config: SubtitleConfig; aiReady?: boolean } | null>(null)
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState<Status>('')
@@ -129,8 +130,13 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
       // Profiles, providers, and config are settings data; roles without settings access never request them.
       if (!canSettingsRead) return
       try {
-        const [profiles, providers, config] = await Promise.all([subtitlesApi.profiles(signal), subtitlesApi.providers(signal), subtitlesApi.config(signal)])
-        setSettings({ profiles, providers, config })
+        const [profiles, providers, config, sharedAI] = await Promise.all([
+          subtitlesApi.profiles(signal),
+          subtitlesApi.providers(signal),
+          subtitlesApi.config(signal),
+          discoveryApi.aiSettings(signal).catch(() => null),
+        ])
+        setSettings({ profiles, providers, config, aiReady: sharedAI ? Boolean(sharedAI.model) : undefined })
       } catch {
         // Setup guidance stays hidden when settings data is unavailable.
       }
@@ -468,6 +474,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
         profiles={settings?.profiles ?? []}
         providerReady={providerReady}
         translationEnabled={settings?.config.ai.enabled}
+        aiReady={settings?.aiReady}
         canWrite={canWrite}
         onClose={closeSheet}
         onChanged={() => void load()}

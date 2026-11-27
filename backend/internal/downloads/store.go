@@ -293,7 +293,7 @@ func (m *Manager) failJob(ctx context.Context, q querier, id, message string) er
 func (m *Manager) requeueJob(ctx context.Context, q querier, id string) (Job, error) {
 	job, err := scanJob(q.QueryRow(ctx,
 		`UPDATE downloads SET status = $2, error = '', pause_reason = '', updated_at = now()
-		 WHERE id = $1 AND status IN ('failed', 'cancelled') RETURNING `+jobColumns,
+		 WHERE id = $1 AND status IN ('failed', 'cancelled', 'completed') RETURNING `+jobColumns,
 		id, statusQueued))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrConflict

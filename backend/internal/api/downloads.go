@@ -24,7 +24,7 @@ const maxPolicyBytes = 64 << 10
 
 func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 	registerSettings(mux, m)
-	mux.HandleFunc("GET /api/v1/releases", reportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/releases", downloads.ReportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if query == "" || utf8.RuneCountInString(query) > 256 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Enter a movie title up to 256 characters"})

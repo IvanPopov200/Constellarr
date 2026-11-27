@@ -118,7 +118,7 @@ export function MigrationVerify() {
           {status.unregistered.length > 0 && (
             <Callout tone="warning" title={`${plural(status.unregistered.length, 'title')} the old apps had files for ${status.unregistered.length === 1 ? 'is' : 'are'} not registered`}>
               {status.unregistered.map((entry) => <span key={entry} className="block">{entry}</span>)}
-              Finishing leaves these unmonitored so Constellarr never downloads a second copy. To register them, fix their folder mapping and apply again.
+              Finishing leaves these unmonitored so Constellarr never downloads a second copy. To register them, check the import report for why they were skipped or failed, fix that (often a folder mapping), and apply again.
             </Callout>
           )}
           {status.duplicates.length > 0 && (
@@ -173,6 +173,16 @@ const checklist: [string, ReactNode][] = [
   ['transmission', 'Transmission: pause every torrent. They are already in Constellarr, paused.'],
   ['bazarr', 'Bazarr: stop it. Constellarr starts searching for subtitles when you finish, and two tools must never write subtitles for the same file.'],
   ['jellyfin', 'Jellyfin: keep it running. It watches the same folders, and finishing asks it for one library scan.'],
+  [
+    'torznab',
+    <>
+      Constellarr: review the torrent indexers imported from Prowlarr in{' '}
+      <a href="#torrents?view=settings" className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
+        Torrent settings
+      </a>
+      . Automatic searches use every enabled one after you finish, so turning off the Usenet indexer alone does not stop torrent grabs.
+    </>,
+  ],
 ]
 
 export function MigrationFinish() {
@@ -189,7 +199,7 @@ export function MigrationFinish() {
   return (
     <div className="flex flex-col gap-8">
       <section className="space-y-3">
-        <SectionHeader title="Switch off the old apps" description="Keep them installed until Constellarr has run cleanly for a while; only their automation needs to stop." />
+        <SectionHeader title="Before you finish" description="Stop the old apps' automation and check what Constellarr will search with. Keep the old apps installed until Constellarr has run cleanly for a while." />
         <div className="space-y-3">
           {checklist.map(([key, text]) => (
             <Checkbox key={key} id={`migration-check-${key}`} label={text} checked={Boolean(done[key])} onChange={(checked) => setDone({ ...done, [key]: checked })} />
@@ -229,7 +239,7 @@ export function MigrationFinish() {
               onConfirm={finishMigration}
               trigger={<Button busy={finishing} disabled={!status || status.importing}>Finish migration</Button>}
             />
-            {ticked < checklist.length && <span className="figures text-[13px] text-signal">{checklist.length - ticked} old-app {checklist.length - ticked === 1 ? 'step is' : 'steps are'} not ticked</span>}
+            {ticked < checklist.length && <span className="figures text-[13px] text-signal">{checklist.length - ticked} {checklist.length - ticked === 1 ? 'step is' : 'steps are'} not ticked</span>}
           </div>
         </>
       )}

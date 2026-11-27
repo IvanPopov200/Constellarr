@@ -7,9 +7,9 @@ crash-safe imports into configured library roots with ffprobe verification.
 ## Configuration
 
 Configuration is stored in the database (`music_config`) and managed through
-`/api/v1/music/config`. There are no per-user keys; music searches use one indexer
-from the shared download settings: the one carried over from single-indexer
-settings, otherwise the first enabled one.
+`/api/v1/music/config`. There are no per-user keys; music searches, RSS, and the
+connection test use every enabled indexer from the shared download settings whose
+categories include audio (`3000`), like movies and TV.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ settings, otherwise the first enabled one.
 | `importMode` | `copy` | `copy`, `hardlink`, or `move`; hardlink keeps torrent sources seeding |
 | `ffprobePath` | `FFPROBE_PATH` or `ffprobe` | Real metadata is preferred; file names are the fallback |
 | `musicBrainzURL` | `https://musicbrainz.org/ws/2/` | Official JSON service, configurable host |
-| `musicBrainzRateMs` | `1100` | Minimum spacing between MusicBrainz requests |
+| `musicBrainzRateMs` | `1100` | Minimum spacing between all MusicBrainz requests to one host; a 503 or 429 waits for its `Retry-After` and is retried up to three times |
 | `coverArtURL` | `https://coverartarchive.org/` | Empty disables the optional image provider |
 | `pollMinutes` | `30` | Feed/monitor interval |
 | `searchHours` | `12` | Per-album scheduled search interval |
@@ -44,12 +44,12 @@ when a provider is not configured.
 | GET/PUT | `/music/config` | Read or replace configuration |
 | POST | `/music/config/test` | Test MusicBrainz, the indexer, and ffprobe |
 | GET/POST | `/music/artists` | List artists with their albums; add an artist (MusicBrainz ID or manual name) |
-| GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files) |
+| GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
 | POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`) |
 | POST | `/music/artists/{id}/refresh` | Re-read metadata and pick up new releases |
 | GET | `/music/artists/{id}/history` | Artist events, including download and import failures of its albums |
 | GET/POST | `/music/albums` | List the album library; add an album for an artist |
-| GET/PUT/DELETE | `/music/albums/{id}` | Album detail (tracks + files); update; delete (`?deleteFiles=true` recycles files) |
+| GET/PUT/DELETE | `/music/albums/{id}` | Album detail (tracks + files); update; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
 | POST | `/music/albums/{id}/monitor` | Set `{monitored, profileId}` |
 | POST | `/music/albums/{id}/search` | Scored release candidates with quality decisions |
 | POST | `/music/albums/{id}/grab` | `{releaseId, override}` queues the download and records ownership |
@@ -69,11 +69,15 @@ when a provider is not configured.
 ## Behaviour
 
 - **Search.** Release search merges the Newznab audio search (`t=music`, category
-  `3000`, falling back to a category `3000` search) with the configured torrent
-  indexers. Half of the pair answering is a success: results are merged, deduplicated,
+  `3000`, falling back to a category `3000` search) of every audio indexer with the
+  configured torrent indexers. Each indexer goes through the shared layer: one that is
+  rate limited or failing is skipped until its backoff ends, a 429 with `Retry-After`
+  pauses it until then, and skipped or failed indexers are named in
+  `X-Indexer-Failures` on the album and free-text search responses. Half of the pair answering is a success: results are merged, deduplicated,
   and a single provider failure is silent while both failing returns the provider
-  errors. Non-audio Newznab categories are rejected, and torrent names that look like
-  video or ebooks are dropped, so films and shows never leak into music. Releases carry
+  errors. Newznab items tagged only with a non-audio category are dropped, for
+  indexers that ignore `cat`, and torrent names that look like video or ebooks are
+  dropped, so films and shows never leak into music. Releases carry
   `protocol`, `source`, and `seeders`; torrents without seeders are offered but marked
   "the torrent has no seeders" and are never grabbed automatically. Decisions compare
   format, lossless flag, bitrate, size, and the files already imported; with files in
@@ -81,7 +85,9 @@ when a provider is not configured.
 - **Monitoring.** The service runs a monitor loop without a browser: it imports
   finished downloads, retries failed albums with another release, refreshes monitored
   artists for new releases, matches the recent audio feed, and runs scheduled searches
-  and quality upgrades. Failed releases are blocklisted automatically.
+  and quality upgrades. Automation grabs the feed or search result it just evaluated
+  without searching again; a manual grab must appear in a fresh album search. Failed
+  releases are blocklisted automatically.
 - **Concurrent writes.** Every writer patches only the fields it owns through
   `PatchAlbum`/`PatchArtistData`, so a slow provider search or refresh can never replace
   an import that landed meanwhile, and an import never overwrites a monitoring, profile,
@@ -90,7 +96,9 @@ when a provider is not configured.
 - **Ownership.** A grab stores a durable `music_acquisitions` row and marks the
   download `media_type = 'music'`. Movie and TV adoption triggers refuse music
   downloads, and music refuses downloads another library already owns, with the
-  original ownership preserved.
+  original ownership preserved. A removed album's download stays music's, so the album
+  added again can grab the same release; when that download's files were already
+  imported or swept from the workspace, the grab downloads the release again.
 - **Imports.** `copy`, `hardlink` (torrent friendly) and `move` modes stage every file
   through a temp name and publish it without replacing a concurrent arrival. Every
   acquisition import asks `downloads.Manager.ImportMode` for the effective mode, so a
@@ -103,7 +111,7 @@ when a provider is not configured.
   sheets, `.lrc` lyrics, and rip logs travel next to the imported audio, including
   album-level files. An import
   that keeps failing gives up after three attempts, blocklists the release, and leaves
-  the album ready for another candidate.
+  the album ready for another candidate; later passes do not try it again.
 - **Identity.** Tracks match by MusicBrainz recording ID first, then disc/number, then
   a unique normalized title; unmatched files become bonus tracks. Ambiguous files fail
   the import instead of guessing. Multidisc layouts keep their disc number.

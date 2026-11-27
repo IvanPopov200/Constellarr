@@ -160,6 +160,38 @@ func TestBrainzRateLimit(t *testing.T) {
 	}
 }
 
+// Every operation builds its own client and MusicBrainz answers bursts with 503, so pacing is shared and busy answers are retried.
+func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
+	var calls []time.Time
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, time.Now())
+		if len(calls) == 2 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		writeJSONBody(t, w, `{"artists":[]}`)
+	}))
+	defer server.Close()
+	for i := 0; i < 2; i++ {
+		client, err := newBrainz(server.URL, 40*time.Millisecond)
+		if err != nil {
+			t.Fatalf("newBrainz: %v", err)
+		}
+		if _, err := client.searchArtists(context.Background(), "q", 1, 0); err != nil {
+			t.Fatalf("search %d: %v", i, err)
+		}
+	}
+	if len(calls) != 3 {
+		t.Fatalf("calls = %d, want the busy answer retried once", len(calls))
+	}
+	for i := 1; i < len(calls); i++ {
+		if spacing := calls[i].Sub(calls[i-1]); spacing < 40*time.Millisecond {
+			t.Fatalf("request %d followed %s after the previous one", i, spacing)
+		}
+	}
+}
+
 func TestBrainzLookupArtistWithoutParams(t *testing.T) {
 	var seen string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

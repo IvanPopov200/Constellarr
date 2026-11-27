@@ -233,6 +233,13 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	}
 	existing, err := m.jobByRelease(ctx, m.pool, releaseID)
 	if err == nil {
+		if existing.Status == statusCompleted && existing.Protocol == "usenet" && !m.outputIntact(existing) {
+			// An earlier import or the workspace sweep already used the files up, so the release downloads again.
+			if output, ok := m.jobDir(existing.ID, "output"); ok {
+				_ = os.RemoveAll(output)
+			}
+			return m.requeueJob(ctx, m.pool, existing.ID)
+		}
 		return existing, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
@@ -352,6 +359,25 @@ func (m *Manager) OpenFile(ctx context.Context, id, name string) (*os.File, erro
 		return nil, ErrNotFound
 	}
 	return handle, nil
+}
+
+// outputIntact reports whether every file a completed usenet job produced is still in its output folder.
+func (m *Manager) outputIntact(job Job) bool {
+	output, ok := m.jobDir(job.ID, "output")
+	if !ok {
+		return false
+	}
+	root, err := os.OpenRoot(output)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	for _, file := range job.Files {
+		if _, err := root.Stat(file.Name); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Manager) jobDir(id, part string) (string, bool) {

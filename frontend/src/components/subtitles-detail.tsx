@@ -32,6 +32,7 @@ type SheetProps = {
   canWrite: boolean
   providerReady?: boolean
   translationEnabled?: boolean
+  aiReady?: boolean
   onChanged: () => void
   onOpenSettings?: () => void
 }
@@ -72,7 +73,7 @@ export function SubtitleDetailDialog({ target, onClose, ...props }: SheetProps &
   )
 }
 
-function SheetBody({ target, profiles, canWrite, providerReady, translationEnabled, onChanged, onOpenSettings }: SheetProps & { target: Target }) {
+function SheetBody({ target, profiles, canWrite, providerReady, translationEnabled, aiReady, onChanged, onOpenSettings }: SheetProps & { target: Target }) {
   const { kind, id } = target
   const [detail, setDetail] = useState<SubtitleDetail | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -232,7 +233,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
             </div>
             <div {...tabPanelProps('subtitle-task', 'translate', task === 'translate')}>
               {detail.sidecars.length > 0 ? (
-                <TranslatePanel ctx={ctx} path={translatePath} onPath={setTranslatePath} enabled={translationEnabled} onOpenSettings={onOpenSettings} />
+                <TranslatePanel ctx={ctx} path={translatePath} onPath={setTranslatePath} enabled={translationEnabled} aiReady={aiReady} onOpenSettings={onOpenSettings} />
               ) : (
                 <NoFiles open={open} />
               )}

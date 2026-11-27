@@ -247,12 +247,11 @@ func (s *Service) loadSourceLimits(ctx context.Context) error {
 	return nil
 }
 
+// decodeCategories also reads rows saved as JSON null, which older imports stored for "no categories".
 func decodeCategories(raw []byte) []int {
-	categories := make([]int, 0)
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &categories); err != nil {
-			categories = []int{}
-		}
+	var categories []int
+	if json.Unmarshal(raw, &categories) != nil || categories == nil {
+		return []int{}
 	}
 	return categories
 }
@@ -298,6 +297,9 @@ func (s *Service) saveSource(ctx context.Context, statement, id string, input So
 		return Source{}, err
 	}
 	sourceURL, _ := validateSourceURL(input.URL)
+	if input.Categories == nil {
+		input.Categories = []int{}
+	}
 	encoded, err := json.Marshal(input.Categories)
 	if err != nil {
 		return Source{}, ErrInvalid

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
@@ -102,10 +104,11 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET data = jsonb_set(data, '{input}', $2::jsonb) WHERE id = $1`, planID, saved); err != nil {
 		return ApplyResult{}, errors.New("the import choices could not be saved")
 	}
+	// Skips run again too: a file skipped because its album failed must follow the album once it imports, and other skips are idempotent.
 	if input.RetryFailed {
 		if _, err := s.pool.Exec(ctx,
 			`UPDATE migration_plan_items SET status = $2, message = '', updated_at = now()
-			 WHERE plan_id = $1 AND status = $3`, planID, itemPending, itemFailed); err != nil {
+			 WHERE plan_id = $1 AND status IN ($3, $4)`, planID, itemPending, itemFailed, itemSkipped); err != nil {
 			return ApplyResult{}, errors.New("migration: the failed items could not be reset")
 		}
 	}
@@ -640,8 +643,6 @@ func (s *Service) applyItem(ctx context.Context, plan *Plan, item PlanItem, reso
 		return s.applyMovie(ctx, plan, item, resolver)
 	case itemSeries:
 		return s.applySeries(ctx, plan, item, resolver)
-	case itemSeason:
-		return s.applySeason(ctx, plan, item, resolver)
 	case itemMovieFile:
 		return s.applyMovieFile(ctx, plan, item, resolver)
 	case itemEpisodeFile:
@@ -848,37 +849,52 @@ func (s *Service) applySeries(ctx context.Context, plan *Plan, item PlanItem, re
 		s.unhold(ctx, holds.Series, series.IMDbID)
 		return itemFailed, err.Error()
 	}
-	return itemDone, fmt.Sprintf("imported as %s", movieLabel(saved.Metadata.Title, saved.Metadata.Year))
+	label := movieLabel(saved.Metadata.Title, saved.Metadata.Year)
+	note, err := s.monitorEpisodes(ctx, saved, series)
+	if err != nil {
+		// An unmonitored series is never searched, so a partial failure cannot fetch episodes the source skipped.
+		_, _ = s.tv.Store.Patch(ctx, saved.ID, map[string]any{"monitored": false})
+		return itemFailed, fmt.Sprintf("%s was imported unmonitored because its episode monitoring could not be applied: %v", label, err)
+	}
+	return itemDone, "imported as " + label + note
 }
 
-func (s *Service) applySeason(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
-	if !resolver.input.TV {
-		return itemSkipped, "TV import was not requested"
-	}
-	if s.tv == nil {
-		return itemFailed, ErrUnready.Error()
-	}
-	parts := splitTarget(item.Target, 3)
-	if len(parts) != 3 {
-		return itemFailed, "the season item is invalid"
-	}
-	id, err := parseID(parts[1])
-	season, seasonErr := parseID(parts[2])
-	if err != nil || seasonErr != nil {
-		return itemFailed, "the season item is invalid"
-	}
-	series, ok := plan.series(App(parts[0]), id)
-	if !ok {
-		return itemFailed, "the series is not part of this plan"
-	}
-	stored, err := s.tv.Store.FindIMDb(ctx, series.IMDbID)
+// monitorEpisodes copies per-episode monitoring; unlisted episodes the source skips turn off monitoring of new ones.
+func (s *Service) monitorEpisodes(ctx context.Context, saved tv.Series, series SeriesPlan) (string, error) {
+	episodes, err := s.tv.Store.Episodes(ctx, saved.ID)
 	if err != nil {
-		return itemSkipped, "the series is not imported yet"
+		return "", err
 	}
-	if _, err := s.tv.Monitor(ctx, stored.ID, tvMonitorInput(season, false)); err != nil {
-		return itemFailed, err.Error()
+	unlisted := maps.Clone(series.Episodes)
+	changes := map[bool][]string{}
+	for _, episode := range episodes {
+		key := fmt.Sprintf("%d:%d", episode.Season, episode.Number)
+		if monitored, ok := unlisted[key]; ok {
+			delete(unlisted, key)
+			if monitored != episode.Monitored {
+				changes[monitored] = append(changes[monitored], episode.ID)
+			}
+		}
 	}
-	return itemDone, fmt.Sprintf("season %d unmonitored", season)
+	for monitored, ids := range changes {
+		if _, err := s.tv.Monitor(ctx, saved.ID, tv.MonitorInput{EpisodeIDs: ids, Monitored: monitored}); err != nil {
+			return "", err
+		}
+	}
+	skipped := 0
+	for key, monitored := range unlisted {
+		// New specials are never monitored automatically, so only regular episodes matter here.
+		if !monitored && !strings.HasPrefix(key, "0:") {
+			skipped++
+		}
+	}
+	if skipped == 0 || saved.MonitorMode == "none" {
+		return "", nil
+	}
+	if _, err := s.tv.Store.Patch(ctx, saved.ID, map[string]any{"monitorMode": "none"}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("; Constellarr's episode list does not have %d episodes %s leaves unmonitored yet, so new episodes are not monitored automatically until you change its monitoring", skipped, series.Source.label()), nil
 }
 
 func (s *Service) applyMovieFile(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
@@ -1109,8 +1125,12 @@ func (s *Service) applyIndexer(ctx context.Context, item PlanItem, input ApplyIn
 	if !ok {
 		return itemFailed, errMissingCredentials.Error()
 	}
-	if err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: secret.APIKey, Enabled: true}); err != nil {
+	added, err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: secret.APIKey, Enabled: true})
+	if err != nil {
 		return itemFailed, err.Error()
+	}
+	if !added {
+		return itemDone, fmt.Sprintf("indexer %s was already configured; its API key was refreshed", secret.Name)
 	}
 	return itemDone, fmt.Sprintf("indexer %s added", secret.Name)
 }
@@ -1135,8 +1155,12 @@ func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, re
 		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: secret.Username,
 		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: true,
 	}
-	if err := s.downloads.AddServer(ctx, server); err != nil {
+	added, err := s.downloads.AddServer(ctx, server)
+	if err != nil {
 		return itemFailed, err.Error()
+	}
+	if !added {
+		return itemDone, fmt.Sprintf("%s news server %s was already configured; its password was refreshed", planned.Source, secret.Host)
 	}
 	role := "primary"
 	if server.Backup {

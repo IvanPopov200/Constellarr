@@ -89,7 +89,7 @@ MergerFS, hardlinks also need a path-preserving create policy such as
    (`cd1`, `part2`), and extras (`-featurette`, `-behindthescenes`) are not counted.
    Music folders are not checked. A clean migration shows zero folders to review.
    Finish stays disabled while any item is still waiting to be applied.
-6. **Finish.** Switch off the old apps' automation first:
+6. **Finish.** Switch off the old apps' automation and check Constellarr's sources first:
    - Radarr, Sonarr, Lidarr: set RSS sync to 0 and turn off automatic search on
      every indexer, or unmonitor everything.
    - Prowlarr: remove the Radarr, Sonarr, and Lidarr apps so it stops syncing.
@@ -97,6 +97,9 @@ MergerFS, hardlinks also need a path-preserving create policy such as
    - Transmission: pause every torrent; they are already in Constellarr, paused.
    - Bazarr: stop it.
    - Jellyfin: keep it running.
+   - Constellarr: review the torrent indexers imported from Prowlarr under
+     Downloads › Torrents › Settings. Automatic searches use every enabled one after
+     you finish, so turning off the Usenet indexer alone does not stop torrent grabs.
 
    Finishing leaves each title without a registered file unmonitored (and lists
    it), releases the hold, and asks Jellyfin for one library scan. It is refused
@@ -132,9 +135,15 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
 ## What comes across
 
 - Movies and TV: IMDb identities, metadata, monitoring, tags, root folders, quality
-  profiles, unmonitored seasons, naming formats, and existing files under a mapped
+  profiles, naming formats, and existing files under a mapped
   root with the quality Radarr or Sonarr recorded for them. Episode files, specials
-  included, are numbered by the episodes Sonarr links them to, not by file name. A source profile is
+  included, are numbered by the episodes Sonarr links them to, not by file name.
+  Sonarr's monitoring is copied episode by episode, specials included, onto the
+  episodes Constellarr's episode list has when the series is added. If that list
+  lacks a regular episode Sonarr leaves unmonitored, the series stops monitoring new
+  episodes automatically, and its import line says so, so the episode cannot be
+  searched once it is listed; change the series' monitoring after checking it. If
+  Sonarr's episodes could not be read, the series is unmonitored at Finish. A source profile is
   offered for reuse only when an existing profile decides releases identically:
   the same qualities in the same order, cutoff, upgrade flag, size limits, and
   language, and no custom rules or score thresholds. Otherwise the profile is
@@ -155,8 +164,12 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
   the same host, port, and username only the password is refreshed. If the download
   client's server list changed since the preview, that server fails with a request
   to preview again instead of mixing two servers' settings.
-- Subtitles (Bazarr): language profiles, the default profile, score cutoff, search
-  cadence, sync offset limit, and the OpenSubtitles account.
+- Subtitles (Bazarr 1.x, read as Bazarr 1.5 returns it): language profiles with their
+  forced and hearing-impaired flags, the default profile, score cutoff, search
+  cadence, sync offset limit, and the OpenSubtitles account. A profile's cutoff
+  language becomes the number of languages that stop searching (Bazarr's "any
+  language" cutoff stops after one). If the profile list cannot be read, the
+  preview fails rather than importing Bazarr without its profiles.
 - Torrents (Transmission): bandwidth limits, queue size, DHT/PEX, and seeding
   limits are applied to public torrents; private torrents keep Constellarr's
   private-tracker rule. A torrent's own Transmission ratio or idle limit becomes its
@@ -186,7 +199,7 @@ The preview lists these instead of dropping them silently:
 - Lidarr artist tags, albums without a MusicBrainz ID, per-album profiles, and the
   multi-disc track format.
 - Bazarr providers without a Constellarr adapter, its upgrade schedule, and its
-  alignment threshold.
+  alignment threshold when that threshold is switched on.
 - Private tracker passkeys, which Transmission's RPC cannot export.
 - Download history, blocklists, and manual import records.
 
@@ -205,8 +218,9 @@ The preview lists these instead of dropping them silently:
 
 Errors are single sentences. Expired plans return `410`. Apply is idempotent per
 item (`done`, `failed`, `skipped`), a crashed apply is reclaimed after two minutes,
-and `retryFailed` resets failed items. Skipped items need a new preview once their
-mapping is fixed. Repeating a migration does not duplicate catalog entries,
+and `retryFailed` runs failed and skipped items again, so files skipped because
+their movie, series, or album failed are registered once a retry imports it. A
+skip caused by a mapping needs a new preview once the mapping is fixed. Repeating a migration does not duplicate catalog entries,
 profiles, files, torrent jobs, or subtitle profiles.
 
 ## Credentials

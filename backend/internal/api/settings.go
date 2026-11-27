@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -100,29 +99,6 @@ func outcome(err error) *testResult {
 	}
 	return &testResult{OK: true}
 }
-
-// reportIndexerFailures names the indexers that failed or were skipped in X-Indexer-Failures, a URL-encoded JSON array.
-func reportIndexerFailures(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, failures := downloads.TrackIndexerFailures(r.Context())
-		next(&failureWriter{w, failures}, r.WithContext(ctx))
-	}
-}
-
-type failureWriter struct {
-	http.ResponseWriter
-	failures func() []downloads.IndexerFailure
-}
-
-func (w *failureWriter) WriteHeader(status int) {
-	if failures := w.failures(); len(failures) > 0 {
-		body, _ := json.Marshal(failures)
-		w.Header().Set("X-Indexer-Failures", url.PathEscape(string(body)))
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *failureWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func registerSettings(mux *http.ServeMux, m *downloads.Manager) {
 	mux.HandleFunc("GET /api/v1/settings", func(w http.ResponseWriter, r *http.Request) {

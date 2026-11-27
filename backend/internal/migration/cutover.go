@@ -269,7 +269,7 @@ func (s *Service) seriesGaps(ctx context.Context, imdbID string, owned []string)
 	}
 	label := movieLabel(series.Metadata.Title, series.Metadata.Year)
 	if slices.Contains(owned, "*") {
-		return []ownedGap{{area: "tv", label: label + ": episode files could not be read from Sonarr", unmonitor: func(ctx context.Context) error {
+		return []ownedGap{{area: "tv", label: label + ": episodes could not be read from Sonarr", unmonitor: func(ctx context.Context) error {
 			_, err := s.tv.Store.Patch(ctx, series.ID, map[string]any{"monitored": false})
 			return err
 		}}}, nil

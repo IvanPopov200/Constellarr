@@ -77,11 +77,11 @@ func TestRepeatedImportKeepsUserEdits(t *testing.T) {
 	}
 	item := downloads.Indexer{Name: "Imported", URL: "https://indexer.example/api", APIKey: "first-key", Enabled: true}
 	server := usenet.Server{Name: "news.example", Host: "news.example", Port: 563, TLS: true, Username: "user", Password: "first-pass", Connections: 8, Enabled: true}
-	if err := manager.AddIndexer(ctx, item); err != nil {
-		t.Fatal(err)
+	if added, err := manager.AddIndexer(ctx, item); err != nil || !added {
+		t.Fatal(added, err)
 	}
-	if err := manager.AddServer(ctx, server); err != nil {
-		t.Fatal(err)
+	if added, err := manager.AddServer(ctx, server); err != nil || !added {
+		t.Fatal(added, err)
 	}
 	cfg := manager.Config()
 	cfg.Indexers[0].Name, cfg.Indexers[0].Enabled, cfg.Indexers[0].Categories = "Mine", false, []int{2040}
@@ -91,11 +91,12 @@ func TestRepeatedImportKeepsUserEdits(t *testing.T) {
 	}
 
 	item.APIKey, server.Password = "second-key", "second-pass"
-	if err := manager.AddIndexer(ctx, item); err != nil {
-		t.Fatal(err)
+	// A repeat only refreshes secrets, so the importer must not report it as added.
+	if added, err := manager.AddIndexer(ctx, item); err != nil || added {
+		t.Fatal(added, err)
 	}
-	if err := manager.AddServer(ctx, server); err != nil {
-		t.Fatal(err)
+	if added, err := manager.AddServer(ctx, server); err != nil || added {
+		t.Fatal(added, err)
 	}
 	cfg = manager.Config()
 	if got := fmt.Sprintf("%+v", cfg.Indexers); got != "[{ID:"+cfg.Indexers[0].ID+" Name:Mine URL:https://indexer.example/api APIKey:second-key Enabled:false Categories:[2040]}]" {

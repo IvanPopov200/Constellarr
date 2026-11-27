@@ -42,7 +42,7 @@ func (s *Service) searchProviders(ctx context.Context, query releaseQuery) ([]Re
 	workers.Wait()
 	close(outcomes)
 
-	items := make([]Release, 0, musicSearchLimit)
+	items := []Release{}
 	var failures []error
 	unavailable := 0
 	for outcome := range outcomes {
@@ -69,22 +69,21 @@ func (s *Service) searchProviders(ctx context.Context, query releaseQuery) ([]Re
 }
 
 func (s *Service) usenetSearch(ctx context.Context, query releaseQuery) providerOutcome {
-	client, err := s.indexer()
-	if err != nil {
-		return providerOutcome{err: err}
+	text := strings.TrimSpace(firstNonEmpty(query.Text, strings.TrimSpace(query.Artist+" "+query.Album)))
+	items, err := s.Downloads.SearchMusic(ctx, query.Artist, query.Album, text, query.Year)
+	return providerOutcome{items: usenetReleases(items), err: err}
+}
+
+// usenetReleases keeps the audio attributes the shared indexer layer read; it already filtered by audio category.
+func usenetReleases(items []indexer.Release) []Release {
+	releases := make([]Release, 0, len(items))
+	for _, item := range items {
+		releases = append(releases, Release{
+			ID: item.ID, Title: item.Title, Size: item.Size, Published: item.Published, Protocol: "usenet",
+			Source: item.Source, Artist: item.Artist, Album: item.Album, Year: item.Year,
+		})
 	}
-	if query.Album == "" && query.Artist == "" {
-		items, err := client.SearchQuery(ctx, query.Text)
-		if err != nil {
-			return providerOutcome{err: err}
-		}
-		return providerOutcome{items: items}
-	}
-	items, err := client.SearchAlbum(ctx, query.Artist, query.Album, query.Year)
-	if err != nil {
-		return providerOutcome{err: err}
-	}
-	return providerOutcome{items: items}
+	return releases
 }
 
 func (s *Service) torrentSearch(ctx context.Context, query releaseQuery) providerOutcome {

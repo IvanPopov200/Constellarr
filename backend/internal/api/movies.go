@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -150,7 +151,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		entries, err := service.Store.History(r.Context(), id)
 		respond(w, http.StatusOK, entries, err)
 	})
-	mux.HandleFunc("POST /api/v1/movies/{id}/search", reportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/v1/movies/{id}/search", downloads.ReportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedPathID(w, r, "movie")
 		if !ok {
 			return

@@ -21,6 +21,7 @@ const (
 	releasePrefix  = "nzb_"
 	movieCategory  = 2000
 	tvCategory     = 5000
+	musicCategory  = 3000
 	maxFailureWait = time.Hour
 	limitWait      = time.Hour
 	maxLimitWait   = 24 * time.Hour

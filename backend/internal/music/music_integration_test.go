@@ -262,6 +262,61 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	if _, mediaType := env.downloadRow(t, "movie-job"); mediaType != "movie" {
 		t.Fatalf("original ownership changed to %q", mediaType)
 	}
+
+	// After an import and the workspace sweep, the album removed and added again must download and import the same release once more.
+	completeWithTracks := func() {
+		writeTrackFile(t, filepath.Join(env.dir, "downloads", job.ID, "output", "01 - Intro.flac"), 1)
+		if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, job.ID); err != nil {
+			t.Fatalf("complete download: %v", err)
+		}
+		if _, err := env.service.SyncDownloads(ctx); err != nil {
+			t.Fatalf("SyncDownloads: %v", err)
+		}
+	}
+	completeWithTracks()
+	if err := os.RemoveAll(filepath.Join(env.dir, "downloads", job.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.service.RemoveAlbum(ctx, album.ID, true); err != nil {
+		t.Fatalf("RemoveAlbum: %v", err)
+	}
+	again := env.addAlbum(t, "Muse", "Absolution", true)
+	if regrabbed, err := env.service.Grab(ctx, again.ID, "rel-flac-1", false); err != nil || regrabbed.ID != job.ID || regrabbed.Status != "queued" {
+		t.Fatalf("grab after removal = %+v, %v; want the earlier download queued again", regrabbed, err)
+	}
+	completeWithTracks()
+	if imported, err := env.service.Album(ctx, again.ID); err != nil || len(imported.Files) != 1 {
+		t.Fatalf("re-added album after the repeat download = %+v, %v; want its file imported", imported.Files, err)
+	}
+}
+
+// Music searches every indexer through the shared layer, so a rate-limited one is reported and skipped until its Retry-After.
+func TestMusicSearchSkipsRateLimitedIndexer(t *testing.T) {
+	env := newEnv(t, []fakeRelease{{ID: "rel-flac-1", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20}}, "Muse", "Absolution")
+	ctx := context.Background()
+	var asked atomic.Int32
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Retry-After", "900")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(busy.Close)
+	cfg := env.manager.Config()
+	indexers := append([]downloads.Indexer{{Name: "Busy", URL: busy.URL + "/api", APIKey: "k", Enabled: true}}, cfg.Indexers...)
+	if err := env.manager.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: indexers, Servers: cfg.Usenet.Servers}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	album := env.addAlbum(t, "Muse", "Absolution", true)
+	for range 2 {
+		tracked, failures := downloads.TrackIndexerFailures(ctx)
+		releases, err := env.service.Search(tracked, album.ID)
+		if err != nil || len(releases) != 1 || len(failures()) != 1 || failures()[0].Indexer != "Busy" {
+			t.Fatalf("search = %+v, %v; failures %+v", releases, err, failures())
+		}
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("the rate-limited indexer was asked %d times, want once", asked.Load())
+	}
 }
 
 func TestMusicImportReconcileSurvivesRestart(t *testing.T) {
@@ -322,6 +377,14 @@ func TestMusicImportReconcileSurvivesRestart(t *testing.T) {
 	again, err := restarted.Album(ctx, album.ID)
 	if err != nil || len(again.Files) != 2 {
 		t.Fatalf("album after second reconcile = %d files, %v", len(again.Files), err)
+	}
+
+	// Recycling the artist's files must not leave its emptied artist and album folders in the library.
+	if err := restarted.RemoveArtist(ctx, again.ArtistID, true); err != nil {
+		t.Fatalf("RemoveArtist: %v", err)
+	}
+	if entries, err := os.ReadDir(root.Path); err != nil || len(entries) != 1 || entries[0].Name() != ".recycle" {
+		t.Fatalf("music root after removal = %v, %v; want only .recycle", entries, err)
 	}
 }
 
@@ -399,6 +462,9 @@ func TestMusicImportFailureStopsAfterBoundedRetries(t *testing.T) {
 		if _, err := env.service.SyncDownloads(ctx); err == nil {
 			t.Fatalf("attempt %d imported an ambiguous release", attempt+1)
 		}
+	}
+	if _, err := env.service.SyncDownloads(ctx); err != nil {
+		t.Fatalf("an abandoned import was tried again: %v", err)
 	}
 	acquisitions, err := env.service.Store.AcquisitionsFor(ctx, album.ID)
 	if err != nil || len(acquisitions) != 1 {

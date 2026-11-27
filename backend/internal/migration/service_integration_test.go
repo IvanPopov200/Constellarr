@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -242,7 +243,8 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 			"seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":false}]}]`,
 		"/api/v3/episodefile": `[{"id":1,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/The.Office.S01E01.480p.DVDRip.mkv",
 			"path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":15,"quality":{"quality":{"name":"DVD"}}}]`,
-		"/api/v3/episode":       `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0}]`,
+		"/api/v3/episode": `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1,"monitored":true},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0,"monitored":false},
+			{"seasonNumber":1,"episodeNumber":3,"episodeFileId":0,"monitored":true},{"seasonNumber":0,"episodeNumber":1,"episodeFileId":0,"monitored":true}]`,
 		"/api/v3/config/naming": `{"seriesFolderFormat":"{Series Title}","seasonFolderFormat":"Season {season}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}`,
 	}, sonarrKey, false)
 	lidarr := arrFixture(t, upstream, map[string]string{
@@ -272,9 +274,9 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	bazarr := arrFixture(t, upstream, map[string]string{
 		"/api/system/status":             `{"data":{"bazarr_version":"1.5.6"}}`,
 		"/api/system/languages":          `[{"name":"English","code2":"en","enabled":true},{"name":"Polish","code2":"pl","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
-		"/api/system/languages/profiles": `[{"profileId":"1","name":"Anime","cutoff":"en","items":[{"language":"en","forced":true,"hi":false},{"language":"pl","forced":false,"hi":false}]}]`,
+		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":1,"items":[{"id":1,"language":"en","forced":"True","hi":"False"},{"id":2,"language":"pl","forced":"False","hi":"False"}]}]`,
 		"/api/system/settings": `{"general":{"single_language":false,"language_equals":[],"adaptive_searching":true,"minimum_score":90,"minimum_score_movie":70,
-			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":"1","movie_default_profile":"","wanted_search_frequency":6},
+			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":1,"movie_default_profile":"","wanted_search_frequency":6},
 			"subsync":{"use_subsync":true,"max_offset_seconds":60,"subsync_threshold":90,"subsync_movie_threshold":70},
 			"opensubtitlescom":{"username":"` + subtitleUser + `","password":"` + subtitlePass + `"}}`,
 	}, bazarrKey, false)
@@ -573,7 +575,7 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 
 	view := previewPlan(t, env.handler, env)
-	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 4 || view.Counts.Seasons != 1 {
+	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 4 {
 		t.Fatalf("catalog counts: %+v", view.Counts)
 	}
 	if view.Counts.Artists != 1 || view.Counts.Albums != 1 {
@@ -652,6 +654,10 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	if files != 1 {
 		t.Fatalf("episode file count: %+v", episodes)
+	}
+	// Without a catalog the only way to keep Sonarr's unmonitored S01E02 from being monitored later is to stop automatic monitoring.
+	if series[0].MonitorMode != "none" || !strings.Contains(itemFor(t, env, view.ID, itemSeries, "sonarr:1").Message, "new episodes are not monitored automatically") {
+		t.Fatalf("series without a catalog: %+v", series[0])
 	}
 
 	artists, err := env.music.Artists(ctx)
@@ -736,7 +742,8 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sources) != 1 || sources[0].Name != "Prowlarr: Public tracker" || !strings.HasSuffix(sources[0].URL, "/2/api") {
+	// A null category list blanked the torrent settings page, so an imported source must carry an empty list.
+	if len(sources) != 1 || sources[0].Name != "Prowlarr: Public tracker" || !strings.HasSuffix(sources[0].URL, "/2/api") || sources[0].Categories == nil {
 		t.Fatalf("torznab sources: %+v", sources)
 	}
 	torrentSettings := env.torrents.Settings()
@@ -835,6 +842,10 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if result.Status != statusApplied || result.Totals.Done+result.Totals.Skipped != result.Totals.Total {
 		t.Fatalf("second apply: %+v", result)
 	}
+	indexer, server := itemFor(t, env, second.ID, itemIndexer, "prowlarr:1"), itemFor(t, env, second.ID, itemUsenet, "nzbget:1")
+	if !strings.Contains(indexer.Message, "already configured") || !strings.Contains(server.Message, "already configured") {
+		t.Fatalf("a repeat must say the indexer and server were refreshed, not added: %q, %q", indexer.Message, server.Message)
+	}
 	repeatMovies, _ := env.movies.List(ctx)
 	repeatAlbums, _ := env.music.Albums(ctx)
 	repeatJobs, _ := env.torrents.List(ctx)
@@ -854,6 +865,56 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	repeatProfiles, _ := env.subtitles.Profiles(ctx)
 	if len(repeatProfiles) != len(profiles) {
 		t.Fatalf("repeat duplicated subtitle profiles: %d", len(repeatProfiles))
+	}
+}
+
+// Sonarr monitors single episodes, including specials, so copying only season flags would search episodes the owner skipped.
+func TestMigrationCopiesSonarrEpisodeMonitoring(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lookup/shows":
+			http.Redirect(w, r, "/shows/1", http.StatusMovedPermanently)
+		case "/shows/1/episodes":
+			fmt.Fprint(w, `[{"name":"Pilot","season":1,"number":1},{"name":"Diversity Day","season":1,"number":2},{"name":"Health Care","season":1,"number":3},
+				{"name":"Basketball","season":1,"number":4},{"name":"Special","season":1,"number":null,"type":"significant_special"}]`)
+		default:
+			fmt.Fprint(w, `{"Title":"The Office","Year":"2005","imdbID":"tt0386676","Type":"series","totalSeasons":"1","Response":"True"}`)
+		}
+	}))
+	t.Cleanup(catalog.Close)
+	movieCfg, err := env.movies.Store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movieCfg.MetadataURL, movieCfg.MetadataAPIKey = catalog.URL, "omdb-fixture-key"
+	if _, err := env.movies.SetConfig(ctx, movieCfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TVMAZE_URL", catalog.URL)
+	if env.tv, err = tv.New(ctx, env.pool, env.manager, env.movies.Store); err != nil {
+		t.Fatal(err)
+	}
+	env.connections = []Connection{env.connections[1]}
+	env.service, env.handler = newTestService(t, env, Options{})
+
+	applyPlan(t, env.handler, previewPlan(t, env.handler, env).ID, applyInput(env, nil))
+	series, err := env.tv.List(ctx)
+	if err != nil || len(series) != 1 {
+		t.Fatalf("TV catalog: %+v %v", series, err)
+	}
+	episodes, err := env.tv.Store.Episodes(ctx, series[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, episode := range episodes {
+		got[fmt.Sprintf("%d:%d", episode.Season, episode.Number)] = episode.Monitored
+	}
+	// S01E04 is unknown to Sonarr, so it follows the series' monitor mode like any new episode.
+	if want := map[string]bool{"1:1": true, "1:2": false, "1:3": true, "1:4": true, "0:1": true}; !maps.Equal(got, want) || series[0].MonitorMode != "all" {
+		t.Fatalf("episode monitoring = %v mode %q, want %v", got, series[0].MonitorMode, want)
 	}
 }
 
@@ -1116,6 +1177,36 @@ func TestMigrationSerializesConcurrentApply(t *testing.T) {
 	}
 	if len(read.Movies) != 2 || len(read.Series) != 1 || read.Music == nil || len(read.Music.Artists) != 1 {
 		t.Fatalf("the stored plan changed: %+v", read.Counts)
+	}
+}
+
+// Files skipped because their album failed must import once a retry imports the album.
+func TestMigrationRetryRerunsItemsSkippedForAFailedParent(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+	setBrainz := func(url string) string {
+		cfg, err := env.music.ConfigView(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous := cfg.MusicBrainzURL
+		cfg.MusicBrainzURL = url
+		if _, err := env.music.SetConfig(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return previous
+	}
+	working := setBrainz("http://127.0.0.1:9/ws/2/")
+	env.connections = []Connection{env.connections[2]}
+	view := previewPlan(t, env.handler, env)
+	applyPlan(t, env.handler, view.ID, applyInput(env, nil))
+	if item := itemFor(t, env, view.ID, itemAlbumFiles, "10:100"); item.Status != itemSkipped {
+		t.Fatalf("files of an album that failed: %+v", item)
+	}
+	setBrainz(working)
+	applyPlan(t, env.handler, view.ID, applyInput(env, func(input *ApplyInput) { input.RetryFailed = true }))
+	if item := itemFor(t, env, view.ID, itemAlbumFiles, "10:100"); item.Status != itemDone {
+		t.Fatalf("files after the album imported on retry: %+v", item)
 	}
 }
 

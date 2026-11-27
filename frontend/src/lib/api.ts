@@ -210,13 +210,15 @@ export type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   body?: unknown
   signal?: AbortSignal
+  // keepalive lets the request finish after the page unloads.
+  keepalive?: boolean
 }
 
 // One indexer notice at a time: each search replaces it instead of stacking identical notices.
 let indexerNotice: number | undefined
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, signal } = options
+  const { method = 'GET', body, signal, keepalive } = options
   let response: Response
 
   try {
@@ -224,6 +226,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       method,
       cache: 'no-store',
       signal,
+      keepalive,
       headers: {
         Accept: 'application/json',
         ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),

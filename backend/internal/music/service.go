@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -335,17 +336,6 @@ func (s *Service) artistName(ctx context.Context, album Album) string {
 		return ""
 	}
 	return artist.Name
-}
-
-func (s *Service) indexer() (*newznabClient, error) {
-	client, err := newNewznab(s.Downloads.Config())
-	if err != nil {
-		return nil, ErrNotConfigured
-	}
-	if strings.TrimSpace(client.key) == "" {
-		return nil, fmt.Errorf("%w: the indexer API key is not configured", ErrNotConfigured)
-	}
-	return client, nil
 }
 
 func (s *Service) brainz(cfg Config) (*brainzClient, error) {
@@ -854,16 +844,34 @@ func (s *Service) removeAlbumFiles(ctx context.Context, album Album) error {
 		if !ok {
 			continue
 		}
-		if err := library.Archive(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := recycleRemoved(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, err)
 		}
 	}
 	if album.CoverPath != "" {
 		if root, ok := rootByID(cfg, album.RootID); ok {
-			_ = library.Archive(root.Path, album.CoverPath)
+			_ = recycleRemoved(root.Path, album.CoverPath)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// recycleRemoved recycles a library file, then the album and artist folders it left empty; Remove keeps non-empty ones.
+func recycleRemoved(rootPath, rel string) error {
+	if err := library.Archive(rootPath, rel); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if root.Remove(dir) != nil {
+			break
+		}
+	}
+	return nil
 }
 
 func (s *Service) AddAlbum(ctx context.Context, input AddAlbumInput) (Album, error) {
@@ -1218,12 +1226,17 @@ func duplicateReason(acquisitions []Acquisition, releaseID string) string {
 	return ""
 }
 
-// Grab queues a release for the album and records durable music ownership of the download.
+// Grab queues a release from a fresh search for the album and records durable music ownership of the download.
 func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override bool) (downloads.Job, error) {
 	releaseID = strings.TrimSpace(releaseID)
-	if !validReleaseID(releaseID) {
+	if releaseID == "" || len(releaseID) > maxReleaseBytes {
 		return downloads.Job{}, fmt.Errorf("%w: a release ID is required", ErrInvalid)
 	}
+	return s.grab(ctx, albumID, releaseID, nil, override)
+}
+
+// grab takes the release automation just found as known, so it is not searched for again.
+func (s *Service) grab(ctx context.Context, albumID, releaseID string, known *Release, override bool) (downloads.Job, error) {
 	var job downloads.Job
 	err := s.withAlbumLock(ctx, albumID, func(ctx context.Context) error {
 		album, err := s.Store.Album(ctx, albumID)
@@ -1238,22 +1251,18 @@ func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override 
 		if !ok {
 			return fmt.Errorf("%w: the quality profile does not exist", ErrInvalid)
 		}
-		artist := s.artistName(ctx, album)
-		releases, err := s.searchProviders(ctx, releaseQuery{Artist: artist, Album: album.Title, Year: album.Year})
-		if err != nil {
-			return err
-		}
-		chosen, found := findRelease(releases, releaseID)
-		if !found {
-			// Scheduler RSS grabs come from the usenet feed, which is not part of an album search.
-			if client, err := s.indexer(); err == nil {
-				if feed, err := client.Feed(ctx); err == nil {
-					chosen, found = findRelease(feed, releaseID)
-				}
+		chosen := Release{}
+		if known != nil {
+			chosen = *known
+		} else {
+			releases, err := s.searchProviders(ctx, releaseQuery{Artist: s.artistName(ctx, album), Album: album.Title, Year: album.Year})
+			if err != nil {
+				return err
 			}
-		}
-		if !found {
-			return fmt.Errorf("%w: the release does not appear in a fresh search", ErrInvalid)
+			found := false
+			if chosen, found = findRelease(releases, releaseID); !found {
+				return fmt.Errorf("%w: the release does not appear in a fresh search", ErrInvalid)
+			}
 		}
 		decision := evaluate(profile, chosen.Title, chosen.Size, bestCurrent(profile, album.Files))
 		if !override && !releaseMatchesAlbum(album, chosen) {
@@ -1482,16 +1491,12 @@ func (s *Service) TestConnections(ctx context.Context) (ConnectionTests, error) 
 			tests.MusicBrainz.OK = true
 		}
 	}
-	if client, err := s.indexer(); err != nil {
+	checkCtx, cancel := context.WithTimeout(ctx, providerTimeout)
+	defer cancel()
+	if err := s.Downloads.TestIndexers(checkCtx); err != nil {
 		tests.Indexer.Error = err.Error()
 	} else {
-		checkCtx, cancel := context.WithTimeout(ctx, providerTimeout)
-		defer cancel()
-		if err := client.Test(checkCtx); err != nil {
-			tests.Indexer.Error = err.Error()
-		} else {
-			tests.Indexer.OK = true
-		}
+		tests.Indexer.OK = true
 	}
 	if !ffprobeAvailable(cfg.FFprobePath) {
 		tests.FFprobe.Error = "ffprobe is not available; imports fall back to file names"

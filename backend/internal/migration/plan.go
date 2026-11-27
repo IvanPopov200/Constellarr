@@ -34,7 +34,6 @@ const (
 	itemNaming           = "naming"
 	itemMovie            = "movie"
 	itemSeries           = "series"
-	itemSeason           = "season"
 	itemMovieFile        = "movieFile"
 	itemEpisodeFile      = "episodeFile"
 	itemArtist           = "artist"
@@ -158,19 +157,20 @@ type EpisodeFilePlan struct {
 }
 
 type SeriesPlan struct {
-	Source             App               `json:"source"`
-	ID                 int               `json:"id"`
-	Title              string            `json:"title"`
-	Year               int               `json:"year"`
-	IMDbID             string            `json:"imdbId"`
-	TVDBID             int               `json:"tvdbId"`
-	Monitored          bool              `json:"monitored"`
-	MonitorMode        string            `json:"monitorMode"`
-	Tags               []string          `json:"tags"`
-	ProfileKey         string            `json:"profileKey"`
-	RootPath           string            `json:"rootPath"`
-	UnmonitoredSeasons []int             `json:"unmonitoredSeasons,omitempty"`
-	Files              []EpisodeFilePlan `json:"files,omitempty"`
+	Source      App      `json:"source"`
+	ID          int      `json:"id"`
+	Title       string   `json:"title"`
+	Year        int      `json:"year"`
+	IMDbID      string   `json:"imdbId"`
+	TVDBID      int      `json:"tvdbId"`
+	Monitored   bool     `json:"monitored"`
+	MonitorMode string   `json:"monitorMode"`
+	Tags        []string `json:"tags"`
+	ProfileKey  string   `json:"profileKey"`
+	RootPath    string   `json:"rootPath"`
+	// Episodes maps every season:episode pair the source lists to whether it monitors that episode.
+	Episodes map[string]bool   `json:"episodes,omitempty"`
+	Files    []EpisodeFilePlan `json:"files,omitempty"`
 	// Owned lists the season:episode pairs the source had files for, or * when its files could not be read.
 	Owned  []string `json:"owned,omitempty"`
 	Poster string   `json:"poster,omitempty"`
@@ -300,7 +300,6 @@ type SubtitlePlan struct {
 	Profiles          []SubtitleProfilePlan  `json:"profiles"`
 	ProviderPlans     []SubtitleProviderPlan `json:"providerPlans"`
 	Providers         []string               `json:"providers"`
-	PathMappings      []string               `json:"pathMappings,omitempty"`
 	Sync              SubtitleSyncPlan       `json:"sync"`
 }
 
@@ -331,7 +330,6 @@ type SubtitleProviderPlan struct {
 
 type SubtitleSyncPlan struct {
 	Enabled          bool `json:"enabled"`
-	Movies           bool `json:"movies"`
 	MaxOffsetSeconds int  `json:"maxOffsetSeconds"`
 	Threshold        int  `json:"threshold"`
 	MovieThreshold   int  `json:"movieThreshold"`
@@ -390,7 +388,6 @@ type TorrentFilePlan struct {
 type Counts struct {
 	Movies     int `json:"movies"`
 	Series     int `json:"series"`
-	Seasons    int `json:"seasons"`
 	Files      int `json:"files"`
 	Artists    int `json:"artists"`
 	Albums     int `json:"albums"`
@@ -650,7 +647,6 @@ func planCounts(plan *Plan, found snapshot) Counts {
 		Indexers: len(plan.Indexers) + len(plan.Torznab), NewsServer: len(plan.UsenetSources),
 	}
 	for _, series := range plan.Series {
-		counts.Seasons += len(series.UnmonitoredSeasons)
 		for _, file := range series.Files {
 			if file.Unsupported == "" && file.RelativePath != "" {
 				counts.Files++
@@ -801,9 +797,6 @@ func planItems(plan *Plan) []PlanItem {
 	}
 	for _, series := range plan.Series {
 		add(itemSeries, fmt.Sprintf("%s:%d", series.Source, series.ID), fmt.Sprintf("%s (%d)", series.Title, series.Year))
-		for _, season := range series.UnmonitoredSeasons {
-			add(itemSeason, fmt.Sprintf("%s:%d:%d", series.Source, series.ID, season), fmt.Sprintf("%s season %d (unmonitored)", series.Title, season))
-		}
 	}
 	for _, movie := range plan.Movies {
 		if movie.FilePath != "" {

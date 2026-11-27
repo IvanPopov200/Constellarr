@@ -755,7 +755,7 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	defer tx.Rollback(ctx)
 	var owned bool
 	if err := tx.QueryRow(ctx,
-		`SELECT movie_adopted OR media_type IN ('movie', 'tv') FROM downloads WHERE id = $1 FOR UPDATE`,
+		`SELECT media_type IN ('movie', 'tv') OR (movie_adopted AND media_type <> 'music') FROM downloads WHERE id = $1 FOR UPDATE`,
 		acquisition.JobID).Scan(&owned); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
