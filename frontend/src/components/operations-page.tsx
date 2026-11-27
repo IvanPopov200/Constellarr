@@ -176,7 +176,7 @@ function Fact({ label, value, detail, href, tone, children }: { label: string; v
     <>
       <dt className="eyebrow">{label}</dt>
       <dd className={cn('mt-1 text-[15px] font-semibold figures', tone === 'warning' && 'text-signal', tone === 'destructive' && 'text-destructive')}>{value}</dd>
-      {children}
+      {children && <dd>{children}</dd>}
       {detail && <dd className="mt-1 text-[12.5px] leading-snug text-muted-foreground figures">{detail}</dd>}
     </>
   )
