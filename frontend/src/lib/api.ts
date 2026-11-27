@@ -101,6 +101,8 @@ export type JobLink = {
   year?: number
   poster?: string
   episodes?: { season: number; episode: number }[]
+  // Pending until the library has taken the finished files.
+  import: 'pending' | 'imported' | 'failed'
 }
 
 // Every unfinished job comes back on each call; finished history arrives a page at a time, latest finished first, before the `before` job.

@@ -107,7 +107,13 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
   const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
-  const stage = waiting ? { label: 'Held', tone: 'muted' as const } : stages[job.status]
+  const stage = waiting
+    ? { label: 'Held', tone: 'muted' as const }
+    : job.status === 'completed' && job.link?.import === 'pending'
+      ? { label: 'Importing', tone: 'live' as const }
+      : job.status === 'completed' && job.link?.import === 'failed'
+        ? { label: 'Import failed', tone: 'danger' as const }
+        : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
   const notice = job.error ? failureText(job.error) : null
 
