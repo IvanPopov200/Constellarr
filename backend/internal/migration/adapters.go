@@ -322,9 +322,10 @@ type arrEpisodeFile struct {
 
 // arrEpisode links Sonarr's episode numbers to the file that holds them, including specials and anime or daily series.
 type arrEpisode struct {
-	SeasonNumber  int `json:"seasonNumber"`
-	EpisodeNumber int `json:"episodeNumber"`
-	EpisodeFileID int `json:"episodeFileId"`
+	SeasonNumber  int  `json:"seasonNumber"`
+	EpisodeNumber int  `json:"episodeNumber"`
+	EpisodeFileID int  `json:"episodeFileId"`
+	Monitored     bool `json:"monitored"`
 }
 
 // arrSeriesFiles is one series' files and the episodes that point at them.
@@ -421,11 +422,11 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api/v3/series", headers, nil, &series); err != nil {
 		return snapshot{}, err
 	}
-	files, missingFiles := s.seriesEpisodeFiles(ctx, connection, headers, series)
+	files, missingFiles := s.seriesEpisodes(ctx, connection, headers, series)
 	labels := tagLabels(tags)
 	out := snapshot{Versions: map[App]string{AppSonarr: status.Version}}
 	if missingFiles > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episode files for %d series could not be read; those series are imported without files and are left unmonitored when you finish", missingFiles))
+		out.Warnings = append(out.Warnings, fmt.Sprintf("Sonarr episodes for %d series could not be read; those series are imported without files or episode monitoring and are left unmonitored when you finish", missingFiles))
 	}
 	for _, root := range roots {
 		out.Roots = append(out.Roots, RootPlan{Source: AppSonarr, Media: MediaTV, Path: root.Path, Accessible: root.Accessible})
@@ -440,20 +441,17 @@ func (s *Service) discoverSonarr(ctx context.Context, connection Connection) (sn
 			ProfileKey: profileKey(AppSonarr, show.QualityProfileID), RootPath: show.RootFolderPath,
 			Plot: show.Overview, Poster: posterURL(show.Images),
 		}
-		for _, season := range show.Seasons {
-			if season.SeasonNumber > 0 && !season.Monitored {
-				item.UnmonitoredSeasons = append(item.UnmonitoredSeasons, season.SeasonNumber)
-			}
-		}
 		if seriesType := strings.ToLower(show.SeriesType); seriesType == "anime" || seriesType == "daily" {
 			out.Unsupported = append(out.Unsupported, Unsupported{Area: "series", Detail: fmt.Sprintf("%s is a Sonarr %s series; its files are registered by Sonarr's season and episode numbers, but Constellarr searches new episodes by season and episode only, so check them after the migration", show.Title, seriesType)})
 		}
 		listing, read := files[show.ID]
-		if !read && show.Statistics.EpisodeFileCount > 0 {
+		if !read {
 			item.Owned = []string{"*"}
 		}
 		byFile := map[int][]arrEpisode{}
+		item.Episodes = make(map[string]bool, len(listing.episodes))
 		for _, episode := range listing.episodes {
+			item.Episodes[fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber)] = episode.Monitored
 			if episode.EpisodeFileID > 0 {
 				byFile[episode.EpisodeFileID] = append(byFile[episode.EpisodeFileID], episode)
 				item.Owned = append(item.Owned, fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber))
@@ -516,24 +514,21 @@ func (s *Service) arrDecisionLimits(ctx context.Context, connection Connection, 
 	return out
 }
 
-// seriesEpisodeFiles reads per-series files and episodes; Sonarr rejects the bulk endpoints without a series id.
-func (s *Service) seriesEpisodeFiles(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int]arrSeriesFiles, int) {
+// seriesEpisodes reads per-series episodes and files; Sonarr rejects the bulk endpoints without a series id.
+func (s *Service) seriesEpisodes(ctx context.Context, connection Connection, headers map[string]string, series []arrSeries) (map[int]arrSeriesFiles, int) {
 	bySeries := make(map[int]arrSeriesFiles, len(series))
 	missing := 0
 	var mu sync.Mutex
 	var group sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for _, show := range series {
-		if show.Statistics.EpisodeFileCount == 0 {
-			continue
-		}
 		group.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			var listing arrSeriesFiles
-			err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &listing.files)
-			if err == nil {
-				err = s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episode?seriesId=%d", show.ID), headers, nil, &listing.episodes)
+			err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episode?seriesId=%d", show.ID), headers, nil, &listing.episodes)
+			if err == nil && show.Statistics.EpisodeFileCount > 0 {
+				err = s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v3/episodefile?seriesId=%d", show.ID), headers, nil, &listing.files)
 			}
 			mu.Lock()
 			defer mu.Unlock()

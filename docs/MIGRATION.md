@@ -132,9 +132,15 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
 ## What comes across
 
 - Movies and TV: IMDb identities, metadata, monitoring, tags, root folders, quality
-  profiles, unmonitored seasons, naming formats, and existing files under a mapped
+  profiles, naming formats, and existing files under a mapped
   root with the quality Radarr or Sonarr recorded for them. Episode files, specials
-  included, are numbered by the episodes Sonarr links them to, not by file name. A source profile is
+  included, are numbered by the episodes Sonarr links them to, not by file name.
+  Sonarr's monitoring is copied episode by episode, specials included, onto the
+  episodes Constellarr's episode list has when the series is added. If that list
+  lacks a regular episode Sonarr leaves unmonitored, the series stops monitoring new
+  episodes automatically, and its import line says so, so the episode cannot be
+  searched once it is listed; change the series' monitoring after checking it. If
+  Sonarr's episodes could not be read, the series is unmonitored at Finish. A source profile is
   offered for reuse only when an existing profile decides releases identically:
   the same qualities in the same order, cutoff, upgrade flag, size limits, and
   language, and no custom rules or score thresholds. Otherwise the profile is

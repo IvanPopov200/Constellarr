@@ -19,10 +19,6 @@ func tvAddInput(series SeriesPlan, profileID, rootID string) tv.AddInput {
 	}
 }
 
-func tvMonitorInput(season int, monitored bool) tv.MonitorInput {
-	return tv.MonitorInput{Season: &season, Monitored: monitored}
-}
-
 func tvAdoptInput(rootID, relative, seriesID string, file EpisodeFilePlan) tv.AdoptInput {
 	return tv.AdoptInput{
 		SeriesID: seriesID, RootID: rootID, Path: relative, Quality: file.Quality,

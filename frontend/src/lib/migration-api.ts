@@ -53,7 +53,6 @@ export type ConnectionTest = { results: ConnectionTestResult[] }
 export type PlanCounts = {
   movies: number
   series: number
-  seasons: number
   files: number
   artists: number
   albums: number

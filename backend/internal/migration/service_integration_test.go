@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -242,7 +243,8 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 			"seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":false}]}]`,
 		"/api/v3/episodefile": `[{"id":1,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/The.Office.S01E01.480p.DVDRip.mkv",
 			"path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":15,"quality":{"quality":{"name":"DVD"}}}]`,
-		"/api/v3/episode":       `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0}]`,
+		"/api/v3/episode": `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1,"monitored":true},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0,"monitored":false},
+			{"seasonNumber":1,"episodeNumber":3,"episodeFileId":0,"monitored":true},{"seasonNumber":0,"episodeNumber":1,"episodeFileId":0,"monitored":true}]`,
 		"/api/v3/config/naming": `{"seriesFolderFormat":"{Series Title}","seasonFolderFormat":"Season {season}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}`,
 	}, sonarrKey, false)
 	lidarr := arrFixture(t, upstream, map[string]string{
@@ -573,7 +575,7 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 
 	view := previewPlan(t, env.handler, env)
-	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 4 || view.Counts.Seasons != 1 {
+	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 4 {
 		t.Fatalf("catalog counts: %+v", view.Counts)
 	}
 	if view.Counts.Artists != 1 || view.Counts.Albums != 1 {
@@ -652,6 +654,10 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	if files != 1 {
 		t.Fatalf("episode file count: %+v", episodes)
+	}
+	// Without a catalog the only way to keep Sonarr's unmonitored S01E02 from being monitored later is to stop automatic monitoring.
+	if series[0].MonitorMode != "none" || !strings.Contains(itemFor(t, env, view.ID, itemSeries, "sonarr:1").Message, "new episodes are not monitored automatically") {
+		t.Fatalf("series without a catalog: %+v", series[0])
 	}
 
 	artists, err := env.music.Artists(ctx)
@@ -854,6 +860,56 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	repeatProfiles, _ := env.subtitles.Profiles(ctx)
 	if len(repeatProfiles) != len(profiles) {
 		t.Fatalf("repeat duplicated subtitle profiles: %d", len(repeatProfiles))
+	}
+}
+
+// Sonarr monitors single episodes, including specials, so copying only season flags would search episodes the owner skipped.
+func TestMigrationCopiesSonarrEpisodeMonitoring(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lookup/shows":
+			http.Redirect(w, r, "/shows/1", http.StatusMovedPermanently)
+		case "/shows/1/episodes":
+			fmt.Fprint(w, `[{"name":"Pilot","season":1,"number":1},{"name":"Diversity Day","season":1,"number":2},{"name":"Health Care","season":1,"number":3},
+				{"name":"Basketball","season":1,"number":4},{"name":"Special","season":1,"number":null,"type":"significant_special"}]`)
+		default:
+			fmt.Fprint(w, `{"Title":"The Office","Year":"2005","imdbID":"tt0386676","Type":"series","totalSeasons":"1","Response":"True"}`)
+		}
+	}))
+	t.Cleanup(catalog.Close)
+	movieCfg, err := env.movies.Store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movieCfg.MetadataURL, movieCfg.MetadataAPIKey = catalog.URL, "omdb-fixture-key"
+	if _, err := env.movies.SetConfig(ctx, movieCfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TVMAZE_URL", catalog.URL)
+	if env.tv, err = tv.New(ctx, env.pool, env.manager, env.movies.Store); err != nil {
+		t.Fatal(err)
+	}
+	env.connections = []Connection{env.connections[1]}
+	env.service, env.handler = newTestService(t, env, Options{})
+
+	applyPlan(t, env.handler, previewPlan(t, env.handler, env).ID, applyInput(env, nil))
+	series, err := env.tv.List(ctx)
+	if err != nil || len(series) != 1 {
+		t.Fatalf("TV catalog: %+v %v", series, err)
+	}
+	episodes, err := env.tv.Store.Episodes(ctx, series[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, episode := range episodes {
+		got[fmt.Sprintf("%d:%d", episode.Season, episode.Number)] = episode.Monitored
+	}
+	// S01E04 is unknown to Sonarr, so it follows the series' monitor mode like any new episode.
+	if want := map[string]bool{"1:1": true, "1:2": false, "1:3": true, "1:4": true, "0:1": true}; !maps.Equal(got, want) || series[0].MonitorMode != "all" {
+		t.Fatalf("episode monitoring = %v mode %q, want %v", got, series[0].MonitorMode, want)
 	}
 }
 

@@ -41,7 +41,7 @@ export function MigrationImport() {
   const groups: [string, Option[]][] = [
     ['Library', [
       { key: 'movies', label: `${counts.movies} movies`, description: 'Monitoring, tags, profiles and folders', when: has('radarr') },
-      { key: 'tv', label: `${counts.series} series`, description: 'Monitored seasons, tags, profiles and folders', when: has('sonarr') },
+      { key: 'tv', label: `${counts.series} series`, description: 'Episode monitoring, tags, profiles and folders', when: has('sonarr') },
       { key: 'music', label: `${counts.artists} artists, ${counts.albums} albums`, when: has('lidarr') },
       { key: 'files', label: `${counts.files} existing files`, description: fileDescription, when: counts.files > 0 },
     ]],

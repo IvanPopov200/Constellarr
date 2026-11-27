@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -132,7 +133,7 @@ func sonarrRoutes() map[string]string {
 			 "path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":1024},
 			{"id":2,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/some.release.name.mkv","path":"/media/tv/The Office/Season 1/some.release.name.mkv","size":1024},
 			{"id":3,"seriesId":1,"seasonNumber":0,"relativePath":"Specials/office.special.mkv","path":"/media/tv/The Office/Specials/office.special.mkv","size":1024}]`,
-		"/api/v3/episode":       `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1},{"seasonNumber":0,"episodeNumber":1,"episodeFileId":3},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0}]`,
+		"/api/v3/episode":       `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1,"monitored":true},{"seasonNumber":0,"episodeNumber":1,"episodeFileId":3,"monitored":true},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0}]`,
 		"/api/v3/config/naming": `{"seriesFolderFormat":"{Series Title}","seasonFolderFormat":"Season {season}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}`,
 	}
 }
@@ -153,8 +154,9 @@ func TestDiscoverSonarrContract(t *testing.T) {
 	if series.MonitorMode != "none" || series.IMDbID != "tt0386676" {
 		t.Fatalf("series flags: %+v", series)
 	}
-	if len(series.UnmonitoredSeasons) != 1 || series.UnmonitoredSeasons[0] != 2 {
-		t.Fatalf("season 0 and 2 are unmonitored, plan keeps season 2: %+v", series.UnmonitoredSeasons)
+	// Sonarr monitors episodes, including specials, independently of their season's flag.
+	if !maps.Equal(series.Episodes, map[string]bool{"1:1": true, "0:1": true, "1:2": false}) {
+		t.Fatalf("episode monitoring: %+v", series.Episodes)
 	}
 	if len(series.Files) != 3 || !slices.Equal(series.Owned, []string{"1:1", "0:1"}) {
 		t.Fatalf("files and owned episodes: %+v %v", series.Files, series.Owned)
