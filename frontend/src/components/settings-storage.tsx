@@ -87,13 +87,13 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
               <p className="figures text-[13px] text-muted-foreground">
                 Downloads use {formatBytes(saved.usedBytes)} · {formatBytes(saved.freeBytes)} free of {formatBytes(saved.totalBytes)}
               </p>
-              {saved.hold && <StatusDot tone="warning" className="text-[13px]">Downloads paused: {saved.hold.replace(/^.*?: /, '')}</StatusDot>}
+              {saved.hold && <StatusDot tone="warning" className="text-[13px]">Downloads paused: {saved.hold}</StatusDot>}
             </div>
           )}
         </Loaded>
       </SettingsSection>
 
-      <SettingsSection title="Downloads">
+      <SettingsSection title="Downloads" description="Working files and free space for Usenet jobs.">
         <Loaded resource={storage} rows={2}>
           {draft => (
             <div className="grid gap-4 sm:grid-cols-2">

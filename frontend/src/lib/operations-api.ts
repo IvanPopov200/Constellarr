@@ -142,7 +142,7 @@ export type RestoreResult = {
 export type OperationsStatus = {
   database: string
   startedAt: string
-  storage: { freeBytes: number; totalBytes: number; usedPercent: number; known: boolean }
+  storage: { freeBytes: number; totalBytes: number; usedPercent: number; known: boolean; downloadBytes: number; downloadHold?: string }
   downloads: { queued: number; active: number; failed: number; bytesDone: number; bytesTotal: number }
   torrents: { queued: number; active: number; seeding: number; failed: number; bytesDone: number; bytesTotal: number }
   library: { movies: number; series: number; episodes: number; artists: number; albums: number; tracks: number }

@@ -103,7 +103,7 @@ export type DownloadPolicyEffective = {
   reason: string
   limitBytesPerSecond: number
   nextChange?: string
-  // Set while downloads wait for disk space; reason then says how much is free and needed.
+  // Set while downloads wait for disk space; reason then reads like "3.1 GB free, needs 8.4 GB".
   held?: boolean
 }
 

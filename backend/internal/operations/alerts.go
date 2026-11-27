@@ -149,7 +149,7 @@ func evaluateRule(rule alertRule, inputs alertInputs) evaluation {
 	switch rule.name {
 	case "filesystem_low_space":
 		if inputs.spaceHold != "" {
-			return evaluation{firing: true, value: float64(inputs.freeBytes), message: "Downloads are paused: " + inputs.spaceHold + "."}
+			return evaluation{firing: true, value: float64(inputs.freeBytes), message: "Downloads are paused for disk space: " + inputs.spaceHold + "."}
 		}
 		if !inputs.storageKnown {
 			return evaluation{}

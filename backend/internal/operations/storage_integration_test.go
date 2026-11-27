@@ -13,7 +13,7 @@ import (
 // A download queue waiting for disk space fires the low-space alert and shows in System Health.
 func TestDownloadSpaceHoldFiresLowSpaceAlert(t *testing.T) {
 	pool := testPool(t, true)
-	hold := "not enough disk space: 3.1 GB free, needs 8.4 GB"
+	hold := "3.1 GB free, needs 8.4 GB"
 	service := newTestService(t, pool, Options{MonitorInterval: time.Hour, DownloadSpace: func() (int64, string) { return 4096, hold }})
 	ctx := context.Background()
 	// Thresholds alone would never fire, so only the hold can.
