@@ -37,7 +37,8 @@ database password. Configure providers in Settings → Connections, or supply in
 Environment defaults include `NZBGEEK_URL`, `USENET_HOST`, TLS `USENET_PORT`,
 `USENET_CONNECTIONS`, and comma-separated `USENET_FALLBACK_HOSTS`, which become
 backup servers on the same account. They seed the first indexer and server until
-settings are saved. Add Frugal's bonus host as a fallback only if your account
+settings are saved. Upgrading from single-source settings keeps an indexer only if
+it had a key and a server only if it had a username and password. Add Frugal's bonus host as a fallback only if your account
 includes access to it.
 
 ```sh
@@ -64,11 +65,17 @@ Each indexer is any Newznab API with its own key, optional category numbers
 every enabled indexer at once and merge the results; when two list the same
 release title, the higher one is kept and its NZB is fetched from that indexer.
 A failing indexer never fails a search: the response comes from the others, and
-the error names each indexer that could not answer. HTTP 429 with `Retry-After`,
+an `X-Indexer-Failures` header (URL-encoded JSON of `indexer`, `error`, and
+`until` while it is skipped) names each indexer that failed or was skipped; the
+web app shows it as a notice. When none answers, the error names them all.
+A release that was already downloaded keeps that download's ID whichever indexer
+lists it, so blocklists and duplicate checks still apply. HTTP 429 with `Retry-After`,
 or a Newznab request or download limit (codes 429, 500, 501), pauses that indexer
 until the server's time or for an hour; other failures back off from one minute,
-doubling up to an hour. `GET /api/v1/settings` reports each indexer's state as
-`healthy`, `rate-limited` until a time, or `failing` with the error.
+doubling up to an hour. Grabs wait only for request limits. Saving a changed URL,
+key, or categories, or switching an indexer back on, clears its backoff.
+`GET /api/v1/settings` reports each indexer's state as `healthy`, `rate-limited`
+until a time, or `failing` with the error.
 
 Each news server has its own host, port, TLS switch, account, connection count,
 and a backup flag. Every enabled primary server gets its own connections and
@@ -77,7 +84,8 @@ server in list order, primaries first. Backup servers, such as block accounts,
 open connections only for articles every primary lacks.
 
 Edits wait for the save bar. Test on a row or in its dialog checks the values on
-screen without saving them; a blank key or password uses the saved one. Changes
+screen without saving them; a blank key or password uses the saved one, but only
+for the same indexer URL, or the same server host, port, username, and TLS. Changes
 apply to new operations; active downloads keep the configuration they started with.
 
 Saved connection settings live in PostgreSQL and take precedence over environment

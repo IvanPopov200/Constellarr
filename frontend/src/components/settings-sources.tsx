@@ -11,18 +11,17 @@ import { List, ListRow } from '@/components/ui/list'
 import { Menu, MenuItem } from '@/components/ui/menu'
 import { NumberInput } from '@/components/ui/number-input'
 import { indexerInput, serverInput, type IndexerDraft, type ServerDraft } from '@/components/settings-resources'
-import { api, errorMessage, type IndexerStatus, type SourceTestResult } from '@/lib/api'
+import { StatusLabel } from '@/components/ui/status'
+import { api, errorMessage, formatUntil, type IndexerStatus, type SourceTestResult } from '@/lib/api'
 
 const newKey = () => `new-${Math.random().toString(36).slice(2, 10)}`
 const testIndexer = async (draft: IndexerDraft) => (await api.testIndexer(indexerInput(draft))).indexer
 const testServer = async (draft: ServerDraft) => (await api.testServer(serverInput(draft))).usenet
 
-const time = (value: string) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-
-function indexerHealth(status?: IndexerStatus): ReactNode {
-  if (status?.state === 'rate-limited') return <span className="text-signal">Rate limited until {time(status.until ?? '')}</span>
-  if (status?.state === 'failing') return <span className="text-destructive">Failing{status.until ? `, retrying at ${time(status.until)}` : ''}: {status.error}</span>
-  return null
+function indexerHealth(status?: IndexerStatus): ReactNode[] {
+  if (status?.state === 'rate-limited') return [<StatusLabel state={{ label: status.until ? `Rate limited until ${formatUntil(status.until)}` : 'Rate limited', tone: 'signal' }} />]
+  if (status?.state === 'failing') return [<StatusLabel state={{ label: 'Failing', tone: 'destructive' }} />, status.until && `retrying ${formatUntil(status.until)}`, status.error]
+  return []
 }
 
 type Source = { key: string; name: string; enabled: boolean }
@@ -260,7 +259,7 @@ export function IndexerList({ items, canWrite, onChange }: { items: IndexerDraft
         noun="indexer"
         empty="No indexers yet. Add a Newznab indexer to search Usenet."
         canWrite={canWrite}
-        describe={item => [item.url.replace(/^https?:\/\//, ''), categories(item), indexerHealth(item.status)]}
+        describe={item => [item.url.replace(/^https?:\/\//, ''), categories(item), ...indexerHealth(item.status)]}
         test={testIndexer}
         onEdit={editor.open}
         onChange={onChange}

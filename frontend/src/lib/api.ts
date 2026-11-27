@@ -1,3 +1,5 @@
+import { toast } from '@/components/ui/toast'
+
 const basePath = '/api/v1'
 
 export type IndexerSource = { name: string; configured: boolean }
@@ -200,7 +202,27 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     )
   }
 
+  const failures = response.headers.get('X-Indexer-Failures')
+  if (failures) reportIndexerFailures(failures)
   return (await response.json()) as T
+}
+
+// Release searches still answer when some indexers fail; say which ones were left out and why.
+function reportIndexerFailures(header: string) {
+  try {
+    const failures = JSON.parse(decodeURIComponent(header)) as { indexer: string; error: string; until?: string }[]
+    const reasons = failures.map(({ indexer, error, until }) => `${indexer} (${error}${until ? ` until ${formatUntil(until)}` : ''})`)
+    toast(`Not searched: ${reasons.join(', ')}`)
+  } catch {
+    // A malformed header only loses the notice, never the results.
+  }
+}
+
+// Times today show only the clock; later ones, such as a 24-hour request limit, also show the date.
+export function formatUntil(value: string) {
+  const date = new Date(value)
+  const today = date.toDateString() === new Date().toDateString()
+  return date.toLocaleString([], today ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export const api = {
