@@ -278,16 +278,30 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if err != nil || len(listed) != extra+1 {
 		t.Fatalf("List of queued jobs = %d jobs, %v; want all %d", len(listed), err, extra+1)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id LIKE 'extra-job-%'`); err != nil {
+	// The extra jobs finished in creation order; the long-queued first job finishes last and must lead the first page.
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed',
+		finished_at = now() - ((55 - substr(id, 11)::int) * interval '1 second') WHERE id LIKE 'extra-job-%'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'articles are missing' WHERE id = $1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	listed, err = restarted.List(ctx, "usenet", 50, "")
-	if err != nil || len(listed) != 51 || listed[0].ID != fmt.Sprintf("extra-job-%02d", extra-1) || listed[50].ID != first.ID {
-		t.Fatalf("first page = %d jobs, %v; want the queued job and the newest 50 finished", len(listed), err)
+	if err != nil || len(listed) != 50 || listed[0].ID != first.ID || listed[0].FinishedAt == nil || listed[1].ID != fmt.Sprintf("extra-job-%02d", extra-1) {
+		t.Fatalf("first page = %d jobs, %v; want the just-failed job and then the latest finished", len(listed), err)
 	}
 	older, err := restarted.List(ctx, "usenet", 50, listed[49].ID)
-	if err != nil || len(older) != extra-50 || older[0].ID != "extra-job-04" {
-		t.Fatalf("next page = %+v, %v; want the 5 oldest finished jobs", older, err)
+	if err != nil || len(older) != extra+1-50 || older[0].ID != "extra-job-05" {
+		t.Fatalf("next page = %+v, %v; want the 6 oldest finished jobs", older, err)
+	}
+	if _, err := restarted.List(ctx, "usenet", 50, "missing-job"); !errors.Is(err, downloads.ErrInvalid) {
+		t.Fatalf("List before an unknown job = %v, want ErrInvalid", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'queued' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 1, ""); err != nil || len(listed) != 2 || listed[0].ID != first.ID || listed[0].FinishedAt != nil {
+		t.Fatalf("after a retry = %+v, %v; want the job unfinished and listed first", listed, err)
 	}
 	for _, bad := range []struct {
 		protocol string

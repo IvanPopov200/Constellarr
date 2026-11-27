@@ -68,6 +68,7 @@ export type Job = {
   missingSegments: number
   createdAt: string
   updatedAt: string
+  finishedAt?: string
   error?: string
   files: OutputFile[]
   // The movie, episodes or album the job was grabbed for; absent for a release added by hand.
@@ -84,7 +85,7 @@ export type JobLink = {
   episodes?: { season: number; episode: number }[]
 }
 
-// Every unfinished job comes back on each call; finished history arrives a page at a time, older than `before`.
+// Every unfinished job comes back on each call; finished history arrives a page at a time, latest finished first, before the `before` job.
 export const downloadPage = 50
 
 export type DownloadLimitMode = 'unlimited' | 'kbps' | 'percent'

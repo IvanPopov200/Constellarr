@@ -98,7 +98,7 @@ export function queueOrder(a: { createdAt: string; updatedAt: string; done: bool
 
 const sortJobs = (jobs: Job[]) =>
   jobs
-    .map((job) => ({ job, createdAt: job.createdAt, updatedAt: job.updatedAt, done: !isActiveJob(job) }))
+    .map((job) => ({ job, createdAt: job.createdAt, updatedAt: job.finishedAt ?? job.updatedAt, done: !isActiveJob(job) }))
     .sort(queueOrder)
     .map((entry) => entry.job)
 

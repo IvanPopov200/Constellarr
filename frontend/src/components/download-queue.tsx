@@ -239,6 +239,13 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const [older, setOlder] = useState<Job[]>([])
   const [moreOlder, setMoreOlder] = useState<boolean | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [previous, setPrevious] = useState(jobs)
+  if (previous !== jobs) {
+    setPrevious(jobs)
+    // Once older pages are shown, finished jobs that slide off the first page join them so no gap opens between the two.
+    const slid = (previous ?? []).filter((job) => !isActiveJob(job) && !jobs?.some((current) => current.id === job.id))
+    if (older.length > 0 && slid.length > 0) setOlder([...slid, ...older])
+  }
   const { can } = useAuth()
   const canWrite = can(accessPermissions.downloadsWrite)
   const rates = useTransferRates(jobs)
@@ -271,7 +278,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const hasOlder = moreOlder ?? recent.length >= downloadPage
   const loadOlder = async () => {
     // The next page starts after the oldest finished job already shown.
-    const cursor = older.at(-1) ?? recent.reduce((oldest, job) => (Date.parse(job.createdAt) < Date.parse(oldest.createdAt) ? job : oldest))
+    const cursor = older.at(-1) ?? recent[recent.length - 1]
     setLoadingOlder(true)
     try {
       const page = await api.listDownloads(undefined, cursor.id)

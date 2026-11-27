@@ -30,9 +30,7 @@ func dbError(op string, cause error) error {
 }
 
 const jobColumns = `id, release_id, title, protocol, status, pause_reason, bytes_done, bytes_total, segments_done, ` +
-	`segments_total, missing_segments, error, files, created_at, updated_at`
-
-const finishedStatuses = `('completed', 'failed', 'cancelled')`
+	`segments_total, missing_segments, error, files, created_at, updated_at, finished_at`
 
 // activeStatuses are the states a running worker may write through; anything else owns the row.
 const activeStatuses = `('downloading', 'verifying', 'repairing', 'extracting')`
@@ -49,7 +47,7 @@ func scanJob(row rowScanner, extra ...any) (Job, error) {
 	dest := []any{
 		&job.ID, &job.ReleaseID, &job.Title, &job.Protocol, &job.Status, &job.PauseReason, &job.BytesDone, &job.BytesTotal,
 		&job.SegmentsDone, &job.SegmentsTotal, &job.MissingSegments, &job.Error, &rawJSON,
-		&job.CreatedAt, &job.UpdatedAt,
+		&job.CreatedAt, &job.UpdatedAt, &job.FinishedAt,
 	}
 	dest = append(dest, extra...)
 	if err := row.Scan(dest...); err != nil {
@@ -107,23 +105,32 @@ const linkJoin = `LEFT JOIN LATERAL (
 	FROM tv_acquisitions a JOIN tv_series s ON s.id = a.series_id WHERE a.job_id = downloads.id
 	UNION ALL
 	SELECT 'music', al.id, al.title, ar.name, NULL,
-		CASE WHEN al.musicbrainz_id IS NOT NULL THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL
+		CASE WHEN al.musicbrainz_id IS NOT NULL OR al.data->>'coverPath' <> '' THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL
 	FROM music_acquisitions a JOIN music_albums al ON al.id = a.album_id JOIN music_artists ar ON ar.id = al.artist_id
 	WHERE a.job_id = downloads.id
 	LIMIT 1
 ) link ON true`
 
-// listJobs returns every unfinished job of the protocol and one page of finished ones, newest first.
+// listJobs returns every unfinished job of the protocol and one page of finished ones, latest finished first.
 // A before cursor pages further back through finished jobs only.
 func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limit int, before string) ([]Job, error) {
+	if before != "" {
+		var known bool
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE id = $1 AND protocol = $2 AND finished_at IS NOT NULL)`, before, protocol).Scan(&known); err != nil {
+			return nil, dbError("list downloads", err)
+		}
+		if !known {
+			return nil, fmt.Errorf("%w: before must be the ID of a finished download", ErrInvalid)
+		}
+	}
 	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+linkColumns+` FROM downloads `+linkJoin+`
 		WHERE downloads.id IN (
-			SELECT id FROM downloads WHERE protocol = $1 AND status NOT IN `+finishedStatuses+` AND $3 = ''
+			SELECT id FROM downloads WHERE protocol = $1 AND finished_at IS NULL AND $3 = ''
 			UNION ALL
-			(SELECT id FROM downloads WHERE protocol = $1 AND status IN `+finishedStatuses+`
-			 AND ($3 = '' OR (created_at, id) < (SELECT created_at, id FROM downloads WHERE id = $3))
-			 ORDER BY created_at DESC, id DESC LIMIT $2))
-		ORDER BY created_at DESC, id DESC`, protocol, limit, before)
+			(SELECT id FROM downloads WHERE protocol = $1 AND finished_at IS NOT NULL
+			 AND ($3 = '' OR (finished_at, id) < (SELECT finished_at, id FROM downloads WHERE id = $3))
+			 ORDER BY finished_at DESC, id DESC LIMIT $2))
+		ORDER BY finished_at DESC NULLS FIRST, created_at DESC, id DESC`, protocol, limit, before)
 	if err != nil {
 		return nil, dbError("list downloads", err)
 	}

@@ -75,6 +75,7 @@ type Job struct {
 	MissingSegments int          `json:"missingSegments"`
 	CreatedAt       time.Time    `json:"createdAt"`
 	UpdatedAt       time.Time    `json:"updatedAt"`
+	FinishedAt      *time.Time   `json:"finishedAt,omitempty"`
 	Error           string       `json:"error,omitempty"`
 	Files           []OutputFile `json:"files"`
 	Link            *Link        `json:"link,omitempty"`
@@ -274,7 +275,7 @@ func (m *Manager) List(ctx context.Context, protocol string, limit int, before s
 	if protocol != "usenet" && protocol != "torrent" {
 		return nil, fmt.Errorf("%w: protocol must be usenet or torrent", ErrInvalid)
 	}
-	if limit < 1 || limit > maxListLimit || len(before) > maxReleaseIDBytes {
+	if limit < 1 || limit > maxListLimit {
 		return nil, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalid, maxListLimit)
 	}
 	return m.listJobs(ctx, m.pool, protocol, limit, before)
