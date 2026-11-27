@@ -280,7 +280,8 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const usenet = jobs ?? []
   const active = usenet.filter(isActiveJob)
   const recent = usenet.filter((job) => !isActiveJob(job))
-  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))]
+  // A pinned older failure on the first page takes its date-order place once older pages load.
+  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))].sort((a, b) => Date.parse(b.finishedAt ?? '') - Date.parse(a.finishedAt ?? '') || b.id.localeCompare(a.id))
   const hasOlder = moreOlder ?? recent.length >= downloadPage
   const loadOlder = async () => {
     // The next page starts after the oldest job of the first page's finished history; older failures ride along on that page.
