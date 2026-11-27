@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FileDownIcon, PauseIcon, PlayIcon, RotateCwIcon, XIcon } from 'lucide-react'
+import { FileDownIcon, PauseIcon, PlayIcon, RotateCwIcon, SearchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote } from '@/components/ui/feedback'
@@ -175,8 +175,11 @@ function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job
               />
             )}
             {job.status === 'failed' && link && (
-              <Button asChild size="sm" variant="outline">
-                <a href={linkHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`}>Choose another release</a>
+              <Button asChild size="sm" variant="outline" className="max-sm:size-11 max-sm:p-0">
+                <a href={linkHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`} title="Choose another release">
+                  <SearchIcon aria-hidden="true" />
+                  <span className="max-sm:hidden">Choose another release</span>
+                </a>
               </Button>
             )}
             {(job.status === 'failed' || job.status === 'cancelled') && (
