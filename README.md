@@ -199,7 +199,11 @@ continue to work without an AI provider.
 
 ## Accounts and administration
 
-The first visit creates the administrator account. Users & Access manages
+The first visit creates the administrator account. Until the first download starts,
+Home shows a setup checklist: connect an indexer and a Usenet provider, add a
+metadata key, choose library folders outside Constellarr's data folder, add a title,
+and download it. Monitored titles wait in Wanted until you choose a release or turn
+on automatic downloads. Users & Access manages
 accounts, built-in or custom roles, personal API tokens, and an audit trail.
 Permissions apply to both the interface and API. Native clients and scripts use
 scoped bearer tokens; browser sessions use an HTTP-only cookie.

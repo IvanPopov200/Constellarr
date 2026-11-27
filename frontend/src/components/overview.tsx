@@ -16,6 +16,7 @@ import { formatBytes } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 import { itemLink } from '@/lib/navigation'
+import { downloadStarted, storageChosen } from '@/lib/setup'
 import type { TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
@@ -174,14 +175,6 @@ function failureReason(error: string) {
 
 type Step = { id: string; title: string; detail: string; href: string; action: string; done: boolean }
 
-// Every install starts with a movie folder inside its own data folder, so only a different folder counts as chosen.
-function storageStep(roots: string[], directory = '') {
-  const builtIn = `${directory.replace(/\/+$/, '')}/library/movies`
-  const done = roots.some((root) => root !== builtIn)
-  const detail = roots.length ? `Media goes to ${roots[0]}, inside Constellarr’s data folder. Choose your library folders.` : 'Library folders for movies, series, and music.'
-  return { id: 'storage', title: 'Choose where media is stored', detail, href: '#storage', action: 'Choose folders', done }
-}
-
 // A fresh install gets an ordered checklist instead of empty widgets; the next step's button is the only emphasis.
 function SetupChecklist({ steps }: { steps: Step[] }) {
   const next = steps.find((step) => !step.done)
@@ -268,10 +261,14 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const sources = useLive(api.getSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
   const libraries = [movies, series, artists]
-  // A list that failed to load is unknown, not empty or full; the install is fresh when every list that loaded is empty.
+  // A list that failed to load is unknown, not empty or full. The install is fresh while every list that loaded is empty,
+  // or, for someone who can download, until the first download starts.
   const loaded = libraries.filter((live) => live.data !== null)
   const libraryKnown = !canLibrary || libraries.every(settled)
-  const fresh = canLibrary && libraryKnown && loaded.length > 0 && loaded.every((live) => live.data?.length === 0)
+  const empty = loaded.every((live) => live.data?.length === 0)
+  const library = { movies: movies.data ?? [], series: series.data ?? [], artists: artists.data ?? [] }
+  const waiting = canDownloads && jobs !== null && torrents !== null && !downloadStarted(library, [...jobs, ...torrents])
+  const fresh = canLibrary && libraryKnown && loaded.length > 0 && (empty || waiting)
   const movieConfig = useLive(moviesApi.config, canSettings && canLibrary && (!libraryKnown || fresh), 15_000)
   const storage = useLive(api.getDownloadStorage, canSettings && canLibrary && (!libraryKnown || fresh), 15_000)
   const effective = usePolicy(canDownloads).snapshot?.effective
@@ -296,10 +293,18 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       ...(config
         ? [
             { id: 'metadata', title: 'Add a metadata key', detail: 'Titles, posters, and release dates for your library.', href: '#connections', action: 'Add key', done: config.metadataConfigured },
-            storageStep(config.rootFolders.map((root) => root.path), storage.data?.directory),
+            {
+              id: 'storage',
+              title: 'Choose where media is stored',
+              detail: config.rootFolders.length ? `Media goes to ${config.rootFolders[0].path}, inside Constellarr’s data folder. Choose your library folders.` : 'Library folders for movies, series, and music.',
+              href: '#storage',
+              action: 'Choose folders',
+              done: storageChosen(config.rootFolders.map((root) => root.path), storage.data?.directory),
+            },
           ]
         : []),
-      { id: 'title', title: 'Add your first title', detail: 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.', href: '#movies', action: 'Add a movie', done: false },
+      { id: 'title', title: 'Add your first title', detail: 'Search for a movie and add it to your library.', href: '#movies', action: 'Add a movie', done: !empty },
+      { id: 'download', title: 'Download your first title', detail: 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.', href: '#movies', action: 'Open Movies', done: false },
     ]
     return <SetupChecklist steps={steps} />
   }
