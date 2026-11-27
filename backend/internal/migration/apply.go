@@ -859,8 +859,7 @@ func (s *Service) applySeries(ctx context.Context, plan *Plan, item PlanItem, re
 	return itemDone, "imported as " + label + note
 }
 
-// monitorEpisodes copies the source's per-episode monitoring onto the catalog. Episodes the catalog does not list yet
-// would later follow the monitor mode, so when the source skips any of them new episodes stop being monitored.
+// monitorEpisodes copies per-episode monitoring; unlisted episodes the source skips turn off monitoring of new ones.
 func (s *Service) monitorEpisodes(ctx context.Context, saved tv.Series, series SeriesPlan) (string, error) {
 	episodes, err := s.tv.Store.Episodes(ctx, saved.ID)
 	if err != nil {

@@ -842,6 +842,10 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if result.Status != statusApplied || result.Totals.Done+result.Totals.Skipped != result.Totals.Total {
 		t.Fatalf("second apply: %+v", result)
 	}
+	indexer, server := itemFor(t, env, second.ID, itemIndexer, "prowlarr:1"), itemFor(t, env, second.ID, itemUsenet, "nzbget:1")
+	if !strings.Contains(indexer.Message, "already configured") || !strings.Contains(server.Message, "already configured") {
+		t.Fatalf("a repeat must say the indexer and server were refreshed, not added: %q, %q", indexer.Message, server.Message)
+	}
 	repeatMovies, _ := env.movies.List(ctx)
 	repeatAlbums, _ := env.music.Albums(ctx)
 	repeatJobs, _ := env.torrents.List(ctx)
