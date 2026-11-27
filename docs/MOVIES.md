@@ -8,7 +8,7 @@ The implementation scope is:
   runtime, languages, certification, posters, and refresh.
 - Sorting and filters over metadata, monitoring, tags, quality, and availability.
 - Individual and bulk monitoring, release availability, scheduled searches,
-  RSS discovery, and an upcoming-release calendar.
+  RSS discovery, and a release calendar for any date range.
 - Monitoring lists a released movie without a file in Wanted. Automatic searches and
   grabs also need `autoDownload` ("Download automatically"), which is off for new
   movies in the app; API clients that omit it get the value of `monitored`.
@@ -34,7 +34,11 @@ it and otherwise from the public poster URL in the title lookup, so free keys sh
 request; JPEG, or PNG when the artwork has transparency), cached next to the poster and
 rebuilt when the original changes. Wider or malformed widths, and originals above 25
 megapixels, get the original; at most two thumbnails are built at once.
-Library scans flag files the library already owns with `inLibrary` instead of an error. Provider credentials stay on the
+Library scans flag files the library already owns with `inLibrary` instead of an error,
+including hard links of catalog files under another path; a manual import of a file the
+catalog already holds, linked or byte-identical, is refused. A finished download is
+imported as soon as the download manager reports it, and a movie's `jobId` names the
+download behind a running, paused, or failed state. Provider credentials stay on the
 server. An IMDb rating remains distinct from other rating sources; unavailable
 values stay unknown. Saved metadata supports browsing while the provider is offline.
 
