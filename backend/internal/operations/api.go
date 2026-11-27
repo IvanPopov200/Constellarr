@@ -68,6 +68,7 @@ type storageView struct {
 type downloadsView struct {
 	Queued     int64 `json:"queued"`
 	Active     int64 `json:"active"`
+	Paused     int64 `json:"paused"`
 	Failed     int64 `json:"failed"`
 	BytesDone  int64 `json:"bytesDone"`
 	BytesTotal int64 `json:"bytesTotal"`
@@ -77,6 +78,7 @@ type torrentsView struct {
 	Queued     int64 `json:"queued"`
 	Active     int64 `json:"active"`
 	Seeding    int64 `json:"seeding"`
+	Paused     int64 `json:"paused"`
 	Failed     int64 `json:"failed"`
 	BytesDone  int64 `json:"bytesDone"`
 	BytesTotal int64 `json:"bytesTotal"`
@@ -143,6 +145,8 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		switch stat.State {
 		case "queued":
 			view.Downloads.Queued = stat.Count
+		case "paused":
+			view.Downloads.Paused = stat.Count
 		case "failed":
 			view.Downloads.Failed = stat.Count
 		}
@@ -158,6 +162,8 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 			view.Torrents.Active += stat.Count
 		case "seeding":
 			view.Torrents.Seeding += stat.Count
+		case "paused":
+			view.Torrents.Paused = stat.Count
 		case "failed":
 			view.Torrents.Failed = stat.Count
 		}

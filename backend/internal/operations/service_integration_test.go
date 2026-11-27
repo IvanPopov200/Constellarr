@@ -322,8 +322,9 @@ func TestMetricsExpositionKeepsLabelsBounded(t *testing.T) {
 	service := newTestService(t, pool, Options{MonitorInterval: time.Hour})
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb, status, error)
-		VALUES ('job-2', 'release-2', 'Private Movie Title 42', '\x00'::bytea, 'failed', 'boom')`); err != nil {
-		t.Fatalf("insert failed download: %v", err)
+		VALUES ('job-2', 'release-2', 'Private Movie Title 42', '\x00'::bytea, 'failed', 'boom'),
+		('job-3', 'release-3', 'Paused Title', '\x00'::bytea, 'paused', '')`); err != nil {
+		t.Fatalf("insert downloads: %v", err)
 	}
 	service.collect(ctx)
 
@@ -341,6 +342,7 @@ func TestMetricsExpositionKeepsLabelsBounded(t *testing.T) {
 	body := response.Body.String()
 	for _, expected := range []string{
 		`constellarr_downloads{state="failed"} 1`,
+		`constellarr_downloads{state="paused"} 1`,
 		"constellarr_download_failures_total 1",
 		`constellarr_storage_free_bytes{volume="data"}`,
 		`constellarr_db_pool_connections{state="max"}`,
@@ -361,8 +363,8 @@ func TestMetricsExpositionKeepsLabelsBounded(t *testing.T) {
 
 	statusResponse := httptest.NewRecorder()
 	handler.ServeHTTP(statusResponse, httptest.NewRequest(http.MethodGet, "/api/v1/operations/status", nil))
-	if statusResponse.Code != http.StatusOK {
-		t.Fatalf("status endpoint returned %d: %s", statusResponse.Code, statusResponse.Body.String())
+	if statusResponse.Code != http.StatusOK || !strings.Contains(statusResponse.Body.String(), `"active":0,"paused":1,`) {
+		t.Fatalf("status endpoint returned %d without the paused job: %s", statusResponse.Code, statusResponse.Body.String())
 	}
 	scrape := httptest.NewRecorder()
 	handler.ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))

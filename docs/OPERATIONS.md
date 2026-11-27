@@ -55,7 +55,8 @@ does.
   memory, and open file descriptors.
 - Pool statistics: `constellarr_db_pool_connections{state="total|idle|acquired|max|constructing"}`,
   acquisition counters, `constellarr_db_up`.
-- Transfers: `constellarr_downloads{state}` (Usenet rows only),
+- Transfers: `constellarr_downloads{state}` (Usenet rows only: queued, paused,
+  downloading, verifying, repairing, extracting, completed, failed),
   `constellarr_download_bytes_done{state}`, `constellarr_download_bytes_total{state}`,
   `constellarr_jobs_queued`, `constellarr_jobs_active`.
 - Torrents: `constellarr_torrents{state}` (queued, metadata, checking, downloading,
