@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
@@ -67,34 +69,89 @@ func (m *Manager) IndexerStatus(id string) IndexerStatus {
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()
 	h := m.health[id]
-	if h == nil {
+	switch {
+	case h == nil || (h.limited && !time.Now().Before(h.until)):
 		return IndexerStatus{State: "healthy"}
+	case h.limited:
+		return IndexerStatus{State: "rate-limited", Until: h.until, Error: h.err}
+	case time.Now().Before(h.until):
+		return IndexerStatus{State: "failing", Until: h.until, Error: h.err}
 	}
-	status := IndexerStatus{State: "failing", Error: h.err}
-	if time.Now().Before(h.until) {
-		status.Until = h.until
-		if h.limited {
-			status.State = "rate-limited"
+	return IndexerStatus{State: "failing", Error: h.err}
+}
+
+// IndexerFailure says why one indexer gave a search no results; Until is set while it is skipped.
+type IndexerFailure struct {
+	Indexer string    `json:"indexer"`
+	Reason  string    `json:"error"`
+	Until   time.Time `json:"until,omitzero"`
+}
+
+func (f IndexerFailure) Error() string {
+	if f.Until.IsZero() {
+		return f.Indexer + ": " + f.Reason
+	}
+	return fmt.Sprintf("%s: %s, next try at %s", f.Indexer, f.Reason, f.Until.Format(time.RFC3339))
+}
+
+type failureLog struct {
+	mu       sync.Mutex
+	failures []IndexerFailure
+}
+
+type failureLogKey struct{}
+
+// TrackIndexerFailures returns a context whose searches log the indexers that failed or were skipped, and a reader of that log.
+func TrackIndexerFailures(ctx context.Context) (context.Context, func() []IndexerFailure) {
+	log := &failureLog{}
+	return context.WithValue(ctx, failureLogKey{}, log), func() []IndexerFailure {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		return slices.Clone(log.failures)
+	}
+}
+
+func logFailures(ctx context.Context, failures []error) {
+	log, _ := ctx.Value(failureLogKey{}).(*failureLog)
+	if log == nil {
+		return
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	for _, err := range failures {
+		if failure, ok := err.(IndexerFailure); ok && !slices.Contains(log.failures, failure) {
+			log.failures = append(log.failures, failure)
 		}
 	}
-	return status
 }
 
-// waiting explains why an indexer in backoff is skipped instead of asked again.
-func (m *Manager) waiting(src source) error {
+// skipped explains why an indexer in backoff is not asked; grabs pass limitsOnly because one failed search says little about a download.
+func (m *Manager) skipped(src source, limitsOnly bool) error {
 	status := m.IndexerStatus(src.ID)
-	if status.Until.IsZero() {
+	if status.Until.IsZero() || (limitsOnly && status.State != "rate-limited") {
 		return nil
 	}
-	reason := "failing (" + status.Error + ")"
-	if status.State == "rate-limited" {
-		reason = "rate limited"
+	reason := "rate limited"
+	if status.State != "rate-limited" {
+		reason = "failing (" + status.Error + ")"
 	}
-	return fmt.Errorf("%s: %s, next try at %s", src.Name, reason, status.Until.Format(time.RFC3339))
+	return IndexerFailure{Indexer: src.Name, Reason: reason, Until: status.Until}
 }
 
-// record clears an indexer's backoff on success, honours its Retry-After on a request limit, and doubles the wait on other
-// indexer failures; cancellations and rejected input say nothing about the indexer.
+// resetHealth forgets the backoff of indexers whose address, key, or categories changed, or that were removed or re-enabled.
+func (m *Manager) resetHealth(before, after []Indexer) {
+	m.healthMu.Lock()
+	defer m.healthMu.Unlock()
+	for id := range m.health {
+		old := findByID(before, id, func(item Indexer) string { return item.ID })
+		updated := findByID(after, id, func(item Indexer) string { return item.ID })
+		if updated.ID == "" || updated.URL != old.URL || updated.APIKey != old.APIKey || !slices.Equal(updated.Categories, old.Categories) || (updated.Enabled && !old.Enabled) {
+			delete(m.health, id)
+		}
+	}
+}
+
+// record clears an indexer's backoff on success and backs off on its failures; other errors say nothing about the indexer.
 func (m *Manager) record(id string, err error) {
 	var indexErr *indexer.Error
 	if err != nil && !errors.As(err, &indexErr) {
@@ -114,6 +171,7 @@ func (m *Manager) record(id string, err error) {
 	h.failures++
 	h.err = err.Error()
 	h.limited = indexErr.RateLimited()
+	// Request limits wait for Retry-After or an hour; other failures double the wait.
 	wait := min(time.Minute<<min(h.failures-1, 6), maxFailureWait)
 	if h.limited {
 		wait = limitWait
@@ -124,8 +182,7 @@ func (m *Manager) record(id string, err error) {
 	h.until = time.Now().Add(wait)
 }
 
-// searchIndexers asks every enabled indexer that searches the category at once, then merges results in priority order,
-// keeping the first copy of a release title. It fails only when no indexer answered.
+// searchIndexers asks every enabled indexer for the category at once and merges results in priority order, one per title.
 func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*indexer.Client) ([]indexer.Release, error)) ([]indexer.Release, error) {
 	var sources []source
 	for _, src := range m.enabledSources() {
@@ -140,7 +197,7 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 	failures := make([]error, len(sources))
 	var wg sync.WaitGroup
 	for i, src := range sources {
-		if failures[i] = m.waiting(src); failures[i] != nil {
+		if failures[i] = m.skipped(src, false); failures[i] != nil {
 			continue
 		}
 		wg.Go(func() {
@@ -148,7 +205,7 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 			m.record(src.ID, err)
 			results[i] = items
 			if err != nil {
-				failures[i] = fmt.Errorf("%s: %w", src.Name, err)
+				failures[i] = IndexerFailure{Indexer: src.Name, Reason: err.Error()}
 			}
 		})
 	}
@@ -156,7 +213,9 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	logFailures(ctx, failures)
 	merged := []indexer.Release{}
+	var titles []string
 	seen := map[string]bool{}
 	answered := false
 	for i, items := range results {
@@ -168,6 +227,7 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 			}
 			if key := strings.ToLower(release.Title); !seen[key] && len(id) <= maxReleaseIDBytes {
 				seen[key] = true
+				titles = append(titles, key)
 				release.ID, release.Protocol, release.Source = id, "usenet", sources[i].Name
 				merged = append(merged, release)
 			}
@@ -176,11 +236,38 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 	if !answered {
 		return nil, fmt.Errorf("downloads: no indexer answered: %w", errors.Join(failures...))
 	}
+	known, err := m.downloadedReleases(ctx, titles)
+	if err != nil {
+		return nil, err
+	}
+	for i, title := range titles {
+		if id, ok := known[title]; ok {
+			merged[i].ID = id
+		}
+	}
 	return merged, nil
 }
 
-// legacySource is the indexer carried over from single-indexer settings, or else the primary one. Its release IDs stay
-// unprefixed so blocklists and grabs saved before multiple indexers, and music's own searches, still resolve to it.
+// downloadedReleases maps lower-cased titles to their first download's ID, so blocklists and duplicate checks span indexers.
+func (m *Manager) downloadedReleases(ctx context.Context, titles []string) (map[string]string, error) {
+	rows, err := m.pool.Query(ctx, `SELECT DISTINCT ON (lower(title)) lower(title), release_id FROM downloads
+		WHERE protocol = 'usenet' AND lower(title) = ANY($1) ORDER BY lower(title), created_at`, titles)
+	if err != nil {
+		return nil, dbError("match downloaded releases", err)
+	}
+	known := map[string]string{}
+	var title, id string
+	_, err = pgx.ForEachRow(rows, []any{&title, &id}, func() error {
+		known[title] = id
+		return nil
+	})
+	if err != nil {
+		return nil, dbError("match downloaded releases", err)
+	}
+	return known, nil
+}
+
+// legacySource is the migrated single indexer, or else the primary one; its unprefixed IDs keep music grabs resolving.
 func legacySource(sources []source) (source, bool) {
 	if i := slices.IndexFunc(sources, func(src source) bool { return src.ID == defaultID }); i >= 0 {
 		return sources[i], true
@@ -212,7 +299,7 @@ func (m *Manager) fetchNZB(ctx context.Context, releaseID string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	if err := m.waiting(src); err != nil {
+	if err := m.skipped(src, true); err != nil {
 		return nil, fmt.Errorf("downloads: fetch NZB: %w", err)
 	}
 	nzb, err := src.client.NZB(ctx, guid)
@@ -247,19 +334,26 @@ func (m *Manager) TestIndexers(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-// TestIndexer checks submitted values, using the saved key of the same ID when the key is left blank.
+// TestIndexer checks submitted values; a blank key reuses the saved one for the same address, and a saved indexer's result updates its health.
 func (m *Manager) TestIndexer(ctx context.Context, item Indexer) error {
-	if strings.TrimSpace(item.APIKey) == "" {
-		item.APIKey = findByID(m.Config().Indexers, item.ID, func(saved Indexer) string { return saved.ID }).APIKey
+	saved := findByID(m.Config().Indexers, item.ID, func(saved Indexer) string { return saved.ID })
+	item.URL = strings.TrimSpace(item.URL)
+	key, err := savedKey(item, saved)
+	if err != nil {
+		return err
 	}
-	if item.APIKey == "" {
+	if key == "" {
 		return InvalidSettingError("enter the indexer's API key")
 	}
-	client, err := indexer.New(strings.TrimSpace(item.URL), strings.TrimSpace(item.APIKey), item.Categories...)
+	client, err := indexer.New(item.URL, key, item.Categories...)
 	if err != nil {
 		return InvalidSettingError(err.Error())
 	}
-	return client.Test(ctx)
+	err = client.Test(ctx)
+	if saved.ID != "" && saved.URL == item.URL && saved.APIKey == key {
+		m.record(saved.ID, err)
+	}
+	return err
 }
 
 // TestServers logs in to every enabled news server.
@@ -282,16 +376,17 @@ func (m *Manager) TestServers(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-// TestServer logs in with submitted values, using the saved password of the same ID when it is left blank.
+// TestServer logs in with submitted values; a blank password reuses the saved one only for the same server and account.
 func (m *Manager) TestServer(ctx context.Context, server usenet.Server) error {
-	if strings.TrimSpace(server.Password) == "" {
-		server.Password = findByID(m.Config().Usenet.Servers, server.ID, func(saved usenet.Server) string { return saved.ID }).Password
-	}
 	host, err := usenet.ValidateHost(server.Host)
 	if err != nil {
 		return InvalidSettingError(usenetMessage(err))
 	}
 	server.Host, server.Username = host, strings.TrimSpace(server.Username)
+	saved := findByID(m.Config().Usenet.Servers, server.ID, func(saved usenet.Server) string { return saved.ID })
+	if server.Password, err = savedPassword(server, saved); err != nil {
+		return err
+	}
 	return usenet.Test(ctx, server)
 }
 

@@ -185,6 +185,16 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	if !validReleaseID(releaseID) || title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
 		return Job{}, ErrInvalid
 	}
+	if !strings.HasPrefix(releaseID, TorrentPrefix) {
+		// Another indexer's copy of an already downloaded release resolves to that download.
+		known, err := m.downloadedReleases(ctx, []string{strings.ToLower(title)})
+		if err != nil {
+			return Job{}, err
+		}
+		if id, ok := known[strings.ToLower(title)]; ok {
+			releaseID = id
+		}
+	}
 	existing, err := m.jobByRelease(ctx, m.pool, releaseID)
 	if err == nil {
 		return existing, nil

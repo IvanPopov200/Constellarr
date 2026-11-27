@@ -21,7 +21,7 @@ const maxPolicyBytes = 64 << 10
 
 func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 	registerSettings(mux, m)
-	mux.HandleFunc("GET /api/v1/releases", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/releases", reportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if query == "" || utf8.RuneCountInString(query) > 256 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter a movie title up to 256 characters"})
@@ -29,7 +29,7 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		}
 		releases, err := m.Search(r.Context(), query)
 		respond(w, http.StatusOK, releases, err)
-	})
+	}))
 	mux.HandleFunc("GET /api/v1/downloads", func(w http.ResponseWriter, r *http.Request) {
 		jobs, err := m.List(r.Context())
 		respond(w, http.StatusOK, jobs, err)

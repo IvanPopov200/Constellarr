@@ -56,15 +56,15 @@ func (m *Manager) UpdateSettings(ctx context.Context, update SettingsUpdate) err
 	return m.editSettings(ctx, func(current Config) SettingsUpdate { return update })
 }
 
-// AddIndexer saves an indexer, replacing the one with the same URL so repeated imports stay idempotent.
+// AddIndexer saves an indexer, or only the key of the one with the same URL so repeated imports keep the user's edits.
 func (m *Manager) AddIndexer(ctx context.Context, item Indexer) error {
 	return m.editSettings(ctx, func(current Config) SettingsUpdate {
 		same := func(saved Indexer) bool {
 			return strings.EqualFold(strings.TrimRight(saved.URL, "/"), strings.TrimRight(strings.TrimSpace(item.URL), "/"))
 		}
-		update := SettingsUpdate{Indexers: current.Indexers, Servers: current.Usenet.Servers}
+		update := SettingsUpdate{Indexers: slices.Clone(current.Indexers), Servers: slices.Clone(current.Usenet.Servers)}
 		if i := slices.IndexFunc(update.Indexers, same); i >= 0 {
-			item.ID, update.Indexers[i] = update.Indexers[i].ID, item
+			update.Indexers[i].APIKey = item.APIKey
 		} else {
 			item.ID, update.Indexers = "", append(update.Indexers, item)
 		}
@@ -72,15 +72,15 @@ func (m *Manager) AddIndexer(ctx context.Context, item Indexer) error {
 	})
 }
 
-// AddServer saves a news server, replacing the one with the same host, port, and username.
+// AddServer saves a news server, or only the password of the one with the same host, port, and username.
 func (m *Manager) AddServer(ctx context.Context, server usenet.Server) error {
 	return m.editSettings(ctx, func(current Config) SettingsUpdate {
 		same := func(saved usenet.Server) bool {
 			return strings.EqualFold(saved.Host, strings.TrimSpace(server.Host)) && saved.Port == server.Port && saved.Username == strings.TrimSpace(server.Username)
 		}
-		update := SettingsUpdate{Indexers: current.Indexers, Servers: current.Usenet.Servers}
+		update := SettingsUpdate{Indexers: slices.Clone(current.Indexers), Servers: slices.Clone(current.Usenet.Servers)}
 		if i := slices.IndexFunc(update.Servers, same); i >= 0 {
-			server.ID, update.Servers[i] = update.Servers[i].ID, server
+			update.Servers[i].Password = server.Password
 		} else {
 			server.ID, update.Servers = "", append(update.Servers, server)
 		}
@@ -121,6 +121,7 @@ func (m *Manager) editSettings(ctx context.Context, edit func(Config) SettingsUp
 	m.configMu.Lock()
 	m.cfg, m.sources = merged, sources
 	m.configMu.Unlock()
+	m.resetHealth(current.Indexers, merged.Indexers)
 	return nil
 }
 
@@ -131,6 +132,7 @@ func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
 	}
 	merged := Config{Directory: current.Directory, Indexers: []Indexer{}, Usenet: usenet.Config{Servers: []usenet.Server{}}}
 	ids := map[string]bool{}
+	var err error
 	for _, item := range update.Indexers {
 		saved := findByID(current.Indexers, item.ID, func(saved Indexer) string { return saved.ID })
 		item.ID = sourceID(saved.ID, ids)
@@ -139,12 +141,13 @@ func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
 		if item.URL == "" || len(item.URL) > maxURLBytes {
 			return Config{}, InvalidSettingError(item.Name + ": the URL is not a valid absolute HTTP(S) URL")
 		}
-		if _, err := indexer.New(item.URL, ""); err != nil {
+		if _, err = indexer.New(item.URL, ""); err != nil {
 			return Config{}, InvalidSettingError(item.Name + ": " + err.Error())
 		}
-		if item.APIKey = strings.TrimSpace(item.APIKey); item.APIKey == "" || item.APIKey == saved.APIKey {
-			item.APIKey = saved.APIKey
-		} else if len(item.APIKey) > maxCredentialBytes {
+		if item.APIKey, err = savedKey(item, saved); err != nil {
+			return Config{}, err
+		}
+		if item.APIKey != saved.APIKey && len(item.APIKey) > maxCredentialBytes {
 			return Config{}, InvalidSettingError(item.Name + ": the API key is too long")
 		}
 		if item.Enabled && item.APIKey == "" {
@@ -168,9 +171,10 @@ func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
 		if server.Username = strings.TrimSpace(server.Username); len(server.Username) > maxCredentialBytes {
 			return Config{}, InvalidSettingError(server.Name + ": the username is too long")
 		}
-		if strings.TrimSpace(server.Password) == "" || server.Password == saved.Password {
-			server.Password = saved.Password
-		} else if len(server.Password) > maxCredentialBytes {
+		if server.Password, err = savedPassword(server, saved); err != nil {
+			return Config{}, err
+		}
+		if server.Password != saved.Password && len(server.Password) > maxCredentialBytes {
 			return Config{}, InvalidSettingError(server.Name + ": the password is too long")
 		}
 		if err := server.Validate(); err != nil {
@@ -179,6 +183,28 @@ func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
 		merged.Usenet.Servers = append(merged.Usenet.Servers, server)
 	}
 	return merged, nil
+}
+
+// savedKey keeps the saved API key for a blank one, but only for the address it was entered for.
+func savedKey(item, saved Indexer) (string, error) {
+	if key := strings.TrimSpace(item.APIKey); key != "" || saved.APIKey == "" {
+		return key, nil
+	}
+	if !strings.EqualFold(strings.TrimRight(strings.TrimSpace(item.URL), "/"), strings.TrimRight(saved.URL, "/")) {
+		return "", InvalidSettingError(sourceName(item.Name, "indexer") + ": enter the API key again for the new address")
+	}
+	return saved.APIKey, nil
+}
+
+// savedPassword keeps the saved password for a blank one, but only for the host, port, account, and encryption it was entered for.
+func savedPassword(server, saved usenet.Server) (string, error) {
+	if strings.TrimSpace(server.Password) != "" || saved.Password == "" {
+		return server.Password, nil
+	}
+	if !strings.EqualFold(server.Host, saved.Host) || server.Port != saved.Port || server.Username != saved.Username || (saved.TLS && !server.TLS) {
+		return "", InvalidSettingError(sourceName(server.Name, server.Host) + ": enter the password again for the changed server")
+	}
+	return saved.Password, nil
 }
 
 func findByID[T any](items []T, id string, idOf func(T) string) T {

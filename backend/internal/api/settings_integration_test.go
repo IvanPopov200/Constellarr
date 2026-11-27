@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -118,10 +119,10 @@ func TestSettingsListsRoundtripAndKeepSecrets(t *testing.T) {
 	status, raw = request(t, handler, http.MethodPut, "/api/v1/settings", `{
 		"indexers": [
 			{"name": "Second", "url": "https://second.example/api", "apiKey": "second-key", "enabled": true, "categories": [2040, 5040]},
-			{"id": "default", "name": "Renamed", "url": "`+indexer.URL+`/api2", "apiKey": "", "enabled": true, "categories": []}
+			{"id": "default", "name": "Renamed", "url": "`+indexer.URL+`/api/", "apiKey": "", "enabled": true, "categories": []}
 		],
 		"servers": [
-			{"id": "default", "name": "Main", "host": "news.example", "port": 119, "tls": false, "username": "bootstrap-user", "password": "", "connections": 40, "backup": false, "enabled": true},
+			{"id": "default", "name": "Main", "host": "bootstrap.example", "port": 563, "tls": true, "username": "bootstrap-user", "password": "", "connections": 40, "backup": false, "enabled": true},
 			{"name": "Block", "host": "block.example", "port": 563, "tls": true, "username": "block-user", "password": "block-pass", "connections": 2, "backup": true, "enabled": false}
 		]}`, nil)
 	view = decodeSettingsView(t, raw)
@@ -132,10 +133,10 @@ func TestSettingsListsRoundtripAndKeepSecrets(t *testing.T) {
 	if second.Name != "Second" || second.ID == "" || second.ID == "default" || fmt.Sprint(second.Categories) != "[2040 5040]" {
 		t.Fatalf("new indexer = %+v", second)
 	}
-	if renamed.ID != "default" || renamed.Name != "Renamed" || renamed.URL != indexer.URL+"/api2" || !renamed.APIKeyConfigured {
+	if renamed.ID != "default" || renamed.Name != "Renamed" || renamed.URL != indexer.URL+"/api/" || !renamed.APIKeyConfigured {
 		t.Fatalf("edited indexer = %+v", renamed)
 	}
-	if main, block := view.Servers[0], view.Servers[1]; main.ID != "default" || main.TLS || main.Port != 119 || !main.PasswordConfigured ||
+	if main, block := view.Servers[0], view.Servers[1]; main.ID != "default" || main.Name != "Main" || main.Connections != 40 || !main.PasswordConfigured ||
 		block.Name != "Block" || !block.Backup || block.Enabled || !block.PasswordConfigured {
 		t.Fatalf("servers = %+v", view.Servers)
 	}
@@ -156,7 +157,7 @@ func TestSettingsListsRoundtripAndKeepSecrets(t *testing.T) {
 		Usenet: usenet.Config{Servers: []usenet.Server{bootstrapServer("other.example")}},
 	})
 	_, raw = request(t, api.New(pool, api.Services{Downloads: restarted}), http.MethodGet, "/api/v1/settings", "", nil)
-	if view = decodeSettingsView(t, raw); len(view.Indexers) != 2 || view.Indexers[1].ID != "default" || view.Servers[0].Host != "news.example" {
+	if view = decodeSettingsView(t, raw); len(view.Indexers) != 2 || view.Indexers[1].ID != "default" || view.Servers[0].Name != "Main" {
 		t.Fatalf("restart did not keep the saved lists: %s", raw)
 	}
 
@@ -196,14 +197,34 @@ func TestSettingsUpdateKeepsCrossInstanceRotation(t *testing.T) {
 	}
 	// The stale instance still holds bootstrap values and saves without secrets.
 	if err := stale.UpdateSettings(ctx, downloads.SettingsUpdate{
-		Indexers: []downloads.Indexer{{ID: "default", URL: indexer.URL + "/api2", Enabled: true}},
-		Servers:  []usenet.Server{{ID: "main", Host: "news2.example", Port: 563, Username: "user", Connections: 8, Enabled: true}},
+		Indexers: []downloads.Indexer{{ID: "default", Name: "Renamed", URL: indexer.URL + "/api", Enabled: true}},
+		Servers:  []usenet.Server{{ID: "main", Host: "news.example", Port: 563, Username: "user", Connections: 12, Enabled: true}},
 	}); err != nil {
 		t.Fatalf("blank update: %v", err)
 	}
 	cfg := stale.Config()
-	if cfg.APIKey != "rotated-key" || cfg.Usenet.Servers[0].Password != "rotated-password" || cfg.IndexerURL != indexer.URL+"/api2" {
+	if cfg.APIKey != "rotated-key" || cfg.Usenet.Servers[0].Password != "rotated-password" || cfg.Indexers[0].Name != "Renamed" || cfg.Usenet.Servers[0].Connections != 12 {
 		t.Fatalf("stale instance rolled back rotated credentials or ignored the update: %+v", cfg)
+	}
+
+	// A saved secret is never sent to an address, account, or connection other than the one it was entered for.
+	for name, update := range map[string]downloads.SettingsUpdate{
+		"indexer URL": {Indexers: []downloads.Indexer{{ID: "default", URL: "https://elsewhere.example/api", Enabled: true}}},
+		"server host": {Servers: []usenet.Server{{ID: "main", Host: "elsewhere.example", Port: 563, Username: "user", Connections: 8, Enabled: true}}},
+		"server port": {Servers: []usenet.Server{{ID: "main", Host: "news.example", Port: 119, Username: "user", Connections: 8, Enabled: true}}},
+		"username":    {Servers: []usenet.Server{{ID: "main", Host: "news.example", Port: 563, Username: "other", Connections: 8, Enabled: true}}},
+		"plain text":  {Servers: []usenet.Server{{ID: "main", Host: "news.example", Port: 563, Username: "user", Connections: 8, Enabled: true}}},
+	} {
+		if name == "plain text" {
+			tls := cfg.Usenet.Servers[0]
+			tls.TLS = true
+			if err := stale.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: cfg.Indexers, Servers: []usenet.Server{tls}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := stale.UpdateSettings(ctx, update); err == nil || !strings.Contains(err.Error(), "again") {
+			t.Errorf("%s changed with a blank secret: %v", name, err)
+		}
 	}
 }
 
@@ -300,7 +321,7 @@ func feed(items ...string) func(http.ResponseWriter, *http.Request) {
 func TestSearchFansOutAndBacksOffRateLimitedIndexers(t *testing.T) {
 	pool := testSchema(t)
 	ctx := context.Background()
-	first, _ := fakeIndexer(t, "first-key", feed("Shared.Release.2008.1080p|first-shared", "First.Only.2008.720p|first-only"))
+	first, firstCalls := fakeIndexer(t, "first-key", feed("Shared.Release.2008.1080p|first-shared", "First.Only.2008.720p|first-only"))
 	limited, limitedCalls := fakeIndexer(t, "limited-key", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "120")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -335,19 +356,28 @@ func TestSearchFansOutAndBacksOffRateLimitedIndexers(t *testing.T) {
 	}
 	handler := api.New(pool, api.Services{Downloads: manager})
 
-	search := func() []struct{ ID, Title, Source, Protocol string } {
+	search := func() ([]struct{ ID, Title, Source, Protocol string }, string) {
 		t.Helper()
-		status, raw := request(t, handler, http.MethodGet, "/api/v1/releases?q=release", "", nil)
-		if status != http.StatusOK {
-			t.Fatalf("search: status %d, body %s", status, raw)
-		}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/releases?q=release", nil)
+		req.Host = "localhost"
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
 		var releases []struct{ ID, Title, Source, Protocol string }
-		if err := json.Unmarshal(raw, &releases); err != nil {
+		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &releases) != nil {
+			t.Fatalf("search: status %d, body %s", recorder.Code, recorder.Body)
+		}
+		failures, err := url.PathUnescape(recorder.Header().Get("X-Indexer-Failures"))
+		if err != nil {
 			t.Fatal(err)
 		}
-		return releases
+		return releases, failures
 	}
-	releases := search()
+	releases, failures := search()
+	// A partial failure still answers, and names each indexer that failed and why.
+	if !strings.Contains(failures, `{"indexer":"Limited","error":"indexer search: request limit reached"}`) ||
+		!strings.Contains(failures, `{"indexer":"Capped","error":"indexer search: request limit reached"}`) || strings.Contains(failures, "First") {
+		t.Fatalf("partial failures = %s", failures)
+	}
 	var summary []string
 	for _, release := range releases {
 		summary = append(summary, release.Source+":"+release.Title)
@@ -376,7 +406,9 @@ func TestSearchFansOutAndBacksOffRateLimitedIndexers(t *testing.T) {
 	}
 
 	// Rate-limited indexers are skipped until their backoff ends; the rest keep answering.
-	search()
+	if _, failures = search(); !strings.Contains(failures, `"indexer":"Capped","error":"rate limited","until":"`) {
+		t.Fatalf("skipped indexers are not reported: %s", failures)
+	}
 	if limitedCalls.Load() != 1 || cappedCalls.Load() != 1 || disabledCalls.Load() != 0 || tvCalls.Load() != 0 {
 		t.Fatalf("calls: limited %d, capped %d, disabled %d, tv %d", limitedCalls.Load(), cappedCalls.Load(), disabledCalls.Load(), tvCalls.Load())
 	}
@@ -417,9 +449,75 @@ func TestSearchFansOutAndBacksOffRateLimitedIndexers(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	status, raw = request(t, api.New(pool, api.Services{Downloads: only}), http.MethodGet, "/api/v1/releases?q=release", "", nil)
+	onlyHandler := api.New(pool, api.Services{Downloads: only})
+	status, raw = request(t, onlyHandler, http.MethodGet, "/api/v1/releases?q=release", "", nil)
 	if status != http.StatusBadGateway || !strings.Contains(string(raw), "Capped: indexer search: request limit reached") || !strings.Contains(string(raw), "Wrong key: indexer search: API error 100") {
 		t.Fatalf("all-failed search: status %d, body %s", status, raw)
+	}
+
+	// A short failure backoff does not block a grab, which still asks the indexer.
+	saved := only.Config().Indexers
+	before := firstCalls.Load()
+	status, raw = request(t, onlyHandler, http.MethodPost, "/api/v1/downloads", `{"releaseId":"nzb_`+saved[1].ID+`_x","title":"X"}`, nil)
+	if status != http.StatusBadGateway || !strings.Contains(string(raw), "API error 100") || firstCalls.Load() != before+1 {
+		t.Fatalf("grab from a failing indexer: status %d, body %s", status, raw)
+	}
+
+	// Correcting the key clears the backoff, so the next search asks the indexer again.
+	saved[1].APIKey = "first-key"
+	if err := only.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: saved}); err != nil {
+		t.Fatal(err)
+	}
+	if status := only.IndexerStatus(saved[1].ID); status.State != "healthy" || only.IndexerStatus(saved[0].ID).State != "rate-limited" {
+		t.Fatalf("statuses after the fix: %+v, %+v", status, only.IndexerStatus(saved[0].ID))
+	}
+	if status, raw = request(t, onlyHandler, http.MethodGet, "/api/v1/releases?q=release", "", nil); status != http.StatusOK || !strings.Contains(string(raw), "First.Only.2008.720p") {
+		t.Fatalf("search after fixing the key: status %d, body %s", status, raw)
+	}
+}
+
+// Every indexer's copy of a downloaded release keeps the download's ID, so blocklists and duplicate checks still apply.
+func TestSameReleaseFromAnotherIndexerKeepsItsDownload(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	var grabs atomic.Int32
+	listing := func(guid string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("t") == "get" {
+				grabs.Add(1)
+			}
+			feed("Same.Movie.2008.1080p|" + guid)(w, r)
+		}
+	}
+	a, _ := fakeIndexer(t, "a-key", listing("ga"))
+	b, _ := fakeIndexer(t, "b-key", listing("gb"))
+	manager := settingsManager(t, pool, downloads.Config{Directory: t.TempDir()})
+	if err := manager.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: []downloads.Indexer{
+		{Name: "A", URL: a.URL, APIKey: "a-key", Enabled: true},
+		{Name: "B", URL: b.URL, APIKey: "b-key", Enabled: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := manager.Search(ctx, "same")
+	if err != nil || len(first) != 1 {
+		t.Fatalf("search = %+v, %v", first, err)
+	}
+	job, err := manager.Add(ctx, first[0].ID, first[0].Title)
+	if err != nil {
+		t.Fatalf("grab: %v", err)
+	}
+
+	saved := manager.Config().Indexers
+	if err := manager.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: []downloads.Indexer{saved[1], saved[0]}}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := manager.Search(ctx, "same")
+	if err != nil || len(again) != 1 || again[0].ID != first[0].ID || again[0].Source != "B" {
+		t.Fatalf("after reordering, search = %+v, %v; want B's copy under ID %s", again, err, first[0].ID)
+	}
+	other, err := manager.Add(ctx, "nzb_"+saved[1].ID+"_gb", "same.movie.2008.1080p")
+	if err != nil || other.ID != job.ID || grabs.Load() != 1 {
+		t.Fatalf("B's copy queued %+v (%v) beside %s after %d NZB fetches", other, err, job.ID, grabs.Load())
 	}
 }
 
@@ -505,6 +603,9 @@ func TestSourceTestsUseSubmittedValuesAndSavedSecrets(t *testing.T) {
 	if got := test(`{"indexer": {"id": "default", "url": "` + unsaved.URL + `", "apiKey": "new-key"}}`); !got.Indexer.OK || unsavedCalls.Load() != 1 {
 		t.Fatalf("unsaved indexer values were not tested: %+v", got.Indexer)
 	}
+	if got := test(`{"indexer": {"id": "default", "url": "` + unsaved.URL + `", "apiKey": ""}}`); got.Indexer.OK || !strings.Contains(got.Indexer.Error, "again") || unsavedCalls.Load() != 1 {
+		t.Fatalf("the saved key was offered to a new address: %+v", got.Indexer)
+	}
 	if got := test(`{"indexer": {"url": "` + saved.URL + `", "apiKey": "wrong"}}`); got.Indexer.OK || !strings.Contains(got.Indexer.Error, "API error 100") {
 		t.Fatalf("wrong key = %+v", got.Indexer)
 	}
@@ -514,6 +615,10 @@ func TestSourceTestsUseSubmittedValuesAndSavedSecrets(t *testing.T) {
 	}
 	if got := test(`{"server": {` + server + `, "password": "wrong"}}`); got.Usenet.OK || !strings.Contains(got.Usenet.Error, "authentication failed") {
 		t.Fatalf("wrong password = %+v", got.Usenet)
+	}
+	moved := strings.Replace(server, `"username": "news-user"`, `"username": "other-user"`, 1)
+	if got := test(`{"server": {"id": "main", ` + moved + `, "password": ""}}`); got.Usenet.OK || !strings.Contains(got.Usenet.Error, "again") {
+		t.Fatalf("the saved password was offered to another account: %+v", got.Usenet)
 	}
 	if cfg := manager.Config(); cfg.IndexerURL != saved.URL {
 		t.Fatalf("a test changed saved settings: %+v", cfg)

@@ -47,14 +47,14 @@ func FromEnv() (Config, error) {
 		return Config{}, errors.New("DOWNLOAD_DIR is invalid")
 	}
 	cfg := Config{IndexerURL: env("NZBGEEK_URL", "https://api.nzbgeek.info/api"), APIKey: os.Getenv("NZBGEEK_API_KEY"), Directory: directory}
-	username := os.Getenv("USENET_USERNAME")
-	if username == "" {
+	username, password := os.Getenv("USENET_USERNAME"), os.Getenv("USENET_PASSWORD")
+	if username == "" || password == "" {
 		return cfg, nil
 	}
 	host := env("USENET_HOST", "eunews.frugalusenet.com")
 	server := usenet.Server{
 		ID: defaultID, Name: host, Host: host, Port: port, TLS: true,
-		Username: username, Password: os.Getenv("USENET_PASSWORD"), Connections: connections, Enabled: true,
+		Username: username, Password: password, Connections: connections, Enabled: true,
 	}
 	cfg.Usenet.Servers = []usenet.Server{server}
 	// Fallback hosts share the primary account, so they become backup servers with its credentials.
