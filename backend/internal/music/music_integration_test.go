@@ -263,13 +263,30 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 		t.Fatalf("original ownership changed to %q", mediaType)
 	}
 
-	// Removing the album drops its acquisition, and the album added again must be able to grab the same release.
-	if err := env.service.RemoveAlbum(ctx, album.ID, false); err != nil {
+	// After an import and the workspace sweep, the album removed and added again must download and import the same release once more.
+	completeWithTracks := func() {
+		writeTrackFile(t, filepath.Join(env.dir, "downloads", job.ID, "output", "01 - Intro.flac"), 1)
+		if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, job.ID); err != nil {
+			t.Fatalf("complete download: %v", err)
+		}
+		if _, err := env.service.SyncDownloads(ctx); err != nil {
+			t.Fatalf("SyncDownloads: %v", err)
+		}
+	}
+	completeWithTracks()
+	if err := os.RemoveAll(filepath.Join(env.dir, "downloads", job.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.service.RemoveAlbum(ctx, album.ID, true); err != nil {
 		t.Fatalf("RemoveAlbum: %v", err)
 	}
 	again := env.addAlbum(t, "Muse", "Absolution", true)
-	if regrabbed, err := env.service.Grab(ctx, again.ID, "rel-flac-1", false); err != nil || regrabbed.ID != job.ID {
-		t.Fatalf("grab after removal = %+v, %v; want the earlier download", regrabbed, err)
+	if regrabbed, err := env.service.Grab(ctx, again.ID, "rel-flac-1", false); err != nil || regrabbed.ID != job.ID || regrabbed.Status != "queued" {
+		t.Fatalf("grab after removal = %+v, %v; want the earlier download queued again", regrabbed, err)
+	}
+	completeWithTracks()
+	if imported, err := env.service.Album(ctx, again.ID); err != nil || len(imported.Files) != 1 {
+		t.Fatalf("re-added album after the repeat download = %+v, %v; want its file imported", imported.Files, err)
 	}
 }
 
