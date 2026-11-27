@@ -19,6 +19,7 @@ func TestMessageReadsAsOneSentence(t *testing.T) {
 		{fmt.Errorf("discovery: an upstream provider failed: %w: quality profile does not exist", movieInvalid), "An upstream provider failed: quality profile does not exist"},
 		{movieInvalid, "Invalid movie request"},
 		{errors.New("downloads: fetch NZB: indexer nzb: HTTP status 500"), "Fetch NZB: indexer nzb: HTTP status 500"},
+		{errors.Join(errors.New("A: indexer search: request limit reached"), errors.New("B: indexer search: API error 100")), "A: indexer search: request limit reached\nB: indexer search: API error 100"},
 	} {
 		if got := Message(test.err, invalid, notConfigured, movieInvalid); got != test.want {
 			t.Errorf("Message(%q) = %q, want %q", test.err, got, test.want)

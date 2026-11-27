@@ -15,6 +15,7 @@ var tags = map[string]bool{
 
 // Message renders err as one readable sentence for API clients. It drops package tags, repeated parts,
 // and the text of the generic errors when a more specific reason follows, then capitalises the first letter.
+// Errors joined with errors.Join stay on their own lines and are cleaned separately.
 func Message(err error, generic ...error) string {
 	drop := map[string]bool{}
 	for _, sentinel := range generic {
@@ -22,7 +23,19 @@ func Message(err error, generic ...error) string {
 			drop[part] = true
 		}
 	}
-	all := parts(err.Error())
+	var lines []string
+	for _, line := range strings.Split(err.Error(), "\n") {
+		if text := sentence(parts(line), drop); text != "" {
+			lines = append(lines, text)
+		}
+	}
+	if len(lines) == 0 {
+		return "Something went wrong"
+	}
+	return strings.Join(lines, "\n")
+}
+
+func sentence(all []string, drop map[string]bool) string {
 	kept := []string{}
 	for _, part := range all {
 		if !drop[part] && !slices.Contains(kept, part) {
@@ -34,7 +47,7 @@ func Message(err error, generic ...error) string {
 	}
 	text := strings.Join(kept, ": ")
 	if text == "" {
-		return "Something went wrong"
+		return ""
 	}
 	first, size := utf8.DecodeRuneInString(text)
 	return string(unicode.ToUpper(first)) + text[size:]
