@@ -13,6 +13,8 @@ import { finishMigration, loadStatus, pathStatus, setStep, useWizard, type Step 
 const mediaLabels = { movies: 'Movies', tv: 'TV', music: 'Music' }
 const areaLabels = { movies: ['Movies', 'movies with a file'], tv: ['TV', 'episodes with a file'], music: ['Music', 'albums with files'] }
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
+const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const joinNames = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0])
 
 export function MigrationPreview() {
   const { plan } = useWizard()
@@ -24,7 +26,7 @@ export function MigrationPreview() {
     <div className="flex flex-col gap-8">
       <Summary plan={plan} />
       {failed.length > 0 && (
-        <Callout tone="danger" title={`${failed.map((source) => migrationAppLabels[source.app]).join(' and ')} could not be read`} action={<Button size="sm" variant="outline" onClick={() => setStep('connect')}>Fix connection</Button>}>
+        <Callout tone="danger" title={`${joinNames(failed.map((source) => migrationAppLabels[source.app]))} could not be read`} action={<Button size="sm" variant="outline" onClick={() => setStep('connect')}>Fix connection</Button>}>
           {failed.map((source) => <span key={source.app} className="block">{migrationAppLabels[source.app]}: {source.error}</span>)}
           Everything else is in this preview. Preview again once the connection works.
         </Callout>
@@ -55,7 +57,7 @@ export function MigrationPreview() {
         ) : (
           <List>
             {unsupported.map((entry, index) => (
-              <ListRow key={index} wrap title={<span className="capitalize">{entry.area}</span>} subtitle={entry.detail.charAt(0).toUpperCase() + entry.detail.slice(1)} />
+              <ListRow key={index} wrap title={upperFirst(entry.area)} subtitle={upperFirst(entry.detail)} />
             ))}
           </List>
         )}
@@ -97,6 +99,7 @@ export function MigrationVerify() {
               return (
                 <ListRow
                   key={area.area}
+                  wrap
                   title={label}
                   subtitle={<span className="figures">{plural(area.held, 'held item')} · {area.withFiles} {files}{area.missing > 0 && ` · ${plural(area.missing, 'registered file')} missing on disk`}</span>}
                   trailing={<StatusLabel state={area.duplicates > 0 ? { label: plural(area.duplicates, 'duplicate'), tone: 'destructive' } : { label: 'No duplicates', tone: 'success' }} />}
@@ -129,7 +132,7 @@ export function MigrationVerify() {
                   key={`${item.position}-${item.target}`}
                   wrap
                   title={item.label}
-                  subtitle={<span className={item.status === 'failed' ? 'text-destructive' : undefined}>{item.message.charAt(0).toUpperCase() + item.message.slice(1)}</span>}
+                  subtitle={<span className={item.status === 'failed' ? 'text-destructive' : undefined}>{upperFirst(item.message)}</span>}
                   trailing={<StatusLabel state={item.status === 'failed' ? { label: 'Failed', tone: 'destructive' } : { label: 'Skipped', tone: 'faint' }} />}
                 />
               ))}
@@ -220,8 +223,8 @@ export function Summary({ plan }: { plan: MigrationPlan }) {
         ))}
       </p>
       <p className="text-[13px] text-muted-foreground">
-        From {read.map((source) => `${migrationAppLabels[source.app]}${source.version ? ` ${source.version}` : ''}`).join(', ')}
-        {plan.jellyfin && `, Jellyfin ${plan.jellyfin.version}`}. Existing files are registered where they are, and imported items wait for you to finish before Constellarr searches for anything.
+        {read.length > 0 && `From ${read.map((source) => `${migrationAppLabels[source.app]}${source.version ? ` ${source.version}` : ''}`).join(', ')}${plan.jellyfin ? `, Jellyfin ${plan.jellyfin.version}` : ''}. `}
+        Existing files are registered where they are, and imported items wait for you to finish before Constellarr searches for anything.
       </p>
     </section>
   )

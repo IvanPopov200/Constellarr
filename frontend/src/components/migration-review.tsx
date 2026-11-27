@@ -74,7 +74,7 @@ export function MigrationReview() {
                   detail={`${mediaLabels[root.media]} · ${migrationAppLabels[root.source]}${root.accessible ? '' : ' · unreachable from ' + migrationAppLabels[root.source]}`}
                   problem={pathProblem(local) || check?.problem}
                   tone={local && (pathProblem(local) || !check?.visible || !check.readable) ? 'error' : 'muted'}
-                  status={check && <StatusLabel state={pathStatus(check)} className="text-xs" />}
+                  status={check && !check.problem && <StatusLabel state={pathStatus(check)} className="text-xs" />}
                 >
                   <PathInput id={elementId('root', key)} described={Boolean(pathProblem(local) || check?.problem)} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} onBlur={() => void checkPaths([local])} />
                 </MappingRow>
