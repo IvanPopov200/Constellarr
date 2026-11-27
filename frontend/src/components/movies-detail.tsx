@@ -380,7 +380,7 @@ export function MovieDetail({
             <ul className="divide-y divide-border">
               {history.data.map((entry) => (
                 <li key={entry.id} className="py-2.5">
-                  <p className="text-[13.5px] [overflow-wrap:anywhere]">{entry.message}</p>
+                  <p className="text-[13.5px] [overflow-wrap:anywhere]">{failedEvents.has(entry.type) ? failureText(entry.message.replace(/^(download|import) failed: /i, '')) : entry.message}</p>
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground">
                     <span className={failedEvents.has(entry.type) ? 'text-destructive' : undefined}>{eventLabel(entry.type)}</span>
                     {' · '}

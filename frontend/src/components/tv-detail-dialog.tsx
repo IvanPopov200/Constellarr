@@ -18,6 +18,7 @@ import { StatusLabel } from '@/components/ui/status'
 import { useDialog } from '@/components/tv-dialog'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
+import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import {
@@ -107,7 +108,7 @@ function EpisodeRow({
           {episode.lastSearchAt && !file && <span className="max-sm:hidden"> · searched {formatAge(episode.lastSearchAt)}</span>}
           {(episode.rating ?? 0) > 0 && <span className="ml-2 max-sm:hidden"><Rating value={episode.rating} /></span>}
         </p>
-        {episode.error && <p className="mt-0.5 text-xs text-destructive">{episode.error}</p>}
+        {episode.error && <p className="mt-0.5 text-xs text-destructive">{failureText(episode.error)}</p>}
       </div>
       {showState && <StatusLabel state={state} className="w-32 shrink-0 text-xs font-medium max-sm:hidden" />}
       {file ? (
@@ -651,7 +652,7 @@ export function SeriesDetailDialog({
                   return (
                     <ListRow
                       key={entry.id}
-                      title={<span title={entry.message}>{event.item}</span>}
+                      title={<span title={entry.message}>{event.tone === 'text-destructive' ? failureText(event.item) : event.item}</span>}
                       subtitle={<span className={event.tone}>{event.label}</span>}
                       trailing={
                         <time dateTime={entry.createdAt} title={formatDateTime(entry.createdAt)} className="figures text-xs">
