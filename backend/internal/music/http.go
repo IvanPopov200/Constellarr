@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/thumbnail"
 )
@@ -293,7 +294,8 @@ func respond(w http.ResponseWriter, status int, body any, err error) {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		code = http.StatusGatewayTimeout
 	}
-	writeJSON(w, code, map[string]string{"error": truncate(err.Error(), maxTextRunes)})
+	message := apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured, ErrUnsafe, downloads.ErrInvalid, downloads.ErrConflict)
+	writeJSON(w, code, map[string]string{"error": truncate(message, maxTextRunes)})
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

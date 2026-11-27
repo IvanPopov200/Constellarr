@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -1248,9 +1249,9 @@ func publicError(err error) string {
 		return ""
 	}
 	if errors.Is(err, errDatabase) {
-		return "the subtitle database operation failed"
+		return "The subtitle database operation failed"
 	}
-	return truncate(strings.TrimSpace(err.Error()), 400)
+	return truncate(apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured), 400)
 }
 
 func publicDetail(detail, message string) string {

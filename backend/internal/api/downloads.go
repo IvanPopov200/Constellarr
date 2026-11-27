@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
@@ -186,5 +187,7 @@ func respond(w http.ResponseWriter, status int, body any, err error) {
 	case errors.Is(err, downloads.ErrInvalid), errors.Is(err, movies.ErrInvalid), errors.Is(err, tv.ErrInvalid):
 		status = http.StatusBadRequest
 	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	writeJSON(w, status, map[string]string{"error": apierr.Message(err,
+		downloads.ErrNotFound, downloads.ErrConflict, downloads.ErrInvalid, movies.ErrNotFound, movies.ErrConflict,
+		movies.ErrInvalid, tv.ErrNotFound, tv.ErrConflict, tv.ErrInvalid)})
 }

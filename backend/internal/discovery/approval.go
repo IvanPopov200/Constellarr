@@ -187,7 +187,7 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 	state := *request.Delivery.Approval
 	libraryID, err := s.addToLibrary(ctx, request, state)
 	if err != nil {
-		detail := sanitize(err.Error())
+		detail := publicMessage(err)
 		s.recordApprovalFailure(ctx, request, detail)
 		return Request{}, fmt.Errorf("%w: %s", ErrUpstream, detail)
 	}

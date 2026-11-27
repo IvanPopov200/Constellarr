@@ -93,7 +93,7 @@ func TestDownloadQueueLinksJobsAndRecordsFailures(t *testing.T) {
 	if links["job-plain"] != nil || strings.Contains(string(raw), `"link":null`) {
 		t.Fatalf("an unlinked job must carry no link: %s", raw)
 	}
-	if status, raw := request(t, handler, http.MethodGet, "/api/v1/downloads?protocol=nzb", "", nil); status != http.StatusBadRequest {
+	if status, raw := request(t, handler, http.MethodGet, "/api/v1/downloads?protocol=nzb", "", nil); status != http.StatusBadRequest || !strings.Contains(string(raw), `"Invalid input"`) {
 		t.Fatalf("unknown protocol = %d %s", status, raw)
 	}
 

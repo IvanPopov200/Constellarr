@@ -390,9 +390,9 @@ func subtitleError(err error) (int, string) {
 	case errors.Is(err, ErrCueIntegrity), errors.Is(err, ErrLanguageMismatch), errors.Is(err, ErrLowQualitySync):
 		return http.StatusUnprocessableEntity, publicError(err)
 	case errors.Is(err, context.Canceled):
-		return http.StatusConflict, "the subtitle operation was cancelled"
+		return http.StatusConflict, "The subtitle operation was cancelled"
 	default:
-		return http.StatusInternalServerError, "the subtitle operation failed"
+		return http.StatusInternalServerError, "The subtitle operation failed"
 	}
 }
 
