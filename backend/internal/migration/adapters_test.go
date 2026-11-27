@@ -416,8 +416,8 @@ func TestDiscoverTransmissionHandshake(t *testing.T) {
 
 func TestDiscoverBazarrContract(t *testing.T) {
 	routes := map[string]string{
-		"/api/system/status":             `{"data":{"bazarr_version":"1.5.6"}}`,
-		"/api/system/languages":          `[{"name":"English","code2":"en","enabled":true},{"name":"French","code2":"fr","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
+		"/api/system/status":    `{"data":{"bazarr_version":"1.5.6"}}`,
+		"/api/system/languages": `[{"name":"English","code2":"en","enabled":true},{"name":"French","code2":"fr","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
 		// Bazarr 1.5.6 shapes: numeric ids and default profiles, "True"/"False" flags, and a cutoff naming an item id.
 		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":7,"items":[{"id":7,"language":"en","forced":"True","hi":"False"},{"id":8,"language":"fr","forced":"False","hi":"True"}]},
 			{"profileId":2,"name":"Odd","cutoff":65535,"items":[{"id":1,"language":"!!","forced":"False","hi":"False"}]}]`,

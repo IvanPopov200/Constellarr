@@ -218,17 +218,14 @@ func (s *Service) syncFeed(ctx context.Context, cfg Config, force bool, result *
 	if len(albums) == 0 {
 		return nil
 	}
-	client, err := s.indexer()
-	if err != nil {
-		return err
-	}
 	if err := s.Store.RecordTask(ctx, "rss"); err != nil {
 		return err
 	}
-	feed, err := client.Feed(ctx)
+	items, err := s.Downloads.RSSMusic(ctx)
 	if err != nil {
 		return err
 	}
+	feed := usenetReleases(items)
 	for _, album := range albums {
 		if result.Queued >= maxScheduledSearches || ctx.Err() != nil {
 			break

@@ -273,6 +273,35 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	}
 }
 
+// Music searches every indexer through the shared layer, so a rate-limited one is reported and skipped until its Retry-After.
+func TestMusicSearchSkipsRateLimitedIndexer(t *testing.T) {
+	env := newEnv(t, []fakeRelease{{ID: "rel-flac-1", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20}}, "Muse", "Absolution")
+	ctx := context.Background()
+	var asked atomic.Int32
+	busy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Retry-After", "900")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(busy.Close)
+	cfg := env.manager.Config()
+	indexers := append([]downloads.Indexer{{Name: "Busy", URL: busy.URL + "/api", APIKey: "k", Enabled: true}}, cfg.Indexers...)
+	if err := env.manager.UpdateSettings(ctx, downloads.SettingsUpdate{Indexers: indexers, Servers: cfg.Usenet.Servers}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	album := env.addAlbum(t, "Muse", "Absolution", true)
+	for range 2 {
+		tracked, failures := downloads.TrackIndexerFailures(ctx)
+		releases, err := env.service.Search(tracked, album.ID)
+		if err != nil || len(releases) != 1 || len(failures()) != 1 || failures()[0].Indexer != "Busy" {
+			t.Fatalf("search = %+v, %v; failures %+v", releases, err, failures())
+		}
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("the rate-limited indexer was asked %d times, want once", asked.Load())
+	}
+}
+
 func TestMusicImportReconcileSurvivesRestart(t *testing.T) {
 	env := newEnv(t, []fakeRelease{{ID: "rel-flac-1", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20}}, "Muse", "Absolution")
 	ctx := context.Background()

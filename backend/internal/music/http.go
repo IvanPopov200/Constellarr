@@ -106,9 +106,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/music/albums/{id}/monitor", bodyHandler(http.StatusOK, true, func(ctx context.Context, id string, input AlbumMonitorInput) (any, error) {
 		return s.MonitorAlbum(ctx, id, input)
 	}))
-	mux.HandleFunc("POST /api/v1/music/albums/{id}/search", bodyHandler(http.StatusOK, false, func(ctx context.Context, id string, _ struct{}) (any, error) {
+	mux.HandleFunc("POST /api/v1/music/albums/{id}/search", downloads.ReportIndexerFailures(bodyHandler(http.StatusOK, false, func(ctx context.Context, id string, _ struct{}) (any, error) {
 		return s.Search(ctx, id)
-	}))
+	})))
 	mux.HandleFunc("POST /api/v1/music/albums/{id}/grab", bodyHandler(http.StatusAccepted, true, func(ctx context.Context, id string, input struct {
 		ReleaseID string `json:"releaseId"`
 		Override  bool   `json:"override"`
@@ -170,7 +170,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		results, err := s.Discover(r.Context(), query, page)
 		respond(w, http.StatusOK, results, err)
 	})
-	mux.HandleFunc("GET /api/v1/music/search", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/music/search", downloads.ReportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		albumID := strings.TrimSpace(r.URL.Query().Get("albumId"))
 		if utf8.RuneCountInString(query) > maxQueryRunes || len(albumID) > maxIDBytes {
@@ -183,7 +183,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		}
 		releases, err := s.SearchReleases(r.Context(), query, albumID)
 		respond(w, http.StatusOK, releases, err)
-	})
+	}))
 	mux.HandleFunc("GET /api/v1/music/wanted", func(w http.ResponseWriter, r *http.Request) {
 		albums, err := s.Wanted(r.Context())
 		respond(w, http.StatusOK, albums, err)

@@ -21,6 +21,7 @@ const (
 	maxNZBBytes    = 32 << 20
 	movieCategory  = 2000
 	tvCategory     = 5000
+	musicCategory  = 3000
 	searchPageSize = 50
 	maxQueryRunes  = 256
 	maxIDBytes     = 128
@@ -40,10 +41,13 @@ type Release struct {
 	Season    int       `json:"season,omitempty"`
 	Episode   int       `json:"episode,omitempty"`
 	TVDBID    string    `json:"tvdbId,omitempty"`
+	Artist    string    `json:"artist,omitempty"`
+	Album     string    `json:"album,omitempty"`
+	Year      int       `json:"year,omitempty"`
 }
 
 type Error struct {
-	Op         string        // call that failed: "test", "search", "movie", "tv", "rss", "tv rss", or "nzb"
+	Op         string        // call that failed: "test", "search", "movie", "tv", "music", "rss", "tv rss", "music rss", or "nzb"
 	Kind       string        // stable category, for example "cross-origin redirect" or "invalid response"
 	Status     int           // HTTP status code when the server answered
 	Code       int           // Newznab error code when the API returned an error envelope
@@ -226,6 +230,47 @@ func (c *Client) RSS(ctx context.Context) ([]Release, error) {
 		return nil, err
 	}
 	return parseSearch(body, "rss")
+}
+
+// SearchMusic uses the Newznab audio search, falling back to a plain search on indexers without it; some, including NZBGeek, only filter on q.
+func (c *Client) SearchMusic(ctx context.Context, artist, album, query string, year int) ([]Release, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, errors.New("music search needs an artist, album, or query")
+	}
+	if utf8.RuneCountInString(query) > maxQueryRunes || utf8.RuneCountInString(artist) > maxQueryRunes || utf8.RuneCountInString(album) > maxQueryRunes {
+		return nil, errors.New("search query is too long")
+	}
+	params := url.Values{"t": {"music"}, "q": {query}, "cat": {c.category(musicCategory)}, "limit": {strconv.Itoa(searchPageSize)}, "extended": {"1"}}
+	if artist = strings.TrimSpace(artist); artist != "" {
+		params.Set("artist", artist)
+	}
+	if album = strings.TrimSpace(album); album != "" {
+		params.Set("album", album)
+	}
+	if year > 0 {
+		params.Set("year", strconv.Itoa(year))
+	}
+	releases, err := c.searchAs(ctx, "music", params)
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Code != 0 {
+		params.Set("t", "search")
+		return c.searchAs(ctx, "music", params)
+	}
+	return releases, err
+}
+
+// RSSMusic retrieves the recent audio feed without a query.
+func (c *Client) RSSMusic(ctx context.Context) ([]Release, error) {
+	return c.searchAs(ctx, "music rss", url.Values{"t": {"search"}, "cat": {c.category(musicCategory)}, "extended": {"1"}})
+}
+
+func (c *Client) searchAs(ctx context.Context, op string, params url.Values) ([]Release, error) {
+	body, err := c.get(ctx, op, params, maxSearchBytes)
+	if err != nil {
+		return nil, err
+	}
+	return parseSearch(body, op)
 }
 
 // RSSTV retrieves the recent TV feed without a query.
@@ -424,6 +469,7 @@ func (item rssItem) release() (Release, bool) {
 	return Release{
 		ID: id, Title: title, Size: size, Published: parseDate(item.PubDate), IMDbID: item.imdbID(),
 		Season: item.positiveValue("season"), Episode: item.positiveValue("episode"), TVDBID: item.tvdbID(),
+		Artist: strings.TrimSpace(item.attributeFold("artist")), Album: strings.TrimSpace(item.attributeFold("album")), Year: item.positiveValue("year"),
 	}, true
 }
 

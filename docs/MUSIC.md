@@ -7,9 +7,9 @@ crash-safe imports into configured library roots with ffprobe verification.
 ## Configuration
 
 Configuration is stored in the database (`music_config`) and managed through
-`/api/v1/music/config`. There are no per-user keys; music searches use one indexer
-from the shared download settings: the one carried over from single-indexer
-settings, otherwise the first enabled one.
+`/api/v1/music/config`. There are no per-user keys; music searches, RSS, and the
+connection test use every enabled indexer from the shared download settings whose
+categories include audio (`3000`), like movies and TV.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -69,10 +69,13 @@ when a provider is not configured.
 ## Behaviour
 
 - **Search.** Release search merges the Newznab audio search (`t=music`, category
-  `3000`, falling back to a category `3000` search) with the configured torrent
-  indexers. Half of the pair answering is a success: results are merged, deduplicated,
+  `3000`, falling back to a category `3000` search) of every audio indexer with the
+  configured torrent indexers. Each indexer goes through the shared layer: one that is
+  rate limited or failing is skipped until its backoff ends, a 429 with `Retry-After`
+  pauses it until then, and skipped or failed indexers are named in
+  `X-Indexer-Failures` on the album and free-text search responses. Half of the pair answering is a success: results are merged, deduplicated,
   and a single provider failure is silent while both failing returns the provider
-  errors. Non-audio Newznab categories are rejected, and torrent names that look like
+  errors. Torrent names that look like
   video or ebooks are dropped, so films and shows never leak into music. Releases carry
   `protocol`, `source`, and `seeders`; torrents without seeders are offered but marked
   "the torrent has no seeders" and are never grabbed automatically. Decisions compare

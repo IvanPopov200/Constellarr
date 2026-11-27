@@ -338,17 +338,6 @@ func (s *Service) artistName(ctx context.Context, album Album) string {
 	return artist.Name
 }
 
-func (s *Service) indexer() (*newznabClient, error) {
-	client, err := newNewznab(s.Downloads.Config())
-	if err != nil {
-		return nil, ErrNotConfigured
-	}
-	if strings.TrimSpace(client.key) == "" {
-		return nil, fmt.Errorf("%w: the indexer API key is not configured", ErrNotConfigured)
-	}
-	return client, nil
-}
-
 func (s *Service) brainz(cfg Config) (*brainzClient, error) {
 	return newBrainz(cfg.MusicBrainzURL, time.Duration(cfg.MusicBrainzRateMs)*time.Millisecond)
 }
@@ -1240,7 +1229,7 @@ func duplicateReason(acquisitions []Acquisition, releaseID string) string {
 // Grab queues a release for the album and records durable music ownership of the download.
 func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override bool) (downloads.Job, error) {
 	releaseID = strings.TrimSpace(releaseID)
-	if !validReleaseID(releaseID) {
+	if releaseID == "" {
 		return downloads.Job{}, fmt.Errorf("%w: a release ID is required", ErrInvalid)
 	}
 	var job downloads.Job
@@ -1265,10 +1254,8 @@ func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override 
 		chosen, found := findRelease(releases, releaseID)
 		if !found {
 			// Scheduler RSS grabs come from the usenet feed, which is not part of an album search.
-			if client, err := s.indexer(); err == nil {
-				if feed, err := client.Feed(ctx); err == nil {
-					chosen, found = findRelease(feed, releaseID)
-				}
+			if feed, err := s.Downloads.RSSMusic(ctx); err == nil {
+				chosen, found = findRelease(usenetReleases(feed), releaseID)
 			}
 		}
 		if !found {
@@ -1501,16 +1488,12 @@ func (s *Service) TestConnections(ctx context.Context) (ConnectionTests, error) 
 			tests.MusicBrainz.OK = true
 		}
 	}
-	if client, err := s.indexer(); err != nil {
+	checkCtx, cancel := context.WithTimeout(ctx, providerTimeout)
+	defer cancel()
+	if err := s.Downloads.TestIndexers(checkCtx); err != nil {
 		tests.Indexer.Error = err.Error()
 	} else {
-		checkCtx, cancel := context.WithTimeout(ctx, providerTimeout)
-		defer cancel()
-		if err := client.Test(checkCtx); err != nil {
-			tests.Indexer.Error = err.Error()
-		} else {
-			tests.Indexer.OK = true
-		}
+		tests.Indexer.OK = true
 	}
 	if !ffprobeAvailable(cfg.FFprobePath) {
 		tests.FFprobe.Error = "ffprobe is not available; imports fall back to file names"
