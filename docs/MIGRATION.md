@@ -19,81 +19,109 @@ alone, and Jellyfin keeps watching the same folders.
 3. Write down the library folders Jellyfin uses (Dashboard › Libraries). Constellarr
    must see the same files.
 
-### Mount the media so the paths match and hardlinks work
+### Mount the media so hardlinks work
 
 Constellarr hard-links finished downloads into the library, and `link(2)` only
-works inside one mount. Give Constellarr one bind mount that holds both its
-download folder and the media, ideally at the same path your other apps use, so the
-wizard fills in every folder by itself.
+works inside one mount. Mount one host folder that holds both the media and
+Constellarr's own data at `/data` (`DOWNLOAD_DIR`), and keep Constellarr's data in a
+subfolder of it (`APP_DATA_PATH`). Two separate bind mounts cannot share hardlinks,
+even on the same disk.
 
-CasaOS example: media on the MergerFS pool `/mnt/media` (`movies`, `tv`, `music`,
-`downloads`), app data under `/DATA/AppData`. Next to `compose.yaml`, create
-`compose.override.yaml`:
+### CasaOS example
+
+Media lives on the MergerFS pool `/mnt/media` (`movies`, `tv`, `music`, and the old
+apps' `downloads`), and app data under `/DATA/AppData`. Jellyfin watches
+`/mnt/media/movies`, `/mnt/media/tv`, and `/mnt/media/music`.
+
+In `.env` next to `compose.yaml`:
+
+```sh
+DOWNLOAD_DIR=/mnt/media                # mounted at /data inside Constellarr
+APP_DATA_PATH=/data/constellarr        # Constellarr's downloads: /mnt/media/constellarr on the host
+APP_BIND=0.0.0.0                       # reachable from phones and other devices on the LAN
+ALLOWED_HOSTS=casaos.local             # the names you open Constellarr by, if not an IP address
+APP_UID=1000                           # the owner of /mnt/media (the PUID/PGID the old apps use)
+APP_GID=1000
+```
+
+And `compose.override.yaml`, so the database sits with the other CasaOS app data:
 
 ```yaml
 services:
-  app:
-    environment:
-      DOWNLOAD_DIR: /mnt/media/downloads/constellarr
-    volumes:
-      - /mnt/media:/mnt/media
   postgres:
     volumes:
       - /DATA/AppData/constellarr/postgres:/var/lib/postgresql
 ```
 
-The library roots are then `/mnt/media/movies`, `/mnt/media/tv`, and
-`/mnt/media/music` inside Constellarr, exactly as Radarr, Sonarr, Lidarr, and
-Jellyfin see them on CasaOS. If your apps use container paths such as `/movies` or
-`/data/media/movies`, map each one to the matching `/mnt/media/...` folder in step 3.
-On MergerFS, hardlinks need a path-preserving create policy such as
-`category.create=epmfs`; otherwise MergerFS may refuse them and Constellarr copies.
+Inside Constellarr the library roots are then `/data/movies`, `/data/tv`, and
+`/data/music`. The old apps report their own paths (`/mnt/media/movies` on the host,
+or a container path such as `/movies`), so in step 3 map each source folder to the
+matching `/data/...` folder; the preview's path check must show "hardlinks work" for
+each. Jellyfin keeps its own mounts and sees the same files under `/mnt/media`. On
+MergerFS, hardlinks also need a path-preserving create policy such as
+`category.create=epmfs`; otherwise MergerFS refuses them and Constellarr copies.
 
 ### The six wizard steps
 
 1. **Connect.** Enter each app's address and API key (NZBGet and Transmission use
-   their login). Every app is tested on its own and shows its own result.
+   their login). Every app is tested on its own and shows its own result; one bad
+   entry never fails the others.
 2. **Preview.** Constellarr reads every reachable app and stores a plan. An app that
    cannot be read is named with the reason; the rest of the preview still works.
    Each library folder is checked as Constellarr sees it: visible, readable,
-   writable, and on the same mount as the download folder (hardlinks). The preview
-   also lists everything that cannot come across (see below).
+   writable, and on the same mount as the download folder (hardlinks work, do not
+   work, or cannot be told on kernels older than 5.8). The preview also lists
+   everything that cannot come across (see below).
 3. **Mappings.** Map each source folder to the folder Constellarr sees, and map or
    create quality profiles. Every mapped folder is checked again when you leave the
    field. Choose the NZB indexer, news server, and torrent indexers.
-4. **Apply.** Imports run in small batches. The page shows done, skipped, failed,
-   and remaining items. Each batch extends the plan's 30-minute lifetime, so a large
-   library never expires halfway. You can use other pages while the tab stays open;
-   if the tab closes, open Migration again and choose Continue to resume from the
-   plan on the server. Credentials are not stored, so provider items need the
-   connections entered again after a restart.
-5. **Verify.** Counts per area (held movies, series, and artists; movies, episodes,
-   and albums with a registered file; registered files missing on disk) and a check
-   of every folder that holds a migrated file: two videos for the same movie, or
-   two files for the same episode, are listed as duplicates. Skipped and failed
-   items are listed with their reasons. Fix duplicates before you finish.
-6. **Finish.** Switch off the old apps' automation, then finish:
+4. **Apply.** Imports run in small batches and show done, skipped, failed, and
+   remaining items. Each batch extends the plan's 30-minute lifetime, so a large
+   library never expires halfway. The server keeps the plan and your choices
+   (never the credentials): if the tab closes, open Migration in any browser and
+   choose Continue import. Provider items need the connections entered again only
+   if the server restarted meanwhile.
+5. **Verify.** Per area: held movies, series, and artists; movies, episodes, and
+   albums with a registered file; registered files missing on disk; and titles the
+   old app had a file for that Constellarr did not register, listed by name. Every
+   folder with a migrated movie or episode file is checked for another unregistered
+   video of the same title; Jellyfin versions (`Movie (2010) - 2160p.mkv`), parts
+   (`cd1`, `part2`), and extras (`-featurette`, `-behindthescenes`) are not counted.
+   Music folders are not checked. A clean migration shows zero folders to review.
+   Finish stays disabled while any item is still waiting to be applied.
+6. **Finish.** Switch off the old apps' automation first:
    - Radarr, Sonarr, Lidarr: set RSS sync to 0 and turn off automatic search on
      every indexer, or unmonitor everything.
    - Prowlarr: remove the Radarr, Sonarr, and Lidarr apps so it stops syncing.
-   - SABnzbd or NZBGet: let the queue drain, then pause it.
+   - SABnzbd or NZBGet: let the queue drain and import, then pause it.
    - Transmission: pause every torrent; they are already in Constellarr, paused.
    - Bazarr: stop it.
    - Jellyfin: keep it running.
 
-   Finishing releases the hold and asks Jellyfin for one library scan. Keep the
-   old apps installed but stopped until Constellarr has run cleanly for a while.
+   Finishing leaves each title without a registered file unmonitored (and lists
+   it), releases the hold, and asks Jellyfin for one library scan. It is refused
+   while an import has items left; an abandoned import stops blocking 30 minutes
+   after its last batch. Keep the old apps installed but stopped until Constellarr
+   has run cleanly for a while.
 
 ### The hold
 
-Every movie, series, and artist a migration creates is held: automatic search, RSS
-grabs, and upgrades skip it until you finish, even while some of its files are still
-pending, skipped, or failed. A registered file counts as present, so its item is
-never searched as missing; after you finish, upgrades follow the quality profile as
-they did in Radarr or Sonarr. Manual searches still work. The hold lives in the
-database, not in the plan, so it survives restarts and expired previews; the
-Migration page shows how many items are held until you finish. Items that already
-existed in Constellarr and appear in the migration are held too.
+Every movie, series, and artist in a migration is held: automatic search, RSS
+grabs, upgrades, and subtitle searches skip it until you finish, even while some of
+its files are still pending, skipped, or failed. Items that already existed in
+Constellarr are held too, and their apply message says so. Subtitle automation is
+paused for the whole library while anything is held, because Bazarr is still
+running until the Finish step. Manual searches still work. The hold lives in the
+database, not in the plan, so it survives restarts and expired previews.
+
+Each hold also records what the old app had on disk: Radarr's file, Sonarr's
+episode files (from Sonarr's own episode links), or Lidarr's albums with tracks.
+A registered file counts as present, so its item is never searched as missing.
+Anything the old app owned that Constellarr did not register (the files option was
+off, the file was not at the mapped path, it was a symlink or empty, or the app's
+file list could not be read) is set to unmonitored at Finish instead of being
+searched, so a second copy is never downloaded next to the original. Fix the
+mapping and apply again to register it, or monitor it yourself later.
 
 ### Renaming later
 
@@ -105,7 +133,8 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
 
 - Movies and TV: IMDb identities, metadata, monitoring, tags, root folders, quality
   profiles, unmonitored seasons, naming formats, and existing files under a mapped
-  root with the quality Radarr or Sonarr recorded for them. A source profile is
+  root with the quality Radarr or Sonarr recorded for them. Episode files, specials
+  included, are numbered by the episodes Sonarr links them to, not by file name. A source profile is
   offered for reuse only when an existing profile decides releases identically:
   the same qualities in the same order, cutoff, upgrade flag, size limits, and
   language, and no custom rules or score thresholds. Otherwise the profile is
@@ -113,7 +142,8 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
   untouched, and a rerun reuses the migrated ID.
 - Music (Lidarr): artists and albums with MusicBrainz identities, monitoring,
   quality profiles mapped onto the music format list, root folders, naming, and
-  track files registered in place with Lidarr's format, disc, and track number.
+  track files registered in place with Lidarr's format, disc, and per-disc track
+  number. An unusable track is skipped without keeping the rest of its album out.
 - Indexers: every enabled Prowlarr indexer is listed. One NZB indexer is selected
   for Usenet search; torrent indexers become Torznab sources.
 - News servers: one primary SABnzbd or NZBGet server; other servers are added as
@@ -135,9 +165,10 @@ The preview lists these instead of dropping them silently:
 - Radarr's per-movie minimum availability; Constellarr applies its own setting.
 - Radarr and Sonarr delay profiles.
 - Movies and series without an IMDb ID, and items without a root folder.
-- Sonarr specials and episode files whose names Constellarr cannot number (per
-  series, with an example); they stay on disk but are not registered.
-- Anime and daily series, which Constellarr numbers by season and episode only.
+- Episode files Sonarr does not link to any episode (per series, with an example);
+  they stay on disk but are not registered.
+- Anime and daily series: their files come across, but Constellarr searches new
+  episodes by season and episode number only.
 - Downloads still in the SABnzbd or NZBGet queue.
 - Lidarr artist tags, albums without a MusicBrainz ID, per-album profiles, and the
   multi-disc track format.
@@ -155,8 +186,9 @@ The preview lists these instead of dropping them silently:
 | `POST /api/v1/migration/paths/check` | `{"paths": [...]}` returns `visible`, `readable`, `writable`, `hardlinks`, and `problem` per folder. It never writes. |
 | `GET /api/v1/migration/plans/{id}` | The plan with totals, failures, and skipped items. |
 | `POST /api/v1/migration/plans/{id}/apply` | Applies one bounded batch and extends the plan's expiry. |
-| `GET /api/v1/migration/status` | Verify: held items, registered and missing files, and duplicates per area. |
-| `POST /api/v1/migration/finish` | Releases every hold and requests one Jellyfin scan. |
+| `GET /api/v1/migration/active` | Cheap: the hold count, whether an import has items left, and the latest started plan with its saved choices (no credentials), for resuming. |
+| `GET /api/v1/migration/status` | Verify: held items, registered and missing files, unregistered titles, and folders to review per area. It reads the disk, so the wizard loads it only on Verify and Finish. |
+| `POST /api/v1/migration/finish` | Unmonitors unregistered titles, releases every hold, and requests one Jellyfin scan. `409` while an import has items left. |
 
 Errors are single sentences. Expired plans return `410`. Apply is idempotent per
 item (`done`, `failed`, `skipped`), a crashed apply is reclaimed after two minutes,
@@ -176,8 +208,8 @@ follow a cross-origin redirect or a scheme downgrade.
 `migration.New(ctx, pool, migration.Options{Movies, TV, Music, Subtitles, Torrents, Downloads})`
 returns the service and `Register(mux)` adds the routes. Plans live in
 `downloads/migrations/008_migration.sql`; holds live in
-`021_migration_holds.sql` and are read by `movies.HeldByMigration` in the movie,
-TV, and music automation loops. Files are registered through `library.Adopt` via
+`021_migration_holds.sql` and are read through the `holds` package by the movie,
+TV, and music automation loops and the subtitle scheduler. Files are registered through `library.Adopt` via
 `movies.Service.Adopt`, `tv.Service.Adopt`, and `music.Service.Adopt`.
 
 ## Verification
@@ -190,8 +222,13 @@ TV, and music automation loops. Files are registered through `library.Adopt` via
   compares the library folders before and after (every entry, inode, size, and
   modification time), checks that the original inode is the one registered, that
   NFO files and subtitles are untouched in hardlink mode with NFO writing on, that
-  held items are not searched until finish, and that Jellyfin is asked to scan
-  exactly once.
+  held movies, episodes, and albums are not searched until finish, that versions
+  and extras are not reported as duplicates, that titles the old apps owned but
+  Constellarr did not register are unmonitored rather than searched after finish,
+  and that Jellyfin is asked to scan exactly once.
+  `TestMigrationPathCheckResumeAndFinishGuard` covers the path check, the expiry
+  extension, the `409` from finishing mid-import, and resuming from the server.
+  The subtitles package checks that a hold pauses subtitle searches.
 - `MIGRATION_LIVE_SOURCES=/path/private.json go -C backend test ./internal/migration -run TestLiveSourceContracts`
   checks adapters against real applications and keeps credentials outside the
   repository.

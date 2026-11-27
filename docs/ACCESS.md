@@ -71,7 +71,7 @@ tokens can still call any other route their scopes and roles allow, including
 | `POST /api/v1/requests/{id}/approve`, `/requests/{id}/reject` | `requests.approve` |
 | settings, sources, movie/tv/music config, profiles, watchlists, torrent settings, torrent-sources, `ai/config`, `ai/models` | `settings.read` (GET) / `settings.write` (writes and connection tests) |
 | `GET /api/v1/operations/alerts/config` | `monitoring.read`; `PUT` uses `settings.write` |
-| migration plans, preview, connection tests, path checks, apply, status, finish | `migration.manage` |
+| migration plans, preview, connection tests, path checks, apply, active import, status, finish | `migration.manage` |
 | `GET/POST/PUT/DELETE /api/v1/operations/backups`, config, import, download, restore | `backups.manage` |
 | health, `/metrics`, operations status, events, alerts, alert history | `monitoring.read` |
 
