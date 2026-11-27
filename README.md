@@ -67,7 +67,10 @@ release title, the higher one is kept and its NZB is fetched from that indexer.
 A failing indexer never fails a search: the response comes from the others, and
 an `X-Indexer-Failures` header (URL-encoded JSON of `indexer`, `error`, and
 `until` while it is skipped) names each indexer that failed or was skipped; the
-web app shows it as a notice. When none answers, the error names them all.
+web app shows it as a notice that stays until dismissed, with the retry time in the
+viewer's own time zone. When none answers, the error names them all and the header
+is sent with it. Errors say what to fix in plain words, such as a rejected API key,
+a refused connection, or an untrusted certificate, without echoing the server's text.
 A release that was already downloaded keeps that download's ID whichever indexer
 lists it, so blocklists and duplicate checks still apply. HTTP 429 with `Retry-After`,
 or a Newznab request or download limit (codes 429, 500, 501), pauses that indexer
@@ -85,7 +88,9 @@ open connections only for articles every primary lacks.
 
 Edits wait for the save bar. Test on a row or in its dialog checks the values on
 screen without saving them; a blank key or password uses the saved one, but only
-for the same indexer URL, or the same server host, port, username, and TLS. Changes
+for the same indexer URL, or the same server host, port, username, and TLS. A news
+server test gives up after 30 seconds; a server that never answers usually means
+the TLS switch does not match the port. Changes
 apply to new operations; active downloads keep the configuration they started with.
 
 Saved connection settings live in PostgreSQL and take precedence over environment
@@ -225,7 +230,11 @@ PostgreSQL stores the NZB, queue, processing state, and output manifest. Version
 SQL migrations run at startup; every version not yet recorded is applied, even one
 numbered below the newest. One job runs at a time; duplicate release selections reuse its job.
 Pause, resume, or cancel jobs from the queue. Resuming or retrying a job reuses
-verified article parts. Paused and cancelled jobs stay stopped after restarts, while
+verified article parts, and its progress starts from them rather than from zero.
+A release missing articles without enough repair data fails the same way on every
+retry, so a failed job grabbed for the library also offers **Choose another release**.
+"Active" on the Downloads badge and in System Health counts running work only;
+the queue lists queued and paused jobs too. Paused and cancelled jobs stay stopped after restarts, while
 interrupted active jobs recover automatically.
 
 Settings › Storage & paths controls how long finished downloads keep their working
@@ -260,7 +269,9 @@ across Usenet and torrents. Choose a fixed rate or a percentage of your entered
 connection speed. Weekly windows can allow full speed, apply a limit, or pause
 downloads. Choose to pause outside those windows for overnight-only
 downloading. Windows use the saved timezone, support overnight periods, and may
-not overlap. A global pause takes precedence; resuming returns to the schedule
+not overlap; an unnamed window is called "Window 2" and so on by its position, and
+a new one starts where the last one ends. Setting a cap applies it from that moment,
+without a burst saved up while downloads were unlimited. A global pause takes precedence; resuming returns to the schedule
 and keeps individually paused jobs stopped. Completed torrents can continue
 seeding under their separate upload and seeding limits.
 
@@ -340,9 +351,9 @@ liveness. `GET` and `PUT /api/v1/settings` read and save the indexer and news se
 `POST /api/v1/sources/test` tests every saved source, or one submitted `indexer` or
 `server` without saving it.
 `/api/v1/sources`, `/releases`, and `/downloads` expose the first
-workflow. `GET /api/v1/downloads` returns every unfinished job plus the most recently
-finished ones (`limit`, default 50, at most 200), ordered by `finishedAt`, so a long-queued
-job that just failed is never hidden; `before=<finished job id>` pages further back
+workflow. `GET /api/v1/downloads` returns every unfinished or failed job plus the most recently
+finished ones (`limit`, default 50, at most 200), ordered by `finishedAt`, so a failure
+stays visible until it is retried however many jobs finish after it; `before=<finished job id>` pages further back
 through finished jobs, and `protocol=usenet|torrent` (default `usenet`) selects
 the queue. Each job grabbed for the library carries a `link` naming the movie,
 series episodes, or album, its title, and a local artwork URL. Errors come back as
