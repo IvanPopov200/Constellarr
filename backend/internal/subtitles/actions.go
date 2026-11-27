@@ -534,11 +534,7 @@ func (s *Service) Translate(ctx context.Context, kind, id string, request Transl
 	if err != nil {
 		return Job{}, err
 	}
-	cfg, err := s.store.Config(ctx)
-	if err != nil {
-		return Job{}, err
-	}
-	if _, err := s.translatorFor(cfg); err != nil {
+	if _, err := s.translatorFor(); err != nil {
 		return Job{}, err
 	}
 	language, ok := NormalizeLanguage(request.Language)
@@ -587,7 +583,7 @@ func (s *Service) runTranslate(ctx context.Context, job Job, background context.
 	if err != nil {
 		return "", err
 	}
-	translator, err := s.translatorFor(cfg)
+	translator, err := s.translatorFor()
 	if err != nil {
 		return "", err
 	}
@@ -910,18 +906,14 @@ func (s *Service) validateReference(video Video, rel string) (string, error) {
 	return clean, nil
 }
 
-// translatorFor returns the injected translator or builds the configured OpenAI-compatible client.
-func (s *Service) translatorFor(cfg Config) (Translator, error) {
+// translatorFor returns the translator backed by the shared AI provider.
+func (s *Service) translatorFor() (Translator, error) {
 	s.translatorMu.RLock()
-	translator := s.translator
-	s.translatorMu.RUnlock()
-	if translator != nil {
-		return translator, nil
-	}
-	if !cfg.AI.Enabled {
+	defer s.translatorMu.RUnlock()
+	if s.translator == nil {
 		return nil, fmt.Errorf("%w: set up the shared AI provider in Connections", ErrNoTranslator)
 	}
-	return NewOpenAITranslator(cfg.AI)
+	return s.translator, nil
 }
 
 // audioStreamIndex maps an omitted or negative selection to automatic.

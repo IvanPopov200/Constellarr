@@ -29,8 +29,8 @@ subtitlesService.Register(mux)   // routes below /api/v1
 - `New(ctx, pool, opts)` seeds `subtitle_config` and a default `en` language profile.
   It must run after the shared migrations are applied (`downloads.New` runs them).
 - `Options.Catalog` overrides the movie/TV adapters and `Options.Translator` injects a
-  shared AI provider; `Service.SetTranslator` replaces it at runtime. When no translator
-  is injected, the service builds one from its own `ai` configuration.
+  shared AI provider; `Service.SetTranslator` replaces it at runtime. Without one,
+  translation reports that the shared AI provider needs setting up.
 - `Start` recovers jobs left `running` by a previous process, then runs one job at a time
   and checks the scan/search schedule every 30 seconds. `Close` cancels the worker and
   any running helper process group.
@@ -118,11 +118,11 @@ ffsubsync <reference> -i <input> -o <output> --max-offset-seconds N --output-enc
 Translation uses the shared OpenAI-compatible provider configured once under
 Connections → AI (`/api/v1/ai/config`). The server injects it through
 `subtitles.Options{Translator: ...}` (see `cmd/constellarr/shared_translator.go`); an injected
-translator always wins, so translation works even when the legacy subtitle AI fields are
-disabled. The subtitle settings UI only reads the shared provider status and links to
-`#connections`; it retains subtitle-specific budgets and chunking. For deployments without a
-shared provider, the legacy `ai.baseURL`/`ai.apiKey`/`ai.model` fields still act as a
-fallback when `ai.enabled` is set (API-only, no longer exposed in the UI).
+translator always wins. The subtitle settings UI only reads the shared provider status and
+links to `#connections`; it keeps subtitle-specific budgets and chunking. `ai.enabled` is the
+"Allow subtitle translation" switch, which saves without any endpoint or model of its own and
+stays off until a shared provider exists; the old `ai.baseURL`/`ai.apiKey`/`ai.model` fields
+are no longer used.
 
 Cues are chunked by characters and count; the model must return
 `{"language": "...","cues":[{"id","text"}]}`.
@@ -229,6 +229,5 @@ provider, or profile endpoints. These permissions are enforced by
   (`provider` interface) and configuration types.
 - Subtitle payloads must already be UTF-8; legacy encodings are rejected rather than converted.
 - Audio VAD sync requires the bundled `ffsubsync`; only offset/fps edits work without it.
-- The subtitle UI no longer accepts a separate AI key; translation depends on the shared AI
-  provider from Connections unless the legacy API configuration is set.
+- Translation depends on the shared AI provider from Connections.
 - Language detection of existing sidecars is filename-based (canonicalized as above).

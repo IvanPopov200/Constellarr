@@ -588,6 +588,11 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 		Endpoint: "https://api.opensubtitles.com/api/v1", Username: "user", Password: "hunter2",
 		APIKey: "top-secret", Enabled: true,
 	}}
+	// Translation uses the shared AI provider, so allowing it must not ask for an endpoint the settings page never shows.
+	cfg.AI.Enabled = true
+	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatalf("allow translation without a subtitle AI endpoint: %v", err)
+	}
 	cfg.AI = AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", APIKey: "ai-secret", Model: "m"}
 	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
 		t.Fatalf("SetConfig: %v", err)

@@ -428,7 +428,13 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
               </>
             )}
           </p>
-          <Switch label="Allow subtitle translation" description="Translations always wait for review before they are saved." checked={draft.ai.enabled} onChange={(enabled) => ai({ enabled })} />
+          <Switch
+            label="Allow subtitle translation"
+            description={sharedAI?.model ? 'Translations always wait for review before they are saved.' : 'Set up an AI provider in Connections first.'}
+            checked={draft.ai.enabled}
+            disabled={!sharedAI?.model && !draft.ai.enabled}
+            onChange={(enabled) => ai({ enabled })}
+          />
           <Disclosure title="Limits">
             <div className="grid gap-4 sm:grid-cols-2">
               {numberField('Request timeout', draft.ai.timeoutSeconds, (timeoutSeconds) => ai({ timeoutSeconds }), { suffix: 's' })}

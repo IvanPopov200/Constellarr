@@ -480,7 +480,7 @@ export function TranslatePanel({
           )
         }
       >
-        Translation is turned off. Allow it in subtitle settings and connect an AI provider under Connections.
+        Translation is turned off. Allow it in subtitle settings.
       </Callout>
     )
   }
