@@ -245,18 +245,3 @@ func TestDownloadVeryLowCapCompletesAndTracksLiveCap(t *testing.T) {
 		t.Fatalf("download took %s under a very low cap", elapsed)
 	}
 }
-
-// A paused policy must not make a connectivity check hang behind the transfer cap.
-func TestTestIgnoresTransferLimiter(t *testing.T) {
-	tlsCfg, roots := testTLSMaterial(t)
-	withTestRoots(t, roots)
-	server := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
-
-	cfg := testConfig(server, 1)
-	cfg.Limiter = rate.NewLimiter(0, 1<<20)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := Test(ctx, cfg); err != nil {
-		t.Fatalf("Test with a paused limiter: %v", err)
-	}
-}

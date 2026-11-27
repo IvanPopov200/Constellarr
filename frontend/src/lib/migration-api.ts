@@ -98,6 +98,8 @@ export type IndexerPlan = { key: string; source: MigrationApp; name: string; url
 export type UsenetPlan = {
   key: string
   source: MigrationApp
+  name: string
+  backup: boolean
   host: string
   port: number
   usernameSet: boolean

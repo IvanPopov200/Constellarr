@@ -7,8 +7,9 @@ crash-safe imports into configured library roots with ffprobe verification.
 ## Configuration
 
 Configuration is stored in the database (`music_config`) and managed through
-`/api/v1/music/config`. There are no per-user keys; the indexer endpoint and key come
-from the shared download settings.
+`/api/v1/music/config`. There are no per-user keys; music searches use one indexer
+from the shared download settings: the one carried over from single-indexer
+settings, otherwise the first enabled one.
 
 | Setting | Default | Notes |
 | --- | --- | --- |

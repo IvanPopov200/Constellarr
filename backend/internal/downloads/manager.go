@@ -104,9 +104,12 @@ type Manager struct {
 
 	configMu sync.RWMutex
 	cfg      Config
-	indexer  *indexer.Client
+	sources  []source
 	torrents TorrentSource
 	updateMu sync.Mutex
+
+	healthMu sync.Mutex
+	health   map[string]*health
 
 	controlsMu sync.Mutex
 	controls   map[string]*jobControl
@@ -148,14 +151,15 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) 
 		return nil, fmt.Errorf("downloads: initialize transfer policy: %w", err)
 	}
 	cfg.Directory = directory
+	seedIndexer(&cfg)
 	if err := loadSettings(ctx, pool, &cfg); err != nil {
 		return nil, err
 	}
-	client, err := indexerClient(cfg)
+	sources, err := buildSources(cfg.Indexers)
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{pool: pool, root: root, policy: policy, cfg: cfg, indexer: client, controls: map[string]*jobControl{}, wake: make(chan struct{}, 1)}, nil
+	return &Manager{pool: pool, root: root, policy: policy, cfg: cfg, sources: sources, health: map[string]*health{}, controls: map[string]*jobControl{}, wake: make(chan struct{}, 1)}, nil
 }
 
 func (m *Manager) Start(ctx context.Context) {
@@ -199,44 +203,9 @@ func (m *Manager) Close() {
 }
 
 func (m *Manager) Search(ctx context.Context, query string) ([]indexer.Release, error) {
-	client := m.indexerClient()
-	if client == nil {
-		return nil, ErrNotConfigured
-	}
-	releases, err := client.Search(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("downloads: search releases: %w", err)
-	}
-	if releases == nil {
-		releases = []indexer.Release{}
-	}
-	return releases, nil
-}
-
-func (m *Manager) TestIndexer(ctx context.Context) error {
-	client := m.indexerClient()
-	if client == nil {
-		return ErrNotConfigured
-	}
-	if err := client.Test(ctx); err != nil {
-		return fmt.Errorf("downloads: test indexer: %w", err)
-	}
-	return nil
-}
-
-func (m *Manager) TestUsenet(ctx context.Context) error {
-	cfg := m.Config()
-	if !usenetConfigured(cfg) {
-		return ErrNotConfigured
-	}
-	if err := usenet.Test(ctx, cfg.Usenet); err != nil {
-		return fmt.Errorf("downloads: test usenet: %w", err)
-	}
-	return nil
-}
-
-func usenetConfigured(cfg Config) bool {
-	return cfg.Usenet.Host != "" && cfg.Usenet.Username != "" && cfg.Usenet.Password != ""
+	return m.searchIndexers(ctx, movieCategory, func(client *indexer.Client) ([]indexer.Release, error) {
+		return client.Search(ctx, query)
+	})
 }
 
 func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error) {
@@ -244,6 +213,16 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	title = strings.TrimSpace(title)
 	if !validReleaseID(releaseID) || title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
 		return Job{}, ErrInvalid
+	}
+	if !strings.HasPrefix(releaseID, TorrentPrefix) {
+		// Another indexer's copy of an already downloaded release resolves to that download.
+		known, err := m.downloadedReleases(ctx, []string{strings.ToLower(title)})
+		if err != nil {
+			return Job{}, err
+		}
+		if id, ok := known[strings.ToLower(title)]; ok {
+			releaseID = id
+		}
 	}
 	existing, err := m.jobByRelease(ctx, m.pool, releaseID)
 	if err == nil {
@@ -263,13 +242,9 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 		}
 		return m.saveTorrent(ctx, job, releaseID)
 	}
-	client := m.indexerClient()
-	if client == nil {
-		return Job{}, ErrNotConfigured
-	}
-	nzb, err := client.NZB(ctx, releaseID)
+	nzb, err := m.fetchNZB(ctx, releaseID)
 	if err != nil {
-		return Job{}, fmt.Errorf("downloads: fetch NZB: %w", err)
+		return Job{}, err
 	}
 	job, err := m.insertJob(ctx, m.pool, rand.Text(), releaseID, title, nzb)
 	if errors.Is(err, ErrConflict) {
@@ -612,7 +587,14 @@ func (m *Manager) recordFailure(session *lockSession, id, message string) {
 // safeError redacts the credentials an operation started with, even if settings changed since.
 func safeError(err error, cfg Config) string {
 	message := strings.TrimSpace(err.Error())
-	for _, secret := range []string{cfg.APIKey, cfg.Usenet.Username, cfg.Usenet.Password} {
+	var secrets []string
+	for _, item := range cfg.Indexers {
+		secrets = append(secrets, item.APIKey)
+	}
+	for _, server := range cfg.Usenet.Servers {
+		secrets = append(secrets, server.Username, server.Password)
+	}
+	for _, secret := range secrets {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[redacted]")
 		}

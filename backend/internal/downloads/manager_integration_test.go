@@ -126,11 +126,11 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if _, err := idle.Search(ctx, "dune"); !errors.Is(err, downloads.ErrNotConfigured) {
 		t.Fatalf("Search without an indexer: got %v, want ErrNotConfigured", err)
 	}
-	if err := idle.TestIndexer(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
-		t.Fatalf("TestIndexer without an indexer: got %v, want ErrNotConfigured", err)
+	if err := idle.TestIndexers(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
+		t.Fatalf("TestIndexers without an indexer: got %v, want ErrNotConfigured", err)
 	}
-	if err := idle.TestUsenet(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
-		t.Fatalf("TestUsenet without a provider: got %v, want ErrNotConfigured", err)
+	if err := idle.TestServers(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
+		t.Fatalf("TestServers without a provider: got %v, want ErrNotConfigured", err)
 	}
 	if _, err := idle.Add(ctx, "release-one", "Title"); !errors.Is(err, downloads.ErrNotConfigured) {
 		t.Fatalf("Add without an indexer: got %v, want ErrNotConfigured", err)

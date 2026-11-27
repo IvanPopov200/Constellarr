@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
 import { Disclosure } from '@/components/ui/disclosure'
 import { Callout } from '@/components/ui/feedback'
-import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { List, ListRow } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { useAuth } from '@/lib/auth-context'
@@ -13,7 +13,7 @@ import { formatBytes } from '@/lib/format'
 import { migrationAppLabels, type MigrationPlan } from '@/lib/migration-api'
 import { moviesApi, type MovieProfile } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { pathProblem, setMapping, setStep, unmappedFolders, useWizard, type Mapping } from '@/lib/migration-wizard'
+import { pathProblem, setMapping, setStep, unmappedFolders, useWizard } from '@/lib/migration-wizard'
 import { cn } from 'cn'
 
 const mediaLabels = { movies: 'Movies', tv: 'TV', music: 'Music' }
@@ -128,16 +128,24 @@ export function MigrationReview() {
       )}
 
       {(plan.indexers ?? []).length + usenet.length + (plan.torznab ?? []).length > 0 && (
-        <SettingsSection title="Indexers and news servers" description="Constellarr uses one NZB indexer and one news account, with optional fallback hosts.">
+        <SettingsSection title="Indexers and news servers" description="Every enabled indexer and news server is added after yours, in its priority order. Importing again only refreshes keys and passwords.">
           {(plan.indexers ?? []).length > 0 && (
-            <Field label="NZB indexer" htmlFor="migration-indexer">
-              <Select id="migration-indexer" className="w-full" value={mapping.indexer} onChange={(event) => setMapping({ indexer: event.target.value })}>
-                <option value="">Keep the current indexer</option>
-                {(plan.indexers ?? []).map((candidate) => <option key={candidate.key} value={candidate.key}>{candidate.name}</option>)}
-              </Select>
-            </Field>
+            <List aria-label="NZB indexers to add">
+              {(plan.indexers ?? []).map((item) => <ListRow key={item.key} title={item.name} subtitle={`${migrationAppLabels[item.source]} · ${item.url.replace(/^https?:\/\//, '')}`} />)}
+            </List>
           )}
-          {usenet.length > 0 && <NewsServers plan={plan} mapping={mapping} />}
+          {usenet.length > 0 && (
+            <List aria-label="News servers to add">
+              {usenet.map((server) => (
+                <ListRow
+                  key={server.key}
+                  wrap
+                  title={server.name}
+                  subtitle={[server.backup ? 'Backup' : 'Primary', `${server.host}:${server.port}`, server.tls ? 'TLS' : 'Unencrypted', `${server.connections} connections`, ...(server.notes ?? [])].join(' · ')}
+                />
+              ))}
+            </List>
+          )}
           {(plan.torznab ?? []).length > 0 && (
             <fieldset className="space-y-2.5">
               <legend className="mb-2 text-[13px] font-medium text-foreground/90">Torrent indexers to add</legend>
@@ -307,54 +315,5 @@ function PathInput({ id, value, described, onChange }: { id: string; value: stri
       className="font-mono text-[12.5px]"
       onChange={(event) => onChange(event.target.value)}
     />
-  )
-}
-
-function NewsServers({ plan, mapping }: { plan: MigrationPlan; mapping: Mapping }) {
-  const servers = plan.usenetSources ?? []
-  return (
-    <fieldset className="space-y-2">
-      <legend className="mb-2 text-[13px] font-medium text-foreground/90">News server</legend>
-      <div role="radiogroup" className="divide-y divide-border overflow-hidden rounded-lg border border-border">
-        {[...servers, null].map((server) => {
-          const key = server?.key ?? ''
-          const checked = mapping.usenet === key
-          return (
-            <label key={key || 'none'} className={cn('flex cursor-pointer items-start gap-3 px-3.5 py-3 transition-colors hover:bg-foreground/[0.03]', checked && 'bg-foreground/[0.04]')}>
-              <input
-                type="radio"
-                name="migration-usenet"
-                checked={checked}
-                onChange={() => setMapping({ usenet: key, fallbacks: mapping.fallbacks.filter((entry) => entry !== key) })}
-                className="mt-[3px] size-4 shrink-0 cursor-pointer accent-foreground"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13.5px] font-medium">{server ? server.host : 'Keep the current news server'}</span>
-                {server && (
-                  <span className="figures block text-xs text-muted-foreground">
-                    {migrationAppLabels[server.source]} · port {server.port}{server.tls ? ' with TLS' : ''} · {server.connections} connections
-                    {server.notes?.length ? ` · ${server.notes.join('; ')}` : ''}
-                  </span>
-                )}
-              </span>
-            </label>
-          )
-        })}
-      </div>
-      {mapping.usenet && servers.length > 1 && (
-        <div className="space-y-2 pt-2">
-          <p className="text-[13px] font-medium text-foreground/90">Fallback hosts <span className="font-normal text-muted-foreground">· same account only</span></p>
-          {servers.filter((server) => server.key !== mapping.usenet).map((server) => (
-            <Checkbox
-              key={server.key}
-              id={elementId('fallback', server.key)}
-              label={server.host}
-              checked={mapping.fallbacks.includes(server.key)}
-              onChange={(on) => setMapping({ fallbacks: toggle(mapping.fallbacks, server.key, on) })}
-            />
-          ))}
-        </div>
-      )}
-    </fieldset>
   )
 }

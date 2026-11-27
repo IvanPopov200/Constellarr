@@ -40,12 +40,17 @@ duplicate catalog entries, profiles, torrent jobs, or subtitle profiles.
   per-album state, quality profiles mapped onto the music format list, root
   folders, and artist/track naming formats. Existing music files are not imported;
   use the library scan after migration.
-- Indexers: every enabled Prowlarr indexer is listed. One NZB indexer can be
-  selected for Constellarr's Usenet search; torrent indexers are offered as
+- Indexers: every enabled Prowlarr Usenet indexer with a readable URL and API key
+  is added in Prowlarr priority order after the existing indexers; for one with the
+  same URL only the API key is refreshed, so names, categories, and on/off switches
+  edited in Constellarr stay. Torrent indexers are offered as
   Torznab sources for the built-in torrent module and can be multi-selected.
-- News servers: every enabled SABnzbd and NZBGet server is listed. One primary is
-  selected explicitly; other sources are added as fallback hosts only when their
-  credentials match the primary account, and incompatible sources are reported.
+- News servers: every enabled SABnzbd and NZBGet server is added with its own
+  account, port, TLS, and connection count. Servers with the best SABnzbd priority
+  or NZBGet level 0 are primaries; the rest become backup servers. For a server with
+  the same host, port, and username only the password is refreshed. If the download
+  client's server list changed since the preview, that server fails with a request
+  to preview again instead of mixing two servers' settings.
 - Subtitles (Bazarr): language profiles, the default profile, score cutoff, search
   cadence, sync offset limit, and the OpenSubtitles account are applied. Providers
   without a Constellarr adapter, Bazarr's upgrade schedule, and its alignment
@@ -63,7 +68,7 @@ duplicate catalog entries, profiles, torrent jobs, or subtitle profiles.
 - Jellyfin: connection from wizard input, applied to the shared movie config.
 
 Unsupported settings are listed per area: download history, queue state, manual
-import records, artist tags, extra news servers, private tracker passkeys that
+import records, artist tags, private tracker passkeys that
 Transmission's RPC cannot export, and multi-disc naming formats. Remote files are
 never reported as available.
 

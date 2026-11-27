@@ -2,7 +2,6 @@ package api
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -24,54 +22,9 @@ import (
 
 const maxPolicyBytes = 64 << 10
 
-type source struct {
-	Name        string `json:"name"`
-	Configured  bool   `json:"configured"`
-	Host        string `json:"host,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	Connections int    `json:"connections,omitempty"`
-}
-
 func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 	registerSettings(mux, m)
-	mux.HandleFunc("GET /api/v1/sources", func(w http.ResponseWriter, r *http.Request) {
-		cfg := m.Config()
-		writeJSON(w, http.StatusOK, struct {
-			Indexer source `json:"indexer"`
-			Usenet  source `json:"usenet"`
-		}{
-			Indexer: source{Name: "NZBGeek", Configured: cfg.APIKey != ""},
-			Usenet:  source{Name: "Usenet", Configured: cfg.Usenet.Username != "" && cfg.Usenet.Password != "", Host: cfg.Usenet.Host, Port: cfg.Usenet.Port, Connections: cfg.Usenet.Connections},
-		})
-	})
-	mux.HandleFunc("POST /api/v1/sources/test", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-		defer cancel()
-		type result struct {
-			OK    bool   `json:"ok"`
-			Error string `json:"error,omitempty"`
-		}
-		var indexer, usenet result
-		var tests sync.WaitGroup
-		for _, test := range []struct {
-			call func(context.Context) error
-			out  *result
-		}{{m.TestIndexer, &indexer}, {m.TestUsenet, &usenet}} {
-			tests.Go(func() {
-				if err := test.call(ctx); err != nil {
-					test.out.Error = err.Error()
-				} else {
-					test.out.OK = true
-				}
-			})
-		}
-		tests.Wait()
-		writeJSON(w, http.StatusOK, struct {
-			Indexer result `json:"indexer"`
-			Usenet  result `json:"usenet"`
-		}{indexer, usenet})
-	})
-	mux.HandleFunc("GET /api/v1/releases", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/releases", reportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if query == "" || utf8.RuneCountInString(query) > 256 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Enter a movie title up to 256 characters"})
@@ -79,7 +32,7 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		}
 		releases, err := m.Search(r.Context(), query)
 		respond(w, http.StatusOK, releases, err)
-	})
+	}))
 	mux.HandleFunc("GET /api/v1/downloads", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		// A malformed limit parses as 0, which List rejects.

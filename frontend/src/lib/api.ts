@@ -1,3 +1,5 @@
+import { toast } from '@/components/ui/toast'
+
 const basePath = '/api/v1'
 
 export type IndexerSource = { name: string; configured: boolean }
@@ -16,23 +18,39 @@ export type SourceTestResult = { ok: boolean; error?: string }
 
 export type SourceTest = { indexer: SourceTestResult; usenet: SourceTestResult }
 
-export type Settings = {
-  indexer: { url: string; apiKeyConfigured: boolean }
-  usenet: {
-    host: string
-    port: number
-    username: string
-    passwordConfigured: boolean
-    connections: number
-    fallbackHosts: string[]
-  }
-  storage: { directory: string }
+export type IndexerStatus = { state: 'healthy' | 'rate-limited' | 'failing'; until?: string; error?: string }
+
+// List order is priority. Secrets are write-only: a blank one keeps the saved value of the same id.
+export type IndexerSettings = {
+  id: string
+  name: string
+  url: string
+  apiKeyConfigured: boolean
+  enabled: boolean
+  categories: number[]
+  status: IndexerStatus
 }
 
-export type SettingsUpdate = {
-  indexer: { url: string; apiKey?: string }
-  usenet: Omit<Settings['usenet'], 'passwordConfigured'> & { password?: string }
+export type ServerSettings = {
+  id: string
+  name: string
+  host: string
+  port: number
+  tls: boolean
+  username: string
+  passwordConfigured: boolean
+  connections: number
+  backup: boolean
+  enabled: boolean
 }
+
+export type Settings = { indexers: IndexerSettings[]; servers: ServerSettings[]; storage: { directory: string } }
+
+export type IndexerInput = Omit<IndexerSettings, 'apiKeyConfigured' | 'status'> & { apiKey: string }
+
+export type ServerInput = Omit<ServerSettings, 'passwordConfigured'> & { password: string }
+
+export type SettingsUpdate = { indexers: IndexerInput[]; servers: ServerInput[] }
 
 export type Release = {
   id: string; title: string; size: number; published: string
@@ -212,17 +230,37 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     )
   }
 
+  const failures = response.headers.get('X-Indexer-Failures')
+  if (failures) reportIndexerFailures(failures)
   return (await response.json()) as T
+}
+
+// Release searches still answer when some indexers fail; say which ones were left out and why.
+function reportIndexerFailures(header: string) {
+  try {
+    const failures = JSON.parse(decodeURIComponent(header)) as { indexer: string; error: string; until?: string }[]
+    const reasons = failures.map(({ indexer, error, until }) => `${indexer} (${error}${until ? ` until ${formatUntil(until)}` : ''})`)
+    toast(`Not searched: ${reasons.join(', ')}`)
+  } catch {
+    // A malformed header only loses the notice, never the results.
+  }
+}
+
+// Times today show only the clock; later ones, such as a 24-hour request limit, also show the date.
+export function formatUntil(value: string) {
+  const date = new Date(value)
+  const today = date.toDateString() === new Date().toDateString()
+  return date.toLocaleString([], today ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export const api = {
   getSettings: (signal?: AbortSignal) => request<Settings>('/settings', { signal }),
   saveSettings: (body: SettingsUpdate) => request<Settings>('/settings', { method: 'PUT', body }),
   getSources: (signal?: AbortSignal) => request<Sources>('/sources', { signal }),
-  testSources: () =>
-    request<SourceTest>('/sources/test', {
-      method: 'POST',
-    }),
+  testSources: () => request<SourceTest>('/sources/test', { method: 'POST' }),
+  // Tests unsaved values; blank secrets fall back to the saved source with the same id.
+  testIndexer: (indexer: IndexerInput) => request<Partial<SourceTest>>('/sources/test', { method: 'POST', body: { indexer } }),
+  testServer: (server: ServerInput) => request<Partial<SourceTest>>('/sources/test', { method: 'POST', body: { server } }),
   searchReleases: (query: string, signal?: AbortSignal) =>
     request<Release[]>(`/releases?q=${encodeURIComponent(query)}`, { signal }),
   listDownloads: (signal?: AbortSignal, before?: string) =>

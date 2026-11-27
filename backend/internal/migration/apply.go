@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -19,6 +20,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
+	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
 // ApplyInput carries the explicit mappings and source selections the wizard collected.
@@ -40,7 +42,7 @@ type ApplyInput struct {
 	TorrentRoots    map[string]string `json:"torrentRoots"`
 	Profiles        map[string]string `json:"profiles"`
 	MusicProfiles   map[string]string `json:"musicProfiles"`
-	Indexer         string            `json:"indexer"`
+	Indexer         string            `json:"indexer"` // Indexer, Usenet, and UsenetFallbacks come from older wizards; every indexer and server is imported.
 	Usenet          string            `json:"usenet"`
 	UsenetFallbacks []string          `json:"usenetFallbacks"`
 	Torznab         []string          `json:"torznab"`
@@ -125,7 +127,6 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 			entry = refreshed
 		}
 	}
-	resolver.news = selectNewsServers(plan, input.Usenet, input.UsenetFallbacks, entry.providers)
 	resolver.secrets = entry.providers
 	result := ApplyResult{PlanID: planID, Applied: []PlanItem{}, Failures: []PlanItem{}}
 	for _, item := range pending {
@@ -238,7 +239,6 @@ type resolver struct {
 	profiles      map[string]string
 	musicProfiles map[string]string
 	roots         map[string]string
-	news          newsSelection
 	secrets       providerSecrets
 }
 
@@ -645,7 +645,7 @@ func (s *Service) applyItem(ctx context.Context, plan *Plan, item PlanItem, reso
 	case itemIndexer:
 		return s.applyIndexer(ctx, item, resolver.input, entry)
 	case itemUsenet:
-		return s.applyUsenet(ctx, item, resolver)
+		return s.applyUsenet(ctx, plan, item, resolver)
 	case itemTorznab:
 		return s.applyTorznab(ctx, plan, item, resolver.input, entry)
 	case itemJellyfin:
@@ -1067,82 +1067,44 @@ func (s *Service) applyIndexer(ctx context.Context, item PlanItem, input ApplyIn
 	if s.downloads == nil {
 		return itemFailed, ErrUnready.Error()
 	}
-	selected, reason := selectIndexerSelection(input, item.Target)
-	if reason != "" {
-		return itemSkipped, reason
-	}
 	secret, ok := entry.providers.indexer(item.Target)
 	if !ok {
 		return itemFailed, errMissingCredentials.Error()
 	}
-	current := s.downloads.Config()
-	update := downloads.SettingsUpdate{
-		IndexerURL: secret.URL, APIKey: secret.APIKey,
-		UsenetHost: current.Usenet.Host, UsenetPort: current.Usenet.Port,
-		UsenetUsername: current.Usenet.Username, UsenetPassword: current.Usenet.Password,
-		Connections: current.Usenet.Connections, FallbackHosts: current.Usenet.FallbackHosts,
-	}
-	if err := s.downloads.UpdateSettings(ctx, update); err != nil {
+	if err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: secret.APIKey, Enabled: true}); err != nil {
 		return itemFailed, err.Error()
 	}
-	return itemDone, fmt.Sprintf("NZBGeek indexer settings updated from %s", selected.Name)
+	return itemDone, fmt.Sprintf("indexer %s added", secret.Name)
 }
 
-// selectIndexerSelection reports whether this candidate is the explicitly selected indexer.
-func selectIndexerSelection(input ApplyInput, key string) (IndexerPlan, string) {
-	if input.Indexer == "" {
-		return IndexerPlan{Key: key}, ""
-	}
-	if input.Indexer != key {
-		return IndexerPlan{}, "another indexer was selected in the wizard"
-	}
-	return IndexerPlan{Key: key}, ""
-}
-
-func (s *Service) applyUsenet(ctx context.Context, item PlanItem, resolver *resolver) (string, string) {
+func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
 	if !resolver.input.Providers {
 		return itemSkipped, "provider import was not requested"
 	}
 	if s.downloads == nil {
 		return itemFailed, ErrUnready.Error()
 	}
-	selection := resolver.news
-	if selection.primaryKey == "" {
-		reason := selection.reason
-		if reason == "" {
-			reason = "no news server was selected"
-		}
-		return itemSkipped, reason
-	}
-	if item.Target != selection.primaryKey {
-		if host, ok := selection.fallbackHost[item.Target]; ok {
-			return itemDone, fmt.Sprintf("host %s added as a fallback for the primary account", host)
-		}
-		if reason, ok := selection.skipped[item.Target]; ok {
-			return itemSkipped, reason
-		}
-		return itemSkipped, "another news server was selected in the wizard"
-	}
 	secret, ok := resolver.secrets.newsServer(item.Target)
-	if !ok {
+	i := slices.IndexFunc(plan.UsenetSources, func(candidate UsenetPlan) bool { return candidate.Key == item.Target })
+	if !ok || i < 0 {
 		return itemFailed, errMissingCredentials.Error()
 	}
-	current := s.downloads.Config()
-	fallbacks := append([]string{}, selection.fallbackHosts...)
-	update := downloads.SettingsUpdate{
-		IndexerURL: current.IndexerURL, APIKey: current.APIKey,
-		UsenetHost: secret.Host, UsenetPort: secret.Port,
-		UsenetUsername: secret.Username, UsenetPassword: secret.Password,
-		Connections: secret.Connections, FallbackHosts: fallbacks,
+	planned := plan.UsenetSources[i]
+	if !strings.EqualFold(secret.Host, planned.Host) || secret.Port != planned.Port {
+		return itemFailed, fmt.Sprintf("%s's news servers changed since the preview; preview again", planned.Source)
 	}
-	if err := s.downloads.UpdateSettings(ctx, update); err != nil {
+	server := usenet.Server{
+		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: secret.Username,
+		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: true,
+	}
+	if err := s.downloads.AddServer(ctx, server); err != nil {
 		return itemFailed, err.Error()
 	}
-	message := fmt.Sprintf("%s news server settings updated", selection.primarySource)
-	if len(fallbacks) > 0 {
-		message += fmt.Sprintf(" with %d fallback host(s)", len(fallbacks))
+	role := "primary"
+	if server.Backup {
+		role = "backup"
 	}
-	return itemDone, message
+	return itemDone, fmt.Sprintf("%s news server %s added as a %s server", planned.Source, secret.Host, role)
 }
 
 func (s *Service) applyTorznab(ctx context.Context, plan *Plan, item PlanItem, input ApplyInput, entry *secretEntry) (string, string) {

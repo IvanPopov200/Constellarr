@@ -215,26 +215,37 @@ func TestDiscoverProwlarrContract(t *testing.T) {
 	}
 }
 
-func TestDiscoverProwlarrReportsNonNZBGeekIndexer(t *testing.T) {
+// Every enabled Newznab indexer is imported in Prowlarr priority order; one without a key is reported instead.
+func TestDiscoverProwlarrImportsEveryUsenetIndexer(t *testing.T) {
 	routes := map[string]string{
 		"/api/v1/system/status": `{"appName":"Prowlarr","version":"2.3.5.5327"}`,
-		"/api/v1/indexer":       `[{"id":1,"name":"Other","enable":true,"definitionName":"Newznab","protocol":"usenet","fields":[]}]`,
-		"/api/v1/indexer/1":     `{"id":1,"fields":[{"name":"baseUrl","value":"https://api.other.example"},{"name":"apiKey","value":"other-key"}]}`,
+		"/api/v1/indexer": `[
+			{"id":1,"name":"Slow","enable":true,"protocol":"usenet","priority":40,"fields":[{"name":"baseUrl","value":"https://slow.example"},{"name":"apiKey","value":"slow-key"}]},
+			{"id":2,"name":"Fast","enable":true,"protocol":"usenet","priority":5,"fields":[{"name":"baseUrl","value":"https://fast.example"},{"name":"apiPath","value":"/api"},{"name":"apiKey","value":"fast-key"}]},
+			{"id":3,"name":"Keyless","enable":true,"protocol":"usenet","fields":[{"name":"baseUrl","value":"https://keyless.example"}]},
+			{"id":4,"name":"Off","enable":false,"protocol":"usenet","fields":[{"name":"baseUrl","value":"https://off.example"},{"name":"apiKey","value":"off-key"}]}]`,
 	}
 	server, _ := fixtureServer(t, routes)
 	service := testAdapterService(t, server)
-	out, _, err := service.discoverProwlarr(context.Background(), Connection{App: AppProwlarr, URL: server.URL, APIKey: "prowlarr-key"})
+	out, secrets, err := service.discoverProwlarr(context.Background(), Connection{App: AppProwlarr, URL: server.URL, APIKey: "prowlarr-key"})
 	if err != nil {
-		t.Fatalf("a non-NZBGeek indexer must not fail the preview: %v", err)
+		t.Fatalf("discoverProwlarr: %v", err)
 	}
-	if len(out.Indexers) != 0 || len(out.Unsupported) != 1 || !strings.Contains(out.Unsupported[0].Detail, "NZBGeek") {
-		t.Fatalf("unsupported indexers must be listed: %+v %+v", out.Indexers, out.Unsupported)
+	if len(out.Indexers) != 2 || out.Indexers[0].Name != "Fast" || out.Indexers[0].URL != "https://fast.example/api" || out.Indexers[1].Name != "Slow" {
+		t.Fatalf("indexers: %+v", out.Indexers)
+	}
+	if secret, ok := secrets.indexer("prowlarr:1"); !ok || secret.APIKey != "slow-key" {
+		t.Fatalf("indexer secrets: %+v", secrets.indexers)
+	}
+	if len(out.Unsupported) != 1 || !strings.Contains(out.Unsupported[0].Detail, "Keyless") {
+		t.Fatalf("an indexer without a key must be reported: %+v", out.Unsupported)
 	}
 }
 
 func TestDiscoverSABnzbdContract(t *testing.T) {
 	payload := `{"config":{"servers":[
-		{"name":"news.example.com","host":"news.example.com","port":563,"username":"sab-user","password":"sab-pass","connections":8,"ssl":1,"enable":1},
+		{"name":"block.example.com","displayname":"Block","host":"block.example.com","port":119,"username":"block-user","password":"block-pass","connections":4,"ssl":0,"enable":1,"priority":1},
+		{"name":"news.example.com","host":"news.example.com","port":563,"username":"sab-user","password":"sab-pass","connections":8,"ssl":1,"enable":1,"priority":0},
 		{"name":"disabled.example.com","host":"disabled.example.com","port":119,"username":"","password":"","connections":2,"ssl":0,"enable":0}]}}`
 	var sawKey atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -256,15 +267,17 @@ func TestDiscoverSABnzbdContract(t *testing.T) {
 	if !sawKey.Load() {
 		t.Fatal("the API key was not sent to SABnzbd")
 	}
-	if len(out.UsenetSources) != 1 {
+	if len(out.UsenetSources) != 2 {
 		t.Fatalf("news server candidates: %+v", out.UsenetSources)
 	}
-	plan := out.UsenetSources[0]
-	if plan.Key != "sabnzbd" || plan.Host != "news.example.com" || plan.Port != 563 || plan.Connections != 8 || !plan.UsernameSet || !plan.TLS {
+	plan, block := out.UsenetSources[0], out.UsenetSources[1]
+	if plan.Key != "sabnzbd:2" || plan.Host != "news.example.com" || plan.Port != 563 || plan.Connections != 8 || !plan.UsernameSet || !plan.TLS || plan.Backup {
 		t.Fatalf("usenet plan: %+v", plan)
 	}
-	secret, ok := secrets.newsServer("sabnzbd")
-	if !ok || secret.Password != "sab-pass" {
+	if block.Key != "sabnzbd:1" || block.Name != "Block" || !block.Backup || block.TLS {
+		t.Fatalf("a lower-priority server must be a backup: %+v", block)
+	}
+	if secret, ok := secrets.newsServer("sabnzbd:1"); !ok || secret.Password != "block-pass" || secret.Username != "block-user" {
 		t.Fatalf("usenet secrets: %+v", secrets.usenet)
 	}
 	encoded, _ := json.Marshal(out)
@@ -288,7 +301,10 @@ func TestDiscoverNZBGetContract(t *testing.T) {
 				{"Name":"Server1.Active","Value":"yes"},{"Name":"Server1.Host","Value":"news.example.com"},
 				{"Name":"Server1.Port","Value":"563"},{"Name":"Server1.Username","Value":"nzb-user"},
 				{"Name":"Server1.Password","Value":"nzb-pass"},{"Name":"Server1.Connections","Value":"8"},
-				{"Name":"Server1.Encryption","Value":"yes"},{"Name":"Server2.Active","Value":"yes"}]}`))
+				{"Name":"Server1.Encryption","Value":"yes"},{"Name":"Server1.Level","Value":"0"},
+				{"Name":"Server2.Active","Value":"yes"},{"Name":"Server2.Host","Value":"fill.example.com"},{"Name":"Server2.Port","Value":"119"},
+				{"Name":"Server2.Level","Value":"1"},{"Name":"Server2.Username","Value":"fill-user"},{"Name":"Server2.Password","Value":"fill-pass"},
+				{"Name":"Server3.Active","Value":"no"},{"Name":"Server3.Host","Value":"off.example.com"},{"Name":"Server3.Port","Value":"563"}]}`))
 		default:
 			http.Error(w, "unknown method", http.StatusBadRequest)
 		}
@@ -300,42 +316,14 @@ func TestDiscoverNZBGetContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discoverNZBGet: %v", err)
 	}
-	if len(out.UsenetSources) != 1 || out.UsenetSources[0].Key != "nzbget" || out.UsenetSources[0].Host != "news.example.com" || !out.UsenetSources[0].TLS {
+	if len(out.UsenetSources) != 2 || out.UsenetSources[0].Key != "nzbget:1" || out.UsenetSources[0].Host != "news.example.com" || !out.UsenetSources[0].TLS || out.UsenetSources[0].Backup {
 		t.Fatalf("usenet plan: %+v", out.UsenetSources)
 	}
-	if len(out.UsenetSources[0].Notes) == 0 || !strings.Contains(out.UsenetSources[0].Notes[0], "additional NZBGet news servers") {
-		t.Fatalf("extra servers must be reported: %+v", out.UsenetSources[0].Notes)
+	if fill := out.UsenetSources[1]; fill.Key != "nzbget:2" || !fill.Backup || fill.TLS || fill.Connections != 1 {
+		t.Fatalf("a level 1 server must be a backup: %+v", fill)
 	}
-	if secret, ok := secrets.newsServer("nzbget"); !ok || secret.Password != "nzb-pass" {
+	if secret, ok := secrets.newsServer("nzbget:2"); !ok || secret.Password != "fill-pass" {
 		t.Fatalf("usenet secrets: %+v", secrets.usenet)
-	}
-}
-
-func TestSelectNewsServersIsDeterministic(t *testing.T) {
-	plan := &Plan{UsenetSources: []UsenetPlan{
-		{Key: "sabnzbd", Source: AppSABnzbd, Host: "a.example.com"},
-		{Key: "nzbget", Source: AppNZBGet, Host: "b.example.com"},
-	}}
-	secrets := providerSecrets{usenet: map[string]usenetSecret{
-		"sabnzbd": {Host: "a.example.com", Username: "user", Password: "pass"},
-		"nzbget":  {Host: "b.example.com", Username: "user", Password: "pass"},
-	}}
-	selection := selectNewsServers(plan, "", nil, secrets)
-	if selection.primaryKey != "" || !strings.Contains(selection.reason, "select one") {
-		t.Fatalf("an ambiguous choice must be explicit: %+v", selection)
-	}
-	selection = selectNewsServers(plan, "nzbget", []string{"sabnzbd"}, secrets)
-	if selection.primaryKey != "nzbget" || len(selection.fallbackHosts) != 1 || selection.fallbackHosts[0] != "a.example.com" {
-		t.Fatalf("compatible fallbacks share the account: %+v", selection)
-	}
-	secrets.usenet["sabnzbd"] = usenetSecret{Host: "a.example.com", Username: "other", Password: "pass"}
-	selection = selectNewsServers(plan, "nzbget", []string{"sabnzbd"}, secrets)
-	if len(selection.fallbackHosts) != 0 || !strings.Contains(selection.skipped["sabnzbd"], "different credentials") {
-		t.Fatalf("incompatible sources must be reported, not discarded silently: %+v", selection)
-	}
-	selection = selectNewsServers(plan, "sabnzbd", nil, secrets)
-	if selection.primaryKey != "sabnzbd" || !strings.Contains(selection.skipped["nzbget"], "another news server") {
-		t.Fatalf("unselected sources must be reported: %+v", selection)
 	}
 }
 
@@ -920,27 +908,6 @@ func TestSanitizeRemovesNestedSecrets(t *testing.T) {
 	if !strings.Contains(cleaned, "http://192.0.2.10:7878") {
 		// Upstream URLs are only included when the caller put them in the message; adapter errors never do.
 		t.Fatalf("sanitize truncated unexpectedly: %s", cleaned)
-	}
-}
-
-func TestSelectIndexerIsExplicit(t *testing.T) {
-	plan := &Plan{Indexers: []IndexerPlan{
-		{Key: "prowlarr:1", Name: "NZBGeek"},
-		{Key: "prowlarr:2", Name: "NZBGeek backup"},
-	}}
-	if _, reason := selectIndexer(plan, ""); !strings.Contains(reason, "select one") {
-		t.Fatalf("an ambiguous indexer choice must be explicit: %s", reason)
-	}
-	selected, reason := selectIndexer(plan, "prowlarr:2")
-	if reason != "" || selected.Key != "prowlarr:2" {
-		t.Fatalf("the selected indexer must win deterministically: %+v %s", selected, reason)
-	}
-	if _, reason := selectIndexer(plan, "prowlarr:9"); !strings.Contains(reason, "not part of this plan") {
-		t.Fatalf("unknown selections must be reported: %s", reason)
-	}
-	single := &Plan{Indexers: []IndexerPlan{{Key: "prowlarr:1"}}}
-	if candidate, reason := selectIndexer(single, ""); reason != "" || candidate.Key != "prowlarr:1" {
-		t.Fatalf("a single candidate is selected automatically: %+v %s", candidate, reason)
 	}
 }
 

@@ -34,10 +34,12 @@ make setup
 This installs dependencies and creates an ignored `.env` with a generated
 database password. Configure providers in Settings → Connections, or supply initial
 `NZBGEEK_API_KEY`, `USENET_USERNAME`, and `USENET_PASSWORD` values in that local file.
-Environment defaults include `USENET_HOST`, TLS `USENET_PORT`,
-`USENET_CONNECTIONS`, and comma-separated `USENET_FALLBACK_HOSTS`.
-Connections use verified TLS certificates. Add Frugal's bonus host as a fallback
-only if your account includes access to it.
+Environment defaults include `NZBGEEK_URL`, `USENET_HOST`, TLS `USENET_PORT`,
+`USENET_CONNECTIONS`, and comma-separated `USENET_FALLBACK_HOSTS`, which become
+backup servers on the same account. They seed the first indexer and server until
+settings are saved. Upgrading from single-source settings keeps an indexer only if
+it had a key and a server only if it had a username and password. Add Frugal's bonus host as a fallback only if your account
+includes access to it.
 
 ```sh
 make dev
@@ -57,11 +59,34 @@ Keep `.env` and `data/` private. Provider credentials stay on the server.
 
 ## Server settings
 
-Save the NZBGeek API URL/key and Usenet host, TLS port, account, connection limit,
-and fallback servers in Settings → Connections. Leave credential fields blank to
-keep their saved values, then use Test connections to check both services.
-Changes apply to new operations; active downloads keep the configuration they
-started with.
+Settings → Connections lists Usenet indexers and news servers in priority order.
+Each indexer is any Newznab API with its own key, optional category numbers
+(empty means movies 2000 and TV 5000), and an on/off switch. Searches and RSS ask
+every enabled indexer at once and merge the results; when two list the same
+release title, the higher one is kept and its NZB is fetched from that indexer.
+A failing indexer never fails a search: the response comes from the others, and
+an `X-Indexer-Failures` header (URL-encoded JSON of `indexer`, `error`, and
+`until` while it is skipped) names each indexer that failed or was skipped; the
+web app shows it as a notice. When none answers, the error names them all.
+A release that was already downloaded keeps that download's ID whichever indexer
+lists it, so blocklists and duplicate checks still apply. HTTP 429 with `Retry-After`,
+or a Newznab request or download limit (codes 429, 500, 501), pauses that indexer
+until the server's time or for an hour; other failures back off from one minute,
+doubling up to an hour. Grabs wait only for request limits. Saving a changed URL,
+key, or categories, or switching an indexer back on, clears its backoff.
+`GET /api/v1/settings` reports each indexer's state as `healthy`, `rate-limited`
+until a time, or `failing` with the error.
+
+Each news server has its own host, port, TLS switch, account, connection count,
+and a backup flag. Every enabled primary server gets its own connections and
+shares the download; an article missing on one server is asked for on every other
+server in list order, primaries first. Backup servers, such as block accounts,
+open connections only for articles every primary lacks.
+
+Edits wait for the save bar. Test on a row or in its dialog checks the values on
+screen without saving them; a blank key or password uses the saved one, but only
+for the same indexer URL, or the same server host, port, username, and TLS. Changes
+apply to new operations; active downloads keep the configuration they started with.
 
 Saved connection settings live in PostgreSQL and take precedence over environment
 defaults on restart. Keys and passwords are never returned by the API.
@@ -311,7 +336,9 @@ compose.dev.yaml  Local database port override
 ```
 
 `GET /api/v1/health` reports PostgreSQL readiness; `GET /healthz` reports process
-liveness. `GET` and `PUT /api/v1/settings` read and save connection configuration.
+liveness. `GET` and `PUT /api/v1/settings` read and save the indexer and news server lists;
+`POST /api/v1/sources/test` tests every saved source, or one submitted `indexer` or
+`server` without saving it.
 `/api/v1/sources`, `/releases`, and `/downloads` expose the first
 workflow. `GET /api/v1/downloads` returns every unfinished job plus the most recently
 finished ones (`limit`, default 50, at most 200), ordered by `finishedAt`, so a long-queued

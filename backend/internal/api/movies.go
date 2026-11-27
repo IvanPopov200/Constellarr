@@ -150,7 +150,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		entries, err := service.Store.History(r.Context(), id)
 		respond(w, http.StatusOK, entries, err)
 	})
-	mux.HandleFunc("POST /api/v1/movies/{id}/search", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/v1/movies/{id}/search", reportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedPathID(w, r, "movie")
 		if !ok {
 			return
@@ -160,7 +160,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		}
 		releases, err := service.Search(r.Context(), id)
 		respond(w, http.StatusOK, releases, err)
-	})
+	}))
 	mux.HandleFunc("POST /api/v1/movies/{id}/grab", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedPathID(w, r, "movie")
 		if !ok {
