@@ -44,13 +44,14 @@ export type ServerSettings = {
   enabled: boolean
 }
 
-export type Settings = { indexers: IndexerSettings[]; servers: ServerSettings[]; storage: { directory: string } }
+export type Settings = { indexers: IndexerSettings[]; servers: ServerSettings[]; storage: { directory: string }; revision: string }
 
 export type IndexerInput = Omit<IndexerSettings, 'apiKeyConfigured' | 'status'> & { apiKey: string }
 
 export type ServerInput = Omit<ServerSettings, 'passwordConfigured'> & { password: string }
 
-export type SettingsUpdate = { indexers: IndexerInput[]; servers: ServerInput[] }
+// revision is the one loaded; a save from an older copy is refused instead of dropping entries saved elsewhere.
+export type SettingsUpdate = { indexers: IndexerInput[]; servers: ServerInput[]; revision: string }
 
 export type Release = {
   id: string; title: string; size: number; published: string

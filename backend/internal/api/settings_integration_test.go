@@ -67,6 +67,7 @@ type settingsView struct {
 	Storage struct {
 		Directory string `json:"directory"`
 	} `json:"storage"`
+	Revision string `json:"revision"`
 }
 
 type testOutcome struct {
@@ -225,6 +226,32 @@ func TestSettingsUpdateKeepsCrossInstanceRotation(t *testing.T) {
 		if err := stale.UpdateSettings(ctx, update); err == nil || !strings.Contains(err.Error(), "again") {
 			t.Errorf("%s changed with a blank secret: %v", name, err)
 		}
+	}
+}
+
+// Two tabs load the same list; the second save must not silently drop what the first one added.
+func TestStaleSettingsSaveIsRefused(t *testing.T) {
+	indexer := newIndexerServer(t, "release-a")
+	pool := testSchema(t)
+	handler := api.New(pool, api.Services{Downloads: settingsManager(t, pool, downloads.Config{Directory: t.TempDir()})})
+	save := func(name, revision string) (int, settingsView) {
+		status, raw := request(t, handler, http.MethodPut, "/api/v1/settings", `{"revision":"`+revision+`","indexers":[{"name":"`+name+`","url":"`+indexer.URL+`/api","apiKey":"key","enabled":true}]}`, nil)
+		return status, decodeSettingsView(t, raw)
+	}
+	_, raw := request(t, handler, http.MethodGet, "/api/v1/settings", "", nil)
+	loaded := decodeSettingsView(t, raw).Revision
+	status, first := save("Tab A", loaded)
+	if status != http.StatusOK || first.Revision == loaded {
+		t.Fatalf("first save: status %d, revision %q", status, first.Revision)
+	}
+	if status, _ := save("Tab B", loaded); status != http.StatusConflict {
+		t.Fatalf("stale save: status %d, want 409", status)
+	}
+	if _, raw = request(t, handler, http.MethodGet, "/api/v1/settings", "", nil); !strings.Contains(string(raw), "Tab A") || decodeSettingsView(t, raw).Revision != first.Revision {
+		t.Fatalf("stale save changed the settings: %s", raw)
+	}
+	if status, _ := save("Tab B", first.Revision); status != http.StatusOK {
+		t.Fatalf("save after reload: status %d", status)
 	}
 }
 

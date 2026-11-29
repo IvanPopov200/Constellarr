@@ -44,6 +44,7 @@ type settingsResponse struct {
 	Storage  struct {
 		Directory string `json:"directory"`
 	} `json:"storage"`
+	Revision string `json:"revision"`
 }
 
 type source struct {
@@ -74,7 +75,7 @@ func settingsView(m *downloads.Manager) settingsResponse {
 			PasswordConfigured: s.Password != "", Connections: s.Connections, Backup: s.Backup, Enabled: s.Enabled,
 		})
 	}
-	view.Storage.Directory = cfg.Directory
+	view.Storage.Directory, view.Revision = cfg.Directory, cfg.Revision
 	return view
 }
 
@@ -109,11 +110,12 @@ func registerSettings(mux *http.ServeMux, m *downloads.Manager) {
 		var input struct {
 			Indexers []downloads.Indexer `json:"indexers"`
 			Servers  []usenet.Server     `json:"servers"`
+			Revision *string             `json:"revision"`
 		}
 		if !decodeOne(w, r, &input, false) {
 			return
 		}
-		if err := m.UpdateSettings(r.Context(), downloads.SettingsUpdate{Indexers: input.Indexers, Servers: input.Servers}); err != nil {
+		if err := m.UpdateSettings(r.Context(), downloads.SettingsUpdate{Indexers: input.Indexers, Servers: input.Servers, Revision: input.Revision}); err != nil {
 			respond(w, 0, nil, err)
 			return
 		}

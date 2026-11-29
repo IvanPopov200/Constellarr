@@ -27,6 +27,8 @@ type Config struct {
 	// IndexerURL and APIKey seed a default indexer when Indexers is empty; snapshots fill them from the primary indexer.
 	IndexerURL string
 	APIKey     string
+	// Revision names the saved source lists so a save made from an older copy can be refused; empty until first saved.
+	Revision string
 }
 
 // defaultID marks sources seeded from the environment or migrated from single-source settings.
