@@ -86,9 +86,9 @@ export class FieldError extends Error {
   }
 }
 
-// Number fields can be empty while typing; saving points at the field instead of sending zero.
-export function need(value: number | null, message: string, field: string) {
-  if (value === null) throw new FieldError(message, field)
+// Number fields can be empty or out of range while typing; saving points at the field instead of sending them.
+export function need(value: number | null, message: string, field: string, [min, max] = [-Infinity, Infinity]) {
+  if (value === null || value < min || value > max) throw new FieldError(message, field)
   return value
 }
 

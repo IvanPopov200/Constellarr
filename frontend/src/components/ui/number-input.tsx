@@ -10,7 +10,7 @@ function parseNumber(raw: string) {
 }
 
 // Numeric field that lets people clear it or type partial values ("", "-", "0.") without snapping.
-// onChange receives null while the text is not a complete number; min and max clamp on blur.
+// onChange receives null while the text is not a complete number; a value outside min and max is kept and marked invalid, never silently replaced.
 function NumberInput({
   value,
   onChange,
@@ -35,27 +35,20 @@ function NumberInput({
     setSynced(value)
     if (parseNumber(text) !== value) setText(value === null ? "" : String(value))
   }
-  const clamp = (number: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, number))
+  const parsed = parseNumber(text)
+  const outOfRange = parsed !== null && (parsed < (min ?? -Infinity) || parsed > (max ?? Infinity))
   const input = (
     <Input
       {...props}
       type="text"
       inputMode={step !== undefined && !Number.isInteger(step) ? "decimal" : "numeric"}
       value={text}
+      aria-invalid={props["aria-invalid"] || outOfRange || undefined}
       onChange={(event) => {
         setText(event.target.value)
-        const parsed = parseNumber(event.target.value)
-        setSynced(parsed)
-        onChange(parsed)
-      }}
-      onBlur={(event) => {
-        const parsed = parseNumber(text)
-        if (parsed !== null && clamp(parsed) !== parsed) {
-          setText(String(clamp(parsed)))
-          setSynced(clamp(parsed))
-          onChange(clamp(parsed))
-        }
-        props.onBlur?.(event)
+        const next = parseNumber(event.target.value)
+        setSynced(next)
+        onChange(next)
       }}
       className={cn("figures", suffix ? "pr-12" : undefined, !suffix && className)}
     />

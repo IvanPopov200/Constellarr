@@ -63,8 +63,8 @@ const storageSpec: ResourceSpec<DownloadStorage, StorageDraft> = {
   toDraft: storage => ({ retentionHours: storage.retentionHours, reserveGB: Math.round((storage.reserveBytes / gib) * 10) / 10 }),
   save: draft =>
     api.saveDownloadStorage({
-      retentionHours: need(draft.retentionHours, 'Enter how many hours to keep finished downloads.', 'download-retention'),
-      reserveBytes: Math.round(need(draft.reserveGB, 'Enter how much free space downloads must leave.', 'download-reserve') * gib),
+      retentionHours: need(draft.retentionHours, 'Enter between 0 and 8760 hours to keep finished downloads.', 'download-retention', [0, 8760]),
+      reserveBytes: Math.round(need(draft.reserveGB, 'Enter between 0 and 1024 GB of free space downloads must leave.', 'download-reserve', [0, 1024]) * gib),
     }),
 }
 
