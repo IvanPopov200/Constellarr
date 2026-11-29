@@ -15,8 +15,7 @@ import (
 	"strconv"
 )
 
-// Widths are the cached sizes; a request snaps up to the next one and anything wider gets the original.
-// A narrower original is cached at its own width, re-encoded only when that makes it smaller.
+// Widths are the cached sizes; a request snaps up to the next one, a narrower original is re-encoded only if that shrinks it, and anything wider gets the original.
 var widths = []int{96, 192, 384}
 
 // maxPixels bounds the decoded original (about 100 MB as 8-bit RGBA); larger images are served as they are.
@@ -93,8 +92,9 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 	if thumb := fresh(); thumb != nil {
 		return thumb, nil
 	}
-	config, _, err := image.DecodeConfig(io.NewSectionReader(source, 0, info.Size()))
-	if err != nil || config.Width*config.Height > maxPixels {
+	config, format, err := image.DecodeConfig(io.NewSectionReader(source, 0, info.Size()))
+	// Re-encoding a narrow GIF would keep only the first frame of an animation, so it is served as it is.
+	if err != nil || config.Width*config.Height > maxPixels || (format == "gif" && config.Width <= width) {
 		return nil, errNoThumbnail
 	}
 	width = min(width, config.Width)
