@@ -105,8 +105,9 @@ MergerFS, hardlinks also need a path-preserving create policy such as
    it), releases the hold, and asks Jellyfin for one library scan. It is refused
    while an import has items left; an abandoned import stops blocking 30 minutes
    after its last batch. Its plan is then marked `finished`: the wizard opens on
-   Connect for a new run and the plan cannot be applied again. Keep the old apps
-   installed but stopped until Constellarr has run cleanly for a while.
+   Connect for a new run, and neither the plan nor Finish can run again until you
+   start a new migration. Keep the old apps installed but stopped until
+   Constellarr has run cleanly for a while.
 
 ### The hold
 
@@ -153,7 +154,8 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
 - Music (Lidarr): artists and albums with MusicBrainz identities, monitoring,
   quality profiles mapped onto the music format list, root folders, naming (the
   album folder in Lidarr's track format joins the folder template), and track
-  files registered in place with Lidarr's format, disc, and per-disc track number. An unusable track is skipped without keeping the rest of its album out.
+  files registered in place with Lidarr's format, disc, and per-disc track
+  number. An unusable track is skipped without keeping the rest of its album out.
 - Indexers: every enabled Prowlarr Usenet indexer with a readable URL and API key
   is added in Prowlarr priority order after the existing indexers; for one with the
   same URL only the API key is refreshed, so names, categories, and on/off switches
@@ -215,7 +217,7 @@ The preview lists these instead of dropping them silently:
 | `POST /api/v1/migration/plans/{id}/apply` | Applies one bounded batch and extends the plan's expiry. `409` once the migration is finished. |
 | `GET /api/v1/migration/active` | Cheap: the hold count, whether an import has items left, and the latest started, unfinished plan with its saved choices (no credentials), for resuming. |
 | `GET /api/v1/migration/status` | Verify: held items, registered and missing files, unregistered titles, and folders to review per area. It reads the disk, so the wizard loads it only on Verify and Finish. |
-| `POST /api/v1/migration/finish` | Unmonitors unregistered titles, releases every hold, requests one Jellyfin scan, and marks started plans `finished`. `409` while an import has items left. |
+| `POST /api/v1/migration/finish` | Unmonitors unregistered titles, releases every hold, requests one Jellyfin scan, and marks started plans `finished`. `409` while an import has items left, or when nothing is held and every plan is finished. |
 
 Errors are single sentences. Expired plans return `410`. Apply is idempotent per
 item (`done`, `failed`, `skipped`), a crashed apply is reclaimed after two minutes,

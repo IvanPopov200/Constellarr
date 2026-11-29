@@ -186,6 +186,14 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 	if importing {
 		return FinishResult{}, fmt.Errorf("%w: an import still has items left; continue it from the Apply step first, or wait %d minutes after its last batch for it to expire", ErrConflict, int(s.ttl.Minutes()))
 	}
+	var open bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM migration_holds) OR EXISTS (SELECT 1 FROM migration_plans WHERE data ? 'input' AND status <> $1)`, statusFinished).Scan(&open); err != nil {
+		return FinishResult{}, errors.New("the migration hold could not be read")
+	}
+	if !open {
+		return FinishResult{}, fmt.Errorf("%w: there is no migration to finish; connect your apps to start one", ErrConflict)
+	}
 	gaps, err := s.ownedGaps(ctx)
 	if err != nil {
 		return FinishResult{}, err

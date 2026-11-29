@@ -326,4 +326,7 @@ func TestMigrationPathCheckResumeAndFinishGuard(t *testing.T) {
 	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/plans/"+view.ID+"/apply", string(encoded)); status != http.StatusConflict {
 		t.Fatalf("apply after finishing: %d %s", status, raw)
 	}
+	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/finish", "{}"); status != http.StatusConflict {
+		t.Fatalf("finish again: %d %s", status, raw)
+	}
 }
