@@ -113,27 +113,45 @@ func reason(err error) string {
 type failureLog struct {
 	mu       sync.Mutex
 	failures []IndexerFailure
+	// asked maps each enabled indexer's name to whether any search in the request asked it.
+	asked map[string]bool
 }
 
 type failureLogKey struct{}
 
 // TrackIndexerFailures returns a context whose searches log the indexers that failed or were skipped, and a reader of that log.
 func TrackIndexerFailures(ctx context.Context) (context.Context, func() []IndexerFailure) {
-	log := &failureLog{}
+	log := &failureLog{asked: map[string]bool{}}
 	return context.WithValue(ctx, failureLogKey{}, log), func() []IndexerFailure {
-		log.mu.Lock()
-		defer log.mu.Unlock()
-		return slices.Clone(log.failures)
+		failures, _ := log.read()
+		return failures
 	}
 }
 
-func logFailures(ctx context.Context, failures []error) {
+// read gives the failures and the enabled indexers no search asked, whose earlier failures this request says nothing about.
+func (log *failureLog) read() ([]IndexerFailure, []string) {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	notAsked := []string{}
+	for name, asked := range log.asked {
+		if !asked {
+			notAsked = append(notAsked, name)
+		}
+	}
+	slices.Sort(notAsked)
+	return slices.Clone(log.failures), notAsked
+}
+
+func logFailures(ctx context.Context, category int, enabled []source, failures []error) {
 	log, _ := ctx.Value(failureLogKey{}).(*failureLog)
 	if log == nil {
 		return
 	}
 	log.mu.Lock()
 	defer log.mu.Unlock()
+	for _, src := range enabled {
+		log.asked[src.Name] = log.asked[src.Name] || src.client.Searches(category)
+	}
 	for _, err := range failures {
 		if failure, ok := err.(IndexerFailure); ok && !slices.Contains(log.failures, failure) {
 			log.failures = append(log.failures, failure)
@@ -201,12 +219,14 @@ func (m *Manager) record(id string, err error) {
 // searchIndexers asks every enabled indexer for the category at once and merges results in priority order, one per title.
 func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*indexer.Client) ([]indexer.Release, error)) ([]indexer.Release, error) {
 	var sources []source
-	for _, src := range m.enabledSources() {
+	enabled := m.enabledSources()
+	for _, src := range enabled {
 		if src.client.Searches(category) {
 			sources = append(sources, src)
 		}
 	}
 	if len(sources) == 0 {
+		logFailures(ctx, category, enabled, nil)
 		return nil, ErrNotConfigured
 	}
 	results := make([][]indexer.Release, len(sources))
@@ -229,7 +249,7 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	logFailures(ctx, failures)
+	logFailures(ctx, category, enabled, failures)
 	merged := []indexer.Release{}
 	var titles []string
 	seen := map[string]bool{}

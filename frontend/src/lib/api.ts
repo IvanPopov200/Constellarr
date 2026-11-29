@@ -1,4 +1,5 @@
 import { dismiss, toast } from '@/components/ui/toast'
+import { carryFailures, headerList, type IndexerFailure } from '@/lib/indexer-notice'
 
 const basePath = '/api/v1'
 
@@ -215,8 +216,9 @@ export type RequestOptions = {
   keepalive?: boolean
 }
 
-// One indexer notice at a time: each search replaces it instead of stacking identical notices.
+// One indexer notice at a time: each search updates it instead of stacking notices.
 let indexerNotice: number | undefined
+let noticed: IndexerFailure[] = []
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, signal, keepalive } = options
@@ -241,10 +243,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     )
   }
 
-  const header = response.headers.get('X-Indexer-Failures')
-  const failures = indexerFailures(header)
-  // Every search response carries the header; one without failures clears the notice an earlier search left.
-  if (header !== null && !failures && indexerNotice) {
+  const failures = headerList<IndexerFailure>(response.headers.get('X-Indexer-Failures'))
+  if (failures) noticed = carryFailures(noticed, failures, headerList<string>(response.headers.get('X-Indexers-Not-Asked')) ?? [])
+  if (failures && noticed.length === 0 && indexerNotice) {
     dismiss(indexerNotice)
     indexerNotice = undefined
   }
@@ -253,10 +254,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     const detail = (await response.json().catch(() => null)) as { error?: unknown } | null
     const message = typeof detail?.error === 'string' ? detail.error : `The backend returned HTTP ${response.status}.`
     // The server's text lists one indexer per line; the header gives the same failures on one line with local retry times.
-    throw new ApiError(failures && /^no indexer answered/i.test(message) ? `No indexer answered. ${failures}` : message)
+    throw new ApiError(failures?.length && /^no indexer answered/i.test(message) ? `No indexer answered. ${describeFailures(failures)}` : message)
   }
 
-  if (failures) indexerNotice = toast(`Not searched. ${failures}`, { id: indexerNotice, tone: 'error', action: { label: 'Connections', run: () => (window.location.hash = 'connections') } })
+  if (failures && noticed.length > 0) indexerNotice = toast(`Not searched. ${describeFailures(noticed)}`, { id: indexerNotice, tone: 'error', action: { label: 'Connections', run: () => (window.location.hash = 'connections') } })
   if (method !== 'GET') window.dispatchEvent(new Event(changedEvent))
   return (await response.json()) as T
 }
@@ -265,14 +266,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 export const changedEvent = 'constellarr:changed'
 
 // Release searches name the indexers that failed or were skipped; one readable line, with retry times in local time.
-export function indexerFailures(header: string | null) {
-  try {
-    const failures = JSON.parse(decodeURIComponent(header ?? '')) as { indexer: string; error: string; until?: string }[]
-    return failures.map(({ indexer, error, until }) => `${indexer}: ${error}${until ? `, skipped until ${formatUntil(until)}` : ''}`).join('; ') || null
-  } catch {
-    // A malformed header only loses the notice, never the results.
-    return null
-  }
+function describeFailures(failures: IndexerFailure[]) {
+  return failures.map(({ indexer, error, until }) => `${indexer}: ${error}${until ? `, skipped until ${formatUntil(until)}` : ''}`).join('; ')
 }
 
 // Times today show only the clock; later ones, such as a 24-hour request limit, also show the date.

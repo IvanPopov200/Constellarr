@@ -67,8 +67,11 @@ release title, the higher one is kept and its NZB is fetched from that indexer.
 A failing indexer never fails a search: the response comes from the others, and
 an `X-Indexer-Failures` header (URL-encoded JSON of `indexer`, `error`, and
 `until` while it is skipped) names each indexer that failed or was skipped; the
-web app shows it as a notice, with the retry time in the viewer's own time zone,
-until it is dismissed or a later search reaches every indexer (the header is then `[]`).
+web app shows it as a notice, with the retry time in the viewer's own time zone.
+`X-Indexers-Not-Asked` (a URL-encoded JSON array of names) lists the enabled
+indexers whose categories the search did not cover, such as a movies-only indexer
+during a music search. The notice keeps a failure while its indexer is only not
+asked, and drops it once a later search asks that indexer cleanly or it is removed.
 When none answers, the error names them all and the header is sent with it. Errors say what to fix in plain words, such as a rejected API key,
 a refused connection, or an untrusted certificate, without echoing the server's text.
 A release that was already downloaded keeps that download's ID whichever indexer

@@ -78,7 +78,8 @@ small kind markers such as calendar dots and fallback posters only.
   tone, with a pulsing dot for live work.
 - `ConfirmDialog` (`ui/confirm`) guards consequential actions and keeps the error
   visible if the action fails. `toast()` (`ui/toast`) confirms that an action
-  happened, or says why it did not; errors stay until dismissed. A `pending`
+  happened, or says why it did not; errors stay until dismissed, except the
+  indexer notice, which also clears once a search reaches those indexers. A `pending`
   toast stays until its id is passed again with the result.
 - `NumberInput` (`ui/number-input`) lets people clear or partially type a value;
   never coerce with `Number(value) || 0` on each keystroke.

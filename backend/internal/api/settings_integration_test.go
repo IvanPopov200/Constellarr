@@ -255,17 +255,22 @@ func TestStaleSettingsSaveIsRefused(t *testing.T) {
 	}
 }
 
-// A clean search still sends an empty failure list, so clients can clear an earlier notice.
+// A clean search sends an empty failure list, so clients clear earlier notices, but names the indexers it did not ask.
 func TestCleanSearchReportsNoIndexerFailures(t *testing.T) {
 	indexer := newIndexerServer(t, "release-a")
 	pool := testSchema(t)
-	handler := api.New(pool, api.Services{Downloads: settingsManager(t, pool, downloads.Config{Directory: t.TempDir(), IndexerURL: indexer.URL + "/api", APIKey: "key"})})
+	handler := api.New(pool, api.Services{Downloads: settingsManager(t, pool, downloads.Config{Directory: t.TempDir(), Indexers: []downloads.Indexer{
+		{ID: "movies", Name: "Movies", URL: indexer.URL + "/api", APIKey: "key", Enabled: true},
+		{ID: "tv", Name: "TV only", URL: "http://127.0.0.1:1/api", APIKey: "key", Enabled: true, Categories: []int{5000}},
+	}})})
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/releases?q=release", nil)
 	req.Host = "localhost"
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)
-	if failures, _ := url.PathUnescape(recorder.Header().Get("X-Indexer-Failures")); recorder.Code != http.StatusOK || failures != "[]" {
-		t.Fatalf("clean search: status %d, failures %q", recorder.Code, failures)
+	failures, _ := url.PathUnescape(recorder.Header().Get("X-Indexer-Failures"))
+	notAsked, _ := url.PathUnescape(recorder.Header().Get("X-Indexers-Not-Asked"))
+	if recorder.Code != http.StatusOK || failures != "[]" || notAsked != `["TV only"]` {
+		t.Fatalf("clean search: status %d, failures %q, not asked %q", recorder.Code, failures, notAsked)
 	}
 }
 
