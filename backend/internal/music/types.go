@@ -160,6 +160,8 @@ type Decision struct {
 	Allowed     bool     `json:"allowed"`
 	Upgrade     bool     `json:"upgrade"`
 	Reasons     []string `json:"reasons"`
+	// Overridable is false when Grab refuses the release even with override.
+	Overridable bool `json:"overridable"`
 }
 
 type Acquisition struct {

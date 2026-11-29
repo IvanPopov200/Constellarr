@@ -82,6 +82,8 @@ when a provider is not configured.
   "the torrent has no seeders" and are never grabbed automatically. Decisions compare
   format, lossless flag, bitrate, size, and the files already imported; with files in
   place only a genuine improvement is allowed, and equal quality is ordered by seeders.
+  A rejected release is `overridable` unless it is already downloading or imported, or
+  another release for the album is in progress; grab refuses those even with `override`.
 - **Monitoring.** The service runs a monitor loop without a browser: it imports
   finished downloads, retries failed albums with another release, refreshes monitored
   artists for new releases, matches the recent audio feed, and runs scheduled searches

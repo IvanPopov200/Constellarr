@@ -233,6 +233,13 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	if err != nil || len(acquisitions) != 1 || acquisitions[0].ReleaseID != "rel-flac-1" {
 		t.Fatalf("acquisitions = %+v, %v", acquisitions, err)
 	}
+	// A release that is already downloading is refused even with override, so the search must not offer one.
+	if releases, err := env.service.Search(ctx, album.ID); err != nil || len(releases) != 1 || releases[0].Decision.Allowed || releases[0].Decision.Overridable {
+		t.Fatalf("search while downloading = %+v, %v; want a refusal that cannot be overridden", releases, err)
+	}
+	if _, err := env.service.Grab(ctx, album.ID, "rel-flac-1", true); !errors.Is(err, music.ErrConflict) {
+		t.Fatalf("override grab while downloading error = %v, want ErrConflict", err)
+	}
 
 	// Movie and TV adoption must not claim a music download.
 	if _, err := env.pool.Exec(ctx, `INSERT INTO movies (id, imdb_id, data) VALUES ('m1', 'tt1234567', '{}'::jsonb)`); err != nil {
