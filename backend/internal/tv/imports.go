@@ -1457,7 +1457,7 @@ func (s *Service) ensureEpisodes(ctx context.Context, series Series, season int,
 		}
 		created, err := s.Store.UpsertEpisode(ctx, Episode{
 			SeriesID: series.ID, Season: season, Number: number,
-			Title: "Episode " + strconv.Itoa(number), Monitored: true,
+			Title: "Episode " + strconv.Itoa(number), Monitored: true, Manual: true,
 		})
 		if err != nil {
 			return nil, err

@@ -44,8 +44,8 @@ export type Episode = {
   number: number
   airDate: string
   rating: number | null
-  // Set on episodes from TVmaze; with no IMDb ID either, the episode was added by hand.
-  tvmazeId?: number
+  // Added by hand or by import numbering and not listed by metadata: removable, and wanted without an air date.
+  manual?: boolean
   monitored: boolean
   files: MovieFile[] | null
   lastSearchAt: string | null

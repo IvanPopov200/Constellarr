@@ -60,6 +60,7 @@ type Episode struct {
 	AirDate      string        `json:"airDate"`
 	Rating       *float64      `json:"rating"`
 	TVmazeID     int           `json:"tvmazeId,omitempty"`
+	Manual       bool          `json:"manual,omitempty"` // added by hand or by explicit import numbering, until metadata lists it
 	Monitored    bool          `json:"monitored"`
 	Files        []movies.File `json:"files"`
 	LastSearchAt *time.Time    `json:"lastSearchAt"`

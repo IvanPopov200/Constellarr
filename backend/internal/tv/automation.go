@@ -388,13 +388,10 @@ func (s *Service) seriesWork(ctx context.Context, cfg Config, seriesList []Serie
 	return work, nil
 }
 
-// wantedEpisodes requires a known past air date and keeps the shared Needed policy.
+// wantedEpisodes keeps the shared Needed policy.
 func (s *Service) wantedEpisodes(cfg Config, profile quality.Profile, episodes []Episode) []Episode {
 	wanted := make([]Episode, 0, len(episodes))
 	for _, episode := range episodes {
-		if !tvAired(episode.AirDate) {
-			continue
-		}
 		if !cfg.RetryFailed && strings.TrimSpace(episode.Error) != "" && !strings.HasPrefix(episode.Error, missingEpisodeError) {
 			continue
 		}

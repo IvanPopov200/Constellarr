@@ -19,15 +19,18 @@ built-in Usenet queue. Jellyfin remains the player.
   matching, and recoverable quality upgrades.
 - Persistent download ownership and import journals that survive restarts and keep
   TV files out of movie adoption. Imports preserve unrelated episodes and source media.
-- Episodes can be added by hand. One added by hand, with no TVmaze or IMDb ID, file,
-  or download, can be removed again (`DELETE /api/v1/tv/{id}/episodes/{episodeId}`).
+- Episodes can be added by hand. Such an episode (`manual`, also set by explicit import
+  numbering) stays monitored when TVmaze does not list it and, while it has no file or
+  download, can be removed again (`DELETE /api/v1/tv/{id}/episodes/{episodeId}`). Once
+  metadata lists the same number, it is an ordinary episode.
 - Jellyfin refresh and TV and episode NFO sidecars after successful imports.
 
 TV reuses the movie workspace's metadata and Jellyfin connection settings and shared
 quality profiles. TV storage roots and naming are configured separately.
 Ambiguous files and unsupported absolute episode numbering require manual matching;
-unknown air dates remain unknown. A monitored episode without a file and with no air
-date is wanted and reads Missing; only a known future date reads Coming soon.
+unknown air dates remain unknown. An episode with no air date is TBA: it reads Coming
+soon and is not wanted or searched automatically, unless it was added by hand, which marks it as
+already aired.
 Automation runs on the server without an open browser.
 
 ## Metadata sources

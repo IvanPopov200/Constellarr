@@ -77,10 +77,10 @@ export function todayStart() {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
 }
 
-// Like the server, an unknown air date is not upcoming, so a monitored episode without one is wanted.
+// Like the server, an unknown air date is TBA unless the episode was added by hand.
 export function isUpcoming(episode: Episode) {
   const at = airDateValue(episode.airDate)
-  return at !== null && at > todayStart()
+  return at === null ? !episode.manual : at > todayStart()
 }
 
 export function formatDate(value: number | null, withYear = true) {

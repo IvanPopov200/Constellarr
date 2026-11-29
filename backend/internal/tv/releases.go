@@ -119,7 +119,7 @@ func evaluateRelease(profile quality.Profile, series Series, episodes []Episode,
 }
 
 func Needed(profile quality.Profile, episode Episode) bool {
-	if !episode.Monitored || !tvAired(episode.AirDate) {
+	if !episode.Monitored || !tvAired(episode) {
 		return false
 	}
 	files := tvUsableFiles(episode.Files)
@@ -209,25 +209,15 @@ func tvAirDate(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func tvAired(airDate string) bool {
-	date, ok := tvAirDate(airDate)
+// An unknown air date is TBA, except on an episode added by hand, which someone already knows exists.
+func tvAired(episode Episode) bool {
+	date, ok := tvAirDate(episode.AirDate)
 	if !ok {
-		return false
+		return episode.Manual && episode.AirDate == ""
 	}
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	return !date.After(today)
-}
-
-// tvFutureDate is false for unknown dates; callers treat unknown separately from a future airing.
-func tvFutureDate(airDate string) bool {
-	date, ok := tvAirDate(airDate)
-	if !ok {
-		return false
-	}
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	return date.After(today)
 }
 
 func tvUpcoming(airDate string) bool {

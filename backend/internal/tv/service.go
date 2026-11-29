@@ -271,10 +271,9 @@ func decorateEpisode(profile quality.Profile, series Series, episode Episode, ro
 		}
 	case !series.Monitored || !episode.Monitored:
 		episode.Status = "unmonitored"
-	case tvFutureDate(episode.AirDate):
+	case !tvAired(episode):
 		episode.Status = "missing"
 	default:
-		// A missing episode with an unknown air date stays wanted until it is matched or aired.
 		episode.Status = "wanted"
 	}
 	return episode
@@ -346,7 +345,7 @@ func tvEpisodeWanted(series Series, profile quality.Profile, episode Episode) bo
 	case "downloading", "paused", "cancelled", "importing":
 		return false
 	}
-	if tvFutureDate(episode.AirDate) {
+	if !tvAired(episode) {
 		return false
 	}
 	files := tvUsableFiles(episode.Files)
@@ -787,7 +786,7 @@ func tvNumberSpecials(stored []Episode, fetched []metadata.Episode) []metadata.E
 	return numbered
 }
 
-// tvUnmonitorUnlisted stops searching for episodes without files that TVmaze's complete list no longer contains.
+// tvUnmonitorUnlisted stops searching for episodes without files that TVmaze's complete list no longer contains; hand-added ones stay.
 func (s *Service) tvUnmonitorUnlisted(ctx context.Context, seriesID string, stored []Episode, fetched []metadata.Episode) error {
 	listed := map[episodeKey]bool{}
 	for _, item := range fetched {
@@ -795,7 +794,7 @@ func (s *Service) tvUnmonitorUnlisted(ctx context.Context, seriesID string, stor
 	}
 	labels := []string{}
 	for _, episode := range stored {
-		if !episode.Monitored || len(episode.Files) > 0 || listed[episodeKey{season: episode.Season, number: episode.Number}] {
+		if !episode.Monitored || episode.Manual || len(episode.Files) > 0 || listed[episodeKey{season: episode.Season, number: episode.Number}] {
 			continue
 		}
 		if _, err := s.Store.PatchEpisode(ctx, episode.ID, map[string]any{"monitored": false}); err != nil {
@@ -1223,6 +1222,7 @@ func (s *Service) addEpisode(ctx context.Context, seriesID string, input Episode
 	existing := tvEpisodeKeys(episodes)
 	input.ID = ""
 	input.SeriesID = series.ID
+	input.Manual = true
 	input.Files = nil
 	input.LastSearchAt = nil
 	input.Error = ""
@@ -1248,20 +1248,15 @@ func (s *Service) addEpisode(ctx context.Context, seriesID string, input Episode
 func (s *Service) RemoveEpisode(ctx context.Context, seriesID, episodeID string) error {
 	return s.withSeriesLock(ctx, strings.TrimSpace(seriesID), func(ctx context.Context) error {
 		episode, err := s.Store.Episode(ctx, episodeID)
-		if err != nil || episode.SeriesID != strings.TrimSpace(seriesID) {
-			return ErrNotFound
-		}
-		acquisitions, err := s.Store.Acquisitions(ctx)
-		if err != nil {
-			return err
-		}
 		switch {
-		case episode.TVmazeID != 0 || episode.IMDbID != "":
+		case err != nil:
+			return err
+		case episode.SeriesID != strings.TrimSpace(seriesID):
+			return ErrNotFound
+		case !episode.Manual:
 			return fmt.Errorf("%w: only episodes added by hand can be removed", ErrConflict)
 		case len(episode.Files) > 0:
 			return fmt.Errorf("%w: remove the episode's files first", ErrConflict)
-		case tvEpisodeAcquisition(episode.ID, acquisitions) != nil:
-			return fmt.Errorf("%w: the episode has a download; cancel it first", ErrConflict)
 		}
 		if err := s.Store.DeleteEpisode(ctx, episode.ID); err != nil {
 			return err

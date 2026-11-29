@@ -13,10 +13,12 @@ const aired = { id: 'e1', seriesId: 's1', imdbId: '', title: '', season: 1, numb
 expectEqual(episodeState({ ...aired, monitored: true, status: 'unmonitored' } as Episode).label, 'Unmonitored', 'episode of an unmonitored series')
 expectEqual(episodeState({ ...aired, monitored: true, status: 'wanted' } as Episode).label, 'Missing', 'wanted episode')
 
-// The server wants a monitored episode with no air date, so it reads Missing and is listed in Wanted.
-const undated = { ...aired, airDate: '', monitored: true, status: 'wanted' } as Episode
-expectEqual(episodeState(undated).label, 'Missing', 'undated wanted episode')
-expectEqual(isWanted(undated), true, 'undated episode in Wanted')
+// Like the server, a hand-added episode without an air date is wanted; a metadata one is TBA.
+const undated = { ...aired, airDate: '', monitored: true, manual: true, status: 'wanted' } as Episode
+expectEqual(episodeState(undated).label, 'Missing', 'undated hand-added episode')
+expectEqual(isWanted(undated), true, 'undated hand-added episode in Wanted')
+expectEqual(episodeState({ ...undated, manual: false, status: 'missing' }).label, 'Coming soon', 'TBA metadata episode')
+expectEqual(isWanted({ ...undated, manual: false, status: 'missing' }), false, 'TBA metadata episode in Wanted')
 expectEqual(episodeState({ ...undated, airDate: '2999-01-01', status: 'missing' }).label, 'Coming soon', 'future episode')
 
 // A monitored series whose mode covers no current episode is monitored, not Unmonitored.

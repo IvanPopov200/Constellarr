@@ -91,6 +91,7 @@ function EpisodeRow({
   onSearch: () => void
   onRemove: () => Promise<unknown>
 }) {
+  const [removing, setRemoving] = useState(false)
   const file = bestFile(episode)
   const state = episodeState(episode)
   const code = episodeCode(episode)
@@ -138,25 +139,37 @@ function EpisodeRow({
             </MenuItem>
           )}
         </Menu>
-      ) : canWrite ? (
+      ) : canWrite && episode.manual ? (
         <>
-          <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${name}`} title="Search releases" onClick={onSearch}>
-            <SearchIcon />
-          </Button>
-          {!episode.tvmazeId && !episode.imdbId && (episode.files ?? []).length === 0 && (
-            <ConfirmDialog
-              trigger={
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${name}`} title="Remove episode">
-                  <Trash2Icon />
-                </Button>
-              }
-              title={`Remove ${code}?`}
-              description="This episode was added by hand and has no file. You can add it again later."
-              confirmLabel="Remove"
-              onConfirm={onRemove}
-            />
-          )}
+          <Menu
+            trigger={
+              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} title="More actions">
+                <EllipsisIcon />
+              </Button>
+            }
+          >
+            <MenuItem onSelect={onSearch}>
+              <SearchIcon />
+              Search releases
+            </MenuItem>
+            <MenuItem destructive onSelect={() => setRemoving(true)}>
+              <Trash2Icon />
+              Remove episode…
+            </MenuItem>
+          </Menu>
+          <ConfirmDialog
+            open={removing}
+            onOpenChange={setRemoving}
+            title={`Remove ${code}?`}
+            description="This episode was added by hand and has no file. You can add it again later."
+            confirmLabel="Remove"
+            onConfirm={onRemove}
+          />
         </>
+      ) : canWrite ? (
+        <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${name}`} title="Search releases" onClick={onSearch}>
+          <SearchIcon />
+        </Button>
       ) : (
         <span className="w-8 shrink-0" />
       )}
