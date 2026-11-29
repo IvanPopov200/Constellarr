@@ -18,6 +18,8 @@ The implementation scope is:
   Upgrades below the cutoff are wanted only for monitored movies.
 - Ordered quality profiles, upgrade cutoffs, size and language limits, and scored
   release rules for codecs, audio, HDR, editions, and preferred or rejected terms.
+  A name with a resolution but no source, such as `1080p.x264`, counts as HDTV at
+  that resolution, as in Radarr; a name with neither stays unknown and is never chosen.
 - Interactive search with rejection explanations and automatic release selection.
 - Automatic imports, root folders, configurable folder/file naming, rename previews,
   cross-filesystem handling, and recoverable quality replacement.
