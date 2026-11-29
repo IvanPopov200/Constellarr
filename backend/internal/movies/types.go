@@ -94,6 +94,7 @@ type Watchlist struct {
 	URL           string     `json:"url"`
 	IMDbIDs       []string   `json:"imdbIds"`
 	Monitor       bool       `json:"monitor"`
+	AutoDownload  bool       `json:"autoDownload"`
 	ProfileID     string     `json:"profileId"`
 	RootID        string     `json:"rootId"`
 	IntervalHours int        `json:"intervalHours"`

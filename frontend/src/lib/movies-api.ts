@@ -144,6 +144,7 @@ export type Watchlist = {
   url: string
   imdbIds: string[] | null
   monitor: boolean
+  autoDownload: boolean
   profileId: string
   rootId: string
   intervalHours: number

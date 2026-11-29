@@ -156,7 +156,9 @@ match and import local files, or preview a rename before applying it. A scan tre
 hard link of a catalog file as already imported, so a linked import is not offered twice.
 
 Movies also includes wanted and calendar views, an iCalendar export, history,
-failed-release blocking, and watchlist imports with scheduled synchronization.
+failed-release blocking, and watchlist imports with scheduled synchronization. A
+watchlist can monitor the movies it adds; they download on their own only when its
+**Download automatically** switch is on.
 Optional NFO sidecars, Jellyfin refresh, and webhook notifications run after imports.
 See [the movie-management scope](docs/MOVIES.md) for the shared package boundaries.
 
@@ -181,7 +183,8 @@ aired, monitored episodes and apply the selected upgrade cutoff.
 Imports match episode numbers or a unique air date, preserve unrelated episodes,
 and retain replacement files under `.recycle`. Scans and manual matching handle
 existing libraries and ambiguous files. Specials can be added manually when the
-metadata provider lacks them; absolute episode numbering requires manual matching.
+metadata provider lacks them, and removed again while they have no file; absolute
+episode numbering requires manual matching.
 TV includes wanted episodes, an air-date calendar with iCalendar export, history,
 rename previews, and Jellyfin-compatible series and episode NFO files.
 See [the TV-management scope](docs/TV.md).

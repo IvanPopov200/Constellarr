@@ -841,6 +841,12 @@ func TestWatchlistSyncUsesRemoteLists(t *testing.T) {
 	if added, err := env.service.SyncWatchlist(ctx, saved.ID); err != nil || added != 0 {
 		t.Fatalf("duplicate SyncWatchlist = %d, %v", added, err)
 	}
+	// Monitoring lists the movies in Wanted; downloading stays opt-in through autoDownload.
+	for _, movie := range mustList(t, env) {
+		if !movie.Monitored || movie.AutoDownload {
+			t.Fatalf("watchlist movie %s = monitored %v autoDownload %v, want monitored only", movie.Metadata.IMDbID, movie.Monitored, movie.AutoDownload)
+		}
+	}
 	if len(mustList(t, env)) != 2 {
 		t.Fatalf("watchlist sync created the wrong number of movies")
 	}
