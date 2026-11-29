@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
@@ -167,11 +168,14 @@ func (m *Manager) resetHealth(before, after []Indexer) {
 	}
 }
 
-// record clears an indexer's backoff on success and backs off on its failures; other errors say nothing about the indexer.
-func (m *Manager) record(id string, err error) {
+// record clears an indexer's backoff on success and backs off on its failures, which System Health also sees; other errors say nothing about the indexer.
+func (m *Manager) record(id, name string, err error) {
 	var indexErr *indexer.Error
 	if err != nil && !errors.As(err, &indexErr) {
 		return
+	}
+	if err != nil {
+		operations.ReportProviderFailure(name, fmt.Errorf("%s: %s", name, reason(err)))
 	}
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()
@@ -218,7 +222,7 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 		}
 		wg.Go(func() {
 			items, err := call(src.client)
-			m.record(src.ID, err)
+			m.record(src.ID, src.Name, err)
 			results[i] = items
 			if err != nil {
 				failures[i] = IndexerFailure{Indexer: src.Name, Reason: reason(err)}
@@ -321,7 +325,7 @@ func (m *Manager) fetchNZB(ctx context.Context, releaseID string) ([]byte, error
 	nzb, err := src.client.NZB(ctx, guid)
 	// One missing release says nothing about the indexer, but a download limit applies to every grab.
 	if indexErr := (*indexer.Error)(nil); errors.As(err, &indexErr) && indexErr.RateLimited() {
-		m.record(src.ID, err)
+		m.record(src.ID, src.Name, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("downloads: fetch NZB from %s: %w", src.Name, err)
@@ -340,7 +344,7 @@ func (m *Manager) TestIndexers(ctx context.Context) error {
 	for i, src := range sources {
 		wg.Go(func() {
 			err := src.client.Test(ctx)
-			m.record(src.ID, err)
+			m.record(src.ID, src.Name, err)
 			if err != nil {
 				failures[i] = fmt.Errorf("%s: %s", src.Name, reason(err))
 			}
@@ -367,7 +371,7 @@ func (m *Manager) TestIndexer(ctx context.Context, item Indexer) error {
 	}
 	err = client.Test(ctx)
 	if saved.ID != "" && saved.URL == item.URL && saved.APIKey == key {
-		m.record(saved.ID, err)
+		m.record(saved.ID, saved.Name, err)
 	}
 	if err != nil {
 		return errors.New(reason(err))

@@ -18,12 +18,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
@@ -885,4 +887,33 @@ func (f *metadataFixture) lastKey() string {
 		return ""
 	}
 	return f.keys[len(f.keys)-1]
+}
+
+// Failing metadata and indexer providers reach System Health once per failure and minute, not only inline where they were used.
+func TestProviderFailuresReachSystemHealth(t *testing.T) {
+	failing := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("t") {
+			fmt.Fprint(w, `<error code="100" description="Invalid API Key"/>`)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"Response":"False","Error":"Invalid API key!"}`)
+	})
+	pool, _, service, handler := movieEnvironment(t, downloads.Config{IndexerURL: failing.URL + "/api", APIKey: indexerAPIKey})
+	saveProviderConfig(t, service, failing.URL)
+	ops, err := operations.New(context.Background(), pool, operations.Options{DataDir: t.TempDir(), MonitorInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops.Start(context.Background())
+	t.Cleanup(ops.Close)
+	for range 2 {
+		request(t, handler, http.MethodGet, "/api/v1/movies/discover?q=synthetic", "", nil)
+	}
+	request(t, handler, http.MethodGet, "/api/v1/releases?q=synthetic", "", nil)
+	rows, _ := pool.Query(context.Background(), `SELECT source || ': ' || message FROM operations_events WHERE kind = 'provider_failure' ORDER BY id`)
+	events, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(events) != 2 || !strings.HasPrefix(events[0], "OMDb: ") || !strings.Contains(events[1], "rejected the API key") {
+		t.Fatalf("provider failure events = %q, %v; want one OMDb and one indexer failure", events, err)
+	}
 }

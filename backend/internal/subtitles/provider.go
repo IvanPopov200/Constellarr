@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
@@ -345,7 +347,9 @@ func (p *openSubtitles) bearer(ctx context.Context) (string, error) {
 
 // do performs one bounded provider request, refreshing an expired token once.
 func (p *openSubtitles) do(ctx context.Context, method, path string, payload any, out any, auth bool) error {
-	return p.doAttempt(ctx, method, path, payload, out, auth, false)
+	err := p.doAttempt(ctx, method, path, payload, out, auth, false)
+	operations.ReportProviderFailure(p.name, err)
+	return err
 }
 
 func (p *openSubtitles) doAttempt(ctx context.Context, method, path string, payload any, out any, auth, retried bool) error {
