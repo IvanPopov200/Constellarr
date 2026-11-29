@@ -127,6 +127,18 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 	if err != nil {
 		return Request{}, err
 	}
+	// A title removed and added again has a new library ID; follow it so delivery keeps being tracked.
+	if delivery.Phase == PhaseRemoved {
+		if libraryID, ok := s.libraryIdentity(ctx, request.MediaType, request.ProviderID); ok && libraryID != request.LibraryID {
+			if _, err := s.pool.Exec(ctx, `UPDATE discovery_requests SET library_id = $2 WHERE id = $1`, id, libraryID); err != nil {
+				return Request{}, errors.New("discovery: request state could not be saved")
+			}
+			request.LibraryID = libraryID
+			if delivery, available, err = s.deliveryState(ctx, request); err != nil {
+				return Request{}, err
+			}
+		}
+	}
 	if available && request.Status != StatusAvailable {
 		tx, err := s.pool.Begin(ctx)
 		if err != nil {
