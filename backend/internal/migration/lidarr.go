@@ -350,8 +350,14 @@ func normalizeLidarrTokens(format string) string {
 
 // musicNaming maps Lidarr's artist folder and track formats onto the music module templates.
 func musicNaming(app App, naming lidarrNaming) NamingPlan {
-	folder, folderUnsupported := mapNamingTemplate(normalizeLidarrTokens(naming.ArtistFolderFormat), musicFormatTokens)
-	file, fileUnsupported := mapNamingTemplate(normalizeLidarrTokens(naming.StandardTrackFormat), musicFormatTokens)
+	folderFormat, trackFormat := naming.ArtistFolderFormat, naming.StandardTrackFormat
+	// Lidarr's track format carries the album folder below the artist folder.
+	if i := strings.LastIndex(trackFormat, "/"); i >= 0 {
+		folderFormat = strings.TrimRight(folderFormat, "/ ") + "/" + strings.Trim(trackFormat[:i], "/ ")
+		trackFormat = trackFormat[i+1:]
+	}
+	folder, folderUnsupported := mapNamingTemplate(normalizeLidarrTokens(folderFormat), musicFormatTokens)
+	file, fileUnsupported := mapNamingTemplate(normalizeLidarrTokens(trackFormat), musicFormatTokens)
 	if !strings.Contains(folder, "{album}") {
 		folder = strings.TrimRight(folder, "/ ") + "/{album} ({year})"
 	}
@@ -374,7 +380,7 @@ func validMusicTokens(template string, fileLevel bool) error {
 	if strings.TrimSpace(template) == "" {
 		return fmt.Errorf("empty template")
 	}
-	if len(template) > 512 || strings.Contains(template, `\`) || strings.Contains(template, "://") {
+	if len(template) > 512 || strings.Contains(template, `\`) || strings.Contains(template, "://") || fileLevel && strings.Contains(template, "/") {
 		return fmt.Errorf("unusable template")
 	}
 	for _, name := range tokenNames(template) {

@@ -150,9 +150,9 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
   created under a free name such as `HD (sonarr:2)`, existing profiles stay
   untouched, and a rerun reuses the migrated ID.
 - Music (Lidarr): artists and albums with MusicBrainz identities, monitoring,
-  quality profiles mapped onto the music format list, root folders, naming, and
-  track files registered in place with Lidarr's format, disc, and per-disc track
-  number. An unusable track is skipped without keeping the rest of its album out.
+  quality profiles mapped onto the music format list, root folders, naming (the
+  album folder in Lidarr's track format joins the folder template), and track
+  files registered in place with Lidarr's format, disc, and per-disc track number. An unusable track is skipped without keeping the rest of its album out.
 - Indexers: every enabled Prowlarr Usenet indexer with a readable URL and API key
   is added in Prowlarr priority order after the existing indexers; for one with the
   same URL only the API key is refreshed, so names, categories, and on/off switches
