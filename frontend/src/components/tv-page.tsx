@@ -21,6 +21,7 @@ import { SeriesDetailDialog } from '@/components/tv-detail-dialog'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { ScanDialog } from '@/components/tv-scan-dialog'
 import { useDialog } from '@/components/tv-dialog'
+import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { accessPermissions } from '@/lib/auth-api'
@@ -806,7 +807,7 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
                 onClick={() => onOpenSeries(item.id)}
                 leading={<Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" width={32} className="h-12 w-8 rounded" />}
                 title={item.metadata.title || 'Untitled'}
-                subtitle={<span className="text-destructive first-letter:uppercase">{item.error}</span>}
+                subtitle={<span className="text-destructive">{failureText(item.error)}</span>}
                 wrap
                 chevron
               />

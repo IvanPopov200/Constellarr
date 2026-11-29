@@ -495,7 +495,7 @@ export function SeriesDetailDialog({
       <div aria-hidden="true" ref={watchHero} />
 
       <div className="space-y-10 px-5 pt-4 pb-10 sm:px-6">
-        {series.error && <ErrorNote>{series.error}</ErrorNote>}
+        {series.error && <ErrorNote>{failureText(series.error)}</ErrorNote>}
 
         <section aria-label="Episodes">
           {stored.episodes == null && episodesError ? (

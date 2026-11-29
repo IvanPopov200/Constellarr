@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Status, Tone } from '@/components/ui/status'
 import { errorMessage } from '@/lib/api'
 import type { Movie, MovieFile, MovieProfile } from '@/lib/movies-api'
+import { sentence } from '@/components/torrents-shared'
 import { routeOf } from '@/lib/navigation'
 
 export function strings(value: string[] | null | undefined) {
@@ -18,8 +19,6 @@ export function splitList(value: string) {
 export function pluralize(count: number, singular: string, plural = `${singular}s`) {
   return `${count.toLocaleString()} ${count === 1 ? singular : plural}`
 }
-
-export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 // When every release is held back for one reason, such as a file that meets the cutoff, say that instead.
 export function rejectedSummary(rejected: { decision: { reasons?: string[] | null } }[]) {
