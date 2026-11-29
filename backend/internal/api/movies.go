@@ -276,11 +276,11 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		respond(w, http.StatusOK, watchlists, err)
 	})
 	mux.HandleFunc("PUT /api/v1/movie-watchlists", func(w http.ResponseWriter, r *http.Request) {
-		var watchlist movies.Watchlist
-		if !decodeMovieBody(w, r, &watchlist, true, "watchlist") {
+		var input movies.WatchlistInput
+		if !decodeMovieBody(w, r, &input, true, "watchlist") {
 			return
 		}
-		saved, err := service.Store.SaveWatchlist(r.Context(), watchlist)
+		saved, err := service.Store.SaveWatchlist(r.Context(), input.List())
 		respond(w, http.StatusOK, saved, err)
 	})
 	mux.HandleFunc("DELETE /api/v1/movie-watchlists/{id}", func(w http.ResponseWriter, r *http.Request) {

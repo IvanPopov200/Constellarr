@@ -102,6 +102,21 @@ type Watchlist struct {
 	Error         string     `json:"error"`
 }
 
+// WatchlistInput lets a client that predates autoDownload omit it, keeping Monitor's old meaning of downloading.
+type WatchlistInput struct {
+	Watchlist
+	AutoDownload *bool `json:"autoDownload"`
+}
+
+func (input WatchlistInput) List() Watchlist {
+	list := input.Watchlist
+	list.AutoDownload = list.Monitor
+	if input.AutoDownload != nil {
+		list.AutoDownload = *input.AutoDownload
+	}
+	return list
+}
+
 type AddInput struct {
 	IMDbID    string         `json:"imdbId"`
 	Metadata  metadata.Title `json:"metadata"`

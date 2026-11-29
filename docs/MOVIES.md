@@ -27,7 +27,8 @@ The implementation scope is:
 - Download/import history, failed-release blocking, and alternate-release recovery.
 - Bulk editing, tags, collections, and watchlist imports with scheduled synchronization.
   A watchlist's `monitor` lists the movies it adds in Wanted; its `autoDownload` sets
-  their "Download automatically". Watchlists saved before the split keep downloading.
+  their "Download automatically". Watchlists saved before the split keep downloading, and
+  a client that omits `autoDownload` gets the old meaning, where `monitor` also downloads.
 - Jellyfin library refresh, NFO sidecars, and webhook notifications after imports.
 
 Metadata and quality parsing are shared backend packages so TV, music, and subtitles
