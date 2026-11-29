@@ -19,6 +19,15 @@ export function pluralize(count: number, singular: string, plural = `${singular}
   return `${count.toLocaleString()} ${count === 1 ? singular : plural}`
 }
 
+export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+
+// When every release is held back for one reason, such as a file that meets the cutoff, say that instead.
+export function rejectedSummary(rejected: { decision: { reasons?: string[] | null } }[]) {
+  const shared = strings(rejected[0]?.decision.reasons).find((reason) => rejected.every((release) => strings(release.decision.reasons).includes(reason)))
+  const count = pluralize(rejected.length, 'release')
+  return shared ? `${sentence(shared)}, so none of the ${count} is chosen automatically.` : `None of the ${count} meet the quality profile.`
+}
+
 // The server's IMDb ID rule: tt and 7 to 12 digits.
 export const imdbPattern = /^tt\d{7,12}$/i
 

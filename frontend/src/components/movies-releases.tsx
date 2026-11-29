@@ -7,7 +7,7 @@ import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { bestFile, formatDateTime, pluralize, strings, useLoad } from '@/components/movies-model'
+import { bestFile, formatDateTime, pluralize, rejectedSummary, sentence, strings, useLoad } from '@/components/movies-model'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { moviesApi, type Movie, type MovieRelease } from '@/lib/movies-api'
@@ -58,8 +58,6 @@ export function DownloadButton({ state, label = 'Download', disabled, ...props }
   )
 }
 
-const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
-
 type Order = 'best' | 'size' | 'newest'
 
 export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (id: string) => void }) {
@@ -78,8 +76,6 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
   const allowed = sorted.filter((release) => release.decision.allowed)
   const rejected = sorted.filter((release) => !release.decision.allowed)
   const current = bestFile(movie)
-  // When every release is held back for one reason, such as a file that meets the cutoff, say that instead.
-  const shared = strings(rejected[0]?.decision.reasons).find((reason) => rejected.every((release) => strings(release.decision.reasons).includes(reason)))
 
   const grab = async (release: MovieRelease) => {
     setGrabbing(release.id)
@@ -171,7 +167,7 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
             <ul className="divide-y divide-border border-t border-border">{allowed.map(row)}</ul>
           ) : (
             <p className="border-t border-border pt-3 text-[13px] text-muted-foreground">
-              {shared ? `${sentence(shared)}, so none of the ${pluralize(rejected.length, 'release')} is chosen automatically.` : `None of the ${pluralize(rejected.length, 'release')} meet the quality profile.`}
+              {rejectedSummary(rejected)}
             </p>
           )}
           {rejected.length > 0 && (

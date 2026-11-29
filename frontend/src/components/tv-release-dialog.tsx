@@ -11,6 +11,7 @@ import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
 import { ReleaseName } from '@/components/download-row'
+import { rejectedSummary, sentence } from '@/components/movies-model'
 import { availableFiles, formatEpisodeCode, queueHref, strings } from '@/components/tv-shared'
 import { tvApi, type Episode, type Target, type TvRelease } from '@/lib/tv-api'
 import { cn } from 'cn'
@@ -160,7 +161,7 @@ export function ReleaseDialog({
         <EmptyState compact title="No releases found" description="Your indexers returned nothing for this search. Try again later." />
       ) : (
         <>
-        {allowedCount === 0 && <p className="pt-3 pb-1 text-[13px] text-muted-foreground">Nothing meets your quality profile. Override to download anyway.</p>}
+        {allowedCount === 0 && <p className="pt-3 pb-1 text-[13px] text-muted-foreground">{rejectedSummary(all)}</p>}
         <ul className={cn('divide-y divide-border transition-opacity duration-200', searching && 'opacity-50')} aria-busy={searching}>
           {shown.map((release, index) => {
             const decision = release.decision
@@ -187,7 +188,7 @@ export function ReleaseDialog({
                 className="min-w-28"
               >
                 {grabbing === release.id ? <Spinner className="text-current" /> : done ? <CheckIcon data-icon="inline-start" /> : null}
-                {done ? 'Queued' : decision.allowed ? 'Download' : 'Override'}
+                {done ? 'Queued' : decision.allowed ? 'Download' : 'Download anyway'}
               </Button>
             )
             return (
@@ -216,8 +217,8 @@ export function ReleaseDialog({
                     <ConfirmDialog
                       trigger={button}
                       tone="default"
-                      title="Download a rejected release?"
-                      description={reasons.length > 0 ? `Your quality profile rejected it: ${reasons.join('; ')}.` : 'Your quality profile rejected this release.'}
+                      title="Download this release anyway?"
+                      description={`${reasons.map(sentence).join('. ') || 'It is not allowed by the quality profile'}.`}
                       confirmLabel="Download anyway"
                       onConfirm={() => grab(release)}
                     />
