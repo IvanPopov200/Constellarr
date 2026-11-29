@@ -81,7 +81,9 @@ small kind markers such as calendar dots and fallback posters only.
   happened, or says why it did not; errors stay until dismissed. A `pending`
   toast stays until its id is passed again with the result.
 - `NumberInput` (`ui/number-input`) lets people clear or partially type a value;
-  never coerce with `Number(value) || 0` on each keystroke.
+  never coerce with `Number(value) || 0` on each keystroke. A value outside `min`
+  and `max` is kept and explained under the field, never clamped; saves still
+  check the range and point at the field.
 - `SkeletonRows` and `SkeletonPosters` stand in for lists and grids while loading.
 - Dialogs become bottom sheets on phones and anchor near the top on larger
   screens so they never jump as content loads. Closing one returns focus to
