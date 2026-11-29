@@ -65,6 +65,8 @@ type Movie struct {
 	Error        string         `json:"error"`
 	// JobID names the download behind a running, paused, or failed state, for queue actions.
 	JobID string `json:"jobId,omitempty"`
+	// Progress is the running transfer's completed percentage.
+	Progress int `json:"progress"`
 }
 
 type History struct {

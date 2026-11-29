@@ -342,7 +342,7 @@ export function LibraryView({
                     {state === 'downloaded' ? <Rating value={ratingValue(movie)} /> : <StatusLabel state={movieStatus(movie)} />}
                   </>
                 }
-                progress={activeStates.has(state) ? { value: null, label: `${stateLabels[state]} ${title}` } : undefined}
+                progress={activeStates.has(state) ? { value: movie.status === 'downloading' ? (movie.progress ?? 0) : null, label: `${stateLabels[state]} ${title}` } : undefined}
                 onOpen={() => (selectable && !hoverSelect ? toggle(movie.id) : onOpenMovie(movie.id))}
                 selectable={selectable}
                 selected={selected.has(movie.id)}

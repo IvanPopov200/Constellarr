@@ -130,6 +130,7 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	movie.Files = files
 	movie.Error = ""
 	movie.JobID = ""
+	movie.Progress = 0
 	latest := latestAcquisition(acquisitions)
 	switch {
 	case latest != nil && latest.Status != "import-failed" && latest.Status != "imported":
@@ -149,6 +150,7 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 			movie.Error = truncate(firstNonEmpty(latest.Error, job.Error, "download failed"), maxTextRunes)
 		default:
 			movie.Status = "downloading"
+			movie.Progress = transferPercent(job)
 		}
 	case latest != nil && latest.Status == "import-failed":
 		movie.Status = "import-failed"
@@ -166,6 +168,16 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	default:
 		movie.Status = "missing"
 	}
+}
+
+func transferPercent(job downloads.Job) int {
+	switch {
+	case job.BytesTotal > 0:
+		return int(min(100, job.BytesDone*100/job.BytesTotal))
+	case job.SegmentsTotal > 0:
+		return min(100, job.SegmentsDone*100/job.SegmentsTotal)
+	}
+	return 0
 }
 
 func latestAcquisition(acquisitions []Acquisition) *Acquisition {

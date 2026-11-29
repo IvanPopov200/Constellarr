@@ -88,3 +88,20 @@ func TestPausedMovieDownloadBlocksOtherReleases(t *testing.T) {
 		t.Fatalf("grabbing the paused release = %v, want a paused conflict", err)
 	}
 }
+
+// A running transfer reports its percentage so the movie can read "Downloading 42%".
+func TestDownloadingMovieReportsProgress(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	movie := env.manualMovie(t, "Progress Film", 2019, true)
+	if _, err := env.pool.Exec(ctx,
+		`INSERT INTO downloads (id, release_id, title, nzb, status, bytes_done, bytes_total) VALUES ('job-run', 'rel-run', 'Progress Film 2019 1080p WEB-DL', '\x00'::bytea, 'downloading', 42, 100)`); err != nil {
+		t.Fatalf("insert running download: %v", err)
+	}
+	if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: "job-run", ReleaseID: "rel-run", Status: "queued"}); err != nil {
+		t.Fatalf("SaveAcquisition: %v", err)
+	}
+	if got := statusOf(t, env, movie.ID); got.Status != "downloading" || got.Progress != 42 {
+		t.Fatalf("movie = %q at %d%%, want downloading at 42%%", got.Status, got.Progress)
+	}
+}
