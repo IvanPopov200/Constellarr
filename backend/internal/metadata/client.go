@@ -262,11 +262,12 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, cacheabl
 	return body, nil
 }
 
-// report tells System Health about a failed call that reached the provider; a title it does not have is not a failure.
+// report tells System Health how a call that reached the provider went; a title it does not have is an answer, not a failure.
 func report(source string, err error) {
-	if providerErr, ok := errors.AsType[*Error](err); !ok || providerErr.Kind != "not found" {
-		operations.ReportProviderFailure(source, err)
+	if providerErr, ok := errors.AsType[*Error](err); ok && providerErr.Kind == "not found" {
+		err = nil
 	}
+	operations.ReportProvider(source, err)
 }
 
 // fetch performs one GET, returning the closed response with its body, and maps transport failures to sanitized errors.

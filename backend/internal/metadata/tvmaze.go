@@ -144,8 +144,8 @@ func (t *TVmaze) get(ctx context.Context, path string, query url.Values) (*http.
 	if providerErr, ok := err.(*Error); ok {
 		providerErr.Source = "TVmaze"
 	}
+	report("TVmaze", err)
 	if err != nil {
-		report("TVmaze", err)
 		return nil, nil, err
 	}
 	return resp, body, nil

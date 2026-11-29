@@ -134,8 +134,10 @@ func (c *brainzClient) backoff(retryAfter string, attempt int) {
 
 func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Values, maxBytes int64) (data []byte, err error) {
 	defer func() {
-		if !errors.Is(err, ErrNotFound) {
-			operations.ReportProviderFailure("MusicBrainz", err)
+		if errors.Is(err, ErrNotFound) {
+			operations.ReportProvider("MusicBrainz", nil)
+		} else {
+			operations.ReportProvider("MusicBrainz", err)
 		}
 	}()
 	// Lookup endpoints pass nil; assigning into a nil map would panic.

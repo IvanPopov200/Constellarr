@@ -122,6 +122,7 @@ type statusView struct {
 	Torrents    torrentsView       `json:"torrents"`
 	Library     libraryView        `json:"library"`
 	Failures    failuresView       `json:"failures"`
+	Providers   []ProviderState    `json:"providers"`
 	Alerts      alertsSummaryView  `json:"alerts"`
 	Backups     backupsSummaryView `json:"backups"`
 	MetricsPath string             `json:"metricsPath"`
@@ -176,6 +177,7 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Movies: snapshot.Library["movies"], Series: snapshot.Library["series"], Episodes: snapshot.Library["episodes"],
 		Artists: snapshot.Library["artists"], Albums: snapshot.Library["albums"], Tracks: snapshot.Library["tracks"],
 	}
+	view.Providers = s.failingProviders()
 	view.Failures = failuresView{
 		DownloadFailures: snapshot.Failures[KindDownloadFailed],
 		ImportErrors:     snapshot.Failures[KindImportError],

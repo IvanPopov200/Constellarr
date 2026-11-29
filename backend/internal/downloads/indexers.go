@@ -168,14 +168,16 @@ func (m *Manager) resetHealth(before, after []Indexer) {
 	}
 }
 
-// record clears an indexer's backoff on success and backs off on its failures, which System Health also sees; other errors say nothing about the indexer.
+// record clears an indexer's backoff on success and backs off on its failures, and tells System Health; other errors say nothing about the indexer.
 func (m *Manager) record(id, name string, err error) {
 	var indexErr *indexer.Error
 	if err != nil && !errors.As(err, &indexErr) {
 		return
 	}
 	if err != nil {
-		operations.ReportProviderFailure(name, fmt.Errorf("%s: %s", name, reason(err)))
+		operations.ReportProvider(name, fmt.Errorf("%s: %s", name, reason(err)))
+	} else {
+		operations.ReportProvider(name, nil)
 	}
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()

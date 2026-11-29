@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,6 +111,7 @@ type Service struct {
 
 	reportMu   sync.Mutex
 	reportedAt map[string]time.Time
+	failing    map[string]ProviderState
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -161,7 +163,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, er
 		pool: pool, dataDir: absolute, backupRoot: root, databaseURL: databaseURL,
 		logger: logger, options: options,
 		tools:  pgTools{explicitDump: options.PGDumpPath, explicitRestore: options.PGRestorePath},
-		notify: make(chan alertEvent, 64), notifiedAt: map[string]time.Time{}, reportedAt: map[string]time.Time{}, metrics: newMetricsState(),
+		notify: make(chan alertEvent, 64), notifiedAt: map[string]time.Time{}, reportedAt: map[string]time.Time{}, failing: map[string]ProviderState{}, metrics: newMetricsState(),
 	}
 	if err := service.requireSchema(ctx); err != nil {
 		return nil, err
@@ -280,18 +282,35 @@ func (s *Service) RecordRequestFailure(ctx context.Context, message string) erro
 	return s.RecordEvent(ctx, Event{Kind: KindProviderFailure, Severity: severityWarning, Source: "requests", Message: message})
 }
 
-// reporter is the running service; provider packages are built before it, so they report through ReportProviderFailure.
+// reporter is the running service; provider packages are built before it, so they report through ReportProvider.
 var reporter atomic.Pointer[Service]
 
-// ReportProviderFailure records a provider's failure with the running service. Cancellations are not failures, and the
-// same failure from one provider is recorded once a minute so a provider failing every call does not flood the events.
-func ReportProviderFailure(provider string, err error) {
+// ProviderState is a provider whose last call failed; it stays listed until a call to it succeeds.
+type ProviderState struct {
+	Name    string    `json:"name"`
+	Message string    `json:"message"`
+	Since   time.Time `json:"since"`
+}
+
+// ReportProvider records the outcome of one provider call: nil clears its failure, and the same failure is recorded once a minute.
+func ReportProvider(provider string, err error) {
 	s := reporter.Load()
-	if s == nil || err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if s == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	s.reportMu.Lock()
+	if err == nil {
+		delete(s.failing, provider)
+		s.reportMu.Unlock()
 		return
 	}
 	key, now := provider+"\x00"+err.Error(), time.Now()
-	s.reportMu.Lock()
+	state, failing := s.failing[provider]
+	if !failing {
+		state.Since = now
+	}
+	state.Name, state.Message = provider, err.Error()
+	s.failing[provider] = state
 	recent := now.Sub(s.reportedAt[key]) < time.Minute
 	if !recent {
 		maps.DeleteFunc(s.reportedAt, func(_ string, at time.Time) bool { return now.Sub(at) >= time.Minute })
@@ -306,6 +325,12 @@ func ReportProviderFailure(provider string, err error) {
 	if err := s.RecordProviderFailure(ctx, provider, err.Error()); err != nil {
 		s.logger.Warn("record provider failure", "provider", provider, "error", err)
 	}
+}
+
+func (s *Service) failingProviders() []ProviderState {
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
+	return slices.SortedFunc(maps.Values(s.failing), func(a, b ProviderState) int { return a.Since.Compare(b.Since) })
 }
 
 type InvalidError string

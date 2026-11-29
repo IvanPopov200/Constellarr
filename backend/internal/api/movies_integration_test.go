@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -889,9 +890,18 @@ func (f *metadataFixture) lastKey() string {
 	return f.keys[len(f.keys)-1]
 }
 
-// Failing metadata and indexer providers reach System Health once per failure and minute, not only inline where they were used.
+// Failing metadata and indexer providers reach System Health once per failure and minute, and stay listed until they answer again.
 func TestProviderFailuresReachSystemHealth(t *testing.T) {
+	var healthy atomic.Bool
 	failing := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if healthy.Load() && r.URL.Query().Has("t") {
+			fmt.Fprint(w, `<rss version="2.0"><channel></channel></rss>`)
+			return
+		}
+		if healthy.Load() {
+			fmt.Fprint(w, metadataSearchResponse)
+			return
+		}
 		if r.URL.Query().Has("t") {
 			fmt.Fprint(w, `<error code="100" description="Invalid API Key"/>`)
 			return
@@ -915,5 +925,29 @@ func TestProviderFailuresReachSystemHealth(t *testing.T) {
 	events, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil || len(events) != 2 || !strings.HasPrefix(events[0], "OMDb: ") || !strings.Contains(events[1], "rejected the API key") {
 		t.Fatalf("provider failure events = %q, %v; want one OMDb and one indexer failure", events, err)
+	}
+	mux := http.NewServeMux()
+	ops.Register(mux)
+	failingProviders := func() (names []string) {
+		var status struct{ Providers []operations.ProviderState }
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/operations/status", nil))
+		if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+			t.Fatalf("status: %v (%s)", err, response.Body.String())
+		}
+		for _, provider := range status.Providers {
+			names = append(names, provider.Name)
+		}
+		return names
+	}
+	if names := failingProviders(); len(names) != 2 || names[0] != "OMDb" {
+		t.Fatalf("failing providers = %q, want OMDb then the indexer", names)
+	}
+	healthy.Store(true)
+	request(t, handler, http.MethodGet, "/api/v1/movies/discover?q=recovered", "", nil)
+	// Searches skip an indexer while it backs off, so a source test is what reaches it again.
+	request(t, handler, http.MethodPost, "/api/v1/sources/test", "", nil)
+	if names := failingProviders(); len(names) != 0 {
+		t.Fatalf("failing providers after they answered = %q, want none", names)
 	}
 }
