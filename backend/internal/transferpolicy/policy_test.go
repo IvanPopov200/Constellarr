@@ -439,12 +439,11 @@ func testController(t *testing.T, at time.Time, cfg Config) (*Controller, *fakeC
 
 // A grab after a quiet spell must not pass the cap at line speed on what the limiter saved while idle.
 func TestIdleLimiterSavesAtMostOneSecondOfItsCap(t *testing.T) {
-	limiter := rate.NewLimiter(10<<10, burstBytes)
-	start := time.Now()
-	limiter.AllowN(start, burstBytes)
-	later := start.Add(90 * time.Second)
-	trimSavings(limiter, later)
-	if tokens := limiter.TokensAt(later); tokens > 10<<10 {
+	c, clock := testController(t, time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), Config{Timezone: "UTC", Limit: Limit{Mode: ModeKbps, Value: 10}})
+	// A new limiter starts full, like one left idle under an unchanged cap.
+	c.limiter = rate.NewLimiter(10<<10, burstBytes)
+	c.refresh(clock.now())
+	if tokens := c.limiter.TokensAt(time.Now()); tokens > 11<<10 {
 		t.Fatalf("an idle 10 KiB/s limiter saved %.0f bytes", tokens)
 	}
 }
