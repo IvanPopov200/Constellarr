@@ -19,6 +19,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -225,6 +227,10 @@ func (s *Service) schedule(ctx context.Context) {
 		}
 	}
 	if !cfg.AutoSearch {
+		return
+	}
+	// A running migration adopts live library folders; nothing writes sidecars there until the user finishes it.
+	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return
 	}
 	if len(s.configuredProviders(cfg)) == 0 {
@@ -703,8 +709,6 @@ func configView(cfg Config) Config {
 		cfg.Providers[i].Password = ""
 		cfg.Providers[i].APIKey = ""
 	}
-	cfg.AI.APIKeySet = cfg.AI.APIKey != ""
-	cfg.AI.APIKey = ""
 	return cfg
 }
 
@@ -777,20 +781,6 @@ func normalizeConfig(input Config) (Config, error) {
 	cfg.Sync.VAD = strings.ToLower(strings.TrimSpace(cfg.Sync.VAD))
 	if !allowedVAD[cfg.Sync.VAD] {
 		return Config{}, fmt.Errorf("%w: unsupported VAD %q", ErrInvalid, cfg.Sync.VAD)
-	}
-	cfg.AI.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.AI.BaseURL), "/")
-	cfg.AI.Model = truncate(cfg.AI.Model, 128)
-	if cfg.AI.Enabled {
-		parsed, err := url.Parse(cfg.AI.BaseURL)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return Config{}, fmt.Errorf("%w: the AI base URL must be an http(s) URL", ErrInvalid)
-		}
-		if cfg.AI.Model == "" {
-			return Config{}, fmt.Errorf("%w: an AI model name is required", ErrInvalid)
-		}
-	}
-	if len(cfg.AI.APIKey) > 512 {
-		return Config{}, fmt.Errorf("%w: the AI key is too long", ErrInvalid)
 	}
 	cfg.AI.TimeoutSeconds = clamp(cfg.AI.TimeoutSeconds, 10, 900, defaultAITimeoutSecs)
 	cfg.AI.MaxTokens = clamp(cfg.AI.MaxTokens, 256, 16384, defaultMaxTokens)
@@ -1248,9 +1238,9 @@ func publicError(err error) string {
 		return ""
 	}
 	if errors.Is(err, errDatabase) {
-		return "the subtitle database operation failed"
+		return "The subtitle database operation failed"
 	}
-	return truncate(strings.TrimSpace(err.Error()), 400)
+	return truncate(apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured), 400)
 }
 
 func publicDetail(detail, message string) string {

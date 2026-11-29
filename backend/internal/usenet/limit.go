@@ -22,6 +22,8 @@ type limitedConn struct {
 	closed       atomic.Bool
 	debt         int
 	stallTimeout time.Duration
+	// paid counts the bytes the limiter let through for the job that owns this connection.
+	paid *atomic.Int64
 
 	mu            sync.Mutex
 	deadline      time.Time
@@ -97,6 +99,9 @@ func (c *limitedConn) payDebt() error {
 		}
 		if count > 0 && limit > 0 && c.limiter.AllowN(time.Now(), count) {
 			c.debt -= count
+			if c.paid != nil {
+				c.paid.Add(int64(count))
+			}
 			continue
 		}
 		timer := time.NewTimer(50 * time.Millisecond)
@@ -169,4 +174,29 @@ func (c *limitedConn) Close() error {
 	c.stopClose()
 	c.cancel()
 	return c.Conn.Close()
+}
+
+const meterWindow = 5 * time.Second
+
+// meter turns a job's paid bytes into its speed over about the last meterWindow; only the coordinator calls rate.
+type meter struct {
+	paid    atomic.Int64
+	samples []meterSample
+}
+
+type meterSample struct {
+	at    time.Time
+	bytes int64
+}
+
+func (m *meter) rate(now time.Time) int64 {
+	m.samples = append(m.samples, meterSample{now, m.paid.Load()})
+	for len(m.samples) > 2 && now.Sub(m.samples[1].at) >= meterWindow {
+		m.samples = m.samples[1:]
+	}
+	first, last := m.samples[0], m.samples[len(m.samples)-1]
+	if elapsed := last.at.Sub(first.at).Seconds(); elapsed > 0 {
+		return int64(float64(last.bytes-first.bytes) / elapsed)
+	}
+	return 0
 }

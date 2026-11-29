@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -41,10 +43,19 @@ func (s *Service) Start(ctx context.Context) {
 				case <-runCtx.Done():
 					return
 				case <-ticker.C:
+				case <-s.wake:
 				}
 			}
 		})
 	})
+}
+
+// Wake runs automation now, so a finished download imports without waiting for the next tick.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Service) Close() {
@@ -134,6 +145,11 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 	if err != nil {
 		return result, err
 	}
+	heldByMigration, err := holds.Held(ctx, s.pool, holds.Series)
+	if err != nil {
+		return result, err
+	}
+	seriesList = slices.DeleteFunc(seriesList, func(series Series) bool { return heldByMigration[series.Metadata.IMDbID] })
 	work, err := s.seriesWork(ctx, cfg, seriesList, byProfile, fallbackProfile)
 	if err != nil {
 		return result, err
@@ -343,7 +359,7 @@ func (s *Service) refreshDueSeries(ctx context.Context, seriesList []Series, bac
 			continue
 		}
 		refreshed++
-		if _, err := s.Refresh(ctx, series.ID); err != nil {
+		if _, err := s.refresh(ctx, series.ID, false); err != nil {
 			*backgroundErrors = append(*backgroundErrors, err)
 		}
 	}
@@ -372,13 +388,10 @@ func (s *Service) seriesWork(ctx context.Context, cfg Config, seriesList []Serie
 	return work, nil
 }
 
-// wantedEpisodes requires a known past air date and keeps the shared Needed policy.
+// wantedEpisodes keeps the shared Needed policy.
 func (s *Service) wantedEpisodes(cfg Config, profile quality.Profile, episodes []Episode) []Episode {
 	wanted := make([]Episode, 0, len(episodes))
 	for _, episode := range episodes {
-		if !tvAired(episode.AirDate) {
-			continue
-		}
 		if !cfg.RetryFailed && strings.TrimSpace(episode.Error) != "" && !strings.HasPrefix(episode.Error, missingEpisodeError) {
 			continue
 		}

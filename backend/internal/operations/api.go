@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 )
 
 const (
@@ -57,15 +59,18 @@ func (s *Service) extendDeadlines(w http.ResponseWriter, r *http.Request, timeou
 }
 
 type storageView struct {
-	FreeBytes   int64   `json:"freeBytes"`
-	TotalBytes  int64   `json:"totalBytes"`
-	UsedPercent float64 `json:"usedPercent"`
-	Known       bool    `json:"known"`
+	FreeBytes     int64   `json:"freeBytes"`
+	TotalBytes    int64   `json:"totalBytes"`
+	UsedPercent   float64 `json:"usedPercent"`
+	Known         bool    `json:"known"`
+	DownloadBytes int64   `json:"downloadBytes"`
+	DownloadHold  string  `json:"downloadHold,omitempty"`
 }
 
 type downloadsView struct {
 	Queued     int64 `json:"queued"`
 	Active     int64 `json:"active"`
+	Paused     int64 `json:"paused"`
 	Failed     int64 `json:"failed"`
 	BytesDone  int64 `json:"bytesDone"`
 	BytesTotal int64 `json:"bytesTotal"`
@@ -75,6 +80,7 @@ type torrentsView struct {
 	Queued     int64 `json:"queued"`
 	Active     int64 `json:"active"`
 	Seeding    int64 `json:"seeding"`
+	Paused     int64 `json:"paused"`
 	Failed     int64 `json:"failed"`
 	BytesDone  int64 `json:"bytesDone"`
 	BytesTotal int64 `json:"bytesTotal"`
@@ -116,6 +122,7 @@ type statusView struct {
 	Torrents    torrentsView       `json:"torrents"`
 	Library     libraryView        `json:"library"`
 	Failures    failuresView       `json:"failures"`
+	Providers   []ProviderState    `json:"providers"`
 	Alerts      alertsSummaryView  `json:"alerts"`
 	Backups     backupsSummaryView `json:"backups"`
 	MetricsPath string             `json:"metricsPath"`
@@ -128,6 +135,7 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Storage: storageView{
 			FreeBytes: snapshot.Storage.Free, TotalBytes: snapshot.Storage.Total,
 			UsedPercent: storagePercent(snapshot.Storage.Free, snapshot.Storage.Total), Known: snapshot.Storage.Known,
+			DownloadBytes: snapshot.Storage.DownloadBytes, DownloadHold: snapshot.Storage.DownloadHold,
 		},
 	}
 	if !snapshot.DBUp {
@@ -140,6 +148,8 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		switch stat.State {
 		case "queued":
 			view.Downloads.Queued = stat.Count
+		case "paused":
+			view.Downloads.Paused = stat.Count
 		case "failed":
 			view.Downloads.Failed = stat.Count
 		}
@@ -155,6 +165,8 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 			view.Torrents.Active += stat.Count
 		case "seeding":
 			view.Torrents.Seeding += stat.Count
+		case "paused":
+			view.Torrents.Paused = stat.Count
 		case "failed":
 			view.Torrents.Failed = stat.Count
 		}
@@ -165,6 +177,7 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Movies: snapshot.Library["movies"], Series: snapshot.Library["series"], Episodes: snapshot.Library["episodes"],
 		Artists: snapshot.Library["artists"], Albums: snapshot.Library["albums"], Tracks: snapshot.Library["tracks"],
 	}
+	view.Providers = s.failingProviders()
 	view.Failures = failuresView{
 		DownloadFailures: snapshot.Failures[KindDownloadFailed],
 		ImportErrors:     snapshot.Failures[KindImportError],
@@ -562,15 +575,18 @@ func (s *Service) respondError(w http.ResponseWriter, err error) {
 	message := "the operations request failed"
 	switch {
 	case errors.Is(err, ErrNotFound):
-		status, message = http.StatusNotFound, err.Error()
+		status = http.StatusNotFound
 	case errors.Is(err, ErrInvalid):
-		status, message = http.StatusBadRequest, err.Error()
+		status = http.StatusBadRequest
 	case errors.Is(err, ErrConflict):
-		status, message = http.StatusConflict, err.Error()
+		status = http.StatusConflict
 	case errors.Is(err, ErrNotConfigured):
-		status, message = http.StatusServiceUnavailable, err.Error()
+		status = http.StatusServiceUnavailable
 	default:
 		s.logger.Warn("operations: request failed", "error", err.Error())
+	}
+	if status != http.StatusInternalServerError {
+		message = apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured)
 	}
 	writeJSON(w, status, map[string]string{"error": message})
 }

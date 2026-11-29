@@ -19,23 +19,31 @@ function Field({
   className?: string
   children: React.ReactNode
 }) {
+  const generated = React.useId()
+  const hintId = hint ? `${htmlFor ?? generated}-hint` : undefined
+  const errorId = error ? `${htmlFor ?? generated}-error` : undefined
+  const describedBy = [errorId, hintId].filter(Boolean).join(" ") || undefined
+  // Link hint and error text to a single control child so screen readers announce them with it.
+  const control = React.isValidElement<{ "aria-describedby"?: string; "aria-invalid"?: boolean }>(children)
+    ? React.cloneElement(children, { "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })
+    : children
   const heading = (
     <span className="flex items-center justify-between gap-2">
-      <span className="text-[13px] font-semibold text-foreground/90">{label}</span>
+      <span className="text-[13px] font-medium text-foreground/90">{label}</span>
       {aside}
     </span>
   )
   const notes = (
     <>
-      {error && <span role="alert" className="text-xs font-medium text-destructive">{error}</span>}
-      {hint && <span className="text-xs leading-relaxed text-muted-foreground">{hint}</span>}
+      {error && <span id={errorId} role="alert" className="text-xs font-medium text-destructive">{error}</span>}
+      {hint && <span id={hintId} className="text-xs leading-relaxed text-muted-foreground">{hint}</span>}
     </>
   )
   if (htmlFor) {
     return (
       <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
         <label htmlFor={htmlFor}>{heading}</label>
-        {children}
+        {control}
         {notes}
       </div>
     )
@@ -43,7 +51,7 @@ function Field({
   return (
     <label className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       {heading}
-      {children}
+      {control}
       {notes}
     </label>
   )

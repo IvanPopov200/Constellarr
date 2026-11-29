@@ -57,19 +57,23 @@ func (s *Service) syncAcquisition(ctx context.Context, cfg Config, acquisition A
 		if acquisition.Status == "failed" {
 			return 0, nil
 		}
-		return 0, s.failAcquisition(ctx, acquisition, "the download no longer exists")
+		return 0, s.failAcquisition(ctx, album.ArtistID, acquisition, "the download no longer exists")
 	}
 	if err != nil {
 		return 0, err
 	}
 	switch job.Status {
 	case "completed":
+		// An import that already used up its attempts waits for a new grab instead of failing every pass.
+		if acquisition.Status == "failed" && acquisition.Attempts >= maxImportAttempts {
+			return 0, nil
+		}
 		return s.importCompleted(ctx, cfg, album, job, acquisition)
 	case "failed":
 		if acquisition.Status == "failed" {
 			return 0, nil
 		}
-		return 0, s.failAcquisition(ctx, acquisition, firstNonEmpty(job.Error, "the download failed"))
+		return 0, s.failAcquisition(ctx, album.ArtistID, acquisition, firstNonEmpty(job.Error, "the download failed"))
 	default:
 		if acquisition.Status != job.Status {
 			acquisition.Status = job.Status
@@ -82,7 +86,7 @@ func (s *Service) syncAcquisition(ctx context.Context, cfg Config, acquisition A
 }
 
 // failAcquisition records the failure, blocklists the release, and leaves the album wanted.
-func (s *Service) failAcquisition(ctx context.Context, acquisition Acquisition, message string) error {
+func (s *Service) failAcquisition(ctx context.Context, artistID string, acquisition Acquisition, message string) error {
 	message = truncate(firstNonEmpty(message, "the download failed"), maxTextRunes)
 	acquisition.Status = "failed"
 	acquisition.Error = message
@@ -93,7 +97,7 @@ func (s *Service) failAcquisition(ctx context.Context, acquisition Acquisition, 
 	if acquisition.ReleaseID != "" {
 		_ = s.Store.Block(ctx, acquisition.AlbumID, acquisition.ReleaseID)
 	}
-	_ = s.Store.Event(ctx, acquisition.AlbumID, "", "failed", message)
+	_ = s.Store.Event(ctx, acquisition.AlbumID, artistID, "download-failed", "Download failed: "+message)
 	// Only the error field belongs to this operation.
 	_ = s.Store.PatchAlbumData(ctx, acquisition.AlbumID, map[string]any{"error": message})
 	return nil
@@ -134,6 +138,7 @@ func (s *Service) importCompleted(ctx context.Context, cfg Config, album Album, 
 		if err := s.Store.SaveAcquisition(ctx, acquisition); err != nil {
 			return err
 		}
+		s.Downloads.Tidy()
 		_ = s.Store.Event(ctx, saved.ID, saved.ArtistID, "imported", fmt.Sprintf("Imported %d file(s)", len(saved.Files)))
 		imported = 1
 		return nil
@@ -157,7 +162,7 @@ func (s *Service) importCompleted(ctx context.Context, cfg Config, album Album, 
 		if saveErr := s.Store.SaveAcquisition(ctx, acquisition); saveErr != nil {
 			return 0, saveErr
 		}
-		_ = s.Store.Event(ctx, acquisition.AlbumID, "", "error", "Import failed: "+message)
+		_ = s.Store.Event(ctx, acquisition.AlbumID, album.ArtistID, "import-failed", "Import failed: "+message)
 		return 0, err
 	}
 	return imported, nil
@@ -616,12 +621,30 @@ func (s *Service) scanLibrary(ctx context.Context, cfg Config, root RootFolder) 
 		dirs = append(dirs, dir)
 	}
 	sort.Strings(dirs)
+	albums, err := s.Store.Albums(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owners := map[string]string{}
+	for _, album := range albums {
+		for _, file := range album.Files {
+			if file.RootID == root.ID {
+				owners[file.Path] = album.ID
+			}
+		}
+	}
 	candidates := make([]Candidate, 0, len(dirs))
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		candidate := s.scanCandidate(ctx, cfg, root, dir, groups[dir])
+		for _, rel := range groups[dir] {
+			if owner, ok := owners[rel]; ok {
+				candidate.MatchedAlbumID, candidate.InLibrary, candidate.Error = owner, true, ""
+				break
+			}
+		}
 		candidates = append(candidates, candidate)
 	}
 	return candidates, nil

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -133,12 +134,14 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
 	}
+	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.
+	t.Setenv("TVMAZE_URL", "off")
 	ctx := context.Background()
 	pool := migrationSchema(t)
 	directory := t.TempDir()
 	manager, err := downloads.New(ctx, pool, downloads.Config{
 		Directory: directory, IndexerURL: "http://127.0.0.1:9/api", APIKey: "initial-key",
-		Usenet: usenet.Config{Host: "initial.example.com", Port: 563, Username: "initial-user", Password: "initial-pass", Connections: 4},
+		Usenet: usenet.Config{Servers: []usenet.Server{{ID: "initial", Host: "initial.example.com", Port: 563, Username: "initial-user", Password: "initial-pass", Connections: 4, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("downloads.New: %v", err)
@@ -207,6 +210,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	}
 	writeTestFile(t, filepath.Join(env.moviesRoot, "The Dark Knight (2008)", "The.Dark.Knight.2008.1080p.mkv"), "movie payload")
 	writeTestFile(t, filepath.Join(env.tvRoot, "The Office", "Season 1", "The.Office.S01E01.480p.DVDRip.mkv"), "episode payload")
+	writeTestFile(t, filepath.Join(env.musicRoot, "Example Artist", "First Album (2019)", "01 - Intro.flac"), "fLaC track")
 	completeFile := filepath.Join(env.torrentRoot, "Example.Release", "file.mkv")
 	writeTestFile(t, completeFile, strings.Repeat("x", 64))
 
@@ -220,7 +224,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 		"/api/v3/movie": `[
 			{"id":1,"title":"The Dark Knight","year":2008,"imdbId":"tt0468569","monitored":true,"tags":[1],
 			 "qualityProfileId":3,"rootFolderPath":"/media/movies","path":"/media/movies/The Dark Knight (2008)","hasFile":true,
-			 "movieFile":{"relativePath":"The.Dark.Knight.2008.1080p.mkv","path":"/media/movies/The Dark Knight (2008)/The.Dark.Knight.2008.1080p.mkv","size":14}},
+			 "movieFile":{"relativePath":"The.Dark.Knight.2008.1080p.mkv","path":"/media/movies/The Dark Knight (2008)/The.Dark.Knight.2008.1080p.mkv","size":14,"quality":{"quality":{"name":"Bluray-1080p"}}}},
 			{"id":2,"title":"Catalog Only","year":1999,"imdbId":"tt0000002","monitored":false,"tags":[],
 			 "qualityProfileId":3,"rootFolderPath":"/media/movies","path":"/media/movies/Catalog Only (1999)","hasFile":true,
 			 "movieFile":{"relativePath":"Catalog.Only.1999.mkv","path":"/media/movies/Catalog Only (1999)/Catalog.Only.1999.mkv","size":14}}]`,
@@ -238,7 +242,9 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 			"statistics":{"episodeFileCount":1},
 			"seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":false}]}]`,
 		"/api/v3/episodefile": `[{"id":1,"seriesId":1,"seasonNumber":1,"relativePath":"Season 1/The.Office.S01E01.480p.DVDRip.mkv",
-			"path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":15}]`,
+			"path":"/media/tv/The Office/Season 1/The.Office.S01E01.480p.DVDRip.mkv","size":15,"quality":{"quality":{"name":"DVD"}}}]`,
+		"/api/v3/episode": `[{"seasonNumber":1,"episodeNumber":1,"episodeFileId":1,"monitored":true},{"seasonNumber":1,"episodeNumber":2,"episodeFileId":0,"monitored":false},
+			{"seasonNumber":1,"episodeNumber":3,"episodeFileId":0,"monitored":true},{"seasonNumber":0,"episodeNumber":1,"episodeFileId":0,"monitored":true}]`,
 		"/api/v3/config/naming": `{"seriesFolderFormat":"{Series Title}","seasonFolderFormat":"Season {season}","standardEpisodeFormat":"{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}"}`,
 	}, sonarrKey, false)
 	lidarr := arrFixture(t, upstream, map[string]string{
@@ -251,8 +257,10 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 		"/api/v1/artist": `[{"id":10,"artistName":"Example Artist","sortName":"Example Artist","foreignArtistId":"` + artistMBID + `",
 			"monitored":true,"monitorNewItems":"new","qualityProfileId":2,"rootFolderPath":"/media/music","path":"/media/music/Example Artist","tags":[1]}]`,
 		"/api/v1/album": `[{"id":100,"artistId":10,"title":"First Album","foreignAlbumId":"` + albumMBID + `",
-			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":1},
+			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":2},
 			{"id":101,"artistId":10,"title":"Unmatched Single","foreignAlbumId":"","albumType":"Single","releaseDate":"2020-01-01","monitored":false}]`,
+		"/api/v1/trackfile":     `[{"id":5,"albumId":100,"path":"/media/music/Example Artist/First Album (2019)/01 - Intro.flac","size":10,"quality":{"quality":{"name":"FLAC"}}}]`,
+		"/api/v1/track":         `[{"trackFileId":0,"mediumNumber":1,"trackNumber":"1","absoluteTrackNumber":1},{"trackFileId":5,"mediumNumber":2,"trackNumber":"1","absoluteTrackNumber":2}]`,
 		"/api/v1/config/naming": `{"artistFolderFormat":"{Artist Name}","standardTrackFormat":"{Artist Name} - {Album Title} - {track:00} - {Track Title}","multiDiscTrackFormat":"{Medium Number}-{track:00}"}`,
 	}, lidarrKey, false)
 	prowlarr := arrFixture(t, upstream, map[string]string{
@@ -266,9 +274,9 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	bazarr := arrFixture(t, upstream, map[string]string{
 		"/api/system/status":             `{"data":{"bazarr_version":"1.5.6"}}`,
 		"/api/system/languages":          `[{"name":"English","code2":"en","enabled":true},{"name":"Polish","code2":"pl","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
-		"/api/system/languages/profiles": `[{"profileId":"1","name":"Anime","cutoff":"en","items":[{"language":"en","forced":true,"hi":false},{"language":"pl","forced":false,"hi":false}]}]`,
+		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":1,"items":[{"id":1,"language":"en","forced":"True","hi":"False"},{"id":2,"language":"pl","forced":"False","hi":"False"}]}]`,
 		"/api/system/settings": `{"general":{"single_language":false,"language_equals":[],"adaptive_searching":true,"minimum_score":90,"minimum_score_movie":70,
-			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":"1","movie_default_profile":"","wanted_search_frequency":6},
+			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":1,"movie_default_profile":"","wanted_search_frequency":6},
 			"subsync":{"use_subsync":true,"max_offset_seconds":60,"subsync_threshold":90,"subsync_movie_threshold":70},
 			"opensubtitlescom":{"username":"` + subtitleUser + `","password":"` + subtitlePass + `"}}`,
 	}, bazarrKey, false)
@@ -290,6 +298,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	transmission := transmissionFixture(t, upstream)
 	jellyfin := arrFixture(t, upstream, map[string]string{
 		"/System/Info":            `{"ServerName":"media","Version":"10.10.7","ProductName":"Jellyfin Server"}`,
+		"/Library/Refresh":        ``,
 		"/Library/VirtualFolders": `[{"Name":"Movies","CollectionType":"movies","Locations":["/media/movies"]},{"Name":"Shows","CollectionType":"tvshows","Locations":["/media/tv"]}]`,
 	}, jellyfinKey, false)
 
@@ -345,6 +354,8 @@ func nzbgetFixture(t *testing.T, calls *atomic.Int64) string {
 		switch payload.Method {
 		case "version":
 			_, _ = w.Write([]byte(`{"result":"25.4"}`))
+		case "listgroups":
+			_, _ = w.Write([]byte(`{"result":[{"NZBID":1}]}`))
 		case "config":
 			_, _ = w.Write([]byte(`{"result":[
 				{"Name":"Server1.Active","Value":"yes"},{"Name":"Server1.Host","Value":"fallback.example.com"},
@@ -413,12 +424,14 @@ func transmissionFixture(t *testing.T, calls *atomic.Int64) string {
 				"dht-enabled":true,"pex-enabled":false,"download-queue-size":5}}`))
 		case "torrent-get":
 			fmt.Fprintf(w, `{"result":"success","arguments":{"torrents":[
-				{"id":1,"name":"Example.Release","hashString":"%s","magnetLink":"magnet:?xt=urn:btih:%s&dn=Example.Release","status":6,"percentDone":1,
+				{"id":1,"name":"Example.Release","hashString":"%s","magnetLink":"magnet:?xt=urn:btih:%s&dn=Example.Release&tr=https%%3A%%2F%%2Ftracker.example%%2Fannounce","status":6,"percentDone":1,
 				 "downloadDir":"/downloads","labels":["tv"],"totalSize":64,"leftUntilDone":0,"addedDate":1700000000,"isFinished":true,
+				 "isPrivate":true,"seedRatioMode":1,"seedRatioLimit":3.5,"seedIdleMode":0,"seedIdleLimit":10,
 				 "trackers":[{"announce":"https://tracker.example/announce?passkey=secret-passkey"}],
 				 "files":[{"name":"Example.Release/file.mkv","length":64,"bytesCompleted":64}]},
 				{"id":2,"name":"Partial.Release","hashString":"%s","magnetLink":"magnet:?xt=urn:btih:%s&dn=Partial.Release","status":4,"percentDone":0.25,
 				 "downloadDir":"/downloads","labels":["tv"],"totalSize":100,"leftUntilDone":75,"addedDate":1700000100,"isFinished":false,
+				 "seedRatioMode":2,"seedRatioLimit":9,"seedIdleMode":1,"seedIdleLimit":90,
 				 "trackers":[],"files":[{"name":"Partial.Release/missing.mkv","length":100,"bytesCompleted":25}]}]}}`, completeHash, completeHash, partialHash, partialHash)
 		default:
 			http.Error(w, "unknown method", http.StatusBadRequest)
@@ -562,7 +575,7 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 
 	view := previewPlan(t, env.handler, env)
-	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 3 || view.Counts.Seasons != 1 {
+	if view.Counts.Movies != 2 || view.Counts.Series != 1 || view.Counts.Files != 4 {
 		t.Fatalf("catalog counts: %+v", view.Counts)
 	}
 	if view.Counts.Artists != 1 || view.Counts.Albums != 1 {
@@ -596,8 +609,8 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if view.Torrents == nil || !view.Torrents.SpeedDownEnabled || view.Torrents.DownloadQueueSize != 5 {
 		t.Fatalf("torrent plan: %+v", view.Torrents)
 	}
-	if len(view.Failures) != 0 || len(view.Warnings) == 0 {
-		t.Fatalf("multiple candidates must be flagged: %+v", view.Warnings)
+	if len(view.Failures) != 0 || len(view.Indexers) != 1 || len(view.UsenetSources) != 2 {
+		t.Fatalf("every indexer and news server must be planned: %+v %+v %+v", view.Failures, view.Indexers, view.UsenetSources)
 	}
 	assertNoSecrets(t, raw)
 
@@ -641,6 +654,10 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	if files != 1 {
 		t.Fatalf("episode file count: %+v", episodes)
+	}
+	// Without a catalog the only way to keep Sonarr's unmonitored S01E02 from being monitored later is to stop automatic monitoring.
+	if series[0].MonitorMode != "none" || !strings.Contains(itemFor(t, env, view.ID, itemSeries, "sonarr:1").Message, "new episodes are not monitored automatically") {
+		t.Fatalf("series without a catalog: %+v", series[0])
 	}
 
 	artists, err := env.music.Artists(ctx)
@@ -699,18 +716,18 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 		t.Fatalf("music naming must apply: %+v", item)
 	}
 
+	// Imported sources join the existing ones after them, each with its own credentials and role.
 	settings := env.manager.Config()
-	if settings.IndexerURL != "https://api.nzbgeek.info/api" || settings.APIKey != radarrKey {
-		t.Fatalf("indexer settings: %+v", settings)
+	if len(settings.Indexers) != 2 || settings.Indexers[1].URL != "https://api.nzbgeek.info/api" || settings.Indexers[1].APIKey != radarrKey {
+		t.Fatalf("indexer settings: %+v", settings.Indexers)
 	}
-	if settings.Usenet.Host != "news.example.com" || settings.Usenet.Username != sabUser || settings.Usenet.Password != sabPassword {
-		t.Fatalf("usenet settings: %+v", settings.Usenet)
+	servers := settings.Usenet.Servers
+	if len(servers) != 3 || servers[0].Host != "initial.example.com" || servers[1].Host != "news.example.com" || servers[1].Username != sabUser ||
+		servers[1].Password != sabPassword || servers[2].Host != "fallback.example.com" || servers[2].Backup || !servers[2].TLS {
+		t.Fatalf("usenet settings: %+v", servers)
 	}
-	if len(settings.Usenet.FallbackHosts) != 1 || settings.Usenet.FallbackHosts[0] != "fallback.example.com" {
-		t.Fatalf("compatible fallback hosts: %+v", settings.Usenet.FallbackHosts)
-	}
-	if item := itemFor(t, env, view.ID, itemUsenet, "nzbget"); item.Status != itemDone || !strings.Contains(item.Message, "fallback") {
-		t.Fatalf("the fallback source must be reported: %+v", item)
+	if item := itemFor(t, env, view.ID, itemUsenet, "nzbget:1"); item.Status != itemDone || !strings.Contains(item.Message, "primary") {
+		t.Fatalf("the NZBGet server must be imported: %+v", item)
 	}
 
 	movieCfg, err := env.movies.ConfigView(ctx)
@@ -725,7 +742,8 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sources) != 1 || sources[0].Name != "Prowlarr: Public tracker" || !strings.HasSuffix(sources[0].URL, "/2/api") {
+	// A null category list blanked the torrent settings page, so an imported source must carry an empty list.
+	if len(sources) != 1 || sources[0].Name != "Prowlarr: Public tracker" || !strings.HasSuffix(sources[0].URL, "/2/api") || sources[0].Categories == nil {
 		t.Fatalf("torznab sources: %+v", sources)
 	}
 	torrentSettings := env.torrents.Settings()
@@ -749,6 +767,21 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	if paused != 2 {
 		t.Fatalf("imported torrents must start paused: %+v", jobs)
+	}
+	// Each torrent keeps the limits Transmission set on it, unlimited included; the rest follow Constellarr's rule for its privacy.
+	partialID := ""
+	for _, job := range jobs {
+		want := torrents.Job{Private: true, SeedRule: "both", SeedRatioLimit: 3.5, SeedTimeLimitMinutes: 14 * 24 * 60,
+			SeedRatioFrom: "torrent", SeedTimeFrom: "default"}
+		if job.InfoHash == partialHash {
+			partialID = job.ID
+			want = torrents.Job{SeedRule: "either", SeedRatioLimit: torrents.MaxSeedRatio, SeedTimeLimitMinutes: 90,
+				SeedRatioFrom: "torrent", SeedTimeFrom: "torrent"}
+		}
+		if job.Private != want.Private || job.SeedRule != want.SeedRule || job.SeedRatioLimit != want.SeedRatioLimit ||
+			job.SeedTimeLimitMinutes != want.SeedTimeLimitMinutes || job.SeedRatioFrom != want.SeedRatioFrom || job.SeedTimeFrom != want.SeedTimeFrom {
+			t.Fatalf("Transmission seed limits were not kept for %s: %+v", job.Name, job)
+		}
 	}
 	placed := filepath.Join(env.directory, "torrents", completeHash, "Example.Release", "file.mkv")
 	if info, err := os.Stat(placed); err != nil || info.Size() != 64 {
@@ -792,11 +825,26 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	assertNoSecrets(t, raw)
 
+	// Edits made in Constellarr since the first import survive a repeat, even when the indexer URL changed.
+	if _, err := env.torrents.UpdateLimits(ctx, partialID, new(4.0), new(90)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.torrents.UpdateSource(ctx, sources[0].ID, torrents.SourceInput{
+		Name: sources[0].Name, URL: strings.Replace(sources[0].URL, "/2/api", "/9/api", 1), Categories: sources[0].Categories,
+		Enabled: true, SeedRatioLimit: new(2.0), SeedTimeLimitMinutes: new(7200), MinSeeders: new(5),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Repeating the migration must not duplicate catalog items, profiles, or jobs.
 	second := previewPlan(t, env.handler, env)
 	result = applyPlan(t, env.handler, second.ID, applyInput(env, nil))
 	if result.Status != statusApplied || result.Totals.Done+result.Totals.Skipped != result.Totals.Total {
 		t.Fatalf("second apply: %+v", result)
+	}
+	indexer, server := itemFor(t, env, second.ID, itemIndexer, "prowlarr:1"), itemFor(t, env, second.ID, itemUsenet, "nzbget:1")
+	if !strings.Contains(indexer.Message, "already configured") || !strings.Contains(server.Message, "already configured") {
+		t.Fatalf("a repeat must say the indexer and server were refreshed, not added: %q, %q", indexer.Message, server.Message)
 	}
 	repeatMovies, _ := env.movies.List(ctx)
 	repeatAlbums, _ := env.music.Albums(ctx)
@@ -804,9 +852,69 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if len(repeatMovies) != 2 || len(repeatAlbums) != 1 || len(repeatJobs) != 2 {
 		t.Fatalf("repeat duplicated data: movies=%d albums=%d jobs=%d", len(repeatMovies), len(repeatAlbums), len(repeatJobs))
 	}
+	for _, job := range repeatJobs {
+		if job.ID == partialID && (job.SeedRatioLimit != 4 || job.SeedTimeLimitMinutes != 90) {
+			t.Fatalf("a repeated import overwrote the torrent's own limits: %+v", job)
+		}
+	}
+	if moved, err := env.torrents.ListSources(ctx); err != nil || len(moved) != 1 || !strings.HasSuffix(moved[0].URL, "/2/api") ||
+		moved[0].SeedRatioLimit == nil || *moved[0].SeedRatioLimit != 2 || moved[0].SeedTimeLimitMinutes == nil ||
+		*moved[0].SeedTimeLimitMinutes != 7200 || moved[0].MinSeeders != 5 {
+		t.Fatalf("a repeated import must keep the source's seed rules: %+v %v", moved, err)
+	}
 	repeatProfiles, _ := env.subtitles.Profiles(ctx)
 	if len(repeatProfiles) != len(profiles) {
 		t.Fatalf("repeat duplicated subtitle profiles: %d", len(repeatProfiles))
+	}
+}
+
+// Sonarr monitors single episodes, including specials, so copying only season flags would search episodes the owner skipped.
+func TestMigrationCopiesSonarrEpisodeMonitoring(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lookup/shows":
+			http.Redirect(w, r, "/shows/1", http.StatusMovedPermanently)
+		case "/shows/1/episodes":
+			fmt.Fprint(w, `[{"name":"Pilot","season":1,"number":1},{"name":"Diversity Day","season":1,"number":2},{"name":"Health Care","season":1,"number":3},
+				{"name":"Basketball","season":1,"number":4},{"name":"Special","season":1,"number":null,"type":"significant_special"}]`)
+		default:
+			fmt.Fprint(w, `{"Title":"The Office","Year":"2005","imdbID":"tt0386676","Type":"series","totalSeasons":"1","Response":"True"}`)
+		}
+	}))
+	t.Cleanup(catalog.Close)
+	movieCfg, err := env.movies.Store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movieCfg.MetadataURL, movieCfg.MetadataAPIKey = catalog.URL, "omdb-fixture-key"
+	if _, err := env.movies.SetConfig(ctx, movieCfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TVMAZE_URL", catalog.URL)
+	if env.tv, err = tv.New(ctx, env.pool, env.manager, env.movies.Store); err != nil {
+		t.Fatal(err)
+	}
+	env.connections = []Connection{env.connections[1]}
+	env.service, env.handler = newTestService(t, env, Options{})
+
+	applyPlan(t, env.handler, previewPlan(t, env.handler, env).ID, applyInput(env, nil))
+	series, err := env.tv.List(ctx)
+	if err != nil || len(series) != 1 {
+		t.Fatalf("TV catalog: %+v %v", series, err)
+	}
+	episodes, err := env.tv.Store.Episodes(ctx, series[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, episode := range episodes {
+		got[fmt.Sprintf("%d:%d", episode.Season, episode.Number)] = episode.Monitored
+	}
+	// S01E04 is unknown to Sonarr, so it follows the series' monitor mode like any new episode.
+	if want := map[string]bool{"1:1": true, "1:2": false, "1:3": true, "1:4": true, "0:1": true}; !maps.Equal(got, want) || series[0].MonitorMode != "all" {
+		t.Fatalf("episode monitoring = %v mode %q, want %v", got, series[0].MonitorMode, want)
 	}
 }
 
@@ -855,7 +963,7 @@ func TestMigrationSettingsOnlyImportSkipsTheCatalogs(t *testing.T) {
 	if movieCfg.FolderTemplate != "{title} ({year}) [imdb-{imdbId}]" {
 		t.Fatalf("naming changed without being requested: %+v", movieCfg.FolderTemplate)
 	}
-	if settings := env.manager.Config(); settings.APIKey != radarrKey {
+	if settings := env.manager.Config(); len(settings.Indexers) != 2 || settings.Indexers[1].APIKey != radarrKey {
 		t.Fatalf("provider settings were not applied: %+v", settings)
 	}
 	if subtitleCfg, err := env.subtitles.Config(ctx); err != nil || subtitleCfg.CutoffScore != 90 {
@@ -1072,6 +1180,36 @@ func TestMigrationSerializesConcurrentApply(t *testing.T) {
 	}
 }
 
+// Files skipped because their album failed must import once a retry imports the album.
+func TestMigrationRetryRerunsItemsSkippedForAFailedParent(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+	setBrainz := func(url string) string {
+		cfg, err := env.music.ConfigView(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous := cfg.MusicBrainzURL
+		cfg.MusicBrainzURL = url
+		if _, err := env.music.SetConfig(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return previous
+	}
+	working := setBrainz("http://127.0.0.1:9/ws/2/")
+	env.connections = []Connection{env.connections[2]}
+	view := previewPlan(t, env.handler, env)
+	applyPlan(t, env.handler, view.ID, applyInput(env, nil))
+	if item := itemFor(t, env, view.ID, itemAlbumFiles, "10:100"); item.Status != itemSkipped {
+		t.Fatalf("files of an album that failed: %+v", item)
+	}
+	setBrainz(working)
+	applyPlan(t, env.handler, view.ID, applyInput(env, func(input *ApplyInput) { input.RetryFailed = true }))
+	if item := itemFor(t, env, view.ID, itemAlbumFiles, "10:100"); item.Status != itemDone {
+		t.Fatalf("files after the album imported on retry: %+v", item)
+	}
+}
+
 func TestMigrationResumesAfterRestartAndProviderSecrets(t *testing.T) {
 	env := newMigrationEnv(t, false)
 	view := previewPlan(t, env.handler, env)
@@ -1139,7 +1277,7 @@ func TestMigrationResumesAfterRestartAndProviderSecrets(t *testing.T) {
 		t.Fatalf("retry result: %+v", result)
 	}
 	settings := env.manager.Config()
-	if settings.APIKey != radarrKey || settings.Usenet.Password != sabPassword {
+	if len(settings.Indexers) != 2 || settings.Indexers[1].APIKey != radarrKey || len(settings.Usenet.Servers) != 3 || settings.Usenet.Servers[1].Password != sabPassword {
 		t.Fatalf("rediscovered settings were not applied: %+v", settings)
 	}
 	if cfg, err := env.subtitles.Config(context.Background()); err != nil || len(cfg.Providers) == 0 || cfg.Providers[0].Username != subtitleUser {
@@ -1177,7 +1315,14 @@ func TestMigrationTorrentReuseNeedsVerifiedDataOrExplicitRedownload(t *testing.T
 
 func TestMigrationConnectionTestReportsSanitizedFailures(t *testing.T) {
 	env := newMigrationEnv(t, true)
-	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/connections/test", connectionsJSON(t, env.connections))
+	// One incomplete entry and one rejected key must still leave a result for every app.
+	connections := append([]Connection{}, env.connections...)
+	for i := range connections {
+		if connections[i].App == AppLidarr {
+			connections[i].APIKey = ""
+		}
+	}
+	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/connections/test", connectionsJSON(t, connections))
 	if status != http.StatusOK {
 		t.Fatalf("connections test: %d %s", status, raw)
 	}
@@ -1187,22 +1332,49 @@ func TestMigrationConnectionTestReportsSanitizedFailures(t *testing.T) {
 	if err := json.Unmarshal(raw, &tests); err != nil {
 		t.Fatal(err)
 	}
-	var radarr connectionTest
+	byApp := map[App]connectionTest{}
 	for _, result := range tests.Results {
-		if result.App == AppRadarr {
-			radarr = result
-		}
+		byApp[result.App] = result
 	}
-	if radarr.OK || !strings.Contains(radarr.Error, "authorization failed") {
-		t.Fatalf("a rejected key must be reported: %+v", radarr)
+	if len(byApp) != len(connections) || !byApp[AppSonarr].OK {
+		t.Fatalf("every app needs its own result: %+v", tests.Results)
+	}
+	if radarr := byApp[AppRadarr]; radarr.OK || radarr.Error != "Authorization failed; check the API key or credentials." {
+		t.Fatalf("a rejected key must be reported as one clean sentence: %+v", radarr)
+	}
+	if lidarr := byApp[AppLidarr]; lidarr.OK || lidarr.Error != "Lidarr requires an API key." {
+		t.Fatalf("an incomplete entry must be reported on its own row: %+v", lidarr)
 	}
 	assertNoSecrets(t, raw)
 
+	// Preview keeps going without the unreachable source and says which one is missing.
 	status, raw = migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/preview", connectionsJSON(t, env.connections))
-	if status != http.StatusBadGateway || !strings.Contains(string(raw), "authorization failed") {
+	if status != http.StatusCreated {
 		t.Fatalf("preview with a rejected key: %d %s", status, raw)
 	}
+	var view PlanView
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	failed := ""
+	for _, source := range view.Sources {
+		if source.App == AppRadarr {
+			failed = source.Error
+		}
+	}
+	if failed != "Authorization failed; check the API key or credentials." || view.Counts.Movies != 0 || view.Counts.Series != 1 {
+		t.Fatalf("partial preview: %q %+v", failed, view.Counts)
+	}
+	if !strings.Contains(strings.Join(view.Warnings, " "), "Radarr could not be read") {
+		t.Fatalf("the missing source must be named: %+v", view.Warnings)
+	}
 	assertNoSecrets(t, raw)
+
+	// Request errors are one sentence without wrapped sentinel prefixes.
+	status, raw = migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/preview", `{"connections":[{"app":"sonarr","url":"http://host:8989"}]}`)
+	if status != http.StatusBadRequest || string(raw) != `{"error":"Sonarr requires an API key."}`+"\n" {
+		t.Fatalf("a clean validation error: %d %s", status, raw)
+	}
 }
 
 func TestMigrationRequestDecodingIsStrict(t *testing.T) {

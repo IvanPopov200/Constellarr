@@ -1,75 +1,36 @@
-import type { Episode, MovieFile, Series } from '@/lib/tv-api'
+import type { Status } from '@/components/ui/status'
+import type { Episode, MovieFile, Series, TvHistoryEntry } from '@/lib/tv-api'
 
 // Series detail fetches are capped so a large wanted list never floods the API.
 export const detailFetchLimit = 40
 
 export const monitorModes = [
-  { value: 'all', label: 'All episodes', hint: 'Every episode and special, aired or not.' },
-  { value: 'future', label: 'Future episodes', hint: 'Only episodes that have not aired yet.' },
-  { value: 'missing', label: 'Missing episodes', hint: 'Episodes you do not have a file for yet.' },
-  { value: 'existing', label: 'Existing episodes', hint: 'Only episodes you already have, so they can be upgraded.' },
-  { value: 'first', label: 'First season', hint: 'Every episode of the first season.' },
-  { value: 'latest', label: 'Latest season', hint: 'Every episode of the latest season.' },
-  { value: 'none', label: 'None (unmonitored)', hint: 'No episodes. You pick every release yourself.' },
+  { value: 'all', label: 'All episodes' },
+  { value: 'future', label: 'Future episodes' },
+  { value: 'missing', label: 'Missing episodes' },
+  { value: 'existing', label: 'Existing episodes' },
+  { value: 'first', label: 'First season' },
+  { value: 'latest', label: 'Latest season' },
+  { value: 'none', label: 'No episodes' },
 ]
 
-export function monitorModeLabel(value: string) {
-  return monitorModes.find((mode) => mode.value === value)?.label ?? value
+// One value for the series switch and its episode mode; "off" keeps the mode and its episode choices.
+export function monitorValue(series: Pick<Series, 'monitored' | 'monitorMode'>) {
+  return series.monitored ? series.monitorMode || 'all' : 'off'
 }
 
-export function monitorModeHint(value: string) {
-  return monitorModes.find((mode) => mode.value === value)?.hint
+export function monitorLabel(value: string) {
+  return value === 'off' ? 'Unmonitored' : (monitorModes.find((mode) => mode.value === value)?.label ?? value)
 }
 
-export const activeStatuses = new Set(['searching', 'downloading', 'importing', 'upgrading'])
+export const activeStatuses = new Set(['searching', 'queued', 'downloading', 'importing', 'upgrading'])
 
-const statusLabels: Record<string, string> = {
-  empty: 'No episodes yet',
-  idle: 'Nothing monitored',
-  available: 'Downloaded',
-  downloaded: 'Downloaded',
-  importing: 'Importing',
-  missing: 'Missing',
-  wanted: 'Wanted',
+const activeLabels: Record<string, string> = {
   searching: 'Searching',
   queued: 'Queued',
   downloading: 'Downloading',
-  paused: 'Paused',
-  cancelled: 'Cancelled',
+  importing: 'Importing',
   upgrading: 'Upgrading',
-  'cutoff-unmet': 'Cutoff unmet',
-  'import-failed': 'Import failed',
-  failed: 'Failed',
-  unmonitored: 'Manual only',
-}
-
-export type StatusTone = 'success' | 'info' | 'warning' | 'destructive' | 'neutral'
-
-const statusTones: Record<string, StatusTone> = {
-  available: 'success',
-  downloaded: 'success',
-  importing: 'info',
-  searching: 'info',
-  downloading: 'info',
-  upgrading: 'info',
-  missing: 'warning',
-  wanted: 'warning',
-  'cutoff-unmet': 'warning',
-  paused: 'warning',
-  failed: 'destructive',
-  'import-failed': 'destructive',
-}
-
-export function statusTone(status: string) {
-  return statusTones[status] ?? 'neutral'
-}
-
-export function historyTone(type: string): StatusTone {
-  if (/fail|error/.test(type)) return 'destructive'
-  if (type === 'imported') return 'success'
-  if (type === 'grabbed') return 'info'
-  if (type === 'import-incomplete') return 'warning'
-  return 'neutral'
 }
 
 export function normalizeStatus(status: string) {
@@ -87,6 +48,10 @@ export function splitList(value: string) {
     .filter(Boolean)
 }
 
+export function tagsOf(series: Series) {
+  return strings(series.tags)
+}
+
 export function availableFiles(episode: Episode): MovieFile[] {
   return (episode.files ?? []).filter((file) => !file.missing)
 }
@@ -97,54 +62,12 @@ export function bestFile(episode: Episode): MovieFile | null {
   return files.reduce((best, file) => (file.score >= best.score ? file : best))
 }
 
-// Unknown stays unknown: a series with no episodes yet reports no progress instead of a zero total.
-export function seriesProgress(series: Series) {
-  const total = Math.max(0, series.total || 0)
-  const downloaded = Math.min(Math.max(0, series.downloaded || 0), total)
-  const wanted = Math.max(0, series.wanted || 0)
-  const percent = total > 0 ? Math.round((downloaded / total) * 100) : null
-  return { downloaded, total, wanted, percent }
-}
-
-function seriesState(series: Series) {
-  if (series.status) return series.status
-  if (series.total > 0 && series.downloaded >= series.total) return 'downloaded'
-  if (series.wanted > 0) return 'wanted'
-  if (series.total > 0) return 'missing'
-  return series.monitored ? 'wanted' : 'unmonitored'
-}
-
-// Monitored series that still need an episode file or a cutoff upgrade.
-export function seriesNeedsAttention(series: Series) {
-  return (
-    series.monitored &&
-    (series.wanted > 0 || (series.total > 0 && series.downloaded < series.total) || series.status === 'cutoff-unmet')
-  )
-}
-
-// A series with no episodes has nothing to be missing yet, and one with automatic downloads on but no monitored episodes is idle.
-export function stateKey(series: Series) {
-  const key = normalizeStatus(seriesState(series))
-  if (series.total === 0 && (key === 'missing' || key === 'wanted')) return 'empty'
-  return key === 'unmonitored' && series.monitored ? 'idle' : key
-}
-
-export function statusLabel(status: string) {
-  return statusLabels[status] ?? (status ? status.replace(/[-_]/g, ' ') : 'Unknown')
-}
-
-export function ratingText(rating: number | null | undefined) {
-  return typeof rating === 'number' && rating > 0 ? rating.toFixed(1) : null
-}
-
 // Date-only values keep their written day; they are never shifted by a timezone.
 export function airDateValue(value: string | null | undefined) {
   const text = (value ?? '').trim()
   if (!text) return null
   const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  const date = match
-    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    : new Date(text)
+  const date = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(text)
   if (Number.isNaN(date.getTime())) return null
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
 }
@@ -154,14 +77,43 @@ export function todayStart() {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
 }
 
-export function formatDate(value: number | null) {
-  if (value === null) return 'Unknown'
-  return new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+// Like the server, an unknown air date is TBA unless the episode was added by hand.
+export function isUpcoming(episode: Episode) {
+  const at = airDateValue(episode.airDate)
+  return at === null ? !episode.manual : at > todayStart()
+}
+
+export function formatDate(value: number | null, withYear = true) {
+  if (value === null) return 'TBA'
+  const sameYear = new Date(value).getFullYear() === new Date().getFullYear()
+  return new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(withYear && !sameYear ? { year: 'numeric' } : {}) })
 }
 
 export function formatDateTime(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? 'Unknown time' : date.toLocaleString()
+}
+
+export function fileName(path: string) {
+  return path.split(/[\\/]/).at(-1) || path
+}
+
+// Library roots are long absolute paths; the last two segments tell them apart.
+export function folderLabel(path: string) {
+  const parts = path.split('/').filter(Boolean)
+  return parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : path
+}
+
+// History messages lead with their event and may carry a library path; the row shows the event and the item it names.
+export function historyEvent(entry: TvHistoryEntry) {
+  const kind = (entry.type || 'event').replace(/-/g, ' ')
+  const label = kind.charAt(0).toUpperCase() + kind.slice(1)
+  const rest = entry.message.toLowerCase().startsWith(kind) ? entry.message.slice(kind.length).replace(/^:?\s*/, '') : entry.message
+  // Imported file names repeat the series; they read from the episode code on, without the extension.
+  const file = fileName(rest).replace(/^.*?(?=S\d{2,}E\d{2,})/i, '').replace(/\.\w{2,4}$/, '')
+  const item = (entry.type === 'imported' ? file : rest) || label
+  const tone = /fail|error/.test(entry.type) ? 'text-destructive' : entry.type === 'import-incomplete' ? 'text-signal' : ''
+  return { label, item: item.charAt(0).toUpperCase() + item.slice(1), tone }
 }
 
 export function seasonLabel(season: number) {
@@ -185,76 +137,67 @@ export function queueHref(protocol: string | null | undefined) {
   return protocol === 'torrent' ? '#torrents' : '#usenet'
 }
 
-export function queueLabel(protocol: string | null | undefined) {
-  return protocol === 'torrent' ? 'Torrents' : 'Usenet'
+// The shared status vocabulary from docs/DESIGN.md, applied to one episode.
+export function episodeState(episode: Episode): Status {
+  const status = normalizeStatus(episode.status)
+  if (activeStatuses.has(status)) return { label: activeLabels[status], tone: 'signal', live: true }
+  if (status === 'failed' || status === 'import-failed') return { label: 'Failed', tone: 'destructive' }
+  if (bestFile(episode)) return status === 'cutoff-unmet' ? { label: 'Upgrade wanted', tone: 'info' } : { label: 'Downloaded', tone: 'neutral' }
+  // The server status also covers an unmonitored series, whatever the episode's own flag says.
+  if (!episode.monitored || status === 'unmonitored') return { label: 'Unmonitored', tone: 'faint' }
+  if (isUpcoming(episode)) return { label: 'Coming soon', tone: 'neutral' }
+  return { label: 'Missing', tone: 'signal' }
 }
 
-// A monitored episode that needs a file, or a file that still sits below the profile cutoff.
-export function episodeWanted(episode: Episode) {
-  if (!episode.monitored) return false
-  if (episode.status === 'cutoff-unmet') return true
-  return availableFiles(episode).length === 0
+// Not upcoming, monitored, and without a usable file or below the cutoff; the one definition of "wanted".
+export function isWanted(episode: Episode) {
+  const status = normalizeStatus(episode.status)
+  if (isUpcoming(episode) || activeStatuses.has(status)) return false
+  return status === 'cutoff-unmet' || availableFiles(episode).length === 0
 }
 
-export function isAired(episode: Episode) {
-  const at = airDateValue(episode.airDate)
-  return at !== null && at <= todayStart()
+export type SeriesStateKey = 'downloading' | 'failed' | 'unmonitored' | 'missing' | 'upgrade' | 'empty' | 'current'
+
+export const seriesStates: Record<SeriesStateKey, Status> = {
+  downloading: { label: 'Downloading', tone: 'signal', live: true },
+  failed: { label: 'Failed', tone: 'destructive' },
+  missing: { label: 'Missing', tone: 'signal' },
+  upgrade: { label: 'Upgrade wanted', tone: 'info' },
+  unmonitored: { label: 'Unmonitored', tone: 'faint' },
+  empty: { label: 'No episodes', tone: 'faint' },
+  current: { label: 'Up to date', tone: 'neutral' },
 }
 
-export type WantedRow = { series: Series; episode: Episode }
-
-// Most recently aired first; episodes that still wait for a date come last.
-function byAirDateDesc(a: WantedRow, b: WantedRow) {
-  const left = airDateValue(a.episode.airDate)
-  const right = airDateValue(b.episode.airDate)
-  if (left === null && right === null) {
-    if (a.episode.season !== b.episode.season) return a.episode.season - b.episode.season
-    return a.episode.number - b.episode.number
-  }
-  if (left === null) return 1
-  if (right === null) return -1
-  return right - left
+export function seriesStateKey(series: Series): SeriesStateKey {
+  const status = normalizeStatus(series.status)
+  if (activeStatuses.has(status)) return 'downloading'
+  if (status === 'failed' || status === 'import-failed') return 'failed'
+  if (!series.monitored) return 'unmonitored'
+  if (series.wanted > 0) return 'missing'
+  if (status === 'cutoff-unmet') return 'upgrade'
+  return series.total > 0 ? 'current' : 'empty'
 }
 
-// Missing files and below-cutoff upgrades, minus future episodes, active downloads, and unmonitored series.
-export function wantedRows(series: Series[], details: Record<string, Series>): WantedRow[] {
-  const today = todayStart()
-  const output: WantedRow[] = []
+// Monitored series that may contribute wanted episodes.
+export function seriesNeedsAttention(series: Series) {
+  return series.monitored && (series.wanted > 0 || normalizeStatus(series.status) === 'cutoff-unmet')
+}
+
+export type WantedGroup = { series: Series; episodes: Episode[] }
+
+// Wanted episodes grouped by series, newest air date first within a group and across groups.
+export function wantedGroups(series: Series[], details: Record<string, Series>, monitored: boolean): WantedGroup[] {
+  const groups: WantedGroup[] = []
   for (const item of series) {
-    if (!item.monitored) continue
-    const detail = details[item.id]
-    if (!detail) continue
-    for (const episode of detail.episodes ?? []) {
-      if (!episodeWanted(episode) || activeStatuses.has(episode.status)) continue
-      const at = airDateValue(episode.airDate)
-      if (at !== null && at > today) continue
-      output.push({ series: item, episode })
-    }
+    if (item.monitored !== monitored) continue
+    const episodes = (details[item.id]?.episodes ?? []).filter(
+      (episode) => isWanted(episode) && (!monitored || episode.monitored),
+    )
+    if (episodes.length === 0) continue
+    episodes.sort((a, b) => (airDateValue(b.airDate) ?? 0) - (airDateValue(a.airDate) ?? 0))
+    groups.push({ series: item, episodes })
   }
-  return output.sort(byAirDateDesc)
-}
-
-// Manual picks: series with automatic downloads off, listed only when the user asks for them.
-export function manualWantedRows(series: Series[], details: Record<string, Series>): WantedRow[] {
-  const today = todayStart()
-  const output: WantedRow[] = []
-  for (const item of series) {
-    if (item.monitored) continue
-    const detail = details[item.id]
-    if (!detail) continue
-    for (const episode of detail.episodes ?? []) {
-      if (activeStatuses.has(episode.status)) continue
-      if (episode.status !== 'cutoff-unmet' && availableFiles(episode).length > 0) continue
-      const at = airDateValue(episode.airDate)
-      if (at !== null && at > today) continue
-      output.push({ series: item, episode })
-    }
-  }
-  return output.sort(byAirDateDesc)
-}
-
-export function tagsOf(series: Series) {
-  return strings(series.tags)
+  return groups.sort((a, b) => (airDateValue(b.episodes[0].airDate) ?? 0) - (airDateValue(a.episodes[0].airDate) ?? 0))
 }
 
 export const templateTokens = [

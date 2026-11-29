@@ -10,7 +10,11 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
@@ -32,10 +36,19 @@ func (s *Service) Start(ctx context.Context) {
 				case <-runCtx.Done():
 					return
 				case <-ticker.C:
+				case <-s.wake:
 				}
 			}
 		})
 	})
+}
+
+// Wake runs automation now, so a finished download imports without waiting for the next tick.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Service) Close() {
@@ -116,6 +129,10 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	if err != nil {
 		return result, err
 	}
+	heldByMigration, err := holds.Held(ctx, s.Store.pool, holds.Movie)
+	if err != nil {
+		return result, err
+	}
 	profiles, err := s.Store.Profiles(ctx)
 	if err != nil {
 		return result, err
@@ -126,7 +143,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	}
 	eligible := []Movie{}
 	for _, movie := range movies {
-		if automaticCandidate(movie, cfg) {
+		if automaticCandidate(movie, cfg) && !heldByMigration[movie.Metadata.IMDbID] {
 			eligible = append(eligible, movie)
 		}
 	}
@@ -186,7 +203,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		if result.Searched >= 10 || ctx.Err() != nil {
 			break
 		}
-		if !automaticCandidate(movie, cfg) || (!force && movie.LastSearchAt != nil && time.Since(*movie.LastSearchAt) < time.Duration(cfg.SearchHours)*time.Hour) {
+		if heldByMigration[movie.Metadata.IMDbID] || !automaticCandidate(movie, cfg) || (!force && movie.LastSearchAt != nil && time.Since(*movie.LastSearchAt) < time.Duration(cfg.SearchHours)*time.Hour) {
 			continue
 		}
 		if !cfg.RetryFailed && movie.Error != "" {
@@ -214,13 +231,14 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 			break
 		}
 	}
-	if cfg.MetadataAPIKey != "" {
+	// While OMDb's daily limit is reached, scheduled refreshes wait instead of spending their turn on failures.
+	if cfg.MetadataAPIKey != "" && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero() {
 		refreshed := 0
 		for _, movie := range movies {
 			if refreshed >= 5 || ctx.Err() != nil {
 				break
 			}
-			if movie.Metadata.IMDbID == "" || !s.taskDue(ctx, "metadata:"+movie.ID, 24*time.Hour) {
+			if movie.Metadata.IMDbID == "" || !s.taskDue(ctx, "metadata:"+movie.ID, metadataInterval(movie)) {
 				continue
 			}
 			if err := s.recordTask(ctx, "metadata:"+movie.ID); err != nil {
@@ -233,6 +251,15 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		}
 	}
 	return result, errors.Join(backgroundErrors...)
+}
+
+// metadataInterval refreshes recent, upcoming, or undated movies daily and settled ones weekly, spread per movie.
+func metadataInterval(movie Movie) time.Duration {
+	interval := 7 * 24 * time.Hour
+	if released, err := time.Parse(time.DateOnly, movie.Metadata.Released); err != nil || time.Since(released) < 90*24*time.Hour {
+		interval = 24 * time.Hour
+	}
+	return metadata.Spread(movie.ID, interval)
 }
 
 func (s *Service) taskDue(ctx context.Context, name string, interval time.Duration) bool {
@@ -250,7 +277,7 @@ func (s *Service) recordTask(ctx context.Context, name string) error {
 }
 
 func automaticCandidate(movie Movie, cfg Config) bool {
-	if !movie.Monitored || movie.Status == "downloading" || movie.Status == "paused" || movie.Status == "cancelled" || movie.Status == "importing" || movie.Status == "available" || movie.Status == "import-failed" || (!cfg.RetryFailed && movie.Error != "") {
+	if !movie.Monitored || !movie.AutoDownload || movie.Status == "downloading" || movie.Status == "paused" || movie.Status == "cancelled" || movie.Status == "importing" || movie.Status == "available" || movie.Status == "import-failed" || (!cfg.RetryFailed && movie.Error != "") {
 		return false
 	}
 	return availabilityReached(movie, cfg)
@@ -263,15 +290,16 @@ func rssMatches(movie Movie, release indexer.Release) bool {
 	if movie.Metadata.Year <= 0 {
 		return false
 	}
-	prefix := normalizeReleaseTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
-	return strings.HasPrefix(normalizeReleaseTitle(release.Title), prefix)
+	prefix := NormalizeTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
+	return strings.HasPrefix(NormalizeTitle(release.Title), prefix)
 }
 
-func normalizeReleaseTitle(title string) string {
+// NormalizeTitle keeps lower-case letters and digits, folding accents because release names are ASCII.
+func NormalizeTitle(title string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return unicode.ToLower(r)
 		}
 		return -1
-	}, title)
+	}, norm.NFD.String(title))
 }

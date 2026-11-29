@@ -12,7 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
 func TestRequestLifecycleOwnershipAndDedupe(t *testing.T) {
@@ -646,5 +651,98 @@ func TestDeliveryFailureNotifiesOnce(t *testing.T) {
 	}
 	if env.notified.count() <= before {
 		t.Fatal("the failure transition was never reported")
+	}
+}
+
+// A catalogued series without files is not available: the request waits for approval, and approving it monitors the series.
+func TestRequestForCataloguedTitleWithoutFilesNeedsApproval(t *testing.T) {
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	series, err := env.tv.Add(context.Background(), tv.AddInput{IMDbID: "tt2234567"})
+	if err != nil || series.Monitored {
+		t.Fatalf("add unmonitored series = %+v, %v", series, err)
+	}
+	status, raw := env.call(t, http.MethodPost, "/api/v1/requests", `{"mediaType":"tv","providerId":"tt2234567","title":"Synthetic Series","year":2026}`,
+		callOptions{user: testUserA})
+	request := decode[discovery.Request](t, raw)
+	if status != http.StatusCreated || request.Status != discovery.StatusPending {
+		t.Fatalf("request for a series without files: status %d, body %s; want 201 pending", status, raw)
+	}
+	// The approver's profile and folder must reach the catalogued series too.
+	cfg, err := env.tv.Config(context.Background())
+	if err != nil {
+		t.Fatalf("tv config: %v", err)
+	}
+	cfg.RootFolders = append(cfg.RootFolders, movies.RootFolder{ID: "tv-approved", Path: t.TempDir()})
+	if _, err := env.tv.SetConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("add root folder: %v", err)
+	}
+	profiles, err := env.tv.Shared.Profiles(context.Background())
+	if err != nil || len(profiles) < 2 {
+		t.Fatalf("profiles = %+v, %v; want at least two", profiles, err)
+	}
+	profileID := profiles[0].ID
+	if profileID == series.ProfileID {
+		profileID = profiles[1].ID
+	}
+	body := fmt.Sprintf(`{"profileId":%q,"rootId":"tv-approved","monitorMode":"first"}`, profileID)
+	if status, raw = env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", body,
+		callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
+		t.Fatalf("approve: status %d, body %s", status, raw)
+	}
+	series, err = env.tv.Get(context.Background(), series.ID)
+	if err != nil || !series.Monitored || series.MonitorMode != "first" || series.ProfileID != profileID || series.RootID != "tv-approved" {
+		t.Fatalf("series after approval = %+v, %v; want monitored first-season with the approver's profile and folder", series, err)
+	}
+}
+
+// Older builds marked a request available once its title was catalogued; the upgrade reopens those without files.
+func TestUpgradeReopensRequestsMarkedAvailableWithoutFiles(t *testing.T) {
+	env := newEnvironment(t, envOptions{})
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `
+		INSERT INTO movies (id, data) VALUES ('empty', '{"files": null}'), ('gone', '{"files": [{"path": "/a.mkv", "missing": true}]}'), ('kept', '{"files": [{"path": "/b.mkv"}]}');
+		INSERT INTO discovery_requests (id, user_id, media_type, provider_id, title, status, library_id, decided_by) VALUES
+			('old-empty', 'u', 'movie', 'tt1', 'Empty', 'available', 'empty', ''), ('old-gone', 'u', 'movie', 'tt2', 'Gone', 'available', 'gone', ''),
+			('old-kept', 'u', 'movie', 'tt3', 'Kept', 'available', 'kept', ''), ('approved', 'u', 'movie', 'tt4', 'Approved', 'available', 'empty', 'approver');
+		DELETE FROM schema_migrations WHERE version = 26`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := downloads.New(ctx, env.pool, downloads.Config{Directory: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := env.pool.Query(ctx, `SELECT r.id || '=' || r.status || ':' || count(e.id) FROM discovery_requests r
+		LEFT JOIN discovery_request_events e ON e.request_id = r.id AND e.action = 'reopened' GROUP BY r.id ORDER BY r.id`)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if want := "[approved=available:0 old-empty=pending:1 old-gone=pending:1 old-kept=available:0]"; err != nil || fmt.Sprint(got) != want {
+		t.Fatalf("requests after upgrade = %v, %v; want %s", got, err, want)
+	}
+}
+
+// Removing and adding the title again gives it a new library ID; the request follows it instead of staying removed.
+func TestRequestFollowsReaddedLibraryItem(t *testing.T) {
+	ctx := context.Background()
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{}`,
+		callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
+		t.Fatalf("approve: status %d, body %s", status, raw)
+	}
+	library, err := env.movies.List(ctx)
+	if err != nil || len(library) != 1 {
+		t.Fatalf("library = %+v, %v", library, err)
+	}
+	if err := env.movies.Remove(ctx, library[0].ID, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	readded, err := env.movies.Add(ctx, movies.AddInput{IMDbID: "tt0133093", Monitored: true})
+	if err != nil {
+		t.Fatalf("Add again: %v", err)
+	}
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	status, raw := env.call(t, http.MethodGet, "/api/v1/requests/"+url.PathEscape(request.ID), "", callOptions{user: testApprover, canApprove: true})
+	if detail := decode[discovery.Detail](t, raw); status != http.StatusOK || detail.Request.LibraryID != readded.ID || detail.Request.Delivery.Phase == discovery.PhaseRemoved {
+		t.Fatalf("request after re-add = %+v (status %d), want it linked to %s", detail.Request, status, readded.ID)
 	}
 }

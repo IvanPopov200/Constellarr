@@ -16,6 +16,7 @@ ops, err := operations.New(ctx, pool, operations.Options{
     Resume:      workers.Resume,           // must make services reconnect or restart
     AllowLiveRestore: true,                // explicit opt-in for replacing the live database
     AutoRestart:      true,                // Resume restarts or reconnects services itself
+    DownloadSpace:    manager.SpaceStatus, // download-folder usage and any wait for disk space
 })
 ops.Start(ctx)                             // collection, alerts, webhooks, schedule
 ops.Register(mux)                          // /metrics and /api/v1/operations/*
@@ -24,7 +25,9 @@ handler := ops.WrapHTTP(mux)               // HTTP request metrics for the whole
 
 The migration ships with the downloads migration set and is applied by the existing
 runner, so `downloads.New` (or an equivalent migration step) must run before
-`operations.New`. `operations.New` fails with a clear message when the schema is
+`operations.New`. Startup logs `database schema ready` with the schema version and the
+migrations that run applied (`applied=[]` when the database was already current).
+`operations.New` fails with a clear message when the schema is
 missing. `Start` is optional for tests but required for collection, alert evaluation,
 webhook delivery, and scheduled backups.
 
@@ -54,7 +57,8 @@ does.
   memory, and open file descriptors.
 - Pool statistics: `constellarr_db_pool_connections{state="total|idle|acquired|max|constructing"}`,
   acquisition counters, `constellarr_db_up`.
-- Transfers: `constellarr_downloads{state}` (Usenet rows only),
+- Transfers: `constellarr_downloads{state}` (Usenet rows only: queued, paused,
+  downloading, verifying, repairing, extracting, completed, failed),
   `constellarr_download_bytes_done{state}`, `constellarr_download_bytes_total{state}`,
   `constellarr_jobs_queued`, `constellarr_jobs_active`.
 - Torrents: `constellarr_torrents{state}` (queued, metadata, checking, downloading,
@@ -96,11 +100,17 @@ to `source=torrents`. Media import failures are detected the same way from
 (`type = 'error'` with an `Import failed:` message), with references namespaced per
 source so every failure is stored once.
 
-Other packages report failures through the exported hooks; the minimal integration is:
+Other packages report failures through the exported hooks:
 
-- `ops.RecordProviderFailure(ctx, name, message)` from indexer, metadata, subtitle, and
-  music provider error paths (for example `nzbfinder`, `omdb`, `opensubtitles`,
-  `musicbrainz`).
+- `operations.ReportProvider(name, err)` after every indexer, OMDb, TVmaze,
+  MusicBrainz, and OpenSubtitles call. A failure is recorded with the running service as a
+  `provider_failure` with `source` set to the indexer or provider name, and the provider
+  is listed under `providers` in `/api/v1/operations/status` (and in System Health's
+  header) until a call to it succeeds. Cancelled calls, titles a provider does not have,
+  and calls skipped while an indexer backs off or OMDb's daily quota is paused are not
+  failures, so a paused provider stays listed until it answers again; the same failure
+  from one provider is recorded at most once a minute. The list lives in memory and
+  starts empty after a restart.
 - `ops.RecordRequestFailure(ctx, message)` from request approval and delivery failures
   in the requests service; it is recorded as a provider failure with `source=requests`
   and feeds the `provider_failures` rule.
@@ -112,7 +122,7 @@ transitions in `operations_alert_events`):
 
 | Rule | Default | Fires when |
 | --- | --- | --- |
-| `filesystem_low_space` | 10 GiB or 10% free | Free space below either threshold |
+| `filesystem_low_space` | 10 GiB or 10% free | Free space below either threshold, or downloads paused for disk space |
 | `provider_failures` | 3 in 60 minutes | More provider failures than the threshold in the window |
 | `download_import_failures` | 3 in 60 minutes | More download/import failures than the threshold |
 | `job_stuck` | 120 minutes | Any active job has not progressed for the configured time |
@@ -139,7 +149,8 @@ The manifest records the format version, the database schema version, the dump
 SHA-256, the creation time, the origin (`manual`, `scheduled`, `rollback`, `imported`),
 and the included and excluded data lists shown in the interface.
 
-- `GET /api/v1/operations/backups` — list (manifest read only).
+- `GET /api/v1/operations/backups` — list (manifest read only, so rows show origin and
+  size; checksums are re-verified by the detail route and the restore preview).
 - `POST /api/v1/operations/backups` — create now; consistent custom-format dump with
   `pg_dump`, validated with `pg_restore --list` before it is stored.
 - `GET /api/v1/operations/backups/{id}` — detail with both checksums re-verified.
@@ -149,10 +160,11 @@ and the included and excluded data lists shown in the interface.
   JSON base64 (up to 64 MB decoded) or a raw request stream. Entry names, duplicates,
   symlinks, path escapes, compression ratios, per-entry and total sizes, manifest
   version, schema version, checksums, and dump readability are validated before the
-  archive is stored; no SQL from the upload is executed during import.
+  archive is stored; no SQL from the upload is executed during import. The stored
+  manifest is relabelled with origin `imported`, whatever origin the archive had.
 - `GET|PUT /api/v1/operations/backups/config` — schedule (enabled, interval hours) and
   retention (backup count). Retention prunes the oldest automatic and manual backups;
-  rollback copies are never pruned automatically.
+  rollback copies and imported archives are never pruned automatically.
 
 `pg_dump` and `pg_restore` are resolved from `Options`, `PG_DUMP_PATH`/`PG_RESTORE_PATH`,
 or `PATH`. The client major version must be at least the server major version, matching
@@ -241,6 +253,11 @@ does not overwrite files in the data directory.
   disables and explains the restore actions when either permission is missing.
 
 ## Configuration notes
+
+- The embedded frontend needs no compressing proxy: text assets are gzipped once at
+  startup and sent to clients that accept gzip. Hashed `assets/*` files are cached for a
+  year as immutable, `index.html` is `no-cache`, other public files for a week, and every
+  file carries a content ETag so revalidation answers 304.
 
 - `Options.DataDir` defaults to `DOWNLOAD_DIR`; backups are created under
   `<DataDir>/backups` and never inside media roots.

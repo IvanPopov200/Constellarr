@@ -179,14 +179,10 @@ func verifyParts(f *os.File, st *fileState) error {
 	return nil
 }
 
-func worker(ctx context.Context, clients []*nntppool.Client, limiter *rate.Limiter, partsDir string, cached map[string]segment, tasks <-chan segmentTask, results chan<- segmentResult) {
+func worker(ctx context.Context, clients []*nntppool.Client, limiter *rate.Limiter, partsDir string, tasks <-chan segmentTask, results chan<- segmentResult) {
 	for task := range tasks {
 		if ctx.Err() != nil {
 			return
-		}
-		if s, ok := cached[task.messageID]; ok && task.matches(s) {
-			results <- segmentResult{task: task, seg: s}
-			continue
 		}
 		s, err, hard := fetchSegment(ctx, clients, limiter, task)
 		if err != nil {

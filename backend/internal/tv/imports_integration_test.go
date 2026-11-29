@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -80,6 +81,8 @@ func newTVEnv(t *testing.T, mode string, indexerURL ...string) *tvEnv {
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
 	}
+	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.
+	t.Setenv("TVMAZE_URL", "off")
 	pool := tvTestPool(t)
 	directory := t.TempDir()
 	ctx := context.Background()
@@ -644,6 +647,19 @@ func TestTVManualScanImportRenameAndOpenFile(t *testing.T) {
 	}
 	if got := env.readFile(t, episode.Files[0].Path); got != "manual-scan" {
 		t.Fatalf("imported content = %q", got)
+	}
+	rescanned, err := env.service.Scan(ctx, "tv")
+	if err != nil || !slices.ContainsFunc(rescanned, func(candidate tv.Candidate) bool {
+		return candidate.Path == episode.Files[0].Path && candidate.InLibrary && candidate.Error == ""
+	}) {
+		t.Fatalf("rescan = %+v, %v; want the imported file flagged as in the library", rescanned, err)
+	}
+	// The hard-linked source is the same file, so it is neither offered nor imported again.
+	if !slices.ContainsFunc(rescanned, func(candidate tv.Candidate) bool { return candidate.Path == source && candidate.InLibrary }) {
+		t.Fatalf("rescan = %+v; want the linked source flagged as in the library", rescanned)
+	}
+	if _, err := env.service.Import(ctx, tv.ImportInput{RootID: "tv", Path: source, SeriesID: series.ID}); !errors.Is(err, tv.ErrConflict) {
+		t.Fatalf("repeat import = %v, want ErrConflict", err)
 	}
 	handle, err := env.service.OpenFile(ctx, imported.ID, episode.Files[0].Path)
 	if err != nil {

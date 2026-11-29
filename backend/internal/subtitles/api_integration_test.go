@@ -120,13 +120,13 @@ func TestSubtitleAPIValidationAndErrorShape(t *testing.T) {
 	}
 	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/movie/movie-1/download",
 		`{"providerId":"opensubtitles","fileId":"42","language":"en","unexpected":1}`)
-	if status != http.StatusBadRequest || !strings.Contains(string(raw), "invalid download request") {
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "Invalid download request") {
 		t.Fatalf("unknown field download: %d %s", status, raw)
 	}
 	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/movie/movie-1/translate",
 		`{"path":"`+rel+`","language":"de"}`)
-	if status != http.StatusConflict || !strings.Contains(string(raw), "Connections") {
-		t.Fatalf("translation without AI config: %d %s", status, raw)
+	if status != http.StatusConflict || !strings.Contains(string(raw), "subtitle settings") {
+		t.Fatalf("translation while turned off: %d %s", status, raw)
 	}
 	// An omitted audioStream must mean automatic, not embedded stream zero.
 	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/movie/movie-1/sync",

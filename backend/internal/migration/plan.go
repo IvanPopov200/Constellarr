@@ -34,11 +34,11 @@ const (
 	itemNaming           = "naming"
 	itemMovie            = "movie"
 	itemSeries           = "series"
-	itemSeason           = "season"
 	itemMovieFile        = "movieFile"
 	itemEpisodeFile      = "episodeFile"
 	itemArtist           = "artist"
 	itemAlbum            = "album"
+	itemAlbumFiles       = "albumFiles"
 	itemIndexer          = "indexer"
 	itemUsenet           = "usenet"
 	itemTorznab          = "torznab"
@@ -55,6 +55,7 @@ const (
 	statusApplying = "applying"
 	statusApplied  = "applied"
 	statusPartial  = "partial"
+	statusFinished = "finished"
 
 	itemPending = "pending"
 	itemDone    = "done"
@@ -81,6 +82,8 @@ type snapshot struct {
 	Torrents      *TorrentPlan
 	Warnings      []string
 	Unsupported   []Unsupported
+	// Failed maps a source that could not be read to its error so the preview can continue without it.
+	Failed map[App]string
 }
 
 // musicSnapshot carries the Lidarr discovery for the music module.
@@ -99,14 +102,16 @@ type Unsupported struct {
 type SourcePlan struct {
 	App     App    `json:"app"`
 	Version string `json:"version"`
+	Error   string `json:"error,omitempty"`
 }
 
 type RootPlan struct {
-	Source     App    `json:"source"`
-	Media      Media  `json:"media"`
-	Path       string `json:"path"`
-	Accessible bool   `json:"accessible"`
-	Suggested  string `json:"suggestedLocalPath,omitempty"`
+	Source     App        `json:"source"`
+	Media      Media      `json:"media"`
+	Path       string     `json:"path"`
+	Accessible bool       `json:"accessible"`
+	Suggested  string     `json:"suggestedLocalPath,omitempty"`
+	Check      *PathCheck `json:"check,omitempty"`
 }
 
 type ProfilePlan struct {
@@ -124,19 +129,22 @@ type ProfilePlan struct {
 }
 
 type MoviePlan struct {
-	Source     App      `json:"source"`
-	ID         int      `json:"id"`
-	Title      string   `json:"title"`
-	Year       int      `json:"year"`
-	IMDbID     string   `json:"imdbId"`
-	Monitored  bool     `json:"monitored"`
-	Tags       []string `json:"tags"`
-	ProfileKey string   `json:"profileKey"`
-	RootPath   string   `json:"rootPath"`
-	FilePath   string   `json:"filePath,omitempty"`
-	FileSize   int64    `json:"fileSize,omitempty"`
-	Poster     string   `json:"poster,omitempty"`
-	Plot       string   `json:"plot,omitempty"`
+	Source      App      `json:"source"`
+	ID          int      `json:"id"`
+	Title       string   `json:"title"`
+	Year        int      `json:"year"`
+	IMDbID      string   `json:"imdbId"`
+	Monitored   bool     `json:"monitored"`
+	Tags        []string `json:"tags"`
+	ProfileKey  string   `json:"profileKey"`
+	RootPath    string   `json:"rootPath"`
+	FilePath    string   `json:"filePath,omitempty"`
+	FileSize    int64    `json:"fileSize,omitempty"`
+	FileQuality string   `json:"fileQuality,omitempty"`
+	// Owned records that the source had a file, even one this migration cannot register.
+	Owned  bool   `json:"owned,omitempty"`
+	Poster string `json:"poster,omitempty"`
+	Plot   string `json:"plot,omitempty"`
 }
 
 type EpisodeFilePlan struct {
@@ -145,25 +153,29 @@ type EpisodeFilePlan struct {
 	Season       int    `json:"season"`
 	Numbers      []int  `json:"numbers"`
 	Size         int64  `json:"size"`
+	Quality      string `json:"quality,omitempty"`
 	Unsupported  string `json:"unsupported,omitempty"`
 }
 
 type SeriesPlan struct {
-	Source             App               `json:"source"`
-	ID                 int               `json:"id"`
-	Title              string            `json:"title"`
-	Year               int               `json:"year"`
-	IMDbID             string            `json:"imdbId"`
-	TVDBID             int               `json:"tvdbId"`
-	Monitored          bool              `json:"monitored"`
-	MonitorMode        string            `json:"monitorMode"`
-	Tags               []string          `json:"tags"`
-	ProfileKey         string            `json:"profileKey"`
-	RootPath           string            `json:"rootPath"`
-	UnmonitoredSeasons []int             `json:"unmonitoredSeasons,omitempty"`
-	Files              []EpisodeFilePlan `json:"files,omitempty"`
-	Poster             string            `json:"poster,omitempty"`
-	Plot               string            `json:"plot,omitempty"`
+	Source      App      `json:"source"`
+	ID          int      `json:"id"`
+	Title       string   `json:"title"`
+	Year        int      `json:"year"`
+	IMDbID      string   `json:"imdbId"`
+	TVDBID      int      `json:"tvdbId"`
+	Monitored   bool     `json:"monitored"`
+	MonitorMode string   `json:"monitorMode"`
+	Tags        []string `json:"tags"`
+	ProfileKey  string   `json:"profileKey"`
+	RootPath    string   `json:"rootPath"`
+	// Episodes maps every season:episode pair the source lists to whether it monitors that episode.
+	Episodes map[string]bool   `json:"episodes,omitempty"`
+	Files    []EpisodeFilePlan `json:"files,omitempty"`
+	// Owned lists the season:episode pairs the source had files for, or * when its files could not be read.
+	Owned  []string `json:"owned,omitempty"`
+	Poster string   `json:"poster,omitempty"`
+	Plot   string   `json:"plot,omitempty"`
 }
 
 type NamingPlan struct {
@@ -175,7 +187,7 @@ type NamingPlan struct {
 	Unsupported []string `json:"unsupported,omitempty"`
 }
 
-// IndexerPlan is one NZB indexer candidate; the apply request selects exactly one.
+// IndexerPlan is one NZB indexer; every one is imported in priority order.
 type IndexerPlan struct {
 	Key       string `json:"key"`
 	Source    App    `json:"source"`
@@ -184,10 +196,12 @@ type IndexerPlan struct {
 	APIKeySet bool   `json:"apiKeySet"`
 }
 
-// UsenetPlan is one news server candidate; the apply request selects a primary and optional fallbacks.
+// UsenetPlan is one news server; every one is imported in priority order, keeping its primary or backup role.
 type UsenetPlan struct {
 	Key         string   `json:"key"`
 	Source      App      `json:"source"`
+	Name        string   `json:"name"`
+	Backup      bool     `json:"backup"`
 	Host        string   `json:"host"`
 	Port        int      `json:"port"`
 	UsernameSet bool     `json:"usernameSet"`
@@ -220,13 +234,25 @@ type MusicProfilePlan struct {
 }
 
 type MusicAlbumPlan struct {
-	ID            int    `json:"id"`
-	Title         string `json:"title"`
-	MusicBrainzID string `json:"musicBrainzId"`
-	Year          int    `json:"year"`
-	Type          string `json:"type"`
-	Monitored     bool   `json:"monitored"`
-	Unsupported   string `json:"unsupported,omitempty"`
+	ID            int             `json:"id"`
+	Title         string          `json:"title"`
+	MusicBrainzID string          `json:"musicBrainzId"`
+	Year          int             `json:"year"`
+	Type          string          `json:"type"`
+	Monitored     bool            `json:"monitored"`
+	Unsupported   string          `json:"unsupported,omitempty"`
+	Files         []TrackFilePlan `json:"files,omitempty"`
+	Owned         bool            `json:"owned,omitempty"`
+}
+
+// TrackFilePlan is one Lidarr track file, relative to the artist's root folder.
+type TrackFilePlan struct {
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	Format      string `json:"format,omitempty"`
+	BitrateKbps int    `json:"bitrateKbps,omitempty"`
+	Disc        int    `json:"disc,omitempty"`
+	Number      int    `json:"number,omitempty"`
 }
 
 type MusicArtistPlan struct {
@@ -275,7 +301,6 @@ type SubtitlePlan struct {
 	Profiles          []SubtitleProfilePlan  `json:"profiles"`
 	ProviderPlans     []SubtitleProviderPlan `json:"providerPlans"`
 	Providers         []string               `json:"providers"`
-	PathMappings      []string               `json:"pathMappings,omitempty"`
 	Sync              SubtitleSyncPlan       `json:"sync"`
 }
 
@@ -306,7 +331,6 @@ type SubtitleProviderPlan struct {
 
 type SubtitleSyncPlan struct {
 	Enabled          bool `json:"enabled"`
-	Movies           bool `json:"movies"`
 	MaxOffsetSeconds int  `json:"maxOffsetSeconds"`
 	Threshold        int  `json:"threshold"`
 	MovieThreshold   int  `json:"movieThreshold"`
@@ -350,6 +374,10 @@ type TorrentTransfer struct {
 	UploadRatio  float64           `json:"uploadRatio"`
 	AddedAt      time.Time         `json:"addedAt"`
 	Finished     bool              `json:"finished"`
+	Private      bool              `json:"private,omitempty"`
+	// The torrent's own Transmission seed limits, with unlimited as the largest value; nil follows the session settings.
+	SeedRatioLimit  *float64 `json:"seedRatioLimit,omitempty"`
+	SeedIdleMinutes *int     `json:"seedIdleMinutes,omitempty"`
 }
 
 type TorrentFilePlan struct {
@@ -361,7 +389,6 @@ type TorrentFilePlan struct {
 type Counts struct {
 	Movies     int `json:"movies"`
 	Series     int `json:"series"`
-	Seasons    int `json:"seasons"`
 	Files      int `json:"files"`
 	Artists    int `json:"artists"`
 	Albums     int `json:"albums"`
@@ -395,6 +422,8 @@ type Plan struct {
 	Unsupported   []Unsupported `json:"unsupported"`
 	Movies        []MoviePlan   `json:"movies"`
 	Series        []SeriesPlan  `json:"series"`
+	// Input is the last apply request without credentials, so another tab or device can resume the import.
+	Input *ApplyInput `json:"input,omitempty"`
 }
 
 type PlanItem struct {
@@ -436,6 +465,7 @@ type PlanView struct {
 	Unsupported   []Unsupported  `json:"unsupported"`
 	Totals        ItemTotals     `json:"totals"`
 	Failures      []PlanItem     `json:"failures"`
+	Skipped       []PlanItem     `json:"skipped"`
 }
 
 // MusicPlanView is the client-facing music plan without the full artist list.
@@ -476,10 +506,13 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 		Warnings: found.Warnings, Unsupported: found.Unsupported,
 	}
 	for _, connection := range connections {
-		if connection.App == AppJellyfin {
+		failure := found.Failed[connection.App]
+		if failure != "" {
+			plan.Warnings = append(plan.Warnings, fmt.Sprintf("%s could not be read, so it is left out of this preview: %s", connection.App.label(), failure))
+		} else if connection.App == AppJellyfin {
 			continue
 		}
-		plan.Sources = append(plan.Sources, SourcePlan{App: connection.App, Version: found.Versions[connection.App]})
+		plan.Sources = append(plan.Sources, SourcePlan{App: connection.App, Version: found.Versions[connection.App], Error: failure})
 	}
 	sort.Slice(plan.Sources, func(i, j int) bool { return plan.Sources[i].App < plan.Sources[j].App })
 	plan.Movies = make([]MoviePlan, 0, len(found.Movies))
@@ -511,18 +544,20 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 	}
 	for i := range plan.Roots {
 		plan.Roots[i].Suggested = suggestedLocalPath(plan.Roots[i].Path)
+		plan.Roots[i].Check = s.checkPath(firstNonEmpty(plan.Roots[i].Suggested, plan.Roots[i].Path))
 	}
 	if plan.Music != nil {
 		for i := range plan.Music.Roots {
 			plan.Music.Roots[i].Suggested = suggestedLocalPath(plan.Music.Roots[i].Path)
+			plan.Music.Roots[i].Check = s.checkPath(firstNonEmpty(plan.Music.Roots[i].Suggested, plan.Music.Roots[i].Path))
 		}
 	}
 	if s.movies != nil {
 		if profiles, err := s.movies.Store.Profiles(ctx); err == nil {
 			for i := range plan.Profiles {
 				plan.Profiles[i].Suggested = suggestProfile(profiles, plan.Profiles[i])
-				for _, unsupported := range plan.Profiles[i].Unsupported {
-					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "profile", Detail: fmt.Sprintf("%s profile %q quality %q has no Constellarr equivalent", plan.Profiles[i].Source, plan.Profiles[i].Name, unsupported)})
+				if missing := plan.Profiles[i].Unsupported; len(missing) > 0 {
+					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "profile", Detail: fmt.Sprintf("%s profile %q: %s have no Constellarr equivalent", plan.Profiles[i].Source.label(), plan.Profiles[i].Name, strings.Join(missing, ", "))})
 				}
 			}
 		}
@@ -531,22 +566,21 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 		if cfg, err := s.music.ConfigView(ctx); err == nil {
 			for i := range plan.Music.Profiles {
 				plan.Music.Profiles[i].Suggested = suggestMusicProfile(cfg.QualityProfiles, plan.Music.Profiles[i])
-				for _, unsupported := range plan.Music.Profiles[i].Unsupported {
-					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "music profile", Detail: fmt.Sprintf("Lidarr profile %q quality %q has no Constellarr equivalent", plan.Music.Profiles[i].Name, unsupported)})
+				if missing := plan.Music.Profiles[i].Unsupported; len(missing) > 0 {
+					plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "music profile", Detail: fmt.Sprintf("Lidarr profile %q: %s have no Constellarr equivalent", plan.Music.Profiles[i].Name, strings.Join(missing, ", "))})
 				}
 			}
 		}
 	}
+	for _, naming := range append(append([]NamingPlan{}, plan.Naming...), musicNamingPlans(plan)...) {
+		if !naming.Applicable {
+			plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "naming", Detail: fmt.Sprintf("%s naming uses tokens Constellarr cannot render (%s); Constellarr keeps its own %s naming for new downloads", naming.Source.label(), strings.Join(naming.Unsupported, ", "), mediaLabel(naming.Media))})
+		}
+	}
 	plan.Counts = planCounts(plan, found)
-	if len(plan.Indexers) > 1 {
-		plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d NZB indexers are available; select one in the wizard", len(plan.Indexers)))
-	}
-	if len(plan.UsenetSources) > 1 {
-		plan.Warnings = append(plan.Warnings, fmt.Sprintf("%d news servers are available; select a primary and compatible fallbacks in the wizard", len(plan.UsenetSources)))
-	}
 	plan.Unsupported = append(plan.Unsupported,
-		Unsupported{Area: "general", Detail: "download history, queue state, and manual import records are not migrated"},
-		Unsupported{Area: "general", Detail: "source applications stay unchanged and keep working alongside Constellarr"},
+		Unsupported{Area: "general", Detail: "download history, blocklists, and manual import records are not migrated"},
+		Unsupported{Area: "general", Detail: "source applications are only read; switch off their RSS sync, searches, and monitoring when you finish the migration so two tools never grab the same titles"},
 	)
 	if plan.Subtitles != nil {
 		if plan.Subtitles.MinimumScoreMovie > 0 && plan.Subtitles.MinimumScoreMovie != plan.Subtitles.MinimumScore {
@@ -600,6 +634,13 @@ func (s *Service) buildMusicPlan(found *musicSnapshot, plan *Plan) *MusicPlan {
 	return music
 }
 
+func musicNamingPlans(plan *Plan) []NamingPlan {
+	if plan.Music == nil {
+		return nil
+	}
+	return plan.Music.Naming
+}
+
 func planCounts(plan *Plan, found snapshot) Counts {
 	counts := Counts{
 		Movies: len(plan.Movies), Series: len(plan.Series),
@@ -607,7 +648,6 @@ func planCounts(plan *Plan, found snapshot) Counts {
 		Indexers: len(plan.Indexers) + len(plan.Torznab), NewsServer: len(plan.UsenetSources),
 	}
 	for _, series := range plan.Series {
-		counts.Seasons += len(series.UnmonitoredSeasons)
 		for _, file := range series.Files {
 			if file.Unsupported == "" && file.RelativePath != "" {
 				counts.Files++
@@ -625,6 +665,9 @@ func planCounts(plan *Plan, found snapshot) Counts {
 		counts.Roots += len(plan.Music.Roots)
 		for _, artist := range plan.Music.Artists {
 			counts.Albums += len(artist.Albums)
+			for _, album := range artist.Albums {
+				counts.Files += len(album.Files)
+			}
 		}
 	}
 	if found.Torrents != nil {
@@ -755,9 +798,6 @@ func planItems(plan *Plan) []PlanItem {
 	}
 	for _, series := range plan.Series {
 		add(itemSeries, fmt.Sprintf("%s:%d", series.Source, series.ID), fmt.Sprintf("%s (%d)", series.Title, series.Year))
-		for _, season := range series.UnmonitoredSeasons {
-			add(itemSeason, fmt.Sprintf("%s:%d:%d", series.Source, series.ID, season), fmt.Sprintf("%s season %d (unmonitored)", series.Title, season))
-		}
 	}
 	for _, movie := range plan.Movies {
 		if movie.FilePath != "" {
@@ -777,6 +817,13 @@ func planItems(plan *Plan) []PlanItem {
 			add(itemArtist, strconv.Itoa(artist.ID), fmt.Sprintf("%s (%d albums)", artist.Name, len(artist.Albums)))
 			for _, album := range artist.Albums {
 				add(itemAlbum, fmt.Sprintf("%d:%d", artist.ID, album.ID), fmt.Sprintf("%s - %s", artist.Name, album.Title))
+			}
+		}
+		for _, artist := range plan.Music.Artists {
+			for _, album := range artist.Albums {
+				if len(album.Files) > 0 {
+					add(itemAlbumFiles, fmt.Sprintf("%d:%d", artist.ID, album.ID), fmt.Sprintf("Files for %s - %s (%d tracks)", artist.Name, album.Title, len(album.Files)))
+				}
 			}
 		}
 	}
@@ -896,12 +943,16 @@ func (s *Service) view(ctx context.Context, plan *Plan) (PlanView, error) {
 	if err != nil {
 		return PlanView{}, err
 	}
+	skipped, err := s.items(ctx, plan.ID, itemSkipped, 200)
+	if err != nil {
+		return PlanView{}, err
+	}
 	view := PlanView{
 		ID: plan.ID, Status: plan.Status, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
 		Sources: plan.Sources, Counts: plan.Counts, Roots: plan.Roots, Profiles: plan.Profiles,
 		Naming: plan.Naming, Indexers: plan.Indexers, UsenetSources: plan.UsenetSources, Torznab: plan.Torznab,
 		Jellyfin: plan.Jellyfin, Subtitles: plan.Subtitles, Torrents: plan.Torrents,
-		Warnings: plan.Warnings, Unsupported: plan.Unsupported, Totals: totals, Failures: failures,
+		Warnings: plan.Warnings, Unsupported: plan.Unsupported, Totals: totals, Failures: failures, Skipped: skipped,
 	}
 	if plan.Music != nil {
 		view.Music = &MusicPlanView{

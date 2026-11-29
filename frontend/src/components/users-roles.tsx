@@ -1,25 +1,26 @@
-import { Fragment, useEffect, useState, type FormEvent } from 'react'
-import { CheckIcon, PlusIcon, ShieldCheckIcon, ShieldIcon, ShieldPlusIcon } from 'lucide-react'
-import { IconTile } from '@/components/settings-shared'
-import { Badge } from '@/components/ui/badge'
+import { Fragment, useState, type FormEvent } from 'react'
+import { CheckIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { Disclosure } from '@/components/ui/disclosure'
-import { Callout, EmptyState, ErrorNote } from '@/components/ui/feedback'
+import { ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { List, ListRow } from '@/components/ui/list'
 import { Toolbar } from '@/components/ui/page'
-import { Confirm, FormDialog, LoadingRows } from '@/components/users-shared'
+import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { toast } from '@/components/ui/toast'
+import { roleName, useLoad, useRowFocus } from '@/components/users-data'
+import { FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionGroup, permissionLabel, type Role } from '@/lib/auth-api'
 
+const loadRoles = (signal: AbortSignal) => Promise.all([authApi.listRoles(signal), authApi.listPermissions(signal)])
+
 function permissionGroups(keys: string[]) {
   const groups = new Map<string, string[]>()
-  for (const key of keys) {
-    const group = permissionGroup(key)
-    groups.set(group, [...(groups.get(group) ?? []), key])
-  }
+  for (const key of keys) groups.set(permissionGroup(key), [...(groups.get(permissionGroup(key)) ?? []), key])
   return [...groups.entries()]
 }
 
@@ -28,42 +29,40 @@ function actionLabel(key: string) {
   return permissionLabel(key).split(': ')[1] ?? permissionLabel(key)
 }
 
-function PermissionPicker({ catalog, selected, readOnly, onChange }: {
-  catalog: string[]
-  selected: string[]
-  readOnly: boolean
-  onChange: (next: string[]) => void
-}) {
-  function toggle(key: string) {
-    onChange(selected.includes(key) ? selected.filter(item => item !== key) : [...selected, key])
-  }
-
+// Built-in roles read as a list of what they grant; custom roles are edited with the same grouping.
+function Permissions({ catalog, selected, readOnly, onChange }: { catalog: string[]; selected: string[]; readOnly: boolean; onChange: (next: string[]) => void }) {
   return (
-    <div className="space-y-3">
-      {permissionGroups([...catalog, ...selected.filter(key => !catalog.includes(key))]).map(([group, keys]) => (
-        <fieldset key={group} className="well min-w-0">
-          <legend className="sr-only">{group}</legend>
-          <div aria-hidden="true" className="flex items-center justify-between border-b border-border px-4 py-2">
-            <span className="eyebrow">{group}</span>
-            <span className="text-xs text-muted-foreground tabular-nums">{keys.filter(key => selected.includes(key)).length} of {keys.length}</span>
-          </div>
-          <div className="grid gap-x-4 gap-y-3 p-4 sm:grid-cols-2">
-            {keys.map(key => (
-              <Checkbox key={key} label={actionLabel(key)} checked={selected.includes(key)} disabled={readOnly} onChange={() => toggle(key)} />
-            ))}
+    <div className="space-y-5">
+      {permissionGroups([...new Set([...catalog, ...selected])]).map(([group, keys]) => (
+        <fieldset key={group} className="min-w-0">
+          <legend className="mb-2 flex w-full items-baseline justify-between text-[13px] font-medium text-foreground/90">
+            {group}
+            <span className="figures text-xs font-normal text-faint-foreground">{keys.filter(key => selected.includes(key)).length} of {keys.length}</span>
+          </legend>
+          <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
+            {keys.map(key =>
+              readOnly ? (
+                <p key={key} className={selected.includes(key) ? 'flex items-center gap-2 text-sm' : 'flex items-center gap-2 text-sm text-faint-foreground'}>
+                  {selected.includes(key) ? <CheckIcon aria-label="Granted" className="size-4 text-foreground" /> : <MinusIcon aria-label="Not granted" className="size-4" />}
+                  {actionLabel(key)}
+                </p>
+              ) : (
+                <Checkbox key={key} label={actionLabel(key)} checked={selected.includes(key)} onChange={() => onChange(selected.includes(key) ? selected.filter(item => item !== key) : [...selected, key])} />
+              ),
+            )}
           </div>
         </fieldset>
       ))}
-      {catalog.length === 0 && <p className="text-[13px] text-muted-foreground">The permission catalog is empty.</p>}
     </div>
   )
 }
 
-function RoleDialog({ role, catalog, onClose, onSaved }: {
+function RoleDialog({ role, catalog, onClose, onSaved, onDeleted }: {
   role: Role | null
   catalog: string[]
   onClose: () => void
   onSaved: (role: Role, created: boolean) => void
+  onDeleted: (role: Role) => void
 }) {
   const [name, setName] = useState(role?.name ?? '')
   const [permissions, setPermissions] = useState<string[]>(role?.permissions ?? [])
@@ -73,10 +72,7 @@ function RoleDialog({ role, catalog, onClose, onSaved }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (name.trim().length < 2) {
-      setError('Enter a role name of at least 2 characters.')
-      return
-    }
+    if (name.trim().length < 2) return setError('Use a role name of at least 2 characters.')
     setBusy(true)
     setError('')
     try {
@@ -91,199 +87,133 @@ function RoleDialog({ role, catalog, onClose, onSaved }: {
   return (
     <FormDialog
       id="role-form"
-      title={readOnly ? `${role?.name} permissions` : role ? `Edit ${role.name}` : 'Create role'}
-      description={readOnly ? 'Built-in roles are managed by Constellarr and cannot be changed.' : 'Roles bundle permissions that can be assigned to accounts.'}
+      title={role ? roleName(role.name) : 'New role'}
+      description={readOnly ? 'Built-in roles cannot be changed.' : undefined}
       size="md"
       busy={busy}
       error={error}
-      submitLabel={role ? 'Save role' : 'Create role'}
-      busyLabel="Saving…"
+      submitLabel={role ? 'Save' : 'Create role'}
       readOnly={readOnly}
+      footerStart={role && !readOnly && (
+        <ConfirmDialog
+          trigger={<Button type="button" variant="ghost" className="text-destructive hover:text-destructive">Delete role</Button>}
+          title={`Delete ${roleName(role.name)}?`}
+          description="Accounts that use this role must be moved to another role first."
+          confirmLabel="Delete"
+          onConfirm={async () => {
+            await authApi.deleteRole(role.id)
+            onDeleted(role)
+          }}
+        />
+      )}
       onSubmit={submit}
       onClose={onClose}
     >
-      <Field label="Name" htmlFor="role-name">
-        <Input id="role-name" value={name} disabled={readOnly} onChange={event => setName(event.target.value)} required />
-      </Field>
-      <div className="space-y-2">
-        <div className="flex items-baseline justify-between gap-3">
-          <p className="text-[13px] font-semibold text-foreground/90">Permissions</p>
-          <p className="text-xs text-muted-foreground tabular-nums">{permissions.length} selected</p>
-        </div>
-        <PermissionPicker catalog={catalog} selected={permissions} readOnly={readOnly} onChange={setPermissions} />
-      </div>
+      {!readOnly && (
+        <Field label="Name" htmlFor="role-name" className="sm:max-w-xs">
+          <Input id="role-name" value={name} autoFocus={!role} onChange={event => setName(event.target.value)} />
+        </Field>
+      )}
+      <Permissions catalog={catalog} selected={permissions} readOnly={readOnly} onChange={setPermissions} />
     </FormDialog>
   )
 }
 
 function RoleMatrix({ roles, catalog }: { roles: Role[]; catalog: string[] }) {
-  const keys = [...catalog, ...roles.flatMap(role => role.permissions).filter(key => !catalog.includes(key))]
+  const keys = [...new Set([...catalog, ...roles.flatMap(role => role.permissions)])]
   return (
-    <div className="well overflow-x-auto">
-      <table className="w-full min-w-[34rem] border-collapse text-[13px]">
-        <thead>
-          <tr className="text-left text-muted-foreground">
-            <th scope="col" className="sticky left-0 z-10 bg-inset px-4 py-2.5 font-semibold">Permission</th>
-            {roles.map(role => <th key={role.id} scope="col" className="px-3 py-2.5 text-center font-semibold whitespace-nowrap">{role.name}</th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {permissionGroups([...new Set(keys)]).map(([group, groupKeys]) => (
-            <Fragment key={group}>
-              <tr>
-                <th scope="rowgroup" colSpan={roles.length + 1} className="eyebrow border-t border-border bg-white/[0.025] px-4 py-1.5 text-left">{group}</th>
-              </tr>
-              {groupKeys.map(key => (
-                <tr key={key} className="border-t border-border">
-                  <th scope="row" className="sticky left-0 bg-inset px-4 py-2 text-left font-normal">{actionLabel(key)}</th>
-                  {roles.map(role => (
-                    <td key={role.id} className="px-3 py-2 text-center">
-                      {role.permissions.includes(key)
-                        ? <CheckIcon aria-label="Granted" className="mx-auto size-4 text-primary" />
-                        : <span aria-label="Not granted" className="text-faint-foreground">–</span>}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Table className="min-w-[30rem]">
+      <TableHead>
+        <tr>
+          <TableHeader>Permission</TableHeader>
+          {roles.map(role => <TableHeader key={role.id} className="text-center">{roleName(role.name)}</TableHeader>)}
+        </tr>
+      </TableHead>
+      <tbody>
+        {permissionGroups(keys).map(([group, groupKeys]) => (
+          <Fragment key={group}>
+            <tr>
+              <th scope="rowgroup" colSpan={roles.length + 1} className="pt-4 pb-1 text-left text-xs font-medium text-muted-foreground">{group}</th>
+            </tr>
+            {groupKeys.map(key => (
+              <TableRow key={key}>
+                <TableCell>{actionLabel(key)}</TableCell>
+                {roles.map(role => (
+                  <TableCell key={role.id} className="text-center">
+                    {role.permissions.includes(key)
+                      ? <CheckIcon aria-label="Granted" className="mx-auto size-4" />
+                      : <MinusIcon aria-label="Not granted" className="mx-auto size-4 text-faint-foreground/60" />}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </Fragment>
+        ))}
+      </tbody>
+    </Table>
   )
 }
 
 export function UsersRoles() {
-  const [roles, setRoles] = useState<Role[] | null>(null)
-  const [catalog, setCatalog] = useState<string[]>([])
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  const [editing, setEditing] = useState<Role | null>(null)
-  const [creating, setCreating] = useState(false)
+  const { data, setData, error, retry } = useLoad(loadRoles)
+  const [editing, setEditing] = useState<Role | 'new' | null>(null)
+  const [roles, catalog] = data ?? [null, []]
+  const { list: listRef, fallback: fallbackRef, removing } = useRowFocus(roles)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    let active = true
-    void Promise.all([authApi.listRoles(controller.signal), authApi.listPermissions(controller.signal)])
-      .then(([roleList, permissions]) => {
-        if (!active) return
-        setRoles(roleList)
-        setCatalog(permissions)
-      })
-      .catch(cause => {
-        if (active && !controller.signal.aborted) setError(errorMessage(cause))
-      })
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [attempt])
-
-  function replaceRole(updated: Role, created: boolean) {
-    setRoles(list => (created ? [...(list ?? []), updated] : list?.map(role => (role.id === updated.id ? updated : role)) ?? null))
-    setEditing(null)
-    setCreating(false)
-    setNotice(created ? `Role ${updated.name} created.` : `Role ${updated.name} updated.`)
-  }
-
-  function startCreate() {
-    setNotice('')
-    setCreating(true)
+  function apply(next: (list: Role[]) => Role[]) {
+    setData(current => (current ? [next(current[0]), current[1]] : current))
   }
 
   return (
     <div className="space-y-4">
       <Toolbar className="justify-between">
-        <p className="text-[13px] text-muted-foreground">Built-in roles are managed by Constellarr. Create custom roles for other access levels.</p>
-        <Button onClick={startCreate} disabled={catalog.length === 0}>
+        <p className="figures text-[13px] text-muted-foreground">{roles ? `${roles.length} roles` : ''}</p>
+        <Button ref={fallbackRef} size="sm" onClick={() => setEditing('new')} disabled={!data}>
           <PlusIcon data-icon="inline-start" />
-          Create role
+          New role
         </Button>
       </Toolbar>
 
-      {notice && <Callout tone="success">{notice}</Callout>}
-      {error && (
-        <ErrorNote
-          onRetry={() => {
-            setError('')
-            setNotice('')
-            setAttempt(value => value + 1)
-          }}
-        >
-          {error}
-        </ErrorNote>
-      )}
-      {!roles && !error && <LoadingRows label="Loading roles…" />}
-      {roles && roles.length === 0 && (
-        <EmptyState
-          icon={ShieldPlusIcon}
-          title="No roles"
-          description="Create a role to describe an access level."
-          action={<Button onClick={startCreate} disabled={catalog.length === 0}>Create role</Button>}
-        />
-      )}
+      {error && <ErrorNote onRetry={retry}>{error}</ErrorNote>}
+      {!roles && !error && <SkeletonRows rows={4} label="Loading roles" />}
 
       {roles && roles.length > 0 && (
         <>
-          <Card className="gap-0 py-0">
-            <ul className="divide-y divide-border">
-              {roles.map(role => (
-                <li key={role.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
-                  <IconTile icon={role.builtin ? ShieldCheckIcon : ShieldIcon} className="size-10 rounded-xl" />
-                  <div className="min-w-0 flex-1 basis-56">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-semibold">{role.name}</p>
-                      <Badge variant={role.builtin ? 'secondary' : 'outline'}>{role.builtin ? 'Built-in' : 'Custom'}</Badge>
-                    </div>
-                    <p className="mt-1 truncate text-xs text-muted-foreground">
-                      {role.permissions.length} {role.permissions.length === 1 ? 'permission' : 'permissions'}
-                      {role.permissions.length > 0 && ` · ${permissionGroups(role.permissions).map(([group]) => group).join(', ')}`}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setNotice('')
-                        setEditing(role)
-                      }}
-                      disabled={catalog.length === 0}
-                    >
-                      {role.builtin ? 'View' : 'Edit'}
-                    </Button>
-                    {!role.builtin && (
-                      <Confirm
-                        trigger={
-                          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
-                            Delete
-                          </Button>
-                        }
-                        title="Delete role"
-                        description={`Delete ${role.name}? Accounts using it must be reassigned first.`}
-                        confirmLabel="Delete role"
-                        onConfirm={async () => {
-                          await authApi.deleteRole(role.id)
-                          setRoles(list => list?.filter(item => item.id !== role.id) ?? null)
-                          setNotice(`Role ${role.name} deleted.`)
-                        }}
-                      />
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Card>
-          <Disclosure title="Compare roles" description="Which permissions each role grants, grouped by area.">
+          <List ref={listRef}>
+            {roles.map(role => (
+              <ListRow
+                key={role.id}
+                title={roleName(role.name)}
+                subtitle={`${role.builtin ? 'Built-in' : 'Custom'} · ${role.permissions.length} ${role.permissions.length === 1 ? 'permission' : 'permissions'}${role.permissions.length ? ` · ${[...new Set(role.permissions.map(permissionGroup))].join(', ')}` : ''}`}
+                chevron
+                onClick={() => setEditing(role)}
+              />
+            ))}
+          </List>
+          <Disclosure title="Compare roles">
             <RoleMatrix roles={roles} catalog={catalog} />
           </Disclosure>
         </>
       )}
 
-      {creating && <RoleDialog role={null} catalog={catalog} onClose={() => setCreating(false)} onSaved={replaceRole} />}
       {editing && (
-        <RoleDialog key={editing.id} role={editing} catalog={catalog} onClose={() => setEditing(null)} onSaved={replaceRole} />
+        <RoleDialog
+          key={editing === 'new' ? 'new' : editing.id}
+          role={editing === 'new' ? null : editing}
+          catalog={catalog}
+          onClose={() => setEditing(null)}
+          onSaved={(saved, created) => {
+            apply(list => (created ? [...list, saved] : list.map(item => (item.id === saved.id ? saved : item))))
+            setEditing(null)
+            toast(created ? `Role ${roleName(saved.name)} created` : `Role ${roleName(saved.name)} saved`, { tone: 'success' })
+          }}
+          onDeleted={deleted => {
+            removing(roles?.findIndex(item => item.id === deleted.id) ?? 0)
+            apply(list => list.filter(item => item.id !== deleted.id))
+            setEditing(null)
+            toast(`Role ${roleName(deleted.name)} deleted`)
+          }}
+        />
       )}
     </div>
   )

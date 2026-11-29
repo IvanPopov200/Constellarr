@@ -1,144 +1,100 @@
 import { useState } from 'react'
-import { InfoIcon, PauseIcon, PlayIcon, RotateCwIcon, Trash2Icon, XIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { QueueRow, ReleaseName, RowButton, RowConfirm, RowError } from '@/components/download-row'
-import { api } from '@/lib/api'
+import { PauseIcon, PlayIcon, RotateCwIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { CheckboxInput } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
+import { toast } from '@/components/ui/toast'
+import { ReleaseName, RowAction, StageMeta, TransferRow } from '@/components/download-row'
 import { formatBytes } from '@/lib/format'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
-import {
-  displayStatus,
-  formatETA,
-  formatRate,
-  formatRatio,
-  isExtracting,
-  progressPercent,
-  stageStyles,
-  statusLabels,
-} from '@/components/torrents-shared'
+import { holdFocus, useRowAction } from '@/lib/use-downloads'
+import { displayStatus, isFinishedTorrent, progressPercent, stageTones, statusLabels, torrentError, torrentName, torrentParts } from '@/components/torrents-shared'
 
-type Props = {
-  job: TorrentJob
-  busy: boolean
-  canWrite: boolean
-  onAction: (action: (id: string) => Promise<unknown>) => void
-  onOpen: (id: string) => void
-}
+type ActionsProps = { job: TorrentJob; labelled?: boolean; onChanged: (job: TorrentJob) => void; onRemoved: (id: string) => void }
 
-type Confirmation = 'cancel' | 'remove'
-
-const plural = (value: number, noun: string) => `${value.toLocaleString()} ${noun}${value === 1 ? '' : 's'}`
-
-export function TorrentQueueRow({ job, busy, canWrite, onAction, onOpen }: Props) {
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
-
-  const name = job.name || job.title || job.infoHash
-  const status = displayStatus(job)
-  const stage = stageStyles[status]
-  const extractionFailed = job.processing?.state === 'failed'
-  const finished = job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled'
-  const paused = job.status === 'paused'
-  const downloading = job.status === 'downloading'
-  const rate = downloading && job.downloadRate > 0 ? `↓ ${formatRate(job.downloadRate)}` : job.uploadRate > 0 ? `↑ ${formatRate(job.uploadRate)}` : null
-  const started = job.ratio > 0 || job.uploaded > 0 || job.status === 'seeding'
-  const details = [
-    started && `Ratio ${formatRatio(job.ratio)}`,
-    job.uploaded > 0 && `${formatBytes(job.uploaded)} uploaded`,
-    (job.peers > 0 || job.seeds > 0) && `${plural(job.peers, 'peer')}, ${plural(job.seeds, 'seed')}`,
-    job.status === 'seeding' && `seeding ${Math.round(job.seedingElapsedSeconds / 60)}m`,
-  ].filter(Boolean)
-
-  const confirmAction = (files: boolean) => {
-    const action = confirmation
-    setConfirmation(null)
-    if (action === 'cancel') onAction((id) => api.cancelDownload(id))
-    else if (action === 'remove') onAction((id) => torrentsApi.remove(id, files))
+// Pause, resume, retry, cancel and remove with their confirmations: icons in rows, labelled buttons in the detail sheet.
+export function TorrentActions({ job, labelled, onChanged, onRemoved }: ActionsProps) {
+  const [pending, run] = useRowAction(job.id)
+  const [deleteFiles, setDeleteFiles] = useState(false)
+  const name = torrentName(job)
+  const finished = isFinishedTorrent(job)
+  const stopped = job.status === 'failed' || job.status === 'cancelled'
+  const act = (action: string, call: (id: string) => Promise<TorrentJob>, done?: string) => void run(action, async () => onChanged(await call(job.id)), done)
+  const confirmed = async (call: () => Promise<unknown>, done: string) => {
+    const restore = holdFocus(job.id)
+    await call()
+    toast(done)
+    restore()
   }
 
   return (
-    <QueueRow
-      title={
-        <button
-          type="button"
-          onClick={() => onOpen(job.id)}
-          className="rounded-sm text-left underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60"
-        >
-          <ReleaseName text={name} />
-        </button>
+    <>
+      {job.processing?.state === 'failed' && (
+        <RowAction label="Retry import" icon={RotateCwIcon} labelled={labelled} busy={pending === 'import'} onClick={() => act('import', torrentsApi.resume, 'Import queued again')} />
+      )}
+      {stopped && <RowAction label="Retry" icon={RotateCwIcon} labelled={labelled} busy={pending === 'retry'} onClick={() => act('retry', torrentsApi.resume, 'Download queued again')} />}
+      {job.status === 'paused' && <RowAction label="Resume" icon={PlayIcon} labelled={labelled} busy={pending === 'resume'} onClick={() => act('resume', torrentsApi.resume)} />}
+      {!finished && job.status !== 'paused' && <RowAction label="Pause" icon={PauseIcon} labelled={labelled} busy={pending === 'pause'} onClick={() => act('pause', torrentsApi.pause)} />}
+      {!finished && job.status !== 'seeding' ? (
+        <ConfirmDialog
+          trigger={<RowAction label="Cancel download" icon={XIcon} tone="destructive" labelled={labelled} disabled={pending !== null} />}
+          title="Cancel this download?"
+          description="It stops and stays in the list. Downloaded pieces are kept, so Retry picks up where it stopped."
+          confirmLabel="Cancel download"
+          onConfirm={() => confirmed(async () => onChanged(await torrentsApi.cancel(job.id)), 'Download cancelled')}
+        />
+      ) : (
+        <ConfirmDialog
+          trigger={<RowAction label="Remove" icon={Trash2Icon} tone="destructive" labelled={labelled} disabled={pending !== null} onClick={() => setDeleteFiles(false)} />}
+          title="Remove this torrent?"
+          description={
+            <>
+              {name} leaves the list{job.status === 'seeding' && ' and stops seeding'}.
+              <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-foreground">
+                <CheckboxInput checked={deleteFiles} onChange={(event) => setDeleteFiles(event.target.checked)} />
+                Also delete the downloaded files
+              </label>
+            </>
+          }
+          confirmLabel={deleteFiles ? 'Remove and delete' : 'Remove'}
+          onConfirm={() =>
+            confirmed(async () => {
+              await torrentsApi.remove(job.id, deleteFiles)
+              onRemoved(job.id)
+            }, deleteFiles ? 'Torrent and files removed' : 'Torrent removed')
+          }
+        />
+      )}
+    </>
+  )
+}
+
+export function TorrentQueueRow({ job, canWrite, inHistory, onOpen, onChanged, onRemoved }: { job: TorrentJob; canWrite: boolean; inHistory?: boolean; onOpen: (id: string) => void; onChanged: (job: TorrentJob) => void; onRemoved: (id: string) => void }) {
+  const name = torrentName(job)
+  const status = displayStatus(job)
+  const tone = stageTones[status]
+  const running = !isFinishedTorrent(job) && status !== 'seeding'
+  const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
+
+  return (
+    <TransferRow
+      id={job.id}
+      label={name}
+      title={<ReleaseName text={name} />}
+      meta={<StageMeta stage={inHistory && status === 'completed' ? undefined : statusLabels[status]} tone={tone} parts={[...torrentParts(job), job.private && 'private']} />}
+      figure={
+        (status === 'downloading' || status === 'paused') && size ? (
+          <>
+            <span className="max-sm:hidden">{formatBytes(job.bytesDone)} of </span>
+            {size}
+          </>
+        ) : (
+          size
+        )
       }
-      sub={
-        <>
-          {details.length > 0 && <span>{details.join(' · ')}</span>}
-          {isExtracting(job) && <span className="text-info">Preparing for import; the originals keep seeding</span>}
-          {job.private && <Badge variant="outline">Private</Badge>}
-        </>
-      }
-      status={<Badge variant={stage.badge}>{statusLabels[status]}</Badge>}
-      progress={{ value: job.status === 'metadata' ? null : progressPercent(job), label: `${name} progress`, tone: stage.bar }}
-      speed={rate}
-      eta={downloading && job.etaSeconds > 0 ? formatETA(job.etaSeconds) : null}
-      size={
-        job.bytesTotal > 0
-          ? job.bytesDone <= 0 || job.bytesDone >= job.bytesTotal
-            ? formatBytes(job.bytesTotal)
-            : `${formatBytes(job.bytesDone)} of ${formatBytes(job.bytesTotal)}`
-          : null
-      }
-      actions={
-        <>
-          {canWrite && extractionFailed && (
-            <RowButton label="Retry import" icon={RotateCwIcon} disabled={busy} onClick={() => onAction((id) => torrentsApi.resume(id))} />
-          )}
-          {canWrite && paused && <RowButton label="Resume" icon={PlayIcon} disabled={busy} onClick={() => onAction((id) => torrentsApi.resume(id))} />}
-          {canWrite && !paused && !finished && <RowButton label="Pause" icon={PauseIcon} disabled={busy} onClick={() => onAction((id) => torrentsApi.pause(id))} />}
-          {canWrite && !finished && <RowButton label="Cancel download" icon={XIcon} disabled={busy} onClick={() => setConfirmation('cancel')} />}
-          {canWrite && <RowButton label="Remove" icon={Trash2Icon} destructive disabled={busy} onClick={() => setConfirmation('remove')} />}
-          <RowButton label="Torrent details" icon={InfoIcon} onClick={() => onOpen(job.id)} />
-        </>
-      }
-      notices={
-        <>
-          {job.error && <RowError>{job.error}</RowError>}
-          {extractionFailed && <RowError>{job.processing?.error || 'The download could not be prepared for import.'}</RowError>}
-          {confirmation === 'cancel' && (
-            <RowConfirm
-              label="Confirm: cancel download"
-              actions={
-                <>
-                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => confirmAction(false)}>
-                    Cancel download
-                  </Button>
-                  <Button size="sm" variant="ghost" autoFocus disabled={busy} onClick={() => setConfirmation(null)}>
-                    Keep it
-                  </Button>
-                </>
-              }
-            >
-              Cancel this download? The data downloaded so far stays in the cache; nothing is deleted.
-            </RowConfirm>
-          )}
-          {confirmation === 'remove' && (
-            <RowConfirm
-              label="Confirm: remove torrent"
-              actions={
-                <>
-                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => confirmAction(false)}>
-                    Remove from queue
-                  </Button>
-                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => confirmAction(true)}>
-                    Remove and delete files
-                  </Button>
-                  <Button size="sm" variant="ghost" autoFocus disabled={busy} onClick={() => setConfirmation(null)}>
-                    Keep it
-                  </Button>
-                </>
-              }
-            >
-              Remove “{name}” from the queue? You can keep the downloaded files on disk or delete them too, which cannot be undone.
-            </RowConfirm>
-          )}
-        </>
-      }
+      progress={running ? { value: status === 'metadata' || status === 'extracting' ? null : progressPercent(job), tone: tone === 'live' ? 'primary' : 'muted' } : undefined}
+      notice={torrentError(job)}
+      onOpen={() => onOpen(job.id)}
+      actions={canWrite && <TorrentActions job={job} onChanged={onChanged} onRemoved={onRemoved} />}
     />
   )
 }

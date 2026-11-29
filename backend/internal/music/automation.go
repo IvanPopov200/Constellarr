@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 )
 
 const (
@@ -216,17 +218,14 @@ func (s *Service) syncFeed(ctx context.Context, cfg Config, force bool, result *
 	if len(albums) == 0 {
 		return nil
 	}
-	client, err := s.indexer()
-	if err != nil {
-		return err
-	}
 	if err := s.Store.RecordTask(ctx, "rss"); err != nil {
 		return err
 	}
-	feed, err := client.Feed(ctx)
+	items, err := s.Downloads.RSSMusic(ctx)
 	if err != nil {
 		return err
 	}
+	feed := usenetReleases(items)
 	for _, album := range albums {
 		if result.Queued >= maxScheduledSearches || ctx.Err() != nil {
 			break
@@ -250,7 +249,7 @@ func (s *Service) syncFeed(ctx context.Context, cfg Config, force bool, result *
 			if !release.Decision.Allowed {
 				continue
 			}
-			if _, err := s.Grab(ctx, album.ID, release.ID, false); err == nil {
+			if _, err := s.grab(ctx, album.ID, release.ID, &release, false); err == nil {
 				result.Queued++
 				break
 			} else if !errors.Is(err, ErrConflict) {
@@ -293,7 +292,7 @@ func (s *Service) runScheduledSearches(ctx context.Context, cfg Config, force bo
 			if !release.Decision.Allowed {
 				continue
 			}
-			if _, err := s.Grab(ctx, album.ID, release.ID, false); err == nil {
+			if _, err := s.grab(ctx, album.ID, release.ID, &release, false); err == nil {
 				result.Queued++
 			} else if !errors.Is(err, ErrConflict) {
 				_ = s.Store.Block(ctx, album.ID, release.ID)
@@ -310,9 +309,21 @@ func (s *Service) candidates(ctx context.Context, cfg Config) ([]Album, error) {
 	if err != nil {
 		return nil, err
 	}
+	heldByMigration, err := holds.Held(ctx, s.Store.pool, holds.Artist)
+	if err != nil {
+		return nil, err
+	}
+	artists, err := s.Store.Artists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held := map[string]bool{}
+	for _, artist := range artists {
+		held[artist.ID] = heldByMigration[artist.MusicBrainzID]
+	}
 	wanted := make([]Album, 0, 16)
 	for _, album := range albums {
-		if !album.Monitored || album.Status == "downloading" {
+		if !album.Monitored || album.Status == "downloading" || held[album.ArtistID] {
 			continue
 		}
 		profile, _ := profileByID(cfg, album.ProfileID)

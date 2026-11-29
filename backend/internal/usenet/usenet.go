@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/javi11/nntppool/v5"
@@ -22,18 +24,30 @@ const (
 	providerAttemptTimeout = 25 * time.Second
 	providerStallTimeout   = 25 * time.Second
 	testTimeout            = 30 * time.Second
-	MaxFallbackHosts       = 8
+	MaxConnections         = 100
 )
 
+// Server is one news server account. Backup accounts get no connections of their own and only serve articles the primaries lack.
+type Server struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	TLS         bool   `json:"tls"`
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	Connections int    `json:"connections"`
+	Backup      bool   `json:"backup"`
+	Enabled     bool   `json:"enabled"`
+}
+
 type Config struct {
-	Host          string
-	Port          int
-	Username      string
-	Password      string
-	Connections   int
-	FallbackHosts []string
+	// Servers are in priority order; missing articles fall through them in that order.
+	Servers []Server
 	// Limiter is shared runtime state and is never persisted in connection settings.
 	Limiter *rate.Limiter
+	// Preflight runs with the NZB's total size before the transfer and before assembly; an error stops the download.
+	Preflight func(totalBytes int64) error
 }
 
 type Progress struct {
@@ -42,6 +56,8 @@ type Progress struct {
 	CompletedSegments int
 	TotalSegments     int
 	MissingSegments   int
+	// BytesPerSecond is the recent network speed of this transfer.
+	BytesPerSecond int64
 }
 
 type Result struct {
@@ -56,21 +72,27 @@ func tlsConfigFor(host string) *tls.Config {
 	return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: tlsRootCAs}
 }
 
-// Connectivity checks ignore the transfer policy so a pause cannot make them wait.
-func Test(ctx context.Context, cfg Config) error {
-	cfg.Limiter = nil
-	hosts, err := cfg.hosts()
-	if err != nil {
+// Test logs in to one server; it ignores the transfer policy so a pause cannot make it wait.
+func Test(ctx context.Context, server Server) error {
+	if err := server.Validate(); err != nil {
 		return err
 	}
-	for _, host := range hosts {
-		provider := providerFor(host, cfg)
-		tctx, cancel := context.WithTimeout(ctx, testTimeout)
-		res := nntppool.TestProvider(tctx, provider)
-		cancel()
-		if res.Err != nil {
-			return fmt.Errorf("usenet: %s: %w", host, sanitizeProviderError("", res.Err))
+	tctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	provider := providerFor(server, nil, nil)
+	provider.Factory = func(ctx context.Context) (net.Conn, error) {
+		conn, err := dial(ctx, server)
+		if err == nil {
+			// nntppool reads the greeting with no deadline, and a TLS port sent plain text never speaks, so the test's end closes the socket.
+			context.AfterFunc(tctx, func() { _ = conn.Close() })
 		}
+		return conn, err
+	}
+	if res := nntppool.TestProvider(tctx, provider); res.Err != nil {
+		if tctx.Err() != nil {
+			return fmt.Errorf("usenet: %s: the server did not answer (check the TLS setting and port)", server.Host)
+		}
+		return fmt.Errorf("usenet: %s: %w", server.Host, sanitizeProviderError("", res.Err))
 	}
 	return nil
 }
@@ -80,9 +102,13 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if err != nil {
 		return Result{}, fmt.Errorf("usenet: %w", err)
 	}
-	hosts, err := cfg.hosts()
+	servers, primaries, err := cfg.active()
 	if err != nil {
 		return Result{}, err
+	}
+	hosts := make([]string, len(servers))
+	for i, server := range servers {
+		hosts[i] = server.Host
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("usenet: create download dir: %w", err)
@@ -94,40 +120,53 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 
 	state := &progressState{}
 	wanted := make(map[string]struct{})
-	var tasks []segmentTask
 	for i := range files {
 		for _, s := range files[i].segments {
-			state.totalBytes += s.bytes
-			state.totalSegments++
-			tasks = append(tasks, segmentTask{file: i, messageID: s.messageID, number: s.number})
 			wanted[s.messageID] = struct{}{}
 		}
 	}
+	cached := loadCachedSegments(partsDir, wanted)
+	states := make([]*fileState, len(files))
+	var tasks []segmentTask
+	for i := range files {
+		states[i] = &fileState{index: i, nzb: &files[i]}
+		for _, s := range files[i].segments {
+			state.totalBytes += s.bytes
+			state.totalSegments++
+			task := segmentTask{file: i, messageID: s.messageID, number: s.number}
+			// Verified parts from an earlier run count before the first report, so a resumed job never shows 0%.
+			if part, ok := cached[s.messageID]; ok && task.matches(part) && states[i].accept(part) == nil {
+				state.completed++
+				state.downloaded += part.PartSize
+				continue
+			}
+			tasks = append(tasks, task)
+		}
+	}
 	emit(onProgress, state.snapshot())
+	if err := preflight(cfg, state.totalBytes); err != nil {
+		return Result{}, err
+	}
 
 	jobCtx, jobCancel := context.WithCancel(ctx)
 	defer jobCancel()
-	clients, err := newClients(jobCtx, cfg, hosts)
+	speed := &meter{}
+	clients, err := newClients(jobCtx, servers, cfg.Limiter, &speed.paid)
 	if err != nil {
 		return Result{}, err
 	}
 	defer closeClients(clients)
 
-	cached := loadCachedSegments(partsDir, wanted)
-	states := make([]*fileState, len(files))
-	for i := range files {
-		states[i] = &fileState{index: i, nzb: &files[i]}
-	}
-
 	taskCh := make(chan segmentTask)
 	resultCh := make(chan segmentResult)
 	var wg sync.WaitGroup
-	for i := 0; i < connectionCount(cfg); i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			worker(jobCtx, clients, cfg.Limiter, partsDir, cached, taskCh, resultCh)
-		}()
+	// Each primary gets workers for its own connections; a worker asks its own server first, then the rest in priority order.
+	for i := range primaries {
+		order := append([]*nntppool.Client{clients[i]}, clients[:i]...)
+		order = append(order, clients[i+1:]...)
+		for range connectionCount(servers[i]) {
+			wg.Go(func() { worker(jobCtx, order, cfg.Limiter, partsDir, taskCh, resultCh) })
+		}
 	}
 	go func() {
 		defer close(taskCh)
@@ -149,7 +188,25 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		damagedErr error
 		fatal      error
 	)
-	for res := range resultCh {
+	// Finished segments are too coarse to time a transfer under a low cap, so the speed comes from the bytes the limiter let through.
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+transfer:
+	for {
+		var res segmentResult
+		select {
+		case <-ticker.C:
+			if bytes := speed.rate(time.Now()); bytes != state.speed {
+				state.speed = bytes
+				emit(onProgress, state.snapshot())
+			}
+			continue
+		case result, ok := <-resultCh:
+			if !ok {
+				break transfer
+			}
+			res = result
+		}
 		st := states[res.task.file]
 		if res.err != nil {
 			if res.hard {
@@ -198,6 +255,9 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		return Result{MissingSegments: state.missing}, fmt.Errorf("usenet: none of the %d segments could be downloaded", state.totalSegments)
 	}
 
+	if err := preflight(cfg, state.totalBytes); err != nil {
+		return Result{MissingSegments: state.missing}, err
+	}
 	result, err := assembleAll(dir, partsDir, states, state)
 	if err != nil {
 		return result, err
@@ -206,6 +266,13 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		return result, fmt.Errorf("usenet: %d of %d segments failed: %w", state.missing, state.totalSegments, providerErr(hosts, hardErr))
 	}
 	return result, nil
+}
+
+func preflight(cfg Config, totalBytes int64) error {
+	if cfg.Preflight == nil {
+		return nil
+	}
+	return cfg.Preflight(totalBytes)
 }
 
 func assembleAll(dir, partsDir string, states []*fileState, state *progressState) (Result, error) {
@@ -225,6 +292,9 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 		}
 		names[key] = st.index
 		path, err := assembleFile(dir, partsDir, st)
+		if errors.Is(err, syscall.ENOSPC) {
+			return result, fmt.Errorf("usenet: assemble %q: %w", st.name, err)
+		}
 		if err != nil {
 			failed = append(failed, st.name)
 			reasons = append(reasons, err.Error())
@@ -239,11 +309,11 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 	return result, nil
 }
 
-// newClients gives each host its own lazy single-provider pool so configured host order is enforced here.
-func newClients(ctx context.Context, cfg Config, hosts []string) ([]*nntppool.Client, error) {
-	clients := make([]*nntppool.Client, 0, len(hosts))
-	for _, host := range hosts {
-		client, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(host, cfg)}, nntppool.WithStatProbe(false))
+// newClients gives each server its own lazy single-provider pool so priority order is enforced here.
+func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter, paid *atomic.Int64) ([]*nntppool.Client, error) {
+	clients := make([]*nntppool.Client, 0, len(servers))
+	for _, server := range servers {
+		client, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter, paid)}, nntppool.WithStatProbe(false))
 		if err != nil {
 			closeClients(clients)
 			return nil, fmt.Errorf("usenet: %w", err)
@@ -259,82 +329,100 @@ func closeClients(clients []*nntppool.Client) {
 	}
 }
 
-func providerFor(host string, cfg Config) nntppool.Provider {
+func providerFor(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntppool.Provider {
 	provider := nntppool.Provider{
-		Name:           host,
-		Host:           net.JoinHostPort(host, strconv.Itoa(cfg.Port)),
-		TLSConfig:      tlsConfigFor(host),
-		Auth:           nntppool.Auth{Username: cfg.Username, Password: cfg.Password},
-		Connections:    connectionCount(cfg),
+		Name:           server.Host,
+		Host:           net.JoinHostPort(server.Host, strconv.Itoa(server.Port)),
+		Auth:           nntppool.Auth{Username: server.Username, Password: server.Password},
+		Connections:    connectionCount(server),
 		SkipPing:       true,
 		AttemptTimeout: providerAttemptTimeout,
 		StallTimeout:   providerStallTimeout,
 		UserAgent:      "Constellarr",
 	}
-	if cfg.Limiter != nil {
+	if server.TLS {
+		provider.TLSConfig = tlsConfigFor(server.Host)
+	}
+	if limiter != nil {
 		// Queue and token waits use no short wall-clock budget; socket stalls remain bounded.
 		provider.AttemptTimeout = 365 * 24 * time.Hour
-		provider.Factory = dialFactory(host, cfg)
+		provider.Factory = dialFactory(server, limiter, paid)
 	}
 	return provider
 }
 
-// dialFactory returns a verified-TLS dialer that routes reads through the shared transfer limiter.
-func dialFactory(host string, cfg Config) nntppool.ConnFactory {
-	address := net.JoinHostPort(host, strconv.Itoa(cfg.Port))
-	limiter := cfg.Limiter
+// dialFactory returns a dialer, verified-TLS when enabled, that routes reads through the shared transfer limiter and counts them in paid.
+func dialFactory(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntppool.ConnFactory {
 	return func(ctx context.Context) (net.Conn, error) {
-		// Bound dial and handshake so a silent server cannot pin a connection slot forever.
-		dialCtx, cancel := context.WithTimeout(ctx, providerAttemptTimeout)
-		defer cancel()
-		raw, err := (&net.Dialer{Timeout: providerAttemptTimeout}).DialContext(dialCtx, "tcp", address)
+		conn, err := dial(ctx, server)
 		if err != nil {
 			return nil, err
 		}
-		conn := tls.Client(raw, tlsConfigFor(host))
-		if err := conn.HandshakeContext(dialCtx); err != nil {
-			_ = raw.Close()
-			return nil, err
-		}
-		return newLimitedConn(ctx, conn, limiter), nil
+		limited := newLimitedConn(ctx, conn, limiter)
+		limited.paid = paid
+		return limited, nil
 	}
 }
 
-func connectionCount(cfg Config) int {
-	if cfg.Connections < 1 {
-		return 1
+// dial connects with verified TLS when enabled, bounding dial and handshake so a silent server cannot pin a slot forever.
+func dial(ctx context.Context, server Server) (net.Conn, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, providerAttemptTimeout)
+	defer cancel()
+	raw, err := (&net.Dialer{Timeout: providerAttemptTimeout}).DialContext(dialCtx, "tcp", net.JoinHostPort(server.Host, strconv.Itoa(server.Port)))
+	if err != nil || !server.TLS {
+		return raw, err
 	}
-	if cfg.Connections > 32 {
-		return 32
-	}
-	return cfg.Connections
-}
-
-func (c Config) hosts() ([]string, error) {
-	host, err := ValidateHost(c.Host)
-	if err != nil {
+	conn := tls.Client(raw, tlsConfigFor(server.Host))
+	if err := conn.HandshakeContext(dialCtx); err != nil {
+		_ = raw.Close()
 		return nil, err
 	}
-	if c.Port < 1 || c.Port > 65535 {
-		return nil, fmt.Errorf("usenet: port %d is out of range", c.Port)
-	}
-	if c.Username != "" && c.Password == "" {
-		return nil, errors.New("usenet: password is required when a username is set")
-	}
-	hosts := []string{host}
-	seen := map[string]bool{strings.ToLower(host): true}
-	for _, raw := range c.FallbackHosts {
-		fallback, err := ValidateHost(raw)
-		if err != nil || seen[strings.ToLower(fallback)] {
+	return conn, nil
+}
+
+func connectionCount(server Server) int {
+	return min(max(server.Connections, 1), MaxConnections)
+}
+
+// active returns the enabled servers, primaries first, each group in priority order, and how many are primaries.
+func (c Config) active() ([]Server, int, error) {
+	var primaries, backups []Server
+	for _, server := range c.Servers {
+		if !server.Enabled {
 			continue
 		}
-		if len(hosts) > MaxFallbackHosts {
-			return nil, fmt.Errorf("usenet: at most %d fallback hosts are supported", MaxFallbackHosts)
+		if err := server.Validate(); err != nil {
+			return nil, 0, err
 		}
-		seen[strings.ToLower(fallback)] = true
-		hosts = append(hosts, fallback)
+		if server.Backup {
+			backups = append(backups, server)
+		} else {
+			primaries = append(primaries, server)
+		}
 	}
-	return hosts, nil
+	if len(primaries) == 0 && len(backups) > 0 {
+		return nil, 0, errors.New("usenet: every enabled server is a backup; turn one into a primary server")
+	}
+	if len(primaries) == 0 {
+		return nil, 0, errors.New("usenet: no news server is enabled")
+	}
+	return append(primaries, backups...), len(primaries), nil
+}
+
+func (s Server) Validate() error {
+	if _, err := ValidateHost(s.Host); err != nil {
+		return err
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		return fmt.Errorf("usenet: port %d is out of range", s.Port)
+	}
+	if s.Connections < 1 || s.Connections > MaxConnections {
+		return fmt.Errorf("usenet: connections must be between 1 and %d", MaxConnections)
+	}
+	if s.Username != "" && s.Password == "" {
+		return errors.New("usenet: password is required when a username is set")
+	}
+	return nil
 }
 
 func ValidateHost(host string) (string, error) {
@@ -367,6 +455,7 @@ type progressState struct {
 	completed     int
 	totalSegments int
 	missing       int
+	speed         int64
 }
 
 func (p *progressState) snapshot() Progress {
@@ -376,6 +465,7 @@ func (p *progressState) snapshot() Progress {
 		CompletedSegments: p.completed,
 		TotalSegments:     p.totalSegments,
 		MissingSegments:   p.missing,
+		BytesPerSecond:    p.speed,
 	}
 }
 

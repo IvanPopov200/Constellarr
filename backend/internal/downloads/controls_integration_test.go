@@ -119,7 +119,6 @@ func TestManagerPerJobControls(t *testing.T) {
 		"retry completed":  {completed.ID, func() (downloads.Job, error) { return manager.Retry(ctx, completed.ID) }, downloads.ErrConflict},
 		"pause failed":     {failed.ID, func() (downloads.Job, error) { return manager.Pause(ctx, failed.ID) }, downloads.ErrConflict},
 		"resume failed":    {failed.ID, func() (downloads.Job, error) { return manager.Resume(ctx, failed.ID) }, downloads.ErrConflict},
-		"cancel failed":    {failed.ID, func() (downloads.Job, error) { return manager.Cancel(ctx, failed.ID) }, downloads.ErrConflict},
 		"pause missing":    {"missing-job", func() (downloads.Job, error) { return manager.Pause(ctx, "missing-job") }, downloads.ErrNotFound},
 		"resume missing":   {"missing-job", func() (downloads.Job, error) { return manager.Resume(ctx, "missing-job") }, downloads.ErrNotFound},
 		"cancel missing":   {"missing-job", func() (downloads.Job, error) { return manager.Cancel(ctx, "missing-job") }, downloads.ErrNotFound},
@@ -264,7 +263,7 @@ func TestManagerGlobalHoldStopsActiveUsenetJob(t *testing.T) {
 
 	manager, err := downloads.New(ctx, pool, downloads.Config{
 		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: t.TempDir(),
-		Usenet: usenet.Config{Host: "127.0.0.1", Port: port, Username: "user", Password: "secret", Connections: 1},
+		Usenet: usenet.Config{Servers: []usenet.Server{{Host: "127.0.0.1", Port: port, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -305,7 +304,7 @@ func TestManagerCancelStopsActiveUsenetJob(t *testing.T) {
 	directory := t.TempDir()
 	manager, err := downloads.New(ctx, pool, downloads.Config{
 		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: directory,
-		Usenet: usenet.Config{Host: "127.0.0.1", Port: port, Username: "user", Password: "secret", Connections: 1},
+		Usenet: usenet.Config{Servers: []usenet.Server{{Host: "127.0.0.1", Port: port, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}}},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

@@ -273,18 +273,18 @@ func sourceIdentity(name string) (library.EpisodeIdentity, bool) {
 
 // seriesMatches requires a full normalized title match; a differing parsed title is never overridden.
 func seriesMatches(series Series, identity library.EpisodeIdentity, jobTitle string) bool {
-	key := normalizeTVTitle(series.Metadata.Title)
+	key := movies.NormalizeTitle(series.Metadata.Title)
 	if key == "" {
 		return false
 	}
 	if identity.Title != "" {
-		if normalizeTVTitle(identity.Title) != key {
+		if movies.NormalizeTitle(identity.Title) != key {
 			return false
 		}
 		return identity.Year == 0 || series.Metadata.Year == 0 || identity.Year == series.Metadata.Year
 	}
 	parsed, ok := library.ParseEpisode(jobTitle)
-	if !ok || normalizeTVTitle(parsed.Title) != key {
+	if !ok || movies.NormalizeTitle(parsed.Title) != key {
 		return false
 	}
 	return parsed.Year == 0 || series.Metadata.Year == 0 || parsed.Year == series.Metadata.Year
@@ -547,6 +547,7 @@ func (s *Service) importJob(ctx context.Context, cfg Config, series Series, job 
 		}); err != nil {
 			return Series{}, nil, nil, err
 		}
+		s.Downloads.Tidy()
 	}
 	if err := s.patchSeriesError(ctx, series.ID, ""); err != nil {
 		return Series{}, nil, nil, err
@@ -903,7 +904,12 @@ func (s *Service) failAcquisition(ctx context.Context, acquisition Acquisition, 
 	for _, id := range acquisition.EpisodeIDs {
 		_, _ = s.Store.PatchEpisode(ctx, id, map[string]any{"error": message})
 	}
-	_ = s.Store.Event(ctx, acquisition.SeriesID, "", "download-failed", truncate("Download failed: "+message, maxTextRunes))
+	// A single episode's activity shows its failure; a pack records one series event instead of one per episode.
+	episodeID := ""
+	if len(acquisition.EpisodeIDs) == 1 {
+		episodeID = acquisition.EpisodeIDs[0]
+	}
+	_ = s.Store.Event(ctx, acquisition.SeriesID, episodeID, "download-failed", truncate("Download failed: "+message, maxTextRunes))
 	return nil
 }
 
@@ -1143,13 +1149,13 @@ func strictSeriesMatch(seriesList []Series, title string, year int, imdbID strin
 		}
 		return Series{}, false
 	}
-	key := normalizeTVTitle(title)
+	key := movies.NormalizeTitle(title)
 	if key == "" || year <= 0 {
 		return Series{}, false
 	}
 	var matches []Series
 	for _, series := range seriesList {
-		if normalizeTVTitle(series.Metadata.Title) == key && series.Metadata.Year == year {
+		if movies.NormalizeTitle(series.Metadata.Title) == key && series.Metadata.Year == year {
 			matches = append(matches, series)
 		}
 	}
@@ -1164,8 +1170,8 @@ func seriesCandidateMatches(series Series, candidate library.TVCandidate) bool {
 	if imdbID != "" && series.Metadata.IMDbID != "" {
 		return strings.EqualFold(imdbID, series.Metadata.IMDbID)
 	}
-	key := normalizeTVTitle(series.Metadata.Title)
-	if key == "" || normalizeTVTitle(candidate.Title) != key {
+	key := movies.NormalizeTitle(series.Metadata.Title)
+	if key == "" || movies.NormalizeTitle(candidate.Title) != key {
 		return false
 	}
 	return candidate.Year == 0 || series.Metadata.Year == 0 || candidate.Year == series.Metadata.Year
@@ -1212,11 +1218,12 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 	byIMDb := map[string][]string{}
 	byTitleYear := map[string][]string{}
 	byPath := map[string]string{}
+	catalog := movies.CatalogFiles{}
 	for _, series := range seriesList {
 		if imdbID := strings.ToLower(strings.TrimSpace(series.Metadata.IMDbID)); imdbID != "" {
 			byIMDb[imdbID] = append(byIMDb[imdbID], series.ID)
 		}
-		if key := normalizeTVTitle(series.Metadata.Title); key != "" && series.Metadata.Year > 0 {
+		if key := movies.NormalizeTitle(series.Metadata.Title); key != "" && series.Metadata.Year > 0 {
 			byTitleYear[seriesYearKey(key, series.Metadata.Year)] = append(byTitleYear[seriesYearKey(key, series.Metadata.Year)], series.ID)
 		}
 	}
@@ -1224,6 +1231,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 		for _, file := range episode.Files {
 			if file.RootID == root.ID {
 				byPath[file.Path] = episode.SeriesID
+				catalog.Add(root.Path, file.Path, episode.SeriesID)
 			}
 		}
 	}
@@ -1239,14 +1247,18 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 				item.MatchedSeriesID = ids[0]
 			}
 		}
-		if item.MatchedSeriesID == "" && normalizeTVTitle(candidate.Title) != "" && candidate.Year > 0 {
-			if ids := byTitleYear[seriesYearKey(normalizeTVTitle(candidate.Title), candidate.Year)]; len(ids) == 1 {
+		if item.MatchedSeriesID == "" && movies.NormalizeTitle(candidate.Title) != "" && candidate.Year > 0 {
+			if ids := byTitleYear[seriesYearKey(movies.NormalizeTitle(candidate.Title), candidate.Year)]; len(ids) == 1 {
 				item.MatchedSeriesID = ids[0]
 			}
 		}
-		if owner, ok := byPath[candidate.Path]; ok {
+		owner, ok := byPath[candidate.Path]
+		if !ok {
+			owner, ok = catalog.Owner(ctx, root.Path, candidate.Path, candidate.Size, false)
+		}
+		if ok {
 			item.MatchedSeriesID = owner
-			item.Error = "file is already in the library"
+			item.InLibrary = true
 		}
 		results = append(results, item)
 	}
@@ -1343,6 +1355,17 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Series, error)
 			ids = append(ids, episode.ID)
 			needed[episode.ID] = true
 		}
+		catalog := movies.CatalogFiles{}
+		for _, episode := range episodes {
+			for _, file := range tvUsableFiles(episode.Files) {
+				if root, ok := rootFor(cfg, file.RootID); ok {
+					catalog.Add(root.Path, file.Path, episode.ID)
+				}
+			}
+		}
+		if _, held := catalog.Owner(ctx, sourceRoot.Path, filePath, info.Size(), true); held {
+			return fmt.Errorf("%w: this file is already in the catalog", ErrConflict)
+		}
 		source := importSource{Source: library.Source{Name: filePath, Size: info.Size()}, EpisodeIDs: ids}
 		acquisition := Acquisition{SeriesID: fresh.ID, EpisodeIDs: ids, Title: fresh.Metadata.Title, Status: "importing"}
 		saved, importedEpisodes, importedPaths, err = s.importJob(ctx, cfg, fresh, downloads.Job{}, acquisition, []importSource{source}, needed, nil, sourceRoot.Path)
@@ -1355,6 +1378,60 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Series, error)
 		s.notifyImported(ctx, saved, importedEpisodes, importedPaths)
 	}
 	return saved, nil
+}
+
+// AdoptInput names an existing episode file that a migration registers where it already is.
+type AdoptInput struct {
+	SeriesID string
+	RootID   string
+	Path     string
+	Quality  string
+	Season   int
+	Episodes []int
+}
+
+// Adopt registers an existing episode file at its current path: no rename, link, copy, move, sidecar, or Jellyfin refresh.
+func (s *Service) Adopt(ctx context.Context, input AdoptInput) (Series, error) {
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return Series{}, err
+	}
+	root, ok := rootFor(cfg, input.RootID)
+	if !ok {
+		return Series{}, fmt.Errorf("%w: the root folder is not configured", ErrInvalid)
+	}
+	if input.Season < 0 || input.Season > maxSeason || len(input.Episodes) == 0 || len(input.Episodes) > maxEpisodeNumber {
+		return Series{}, fmt.Errorf("%w: a season and episode numbers are required", ErrInvalid)
+	}
+	file, err := library.Adopt(root.Path, input.Path)
+	if err != nil {
+		return Series{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	err = s.withSeriesLock(ctx, input.SeriesID, func(ctx context.Context) error {
+		series, err := s.Store.Get(ctx, input.SeriesID)
+		if err != nil {
+			return err
+		}
+		episodes, err := s.ensureEpisodes(ctx, series, input.Season, input.Episodes, true)
+		if err != nil {
+			return err
+		}
+		profile, _ := s.Shared.Profile(ctx, series.ProfileID)
+		item := evaluatedEpisodeFile(profile, importQuality{Quality: input.Quality}, importSource{Source: library.Source{Name: file.Path}}, file)
+		now := time.Now().UTC()
+		for _, episode := range episodes {
+			files := mergeEpisodeFiles(root, episode.Files, []evaluatedFile{item}, now)
+			if _, err := s.Store.PatchEpisode(ctx, episode.ID, map[string]any{"files": files, "error": ""}); err != nil {
+				return err
+			}
+			_ = s.Store.Event(ctx, series.ID, episode.ID, "imported", truncate("Registered the existing file "+file.Path+" in place", maxTextRunes))
+		}
+		return nil
+	})
+	if err != nil {
+		return Series{}, err
+	}
+	return s.Store.Get(ctx, input.SeriesID)
 }
 
 // ensureEpisodes resolves explicit season and episode numbers, adding missing catalog rows offline.
@@ -1380,7 +1457,7 @@ func (s *Service) ensureEpisodes(ctx context.Context, series Series, season int,
 		}
 		created, err := s.Store.UpsertEpisode(ctx, Episode{
 			SeriesID: series.ID, Season: season, Number: number,
-			Title: "Episode " + strconv.Itoa(number), Monitored: true,
+			Title: "Episode " + strconv.Itoa(number), Monitored: true, Manual: true,
 		})
 		if err != nil {
 			return nil, err

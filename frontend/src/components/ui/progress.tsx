@@ -1,7 +1,7 @@
 import { cn } from "cn"
 
 const fills = {
-  primary: "bg-primary",
+  primary: "bg-signal",
   section: "bg-section",
   success: "bg-success",
   warning: "bg-warning",
@@ -31,13 +31,13 @@ function ProgressBar({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent ?? undefined}
-      className={cn("relative overflow-hidden rounded-full bg-white/[0.07]", size === "sm" ? "h-1" : "h-1.5", className)}
+      className={cn("relative overflow-hidden rounded-full bg-foreground/[0.09]", size === "sm" ? "h-[3px]" : "h-1", className)}
     >
       {percent === null ? (
         <div className={cn("absolute inset-y-0 left-0 w-1/3 animate-indeterminate rounded-full opacity-70 motion-reduce:animate-none", fills[tone])} />
       ) : (
         <div
-          className={cn("h-full rounded-full transition-[width] duration-500 ease-out", fills[tone], tone === "primary" && "shadow-[0_0_12px_color-mix(in_oklab,var(--primary)_60%,transparent)]")}
+          className={cn("h-full rounded-full transition-[width] duration-500 ease-out", fills[tone])}
           style={{ width: `${percent}%` }}
         />
       )}

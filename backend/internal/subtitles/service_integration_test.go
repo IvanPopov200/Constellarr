@@ -132,6 +132,20 @@ func newServiceFixture(t *testing.T, handler http.HandlerFunc) *serviceFixture {
 	return fixture
 }
 
+// allowTranslation turns on the subtitle translation switch and installs the shared translator.
+func (f *serviceFixture) allowTranslation(t *testing.T, translator Translator) {
+	t.Helper()
+	cfg, err := f.service.Config(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AI.Enabled = true
+	if _, err := f.service.SetConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	f.service.SetTranslator(translator)
+}
+
 // configureProviders points the service at a local OpenSubtitles-shaped test server.
 func (f *serviceFixture) configureProviders(t *testing.T, endpoint string) {
 	t.Helper()
@@ -233,6 +247,30 @@ func TestServiceScanWantedAndAutoDownload(t *testing.T) {
 	history, err := fixture.service.History(ctx, KindMovie, "movie-1", 20)
 	if err != nil || len(history) == 0 || history[0].Action != "downloaded" {
 		t.Fatalf("history = %+v, %v", history, err)
+	}
+}
+
+// A migration adopts live library folders, so no sidecar may be written there until the user finishes it.
+func TestServiceAutoSearchWaitsForMigrationHold(t *testing.T) {
+	hits := 0
+	fixture := newServiceFixture(t, nil)
+	fixture.provider = httptest.NewServer(openSubtitlesFixture(t, "1\n00:00:01,000 --> 00:00:02,000\nHello\n", &hits))
+	defer fixture.provider.Close()
+	fixture.configureProviders(t, fixture.provider.URL)
+	ctx := context.Background()
+	if _, err := fixture.service.pool.Exec(ctx, `INSERT INTO migration_holds (kind, key) VALUES ('movie', 'tt0000001')`); err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.schedule(ctx)
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 0 || hits != 0 {
+		t.Fatalf("a held migration must pause subtitle searches: jobs = %+v, hits = %d, %v", jobs, hits, err)
+	}
+	if _, err := fixture.service.pool.Exec(ctx, `DELETE FROM migration_holds`); err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.schedule(ctx)
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 1 {
+		t.Fatalf("finishing the migration must resume subtitle searches: jobs = %+v, %v", jobs, err)
 	}
 }
 
@@ -370,6 +408,11 @@ func TestServiceTranslateReviewThenApply(t *testing.T) {
 	}
 	translator := &prefixTranslator{language: "de"}
 	fixture.service.SetTranslator(translator)
+	// The switch in subtitle settings is enforced here too, not only in the page.
+	if _, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"}); !errors.Is(err, ErrNoTranslator) {
+		t.Fatalf("translate with translation turned off = %v, want ErrNoTranslator", err)
+	}
+	fixture.allowTranslation(t, translator)
 	job, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"})
 	if err != nil {
 		t.Fatalf("translate: %v", err)
@@ -430,7 +473,7 @@ func TestServiceTranslateFailsClosedWhenTranslatorRejects(t *testing.T) {
 	if err := os.WriteFile(sidecar, []byte(sampleSRT), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fixture.service.SetTranslator(brokenTranslator{})
+	fixture.allowTranslation(t, brokenTranslator{})
 	job, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"})
 	if err != nil {
 		t.Fatalf("translate: %v", err)
@@ -536,8 +579,7 @@ func TestServiceTranslateReportsInjectedTranslatorUnconfigured(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, filepath.FromSlash(sidecarRel)), []byte(sampleSRT), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// An injected shared translator is used even though the legacy subtitle AI config is disabled.
-	fixture.service.SetTranslator(unconfiguredTranslator{})
+	fixture.allowTranslation(t, unconfiguredTranslator{})
 	job, err := fixture.service.Translate(ctx, KindMovie, "movie-1", TranslateRequest{Path: sidecarRel, Language: "de"})
 	if err != nil {
 		t.Fatalf("translate must queue with an injected translator: %v", err)
@@ -564,9 +606,10 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 		Endpoint: "https://api.opensubtitles.com/api/v1", Username: "user", Password: "hunter2",
 		APIKey: "top-secret", Enabled: true,
 	}}
+	// Translation uses the shared AI provider, so allowing it needs no endpoint here and a legacy key sent anyway is dropped.
 	cfg.AI = AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", APIKey: "ai-secret", Model: "m"}
 	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
-		t.Fatalf("SetConfig: %v", err)
+		t.Fatalf("allow translation without a subtitle AI endpoint: %v", err)
 	}
 	view, err := fixture.service.Config(ctx)
 	if err != nil {
@@ -579,7 +622,7 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	if strings.Contains(string(raw), "top-secret") || strings.Contains(string(raw), "ai-secret") || strings.Contains(string(raw), "hunter2") {
 		t.Fatalf("secrets leaked in the config view: %s", raw)
 	}
-	if !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet || !view.AI.APIKeySet {
+	if !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet || !view.AI.Enabled {
 		t.Fatalf("configured flags were not reported: %s", raw)
 	}
 	// A blank secret on save keeps the stored credential.
@@ -587,12 +630,11 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next.AI.Model = "m2"
 	if _, err := fixture.service.SetConfig(ctx, next); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := fixture.service.store.Config(ctx)
-	if err != nil || stored.Providers[0].APIKey != "top-secret" || stored.AI.APIKey != "ai-secret" {
+	if err != nil || stored.Providers[0].APIKey != "top-secret" || stored.AI.APIKey != "" {
 		t.Fatalf("stored secrets = %+v, %v", stored, err)
 	}
 	if _, err := NewOpenAITranslator(AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", Model: "m"}); err != nil {

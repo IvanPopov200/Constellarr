@@ -26,8 +26,8 @@ function Count({ value, tone = "default", active }: { value: number; tone?: TabI
   return (
     <span
       className={cn(
-        "min-w-5 rounded-full px-1.5 text-center text-[11px] leading-[18px] font-semibold tabular-nums",
-        tone === "warning" ? "bg-warning/14 text-warning" : tone === "destructive" ? "bg-destructive/14 text-destructive" : active ? "bg-section/16 text-section" : "bg-white/[0.07] text-muted-foreground",
+        "figures text-[11px] leading-none",
+        tone === "warning" ? "text-signal" : tone === "destructive" ? "text-destructive" : active ? "text-muted-foreground" : "text-faint-foreground",
       )}
     >
       {value > 999 ? "999+" : value}
@@ -52,16 +52,21 @@ function Tabs<T extends string>({
   className?: string
 }) {
   const current = Math.max(0, items.findIndex((item) => item.id === value))
+  const listRef = React.useRef<HTMLDivElement>(null)
+  // Keep the active tab visible when the row scrolls horizontally on narrow screens.
+  React.useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [value])
   return (
     <div
+      ref={listRef}
       role="tablist"
       aria-label={label}
       onKeyDown={(event) => moveFocus(event, items.length, current, (index) => onChange(items[index].id))}
-      className={cn("scrollbar-none -mx-1 flex items-center gap-0.5 overflow-x-auto border-b border-border px-1", className)}
+      className={cn("scrollbar-none flex items-center gap-6 overflow-x-auto border-b border-border", className)}
     >
       {items.map((item) => {
         const active = item.id === value
-        const Icon = item.icon
         return (
           <button
             key={item.id}
@@ -73,19 +78,15 @@ function Tabs<T extends string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.id)}
             className={cn(
-              "group relative -mb-px flex h-10 shrink-0 items-center gap-2 rounded-t-md px-3 text-[13px] font-semibold whitespace-nowrap transition-colors outline-none focus-visible:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
+              "group relative -mb-px flex h-11 shrink-0 items-center gap-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {Icon && <Icon aria-hidden="true" className={cn("size-4", active ? "text-section" : "text-faint-foreground group-hover:text-muted-foreground")} />}
             {item.label}
             {item.count !== undefined && item.count > 0 && <Count value={item.count} tone={item.tone} active={active} />}
             <span
               aria-hidden="true"
-              className={cn(
-                "absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-section transition-opacity duration-200",
-                active ? "opacity-100" : "opacity-0",
-              )}
+              className={cn("absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground transition-opacity duration-200", active ? "opacity-100" : "opacity-0")}
             />
           </button>
         )
@@ -114,23 +115,21 @@ function TabLinks({
   className?: string
 }) {
   return (
-    <nav aria-label={label} className={cn("scrollbar-none -mx-1 flex items-center gap-0.5 overflow-x-auto border-b border-border px-1", className)}>
+    <nav aria-label={label} className={cn("scrollbar-none flex items-center gap-6 overflow-x-auto border-b border-border", className)}>
       {items.map((item) => {
-        const Icon = item.icon
         return (
           <a
             key={item.href}
             href={item.href}
             aria-current={item.active ? "page" : undefined}
             className={cn(
-              "group relative -mb-px flex h-10 shrink-0 items-center gap-2 rounded-t-md px-3 text-[13px] font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset",
+              "group relative -mb-px flex h-11 shrink-0 items-center gap-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
               item.active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {Icon && <Icon aria-hidden="true" className={cn("size-4", item.active ? "text-section" : "text-faint-foreground")} />}
             {item.label}
             {item.count !== undefined && item.count > 0 && <Count value={item.count} active={item.active} />}
-            <span aria-hidden="true" className={cn("absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-section", item.active ? "opacity-100" : "opacity-0")} />
+            <span aria-hidden="true" className={cn("absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground", item.active ? "opacity-100" : "opacity-0")} />
           </a>
         )
       })}
@@ -160,7 +159,7 @@ function Segmented<T extends string>({
       role="radiogroup"
       aria-label={label}
       onKeyDown={(event) => moveFocus(event, options.length, current, (index) => onChange(options[index].value))}
-      className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-inset p-0.5", className)}
+      className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-foreground/[0.06] p-0.5", className)}
     >
       {options.map((option) => {
         const active = option.value === value
@@ -176,10 +175,10 @@ function Segmented<T extends string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(option.value)}
             className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-md font-semibold whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-              size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-[13px]",
+              "inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              size === "sm" ? "h-6 px-2 text-xs pointer-coarse:h-9" : "h-7 px-2.5 text-[13px] pointer-coarse:h-10",
               option.iconOnly && (size === "sm" ? "w-6 px-0" : "w-7 px-0 pointer-coarse:size-10"),
-              active ? "bg-raised text-foreground shadow-[inset_0_1px_0_rgb(255_255_255/7%),0_1px_2px_rgb(0_0_0/40%)]" : "text-muted-foreground hover:text-foreground",
+              active ? "bg-foreground/[0.14] text-foreground shadow-[0_1px_2px_rgb(0_0_0/40%)]" : "text-muted-foreground hover:text-foreground",
             )}
           >
             {Icon && <Icon aria-hidden="true" className="size-3.5" />}

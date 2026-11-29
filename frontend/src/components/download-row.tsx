@@ -1,71 +1,44 @@
 import { Fragment, useId, useState } from 'react'
+import { CheckIcon, CopyIcon } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
-import { ChevronDownIcon, TriangleAlertIcon } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
 import { Skeleton, Spinner } from '@/components/ui/feedback'
 import { ProgressBar } from '@/components/ui/progress'
+import { toast } from '@/components/ui/toast'
 
-// Wide containers lay each row out as table columns; narrow ones stack the same cells.
-const columns = '@5xl:grid-cols-[minmax(0,1fr)_8.5rem_5rem_3.75rem_8.25rem_6.5rem_8.5rem]'
-
-// In a compact context the page already names the section, so the title stays for screen readers only.
-export function QueueHeader({
-  title,
-  description,
-  summary,
-  actions,
-  compact = false,
-}: {
-  title: ReactNode
-  description?: ReactNode
-  summary?: ReactNode
-  actions?: ReactNode
-  compact?: boolean
-}) {
-  const Heading = compact ? 'h3' : 'h2'
+// A titled run of transfer rows separated by hairlines; no card, so the rows sit directly on the page.
+export function QueueSection({ title, count, aside, children }: { title: string; count?: number; aside?: ReactNode; children: ReactNode }) {
+  const id = useId()
   return (
-    <div className={cn('flex flex-wrap justify-between gap-x-6 gap-y-2 border-b border-border px-5', compact ? 'items-center py-3' : 'items-start py-4')}>
-      <div className="min-w-0 space-y-0.5">
-        <Heading className={compact ? 'sr-only' : 'font-heading text-[15px] font-semibold tracking-[-0.01em]'}>{title}</Heading>
-        {description && <p className="max-w-prose text-[13px] leading-relaxed text-muted-foreground">{description}</p>}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {summary && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">{summary}</div>}
-        {actions}
-      </div>
-    </div>
-  )
-}
-
-export function QueueList({ children }: { children: ReactNode }) {
-  return (
-    <div className="@container">
-      <div aria-hidden="true" className={cn('eyebrow hidden gap-x-4 border-b border-border px-5 py-2 @5xl:grid', columns)}>
-        <span>Name</span>
-        <span>Progress</span>
-        <span className="text-right">Speed</span>
-        <span className="text-right">ETA</span>
-        <span className="text-right">Size</span>
-        <span>Status</span>
-        <span />
+    <section aria-labelledby={id}>
+      <div className="flex min-h-10 items-center justify-between gap-4 border-b border-border-strong">
+        <h2 id={id} className="text-[13.5px] font-semibold">
+          {title}
+          {count !== undefined && <span className="figures ml-2 font-normal text-faint-foreground">{count.toLocaleString()}</span>}
+        </h2>
+        {aside && <div className="flex items-center gap-3 text-[12.5px] text-muted-foreground">{aside}</div>}
       </div>
       <ul className="divide-y divide-border">{children}</ul>
-    </div>
+    </section>
   )
 }
 
-export function QueueSkeleton() {
+export function QueueSkeletonRows({ rows = 3 }: { rows?: number }) {
+  return Array.from({ length: rows }, (_, index) => (
+    <li key={index} aria-hidden="true" className="space-y-2.5 py-3.5">
+      <Skeleton className="h-3.5 w-1/2" />
+      <Skeleton className="h-1 w-full rounded-full" />
+      <Skeleton className="h-3 w-1/4" />
+    </li>
+  ))
+}
+
+export function QueueSkeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <ul aria-hidden="true" className="divide-y divide-border">
-      {[0, 1, 2].map((index) => (
-        <li key={index} className="space-y-3 px-5 py-4">
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-1.5 w-full" />
-          <Skeleton className="h-3 w-1/3" />
-        </li>
-      ))}
+    <ul role="status" aria-busy="true" aria-label="Loading" className="divide-y divide-border">
+      <QueueSkeletonRows rows={rows} />
     </ul>
   )
 }
@@ -80,146 +53,132 @@ export function ReleaseName({ text }: { text: string }) {
   ))
 }
 
-function Stat({ label, children }: { label?: string; children: ReactNode }) {
-  const empty = children === null || children === undefined
-  return (
-    <span className={cn('@5xl:text-right @5xl:text-[13px] @5xl:text-foreground/85', empty && 'hidden @5xl:block @5xl:text-faint-foreground')}>
-      {label && <span className="@5xl:hidden">{label} </span>}
-      {empty ? '—' : children}
-    </span>
-  )
-}
-
-export function RowButton({
-  label,
-  icon: Icon,
-  onClick,
-  disabled,
-  busy,
-  destructive,
-}: {
-  label: string
-  icon: LucideIcon
-  onClick: () => void
-  disabled?: boolean
-  busy?: boolean
-  destructive?: boolean
-}) {
+// Row action that keeps its size while busy: an icon in rows, a labelled button in the detail sheet. Spreads extra props so it can be a dialog trigger.
+export function RowAction({ label, icon: Icon, busy, tone, labelled, disabled, className, ...props }: ComponentProps<typeof Button> & { label: string; icon: LucideIcon; busy?: boolean; tone?: 'destructive'; labelled?: boolean }) {
   return (
     <Button
       type="button"
-      variant="ghost"
-      size="icon-sm"
-      aria-label={label}
-      title={label}
+      variant={labelled ? 'outline' : 'ghost'}
+      size={labelled ? 'sm' : 'icon-sm'}
+      aria-label={labelled ? undefined : label}
+      title={labelled ? undefined : label}
       disabled={disabled || busy}
-      onClick={onClick}
-      className={cn(destructive && 'hover:bg-destructive/12 hover:text-destructive')}
+      className={cn(labelled ? 'pl-2.5' : 'pointer-coarse:size-11', tone === 'destructive' && 'hover:bg-destructive/10 hover:text-destructive', labelled && tone === 'destructive' && 'text-destructive', className)}
+      {...props}
     >
-      {busy ? <Spinner className="text-current" /> : <Icon aria-hidden="true" />}
+      {busy ? <Spinner className="size-[15px] text-current" /> : <Icon aria-hidden="true" />}
+      {labelled && label}
     </Button>
   )
 }
 
-export function RowError({ children }: { children: ReactNode }) {
+// Copies a release name or hash; the icon turns into a check for a moment.
+export function CopyButton({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  const copy = () =>
+    void navigator.clipboard.writeText(value).then(
+      () => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1500)
+      },
+      () => toast('Copying is not allowed in this browser.', { tone: 'error' }),
+    )
+  const Icon = copied ? CheckIcon : CopyIcon
   return (
-    <p role="alert" className="flex items-start gap-1.5 text-[13px] leading-snug text-destructive">
-      <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-      <span className="min-w-0 break-words">{children}</span>
-    </p>
+    <Button type="button" variant="ghost" size={showLabel ? 'xs' : 'icon-xs'} aria-label={showLabel ? undefined : copied ? 'Copied' : label} className="-my-0.5 shrink-0 pointer-coarse:h-9" onClick={copy}>
+      <Icon aria-hidden="true" data-icon={showLabel ? 'inline-start' : undefined} />
+      {showLabel && (copied ? 'Copied' : label)}
+    </Button>
   )
 }
 
-export function RowConfirm({ label, actions, children }: { label: string; actions: ReactNode; children: ReactNode }) {
+export type Tone = 'live' | 'muted' | 'danger' | 'quiet'
+
+const toneClass: Record<Tone, string> = {
+  live: 'text-signal',
+  muted: 'text-muted-foreground',
+  danger: 'text-destructive',
+  quiet: 'text-faint-foreground',
+}
+
+// The stage word leads the meta line in its tone; the rest stays secondary and wraps between parts, not inside them.
+export function StageMeta({ stage, tone, parts }: { stage?: string; tone: Tone; parts: unknown[] }) {
+  const shown = parts.filter((part): part is string => typeof part === 'string' && part !== '')
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-destructive/[0.07] px-3 py-2.5 text-[13px] ring-1 ring-destructive/20 ring-inset"
-    >
-      <p className="min-w-0 flex-1 basis-64 leading-relaxed text-foreground/85">{children}</p>
-      <div className="flex flex-wrap gap-2">{actions}</div>
-    </div>
+    <>
+      {stage && <span className={cn('font-medium whitespace-nowrap', toneClass[tone])}>{stage}</span>}
+      {shown.map((part, index) => (
+        <Fragment key={part}>
+          {(stage || index > 0) && <span aria-hidden="true" className="text-faint-foreground"> · </span>}
+          <span className="whitespace-nowrap">{part}</span>
+        </Fragment>
+      ))}
+    </>
   )
 }
 
-type RowProgress = {
-  value: number | null
-  label: string
-  tone?: ComponentProps<typeof ProgressBar>['tone']
-}
-
-export function QueueRow({
+// One transfer: optional artwork, name and secondary line, a thin progress bar while it runs, a meta line with figures, and trailing actions.
+// The whole row opens details (a sheet via onOpen, or an inline panel via details); actions stay independently clickable.
+// The action column has a minimum width so figures line up between rows with different actions; phones drop it when empty.
+export function TransferRow({
+  id,
+  label,
   title,
-  sub,
-  status,
+  subtitle,
+  poster,
+  meta,
+  figure,
   progress,
-  speed,
-  eta,
-  size,
   actions,
-  notices,
+  notice,
   details,
+  onOpen,
 }: {
+  id: string
+  label: string
   title: ReactNode
-  sub?: ReactNode
-  status: ReactNode
-  progress: RowProgress
-  speed?: ReactNode
-  eta?: ReactNode
-  size?: ReactNode
+  subtitle?: ReactNode
+  // Stays clickable above the row's open button, so it can link elsewhere.
+  poster?: ReactNode
+  meta: ReactNode
+  figure?: ReactNode
+  progress?: { value: number | null; tone?: ComponentProps<typeof ProgressBar>['tone'] }
   actions?: ReactNode
-  notices?: ReactNode
+  notice?: ReactNode
   details?: ReactNode
+  onOpen?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const detailsId = useId()
-
+  const interactive = Boolean(onOpen || details)
   return (
-    <li className="px-5 py-3.5">
-      <div className={cn('grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2.5 @lg:grid-cols-[minmax(0,1fr)_auto_auto] @5xl:items-center @5xl:gap-x-4', columns)}>
-        <div className="min-w-0">
-          <div className="text-sm leading-snug font-medium [overflow-wrap:anywhere]">{title}</div>
-          {sub && <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">{sub}</div>}
+    <li data-row={id} className="relative py-3">
+      {interactive && (
+        <button
+          type="button"
+          aria-label={details ? `${open ? 'Hide' : 'Show'} details for ${label}` : `Open ${label}`}
+          aria-expanded={details ? open : undefined}
+          aria-controls={details ? detailsId : undefined}
+          onClick={() => (onOpen ? onOpen() : setOpen((current) => !current))}
+          className="absolute inset-y-px -inset-x-3 rounded-lg transition-colors duration-150 outline-none hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.06]"
+        />
+      )}
+      <div className="pointer-events-none relative flex items-start gap-3">
+        {poster && <div className="pointer-events-auto shrink-0">{poster}</div>}
+        <div className="min-w-0 flex-1">
+          <p className="line-clamp-2 text-[14px] leading-snug font-medium [overflow-wrap:anywhere]">{title}</p>
+          {subtitle && <p className="mt-0.5 truncate text-[12.5px] text-muted-foreground">{subtitle}</p>}
+          {progress && <ProgressBar value={progress.value} tone={progress.tone} label={`${label} progress`} className="mt-2" />}
+          <p className="figures mt-1.5 flow-root text-[12.5px] text-muted-foreground">
+            {figure && <span className="float-right ml-4 whitespace-nowrap">{figure}</span>}
+            {meta}
+          </p>
+          {notice && <p className="mt-1.5 text-[12.5px] leading-snug text-destructive [overflow-wrap:anywhere]">{notice}</p>}
         </div>
-
-        <div className="flex flex-wrap justify-end gap-1 @5xl:order-1 @5xl:justify-start">{status}</div>
-
-        <div className="col-span-2 flex items-center gap-3 @lg:col-span-3 @5xl:col-span-1">
-          <ProgressBar value={progress.value} label={progress.label} tone={progress.tone} className="min-w-0 flex-1" />
-          <span className="w-9 shrink-0 text-right text-xs font-medium text-muted-foreground tabular-nums">
-            {progress.value === null ? '' : `${progress.value}%`}
-          </span>
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums @lg:col-span-3 @5xl:contents">
-          <Stat>{speed}</Stat>
-          <Stat label="ETA">{eta}</Stat>
-          <Stat>{size}</Stat>
-        </div>
-
-        <div className="flex items-center justify-end gap-0.5 @lg:col-start-3 @lg:row-start-1 @5xl:order-2 @5xl:col-auto @5xl:row-auto">
-          {actions}
-          {details && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={open ? 'Hide details' : 'Show details'}
-              title={open ? 'Hide details' : 'Show details'}
-              aria-expanded={open}
-              aria-controls={detailsId}
-              onClick={() => setOpen((current) => !current)}
-            >
-              <ChevronDownIcon aria-hidden="true" className={cn('transition-transform duration-200', open && 'rotate-180')} />
-            </Button>
-          )}
-        </div>
+        {actions !== undefined && <div data-actions className="pointer-events-auto relative -my-1 -mr-1.5 flex min-w-16 shrink-0 items-center justify-end pointer-coarse:min-w-22 max-sm:empty:hidden">{actions}</div>}
       </div>
-
-      {notices && <div className="mt-2.5 space-y-2">{notices}</div>}
       {details && open && (
-        <div id={detailsId} className="well mt-3 space-y-2 px-3.5 py-3 text-xs text-muted-foreground">
+        <div id={detailsId} className="relative mt-3 border-t border-border pt-3 text-[12.5px] text-muted-foreground">
           {details}
         </div>
       )}

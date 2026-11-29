@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -77,14 +78,14 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 	mux.HandleFunc("GET /api/v1/movies/discover", func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		if query == "" || utf8.RuneCountInString(query) > 256 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter a movie title up to 256 characters"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Enter a movie title up to 256 characters"})
 			return
 		}
 		page := 1
 		if raw := r.URL.Query().Get("page"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil || parsed < 1 || parsed > 100 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "enter a page between 1 and 100"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Enter a page between 1 and 100"})
 				return
 			}
 			page = parsed
@@ -97,11 +98,11 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		respond(w, http.StatusOK, entries, err)
 	})
 	mux.HandleFunc("GET /api/v1/movies/calendar", func(w http.ResponseWriter, r *http.Request) {
-		calendar, err := service.Calendar(r.Context())
+		calendar, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		respond(w, http.StatusOK, calendar, err)
 	})
 	mux.HandleFunc("GET /api/v1/movies/calendar.ics", func(w http.ResponseWriter, r *http.Request) {
-		calendar, err := service.Calendar(r.Context())
+		calendar, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		if err != nil {
 			respond(w, 0, nil, err)
 			return
@@ -115,7 +116,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		if !ok {
 			return
 		}
-		var input movies.Movie
+		var input movies.UpdateInput
 		if !decodeMovieBody(w, r, &input, true, "movie") {
 			return
 		}
@@ -131,7 +132,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		if raw := r.URL.Query().Get("deleteFiles"); raw != "" {
 			parsed, err := strconv.ParseBool(raw)
 			if err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "deleteFiles must be true or false"})
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "DeleteFiles must be true or false"})
 				return
 			}
 			deleteFiles = parsed
@@ -150,7 +151,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		entries, err := service.Store.History(r.Context(), id)
 		respond(w, http.StatusOK, entries, err)
 	})
-	mux.HandleFunc("POST /api/v1/movies/{id}/search", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/v1/movies/{id}/search", downloads.ReportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedPathID(w, r, "movie")
 		if !ok {
 			return
@@ -160,7 +161,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		}
 		releases, err := service.Search(r.Context(), id)
 		respond(w, http.StatusOK, releases, err)
-	})
+	}))
 	mux.HandleFunc("POST /api/v1/movies/{id}/grab", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedPathID(w, r, "movie")
 		if !ok {
@@ -208,7 +209,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		}
 		path := r.URL.Query().Get("path")
 		if path == "" || len(path) > 4096 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a file path is required"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "A file path is required"})
 			return
 		}
 		file, err := service.OpenFile(r.Context(), id, path)
@@ -275,11 +276,11 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		respond(w, http.StatusOK, watchlists, err)
 	})
 	mux.HandleFunc("PUT /api/v1/movie-watchlists", func(w http.ResponseWriter, r *http.Request) {
-		var watchlist movies.Watchlist
-		if !decodeMovieBody(w, r, &watchlist, true, "watchlist") {
+		var input movies.WatchlistInput
+		if !decodeMovieBody(w, r, &input, true, "watchlist") {
 			return
 		}
-		saved, err := service.Store.SaveWatchlist(r.Context(), watchlist)
+		saved, err := service.Store.SaveWatchlist(r.Context(), input.List())
 		respond(w, http.StatusOK, saved, err)
 	})
 	mux.HandleFunc("DELETE /api/v1/movie-watchlists/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -315,7 +316,7 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 func boundedPathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
 	id := r.PathValue("id")
 	if id == "" || len(id) > 128 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " id"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " id"})
 		return "", false
 	}
 	return id, true
@@ -330,11 +331,11 @@ func decodeMovieBody(w http.ResponseWriter, r *http.Request, body any, required 
 		return true
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " request"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one " + name + " request"})
 		return false
 	}
 	return true

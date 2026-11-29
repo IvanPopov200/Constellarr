@@ -252,10 +252,10 @@ func TestRenamePreservesConcurrentEditableFields(t *testing.T) {
 				return
 			default:
 			}
-			if _, err := env.service.Update(ctx, movie.ID, movies.Movie{
+			if _, err := env.service.Update(ctx, movie.ID, movies.UpdateInput{Movie: movies.Movie{
 				Monitored: false, ProfileID: "hd", RootID: env.rootID,
 				Tags: []string{"keep"}, Collection: "Kept",
-			}); err != nil {
+			}}); err != nil {
 				return
 			}
 		}

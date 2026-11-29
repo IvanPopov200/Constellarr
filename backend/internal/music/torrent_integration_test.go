@@ -303,7 +303,7 @@ func TestMusicManualImportProtectsTorrentPayload(t *testing.T) {
 	writeTrackFile(t, filepath.Join(source, "01 - Intro.flac"), 1)
 	torrents.complete(job.ID)
 
-	jobs, err := env.manager.List(ctx)
+	jobs, err := env.manager.List(ctx, "usenet", 50, "")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}

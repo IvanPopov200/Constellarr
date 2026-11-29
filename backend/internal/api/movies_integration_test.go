@@ -12,17 +12,21 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
@@ -31,6 +35,8 @@ func movieEnvironment(t *testing.T, downloadConfig downloads.Config) (*pgxpool.P
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
 	}
+	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.
+	t.Setenv("TVMAZE_URL", "off")
 	pool := testSchema(t)
 	ctx := context.Background()
 	if downloadConfig.Directory == "" {
@@ -247,7 +253,8 @@ func TestMovieWatchlistAPI(t *testing.T) {
 		t.Fatalf("PUT movie-watchlist: status %d, body %s", status, raw)
 	}
 	var saved movies.Watchlist
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.ID == "" || !saved.Monitor || len(saved.IMDbIDs) != 1 {
+	// A client that predates autoDownload omits it, so Monitor keeps its old meaning of downloading.
+	if err := json.Unmarshal(raw, &saved); err != nil || saved.ID == "" || !saved.Monitor || !saved.AutoDownload || len(saved.IMDbIDs) != 1 {
 		t.Fatalf("saved watchlist = %s, %v", raw, err)
 	}
 
@@ -368,6 +375,17 @@ func TestMovieConfigSecretsAndMetadata(t *testing.T) {
 	assertHidden(t, raw, "synthetic-metadata-key")
 	if err := json.Unmarshal(raw, &config); err != nil || !config.MetadataConfigured || config.MetadataAPIKey != "" {
 		t.Fatalf("movie config view = %s, %v", raw, err)
+	}
+
+	// A folder the server cannot create is named, so the settings form can point at its row.
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(root, "file", "movies")
+	status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", movieConfigBody(t, fixture.URL, "", blocked), nil)
+	var failure struct{ Error string }
+	if err := json.Unmarshal(raw, &failure); status != http.StatusBadRequest || err != nil || !strings.Contains(failure.Error, strconv.Quote(blocked)) {
+		t.Fatalf("PUT movie-config with an uncreatable folder: status %d, body %s; want 400 naming the folder", status, raw)
 	}
 
 	// A blank key keeps the saved secret while the remaining fields are replaced.
@@ -493,6 +511,21 @@ func TestMovieAPIRequestEnforcement(t *testing.T) {
 	}
 }
 
+// The settings page adds a folder without an ID; the server must assign one instead of rejecting the save.
+func TestMovieConfigAssignsNewRootFolderIDs(t *testing.T) {
+	_, _, _, handler := movieEnvironment(t, downloads.Config{})
+	body := strings.Replace(movieRootsConfigBody(t, t.TempDir(), t.TempDir()), `"id":"library"`, `"id":""`, 1)
+	status, raw := request(t, handler, http.MethodPut, "/api/v1/movie-config", body, nil)
+	var saved movies.Config
+	if status != http.StatusOK || json.Unmarshal(raw, &saved) != nil || len(saved.RootFolders) != 2 || !strings.HasPrefix(saved.RootFolders[1].ID, "movies-") {
+		t.Fatalf("PUT movie-config with a new folder: status %d, body %s", status, raw)
+	}
+	_, raw = request(t, handler, http.MethodGet, "/api/v1/movie-config", "", nil)
+	if !strings.Contains(string(raw), `"id":"`+saved.RootFolders[1].ID+`"`) {
+		t.Fatalf("assigned folder ID did not survive a reload: %s", raw)
+	}
+}
+
 func TestMovieFileRangeStreamingAndDeleteFiles(t *testing.T) {
 	_, _, _, handler := movieEnvironment(t, downloads.Config{})
 	incoming := t.TempDir()
@@ -597,12 +630,13 @@ func TestMovieSearchAndGrabRoutes(t *testing.T) {
 		ID       string           `json:"id"`
 		Title    string           `json:"title"`
 		Size     int64            `json:"size"`
+		Protocol string           `json:"protocol"`
 		Decision quality.Decision `json:"decision"`
 	}
 	if err := json.Unmarshal(raw, &releases); err != nil {
 		t.Fatalf("release search is not JSON: %v (%s)", err, raw)
 	}
-	if len(releases) != 1 || releases[0].ID != "matrix-release" || releases[0].Title != "The.Matrix.1999.1080p.BluRay.x264-GROUP" {
+	if len(releases) != 1 || releases[0].ID != "matrix-release" || releases[0].Title != "The.Matrix.1999.1080p.BluRay.x264-GROUP" || releases[0].Protocol != "usenet" {
 		t.Fatalf("release search = %s", raw)
 	}
 	if !releases[0].Decision.Allowed || releases[0].Decision.Details.Quality != "Bluray-1080p" {
@@ -855,4 +889,66 @@ func (f *metadataFixture) lastKey() string {
 		return ""
 	}
 	return f.keys[len(f.keys)-1]
+}
+
+// Failing metadata and indexer providers reach System Health once per failure and minute, and stay listed until they answer again.
+func TestProviderFailuresReachSystemHealth(t *testing.T) {
+	var healthy atomic.Bool
+	failing := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if healthy.Load() && r.URL.Query().Has("t") {
+			fmt.Fprint(w, `<rss version="2.0"><channel></channel></rss>`)
+			return
+		}
+		if healthy.Load() {
+			fmt.Fprint(w, metadataSearchResponse)
+			return
+		}
+		if r.URL.Query().Has("t") {
+			fmt.Fprint(w, `<error code="100" description="Invalid API Key"/>`)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"Response":"False","Error":"Invalid API key!"}`)
+	})
+	pool, _, service, handler := movieEnvironment(t, downloads.Config{IndexerURL: failing.URL + "/api", APIKey: indexerAPIKey})
+	saveProviderConfig(t, service, failing.URL)
+	ops, err := operations.New(context.Background(), pool, operations.Options{DataDir: t.TempDir(), MonitorInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops.Start(context.Background())
+	t.Cleanup(ops.Close)
+	for range 2 {
+		request(t, handler, http.MethodGet, "/api/v1/movies/discover?q=synthetic", "", nil)
+	}
+	request(t, handler, http.MethodGet, "/api/v1/releases?q=synthetic", "", nil)
+	rows, _ := pool.Query(context.Background(), `SELECT source || ': ' || message FROM operations_events WHERE kind = 'provider_failure' ORDER BY id`)
+	events, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(events) != 2 || !strings.HasPrefix(events[0], "OMDb: ") || !strings.Contains(events[1], "rejected the API key") {
+		t.Fatalf("provider failure events = %q, %v; want one OMDb and one indexer failure", events, err)
+	}
+	mux := http.NewServeMux()
+	ops.Register(mux)
+	failingProviders := func() (names []string) {
+		var status struct{ Providers []operations.ProviderState }
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/operations/status", nil))
+		if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+			t.Fatalf("status: %v (%s)", err, response.Body.String())
+		}
+		for _, provider := range status.Providers {
+			names = append(names, provider.Name)
+		}
+		return names
+	}
+	if names := failingProviders(); len(names) != 2 || names[0] != "OMDb" {
+		t.Fatalf("failing providers = %q, want OMDb then the indexer", names)
+	}
+	healthy.Store(true)
+	request(t, handler, http.MethodGet, "/api/v1/movies/discover?q=recovered", "", nil)
+	// Searches skip an indexer while it backs off, so a source test is what reaches it again.
+	request(t, handler, http.MethodPost, "/api/v1/sources/test", "", nil)
+	if names := failingProviders(); len(names) != 0 {
+		t.Fatalf("failing providers after they answered = %q, want none", names)
+	}
 }

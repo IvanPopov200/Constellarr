@@ -3,6 +3,7 @@ package migration
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -13,34 +14,40 @@ var supportedTokens = map[string]bool{
 }
 
 var movieFormatTokens = map[string]string{
-	"{movie title}":    "{title}",
-	"{release year}":   "{year}",
-	"{imdbid}":         "{imdbId}",
-	"{quality full}":   "{quality}",
-	"{quality title}":  "{quality}",
-	"{original title}": "{original}",
+	"{movie title}":          "{title}",
+	"{movie cleantitle}":     "{title}",
+	"{movie titleyear}":      "{title} ({year})",
+	"{movie cleantitleyear}": "{title} ({year})",
+	"{release year}":         "{year}",
+	"{imdbid}":               "{imdbId}",
+	"{quality full}":         "{quality}",
+	"{quality title}":        "{quality}",
+	"{original title}":       "{original}",
 }
 
 var seriesFormatTokens = map[string]string{
-	"{series title}":   "{title}",
-	"{series year}":    "{year}",
-	"{imdbid}":         "{imdbId}",
-	"{season:00}":      "{season}",
-	"{season}":         "{season}",
-	"{episode:00}":     "{episode}",
-	"{episode}":        "{episode}",
-	"{episode title}":  "{episodeTitle}",
-	"{quality full}":   "{quality}",
-	"{quality title}":  "{quality}",
-	"{original title}": "{original}",
+	"{series title}":          "{title}",
+	"{series cleantitle}":     "{title}",
+	"{series titleyear}":      "{title} ({year})",
+	"{series cleantitleyear}": "{title} ({year})",
+	"{series year}":           "{year}",
+	"{imdbid}":                "{imdbId}",
+	"{season:00}":             "{season}",
+	"{season}":                "{season}",
+	"{episode:00}":            "{episode}",
+	"{episode}":               "{episode}",
+	"{episode title}":         "{episodeTitle}",
+	"{episode cleantitle}":    "{episodeTitle}",
+	"{quality full}":          "{quality}",
+	"{quality title}":         "{quality}",
+	"{original title}":        "{original}",
 }
 
 func movieNaming(app App, folderFormat, fileFormat string) NamingPlan {
 	folder, folderUnsupported := mapNamingTemplate(folderFormat, movieFormatTokens)
 	file, fileUnsupported := mapNamingTemplate(fileFormat, movieFormatTokens)
 	plan := NamingPlan{Source: app, Media: MediaMovies, Folder: folder, File: file}
-	plan.Unsupported = append(plan.Unsupported, folderUnsupported...)
-	plan.Unsupported = append(plan.Unsupported, fileUnsupported...)
+	plan.Unsupported = unique(folderUnsupported, fileUnsupported)
 	plan.Applicable = len(plan.Unsupported) == 0 && validTemplate(folder, file, false) == nil
 	return plan
 }
@@ -53,11 +60,22 @@ func seriesNaming(app App, seriesFormat, seasonFormat, fileFormat string) Naming
 	}
 	file, fileUnsupported := mapNamingTemplate(fileFormat, seriesFormatTokens)
 	plan := NamingPlan{Source: app, Media: MediaTV, Folder: folder, File: file}
-	plan.Unsupported = append(plan.Unsupported, folderUnsupported...)
-	plan.Unsupported = append(plan.Unsupported, seasonUnsupported...)
-	plan.Unsupported = append(plan.Unsupported, fileUnsupported...)
+	plan.Unsupported = unique(folderUnsupported, seasonUnsupported, fileUnsupported)
 	plan.Applicable = len(plan.Unsupported) == 0 && validTemplate(folder, file, true) == nil
 	return plan
+}
+
+// unique lists each unsupported token once even when the folder and file formats both use it.
+func unique(lists ...[]string) []string {
+	var out []string
+	for _, list := range lists {
+		for _, token := range list {
+			if !slices.Contains(out, token) {
+				out = append(out, token)
+			}
+		}
+	}
+	return out
 }
 
 // mapNamingTemplate rewrites source tokens, keeping unknown tokens so the plan can report them.

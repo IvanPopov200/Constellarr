@@ -86,6 +86,19 @@ func (m *Manager) dropIntent(id string) {
 	}
 }
 
+// running reports whether this process is working on the job right now.
+func (m *Manager) running(id string) bool {
+	m.controlsMu.Lock()
+	control := m.controls[id]
+	m.controlsMu.Unlock()
+	if control == nil {
+		return false
+	}
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	return control.cancel != nil
+}
+
 func (m *Manager) forgetControl(control *jobControl) {
 	m.controlsMu.Lock()
 	defer m.controlsMu.Unlock()
@@ -160,6 +173,7 @@ func (m *Manager) watchPolicy(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			m.recheckSpace(ctx)
 			current := m.policy.Allowed()
 			if allowed && !current {
 				m.holdActive()
@@ -259,7 +273,7 @@ func (m *Manager) Resume(ctx context.Context, id string) (Job, error) {
 	return resumed, nil
 }
 
-// Cancel stops one job and keeps its files, cache, and history; completed jobs cannot be cancelled.
+// Cancel stops one job, or dismisses a failed one, and keeps its history; the sweeper removes its workspace after a day or the retention period, whichever is longer.
 func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 	job, err := m.Get(ctx, id)
 	if err != nil {

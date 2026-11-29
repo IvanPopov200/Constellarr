@@ -3,9 +3,11 @@ package media
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -122,7 +124,8 @@ func TestProcessMissingSegmentsWithoutPAR2(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Process(context.Background(), in, out, 3, nil)
-	if err == nil || !strings.Contains(err.Error(), "3 missing segment") {
+	// The same release fails the same way again, so the error must not advise a retry.
+	if err == nil || err.Error() != "download has 3 missing segment(s) and no PAR2 recovery data is available" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -181,5 +184,17 @@ func TestProcessPreservesMusicAndSubtitlePayloads(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
+
+// A full disk must stay recognisable so the download waits for space instead of failing as damaged.
+func TestCopyReportsFullDisk(t *testing.T) {
+	_, err := copyLimited(context.Background(), fullDisk{}, strings.NewReader("payload"), 1<<20)
+	if !errors.Is(err, ErrNoSpace) || !passthrough(err) {
+		t.Fatalf("copy onto a full disk returned %v, want ErrNoSpace passed through extraction", err)
 	}
 }

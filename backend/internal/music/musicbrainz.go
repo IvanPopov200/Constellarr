@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
@@ -22,6 +24,10 @@ const (
 	maxCoverBytes         = 8 << 20
 	maxBrainzSearch       = 50
 	brainzUserAgent       = "Constellarr/1.0 (self-hosted media server)"
+	brainzAttempts        = 4
+	maxBrainzBackoff      = 10 * time.Second
+	// A lookup's retries end within this budget, well inside the server's 60 s write timeout.
+	brainzBudget = 30 * time.Second
 )
 
 var errCoverUnavailable = errors.New("music: cover art is unavailable")
@@ -30,9 +36,18 @@ var errCoverUnavailable = errors.New("music: cover art is unavailable")
 type brainzClient struct {
 	base     *url.URL
 	http     *http.Client
+	covers   *http.Client
 	interval time.Duration
-	mu       sync.Mutex
-	next     time.Time
+	budget   time.Duration
+	gate     *brainzGate
+}
+
+// brainzGates spaces the requests of every client for one host, because MusicBrainz limits by IP, not by client.
+var brainzGates sync.Map
+
+type brainzGate struct {
+	mu   sync.Mutex
+	next time.Time
 }
 
 func newBrainz(rawURL string, interval time.Duration) (*brainzClient, error) {
@@ -43,7 +58,12 @@ func newBrainz(rawURL string, interval time.Duration) (*brainzClient, error) {
 	if interval < 0 {
 		return nil, errors.New("music: the MusicBrainz rate limit is invalid")
 	}
-	return &brainzClient{base: base, interval: interval, http: &http.Client{Timeout: brainzTimeout, CheckRedirect: sameOriginRedirect(base)}}, nil
+	gate, _ := brainzGates.LoadOrStore(strings.ToLower(base.Host), &brainzGate{})
+	return &brainzClient{
+		base: base, interval: interval, budget: brainzBudget, gate: gate.(*brainzGate),
+		http:   &http.Client{Timeout: brainzTimeout, CheckRedirect: sameOriginRedirect(base)},
+		covers: &http.Client{Timeout: brainzTimeout, CheckRedirect: noDowngradeRedirect},
+	}, nil
 }
 
 func apiBaseURL(rawURL, fallback string) (*url.URL, error) {
@@ -63,6 +83,17 @@ func apiBaseURL(rawURL, fallback string) (*url.URL, error) {
 	return parsed, nil
 }
 
+// Cover Art Archive answers every image request with a redirect to an archive.org mirror, so covers may change host but never drop TLS.
+func noDowngradeRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("music: too many redirects")
+	}
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return errors.New("music: cover redirect dropped TLS")
+	}
+	return nil
+}
+
 func sameOriginRedirect(base *url.URL) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
@@ -76,9 +107,9 @@ func sameOriginRedirect(base *url.URL) func(*http.Request, []*http.Request) erro
 }
 
 func (c *brainzClient) wait(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if delay := time.Until(c.next); delay > 0 {
+	c.gate.mu.Lock()
+	defer c.gate.mu.Unlock()
+	if delay := time.Until(c.gate.next); delay > 0 {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {
@@ -87,13 +118,41 @@ func (c *brainzClient) wait(ctx context.Context) error {
 		case <-timer.C:
 		}
 	}
-	c.next = time.Now().Add(c.interval)
+	c.gate.next = time.Now().Add(c.interval)
 	return nil
 }
 
-func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Values, maxBytes int64) ([]byte, error) {
-	if err := c.wait(ctx); err != nil {
-		return nil, err
+// backoff holds every client's next request for a busy server's Retry-After, or a doubling delay when it sends none.
+func (c *brainzClient) backoff(retryAfter string, attempt int) {
+	delay := min(max(time.Second, c.interval)<<attempt, maxBrainzBackoff)
+	if seconds, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && seconds >= 0 {
+		delay = min(time.Duration(seconds)*time.Second, maxBrainzBackoff)
+	}
+	c.gate.mu.Lock()
+	defer c.gate.mu.Unlock()
+	if next := time.Now().Add(delay); next.After(c.gate.next) {
+		c.gate.next = next
+	}
+}
+
+func (c *brainzClient) get(caller context.Context, endpoint string, params url.Values, maxBytes int64) (data []byte, err error) {
+	defer func() {
+		if errors.Is(err, ErrNotFound) {
+			operations.ReportProvider("MusicBrainz", nil)
+		} else {
+			operations.ReportProvider("MusicBrainz", err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(caller, c.budget)
+	defer cancel()
+	stop := func(busy int) error {
+		if caller.Err() != nil {
+			return caller.Err()
+		}
+		if busy != 0 {
+			return fmt.Errorf("music: the metadata provider returned HTTP status %d", busy)
+		}
+		return errors.New("music: the metadata provider could not be reached")
 	}
 	// Lookup endpoints pass nil; assigning into a nil map would panic.
 	if params == nil {
@@ -109,12 +168,30 @@ func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Valu
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", brainzUserAgent)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	var resp *http.Response
+	busy := 0
+	for attempt := 1; ; attempt++ {
+		if err := c.wait(ctx); err != nil {
+			return nil, stop(busy)
 		}
-		return nil, errors.New("music: the metadata provider could not be reached")
+		resp, err = c.http.Do(req)
+		// A busy MusicBrainz also drops or stalls connections, so those retry like 503 and 429.
+		if err == nil && resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusTooManyRequests {
+			break
+		}
+		if err != nil && (attempt == brainzAttempts || ctx.Err() != nil) {
+			return nil, stop(0)
+		}
+		if attempt == brainzAttempts {
+			break
+		}
+		retryAfter := ""
+		busy = 0
+		if err == nil {
+			retryAfter, busy = resp.Header.Get("Retry-After"), resp.StatusCode
+			resp.Body.Close()
+		}
+		c.backoff(retryAfter, attempt)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -125,8 +202,8 @@ func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Valu
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if caller.Err() != nil {
+			return nil, caller.Err()
 		}
 		return nil, errors.New("music: the metadata response could not be read")
 	}
@@ -392,7 +469,7 @@ func (c *brainzClient) cover(ctx context.Context, imageBase *url.URL, releaseGro
 		return nil, "", errors.New("music: the cover request could not be built")
 	}
 	req.Header.Set("User-Agent", brainzUserAgent)
-	resp, err := c.http.Do(req)
+	resp, err := c.covers.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()

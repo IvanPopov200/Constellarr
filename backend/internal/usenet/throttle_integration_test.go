@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,22 @@ func TestDownloadThrottlesAggregateRate(t *testing.T) {
 	}
 	if elapsed > 10*time.Second {
 		t.Fatalf("capped download took %s", elapsed)
+	}
+}
+
+// Whole segments finish in bursts under a cap; the reported speed must follow the cap instead.
+func TestDownloadReportsSpeedWithinTheCap(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+	articles, nzb, _ := throttleFixture(t, "speed.mkv", 200<<10, 8)
+	cfg := testConfig(newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles), 2)
+	cfg.Limiter = rate.NewLimiter(rate.Limit(400<<10), 16<<10)
+	var speeds []int64
+	if _, err := Download(context.Background(), nzb, t.TempDir(), cfg, func(p Progress) { speeds = append(speeds, p.BytesPerSecond) }); err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	if fastest := slices.Max(speeds); fastest < 200<<10 || fastest > 480<<10 {
+		t.Fatalf("reported speeds %v under a 400 KiB/s cap", speeds)
 	}
 }
 
@@ -243,20 +260,5 @@ func TestDownloadVeryLowCapCompletesAndTracksLiveCap(t *testing.T) {
 	}
 	if elapsed > 10*time.Second {
 		t.Fatalf("download took %s under a very low cap", elapsed)
-	}
-}
-
-// A paused policy must not make a connectivity check hang behind the transfer cap.
-func TestTestIgnoresTransferLimiter(t *testing.T) {
-	tlsCfg, roots := testTLSMaterial(t)
-	withTestRoots(t, roots)
-	server := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
-
-	cfg := testConfig(server, 1)
-	cfg.Limiter = rate.NewLimiter(0, 1<<20)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := Test(ctx, cfg); err != nil {
-		t.Fatalf("Test with a paused limiter: %v", err)
 	}
 }

@@ -1,89 +1,73 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { ExternalLink, MessageSquare, Send, ShieldCheck, ThumbsDown, ThumbsUp, XCircle } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { ArrowUpRight } from 'lucide-react'
+import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
-import { Callout, ErrorNote, LoadingState, Spinner } from '@/components/ui/feedback'
+import { Callout, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { MediaHero } from '@/components/ui/media'
 import { SectionHeader } from '@/components/ui/page'
+import { ProgressBar } from '@/components/ui/progress'
 import { Select } from '@/components/ui/select'
-import { DeliveryProgress, RequestStatusBadge } from '@/components/requests-shared'
-import { libraryHref } from '@/components/requests-media'
-import { Confirm } from '@/components/users-shared'
+import { toast } from '@/components/ui/toast'
+import { StatusLabel } from '@/components/ui/status'
+import { libraryHref, providerLink } from '@/components/requests-media'
+import { monitorModes } from '@/components/tv-shared'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import {
   approverOptions,
-  catalogLabel,
   discoveryApi,
   displayName,
   mediaTypeLabel,
   relativeAge,
-  requestStatusLabel,
-  type ApproverOptions,
+  requestState,
+  sentence,
+  useLive,
+  type MediaRequest,
   type Permissions,
   type RequestComment,
-  type RequestDetail,
   type RequestEvent,
 } from '@/lib/discovery-api'
-import { cn } from 'cn'
 
 type Props = {
   id: string
+  initial?: MediaRequest
   canApprove: boolean
   permissions: Permissions
   onClose: () => void
   onChanged: () => void
 }
 
-const monitorModes = ['all', 'future', 'missing', 'existing', 'first', 'latest', 'none']
-
-const monitorModeLabels: Record<string, string> = {
-  all: 'All episodes',
-  future: 'Future episodes',
-  missing: 'Missing episodes',
-  existing: 'Existing episodes',
-  first: 'First episode',
-  latest: 'Latest episode',
-  none: 'No episodes',
+const events: Record<string, { label: string; dot: string }> = {
+  created: { label: 'Requested', dot: 'bg-faint-foreground' },
+  're-requested': { label: 'Requested again', dot: 'bg-faint-foreground' },
+  approving: { label: 'Approval started', dot: 'bg-signal' },
+  approved: { label: 'Approved', dot: 'bg-foreground' },
+  'library-added': { label: 'Added to the library', dot: 'bg-foreground' },
+  'approve-failed': { label: 'Approval failed', dot: 'bg-destructive' },
+  'approve-reverted': { label: 'Returned to review', dot: 'bg-destructive' },
+  cancelled: { label: 'Cancelled', dot: 'bg-faint-foreground' },
+  rejected: { label: 'Declined', dot: 'bg-faint-foreground' },
+  available: { label: 'Available', dot: 'bg-success' },
 }
 
-const eventLabels: Record<string, string> = {
-  created: 'Requested',
-  approving: 'Started approval',
-  approved: 'Approved',
-  'library-added': 'Added to the library',
-  'approve-failed': 'Approval failed',
-  'approve-reverted': 'Approval reverted',
-  cancelled: 'Cancelled',
-  rejected: 'Rejected',
-  available: 'Marked available',
-}
-
-const eventDots: Record<string, string> = {
-  pending: 'bg-warning',
-  approving: 'bg-info',
-  approved: 'bg-info',
-  available: 'bg-success',
-  rejected: 'bg-destructive',
-  cancelled: 'bg-faint-foreground',
-}
+const noOptions = { profiles: [], movieRoots: [], tvRoots: [] }
 
 type TimelineItem = { kind: 'comment'; at: string; entry: RequestComment } | { kind: 'event'; at: string; entry: RequestEvent }
 
-export function RequestDetailDialog({ id, canApprove, permissions, onClose, onChanged }: Props) {
+export function RequestDetailDialog({ id, initial, canApprove, permissions, onClose, onChanged }: Props) {
   const { user } = useAuth()
   const currentUserId = user?.id ?? null
-  const [detail, setDetail] = useState<RequestDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState<'approve' | 'reject' | 'comment' | null>(null)
-  const [options, setOptions] = useState<ApproverOptions>({ profiles: [], movieRoots: [], tvRoots: [] })
+  const { data: detail, error, reload, update } = useLive(`request-${id}`, (signal) => discoveryApi.request(id, signal), 5000)
+  const { data: options } = useLive(`approver-options-${canApprove}`, (signal) => (canApprove ? approverOptions(signal) : Promise.resolve(noOptions)))
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const [sending, setSending] = useState<RequestComment | null>(null)
+  const [actionError, setActionError] = useState('')
+  const [commentError, setCommentError] = useState('')
   const [profileId, setProfileId] = useState('')
   const [rootId, setRootId] = useState('')
   const [monitored, setMonitored] = useState(true)
@@ -93,171 +77,131 @@ export function RequestDetailDialog({ id, canApprove, permissions, onClose, onCh
   const [reason, setReason] = useState('')
   const [comment, setComment] = useState('')
 
-  const reload = useCallback(async () => {
-    try {
-      const loaded = await discoveryApi.request(id)
-      setDetail(loaded)
-      setError('')
-    } catch (cause) {
-      setError(errorMessage(cause))
+  const request = detail?.request ?? initial
+  const timeline = useMemo<TimelineItem[]>(
+    () =>
+      [
+        ...(detail?.events ?? []).map((entry) => ({ kind: 'event' as const, at: entry.createdAt, entry })),
+        ...[...(detail?.comments ?? []), ...(sending ? [sending] : [])].map((entry) => ({ kind: 'comment' as const, at: entry.createdAt, entry })),
+      ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
+    [detail, sending],
+  )
+
+  // The first Esc while declining steps back to the approval form; it runs before the dialog's own handler.
+  useEffect(() => {
+    if (!rejecting) return
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setRejecting(false)
     }
-  }, [id])
+    window.addEventListener('keydown', back, true)
+    return () => window.removeEventListener('keydown', back, true)
+  }, [rejecting])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    discoveryApi
-      .request(id, controller.signal)
-      .then((loaded) => {
-        setDetail(loaded)
-        setError('')
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [id])
-
-  useEffect(() => {
-    if (!canApprove) return
-    const controller = new AbortController()
-    approverOptions(controller.signal).then(setOptions).catch(() => undefined)
-    return () => controller.abort()
-  }, [canApprove])
-
-  async function act(kind: 'approve' | 'reject' | 'comment') {
+  async function decide(kind: 'approve' | 'reject') {
+    if (!request || (kind === 'reject' && !reason.trim())) return
     setBusy(kind)
-    setError('')
-    setNotice('')
+    setActionError('')
     try {
       if (kind === 'approve') {
-        const monitoredNow = monitored
         await discoveryApi.approveRequest(id, {
           profileId: profileId || undefined,
           rootId: rootId || undefined,
-          monitored: monitoredNow,
-          monitorMode: monitorMode || undefined,
+          monitored,
+          monitorMode: request.mediaType === 'tv' && monitored ? monitorMode || undefined : undefined,
           note: note.trim() || undefined,
         })
-        setNotice(
-          monitoredNow
-            ? 'Approved and monitored. The library now searches and imports this title.'
-            : 'Approved without monitoring. Nothing is searched or imported until you monitor it.',
-        )
-        setRejecting(false)
-      } else if (kind === 'reject') {
-        await discoveryApi.rejectRequest(id, reason.trim())
-        setNotice('Rejected. The requester can submit it again later.')
-        setRejecting(false)
       } else {
-        await discoveryApi.comment(id, comment.trim())
-        setComment('')
-        setNotice('Comment added.')
+        await discoveryApi.rejectRequest(id, reason.trim())
       }
-      await reload()
+      toast(kind === 'approve' ? `Approved ${request.title}` : `Declined ${request.title}`, { tone: 'success' })
       onChanged()
+      onClose()
     } catch (cause) {
-      setError(errorMessage(cause))
+      setActionError(errorMessage(cause))
+      reload()
     } finally {
       setBusy(null)
     }
   }
 
-  // Only a pending request can be cancelled, so nothing has been downloaded or imported yet.
-  async function cancel() {
-    setError('')
-    setNotice('')
-    await discoveryApi.cancelRequest(id)
-    setNotice('Request cancelled. Nothing was downloaded or imported.')
-    await reload()
-    onChanged()
+  async function sendComment(event: FormEvent) {
+    event.preventDefault()
+    const body = comment.trim()
+    if (!body || sending) return
+    const draft = { id: -Date.now(), requestId: id, userId: currentUserId ?? '', userName: user?.name ?? '', body, createdAt: new Date().toISOString() }
+    // Kept outside the polled detail so a poll landing mid-send cannot make it flicker.
+    setSending(draft)
+    setCommentError('')
+    setComment('')
+    try {
+      const stored = await discoveryApi.comment(id, body)
+      update((current) => ({ ...current, comments: [...(current.comments ?? []).filter((item) => item.id !== stored.id), stored] }))
+    } catch (cause) {
+      setComment(body)
+      setCommentError(errorMessage(cause))
+    } finally {
+      setSending(null)
+      reload()
+    }
   }
 
-  const request = detail?.request
-  const roots = options.movieRoots.length > 0 ? options.movieRoots : options.tvRoots
-  const rootsForType = request?.mediaType === 'tv' ? (options.tvRoots.length > 0 ? options.tvRoots : roots) : roots
-  const library = request ? libraryHref(request.mediaType, request.libraryId) : ''
-  const canCancel = request?.status === 'pending' && request.userId === currentUserId && permissions.requestsWrite
-  const canDecide = canApprove && (request?.status === 'pending' || request?.status === 'approving')
-  const requester = request ? displayName(request.userId, request.userName, currentUserId, 'Unknown user') : ''
-  const timeline = useMemo<TimelineItem[]>(
-    () =>
-      [
-        ...(detail?.events ?? []).map((entry) => ({ kind: 'event' as const, at: entry.createdAt, entry })),
-        ...(detail?.comments ?? []).map((entry) => ({ kind: 'comment' as const, at: entry.createdAt, entry })),
-      ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
-    [detail],
-  )
-  const hasComments = (detail?.comments ?? []).length > 0
+  async function cancel() {
+    await discoveryApi.cancelRequest(id)
+    toast('Request cancelled')
+    onChanged()
+    onClose()
+  }
 
-  const hero = request && (
-    <MediaHero
-      title={request.title}
-      poster={request.poster}
-      kind={request.mediaType}
-      square={request.mediaType === 'music'}
-      eyebrow={`${mediaTypeLabel(request.mediaType)} request${request.year > 0 ? ` · ${request.year}` : ''}`}
-      meta={<span>Requested by {requester}, {relativeAge(request.createdAt)}</span>}
-      badges={
-        <>
-          <RequestStatusBadge status={request.status} />
-          <Badge variant="neutral" className="font-mono">{request.providerId}</Badge>
-        </>
-      }
-      actions={
-        <>
-          {library && (
-            <Button asChild size="sm" variant="outline">
-              <a href={library}>
-                <ExternalLink data-icon="inline-start" />
-                {catalogLabel(request.mediaType)}
-              </a>
-            </Button>
-          )}
-          {canCancel && (
-            <Confirm
-              trigger={
-                <Button variant="destructive" size="sm" disabled={busy !== null}>
-                  <XCircle data-icon="inline-start" />
-                  Cancel request
-                </Button>
-              }
-              title="Cancel this request?"
-              description={`Withdraws your pending request for ${request.title}. It was never approved, so nothing is downloaded or imported, and the approver will no longer see it. You can submit it again later.`}
-              confirmLabel="Cancel request"
-              onConfirm={cancel}
-            />
-          )}
-        </>
-      }
-    />
-  )
-
-  const decisionFooter = canDecide && (
-    rejecting ? (
-      <>
-        <Button variant="ghost" size="sm" onClick={() => setRejecting(false)}>
-          Keep pending
-        </Button>
-        <Button variant="destructive" size="sm" disabled={busy !== null || !reason.trim()} onClick={() => void act('reject')}>
-          {busy === 'reject' ? <Spinner className="text-current" /> : <ThumbsDown data-icon="inline-start" />}
-          Confirm rejection
-        </Button>
-      </>
-    ) : (
-      <>
-        <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => setRejecting(true)}>
-          <ThumbsDown data-icon="inline-start" />
-          Reject
-        </Button>
-        <Button size="sm" disabled={busy !== null} onClick={() => void act('approve')}>
-          {busy === 'approve' ? <Spinner className="text-current" /> : <ThumbsUp data-icon="inline-start" />}
-          {request?.status === 'approving' ? 'Retry approval' : 'Approve'}
-        </Button>
-      </>
+  if (!request) {
+    return (
+      <DialogShell open onClose={onClose} variant="sheet" title="Request">
+        {error ? <ErrorNote onRetry={reload}>{error}</ErrorNote> : <TimelineSkeleton />}
+      </DialogShell>
     )
+  }
+
+  const state = requestState(request, canApprove)
+  const library = libraryHref(request.mediaType, request.libraryId)
+  const external = providerLink(request.mediaType, request.providerId)
+  const canCancel = request.status === 'pending' && request.userId === currentUserId && permissions.requestsWrite
+  const canDecide = canApprove && (request.status === 'pending' || request.status === 'approving')
+  const requester = displayName(request.userId, request.userName, currentUserId, 'Unknown user')
+  const requesterInline = requester === 'You' ? 'you' : requester
+  const roots = request.mediaType === 'tv' ? options?.tvRoots : request.mediaType === 'movie' ? options?.movieRoots : []
+  const delivered = request.delivery.done ?? 0
+
+  const footer = canDecide && (
+    <>
+      {actionError && <p role="alert" className="mr-auto min-w-0 flex-1 basis-full text-[13px] text-destructive sm:basis-0">{actionError}</p>}
+      {rejecting ? (
+        <>
+          <Button variant="ghost" disabled={busy !== null} onClick={() => setRejecting(false)}>
+            Back
+          </Button>
+          <Button variant="destructive" disabled={busy !== null || !reason.trim()} onClick={() => void decide('reject')} busy={busy === 'reject'}>
+            Decline request
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => {
+              setActionError('')
+              setRejecting(true)
+            }}
+          >
+            Decline
+          </Button>
+          <Button disabled={busy !== null} onClick={() => void decide('approve')} busy={busy === 'approve'}>
+            {request.status === 'approving' ? 'Retry approval' : 'Approve'}
+          </Button>
+        </>
+      )}
+    </>
   )
 
   return (
@@ -265,195 +209,234 @@ export function RequestDetailDialog({ id, canApprove, permissions, onClose, onCh
       open
       onClose={onClose}
       variant="sheet"
-      size="md"
-      title={request?.title ?? 'Request'}
-      description={request ? `${mediaTypeLabel(request.mediaType)} · requested by ${requester}` : 'Loading request'}
-      header={hero || undefined}
-      footer={decisionFooter || undefined}
-    >
-      <div className="space-y-7">
-        {loading && <LoadingState>Loading the request…</LoadingState>}
-        {error && <ErrorNote onRetry={() => void reload()}>{error}</ErrorNote>}
-        {notice && <Callout tone="success">{notice}</Callout>}
-        {request && (
-          <>
-            {request.message && (
-              <figure className="space-y-1.5">
-                <figcaption className="eyebrow">Note from {requester}</figcaption>
-                <blockquote className="border-l-2 border-section/50 pl-3.5 text-[14px] leading-relaxed break-words whitespace-pre-wrap">{request.message}</blockquote>
-              </figure>
-            )}
-            {request.decisionNote && (
-              <Callout
-                tone={request.status === 'rejected' ? 'danger' : 'info'}
-                title={`${requestStatusLabel(request.status)}${request.decidedBy ? ` by ${displayName(request.decidedBy, request.decidedByName, currentUserId, 'Unknown user')}` : ''}`}
-              >
-                {request.decisionNote}
-              </Callout>
-            )}
-
-            {canDecide && (
-              <Card size="sm">
-                <CardHeader>
-                  <CardTitle>
-                    <ShieldCheck aria-hidden="true" />
-                    Approver decision
-                  </CardTitle>
-                  <CardDescription>Pick the destination, then approve or reject with a reason.</CardDescription>
-                </CardHeader>
-                <CardContent className="gap-4">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Quality profile">
-                      <Select value={profileId} onChange={(event) => setProfileId(event.target.value)} disabled={request.mediaType === 'music'}>
-                        <option value="">Library default</option>
-                        {options.profiles.map((profile) => (
-                          <option key={profile.id} value={profile.id}>
-                            {profile.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                    <Field label="Root folder">
-                      <Select value={rootId} onChange={(event) => setRootId(event.target.value)} disabled={request.mediaType === 'music'}>
-                        <option value="">Library default</option>
-                        {rootsForType.map((root) => (
-                          <option key={root.id} value={root.id}>
-                            {root.path}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                    {request.mediaType === 'tv' && (
-                      <Field label="Monitor mode" hint="Which episodes the library should look for.">
-                        <Select value={monitorMode} onChange={(event) => setMonitorMode(event.target.value)}>
-                          <option value="">Library default (all)</option>
-                          {monitorModes.map((mode) => (
-                            <option key={mode} value={mode}>
-                              {monitorModeLabels[mode] ?? mode}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                    )}
-                    <Field label="Decision note" hint="Optional, plain text shown to the requester.">
-                      <Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} placeholder="Approved for the main library" />
-                    </Field>
-                  </div>
-                  <Switch
-                    id="approve-monitored"
-                    label="Monitor this title"
-                    description="Approved requests are monitored so the library searches for releases."
-                    checked={monitored}
-                    onChange={setMonitored}
-                  />
-                  {rejecting && (
-                    <Field label="Rejection reason" hint="Required. Up to 500 characters.">
-                      <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Already in the library" autoFocus />
-                    </Field>
-                  )}
-                </CardContent>
-              </Card>
-            )}
-
-            <section className="space-y-3">
-              <SectionHeader title="Delivery" />
-              <div className="well space-y-2 p-4">
-                <DeliveryProgress delivery={request.delivery} />
-                <p className="text-xs text-muted-foreground">
-                  {request.libraryId
-                    ? 'Linked to a catalog entry in your library.'
-                    : request.status === 'approved' || request.status === 'available'
-                      ? 'Waiting for the library to link this request.'
-                      : 'Not linked to the library yet.'}
-                </p>
-              </div>
-            </section>
-
-            <section className="space-y-4">
-              <SectionHeader title="Activity" icon={MessageSquare} />
-              <ol className="relative space-y-4 before:absolute before:top-2 before:bottom-2 before:left-3 before:w-px before:bg-border">
-                {timeline.map((item) =>
-                  item.kind === 'comment' ? (
-                    <CommentItem key={`comment-${item.entry.id}`} entry={item.entry} author={displayName(item.entry.userId, item.entry.userName, currentUserId, 'Unknown user')} />
-                  ) : (
-                    <EventItem
-                      key={`event-${item.entry.id}`}
-                      entry={item.entry}
-                      actor={displayName(item.entry.actor, item.entry.actorName, currentUserId, 'System')}
-                      message={item.entry.message === request.decisionNote ? '' : item.entry.message}
-                    />
-                  ),
-                )}
-              </ol>
-              {permissions.requestsWrite ? (
-                <form
-                  className="flex flex-wrap items-center gap-2 pl-9"
-                  onSubmit={(event: FormEvent) => {
-                    event.preventDefault()
-                    if (comment.trim()) void act('comment')
-                  }}
-                >
-                  <Input
-                    value={comment}
-                    onChange={(event) => setComment(event.target.value)}
-                    maxLength={1000}
-                    placeholder="Add a comment"
-                    aria-label="Add a comment"
-                    className="min-w-48 flex-1"
-                  />
-                  <Button type="submit" size="sm" variant="outline" disabled={busy !== null || !comment.trim()}>
-                    {busy === 'comment' ? <Spinner className="text-current" /> : <Send data-icon="inline-start" />}
-                    Comment
+      title={request.title}
+      footer={footer || undefined}
+      bodyClassName="px-5 sm:px-6"
+      header={
+        <MediaHero
+          title={request.title}
+          poster={request.poster}
+          kind={request.mediaType}
+          square={request.mediaType === 'music'}
+          eyebrow={`Requested by ${requesterInline} ${relativeAge(request.createdAt)}`}
+          meta={
+            <>
+              <span>{mediaTypeLabel(request.mediaType)}</span>
+              {request.year > 0 && <span className="figures">{request.year}</span>}
+            </>
+          }
+          badges={<StatusLabel state={state} className="text-[13px] font-medium" />}
+          actions={
+            (library || external || canCancel) && (
+              <>
+                {library && (
+                  <Button asChild size="sm" variant="outline">
+                    <a href={library}>View in library</a>
                   </Button>
-                </form>
-              ) : (
-                <p className="pl-9 text-xs text-muted-foreground">Commenting needs the requests.write permission.</p>
-              )}
-              {!hasComments && <p className="pl-9 text-xs text-muted-foreground">No comments yet. Add context for the approver or the requester.</p>}
-            </section>
-          </>
+                )}
+                {external && (
+                  <Button asChild size="sm" variant="ghost" className={cn(!library && '-ml-2.5')}>
+                    <a href={external.href} target="_blank" rel="noreferrer">
+                      {external.label}
+                      <ArrowUpRight data-icon="inline-end" />
+                    </a>
+                  </Button>
+                )}
+                {canCancel && (
+                  <ConfirmDialog
+                    trigger={<Button variant="destructive" size="sm">Cancel request</Button>}
+                    title="Cancel this request?"
+                    description={`${request.title} has not been approved yet, so nothing was downloaded. You can request it again later.`}
+                    confirmLabel="Cancel request"
+                    onConfirm={cancel}
+                  />
+                )}
+              </>
+            )
+          }
+        />
+      }
+    >
+      <div className="space-y-8">
+        {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
+
+        {(state.live || delivered > 0) && (state.progress !== undefined || request.delivery.total) && (
+          <div className="space-y-2">
+            <ProgressBar
+              value={state.progress ?? (request.delivery.total ? (delivered / request.delivery.total) * 100 : null)}
+              label={state.label}
+              tone={state.live ? 'primary' : 'muted'}
+            />
+            {request.delivery.total ? (
+              <p className="figures text-[12.5px] text-muted-foreground">
+                {delivered} of {request.delivery.total} episodes downloaded
+              </p>
+            ) : null}
+          </div>
         )}
+        {state.detail && <Callout tone={state.tone === 'destructive' ? 'danger' : 'warning'}>{state.detail}</Callout>}
+
+        {request.message && (
+          <figure className="space-y-1.5">
+            <figcaption className="eyebrow">{requester === 'You' ? 'Your note' : `Note from ${requester}`}</figcaption>
+            <blockquote className="text-[14px] leading-relaxed break-words whitespace-pre-wrap">{request.message}</blockquote>
+          </figure>
+        )}
+
+        {canDecide && rejecting && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              void decide('reject')
+            }}
+          >
+            <Field label="Reason for declining" hint={`Shown to ${requesterInline}.`}>
+              <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Already in the library" autoFocus />
+            </Field>
+          </form>
+        )}
+
+        {canDecide && !rejecting && (
+          <section className="space-y-4">
+            {request.mediaType !== 'music' && <SectionHeader title="Add to library as" />}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {request.mediaType !== 'music' && (
+                <>
+                  <Field label="Quality profile">
+                    <Select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
+                      <option value="">Library default</option>
+                      {options?.profiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Folder">
+                    <Select value={rootId} onChange={(event) => setRootId(event.target.value)}>
+                      <option value="">Library default</option>
+                      {roots?.map((root) => (
+                        <option key={root.id} value={root.id}>
+                          {root.path}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </>
+              )}
+              <Field label="Note to the requester" className="sm:col-span-2">
+                <Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} placeholder="Optional" />
+              </Field>
+            </div>
+            <Switch id="approve-monitored" label="Monitor" description={monitored ? 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.' : 'The title is added but nothing is searched.'} checked={monitored} onChange={setMonitored} />
+            {request.mediaType === 'tv' && monitored && (
+              <Field label="Episodes">
+                <Select value={monitorMode} onChange={(event) => setMonitorMode(event.target.value)} className="sm:w-64">
+                  <option value="">Library default</option>
+                  {monitorModes.filter((mode) => mode.value !== 'none').map((mode) => (
+                    <option key={mode.value} value={mode.value}>
+                      {mode.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </section>
+        )}
+
+        <section className="space-y-4">
+          <SectionHeader title="Activity" />
+          {!detail && !error && <TimelineSkeleton />}
+          {detail && (
+            <ol className="relative space-y-4 before:absolute before:top-3 before:bottom-3 before:left-3 before:w-px before:bg-border">
+              {timeline.map((item) =>
+                item.kind === 'comment' ? (
+                  <CommentItem key={`comment-${item.entry.id}`} entry={item.entry} author={displayName(item.entry.userId, item.entry.userName, currentUserId, 'Unknown user')} />
+                ) : (
+                  <EventItem key={`event-${item.entry.id}`} entry={item.entry} actor={displayName(item.entry.actor, item.entry.actorName, currentUserId, '')} />
+                ),
+              )}
+            </ol>
+          )}
+          {permissions.requestsWrite ? (
+            <form className="flex items-start gap-2 pl-9" onSubmit={(event) => void sendComment(event)}>
+              <div className="min-w-0 flex-1 space-y-1">
+                <Input
+                  value={comment}
+                  onChange={(event) => setComment(event.target.value)}
+                  maxLength={1000}
+                  placeholder="Add a comment"
+                  aria-label="Add a comment"
+                  aria-invalid={commentError ? true : undefined}
+                  className="pointer-coarse:h-11"
+                />
+                {commentError && <p role="alert" className="text-xs text-destructive">{commentError}</p>}
+              </div>
+              <Button type="submit" variant="outline" disabled={sending !== null || !comment.trim()} className="pointer-coarse:h-11" busy={sending !== null}>
+                Send
+              </Button>
+            </form>
+          ) : (
+            <p className="pl-9 text-[13px] text-muted-foreground">You can't comment on requests.</p>
+          )}
+        </section>
       </div>
     </DialogShell>
   )
 }
 
-function initials(name: string) {
-  return (name.trim()[0] ?? '?').toUpperCase()
-}
-
 function CommentItem({ entry, author }: { entry: RequestComment; author: string }) {
+  const initial = (entry.userName || author).trim()[0]?.toUpperCase() ?? '?'
   return (
-    <li className="relative flex gap-3">
-      <span aria-hidden="true" className="z-10 grid size-6 shrink-0 place-items-center rounded-full bg-section/15 text-[11px] font-bold text-section ring-4 ring-popover">
-        {initials(author)}
+    <li className={cn('relative flex gap-3 transition-opacity', entry.id < 0 && 'opacity-60')}>
+      <span aria-hidden="true" className="z-10 grid size-6 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-semibold text-muted-foreground ring-4 ring-popover">
+        {initial}
       </span>
-      <div className="min-w-0 flex-1 rounded-xl bg-white/[0.04] px-3.5 py-2.5">
-        <p className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-          <span className="font-semibold text-foreground">{author}</span>
-          <span>{relativeAge(entry.createdAt)}</span>
+      <div className="min-w-0 flex-1 pt-0.5">
+        <p className="flex items-baseline justify-between gap-2 text-[12.5px]">
+          <span className="font-medium">{author}</span>
+          <span className="shrink-0 text-faint-foreground">{entry.id < 0 ? 'Sending…' : relativeAge(entry.createdAt)}</span>
         </p>
-        <p className="mt-1 text-[13px] leading-relaxed break-words whitespace-pre-wrap">{entry.body}</p>
+        <p className="mt-0.5 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap">{entry.body}</p>
       </div>
     </li>
   )
 }
 
-function EventItem({ entry, actor, message }: { entry: RequestEvent; actor: string; message: string }) {
+function EventItem({ entry, actor }: { entry: RequestEvent; actor: string }) {
+  const event = events[entry.action] ?? { label: entry.action, dot: 'bg-faint-foreground' }
   return (
     <li className="relative flex gap-3">
-      <span aria-hidden="true" className="z-10 grid size-6 shrink-0 place-items-center rounded-full ring-4 ring-popover">
-        <span className={cn('size-2 rounded-full', eventDots[entry.toStatus] ?? 'bg-faint-foreground')} />
+      <span aria-hidden="true" className="z-10 grid size-6 shrink-0 place-items-center rounded-full bg-popover">
+        <span className={cn('size-2 rounded-full', event.dot)} />
       </span>
-      <div className="min-w-0 flex-1 pt-0.5">
-        <p className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
+      <div className="min-w-0 flex-1 pt-[3px]">
+        <p className="flex items-baseline justify-between gap-2 text-[12.5px] text-muted-foreground">
           <span>
-            <span className="font-semibold text-foreground/90">{eventLabels[entry.action] ?? entry.action}</span>{actor && ` by ${actor}`}
+            <span className="font-medium text-foreground">{event.label}</span>
+            {actor && ` by ${actor === 'You' ? 'you' : actor}`}
           </span>
-          <span className="shrink-0">{relativeAge(entry.createdAt)}</span>
+          <span className="shrink-0 text-faint-foreground">{relativeAge(entry.createdAt)}</span>
         </p>
-        {message && <p className="mt-1 text-[13px] leading-relaxed break-words text-foreground/75">{message}</p>}
+        {entry.message && <p className="mt-0.5 text-[13px] leading-relaxed break-words text-foreground/75">{sentence(entry.message)}</p>}
       </div>
     </li>
+  )
+}
+
+function TimelineSkeleton() {
+  return (
+    <div role="status" aria-busy="true" className="space-y-4">
+      <span className="sr-only">Loading activity</span>
+      {[0, 1, 2].map((row) => (
+        <div key={row} className="flex gap-3">
+          <Skeleton className="size-6 rounded-full" />
+          <div className="flex-1 space-y-2 pt-1">
+            <Skeleton className="h-3 w-40" />
+            <Skeleton className="h-3 w-64 max-w-full" />
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }

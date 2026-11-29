@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
 const maxIndexerInspections = 25
@@ -19,6 +22,7 @@ type prowlarrIndexer struct {
 	Implementation string `json:"implementation"`
 	DefinitionName string `json:"definitionName"`
 	Protocol       string `json:"protocol"`
+	Priority       int    `json:"priority"`
 	Fields         []struct {
 		Name  string `json:"name"`
 		Value any    `json:"value"`
@@ -40,6 +44,8 @@ func (s *Service) discoverProwlarr(ctx context.Context, connection Connection) (
 	}
 	out := snapshot{Versions: map[App]string{AppProwlarr: status.Version}}
 	secrets := providerSecrets{indexers: map[string]indexerSecret{}}
+	// Prowlarr priority 1 is searched first, so imports keep that order.
+	slices.SortStableFunc(indexers, func(a, b prowlarrIndexer) int { return a.Priority - b.Priority })
 	inspected := 0
 	for _, indexer := range indexers {
 		if !indexer.Enable || inspected >= maxIndexerInspections {
@@ -73,13 +79,6 @@ func (s *Service) discoverProwlarr(ctx context.Context, connection Connection) (
 			continue
 		}
 		feedURL := newznabURL(baseURL, apiPath)
-		if !prowlarrLooksLikeNZBGeek(name) && !prowlarrLooksLikeNZBGeek(feedURL) {
-			out.Unsupported = append(out.Unsupported, Unsupported{
-				Area:   "indexer",
-				Detail: fmt.Sprintf("Prowlarr indexer %q is not NZBGeek; Constellarr's built-in Usenet search supports NZBGeek only for now", name),
-			})
-			continue
-		}
 		if feedURL == "" || apiKey == "" {
 			out.Unsupported = append(out.Unsupported, Unsupported{Area: "indexer", Detail: fmt.Sprintf("Prowlarr indexer %q has no readable base URL or API key", name)})
 			continue
@@ -116,12 +115,9 @@ func prowlarrField(indexer prowlarrIndexer, name string) (string, bool) {
 	return "", false
 }
 
-func prowlarrLooksLikeNZBGeek(value string) bool {
-	return strings.Contains(strings.ToLower(value), "nzbgeek")
-}
-
 type sabServer struct {
 	Name        string `json:"name"`
+	DisplayName string `json:"displayname"`
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
 	Username    string `json:"username"`
@@ -129,6 +125,7 @@ type sabServer struct {
 	Connections int    `json:"connections"`
 	SSL         int    `json:"ssl"`
 	Enable      int    `json:"enable"`
+	Priority    int    `json:"priority"`
 }
 
 type sabConfig struct {
@@ -137,40 +134,53 @@ type sabConfig struct {
 	} `json:"config"`
 }
 
+// newsServer is one enabled server read from a download client; rank orders servers, and servers ranked after the best are backups.
+type newsServer struct {
+	key, name, host    string
+	port, connections  int
+	username, password string
+	tls                bool
+	rank               int
+}
+
+// newsSnapshot turns download client servers into plan entries in priority order.
+func newsSnapshot(app App, servers []newsServer) (snapshot, providerSecrets, error) {
+	if len(servers) == 0 {
+		return snapshot{}, providerSecrets{}, fmt.Errorf("%w: %s has no enabled news server with a host", ErrInvalid, app)
+	}
+	slices.SortStableFunc(servers, func(a, b newsServer) int { return a.rank - b.rank })
+	out := snapshot{}
+	secrets := providerSecrets{usenet: map[string]usenetSecret{}}
+	for _, server := range servers {
+		connections := min(max(server.connections, 1), usenet.MaxConnections)
+		out.UsenetSources = append(out.UsenetSources, UsenetPlan{
+			Key: server.key, Source: app, Name: firstNonEmpty(server.name, server.host), Host: server.host, Port: server.port,
+			UsernameSet: server.username != "", Connections: connections, TLS: server.tls, Backup: server.rank > servers[0].rank,
+		})
+		secrets.usenet[server.key] = usenetSecret{Host: server.host, Port: server.port, Username: server.username, Password: server.password, Connections: connections}
+	}
+	return out, secrets, nil
+}
+
 func (s *Service) discoverSABnzbd(ctx context.Context, connection Connection) (snapshot, providerSecrets, error) {
 	var config sabConfig
 	query := url.Values{"mode": {"get_config"}, "output": {"json"}, "apikey": {connection.APIKey}}
 	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api?"+query.Encode(), nil, nil, &config); err != nil {
 		return snapshot{}, providerSecrets{}, err
 	}
-	var server *sabServer
-	for i := range config.Config.Servers {
-		if config.Config.Servers[i].Enable != 0 {
-			server = &config.Config.Servers[i]
-			break
+	// SABnzbd priority 0 is the highest; lower priorities only fetch what higher ones lack.
+	var servers []newsServer
+	for i, server := range config.Config.Servers {
+		host := firstNonEmpty(server.Host, server.Name)
+		if server.Enable == 0 || host == "" {
+			continue
 		}
+		servers = append(servers, newsServer{
+			key: fmt.Sprintf("%s:%d", AppSABnzbd, i+1), name: firstNonEmpty(server.DisplayName, server.Name), host: host, port: server.Port,
+			connections: server.Connections, username: server.Username, password: server.Password, tls: server.SSL != 0, rank: server.Priority,
+		})
 	}
-	if server == nil {
-		return snapshot{}, providerSecrets{}, fmt.Errorf("%w: SABnzbd has no enabled news server", ErrInvalid)
-	}
-	host := strings.TrimSpace(server.Host)
-	if host == "" {
-		host = strings.TrimSpace(server.Name)
-	}
-	if host == "" {
-		return snapshot{}, providerSecrets{}, fmt.Errorf("%w: the SABnzbd news server has no host", ErrInvalid)
-	}
-	plan := UsenetPlan{
-		Key: string(AppSABnzbd), Source: AppSABnzbd, Host: host, Port: server.Port,
-		UsernameSet: server.Username != "", Connections: server.Connections, TLS: server.SSL != 0,
-	}
-	if server.SSL == 0 {
-		plan.Notes = append(plan.Notes, "SABnzbd serves this server without TLS; Constellarr always connects with TLS")
-	}
-	secrets := providerSecrets{usenet: map[string]usenetSecret{plan.Key: {
-		Host: host, Port: server.Port, Username: server.Username, Password: server.Password, Connections: server.Connections,
-	}}}
-	return snapshot{UsenetSources: []UsenetPlan{plan}}, secrets, nil
+	return newsSnapshot(AppSABnzbd, servers)
 }
 
 type nzbgetEnvelope struct {
@@ -197,130 +207,22 @@ func (s *Service) discoverNZBGet(ctx context.Context, connection Connection) (sn
 	for _, entry := range entries {
 		values[entry.Name] = entry.Value
 	}
-	if !strings.EqualFold(values["Server1.Active"], "yes") {
-		return snapshot{}, providerSecrets{}, fmt.Errorf("%w: NZBGet has no active news server", ErrInvalid)
-	}
-	port, portErr := strconv.Atoi(values["Server1.Port"])
-	connections, connectionsErr := strconv.Atoi(values["Server1.Connections"])
-	host := strings.TrimSpace(values["Server1.Host"])
-	if portErr != nil || port < 1 || port > 65535 || connectionsErr != nil || host == "" {
-		return snapshot{}, providerSecrets{}, fmt.Errorf("%w: the NZBGet news server settings are incomplete", ErrInvalid)
-	}
-	plan := UsenetPlan{
-		Key: string(AppNZBGet), Source: AppNZBGet, Host: host, Port: port,
-		UsernameSet: values["Server1.Username"] != "", Connections: connections,
-		TLS: strings.EqualFold(values["Server1.Encryption"], "yes"),
-	}
-	if !plan.TLS {
-		plan.Notes = append(plan.Notes, "NZBGet serves this server without encryption; Constellarr always connects with TLS")
-	}
-	var extra []string
-	for name, value := range values {
-		if strings.HasPrefix(name, "Server") && strings.HasSuffix(name, ".Active") && name != "Server1.Active" && strings.EqualFold(value, "yes") {
-			extra = append(extra, strings.TrimSuffix(name, ".Active"))
-		}
-	}
-	if len(extra) > 0 {
-		sortStrings(extra)
-		plan.Notes = append(plan.Notes, "additional NZBGet news servers are not imported: "+strings.Join(extra, ", "))
-	}
-	secrets := providerSecrets{usenet: map[string]usenetSecret{plan.Key: {
-		Host: host, Port: port, Username: values["Server1.Username"], Password: values["Server1.Password"], Connections: connections,
-	}}}
-	return snapshot{UsenetSources: []UsenetPlan{plan}}, secrets, nil
-}
-
-// selectIndexer resolves the single NZB indexer slot and explains why a choice is missing.
-func selectIndexer(plan *Plan, key string) (IndexerPlan, string) {
-	if key == "" {
-		if len(plan.Indexers) == 1 {
-			return plan.Indexers[0], ""
-		}
-		if len(plan.Indexers) == 0 {
-			return IndexerPlan{}, "no NZB indexer was found"
-		}
-		return IndexerPlan{}, fmt.Sprintf("%d indexers were found; select one in the wizard", len(plan.Indexers))
-	}
-	for _, candidate := range plan.Indexers {
-		if candidate.Key == key {
-			return candidate, ""
-		}
-	}
-	return IndexerPlan{}, "the selected indexer is not part of this plan"
-}
-
-// newsSelection is the deterministic news server choice plus a reason for every unused source.
-type newsSelection struct {
-	primaryKey    string
-	primarySource App
-	fallbackHosts []string
-	fallbackHost  map[string]string
-	skipped       map[string]string
-	reason        string
-}
-
-// selectNewsServers resolves the primary news server and compatible fallback hosts.
-func selectNewsServers(plan *Plan, primaryKey string, fallbackKeys []string, secrets providerSecrets) newsSelection {
-	selection := newsSelection{fallbackHost: map[string]string{}, skipped: map[string]string{}}
-	primary := strings.TrimSpace(primaryKey)
-	switch {
-	case primary != "":
-	case len(plan.UsenetSources) == 1:
-		primary = plan.UsenetSources[0].Key
-	case len(plan.UsenetSources) == 0:
-		selection.reason = "no news server was found"
-		return selection
-	default:
-		selection.reason = fmt.Sprintf("%d news servers were found; select one in the wizard", len(plan.UsenetSources))
-		return selection
-	}
-	var chosen UsenetPlan
-	found := false
-	for _, candidate := range plan.UsenetSources {
-		if candidate.Key == primary {
-			chosen, found = candidate, true
-			break
-		}
-	}
-	if !found {
-		selection.reason = "the selected news server is not part of this plan"
-		return selection
-	}
-	selection.primaryKey, selection.primarySource = chosen.Key, chosen.Source
-	primarySecret, hasPrimary := secrets.newsServer(primary)
-	for _, key := range fallbackKeys {
-		if key == primary {
+	// NZBGet level 0 servers are main servers; higher levels only fill articles the lower levels lack.
+	var servers []newsServer
+	for n := 1; values[fmt.Sprintf("Server%d.Host", n)] != "" || values[fmt.Sprintf("Server%d.Active", n)] != ""; n++ {
+		value := func(field string) string { return strings.TrimSpace(values[fmt.Sprintf("Server%d.%s", n, field)]) }
+		port, portErr := strconv.Atoi(value("Port"))
+		connections, _ := strconv.Atoi(value("Connections"))
+		level, _ := strconv.Atoi(value("Level"))
+		if !strings.EqualFold(value("Active"), "yes") || value("Host") == "" || portErr != nil || port < 1 || port > 65535 {
 			continue
 		}
-		var candidate UsenetPlan
-		matched := false
-		for _, option := range plan.UsenetSources {
-			if option.Key == key {
-				candidate, matched = option, true
-				break
-			}
-		}
-		if !matched {
-			selection.skipped[key] = "this source is not part of the plan"
-			continue
-		}
-		secret, ok := secrets.newsServer(key)
-		if !hasPrimary || !ok || secret.Username != primarySecret.Username || secret.Password != primarySecret.Password {
-			selection.skipped[key] = fmt.Sprintf("%s has different credentials and cannot share the primary account", candidate.Host)
-			continue
-		}
-		selection.fallbackHost[candidate.Key] = candidate.Host
-		selection.fallbackHosts = append(selection.fallbackHosts, candidate.Host)
+		servers = append(servers, newsServer{
+			key: fmt.Sprintf("%s:%d", AppNZBGet, n), name: value("Name"), host: value("Host"), port: port, connections: connections,
+			username: value("Username"), password: values[fmt.Sprintf("Server%d.Password", n)], tls: strings.EqualFold(value("Encryption"), "yes"), rank: level,
+		})
 	}
-	for _, candidate := range plan.UsenetSources {
-		if candidate.Key == primary {
-			continue
-		}
-		if _, ok := selection.skipped[candidate.Key]; !ok {
-			selection.skipped[candidate.Key] = "another news server was selected in the wizard"
-		}
-	}
-	return selection
+	return newsSnapshot(AppNZBGet, servers)
 }
 
 // refreshProviderSecrets re-reads provider credentials and keeps the plan usable after a restart.

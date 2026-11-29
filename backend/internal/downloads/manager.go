@@ -37,7 +37,7 @@ const (
 	statusFailed      = "failed"
 	statusCompleted   = "completed"
 
-	listLimit         = 50
+	maxListLimit      = 200
 	maxReleaseIDBytes = 128
 	maxTitleRunes     = 300
 	maxErrorRunes     = 300
@@ -62,36 +62,72 @@ type OutputFile struct {
 }
 
 type Job struct {
-	ID              string       `json:"id"`
-	Protocol        string       `json:"protocol"`
-	ReleaseID       string       `json:"releaseId"`
-	Title           string       `json:"title"`
-	Status          string       `json:"status"`
-	PauseReason     string       `json:"pauseReason,omitempty"`
-	BytesDone       int64        `json:"bytesDone"`
-	BytesTotal      int64        `json:"bytesTotal"`
-	SegmentsDone    int          `json:"segmentsDone"`
-	SegmentsTotal   int          `json:"segmentsTotal"`
-	MissingSegments int          `json:"missingSegments"`
-	CreatedAt       time.Time    `json:"createdAt"`
-	UpdatedAt       time.Time    `json:"updatedAt"`
-	Error           string       `json:"error,omitempty"`
-	Files           []OutputFile `json:"files"`
+	ID              string `json:"id"`
+	Protocol        string `json:"protocol"`
+	ReleaseID       string `json:"releaseId"`
+	Title           string `json:"title"`
+	Status          string `json:"status"`
+	PauseReason     string `json:"pauseReason,omitempty"`
+	BytesDone       int64  `json:"bytesDone"`
+	BytesTotal      int64  `json:"bytesTotal"`
+	SegmentsDone    int    `json:"segmentsDone"`
+	SegmentsTotal   int    `json:"segmentsTotal"`
+	MissingSegments int    `json:"missingSegments"`
+	// BytesPerSecond is the recent network speed while downloading, and zero otherwise.
+	BytesPerSecond int64        `json:"bytesPerSecond"`
+	CreatedAt      time.Time    `json:"createdAt"`
+	UpdatedAt      time.Time    `json:"updatedAt"`
+	FinishedAt     *time.Time   `json:"finishedAt,omitempty"`
+	Error          string       `json:"error,omitempty"`
+	Files          []OutputFile `json:"files"`
+	Link           *Link        `json:"link,omitempty"`
+	// Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
+	Replaced bool `json:"replaced,omitempty"`
+}
+
+// Link is the library item a job was grabbed for; Poster is a local artwork URL when one exists.
+type Link struct {
+	MediaType string    `json:"mediaType"`
+	LibraryID string    `json:"libraryId"`
+	Title     string    `json:"title"`
+	Artist    string    `json:"artist,omitempty"`
+	Year      int       `json:"year,omitempty"`
+	Poster    string    `json:"poster,omitempty"`
+	Episodes  []Episode `json:"episodes,omitempty"`
+	// Import is pending until the library has taken the finished files, then imported or failed.
+	Import string `json:"import"`
+}
+
+type Episode struct {
+	Season  int `json:"season"`
+	Episode int `json:"episode"`
 }
 
 type Manager struct {
+	Schema SchemaState
 	pool   *pgxpool.Pool
 	root   string
 	policy *transferpolicy.Controller
 
 	configMu sync.RWMutex
 	cfg      Config
-	indexer  *indexer.Client
+	sources  []source
 	torrents TorrentSource
 	updateMu sync.Mutex
 
+	healthMu sync.Mutex
+	health   map[string]*health
+
 	controlsMu sync.Mutex
 	controls   map[string]*jobControl
+
+	wake      chan struct{}
+	finished  []func()
+	spaceMu   sync.Mutex
+	spaceHold string
+	spaceJob  string
+	spaceNeed int64
+	usedBytes int64
 
 	started  atomic.Bool
 	cancelMu sync.Mutex
@@ -115,7 +151,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) 
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, errors.New("downloads: the download directory could not be created")
 	}
-	if err := migrate(ctx, pool); err != nil {
+	schema, err := migrate(ctx, pool)
+	if err != nil {
 		return nil, err
 	}
 	policy, err := transferpolicy.New(ctx, pool)
@@ -123,14 +160,15 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) 
 		return nil, fmt.Errorf("downloads: initialize transfer policy: %w", err)
 	}
 	cfg.Directory = directory
+	seedIndexer(&cfg)
 	if err := loadSettings(ctx, pool, &cfg); err != nil {
 		return nil, err
 	}
-	client, err := indexerClient(cfg)
+	sources, err := buildSources(cfg.Indexers)
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{pool: pool, root: root, policy: policy, cfg: cfg, indexer: client, controls: map[string]*jobControl{}}, nil
+	return &Manager{Schema: schema, pool: pool, root: root, policy: policy, cfg: cfg, sources: sources, health: map[string]*health{}, controls: map[string]*jobControl{}, wake: make(chan struct{}, 1)}, nil
 }
 
 func (m *Manager) Start(ctx context.Context) {
@@ -144,7 +182,7 @@ func (m *Manager) Start(ctx context.Context) {
 	m.cancelMu.Lock()
 	m.cancel = cancel
 	m.cancelMu.Unlock()
-	m.workers.Add(3)
+	m.workers.Add(4)
 	go func() {
 		defer m.workers.Done()
 		m.policy.Run(runCtx)
@@ -156,6 +194,10 @@ func (m *Manager) Start(ctx context.Context) {
 	go func() {
 		defer m.workers.Done()
 		m.coordinate(runCtx)
+	}()
+	go func() {
+		defer m.workers.Done()
+		m.tidy(runCtx)
 	}()
 }
 
@@ -170,44 +212,9 @@ func (m *Manager) Close() {
 }
 
 func (m *Manager) Search(ctx context.Context, query string) ([]indexer.Release, error) {
-	client := m.indexerClient()
-	if client == nil {
-		return nil, ErrNotConfigured
-	}
-	releases, err := client.Search(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("downloads: search releases: %w", err)
-	}
-	if releases == nil {
-		releases = []indexer.Release{}
-	}
-	return releases, nil
-}
-
-func (m *Manager) TestIndexer(ctx context.Context) error {
-	client := m.indexerClient()
-	if client == nil {
-		return ErrNotConfigured
-	}
-	if err := client.Test(ctx); err != nil {
-		return fmt.Errorf("downloads: test indexer: %w", err)
-	}
-	return nil
-}
-
-func (m *Manager) TestUsenet(ctx context.Context) error {
-	cfg := m.Config()
-	if !usenetConfigured(cfg) {
-		return ErrNotConfigured
-	}
-	if err := usenet.Test(ctx, cfg.Usenet); err != nil {
-		return fmt.Errorf("downloads: test usenet: %w", err)
-	}
-	return nil
-}
-
-func usenetConfigured(cfg Config) bool {
-	return cfg.Usenet.Host != "" && cfg.Usenet.Username != "" && cfg.Usenet.Password != ""
+	return m.searchIndexers(ctx, movieCategory, func(client *indexer.Client) ([]indexer.Release, error) {
+		return client.Search(ctx, query)
+	})
 }
 
 func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error) {
@@ -216,8 +223,25 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	if !validReleaseID(releaseID) || title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
 		return Job{}, ErrInvalid
 	}
+	if !strings.HasPrefix(releaseID, TorrentPrefix) {
+		// Another indexer's copy of an already downloaded release resolves to that download.
+		known, err := m.downloadedReleases(ctx, []string{strings.ToLower(title)})
+		if err != nil {
+			return Job{}, err
+		}
+		if id, ok := known[strings.ToLower(title)]; ok {
+			releaseID = id
+		}
+	}
 	existing, err := m.jobByRelease(ctx, m.pool, releaseID)
 	if err == nil {
+		if existing.Status == statusCompleted && existing.Protocol == "usenet" && !m.outputIntact(existing) {
+			// An earlier import or the workspace sweep already used the files up, so the release downloads again.
+			if output, ok := m.jobDir(existing.ID, "output"); ok {
+				_ = os.RemoveAll(output)
+			}
+			return m.requeueJob(ctx, m.pool, existing.ID)
+		}
 		return existing, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
@@ -234,13 +258,9 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 		}
 		return m.saveTorrent(ctx, job, releaseID)
 	}
-	client := m.indexerClient()
-	if client == nil {
-		return Job{}, ErrNotConfigured
-	}
-	nzb, err := client.NZB(ctx, releaseID)
+	nzb, err := m.fetchNZB(ctx, releaseID)
 	if err != nil {
-		return Job{}, fmt.Errorf("downloads: fetch NZB: %w", err)
+		return Job{}, err
 	}
 	job, err := m.insertJob(ctx, m.pool, rand.Text(), releaseID, title, nzb)
 	if errors.Is(err, ErrConflict) {
@@ -252,15 +272,15 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	return job, nil
 }
 
-func (m *Manager) List(ctx context.Context) ([]Job, error) {
-	jobs, err := m.listJobs(ctx, m.pool)
-	if err != nil {
-		return nil, err
+// List returns every unfinished job of the protocol plus up to limit finished jobs, older than the before job when given.
+func (m *Manager) List(ctx context.Context, protocol string, limit int, before string) ([]Job, error) {
+	if protocol != "usenet" && protocol != "torrent" {
+		return nil, fmt.Errorf("%w: protocol must be usenet or torrent", ErrInvalid)
 	}
-	if jobs == nil {
-		jobs = []Job{}
+	if limit < 1 || limit > maxListLimit {
+		return nil, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalid, maxListLimit)
 	}
-	return jobs, nil
+	return m.listJobs(ctx, m.pool, protocol, limit, before)
 }
 
 func (m *Manager) Get(ctx context.Context, id string) (Job, error) {
@@ -341,6 +361,25 @@ func (m *Manager) OpenFile(ctx context.Context, id, name string) (*os.File, erro
 		return nil, ErrNotFound
 	}
 	return handle, nil
+}
+
+// outputIntact reports whether every file a completed usenet job produced is still in its output folder.
+func (m *Manager) outputIntact(job Job) bool {
+	output, ok := m.jobDir(job.ID, "output")
+	if !ok {
+		return false
+	}
+	root, err := os.OpenRoot(output)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	for _, file := range job.Files {
+		if _, err := root.Stat(file.Name); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Manager) jobDir(id, part string) (string, bool) {
@@ -494,6 +533,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		m.recordFailure(session, job.ID, "Usenet source is not configured")
 		return
 	}
+	workspace, _ := m.jobDir(job.ID, "")
 	inputDir, ok := m.jobDir(job.ID, "input")
 	if !ok {
 		m.recordFailure(session, job.ID, "download directory is invalid")
@@ -502,6 +542,11 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 	if err := os.MkdirAll(inputDir, 0o700); err != nil {
 		m.recordFailure(session, job.ID, "download directory could not be created")
 		return
+	}
+	var size int64
+	cfg.Usenet.Preflight = func(total int64) error {
+		size = total
+		return m.checkSpace(jobCtx, workspace, total)
 	}
 	progress := &progressWriter{manager: m, session: session, id: job.ID}
 	result, err := usenet.Download(jobCtx, nzb, inputDir, cfg.Usenet, progress.report)
@@ -514,12 +559,17 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			m.stopForControl(session, job.ID, control)
 			return
 		}
-		m.recordFailure(session, job.ID, safeError(err, cfg))
+		if !m.waitForSpace(session, job.ID, workspace, size, err) {
+			m.recordFailure(session, job.ID, safeError(err, cfg))
+		}
 		return
 	}
 	outputDir, ok := m.jobDir(job.ID, "output")
 	if !ok {
 		m.recordFailure(session, job.ID, "download directory is invalid")
+		return
+	}
+	if m.waitForSpace(session, job.ID, workspace, size, m.checkSpace(jobCtx, workspace, size)) {
 		return
 	}
 	files, err := media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, func(stage string) {
@@ -540,7 +590,9 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			m.stopForControl(session, job.ID, control)
 			return
 		}
-		m.recordFailure(session, job.ID, safeError(err, cfg))
+		if !m.waitForSpace(session, job.ID, workspace, size, err) {
+			m.recordFailure(session, job.ID, safeError(err, cfg))
+		}
 		return
 	}
 	outputs, err := outputFiles(job.ID, outputDir, files)
@@ -549,9 +601,19 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		return
 	}
 	// A paused or cancelled row is not the worker's to overwrite.
-	if err := m.complete(session.ctx, session.conn, job.ID, outputs); err != nil && !errors.Is(err, ErrConflict) {
+	if err := m.complete(session.ctx, session.conn, job.ID, outputs); err == nil {
+		for _, notify := range m.finished {
+			notify()
+		}
+	} else if !errors.Is(err, ErrConflict) {
 		session.fail()
 	}
+	m.Tidy()
+}
+
+// OnFinished registers a non-blocking callback for completed downloads; call it before Start.
+func (m *Manager) OnFinished(notify func()) {
+	m.finished = append(m.finished, notify)
 }
 
 func (m *Manager) stopForControl(session *lockSession, id string, control *jobControl) {
@@ -569,7 +631,14 @@ func (m *Manager) recordFailure(session *lockSession, id, message string) {
 // safeError redacts the credentials an operation started with, even if settings changed since.
 func safeError(err error, cfg Config) string {
 	message := strings.TrimSpace(err.Error())
-	for _, secret := range []string{cfg.APIKey, cfg.Usenet.Username, cfg.Usenet.Password} {
+	var secrets []string
+	for _, item := range cfg.Indexers {
+		secrets = append(secrets, item.APIKey)
+	}
+	for _, server := range cfg.Usenet.Servers {
+		secrets = append(secrets, server.Username, server.Password)
+	}
+	for _, secret := range secrets {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[redacted]")
 		}
@@ -618,29 +687,62 @@ func outputFiles(id, directory string, files []media.File) ([]OutputFile, error)
 	return outputs, nil
 }
 
+// progressWriter saves at most one update per interval; the newest one is saved when its interval ends, so a quiet spell never hides it.
 type progressWriter struct {
 	manager *Manager
 	session *lockSession
 	id      string
+
+	// mu serializes saves, because the lock connection is not safe for concurrent use.
+	mu      sync.Mutex
 	last    time.Time
 	latest  usenet.Progress
 	seen    bool
+	pending *time.Timer
+	done    bool
 }
 
 func (p *progressWriter) report(update usenet.Progress) {
-	p.latest = update
-	p.seen = true
-	if time.Since(p.last) < progressInterval {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.latest, p.seen = update, true
+	if wait := progressInterval - time.Since(p.last); wait > 0 {
+		if p.pending == nil {
+			p.pending = time.AfterFunc(wait, p.flush)
+		}
 		return
 	}
+	p.saveLocked(p.session.ctx)
+}
+
+func (p *progressWriter) flush() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.done {
+		p.saveLocked(p.session.ctx)
+	}
+}
+
+func (p *progressWriter) saveLocked(ctx context.Context) {
+	if p.pending != nil {
+		p.pending.Stop()
+		p.pending = nil
+	}
 	p.last = time.Now()
-	if err := p.manager.saveProgress(p.session.ctx, p.session.conn, p.id, update); err != nil && !errors.Is(err, ErrConflict) {
+	if err := p.manager.saveProgress(ctx, p.session.conn, p.id, p.latest); err != nil && !errors.Is(err, ErrConflict) {
 		p.session.fail()
 	}
 }
 
+// finish saves the final counts and stops later flushes, which would race the next stage on the lock connection.
 func (p *progressWriter) finish(missing int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.done = true
 	if !p.seen || p.session.lost.Load() {
+		if p.pending != nil {
+			p.pending.Stop()
+		}
 		return
 	}
 	if missing > 0 {
@@ -648,9 +750,7 @@ func (p *progressWriter) finish(missing int) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(p.session.ctx), persistTimeout)
 	defer cancel()
-	if err := p.manager.saveProgress(ctx, p.session.conn, p.id, p.latest); err != nil && !errors.Is(err, ErrConflict) {
-		p.session.fail()
-	}
+	p.saveLocked(ctx)
 }
 
 func validReleaseID(id string) bool {

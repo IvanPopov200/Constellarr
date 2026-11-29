@@ -8,7 +8,7 @@ frontend/dist/
 frontend/*.tsbuildinfo
 backend/internal/web/dist/*
 !backend/internal/web/dist/.gitkeep
-bin/
+/bin
 backend/constellarr
 .venv/
 data/

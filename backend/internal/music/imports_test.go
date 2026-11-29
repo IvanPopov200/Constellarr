@@ -168,6 +168,9 @@ func TestMusicTemplates(t *testing.T) {
 	if err := validateMusicTemplate("{track:2x}", true); err == nil {
 		t.Fatal("invalid padding was accepted")
 	}
+	if err := validateMusicTemplate("{album} ({year})/{track:02} {title}", true); err == nil {
+		t.Fatal("a file template with a folder was accepted")
+	}
 }
 
 func TestInferTrackFromNames(t *testing.T) {

@@ -148,7 +148,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		}
 		match, pathKnown, methodKnown := routePermission(r.Method, r.URL.Path)
 		if !pathKnown {
-			writeError(w, http.StatusForbidden, "forbidden")
+			writeError(w, http.StatusNotFound, "not found")
 			return
 		}
 		if !methodKnown {

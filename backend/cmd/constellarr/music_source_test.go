@@ -332,13 +332,10 @@ func newMusicIndexer(t *testing.T, releaseID string) *httptest.Server {
 }
 
 // useMusicIndexer points the download manager at the fixture so music searches can run.
-// The update also carries a placeholder NNTP host, which settings validation requires.
 func useMusicIndexer(t *testing.T, manager *downloads.Manager, indexerURL string) {
 	t.Helper()
 	if err := manager.UpdateSettings(context.Background(), downloads.SettingsUpdate{
-		IndexerURL: indexerURL + "/api", APIKey: "synthetic-indexer-key",
-		UsenetHost: "news.example", UsenetPort: 563, Connections: 1,
-		UsenetUsername: "synthetic-user", UsenetPassword: "synthetic-password",
+		Indexers: []downloads.Indexer{{URL: indexerURL + "/api", APIKey: "synthetic-indexer-key", Enabled: true}},
 	}); err != nil {
 		t.Fatalf("configure the indexer: %v", err)
 	}
@@ -455,7 +452,7 @@ func TestMusicRequestApprovalAddsOnlyTheSelectedAlbum(t *testing.T) {
 
 	// The approval queues a monitor pass; the grab it performs is the observable proof it ran.
 	acquisition := waitForAcquisition(t, ctx, musicService, approved.LibraryID)
-	if acquisition.ReleaseID != "synthetic-album-flac" || !strings.Contains(acquisition.Title, "Synthetic Album") {
+	if !strings.HasSuffix(acquisition.ReleaseID, "_synthetic-album-flac") || !strings.Contains(acquisition.Title, "Synthetic Album") {
 		t.Fatalf("acquisition = %+v", acquisition)
 	}
 	acquisitions, err := musicService.Store.Acquisitions(ctx)
@@ -644,7 +641,7 @@ func TestMusicRequestForCatalogedWantedAlbumStaysPending(t *testing.T) {
 
 	// The queued monitor pass proves itself by grabbing the catalogued album's release.
 	acquisition := waitForAcquisition(t, ctx, env.music, added.ID)
-	if acquisition.ReleaseID != "synthetic-album-flac" {
+	if !strings.HasSuffix(acquisition.ReleaseID, "_synthetic-album-flac") {
 		t.Fatalf("acquisition = %+v", acquisition)
 	}
 	if acquisitions, err := env.music.Store.Acquisitions(ctx); err != nil || len(acquisitions) != 1 {

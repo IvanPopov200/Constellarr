@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -90,12 +91,20 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 	mux.HandleFunc("POST /api/v1/tv/{id}/episodes", tvBody(http.StatusCreated, true, func(ctx context.Context, id string, episode tv.Episode) (any, error) {
 		return service.AddEpisode(ctx, id, episode)
 	}))
+	mux.HandleFunc("DELETE /api/v1/tv/{id}/episodes/{episodeId}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "series")
+		if !ok {
+			return
+		}
+		err := service.RemoveEpisode(r.Context(), id, r.PathValue("episodeId"))
+		respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+	})
 	mux.HandleFunc("POST /api/v1/tv/{id}/monitor", tvBody(http.StatusOK, true, func(ctx context.Context, id string, input tv.MonitorInput) (any, error) {
 		return service.Monitor(ctx, id, input)
 	}))
-	mux.HandleFunc("POST /api/v1/tv/{id}/search", tvBody(http.StatusOK, true, func(ctx context.Context, id string, target tv.Target) (any, error) {
+	mux.HandleFunc("POST /api/v1/tv/{id}/search", downloads.ReportIndexerFailures(tvBody(http.StatusOK, true, func(ctx context.Context, id string, target tv.Target) (any, error) {
 		return service.Search(ctx, id, target)
-	}))
+	})))
 	mux.HandleFunc("POST /api/v1/tv/{id}/grab", tvBody(http.StatusAccepted, true, func(ctx context.Context, id string, input tv.GrabInput) (any, error) {
 		return service.Grab(ctx, id, input)
 	}))
@@ -160,11 +169,11 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 		return service.SetConfig(ctx, cfg)
 	}))
 	mux.HandleFunc("GET /api/v1/tv/calendar", func(w http.ResponseWriter, r *http.Request) {
-		entries, err := service.Calendar(r.Context())
+		entries, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		respond(w, http.StatusOK, entries, err)
 	})
 	mux.HandleFunc("GET /api/v1/tv/calendar.ics", func(w http.ResponseWriter, r *http.Request) {
-		entries, err := service.Calendar(r.Context())
+		entries, err := service.Calendar(r.Context(), time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 		if err != nil {
 			respond(w, 0, nil, err)
 			return

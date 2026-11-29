@@ -37,6 +37,21 @@ func (s *Service) notifyImport(ctx context.Context, cfg Config, movie Movie, pat
 	}
 }
 
+// RefreshJellyfin asks Jellyfin for one library scan; it reports false when Jellyfin is not configured.
+func (s *Service) RefreshJellyfin(ctx context.Context) (bool, error) {
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return false, err
+	}
+	if cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "" {
+		return false, nil
+	}
+	if err := jellyfinRefresh(ctx, cfg); err != nil {
+		return false, errors.New(sanitizeMessage(cfg, err.Error()))
+	}
+	return true, nil
+}
+
 func jellyfinRefresh(ctx context.Context, cfg Config) error {
 	return jellyfinRequest(ctx, cfg, http.MethodPost, "/Library/Refresh")
 }
@@ -233,8 +248,9 @@ func (s *Service) SyncWatchlist(ctx context.Context, id string) (int, error) {
 			problems = append(problems, imdbID+": "+err.Error())
 			continue
 		}
+		autoDownload := list.Monitor && list.AutoDownload
 		if _, err := s.Add(ctx, AddInput{
-			IMDbID: imdbID, Monitored: list.Monitor, ProfileID: list.ProfileID, RootID: list.RootID,
+			IMDbID: imdbID, Monitored: list.Monitor, AutoDownload: &autoDownload, ProfileID: list.ProfileID, RootID: list.RootID,
 		}); err != nil {
 			problems = append(problems, imdbID+": "+sanitizeMessage(Config{}, err.Error()))
 			continue

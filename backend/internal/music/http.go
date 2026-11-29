@@ -10,7 +10,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/thumbnail"
 )
 
 const maxMusicBodyBytes = 1 << 20
@@ -104,9 +106,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/music/albums/{id}/monitor", bodyHandler(http.StatusOK, true, func(ctx context.Context, id string, input AlbumMonitorInput) (any, error) {
 		return s.MonitorAlbum(ctx, id, input)
 	}))
-	mux.HandleFunc("POST /api/v1/music/albums/{id}/search", bodyHandler(http.StatusOK, false, func(ctx context.Context, id string, _ struct{}) (any, error) {
+	mux.HandleFunc("POST /api/v1/music/albums/{id}/search", downloads.ReportIndexerFailures(bodyHandler(http.StatusOK, false, func(ctx context.Context, id string, _ struct{}) (any, error) {
 		return s.Search(ctx, id)
-	}))
+	})))
 	mux.HandleFunc("POST /api/v1/music/albums/{id}/grab", bodyHandler(http.StatusAccepted, true, func(ctx context.Context, id string, input struct {
 		ReleaseID string `json:"releaseId"`
 		Override  bool   `json:"override"`
@@ -134,16 +136,21 @@ func (s *Service) Register(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		data, contentType, err := s.Cover(r.Context(), id)
+		cache, err := s.CoverCache()
 		if err != nil {
 			respond(w, 0, nil, err)
 			return
 		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Cache-Control", "private, max-age=86400")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
+		defer cache.Close()
+		file, err := s.Cover(r.Context(), cache, id)
+		if err != nil {
+			respond(w, 0, nil, err)
+			return
+		}
+		defer file.Close()
+		if !thumbnail.Serve(w, r, file, cache, id) {
+			respond(w, 0, nil, errCoverUnavailable)
+		}
 	})
 
 	mux.HandleFunc("GET /api/v1/music/history", func(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +170,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		results, err := s.Discover(r.Context(), query, page)
 		respond(w, http.StatusOK, results, err)
 	})
-	mux.HandleFunc("GET /api/v1/music/search", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/music/search", downloads.ReportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
 		albumID := strings.TrimSpace(r.URL.Query().Get("albumId"))
 		if utf8.RuneCountInString(query) > maxQueryRunes || len(albumID) > maxIDBytes {
@@ -176,7 +183,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		}
 		releases, err := s.SearchReleases(r.Context(), query, albumID)
 		respond(w, http.StatusOK, releases, err)
-	})
+	}))
 	mux.HandleFunc("GET /api/v1/music/wanted", func(w http.ResponseWriter, r *http.Request) {
 		albums, err := s.Wanted(r.Context())
 		respond(w, http.StatusOK, albums, err)
@@ -222,11 +229,11 @@ func bodyHandler[T any](status int, required bool, action func(context.Context, 
 			return
 		}
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid music request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid music request"})
 			return
 		}
 		if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one music request"})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one music request"})
 			return
 		}
 		result, err := action(r.Context(), id, input)
@@ -237,7 +244,7 @@ func bodyHandler[T any](status int, required bool, action func(context.Context, 
 func boundedID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := r.PathValue("id")
 	if id == "" || len(id) > maxIDBytes {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid music id"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid music id"})
 		return "", false
 	}
 	return id, true
@@ -250,7 +257,7 @@ func boolQuery(w http.ResponseWriter, r *http.Request, name string) (bool, bool)
 	}
 	value, err := strconv.ParseBool(raw)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " value"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " value"})
 		return false, false
 	}
 	return value, true
@@ -263,7 +270,7 @@ func intQuery(w http.ResponseWriter, r *http.Request, name string, min, max int)
 	}
 	value, err := strconv.Atoi(raw)
 	if err != nil || value < min || value > max {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " value"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " value"})
 		return 0, false
 	}
 	return value, true
@@ -287,7 +294,8 @@ func respond(w http.ResponseWriter, status int, body any, err error) {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		code = http.StatusGatewayTimeout
 	}
-	writeJSON(w, code, map[string]string{"error": truncate(err.Error(), maxTextRunes)})
+	message := apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured, ErrUnsafe, downloads.ErrInvalid, downloads.ErrConflict)
+	writeJSON(w, code, map[string]string{"error": truncate(message, maxTextRunes)})
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

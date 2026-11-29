@@ -86,6 +86,8 @@ func tvNewTestEnv(t *testing.T, indexerURL, metadataURL string) *tvTestEnv {
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
 	}
+	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.
+	t.Setenv("TVMAZE_URL", "off")
 	pool := tvTestSchema(t)
 	directory := t.TempDir()
 	cfg := downloads.Config{Directory: directory}
@@ -511,6 +513,11 @@ func TestAddAppliesMonitorModes(t *testing.T) {
 			t.Fatalf("future mode must not monitor episode %d", number)
 		}
 	}
+	// A monitored series whose mode covers no episode is still monitored.
+	idle, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, MonitorMode: "none", ProfileID: series.ProfileID, RootID: series.RootID, Tags: series.Tags})
+	if err != nil || idle.Status == "unmonitored" {
+		t.Fatalf("monitored series without monitored episodes = %q, %v", idle.Status, err)
+	}
 	// An explicit mode change re-applies the selection to existing episodes.
 	updated, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, MonitorMode: "all", ProfileID: series.ProfileID, RootID: series.RootID, Tags: series.Tags})
 	if err != nil {
@@ -521,12 +528,17 @@ func TestAddAppliesMonitorModes(t *testing.T) {
 			t.Fatalf("all mode must monitor S%02dE%02d", episode.Season, episode.Number)
 		}
 	}
-	calendar, err := env.service.Calendar(ctx)
+	calendar, err := env.service.Calendar(ctx, time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("Calendar: %v", err)
 	}
-	if len(calendar) != 1 || calendar[0].SeriesTitle != "Future Show" || calendar[0].Number != 2 {
-		t.Fatalf("Calendar = %+v, want the upcoming episode", calendar)
+	if len(calendar) != 1 || calendar[0].SeriesTitle != "Future Show" || calendar[0].Number != 2 || calendar[0].Status != "missing" {
+		t.Fatalf("Calendar = %+v, want the upcoming episode with its status", calendar)
+	}
+	// A past range returns aired episodes, still wanted without a file.
+	day := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if past, err := env.service.Calendar(ctx, day, day); err != nil || len(past) != 1 || past[0].Number != 1 || past[0].Status != "wanted" {
+		t.Fatalf("Calendar for 2000-01-01 = %+v, %v; want the aired episode as wanted", past, err)
 	}
 }
 
@@ -978,7 +990,7 @@ func TestSearchWholeSeriesTarget(t *testing.T) {
 	}
 	seasonOne := tvReleaseByID(t, releases, "r-s1")
 	seasonTwo := tvReleaseByID(t, releases, "r-s2")
-	if !seasonOne.Decision.Allowed || len(seasonOne.EpisodeIDs) != 1 || seasonOne.EpisodeIDs[0] != first.ID {
+	if !seasonOne.Decision.Allowed || len(seasonOne.EpisodeIDs) != 1 || seasonOne.EpisodeIDs[0] != first.ID || seasonOne.Protocol != "usenet" {
 		t.Fatalf("season one release = %+v, want the known episode across seasons", seasonOne)
 	}
 	if !seasonTwo.Decision.Allowed || len(seasonTwo.EpisodeIDs) != 1 {
@@ -1036,28 +1048,28 @@ func TestUnmonitoredSeriesWantedAndCalendar(t *testing.T) {
 			t.Fatalf("S%02dE%02d status = %q, want unmonitored", episode.Season, episode.Number, episode.Status)
 		}
 	}
-	calendar, err := env.service.Calendar(ctx)
+	calendar, err := env.service.Calendar(ctx, time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("Calendar: %v", err)
 	}
 	if len(calendar) != 1 || calendar[0].Number != 4 || calendar[0].SeriesIMDbID != "tt4444444" {
 		t.Fatalf("calendar = %+v, want the upcoming episode with its series IMDb ID", calendar)
 	}
-	// Monitoring the series counts aired and unknown-date missing episodes, never future ones.
+	// Monitoring the series counts aired missing episodes; future and unknown-date (TBA) ones wait, as automation does.
 	updated, err := env.service.Update(ctx, series.ID, tv.Series{
 		Monitored: true, MonitorMode: "all", ProfileID: series.ProfileID, RootID: series.RootID, Tags: series.Tags,
 	})
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if updated.Wanted != 4 || updated.Status != "wanted" {
-		t.Fatalf("monitored series = wanted %d status %q, want 4 and wanted", updated.Wanted, updated.Status)
+	if updated.Wanted != 3 || updated.Status != "wanted" {
+		t.Fatalf("monitored series = wanted %d status %q, want 3 and wanted", updated.Wanted, updated.Status)
 	}
 	if future := tvEpisodeByNumber(t, updated.Episodes, 1, 4); future.Status != "missing" {
 		t.Fatalf("future episode status = %q, want missing", future.Status)
 	}
-	if unknown := tvEpisodeByNumber(t, updated.Episodes, 1, 5); unknown.Status != "wanted" {
-		t.Fatalf("unknown-date episode status = %q, want wanted", unknown.Status)
+	if unknown := tvEpisodeByNumber(t, updated.Episodes, 1, 5); unknown.Status != "missing" {
+		t.Fatalf("unknown-date episode status = %q, want missing", unknown.Status)
 	}
 }
 
@@ -1077,6 +1089,7 @@ func TestNeededNeverAutoUpgradesFutureOrUnknown(t *testing.T) {
 		{"aired missing", tv.Episode{Monitored: true, AirDate: "2020-01-01"}, true},
 		{"future missing", tv.Episode{Monitored: true, AirDate: "2999-01-01"}, false},
 		{"unknown missing", tv.Episode{Monitored: true}, false},
+		{"hand-added undated", tv.Episode{Monitored: true, Manual: true}, true},
 		{"aired upgrade", tv.Episode{Monitored: true, AirDate: "2020-01-01", Files: []movies.File{upgrade}}, true},
 		{"future upgrade", tv.Episode{Monitored: true, AirDate: "2999-01-01", Files: []movies.File{upgrade}}, false},
 		{"unknown upgrade", tv.Episode{Monitored: true, Files: []movies.File{upgrade}}, false},
@@ -1370,5 +1383,51 @@ func TestRefreshRevisitsOldSeasonsWithoutStarvation(t *testing.T) {
 		if episode.Title != "Updated title" {
 			t.Fatalf("season %d never refreshed", episode.Season)
 		}
+	}
+}
+
+// Only an episode added by hand and not since listed by metadata, without files or downloads, can be removed.
+// Undated, it is wanted and survives refreshes, while metadata's undated episodes are TBA.
+func TestRemoveEpisodeOnlyRemovesHandAddedEpisodes(t *testing.T) {
+	ctx := context.Background()
+	fixtures := tvNewOMDbFixtures(map[string]tvOMDbSeries{"tt7000009": {id: "tt7000009", title: "Manual Show", year: 2020, total: 1}})
+	env := tvNewTestEnv(t, "", tvOMDbServerWith(t, fixtures).URL)
+	tvmaze, server := newTVmazeFake(t)
+	env.withTVmaze(t, server.URL)
+	listing := `{"name":"Pilot","season":1,"number":1,"airdate":"2020-01-05"},{"name":"TBA","season":1,"number":2,"airdate":""}`
+	tvmaze.set("tt7000009", "["+listing+"]")
+	series, err := env.service.Add(ctx, tv.AddInput{IMDbID: "tt7000009", Monitored: true, MonitorMode: "all"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	added := map[string]tv.Episode{}
+	for _, episode := range []tv.Episode{{Title: "Typo special", Season: 0, Number: 1}, {Title: "Finale", Season: 1, Number: 3}, {Title: "Filed", Season: 1, Number: 4}} {
+		if added[episode.Title], err = env.service.AddEpisode(ctx, series.ID, episode); err != nil {
+			t.Fatalf("AddEpisode(%s): %v", episode.Title, err)
+		}
+	}
+	env.setEpisodeFiles(t, added["Filed"].ID, []movies.File{env.writeEpisodeFile(t, "Manual Show (2020)/Season 01/Manual Show - S01E04.mkv", "video")})
+	tvmaze.set("tt7000009", "["+listing+`,{"name":"Finale","season":1,"number":3,"airdate":"2020-02-01"}]`)
+	refreshed, err := env.service.Refresh(ctx, series.ID)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if special := tvEpisodeByNumber(t, refreshed.Episodes, 0, 1); !special.Monitored || special.Status != "wanted" {
+		t.Fatalf("hand-added special after refresh = %+v, want it monitored and wanted", special)
+	}
+	if tba := tvEpisodeByNumber(t, refreshed.Episodes, 1, 2); tba.Status != "missing" {
+		t.Fatalf("metadata TBA episode status = %q, want missing (not yet aired)", tba.Status)
+	}
+	for _, kept := range []tv.Episode{tvEpisodeByNumber(t, refreshed.Episodes, 1, 2), added["Finale"], added["Filed"]} {
+		if err := env.service.RemoveEpisode(ctx, series.ID, kept.ID); !errors.Is(err, tv.ErrConflict) {
+			t.Fatalf("RemoveEpisode(%s) = %v, want ErrConflict", kept.Title, err)
+		}
+	}
+	if err := env.service.RemoveEpisode(ctx, series.ID, added["Typo special"].ID); err != nil {
+		t.Fatalf("RemoveEpisode(special): %v", err)
+	}
+	loaded, err := env.service.Get(ctx, series.ID)
+	if err != nil || len(loaded.Episodes) != 4 {
+		t.Fatalf("episodes after removal = %d, %v; want the four kept", len(loaded.Episodes), err)
 	}
 }

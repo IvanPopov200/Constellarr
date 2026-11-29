@@ -132,6 +132,7 @@ type alertInputs struct {
 	freeBytes        int64
 	totalBytes       int64
 	storageKnown     bool
+	spaceHold        string
 	dbFailures       int
 	failuresInWindow int
 	providerInWindow int
@@ -147,6 +148,9 @@ type evaluation struct {
 func evaluateRule(rule alertRule, inputs alertInputs) evaluation {
 	switch rule.name {
 	case "filesystem_low_space":
+		if inputs.spaceHold != "" {
+			return evaluation{firing: true, value: float64(inputs.freeBytes), message: "Downloads are paused for disk space: " + inputs.spaceHold + "."}
+		}
 		if !inputs.storageKnown {
 			return evaluation{}
 		}

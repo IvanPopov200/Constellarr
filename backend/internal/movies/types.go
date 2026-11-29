@@ -31,6 +31,7 @@ type Config struct {
 	MetadataURL         string       `json:"metadataURL"`
 	MetadataAPIKey      string       `json:"metadataAPIKey,omitempty"`
 	MetadataConfigured  bool         `json:"metadataConfigured"`
+	MetadataPausedUntil *time.Time   `json:"metadataPausedUntil,omitempty"`
 	JellyfinURL         string       `json:"jellyfinURL"`
 	JellyfinAPIKey      string       `json:"jellyfinAPIKey,omitempty"`
 	JellyfinConfigured  bool         `json:"jellyfinConfigured"`
@@ -51,6 +52,7 @@ type Movie struct {
 	ID           string         `json:"id"`
 	Metadata     metadata.Title `json:"metadata"`
 	Monitored    bool           `json:"monitored"`
+	AutoDownload bool           `json:"autoDownload"`
 	ProfileID    string         `json:"profileId"`
 	RootID       string         `json:"rootId"`
 	Tags         []string       `json:"tags"`
@@ -61,6 +63,10 @@ type Movie struct {
 	UpdatedAt    time.Time      `json:"updatedAt"`
 	LastSearchAt *time.Time     `json:"lastSearchAt"`
 	Error        string         `json:"error"`
+	// JobID names the download behind a running, paused, or failed state, for queue actions.
+	JobID string `json:"jobId,omitempty"`
+	// Progress is the running transfer's completed percentage, absent while queued or processing.
+	Progress *int `json:"progress,omitempty"`
 }
 
 type History struct {
@@ -88,6 +94,7 @@ type Watchlist struct {
 	URL           string     `json:"url"`
 	IMDbIDs       []string   `json:"imdbIds"`
 	Monitor       bool       `json:"monitor"`
+	AutoDownload  bool       `json:"autoDownload"`
 	ProfileID     string     `json:"profileId"`
 	RootID        string     `json:"rootId"`
 	IntervalHours int        `json:"intervalHours"`
@@ -95,23 +102,47 @@ type Watchlist struct {
 	Error         string     `json:"error"`
 }
 
+// WatchlistInput lets a client that predates autoDownload omit it, keeping Monitor's old meaning of downloading.
+type WatchlistInput struct {
+	Watchlist
+	AutoDownload *bool `json:"autoDownload"`
+}
+
+func (input WatchlistInput) List() Watchlist {
+	list := input.Watchlist
+	list.AutoDownload = list.Monitor
+	if input.AutoDownload != nil {
+		list.AutoDownload = *input.AutoDownload
+	}
+	return list
+}
+
 type AddInput struct {
-	IMDbID     string         `json:"imdbId"`
-	Metadata   metadata.Title `json:"metadata"`
-	Monitored  bool           `json:"monitored"`
-	ProfileID  string         `json:"profileId"`
-	RootID     string         `json:"rootId"`
-	Tags       []string       `json:"tags"`
-	Collection string         `json:"collection"`
+	IMDbID    string         `json:"imdbId"`
+	Metadata  metadata.Title `json:"metadata"`
+	Monitored bool           `json:"monitored"`
+	// AutoDownload omitted follows Monitored, which is what monitoring meant before the two were separate.
+	AutoDownload *bool    `json:"autoDownload"`
+	ProfileID    string   `json:"profileId"`
+	RootID       string   `json:"rootId"`
+	Tags         []string `json:"tags"`
+	Collection   string   `json:"collection"`
+}
+
+// UpdateInput takes a whole movie; an omitted autoDownload keeps the saved choice for clients that predate it.
+type UpdateInput struct {
+	Movie
+	AutoDownload *bool `json:"autoDownload"`
 }
 
 type BulkInput struct {
-	IDs        []string  `json:"ids"`
-	Monitored  *bool     `json:"monitored"`
-	ProfileID  *string   `json:"profileId"`
-	RootID     *string   `json:"rootId"`
-	Tags       *[]string `json:"tags"`
-	Collection *string   `json:"collection"`
+	IDs          []string  `json:"ids"`
+	Monitored    *bool     `json:"monitored"`
+	AutoDownload *bool     `json:"autoDownload"`
+	ProfileID    *string   `json:"profileId"`
+	RootID       *string   `json:"rootId"`
+	Tags         *[]string `json:"tags"`
+	Collection   *string   `json:"collection"`
 }
 
 type ImportInput struct {

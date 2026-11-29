@@ -3,9 +3,12 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
 
 const (
@@ -146,7 +149,7 @@ func inRange(date string, from, to time.Time) bool {
 }
 
 func (s *Service) movieCalendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
-	movies, err := s.movies.Calendar(ctx)
+	movies, err := s.movies.Calendar(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +170,7 @@ func (s *Service) movieCalendar(ctx context.Context, from, to time.Time) ([]Cale
 		entries = append(entries, CalendarEntry{
 			ID: id, MediaType: MediaMovie, Source: "movies", Title: title,
 			Subtitle: movieStatusLabel(movie.Status), Date: date.Format(dateLayout), Year: movie.Metadata.Year,
-			Poster: movie.Metadata.Poster, LibraryID: movie.ID, Status: movie.Status, IMDbID: movie.Metadata.IMDbID,
+			Poster: proxiedPoster(movie.Metadata.IMDbID, movie.Metadata.Poster), LibraryID: movie.ID, Status: movie.Status, IMDbID: movie.Metadata.IMDbID,
 		})
 	}
 	return entries, nil
@@ -200,7 +203,7 @@ func movieStatusLabel(status string) string {
 }
 
 func (s *Service) tvCalendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
-	entries, err := s.tv.Calendar(ctx)
+	entries, err := s.tv.Calendar(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +223,7 @@ func (s *Service) tvCalendar(ctx context.Context, from, to time.Time) ([]Calenda
 		items = append(items, CalendarEntry{
 			ID: id, MediaType: MediaTV, Source: "tv", Title: title,
 			Subtitle: fmt.Sprintf("S%02dE%02d %s", entry.Season, entry.Number, strings.TrimSpace(entry.Title)),
-			Date:     entry.AirDate, Poster: entry.Poster, LibraryID: entry.SeriesID,
+			Date:     entry.AirDate, Poster: proxiedPoster(entry.SeriesIMDbID, entry.Poster), LibraryID: entry.SeriesID,
 			Status: entry.Status, IMDbID: entry.SeriesIMDbID, Season: entry.Season, Episode: entry.Number,
 		})
 	}
@@ -249,4 +252,12 @@ func (s *Service) musicCalendar(ctx context.Context, from, to time.Time) ([]Cale
 		})
 	}
 	return items, nil
+}
+
+// proxiedPoster serves IMDb-identified artwork through the server's poster cache so browsers never contact the provider.
+func proxiedPoster(imdbID, poster string) string {
+	if poster == "" || !metadata.ValidIMDbID(imdbID) {
+		return poster
+	}
+	return "/api/v1/movie-poster?imdbId=" + url.QueryEscape(imdbID)
 }

@@ -16,11 +16,9 @@ func (m *Manager) SearchMovie(ctx context.Context, imdbID, title string, year in
 		query = fmt.Sprintf("%s %d", title, year)
 	}
 	return m.searchMedia(ctx, query, func() ([]indexer.Release, error) {
-		client := m.indexerClient()
-		if client == nil {
-			return nil, ErrNotConfigured
-		}
-		return client.SearchMovie(ctx, imdbID, title, year)
+		return m.searchIndexers(ctx, movieCategory, func(client *indexer.Client) ([]indexer.Release, error) {
+			return client.SearchMovie(ctx, imdbID, title, year)
+		})
 	})
 }
 
@@ -48,11 +46,9 @@ func (m *Manager) openLibraryFile(ctx context.Context, id, name string) (*os.Fil
 }
 
 func (m *Manager) RSS(ctx context.Context) ([]indexer.Release, error) {
-	client := m.indexerClient()
-	if client == nil {
-		return nil, ErrNotConfigured
-	}
-	return client.RSS(ctx)
+	return m.rssMedia(ctx, func() ([]indexer.Release, error) {
+		return m.searchIndexers(ctx, movieCategory, func(client *indexer.Client) ([]indexer.Release, error) { return client.RSS(ctx) })
+	})
 }
 
 func (m *Manager) UnlinkedMovies(ctx context.Context) ([]Job, error) {

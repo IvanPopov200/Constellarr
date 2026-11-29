@@ -160,6 +160,8 @@ type Decision struct {
 	Allowed     bool     `json:"allowed"`
 	Upgrade     bool     `json:"upgrade"`
 	Reasons     []string `json:"reasons"`
+	// Overridable is false when Grab refuses the release even with override.
+	Overridable bool `json:"overridable"`
 }
 
 type Acquisition struct {
@@ -175,12 +177,14 @@ type Acquisition struct {
 }
 
 type History struct {
-	ID        int64     `json:"id"`
-	AlbumID   string    `json:"albumId"`
-	ArtistID  string    `json:"artistId"`
-	Type      string    `json:"type"`
-	Message   string    `json:"message"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID         int64     `json:"id"`
+	AlbumID    string    `json:"albumId"`
+	ArtistID   string    `json:"artistId"`
+	AlbumTitle string    `json:"albumTitle"`
+	ArtistName string    `json:"artistName"`
+	Type       string    `json:"type"`
+	Message    string    `json:"message"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type CalendarEntry struct {
@@ -204,6 +208,7 @@ type Candidate struct {
 	Format         string `json:"format"`
 	BitrateKbps    int    `json:"bitrateKbps"`
 	MatchedAlbumID string `json:"matchedAlbumId,omitempty"`
+	InLibrary      bool   `json:"inLibrary,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 

@@ -245,7 +245,7 @@ func validTableName(name string) bool {
 var importFailureSources = []struct{ name, table, condition string }{
 	{"movies", "movie_history", "type = 'import-failed'"},
 	{"tv", "tv_history", "type = 'import-failed'"},
-	{"music", "music_history", "type = 'error' AND message LIKE 'Import failed%'"},
+	{"music", "music_history", "(type = 'import-failed' OR type = 'error' AND message LIKE 'Import failed%')"},
 }
 
 func (s *Service) pendingImportFailures(ctx context.Context, limit int) ([]struct{ Source, Message, Ref string }, error) {

@@ -1,23 +1,41 @@
 /* eslint-disable react-refresh/only-export-components -- shared subtitle labels and helpers live beside the shared subtitle components. */
 import type { ReactNode } from 'react'
-import { CheckIcon, CircleDashedIcon, FilmIcon, TvIcon } from 'lucide-react'
+import { ChevronRightIcon } from 'lucide-react'
 import { cn } from 'cn'
-import { Badge } from '@/components/ui/badge'
-import type { SubtitleSidecar, SubtitleVideo, SubtitleWanted } from '@/lib/subtitles-api'
+import { Button } from '@/components/ui/button'
+import { Poster } from '@/components/ui/poster'
+import { ProgressBar } from '@/components/ui/progress'
+import {
+  absoluteTime,
+  posterUrl,
+  relativeTime,
+  type SubtitleHistoryEntry,
+  type SubtitleJob,
+  type SubtitleSidecar,
+  type SubtitleVideo,
+  type SubtitleWanted,
+} from '@/lib/subtitles-api'
 
 type Variant = Pick<SubtitleSidecar | SubtitleWanted, 'language' | 'forced' | 'hi'>
 
-export function videoTitle(video: Pick<SubtitleVideo, 'title' | 'seriesTitle'>) {
-  return video.seriesTitle ? `${video.seriesTitle} — ${video.title}` : video.title
+export const activeJob = (job: SubtitleJob) => job.status === 'queued' || job.status === 'running'
+
+export function plural(count: number, one: string, many = `${one}s`) {
+  return `${count.toLocaleString()} ${count === 1 ? one : many}`
 }
 
-export function videoMeta(video: Pick<SubtitleVideo, 'year' | 'kind' | 'season' | 'episode'>) {
-  const position = video.kind === 'episode' ? `S${video.season ?? 0}E${video.episode ?? 0}` : 'Movie'
-  return [video.year > 0 ? String(video.year) : '', position].filter(Boolean).join(' · ')
+// Episode titles already carry their position, e.g. "S01E01 · Pilot".
+export function videoTitle(video: Pick<SubtitleVideo, 'title' | 'seriesTitle'>) {
+  return video.seriesTitle ? `${video.seriesTitle} · ${video.title}` : video.title
 }
 
 export function variantText(item: Variant) {
-  return languageName(item.language) + (item.forced ? ' (forced)' : '') + (item.hi ? ' (hearing impaired)' : '')
+  return languageName(item.language) + (item.forced ? ' forced' : '') + (item.hi ? ' HI' : '')
+}
+
+// Distinct languages, in order, as one readable line.
+export function languageList(items: Variant[]) {
+  return [...new Set(items.map(variantText))].join(', ')
 }
 
 const sourceLabels: Record<string, string> = {
@@ -36,11 +54,51 @@ const jobKindLabels: Record<string, string> = {
   download: 'Downloading',
   sync: 'Adjusting timing',
   translate: 'Translating',
-  extract: 'Extracting from video',
+  extract: 'Extracting',
 }
 
 export function jobKindLabel(kind: string) {
   return jobKindLabels[kind] ?? kind
+}
+
+const jobDoneLabels: Record<string, string> = {
+  download: 'Downloaded',
+  sync: 'Timing adjusted',
+  translate: 'Translated',
+  extract: 'Extracted',
+}
+
+const jobFailedLabels: Record<string, string> = {
+  download: 'Download failed',
+  sync: 'Timing adjustment failed',
+  translate: 'Translation failed',
+  extract: 'Extraction failed',
+}
+
+export function signed(value: number) {
+  const rounded = Math.round(value * 1000) / 1000
+  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${Math.abs(rounded).toFixed(3)}`
+}
+
+// Finished jobs only carry the server's free-form detail, so the figures worth showing are read out of it.
+function jobResult(job: SubtitleJob, waiting: boolean) {
+  const { detail } = job
+  const offset = /shifted every cue by (-?[\d.]+)s/.exec(detail)
+  const fps = /from ([\d.]+) fps to ([\d.]+) fps/.exec(detail)
+  const aligned = /aligned against (\S.*?)(?: \(score|;|$)/.exec(detail)
+  const cues = /translated (\d+) cues/.exec(detail)
+  const track = /stream (\d+)/.exec(detail)
+  return [
+    job.language && languageName(job.language),
+    offset && `offset ${signed(Number(offset[1]))} s`,
+    fps && `${fps[1]} → ${fps[2]} fps`,
+    aligned && (/\.(srt|ass|ssa|vtt|sub)$/i.test(aligned[1]) ? 'matched to another subtitle' : 'matched to the audio'),
+    cues && plural(Number(cues[1]), 'cue'),
+    job.kind === 'extract' && track && `track ${track[1]}`,
+    waiting && 'ready to review',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 const historyActionLabels: Record<string, string> = {
@@ -54,32 +112,8 @@ const historyActionLabels: Record<string, string> = {
   discarded: 'Discarded',
 }
 
-export function historyActionLabel(action: string) {
-  return historyActionLabels[action] ?? action
-}
-
-const statusTones = {
-  done: 'success',
-  satisfied: 'success',
-  downloaded: 'success',
-  synced: 'success',
-  translated: 'success',
-  extracted: 'success',
-  applied: 'success',
-  failed: 'destructive',
-  'download-failed': 'destructive',
-  wanted: 'warning',
-  queued: 'info',
-  running: 'info',
-} as const
-
-// Badge tone for a job status or history action.
-export function statusTone(status: string) {
-  return statusTones[status as keyof typeof statusTones] ?? 'neutral'
-}
-
 export const commonLanguages = [
-  'en', 'de', 'fr', 'es', 'it', 'pt-BR', 'nl', 'pl', 'ru', 'uk', 'sv', 'no', 'da', 'fi', 'cs', 'tr', 'ar', 'he', 'ja', 'ko', 'zh', 'hi',
+  'en', 'de', 'fr', 'es', 'it', 'pt-BR', 'nl', 'pl', 'ru', 'uk', 'sv', 'no', 'da', 'fi', 'cs', 'tr', 'ar', 'he', 'ja', 'ko', 'zh', 'hi', 'bg',
 ]
 
 let displayNames: Intl.DisplayNames | null | undefined
@@ -105,62 +139,124 @@ export function languageName(code: string | null | undefined) {
 // Extra codes stay selectable so existing profiles keep working.
 export function languageOptions(extra: string[] = []) {
   const codes = [...new Set([...extra.map((code) => code.trim()).filter(Boolean), ...commonLanguages])]
-  return codes
-    .map((code) => ({ code, name: languageName(code) }))
-    .sort((left, right) => left.name.localeCompare(right.name))
+  return codes.map((code) => ({ code, name: languageName(code) })).sort((left, right) => left.name.localeCompare(right.name))
 }
 
-const noteTones = {
-  muted: 'text-muted-foreground',
-  success: 'text-success',
-  warning: 'text-warning',
-  error: 'text-destructive',
-}
-
-// Short feedback that sits next to the control it belongs to.
-export function ActionNote({ tone = 'muted', id, children }: { tone?: keyof typeof noteTones; id?: string; children: ReactNode }) {
+// Swaps the label for a centred spinner while busy, so the button keeps its width and its accessible name.
+export function Thumb({ video, className }: { video: SubtitleVideo; className?: string }) {
   return (
-    <p id={id} role={tone === 'error' ? 'alert' : tone === 'success' ? 'status' : undefined} className={cn('flex items-start gap-1.5 text-xs leading-relaxed break-words', noteTones[tone])}>
-      {tone === 'success' && <CheckIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
-      <span className="min-w-0">{children}</span>
-    </p>
+    <Poster
+      src={posterUrl(video)}
+      title={video.seriesTitle ?? video.title}
+      kind={video.kind === 'episode' ? 'tv' : 'movie'}
+      width={32}
+      className={cn('h-12 w-8 shrink-0 rounded-[5px] ring-1 ring-foreground/[0.06]', className)}
+    />
   )
 }
 
-// Movie and episode marker in the hue of its library.
-export function KindIcon({ kind, className }: { kind: string; className?: string }) {
-  const episode = kind === 'episode'
-  const Icon = episode ? TvIcon : FilmIcon
+// One whole-row button in a grouped list: leading art, two lines of text, an optional languages column, and a status.
+export function VideoRow({
+  leading,
+  title,
+  meta,
+  languages,
+  status,
+  expanded,
+  onClick,
+  className,
+}: {
+  leading: ReactNode
+  title: ReactNode
+  meta?: ReactNode
+  languages?: ReactNode
+  status?: ReactNode
+  expanded?: boolean
+  onClick: () => void
+  className?: string
+}) {
   return (
-    <span
-      className={cn(
-        'grid size-10 shrink-0 place-items-center rounded-lg ring-1 ring-inset',
-        episode ? 'bg-hue-tv/10 text-hue-tv ring-hue-tv/25' : 'bg-hue-movies/10 text-hue-movies ring-hue-movies/25',
-        className,
-      )}
-    >
-      <Icon aria-hidden="true" className="size-[18px]" />
-    </span>
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-expanded={expanded}
+        className={cn(
+          'flex min-h-16 w-full items-center gap-3 px-4 py-2 text-left transition-colors duration-150 outline-none hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:bg-foreground/[0.06]',
+          className,
+        )}
+      >
+        {leading}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-medium">{title}</span>
+          {meta && <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">{meta}</span>}
+        </span>
+        {languages !== undefined && <span className="hidden w-56 truncate text-[13px] text-muted-foreground md:block">{languages}</span>}
+        <span className="shrink-0 text-right text-[13px] max-sm:max-w-28 max-sm:empty:hidden sm:w-28">{status}</span>
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn('size-4 shrink-0 text-faint-foreground transition-transform duration-200', expanded && 'rotate-90')}
+        />
+      </button>
+    </li>
   )
 }
 
-// One language chip: green when the file exists, amber when it is still missing.
-export function VariantBadges({ item, tone = 'neutral' }: { item: Variant; tone?: 'success' | 'warning' | 'neutral' }) {
+// Running or finished work, with live progress and a cancel action while it runs.
+export function JobLine({ job, title, waiting = false, onCancel }: { job: SubtitleJob; title?: ReactNode; waiting?: boolean; onCancel?: () => void }) {
+  const running = activeJob(job)
+  const failed = job.status === 'failed'
+  const state = running
+    ? jobKindLabel(job.kind)
+    : failed
+      ? (jobFailedLabels[job.kind] ?? 'Failed')
+      : job.status === 'cancelled'
+        ? 'Cancelled'
+        : (jobDoneLabels[job.kind] ?? 'Done')
+  // While a job runs the label and progress say enough; afterwards the line holds the result or the reason it failed.
+  const detail = running || job.status === 'cancelled' ? '' : failed ? (job.error || job.detail).replace(/^subtitles:\s*/, '') : jobResult(job, waiting)
+  const line = title ? [state, detail].filter(Boolean).join(failed ? ': ' : ' · ') : detail
   return (
-    <Badge variant={tone} title={`${item.language || 'No language code'}${tone === 'warning' ? ' (missing)' : ''}`}>
-      {tone === 'success' && <CheckIcon data-icon="inline-start" />}
-      {tone === 'warning' && <CircleDashedIcon data-icon="inline-start" />}
-      {languageName(item.language)}
-      {item.forced && (
-        <span title="Forced subtitles translate foreign dialogue only" className="font-medium opacity-70">
-          forced
-        </span>
-      )}
-      {item.hi && (
-        <span title="Hearing-impaired subtitles describe sounds and speakers" className="font-medium opacity-70">
-          HI
-        </span>
-      )}
-    </Badge>
+    <div className="space-y-2">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13.5px] font-medium">{title ?? state}</p>
+          {line && <p className={cn('figures mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>{line}</p>}
+        </div>
+        {running ? (
+          <span className="figures shrink-0 pt-0.5 text-[13px] text-signal">{job.progress > 0 ? `${job.progress}%` : 'Queued'}</span>
+        ) : (
+          <time title={absoluteTime(job.updatedAt)} className="figures shrink-0 pt-0.5 text-xs text-faint-foreground">
+            {relativeTime(job.updatedAt)}
+          </time>
+        )}
+        {running && onCancel && (
+          <Button size="sm" variant="ghost" className="-my-1 pointer-coarse:h-11" onClick={onCancel} aria-label={`Cancel ${jobKindLabel(job.kind).toLowerCase()}`}>
+            Cancel
+          </Button>
+        )}
+      </div>
+      {running && <ProgressBar value={job.progress > 0 ? job.progress : null} label={`${jobKindLabel(job.kind)} progress`} size="sm" />}
+    </div>
+  )
+}
+
+// What happened, to which video and language; the server's message is shown only when it explains a failure.
+export function HistoryRow({ entry, title }: { entry: SubtitleHistoryEntry; title?: string }) {
+  const action = historyActionLabels[entry.action] ?? entry.action
+  const failed = entry.action.includes('failed')
+  return (
+    <li className="flex items-start gap-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13.5px] font-medium">{title ?? action}</p>
+        <p className={cn('mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>
+          {[title && action, entry.language && languageName(entry.language)].filter(Boolean).join(' · ')}
+          {failed && entry.message && `: ${entry.message}`}
+        </p>
+      </div>
+      <time title={absoluteTime(entry.createdAt)} className="figures shrink-0 pt-0.5 text-xs text-faint-foreground">
+        {relativeTime(entry.createdAt)}
+      </time>
+    </li>
   )
 }

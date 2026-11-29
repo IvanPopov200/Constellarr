@@ -17,6 +17,7 @@ export type MovieConfig = {
   metadataURL: string
   metadataAPIKey?: string
   metadataConfigured: boolean
+  metadataPausedUntil?: string
   jellyfinURL: string
   jellyfinAPIKey?: string
   jellyfinConfigured: boolean
@@ -56,6 +57,7 @@ export type Movie = {
   id: string
   metadata: Title
   monitored: boolean
+  autoDownload: boolean
   profileId: string
   rootId: string
   tags: string[] | null
@@ -66,6 +68,10 @@ export type Movie = {
   updatedAt: string
   lastSearchAt: string | null
   error: string
+  // The download behind a running, paused, or failed state.
+  jobId?: string
+  // The running transfer's completed percentage; absent while queued or processing.
+  progress?: number
 }
 
 export type HistoryEntry = {
@@ -138,6 +144,7 @@ export type Watchlist = {
   url: string
   imdbIds: string[] | null
   monitor: boolean
+  autoDownload: boolean
   profileId: string
   rootId: string
   intervalHours: number
@@ -153,6 +160,8 @@ export type ScanCandidate = {
   imdbId: string
   quality: string
   matchedMovieId?: string
+  // The library already owns this file or folder.
+  inLibrary?: boolean
   error?: string
 }
 
@@ -169,6 +178,7 @@ export type AddMovieInput = {
   imdbId?: string
   metadata?: Title
   monitored: boolean
+  autoDownload: boolean
   profileId: string
   rootId: string
   tags?: string[]
@@ -178,6 +188,7 @@ export type AddMovieInput = {
 export type BulkEditInput = {
   ids: string[]
   monitored?: boolean
+  autoDownload?: boolean
   profileId?: string
   rootId?: string
   tags?: string[]
@@ -196,6 +207,7 @@ async function requestArray<T>(path: string, options: RequestOptions = {}): Prom
 
 export const moviesApi = {
   list: (signal?: AbortSignal) => requestArray<Movie>('/movies', { signal }),
+  get: (id: string, signal?: AbortSignal) => request<Movie>(moviePath(id), { signal }),
   discover: (query: string, page = 1, signal?: AbortSignal) =>
     requestArray<Title>(`/movies/discover?q=${encodeURIComponent(query)}&page=${page}`, { signal }),
   add: (input: AddMovieInput) => request<Movie>('/movies', { method: 'POST', body: input }),

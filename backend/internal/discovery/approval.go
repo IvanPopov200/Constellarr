@@ -187,7 +187,7 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 	state := *request.Delivery.Approval
 	libraryID, err := s.addToLibrary(ctx, request, state)
 	if err != nil {
-		detail := sanitize(err.Error())
+		detail := publicMessage(err)
 		s.recordApprovalFailure(ctx, request, detail)
 		return Request{}, fmt.Errorf("%w: %s", ErrUpstream, detail)
 	}
@@ -260,6 +260,13 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		if err != nil {
 			return "", err
 		}
+		// Add returns an existing catalogue entry unchanged, so the approver's choices are applied here.
+		if _, err := s.movies.Update(ctx, movie.ID, movies.UpdateInput{Movie: movies.Movie{
+			Monitored: movie.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID,
+			Tags: movie.Tags, Collection: movie.Collection,
+		}}); err != nil {
+			return "", err
+		}
 		return movie.ID, nil
 	case MediaTV:
 		mode := state.MonitorMode
@@ -276,6 +283,13 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 			ProfileID: state.ProfileID, RootID: state.RootID,
 		})
 		if err != nil {
+			return "", err
+		}
+		edit := tv.Series{Monitored: series.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID, Tags: series.Tags}
+		if state.Monitored {
+			edit.MonitorMode = mode
+		}
+		if _, err := s.tv.Update(ctx, series.ID, edit); err != nil {
 			return "", err
 		}
 		return series.ID, nil

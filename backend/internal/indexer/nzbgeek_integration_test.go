@@ -259,8 +259,19 @@ func TestTestFailsOnAPIErrorEnvelope(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Op != "test" || apiErr.Code != 100 {
 		t.Fatalf("got %v, want a test API error 100", err)
 	}
-	if strings.Contains(err.Error(), testKey) {
-		t.Fatalf("error leaks the API key: %v", err)
+	if apiErr.Reason() != "the indexer rejected the API key; check the key" || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("a wrong key reads %q", err)
+	}
+}
+
+func TestTransportFailuresNameTheCauseWithoutTheURL(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	client := newTestClient(t, server)
+	server.Close()
+
+	err := client.Test(context.Background())
+	if apiErr, ok := errors.AsType[*indexer.Error](err); !ok || apiErr.Reason() != "connection refused" || strings.Contains(err.Error(), testKey) {
+		t.Fatalf("got %v, want connection refused without the key", err)
 	}
 }
 
@@ -456,5 +467,46 @@ func TestSearchRejectsOversizedResponse(t *testing.T) {
 	var apiErr *indexer.Error
 	if !errors.As(err, &apiErr) || apiErr.Kind != "response too large" {
 		t.Fatalf("got %v, want a response too large error", err)
+	}
+}
+
+func TestRequestLimitsAndCategories(t *testing.T) {
+	var answer func(http.ResponseWriter)
+	categories := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		categories <- r.URL.Query().Get("cat")
+		answer(w)
+	}))
+	defer server.Close()
+	client, err := indexer.New(server.URL+"/api", testKey, 2040, 5040, 5045)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		answer  func(http.ResponseWriter)
+		limited bool
+		wait    time.Duration
+	}{
+		"HTTP 429": {func(w http.ResponseWriter) {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}, true, 30 * time.Second},
+		"request limit": {func(w http.ResponseWriter) { fmt.Fprint(w, `<error code="500" description="Request limit reached"/>`) }, true, 0},
+		"bad credentials": {func(w http.ResponseWriter) {
+			fmt.Fprint(w, `<error code="100" description="Incorrect user credentials"/>`)
+		}, false, 0},
+	} {
+		answer = tc.answer
+		_, err := client.SearchTV(context.Background(), "", "Show", 1, 1)
+		var indexErr *indexer.Error
+		if !errors.As(err, &indexErr) || indexErr.RateLimited() != tc.limited || indexErr.RetryAfter != tc.wait {
+			t.Fatalf("%s: error %#v", name, err)
+		}
+		if got := <-categories; got != "5040,5045" {
+			t.Fatalf("%s: TV search sent categories %q", name, got)
+		}
+	}
+	if !client.Searches(2000) || !client.Searches(5000) || client.Searches(3000) {
+		t.Fatal("configured categories must select which searches the indexer serves")
 	}
 }

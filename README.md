@@ -34,10 +34,12 @@ make setup
 This installs dependencies and creates an ignored `.env` with a generated
 database password. Configure providers in Settings → Connections, or supply initial
 `NZBGEEK_API_KEY`, `USENET_USERNAME`, and `USENET_PASSWORD` values in that local file.
-Environment defaults include `USENET_HOST`, TLS `USENET_PORT`,
-`USENET_CONNECTIONS`, and comma-separated `USENET_FALLBACK_HOSTS`.
-Connections use verified TLS certificates. Add Frugal's bonus host as a fallback
-only if your account includes access to it.
+Environment defaults include `NZBGEEK_URL`, `USENET_HOST`, TLS `USENET_PORT`,
+`USENET_CONNECTIONS`, and comma-separated `USENET_FALLBACK_HOSTS`, which become
+backup servers on the same account. They seed the first indexer and server until
+settings are saved. Upgrading from single-source settings keeps an indexer only if
+it had a key and a server only if it had a username and password. Add Frugal's bonus host as a fallback only if your account
+includes access to it.
 
 ```sh
 make dev
@@ -57,11 +59,42 @@ Keep `.env` and `data/` private. Provider credentials stay on the server.
 
 ## Server settings
 
-Save the NZBGeek API URL/key and Usenet host, TLS port, account, connection limit,
-and fallback servers in Settings → Connections. Leave credential fields blank to
-keep their saved values, then use Test connections to check both services.
-Changes apply to new operations; active downloads keep the configuration they
-started with.
+Settings → Connections lists Usenet indexers and news servers in priority order.
+Each indexer is any Newznab API with its own key, optional category numbers
+(empty means movies 2000 and TV 5000), and an on/off switch. Searches and RSS ask
+every enabled indexer at once and merge the results; when two list the same
+release title, the higher one is kept and its NZB is fetched from that indexer.
+A failing indexer never fails a search: the response comes from the others, and
+an `X-Indexer-Failures` header (URL-encoded JSON of `indexer`, `error`, and
+`until` while it is skipped) names each indexer that failed or was skipped; the
+web app shows it as a notice, with the retry time in the viewer's own time zone.
+`X-Indexers-Not-Asked` (a URL-encoded JSON array of names) lists the enabled
+indexers whose categories the search did not cover, such as a movies-only indexer
+during a music search. The notice keeps a failure while its indexer is only not
+asked, and drops it once a later search asks that indexer cleanly or it is removed.
+When none answers, the error names them all and the header is sent with it. Errors say what to fix in plain words, such as a rejected API key,
+a refused connection, or an untrusted certificate, without echoing the server's text.
+A release that was already downloaded keeps that download's ID whichever indexer
+lists it, so blocklists and duplicate checks still apply. HTTP 429 with `Retry-After`,
+or a Newznab request or download limit (codes 429, 500, 501), pauses that indexer
+until the server's time or for an hour; other failures back off from one minute,
+doubling up to an hour. Grabs wait only for request limits. Saving a changed URL,
+key, or categories, or switching an indexer back on, clears its backoff.
+`GET /api/v1/settings` reports each indexer's state as `healthy`, `rate-limited`
+until a time, or `failing` with the error.
+
+Each news server has its own host, port, TLS switch, account, connection count,
+and a backup flag. Every enabled primary server gets its own connections and
+shares the download; an article missing on one server is asked for on every other
+server in list order, primaries first. Backup servers, such as block accounts,
+open connections only for articles every primary lacks.
+
+Edits wait for the save bar. Test on a row or in its dialog checks the values on
+screen without saving them; a blank key or password uses the saved one, but only
+for the same indexer URL, or the same server host, port, username, and TLS. A news
+server test gives up after 30 seconds; a server that never answers usually means
+the TLS switch does not match the port. Changes
+apply to new operations; active downloads keep the configuration they started with.
 
 Saved connection settings live in PostgreSQL and take precedence over environment
 defaults on restart. Keys and passwords are never returned by the API.
@@ -100,26 +133,35 @@ metadata is unavailable. Configure an `OMDB_API_KEY` in Connections or `.env` fo
 IMDb ratings, release dates, directors, cast, genres, runtime, and posters. Missing
 metadata stays unknown; saved metadata remains browsable offline. Poster requests
 are proxied and cached by the server so provider credentials stay private.
+A free OMDb key allows 1,000 requests a day: scheduled refreshes look up recent
+and upcoming movies daily and settled ones weekly, repeated searches are cached
+for an hour, and when OMDb reports its daily limit, lookups pause until the next
+UTC day with the reason shown under Connections.
 
 The library supports poster and table views, metadata sorting and filters, tags,
-collections, and bulk editing. New movies use manual release selection by default:
-adding a title puts it in Wanted, and **Choose release** lets you compare downloads.
-Enable **Download automatically** to authorize background acquisition.
-Monitored movies are searched on the server, with
-RSS polling and scheduled searches continuing after browser closure or restart.
+collections, and bulk editing. New movies are monitored and use manual release
+selection by default: a monitored title waits in Wanted until you choose a release
+with **Choose release** or turn on **Download automatically** for it. Movies with
+automatic downloads are searched on the server, with RSS polling and scheduled
+searches continuing after browser closure or restart. Upgrades below the profile
+cutoff are wanted only for monitored movies.
 Quality profiles order allowed qualities best first, set an upgrade cutoff,
 limit size/language, and score or reject release patterns. Interactive search
 explains rejected releases and allows an explicit override of quality rules.
 
-Completed downloads import automatically. The default destination is
+Completed downloads import as soon as they finish; the queue shows **Importing**
+until the library holds the file. The default destination is
 `<DOWNLOAD_DIR>/library/movies`; hardlinks avoid duplicating media when both paths
 share a filesystem and fall back to copying across filesystems. Move imports
 delete source media after successful publication. Replacements and removed movie
 files are retained under `.recycle` in their root folder. Scan existing roots to
-match and import local files, or preview a rename before applying it.
+match and import local files, or preview a rename before applying it. A scan treats a
+hard link of a catalog file as already imported, so a linked import is not offered twice.
 
 Movies also includes wanted and calendar views, an iCalendar export, history,
-failed-release blocking, and watchlist imports with scheduled synchronization.
+failed-release blocking, and watchlist imports with scheduled synchronization. A
+watchlist can monitor the movies it adds; they download on their own only when its
+**Download automatically** switch is on.
 Optional NFO sidecars, Jellyfin refresh, and webhook notifications run after imports.
 See [the movie-management scope](docs/MOVIES.md) for the shared package boundaries.
 
@@ -128,7 +170,11 @@ See [the movie-management scope](docs/MOVIES.md) for the shared package boundari
 Add series through metadata search or manual entry. Series, seasons, and individual
 episodes can be monitored independently. Choose all, future, missing, existing,
 first-season, latest-season, or no episodes when adding or editing a series.
-Episode catalogs load in bounded batches and resume after restarts.
+Once OMDb is configured, episode lists, specials, and announced air dates come from
+TVmaze, which needs no key of its own; OMDb supplies the series identity, ratings,
+and poster. Series TVmaze does not know or numbers by year fall back to OMDb seasons, loaded in bounded batches that resume after
+restarts. Set `TVMAZE_URL` to another TVmaze-compatible base URL, or to `off` to
+use only OMDb.
 
 TV shares the metadata and Jellyfin connections with Movies. Both workspaces
 can edit the same quality profiles. TV storage and naming are separate; the default root is
@@ -140,7 +186,8 @@ aired, monitored episodes and apply the selected upgrade cutoff.
 Imports match episode numbers or a unique air date, preserve unrelated episodes,
 and retain replacement files under `.recycle`. Scans and manual matching handle
 existing libraries and ambiguous files. Specials can be added manually when the
-metadata provider lacks them; absolute episode numbering requires manual matching.
+metadata provider lacks them, and removed again while they have no file; absolute
+episode numbering requires manual matching.
 TV includes wanted episodes, an air-date calendar with iCalendar export, history,
 rename previews, and Jellyfin-compatible series and episode NFO files.
 See [the TV-management scope](docs/TV.md).
@@ -161,7 +208,11 @@ continue to work without an AI provider.
 
 ## Accounts and administration
 
-The first visit creates the administrator account. Users & Access manages
+The first visit creates the administrator account. Until the first download starts,
+Home shows a setup checklist: connect an indexer and a Usenet provider, add a
+metadata key, choose library folders outside Constellarr's data folder, add a title,
+and download it. Monitored titles wait in Wanted until you choose a release or turn
+on automatic downloads. Users & Access manages
 accounts, built-in or custom roles, personal API tokens, and an audit trail.
 Permissions apply to both the interface and API. Native clients and scripts use
 scoped bearer tokens; browser sessions use an HTTP-only cookie.
@@ -177,33 +228,81 @@ their own backup; database backups preserve catalog state and credentials.
 
 ## Downloads and storage
 
-`DOWNLOAD_DIR` defaults to `./data`. Jobs use
+`DOWNLOAD_DIR` is the host folder mounted at `/data` (default `./data`), and
+`APP_DATA_PATH` is where Constellarr keeps its data inside that mount (default
+`/data`). To let imports hardlink instead of copy, mount one host folder that holds
+both downloads and media, for example `DOWNLOAD_DIR=/mnt/media` with
+`APP_DATA_PATH=/data/constellarr` and library roots `/data/movies` and `/data/tv`;
+two separate bind mounts cannot share hardlinks even on the same disk. The web
+interface listens on localhost; set `APP_BIND=0.0.0.0` (with `ALLOWED_HOSTS` for
+named hosts) to reach it from phones and other devices on your network. Jobs use
 `data/downloads/<job-id>/input` for verified article caches and assembled files,
-and `data/downloads/<job-id>/output` for extracted media. PostgreSQL stores the
-NZB, queue, processing state, and output manifest. Versioned SQL migrations run
-at startup. One job runs at a time; duplicate release selections reuse its job.
-Pause, resume, or cancel jobs from the queue. Cancellation keeps the partial data
-and history; retrying reuses verified article parts. Paused and cancelled jobs stay
-stopped after restarts, while interrupted active jobs recover automatically.
+and `data/downloads/<job-id>/output` for extracted media. That `downloads` folder
+belongs to Constellarr alone: never point another download client or library at it.
+PostgreSQL stores the NZB, queue, processing state, and output manifest. Versioned
+SQL migrations run at startup; every version not yet recorded is applied, even one
+numbered below the newest. One job runs at a time; duplicate release selections reuse its job.
+Pause, resume, or cancel jobs from the queue. Resuming or retrying a job reuses
+verified article parts, and its progress starts from them rather than from zero.
+A release missing articles without enough repair data fails the same way on every
+retry, so a failed job grabbed for the library also offers **Choose another release**.
+A failure counts on the Downloads badge and Home until it is retried or dismissed,
+or until a newer download is grabbed for the same movie, album, or episodes.
+"Active" on the Downloads badge and in System Health counts running work only;
+the queue lists queued and paused jobs too. Paused and cancelled jobs stay stopped after restarts, while
+interrupted active jobs recover automatically.
+
+Settings › Storage & paths controls how long finished downloads keep their working
+files (0 hours by default) and how much space downloads leave free (1 GB by default).
+Once a Usenet job completes, its article cache and assembled files are removed; once
+its movie, episode, or album import finishes or is superseded, the extracted output
+goes too. Output stays while an import is pending, has failed, or waits for a manual
+import; paused jobs keep everything. Cancelled jobs keep their working files for a
+day and failed jobs for a week, or for the retention period if that is longer, so a
+retry can reuse them. A sweep at startup and every five minutes also removes
+workspaces whose job no longer exists once nothing in them has changed for a day.
+The sweep only touches folders named like Constellarr job IDs, so anything else in
+`downloads` is left alone. Removal renames a workspace into a
+`.constellarr-trash-*` folder before deleting it, so an interrupted sweep finishes
+on the next pass; links and library files outside the download folder are never
+followed or touched. Torrent payloads are not swept or preflighted yet.
+
+Before a transfer, before assembly, and before extraction, a Usenet job checks that the
+disk can hold the rest of its expected footprint (about three times the release
+size, less what is already on disk) plus the free-space reserve. If it cannot, the
+job returns to the queue and every download pauses with the reason, such as
+"3.1 GB free, needs 8.4 GB"; downloads resume by themselves once space returns.
+A step that hits a full disk, or fails while the disk cannot hold the rest of the
+job, waits the same way instead of failing.
+The low-space alert fires while downloads wait for space. `GET /api/v1/downloads/storage`
+reports the settings, free and total space, the size of Usenet workspaces and torrent
+data, and any space hold, and needs `settings.read`; System Health shows the same
+usage and hold.
 
 **Speed & schedule** on either download page controls one shared download cap
 across Usenet and torrents. Choose a fixed rate or a percentage of your entered
 connection speed. Weekly windows can allow full speed, apply a limit, or pause
 downloads. Choose to pause outside those windows for overnight-only
 downloading. Windows use the saved timezone, support overnight periods, and may
-not overlap. A global pause takes precedence; resuming returns to the schedule
+not overlap; an unnamed window is called "Window 2" and so on by its current position, and
+a new one starts where the last one ends. Setting a cap applies it from that moment,
+without a burst saved up while downloads were unlimited, and an idle cap saves at most
+one second of its rate for the next download. A Usenet job's `bytesPerSecond` is
+its network speed over the last few seconds, counted as the cap lets bytes through,
+so the queue never shows whole finished segments as a burst past the cap. A global pause takes precedence; resuming returns to the schedule
 and keeps individually paused jobs stopped. Completed torrents can continue
 seeding under their separate upload and seeding limits.
 
-[Torrents](docs/TORRENTS.md) supports magnets, `.torrent` files, Torznab sources,
-pause/resume/recheck, bandwidth limits, and seeding limits. Torrent library imports
+[Torrents](docs/TORRENTS.md) supports magnets, `.torrent` files, Torznab sources with
+RSS polling and minimum seeders, pause/resume/recheck, bandwidth limits, and seeding
+rules. Private torrents seed until both a ratio and a minimum time are reached (1.0 and
+14 days by default), with overrides per source and per torrent. Torrent library imports
 keep the seeding payload in place, using hardlinks or copies. Public and private
 torrents use separate listeners; private transfers disable DHT and peer exchange.
 
 Keep both the PostgreSQL volume and download directory when moving installations
-or making backups. Completed downloads retain input/cache files for recovery;
-automatic download-cache cleanup is not implemented yet. Imported library files
-and the `.recycle` directory also need to be included in backups.
+or making backups. Imported library files and the `.recycle` directory also need to
+be included in backups.
 Encrypted archives are currently unsupported.
 
 ## Verification
@@ -266,9 +365,21 @@ compose.dev.yaml  Local database port override
 ```
 
 `GET /api/v1/health` reports PostgreSQL readiness; `GET /healthz` reports process
-liveness. `GET` and `PUT /api/v1/settings` read and save connection configuration.
+liveness. `GET` and `PUT /api/v1/settings` read and save the indexer and news server lists;
+a `PUT` that sends back the `revision` it loaded gets HTTP 409, and saves nothing, when the lists
+changed since, so a stale tab cannot drop entries saved elsewhere;
+`POST /api/v1/sources/test` tests every saved source, or one submitted `indexer` or
+`server` without saving it.
 `/api/v1/sources`, `/releases`, and `/downloads` expose the first
-workflow. `/api/v1/movies`, `/movie-profiles`, `/movie-config`, and `/movie-watchlists`
+workflow. `GET /api/v1/downloads` returns every unfinished job and unresolved failure plus the most recently
+finished ones (`limit`, default 50, at most 200), ordered by `finishedAt`, so a failure
+stays visible however many jobs finish after it. A failure is resolved by a retry, by
+`POST /api/v1/downloads/{id}/cancel`, which dismisses it, or by a newer grab for the same
+library item, which marks it `replaced`; `before=<finished job id>` pages further back
+through finished jobs, and `protocol=usenet|torrent` (default `usenet`) selects
+the queue. Each job grabbed for the library carries a `link` naming the movie,
+series episodes, or album, its title, and a local artwork URL. Errors come back as
+`{"error": "..."}` with one readable sentence. `/api/v1/movies`, `/movie-profiles`, `/movie-config`, and `/movie-watchlists`
 expose catalog, profiles, import settings, and watchlists. `/api/v1/tv` and `/tv-config`
 expose series, episode monitoring, searches, imports, and TV settings.
 Completed file endpoints support HTTP range requests. Unknown API

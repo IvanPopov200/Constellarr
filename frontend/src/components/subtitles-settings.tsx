@@ -1,77 +1,186 @@
-import { useCallback, useEffect, useState } from 'react'
-import { LanguagesIcon, LockIcon, PlusIcon, ServerIcon, SlidersHorizontalIcon, Trash2Icon, WandSparklesIcon, ZapIcon } from 'lucide-react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
-import { Badge } from '@/components/ui/badge'
+import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Switch } from '@/components/ui/checkbox'
+import { CheckboxInput, Switch } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
+import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
-import { Callout, EmptyState, ErrorNote, Skeleton, Spinner } from '@/components/ui/feedback'
+import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { List, ListRow } from '@/components/ui/list'
+import { NumberInput } from '@/components/ui/number-input'
 import { SaveBar } from '@/components/ui/save-bar'
 import { Select } from '@/components/ui/select'
-import { ActionNote, VariantBadges, languageOptions } from '@/components/subtitles-ui'
+import { SettingsSection } from '@/components/ui/settings-section'
+import { toast } from '@/components/ui/toast'
+import { languageName, languageOptions, plural } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import {
+  newId,
   subtitlesApi,
-  type SubtitleAIConfig,
   type SubtitleConfig,
-  type SubtitleLanguagePreference,
   type SubtitleProfile,
   type SubtitleProvider,
   type SubtitleProviderStatus,
   type SubtitleProviderTest,
-  type SubtitleSyncConfig,
 } from '@/lib/subtitles-api'
 
-const languageListId = 'subtitle-language-codes'
-
-function emptyProvider(): SubtitleProvider {
-  return {
-    // Blank id: the server generates a unique one on save, so a new row never collides with a saved provider.
-    id: '',
-    name: 'OpenSubtitles',
-    type: 'opensubtitles',
-    endpoint: 'https://api.opensubtitles.com/api/v1',
-    username: '',
-    password: '',
-    apiKey: '',
-    enabled: true,
-  }
-}
+const vadOptions = [
+  { value: '', label: 'Default' },
+  { value: 'webrtc', label: 'Fast (WebRTC)' },
+  { value: 'auditok', label: 'Energy based (auditok)' },
+  { value: 'silero', label: 'Accurate (Silero)' },
+  { value: 'fused', label: 'Combined' },
+]
 
 function blankProfile(): SubtitleProfile {
   return { id: '', name: '', languages: [{ code: 'en', forced: false, hi: false }], cutoff: 1 }
 }
 
-function numberValue(value: string, fallback: number) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
+function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleProfile; open: boolean; onClose: () => void; onSaved: () => void }) {
+  const [draft, setDraft] = useState(profile)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const languages = draft.languages
+  const setLanguage = (index: number, update: Partial<SubtitleProfile['languages'][number]>) =>
+    setDraft({ ...draft, languages: languages.map((item, at) => (at === index ? { ...item, ...update } : item)) })
+  const remove = (index: number) => {
+    const next = languages.filter((_, at) => at !== index)
+    setDraft({ ...draft, languages: next, cutoff: Math.min(draft.cutoff, next.length) })
+  }
+  const move = (index: number, by: -1 | 1) => {
+    const next = [...languages]
+    ;[next[index], next[index + by]] = [next[index + by], next[index]]
+    setDraft({ ...draft, languages: next })
+    // Focus follows the moved language so repeated presses keep moving the same one.
+    const name = languageName(languages[index].code)
+    const [ahead, back] = by < 0 ? ['up', 'down'] : ['down', 'up']
+    requestAnimationFrame(() => (document.querySelector<HTMLElement>(`[aria-label="Move ${name} ${ahead}"]:not(:disabled)`) ?? document.querySelector<HTMLElement>(`[aria-label="Move ${name} ${back}"]`))?.focus())
+  }
 
-function NumberField({
-  label,
-  hint,
-  value,
-  decimal,
-  onChange,
-}: {
-  label: string
-  hint?: string
-  value: number
-  decimal?: boolean
-  onChange: (value: number) => void
-}) {
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      const saved = await subtitlesApi.saveProfile({ ...draft, id: draft.id || newId('profile'), name: draft.name.trim(), cutoff: Math.min(draft.cutoff, languages.length) })
+      toast(`Saved ${saved.name}.`, { tone: 'success' })
+      onSaved()
+      onClose()
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const deleteProfile = async () => {
+    await subtitlesApi.deleteProfile(profile.id)
+    toast(`Deleted ${profile.name}.`)
+    onSaved()
+    onClose()
+  }
+
   return (
-    <Field label={label} hint={hint}>
-      <Input value={String(value)} inputMode={decimal ? 'decimal' : 'numeric'} onChange={(event) => onChange(numberValue(event.target.value, value))} />
-    </Field>
+    <DialogShell
+      open={open}
+      onClose={onClose}
+      size="sm"
+      title={profile.id ? 'Edit profile' : 'New profile'}
+      footer={
+        <>
+          {profile.id && (
+            <ConfirmDialog
+              trigger={
+                <Button variant="ghost" className="mr-auto text-destructive hover:text-destructive">
+                  Delete
+                </Button>
+              }
+              title={`Delete ${profile.name}?`}
+              description="Videos that use this profile must be moved to another one first."
+              confirmLabel="Delete profile"
+              onConfirm={deleteProfile}
+            />
+          )}
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="subtitle-profile-form" busy={saving} disabled={!draft.name.trim() || languages.length === 0 || !draft.cutoff}>
+            Save profile
+          </Button>
+        </>
+      }
+    >
+      <form id="subtitle-profile-form" onSubmit={save} className="space-y-5">
+        <Field label="Name">
+          <Input value={draft.name} autoFocus placeholder="English and German" onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+        </Field>
+        <fieldset className="space-y-2">
+          <legend className="mb-1.5 text-[13px] font-medium text-foreground/90">Languages, in order of preference</legend>
+          <ul className="divide-y divide-border border-y border-border">
+            {languages.map((language, index) => (
+              <li key={index} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
+                <span className="figures w-4 text-[13px] text-faint-foreground">{index + 1}</span>
+                <Select aria-label={`Language ${index + 1}`} value={language.code} onChange={(event) => setLanguage(index, { code: event.target.value })} className="min-w-0 flex-1 basis-40">
+                  {languageOptions([language.code]).map((option) => (
+                    <option key={option.code} value={option.code}>
+                      {option.name}
+                    </option>
+                  ))}
+                </Select>
+                <div className="flex items-center gap-4 max-sm:w-full max-sm:pl-8">
+                  <label className="flex cursor-pointer items-center gap-2 text-[13px]" title="Also look for forced subtitles that only translate foreign dialogue">
+                    <CheckboxInput checked={language.forced} onChange={(event) => setLanguage(index, { forced: event.target.checked })} />
+                    Forced
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-[13px]" title="Also look for hearing-impaired subtitles">
+                    <CheckboxInput checked={language.hi} onChange={(event) => setLanguage(index, { hi: event.target.checked })} />
+                    HI
+                  </label>
+                  <div className="ml-auto flex items-center">
+                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Move ${languageName(language.code)} up`} disabled={index === 0} onClick={() => move(index, -1)}>
+                      <ArrowUpIcon />
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Move ${languageName(language.code)} down`} disabled={index === languages.length - 1} onClick={() => move(index, 1)}>
+                      <ArrowDownIcon />
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Remove ${languageName(language.code)}`} disabled={languages.length === 1} onClick={() => remove(index)}>
+                      <Trash2Icon />
+                    </Button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setDraft({ ...draft, languages: [...languages, { code: languageOptions().find((option) => !languages.some((item) => item.code === option.code))?.code ?? 'en', forced: false, hi: false }] })}
+          >
+            <PlusIcon data-icon="inline-start" />
+            Add language
+          </Button>
+        </fieldset>
+        <Field label="Stop after" hint="Searching ends once this many languages are found." error={draft.cutoff ? undefined : 'Enter how many languages are enough.'}>
+          <NumberInput
+            className="w-40"
+            value={draft.cutoff || null}
+            onChange={(cutoff) => setDraft({ ...draft, cutoff: cutoff ?? 0 })}
+            min={1}
+            max={Math.max(1, languages.length)}
+            suffix={languages.length === 1 ? 'language' : 'languages'}
+          />
+        </Field>
+        {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
+      </form>
+    </DialogShell>
   )
 }
-
-type Feedback = { scope: 'config' | 'test' | 'profile'; tone: 'success' | 'error'; message: string }
 
 export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitleProfile[]; onChanged: () => void }) {
   const { can } = useAuth()
@@ -82,49 +191,31 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
   const [statuses, setStatuses] = useState<SubtitleProviderStatus[]>([])
   const [tests, setTests] = useState<SubtitleProviderTest[]>([])
   const [sharedAI, setSharedAI] = useState<AISettingsView | null>(null)
-  const [sharedAIError, setSharedAIError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [error, setError] = useState('')
-  const [feedback, setFeedback] = useState<Feedback | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState('')
-  const [savedProviderIds, setSavedProviderIds] = useState<string[]>([])
-  const [profileDraft, setProfileDraft] = useState<SubtitleProfile>(blankProfile)
-  const [profileBase, setProfileBase] = useState<SubtitleProfile>(blankProfile)
+  const [invalid, setInvalid] = useState<string[]>([])
+  const [dialog, setDialog] = useState<{ profile: SubtitleProfile; open: boolean; key: number } | null>(null)
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    if (!canRead) {
-      setLoading(false)
-      return
-    }
-    try {
-      setLoading(true)
-      const [loaded, providerStatuses] = await Promise.all([subtitlesApi.config(signal), subtitlesApi.providers(signal)])
-      if (signal?.aborted) return
-      setConfig(loaded)
-      setBaseline(loaded)
-      setStatuses(providerStatuses)
-      setSavedProviderIds((loaded.providers ?? []).map((provider) => provider.id))
-      setError('')
-      // The translation provider is shared with recommendations; the subtitle UI only reads its status.
-      discoveryApi
-        .aiSettings(signal)
-        .then((settings) => {
-          if (!signal?.aborted) {
-            setSharedAI(settings)
-            setSharedAIError('')
-          }
-        })
-        .catch((cause) => {
-          if (!signal?.aborted) setSharedAIError(errorMessage(cause))
-        })
-    } catch (cause) {
-      if (!signal?.aborted) setError(errorMessage(cause))
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }, [canRead])
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!canRead) return
+      try {
+        const [loaded, providerStatuses] = await Promise.all([subtitlesApi.config(signal), subtitlesApi.providers(signal)])
+        setConfig(loaded)
+        setBaseline(loaded)
+        setStatuses(providerStatuses)
+        setInvalid([])
+        setLoadError('')
+      } catch (cause) {
+        if (!signal?.aborted) setLoadError(errorMessage(cause))
+      }
+      // Translation shares the AI provider configured under Connections; this page only reads it.
+      discoveryApi.aiSettings(signal).then(setSharedAI, () => undefined)
+    },
+    [canRead],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -133,584 +224,293 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
     return () => controller.abort()
   }, [load])
 
-  const patch = (update: Partial<SubtitleConfig>) => {
-    setConfig((current) => (current ? { ...current, ...update } : current))
+  if (!canRead) return <EmptyState compact title="Subtitle settings need the settings read permission." />
+  if (!config) {
+    return loadError ? (
+      <ErrorNote onRetry={() => void load()}>{loadError}</ErrorNote>
+    ) : (
+      <div role="status" aria-label="Loading subtitle settings" className="space-y-8 pt-2">
+        <Skeleton className="h-40 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+      </div>
+    )
   }
-  const patchSync = (update: Partial<SubtitleSyncConfig>) => config && patch({ sync: { ...config.sync, ...update } })
-  const patchAI = (update: Partial<SubtitleAIConfig>) => config && patch({ ai: { ...config.ai, ...update } })
+
+  const draft = config
+  const patch = (update: Partial<SubtitleConfig>) => setConfig((current) => (current ? { ...current, ...update } : current))
+  const providers = draft.providers
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline)
+  const updateProvider = (index: number, update: Partial<SubtitleProvider>) => patch({ providers: providers.map((item, at) => (at === index ? { ...item, ...update } : item)) })
+
+  // NumberInput reports null while a field is blank or half typed; saving waits until every number is complete.
+  const numberField = (label: string, value: number, apply: (value: number) => void, options: { hint?: string; suffix?: string; step?: number; max?: number } = {}) => (
+    <Field key={label} label={label} hint={options.hint} error={invalid.includes(label) ? 'Enter a number.' : undefined}>
+      <NumberInput
+        value={value}
+        min={0}
+        max={options.max}
+        step={options.step}
+        suffix={options.suffix}
+        onChange={(next) => {
+          setInvalid((list) => (next === null ? [...new Set([...list, label])] : list.filter((item) => item !== label)))
+          apply(next as number)
+        }}
+      />
+    </Field>
+  )
+  const sync = (update: Partial<SubtitleConfig['sync']>) => patch({ sync: { ...draft.sync, ...update } })
+  const ai = (update: Partial<SubtitleConfig['ai']>) => patch({ ai: { ...draft.ai, ...update } })
 
   const save = async () => {
-    if (!config) return
     setSaving(true)
-    setError('')
-    setFeedback(null)
+    setSaveError('')
     try {
-      const saved = await subtitlesApi.saveConfig(config)
+      const saved = await subtitlesApi.saveConfig({ ...draft, providers: providers.map((item) => ({ ...item, id: item.id || newId('opensubtitles') })) })
       setConfig(saved)
       setBaseline(saved)
-      setFeedback({ scope: 'config', tone: 'success', message: 'Subtitle settings saved.' })
-      await load()
+      setStatuses(await subtitlesApi.providers())
+      toast('Subtitle settings saved.', { tone: 'success' })
       onChanged()
+      return true
     } catch (cause) {
-      setFeedback({ scope: 'config', tone: 'error', message: errorMessage(cause) })
+      setSaveError(errorMessage(cause))
+      return false
     } finally {
       setSaving(false)
     }
   }
 
-  const testProviders = async () => {
+  // The server tests saved credentials, so unsaved edits are saved first.
+  const test = async () => {
+    if (dirty && !(await save())) return
     setTesting(true)
-    setError('')
-    setFeedback(null)
     try {
       const results = await subtitlesApi.testProviders()
       setTests(results)
-      const ready = results.filter((item) => item.ok).length
-      setFeedback({
-        scope: 'test',
-        tone: ready > 0 ? 'success' : 'error',
-        message:
-          results.length === 0
-            ? 'No enabled provider was available to test.'
-            : `${ready} of ${results.length} enabled ${results.length === 1 ? 'provider is' : 'providers are'} reachable.`,
-      })
-      // Only statuses refresh here so unsaved edits survive a test.
       setStatuses(await subtitlesApi.providers())
+      const ready = results.filter((item) => item.ok).length
+      toast(results.length === 0 ? 'No enabled provider to test.' : `${ready} of ${plural(results.length, 'provider')} reachable.`, { tone: ready > 0 ? 'success' : 'error' })
     } catch (cause) {
-      setFeedback({ scope: 'test', tone: 'error', message: errorMessage(cause) })
+      toast(errorMessage(cause), { tone: 'error' })
     } finally {
       setTesting(false)
     }
   }
 
-  const updateProvider = (index: number, update: Partial<SubtitleProvider>) => {
-    if (!config) return
-    const providers = [...(config.providers ?? [])]
-    providers[index] = { ...providers[index], ...update }
-    patch({ providers })
+  const removeProvider = (index: number) => {
+    const removed = providers[index]
+    patch({ providers: providers.filter((_, at) => at !== index) })
+    toast(`Removed ${removed.name}. Save to apply.`, {
+      action: { label: 'Undo', run: () => setConfig((current) => current && { ...current, providers: [...current.providers.slice(0, index), removed, ...current.providers.slice(index)] }) },
+    })
   }
 
-  const editProfile = (profile: SubtitleProfile) => {
-    const next = { ...profile, languages: profile.languages ?? [] }
-    setProfileDraft(next)
-    setProfileBase(next)
+  const providerState = (provider: SubtitleProvider) => {
+    const result = tests.find((item) => item.providerId === provider.id)
+    const status = statuses.find((item) => item.providerId === provider.id)
+    if (!provider.enabled) return { tone: 'neutral' as const, text: 'Off' }
+    if (result) return result.ok ? { tone: 'success' as const, text: result.message || 'Connected' } : { tone: 'destructive' as const, text: result.error || 'Not reachable' }
+    if (status?.lastError) return { tone: 'destructive' as const, text: status.lastError }
+    if (!status) return { tone: 'neutral' as const, text: 'Not saved yet' }
+    return status.configured ? { tone: 'success' as const, text: 'Ready' } : { tone: 'warning' as const, text: 'Needs an API key' }
   }
-
-  const resetProfile = () => {
-    setProfileDraft(blankProfile())
-    setProfileBase(blankProfile())
-  }
-
-  const saveProfile = async () => {
-    setError('')
-    setFeedback(null)
-    try {
-      const languages = (profileDraft.languages ?? []).filter((item) => item.code.trim() !== '')
-      const saved = await subtitlesApi.saveProfile({ ...profileDraft, languages })
-      setFeedback({ scope: 'profile', tone: 'success', message: `Saved profile ${saved.name}.` })
-      resetProfile()
-      onChanged()
-    } catch (cause) {
-      setFeedback({ scope: 'profile', tone: 'error', message: errorMessage(cause) })
-    }
-  }
-
-  const deleteProfile = async (id: string) => {
-    setError('')
-    setFeedback(null)
-    try {
-      await subtitlesApi.deleteProfile(id)
-      setFeedback({ scope: 'profile', tone: 'success', message: 'Profile deleted.' })
-      if (profileBase.id === id) resetProfile()
-      onChanged()
-    } catch (cause) {
-      setFeedback({ scope: 'profile', tone: 'error', message: errorMessage(cause) })
-    }
-  }
-
-  const setLanguage = (index: number, update: Partial<SubtitleLanguagePreference>) => {
-    const languages = [...(profileDraft.languages ?? [])]
-    languages[index] = { ...languages[index], ...update }
-    setProfileDraft({ ...profileDraft, languages })
-  }
-
-  const noteFor = (scope: Feedback['scope']) =>
-    feedback?.scope === scope ? <Callout tone={feedback.tone === 'error' ? 'danger' : 'success'}>{feedback.message}</Callout> : null
-
-  if (!canRead) {
-    return <EmptyState icon={LockIcon} title="Subtitle settings are restricted" description="Subtitle settings require the settings read permission." />
-  }
-  if (loading && !config) {
-    return (
-      <div role="status" aria-label="Loading subtitle settings" className="space-y-6">
-        <Skeleton className="h-72 rounded-xl" />
-        <Skeleton className="h-48 rounded-xl" />
-      </div>
-    )
-  }
-  if (!config) {
-    return <ErrorNote onRetry={() => load().catch((cause) => setError(errorMessage(cause)))}>{error || 'Subtitle settings are unavailable.'}</ErrorNote>
-  }
-
-  const providers = config.providers ?? []
-  const draftLanguages = profileDraft.languages ?? []
-  const dirty = JSON.stringify(config) !== JSON.stringify(baseline)
-  const profileDirty = JSON.stringify(profileDraft) !== JSON.stringify(profileBase)
-  const providerReady = statuses.some((status) => status.configured && status.enabled)
 
   return (
-    <div className="space-y-6">
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {!canWrite && <Callout>Your role can view subtitle settings but not change them.</Callout>}
+    <div>
+      {!canWrite && <p className="pb-4 text-[13px] text-muted-foreground">You can view these settings but not change them.</p>}
+      <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
+        <SettingsSection title="Languages" description="Profiles decide which subtitle languages each video gets.">
+          {profiles.length === 0 ? (
+            <p className="text-[13px] text-muted-foreground">No profiles yet.</p>
+          ) : (
+            <List>
+              {profiles.map((profile) => (
+                <ListRow
+                  key={profile.id}
+                  title={profile.name}
+                  subtitle={`${profile.languages.map((item) => [languageName(item.code), item.forced && 'forced', item.hi && 'HI'].filter(Boolean).join(' + ')).join(', ')} · stops after ${profile.cutoff}`}
+                  trailing={profile.id === (draft.defaultProfileId || profiles[0]?.id) ? <span className="text-faint-foreground">Used by default</span> : undefined}
+                  chevron={canWrite}
+                  onClick={canWrite ? () => setDialog({ profile, open: true, key: Date.now() }) : undefined}
+                />
+              ))}
+            </List>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => setDialog({ profile: blankProfile(), open: true, key: Date.now() })}>
+            <PlusIcon data-icon="inline-start" />
+            New profile
+          </Button>
+          <Field label="Default profile" hint="For videos without their own." className="sm:max-w-xs">
+            <Select className="w-full" value={draft.defaultProfileId} onChange={(event) => patch({ defaultProfileId: event.target.value })}>
+              <option value="">First profile</option>
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </SettingsSection>
 
-      <fieldset disabled={!canWrite} className="m-0 grid min-w-0 gap-6 border-0 p-0">
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <LanguagesIcon />
-              Language profiles
-            </CardTitle>
-            <CardDescription>
-              A profile lists the subtitle languages you want, for example English first and German as a second choice.
-            </CardDescription>
-            <CardAction>
-              <Badge variant="neutral">{`${profiles.length} ${profiles.length === 1 ? 'profile' : 'profiles'}`}</Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="gap-5">
-            {profiles.length === 0 ? (
-              <EmptyState compact title="No language profile yet" description="Create one below so Constellarr knows which languages to look for." />
-            ) : (
-              <ul className="divide-y divide-border border-y border-border">
-                {profiles.map((profile) => (
-                  <li key={profile.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-                    <div className="min-w-0 space-y-1.5">
-                      <p className="flex items-center gap-2 text-sm font-semibold">
-                        {profile.name}
-                        {profileBase.id === profile.id && <Badge variant="info">Editing</Badge>}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(profile.languages ?? []).map((language, index) => (
-                          <VariantBadges key={index} item={{ language: language.code, forced: language.forced, hi: language.hi }} />
-                        ))}
-                        <span className="text-xs text-muted-foreground">
-                          {(profile.languages ?? []).length === 0 ? 'No languages yet · ' : ''}
-                          Stops after {profile.cutoff}
-                        </span>
-                      </div>
-                    </div>
-                    {confirmDelete === profile.id ? (
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        <span className="max-w-sm text-xs text-muted-foreground">
-                          Delete {profile.name || 'this profile'}? This cannot be undone, and a profile still assigned to a video cannot be deleted.
-                        </span>
-                        <Button
-                          size="xs"
-                          variant="destructive"
-                          onClick={() => {
-                            setConfirmDelete('')
-                            void deleteProfile(profile.id)
-                          }}
-                        >
-                          Yes, delete
-                        </Button>
-                        <Button size="xs" variant="outline" onClick={() => setConfirmDelete('')}>
-                          Keep profile
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="flex gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => editProfile(profile)}>
-                          Edit
-                        </Button>
-                        <Button size="icon-sm" variant="ghost" onClick={() => setConfirmDelete(profile.id)} aria-label={`Delete ${profile.name}`}>
-                          <Trash2Icon />
-                        </Button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {noteFor('profile')}
-            <div className="well space-y-4 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-heading text-sm font-semibold">{profileBase.id ? `Edit ${profileBase.name || 'profile'}` : 'New profile'}</h3>
-                {profileBase.id && (
-                  <Button size="xs" variant="ghost" onClick={resetProfile}>
-                    <PlusIcon data-icon="inline-start" />
-                    Start a new profile
-                  </Button>
-                )}
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Profile name">
-                  <Input value={profileDraft.name} onChange={(event) => setProfileDraft({ ...profileDraft, name: event.target.value })} />
-                </Field>
-                <Field label="Stop after this many languages" hint="Constellarr keeps looking until this many are found.">
-                  <Input
-                    value={String(profileDraft.cutoff)}
-                    inputMode="numeric"
-                    onChange={(event) => setProfileDraft({ ...profileDraft, cutoff: numberValue(event.target.value, 1) })}
-                  />
-                </Field>
-              </div>
-              <div className="space-y-1">
-                <p className="text-[13px] font-semibold text-foreground/90">Languages</p>
-                <div className="divide-y divide-border">
-                  {draftLanguages.map((language, index) => (
-                    <div key={index} className="flex flex-wrap items-center gap-x-5 gap-y-2.5 py-3">
-                      <Input
-                        className="min-w-52 flex-1"
-                        value={language.code}
-                        list={languageListId}
-                        placeholder="Choose or type a language"
-                        onChange={(event) => setLanguage(index, { code: event.target.value })}
-                        aria-label={`Language ${index + 1}`}
-                      />
-                      <Switch label="Forced" checked={language.forced} onChange={(value) => setLanguage(index, { forced: value })} />
-                      <Switch label="Hearing impaired" checked={language.hi} onChange={(value) => setLanguage(index, { hi: value })} />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setProfileDraft({ ...profileDraft, languages: draftLanguages.filter((_, at) => at !== index) })}
-                      >
-                        <Trash2Icon data-icon="inline-start" />
-                        Remove
-                      </Button>
-                    </div>
-                  ))}
+        <SettingsSection title="Automation">
+          <Switch label="Find subtitles automatically" description="Scan the library and look for the languages profiles ask for." checked={draft.enabled} onChange={(enabled) => patch({ enabled })} />
+          <Switch label="Keep searching in the background" description="Retry on a schedule, without an open browser." checked={draft.autoSearch} onChange={(autoSearch) => patch({ autoSearch })} />
+          <Switch label="Download the best match" description="Results at or above the score cutoff are saved without asking." checked={draft.autoDownload} onChange={(autoDownload) => patch({ autoDownload })} />
+        </SettingsSection>
+
+        <SettingsSection title="Providers" description="OpenSubtitles.com needs a free API key; signing in raises the daily download limit.">
+          {providers.length === 0 && <p className="text-[13px] text-muted-foreground">No provider yet.</p>}
+          {providers.map((provider, index) => {
+            const state = providerState(provider)
+            const status = statuses.find((item) => item.providerId === provider.id)
+            return (
+              <div key={provider.id || `new-${index}`} className="space-y-4 border-b border-border pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] font-medium">{provider.name}</p>
+                    <StatusDot tone={state.tone} className="mt-0.5 font-normal text-muted-foreground">
+                      {state.text}
+                      {status?.quotaRemaining !== undefined && ` · ${plural(status.quotaRemaining, 'download')} left`}
+                    </StatusDot>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <Switch label="Enabled" checked={provider.enabled} onChange={(enabled) => updateProvider(index, { enabled })} />
+                    <Button variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Remove ${provider.name}`} onClick={() => removeProvider(index)}>
+                      <Trash2Icon />
+                    </Button>
+                  </div>
                 </div>
-                <datalist id={languageListId}>
-                  {languageOptions(draftLanguages.map((language) => language.code)).map((option) => (
-                    <option key={option.code} value={option.code}>
-                      {option.name}
-                    </option>
-                  ))}
-                </datalist>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setProfileDraft({ ...profileDraft, languages: [...draftLanguages, { code: '', forced: false, hi: false }] })}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  Add language
-                </Button>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field className="sm:col-span-2" label="API key" hint={provider.apiKeySet ? 'Stored. Leave blank to keep it.' : undefined}>
+                    <Input type="password" autoComplete="off" value={provider.apiKey ?? ''} placeholder={provider.apiKeySet ? '••••••••' : undefined} onChange={(event) => updateProvider(index, { apiKey: event.target.value })} />
+                  </Field>
+                  <Field label="Username">
+                    <Input autoComplete="off" value={provider.username} onChange={(event) => updateProvider(index, { username: event.target.value })} />
+                  </Field>
+                  <Field label="Password" hint={provider.passwordSet ? 'Stored. Leave blank to keep it.' : undefined}>
+                    <Input type="password" autoComplete="off" value={provider.password ?? ''} onChange={(event) => updateProvider(index, { password: event.target.value })} />
+                  </Field>
+                </div>
+                <Disclosure title="Endpoint" description={provider.endpoint}>
+                  <Input aria-label="API endpoint" value={provider.endpoint} onChange={(event) => updateProvider(index, { endpoint: event.target.value })} />
+                </Disclosure>
               </div>
-              <Disclosure title="Advanced options" description="Profile id">
-                <Field label="Profile id" hint="Leave blank to generate one. Only needed when another tool refers to this profile by id.">
-                  <Input value={profileDraft.id} onChange={(event) => setProfileDraft({ ...profileDraft, id: event.target.value })} />
-                </Field>
-              </Disclosure>
-              <SaveBar
-                className="static"
-                dirty={profileDirty}
-                status={profileDirty ? undefined : profileBase.id ? 'No changes to save.' : 'Name the profile and choose its languages to save it.'}
-                saveLabel="Save profile"
-                onSave={saveProfile}
-                onDiscard={() => setProfileDraft(profileBase)}
-              />
-            </div>
-          </CardContent>
-        </Card>
+            )
+          })}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={providers.length >= 8}
+              onClick={() => patch({ providers: [...providers, { id: '', name: 'OpenSubtitles', type: 'opensubtitles', endpoint: 'https://api.opensubtitles.com/api/v1', username: '', password: '', apiKey: '', enabled: true }] })}
+            >
+              <PlusIcon data-icon="inline-start" />
+              Add provider
+            </Button>
+            <Button variant="outline" size="sm" busy={testing} disabled={providers.length === 0 || saving || invalid.length > 0} onClick={test}>
+              {dirty ? 'Save and test' : 'Test connection'}
+            </Button>
+          </div>
+        </SettingsSection>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <WandSparklesIcon />
-              Automatic subtitles
-            </CardTitle>
-            <CardDescription>Let Constellarr scan the library and fetch the languages your profiles ask for.</CardDescription>
-            <CardAction>
-              <Badge variant={config.enabled ? 'success' : 'neutral'}>{config.enabled ? 'On' : 'Off'}</Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="gap-0 divide-y divide-border">
-            <Switch
-              className="py-3.5 first:pt-0"
-              label="Find subtitles automatically"
-              description="Constellarr scans the library and searches for the languages your profiles ask for."
-              checked={config.enabled}
-              onChange={(value) => patch({ enabled: value })}
-            />
-            <Switch
-              className="py-3.5"
-              label="Keep searching in the background"
-              description="Recurring search without an open browser."
-              checked={config.autoSearch}
-              onChange={(value) => patch({ autoSearch: value })}
-            />
-            <Switch
-              className="py-3.5"
-              label="Download the best result automatically"
-              description="Results at or above the score cutoff are downloaded without asking."
-              checked={config.autoDownload}
-              onChange={(value) => patch({ autoDownload: value })}
-            />
-            <Field className="pt-4 sm:max-w-sm" label="Default language profile" hint="Used for videos without their own profile.">
-              <Select className="w-full" value={config.defaultProfileId} onChange={(event) => patch({ defaultProfileId: event.target.value })}>
-                <option value="">First profile</option>
-                {profiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <ServerIcon />
-              Subtitle providers
-            </CardTitle>
-            <CardDescription>Where Constellarr searches for and downloads subtitle files.</CardDescription>
-            <CardAction>
-              <Badge variant={providerReady ? 'success' : 'warning'}>{providerReady ? 'Connected' : 'Setup needed'}</Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="gap-5">
-            {providers.length === 0 ? (
-              <EmptyState compact title="No provider yet" description="Add an OpenSubtitles.com API key so Constellarr can search for and download subtitles." />
+        <SettingsSection title="Translation" description="Uses the AI provider set up under Connections.">
+          <p className="text-[13px] text-muted-foreground">
+            {sharedAI?.model ? (
+              <>
+                Model: <span className="text-foreground">{sharedAI.model}</span>
+              </>
             ) : (
-              <ul className="divide-y divide-border">
-                {providers.map((provider, index) => {
-                  const status = statuses.find((item) => item.providerId === provider.id)
-                  const test = tests.find((item) => item.providerId === provider.id)
-                  return (
-                    <li key={`${provider.id}-${index}`} className="space-y-4 py-5 first:pt-0 last:pb-0">
-                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                          {provider.name || provider.id}
-                          {status && <Badge variant={status.configured ? 'success' : 'warning'}>{status.configured ? 'Ready' : 'Needs an API key'}</Badge>}
-                          {test && <Badge variant={test.ok ? 'success' : 'destructive'}>{test.ok ? 'Reachable' : 'Not reachable'}</Badge>}
-                        </span>
-                        <div className="flex items-center gap-4">
-                          <Switch label="Use this provider" checked={provider.enabled} onChange={(value) => updateProvider(index, { enabled: value })} />
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => patch({ providers: providers.filter((_, at) => at !== index) })}
-                            aria-label={`Remove ${provider.name}`}
-                          >
-                            <Trash2Icon data-icon="inline-start" />
-                            Remove
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <Field
-                          className="sm:col-span-2"
-                          label="API key"
-                          hint={provider.apiKeySet ? 'A key is stored; leave blank to keep it.' : 'Required for OpenSubtitles.com.'}
-                        >
-                          <Input
-                            type="password"
-                            value={provider.apiKey ?? ''}
-                            onChange={(event) => updateProvider(index, { apiKey: event.target.value })}
-                            autoComplete="off"
-                          />
-                        </Field>
-                        <Field label="Username" hint="Optional; signing in raises the daily download limit.">
-                          <Input value={provider.username} onChange={(event) => updateProvider(index, { username: event.target.value })} />
-                        </Field>
-                        <Field label="Password" hint={provider.passwordSet ? 'A password is stored; leave blank to keep it.' : ''}>
-                          <Input
-                            type="password"
-                            value={provider.password ?? ''}
-                            onChange={(event) => updateProvider(index, { password: event.target.value })}
-                            autoComplete="off"
-                          />
-                        </Field>
-                      </div>
-                      {status?.lastError && <ActionNote tone="error">{status.lastError}</ActionNote>}
-                      {status?.quotaRemaining !== undefined && (
-                        <ActionNote>
-                          {status.quotaRemaining} downloads remain{status.quotaReset ? ` until ${status.quotaReset}` : ''}
-                        </ActionNote>
-                      )}
-                      {test && !test.ok && <ActionNote tone="error">{test.error}</ActionNote>}
-                      {test?.ok && test.message && <ActionNote>{test.message}</ActionNote>}
-                      <Disclosure title="Advanced options" description={provider.endpoint}>
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <Field
-                            label="Provider id"
-                            hint={
-                              savedProviderIds.includes(provider.id)
-                                ? 'Saved providers keep their id so the stored API key stays attached. Add a new provider instead of renaming this one.'
-                                : 'Optional until you save: a blank id is generated for you. It identifies this provider in jobs and history.'
-                            }
-                          >
-                            <Input
-                              value={provider.id}
-                              placeholder="Generated on save"
-                              readOnly={savedProviderIds.includes(provider.id)}
-                              onChange={(event) => updateProvider(index, { id: event.target.value })}
-                            />
-                          </Field>
-                          <Field label="API endpoint">
-                            <Input value={provider.endpoint} onChange={(event) => updateProvider(index, { endpoint: event.target.value })} />
-                          </Field>
-                        </div>
-                      </Disclosure>
-                    </li>
-                  )
-                })}
-              </ul>
+              <>
+                No AI provider yet.{' '}
+                <a href="#connections" className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
+                  Set one up in Connections
+                </a>
+              </>
             )}
-            {noteFor('test')}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => patch({ providers: [...providers, emptyProvider()] })} disabled={providers.length >= 8}>
-                <PlusIcon data-icon="inline-start" />
-                Add provider
-              </Button>
-              <Button size="sm" variant="outline" onClick={testProviders} disabled={testing}>
-                {testing ? <Spinner className="text-current" /> : <ZapIcon data-icon="inline-start" />}
-                Test providers
-              </Button>
+          </p>
+          <Switch
+            label="Allow subtitle translation"
+            description={sharedAI?.model ? 'Translations always wait for review before they are saved.' : 'Set up an AI provider in Connections first.'}
+            checked={draft.ai.enabled}
+            disabled={!sharedAI?.model && !draft.ai.enabled}
+            onChange={(enabled) => ai({ enabled })}
+          />
+          <Disclosure title="Limits">
+            <div className="grid gap-4 sm:grid-cols-2">
+              {numberField('Request timeout', draft.ai.timeoutSeconds, (timeoutSeconds) => ai({ timeoutSeconds }), { suffix: 's' })}
+              {numberField('Tokens per request', draft.ai.maxTokens, (maxTokens) => ai({ maxTokens }))}
+              {numberField('Requests per translation', draft.ai.maxRequests, (maxRequests) => ai({ maxRequests }))}
+              {numberField('Token budget', draft.ai.maxTotalTokens, (maxTotalTokens) => ai({ maxTotalTokens }), { hint: 'A translation stops when it is used up.' })}
+              {numberField('Characters per chunk', draft.ai.maxCharacters, (maxCharacters) => ai({ maxCharacters }))}
+              {numberField('Temperature', draft.ai.temperature, (temperature) => ai({ temperature }), { step: 0.1, max: 2 })}
             </div>
-          </CardContent>
-        </Card>
+          </Disclosure>
+        </SettingsSection>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <SlidersHorizontalIcon />
-              Advanced helpers
-            </CardTitle>
-            <CardDescription>Scheduling, the bundled synchronization tools, and AI translation limits.</CardDescription>
-          </CardHeader>
-          <CardContent className="gap-3">
-            <Disclosure title="Search schedule and scoring" description={`Scans the library every ${config.scanMinutes} min`}>
+        <SettingsSection title="Advanced">
+          <div className="[&>details:first-child]:border-t-0">
+            <Disclosure title="Schedule and scoring" description={`Library scan every ${draft.scanMinutes ?? '–'} min`}>
               <div className="grid gap-4 sm:grid-cols-2">
-                <NumberField label="Scan the library every (minutes)" value={config.scanMinutes} onChange={(scanMinutes) => patch({ scanMinutes })} />
-                <NumberField label="Search again every (hours)" value={config.searchIntervalHours} onChange={(searchIntervalHours) => patch({ searchIntervalHours })} />
-                <NumberField label="Wait before retrying (minutes)" value={config.retryMinutes} onChange={(retryMinutes) => patch({ retryMinutes })} />
-                <NumberField
-                  label="Auto-download score cutoff"
-                  hint="Scores combine language, variant, format, popularity, and rating."
-                  value={config.cutoffScore}
-                  onChange={(cutoffScore) => patch({ cutoffScore })}
-                />
-                <NumberField
-                  label="Give up on a provider after (seconds)"
-                  value={config.providerTimeoutSeconds}
-                  onChange={(providerTimeoutSeconds) => patch({ providerTimeoutSeconds })}
-                />
+                {numberField('Scan the library every', draft.scanMinutes, (scanMinutes) => patch({ scanMinutes }), { suffix: 'min' })}
+                {numberField('Search again every', draft.searchIntervalHours, (searchIntervalHours) => patch({ searchIntervalHours }), { suffix: 'h' })}
+                {numberField('Retry a failed search after', draft.retryMinutes, (retryMinutes) => patch({ retryMinutes }), { suffix: 'min' })}
+                {numberField('Provider timeout', draft.providerTimeoutSeconds, (providerTimeoutSeconds) => patch({ providerTimeoutSeconds }), { suffix: 's' })}
+                {numberField('Auto-download score', draft.cutoffScore, (cutoffScore) => patch({ cutoffScore }), { hint: 'Combines language, variant, format, popularity, and rating.' })}
               </div>
             </Disclosure>
-
-            <Disclosure title="Synchronization helper" description="Bundled ffmpeg and ffsubsync">
+            <Disclosure title="Timing sync" description="Bundled ffsubsync and ffmpeg">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="ffsubsync path" hint="Leave blank to use ffsubsync from PATH.">
-                  <Input value={config.sync.helperPath} onChange={(event) => patchSync({ helperPath: event.target.value })} />
-                </Field>
-                <Field label="ffmpeg directory" hint="Optional; used for embedded track extraction and audio references.">
-                  <Input value={config.sync.ffmpegPath} onChange={(event) => patchSync({ ffmpegPath: event.target.value })} />
-                </Field>
-                <NumberField label="Stop the helper after (seconds)" value={config.sync.timeoutSeconds} onChange={(timeoutSeconds) => patchSync({ timeoutSeconds })} />
-                <NumberField label="Largest offset to try (seconds)" decimal value={config.sync.maxOffsetSeconds} onChange={(maxOffsetSeconds) => patchSync({ maxOffsetSeconds })} />
-                <NumberField
-                  label="Minimum alignment score"
-                  hint="Passed with --skip-sync-on-low-quality."
-                  decimal
-                  value={config.sync.minScore}
-                  onChange={(minScore) => patchSync({ minScore })}
-                />
-                <NumberField
-                  label="Quality check offset (seconds)"
-                  decimal
-                  value={config.sync.qualityMaxOffsetSeconds}
-                  onChange={(qualityMaxOffsetSeconds) => patchSync({ qualityMaxOffsetSeconds })}
-                />
-                <NumberField
-                  label="Allowed frame rate difference"
-                  decimal
-                  value={config.sync.maxFramerateDeviation}
-                  onChange={(maxFramerateDeviation) => patchSync({ maxFramerateDeviation })}
-                />
-                <Field label="Voice detection method">
-                  <Select className="w-full" value={config.sync.vad} onChange={(event) => patchSync({ vad: event.target.value })}>
-                    <option value="">Default (webrtc)</option>
-                    <option value="webrtc">webrtc</option>
-                    <option value="auditok">auditok</option>
-                    <option value="silero">silero</option>
-                    <option value="fused">fused</option>
+                <Field label="Speech detection">
+                  <Select className="w-full" value={draft.sync.vad} onChange={(event) => sync({ vad: event.target.value })}>
+                    {vadOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
                   </Select>
                 </Field>
-                <NumberField
-                  label="Audio sample length (seconds)"
-                  hint="Bounds ffmpeg extraction when a specific audio track is chosen."
-                  value={config.sync.audioReferenceSeconds}
-                  onChange={(audioReferenceSeconds) => patchSync({ audioReferenceSeconds })}
-                />
-                <NumberField
-                  label="Highest embedded track number"
-                  value={config.sync.maxEmbeddedStreamIndex}
-                  onChange={(maxEmbeddedStreamIndex) => patchSync({ maxEmbeddedStreamIndex })}
-                />
+                {numberField('Largest offset to try', draft.sync.maxOffsetSeconds, (maxOffsetSeconds) => sync({ maxOffsetSeconds }), { suffix: 's', step: 0.1 })}
+                {numberField('Minimum alignment score', draft.sync.minScore, (minScore) => sync({ minScore }), { step: 0.1, hint: 'Weaker matches are skipped.' })}
+                {numberField('Quality check offset', draft.sync.qualityMaxOffsetSeconds, (qualityMaxOffsetSeconds) => sync({ qualityMaxOffsetSeconds }), { suffix: 's', step: 0.1 })}
+                {numberField('Frame rate tolerance', draft.sync.maxFramerateDeviation, (maxFramerateDeviation) => sync({ maxFramerateDeviation }), { step: 0.01 })}
+                {numberField('Helper time limit', draft.sync.timeoutSeconds, (timeoutSeconds) => sync({ timeoutSeconds }), { suffix: 's' })}
+                {numberField('Audio sample length', draft.sync.audioReferenceSeconds, (audioReferenceSeconds) => sync({ audioReferenceSeconds }), { suffix: 's' })}
+                {numberField('Highest embedded track', draft.sync.maxEmbeddedStreamIndex, (maxEmbeddedStreamIndex) => sync({ maxEmbeddedStreamIndex }))}
+                <Field label="ffsubsync path" hint="Blank uses the bundled helper.">
+                  <Input value={draft.sync.helperPath} onChange={(event) => sync({ helperPath: event.target.value })} />
+                </Field>
+                <Field label="ffmpeg folder" hint="Blank uses ffmpeg from PATH.">
+                  <Input value={draft.sync.ffmpegPath} onChange={(event) => sync({ ffmpegPath: event.target.value })} />
+                </Field>
               </div>
             </Disclosure>
-
-            <Disclosure title="AI translation" description={sharedAI?.model || 'Not configured'}>
-              <div className="space-y-5">
-                <div className="well space-y-1.5 p-3.5">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="font-semibold">Translation provider</span>
-                    <Badge variant={sharedAI?.model ? 'success' : 'warning'}>{sharedAI?.model ? 'Ready' : 'Not configured'}</Badge>
-                    {sharedAI?.model && <span className="text-xs text-muted-foreground">{sharedAI.model}</span>}
-                    {sharedAI?.apiKeyConfigured && <Badge variant="outline">API key stored</Badge>}
-                  </div>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    Subtitle translation uses the same OpenAI-compatible service as recommendations. Configure the base URL, key, and
-                    model once in{' '}
-                    <a className="text-foreground underline underline-offset-2" href="#connections">
-                      Connections
-                    </a>
-                    .
-                  </p>
-                  {sharedAI?.baseURL && <p className="font-mono text-xs break-all text-faint-foreground">{sharedAI.baseURL}</p>}
-                  {sharedAIError && <ActionNote tone="warning">{sharedAIError}</ActionNote>}
-                </div>
-                <Switch
-                  label="Allow subtitle translation"
-                  description="Cue timing, language, and formatting are checked before anything is saved."
-                  checked={config.ai.enabled}
-                  onChange={(enabled) => patchAI({ enabled })}
-                />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <NumberField label="Request timeout (seconds)" value={config.ai.timeoutSeconds} onChange={(timeoutSeconds) => patchAI({ timeoutSeconds })} />
-                  <NumberField label="Max tokens per request" value={config.ai.maxTokens} onChange={(maxTokens) => patchAI({ maxTokens })} />
-                  <NumberField label="Max requests per translation" value={config.ai.maxRequests} onChange={(maxRequests) => patchAI({ maxRequests })} />
-                  <NumberField
-                    label="Max total tokens"
-                    hint="A translation stops when the budget is used up."
-                    value={config.ai.maxTotalTokens}
-                    onChange={(maxTotalTokens) => patchAI({ maxTotalTokens })}
-                  />
-                  <NumberField label="Characters per chunk" value={config.ai.maxCharacters} onChange={(maxCharacters) => patchAI({ maxCharacters })} />
-                  <NumberField label="Temperature" decimal value={config.ai.temperature} onChange={(temperature) => patchAI({ temperature })} />
-                </div>
-              </div>
-            </Disclosure>
-          </CardContent>
-        </Card>
+          </div>
+        </SettingsSection>
       </fieldset>
 
       {canWrite && (
-        <>
-          {feedback?.scope === 'config' && feedback.tone === 'error' && <Callout tone="danger">{feedback.message}</Callout>}
-          <SaveBar
-            dirty={dirty}
-            saving={saving}
-            saveLabel="Save settings"
-            status={!dirty && feedback?.scope === 'config' && feedback.tone === 'success' ? feedback.message : undefined}
-            onSave={save}
-            onDiscard={() => load().catch((cause) => setError(errorMessage(cause)))}
-          />
-        </>
+        <SaveBar
+          dirty={dirty}
+          saving={saving}
+          disabled={invalid.length > 0}
+          status={saveError ? <span className="text-destructive">{saveError}</span> : invalid.length > 0 ? 'Fill in every number to save.' : undefined}
+          onDiscard={() => {
+            setConfig(baseline)
+            setInvalid([])
+            setSaveError('')
+          }}
+          onSave={() => void save()}
+        />
+      )}
+
+      {dialog && (
+        <ProfileDialog
+          key={dialog.key}
+          profile={dialog.profile}
+          open={dialog.open}
+          onClose={() => setDialog({ ...dialog, open: false })}
+          onSaved={onChanged}
+        />
       )}
     </div>
   )

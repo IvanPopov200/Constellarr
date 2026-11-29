@@ -436,9 +436,10 @@ func TestConfigRetainsSecretsAndProtectsRoots(t *testing.T) {
 		t.Fatalf("Save movie file: %v", err)
 	}
 	removed := env.config(t)
+	used := fmt.Sprintf("%q", removed.RootFolders[0].Path)
 	removed.RootFolders = []movies.RootFolder{{ID: "other", Path: filepath.Join(env.directory, "other")}}
-	if _, err := env.service.SetConfig(ctx, removed); !errors.Is(err, movies.ErrConflict) {
-		t.Fatalf("removing a used root error = %v, want ErrConflict", err)
+	if _, err := env.service.SetConfig(ctx, removed); !errors.Is(err, movies.ErrConflict) || !strings.Contains(err.Error(), used) {
+		t.Fatalf("removing a used root error = %v, want ErrConflict naming %s", err, used)
 	}
 	added := env.config(t)
 	added.RootFolders = append(added.RootFolders, movies.RootFolder{ID: "extra", Path: filepath.Join(env.directory, "extra")})
@@ -740,8 +741,10 @@ func TestScanMatchesConservatively(t *testing.T) {
 	env.manualMovie(t, "Ambiguous Film", 2001, false)
 	unique := env.manualMovie(t, "Unique Film", 2002, true)
 	known := env.manualMovie(t, "Known Film", 2003, true)
+	accented := env.manualMovie(t, "Amélie", 2001, true)
 
 	env.writeLibraryFile(t, "Matched Film (1999) [imdb-tt1111111]/movie.mkv", "a")
+	env.writeLibraryFile(t, "Amelie (2001)/Amelie.2001.1080p.BluRay.x264-GRP.mkv", "e")
 	env.writeLibraryFile(t, "Ambiguous Film (2001)/movie.mkv", "b")
 	env.writeLibraryFile(t, "Unique Film (2002)/movie.mkv", "c")
 	knownFile := env.writeLibraryFile(t, "Known Film (2003)/movie.mkv", "d")
@@ -771,8 +774,32 @@ func TestScanMatchesConservatively(t *testing.T) {
 	if match := byPath["Unique Film (2002)/movie.mkv"]; match.MatchedMovieID != unique.ID {
 		t.Fatalf("unique candidate = %+v, want %s", match, unique.ID)
 	}
-	if match := byPath["Known Film (2003)/movie.mkv"]; match.MatchedMovieID != known.ID || match.Error == "" {
-		t.Fatalf("known file candidate = %+v, want known movie with an error", match)
+	// Release and folder names are ASCII, so accents in the catalog title must not block a match.
+	if match := byPath["Amelie (2001)/Amelie.2001.1080p.BluRay.x264-GRP.mkv"]; match.MatchedMovieID != accented.ID {
+		t.Fatalf("ASCII name for an accented title = %+v, want %s", match, accented.ID)
+	}
+	if match := byPath["Known Film (2003)/movie.mkv"]; match.MatchedMovieID != known.ID || !match.InLibrary || match.Error != "" {
+		t.Fatalf("known file candidate = %+v, want known movie flagged as in the library", match)
+	}
+	// A hard-linked import leaves its source in the root; rescans must not offer it again.
+	source := "Unique Film (2002)/movie.mkv"
+	if _, err := env.service.Import(ctx, movies.ImportInput{RootID: env.rootID, Path: source, MovieID: unique.ID}); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	rescanned, err := env.service.Scan(ctx, env.rootID)
+	if err != nil {
+		t.Fatalf("rescan: %v", err)
+	}
+	for _, candidate := range rescanned {
+		if candidate.Path == source && (!candidate.InLibrary || candidate.MatchedMovieID != unique.ID) {
+			t.Fatalf("imported source on rescan = %+v, want it in the library", candidate)
+		}
+	}
+	if _, err := env.service.Import(ctx, movies.ImportInput{RootID: env.rootID, Path: source, MovieID: unique.ID}); !errors.Is(err, movies.ErrConflict) {
+		t.Fatalf("second import error = %v, want ErrConflict", err)
+	}
+	if history, err := env.service.Store.History(ctx, unique.ID); err != nil || len(history) != 2 {
+		t.Fatalf("history after a refused repeat import = %+v, %v; want added and one imported", history, err)
 	}
 	if _, err := env.service.Scan(ctx, "unknown-root"); !errors.Is(err, movies.ErrInvalid) {
 		t.Fatalf("unknown root scan error = %v, want ErrInvalid", err)
@@ -814,6 +841,12 @@ func TestWatchlistSyncUsesRemoteLists(t *testing.T) {
 	}
 	if added, err := env.service.SyncWatchlist(ctx, saved.ID); err != nil || added != 0 {
 		t.Fatalf("duplicate SyncWatchlist = %d, %v", added, err)
+	}
+	// Monitoring lists the movies in Wanted; downloading stays opt-in through autoDownload.
+	for _, movie := range mustList(t, env) {
+		if !movie.Monitored || movie.AutoDownload {
+			t.Fatalf("watchlist movie %s = monitored %v autoDownload %v, want monitored only", movie.Metadata.IMDbID, movie.Monitored, movie.AutoDownload)
+		}
 	}
 	if len(mustList(t, env)) != 2 {
 		t.Fatalf("watchlist sync created the wrong number of movies")
@@ -928,9 +961,13 @@ func TestManualImportConnectionsCalendarAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Add undated: %v", err)
 	}
-	releases, err := env.service.Calendar(ctx)
+	releases, err := env.service.Calendar(ctx, time.Now().UTC().Truncate(24*time.Hour), time.Time{})
 	if err != nil {
 		t.Fatalf("Calendar: %v", err)
+	}
+	// A past range returns its releases, so earlier months are not blank.
+	if past, err := env.service.Calendar(ctx, time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2010, 1, 31, 0, 0, 0, 0, time.UTC)); err != nil || len(past) != 1 || past[0].ID != movie.ID {
+		t.Fatalf("calendar for January 2010 = %+v, %v; want the manual import", past, err)
 	}
 	foundLater, foundUndated := false, false
 	for i, item := range releases {
@@ -1047,6 +1084,10 @@ func TestUpgradeImportUsesProfileCutoff(t *testing.T) {
 		if item.ID == movie.ID && item.Status != "cutoff-unmet" {
 			t.Fatalf("movie status = %q, want cutoff-unmet", item.Status)
 		}
+	}
+	// No upgrade is wanted for a title nobody monitors, so it reads as available.
+	if unmonitored, err := env.service.Update(ctx, movie.ID, movies.UpdateInput{}); err != nil || unmonitored.Status != "available" {
+		t.Fatalf("unmonitored movie below the cutoff = %q, %v; want available", unmonitored.Status, err)
 	}
 	releases, err := env.service.Search(ctx, movie.ID)
 	if err != nil {

@@ -1,6 +1,7 @@
 package downloads
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,18 +41,38 @@ func (m *Manager) SearchTorrents(ctx context.Context, query string) ([]indexer.R
 	return nil, ErrNotConfigured
 }
 
+// torrentFeed is a torrent source that polls its indexers' RSS feeds.
+type torrentFeed interface {
+	Feed(context.Context) ([]indexer.Release, error)
+}
+
+// rssMedia adds the torrent indexers' recent releases to the Usenet RSS feed.
+func (m *Manager) rssMedia(ctx context.Context, usenet func() ([]indexer.Release, error)) ([]indexer.Release, error) {
+	feed, ok := m.torrentSource().(torrentFeed)
+	if !ok {
+		items, err := usenet()
+		return labelProtocol(items, "usenet"), err
+	}
+	return m.withTorrents(ctx, usenet, func() ([]indexer.Release, error) { return feed.Feed(ctx) })
+}
+
 func (m *Manager) searchMedia(ctx context.Context, query string, usenet func() ([]indexer.Release, error)) ([]indexer.Release, error) {
 	source := m.torrentSource()
 	if source == nil {
-		return usenet()
+		items, err := usenet()
+		return labelProtocol(items, "usenet"), err
 	}
+	return m.withTorrents(ctx, usenet, func() ([]indexer.Release, error) { return source.Search(ctx, query) })
+}
+
+func (m *Manager) withTorrents(ctx context.Context, usenet, torrents func() ([]indexer.Release, error)) ([]indexer.Release, error) {
 	type result struct {
 		items []indexer.Release
 		err   error
 	}
 	results := make(chan result, 2)
-	go func() { items, err := usenet(); results <- result{items, err} }()
-	go func() { items, err := source.Search(ctx, query); results <- result{items, err} }()
+	go func() { items, err := usenet(); results <- result{labelProtocol(items, "usenet"), err} }()
+	go func() { items, err := torrents(); results <- result{labelProtocol(items, "torrent"), err} }()
 	items := []indexer.Release{}
 	var failures []error
 	for range 2 {
@@ -69,6 +90,13 @@ func (m *Manager) searchMedia(ctx context.Context, query string, usenet func() (
 		return nil, errors.Join(failures...)
 	}
 	return items, nil
+}
+
+func labelProtocol(items []indexer.Release, protocol string) []indexer.Release {
+	for index := range items {
+		items[index].Protocol = cmp.Or(items[index].Protocol, protocol)
+	}
+	return items
 }
 
 func (m *Manager) saveTorrent(ctx context.Context, job Job, releaseID string) (Job, error) {

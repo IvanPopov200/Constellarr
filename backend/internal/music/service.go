@@ -2,10 +2,12 @@ package music
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -27,6 +29,7 @@ const (
 	maxArtistsRefresh    = 5
 	maxScheduledSearches = 10
 	providerTimeout      = 20 * time.Second
+	coverCacheAge        = 30 * 24 * time.Hour
 )
 
 // errAlbumBusy reports that another process already holds the album lock.
@@ -95,7 +98,7 @@ func ensureRoots(roots []RootFolder) error {
 			return fmt.Errorf("%w: music root folders must be absolute paths", ErrInvalid)
 		}
 		if err := os.MkdirAll(path, 0o755); err != nil {
-			return fmt.Errorf("%w: the music root folder could not be created", ErrInvalid)
+			return fmt.Errorf("%w: music folder %q could not be created; check that the server can write there", ErrInvalid, path)
 		}
 	}
 	return nil
@@ -133,16 +136,18 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	return s.ConfigView(ctx)
 }
 
+// normalizeRoots gives new folders an ID and drops only blank rows; validateConfig rejects duplicates.
 func normalizeRoots(roots []RootFolder) []RootFolder {
 	normalized := make([]RootFolder, 0, len(roots))
-	seen := map[string]bool{}
 	for _, root := range roots {
 		id := strings.TrimSpace(root.ID)
 		path := strings.TrimSpace(root.Path)
-		if id == "" || path == "" || seen[id] {
+		if id == "" && path == "" {
 			continue
 		}
-		seen[id] = true
+		if id == "" {
+			id = "music-" + strings.ToLower(rand.Text()[:8])
+		}
 		normalized = append(normalized, RootFolder{ID: id, Path: path})
 	}
 	return normalized
@@ -179,6 +184,13 @@ func normalizeConfig(cfg Config) Config {
 func validateConfig(cfg Config) error {
 	if len(cfg.RootFolders) == 0 || len(cfg.RootFolders) > maxRoots {
 		return fmt.Errorf("%w: configure between 1 and %d music root folders", ErrInvalid, maxRoots)
+	}
+	rootIDs := map[string]bool{}
+	for _, root := range cfg.RootFolders {
+		if !validID(root.ID) || rootIDs[root.ID] {
+			return fmt.Errorf("%w: every music root folder needs its own ID", ErrInvalid)
+		}
+		rootIDs[root.ID] = true
 	}
 	if err := validateMusicTemplate(cfg.FolderTemplate, false); err != nil {
 		return err
@@ -238,12 +250,12 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	for _, root := range next.RootFolders {
 		kept[root.ID] = root.Path
 	}
-	changed := map[string]bool{}
+	changed := map[string]string{}
 	for _, root := range current.RootFolders {
 		if path, ok := kept[root.ID]; ok && path == root.Path {
 			continue
 		}
-		changed[root.ID] = true
+		changed[root.ID] = root.Path
 	}
 	if len(changed) == 0 {
 		return nil
@@ -254,8 +266,8 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	}
 	for _, album := range albums {
 		for _, file := range album.Files {
-			if changed[file.RootID] {
-				return fmt.Errorf("%w: a root folder is used by existing music files", ErrConflict)
+			if path, ok := changed[file.RootID]; ok {
+				return fmt.Errorf("%w: music folder %q is used by existing music files", ErrConflict, path)
 			}
 		}
 	}
@@ -324,17 +336,6 @@ func (s *Service) artistName(ctx context.Context, album Album) string {
 		return ""
 	}
 	return artist.Name
-}
-
-func (s *Service) indexer() (*newznabClient, error) {
-	client, err := newNewznab(s.Downloads.Config())
-	if err != nil {
-		return nil, ErrNotConfigured
-	}
-	if strings.TrimSpace(client.key) == "" {
-		return nil, fmt.Errorf("%w: the indexer API key is not configured", ErrNotConfigured)
-	}
-	return client, nil
 }
 
 func (s *Service) brainz(cfg Config) (*brainzClient, error) {
@@ -756,6 +757,14 @@ func (s *Service) MonitorArtist(ctx context.Context, id string, input MonitorInp
 	if err != nil {
 		return Artist{}, err
 	}
+	// The option covers albums already in the library, as when the artist was added; switching off leaves them as they are.
+	for _, album := range artist.Albums {
+		if input.Monitored && !album.Monitored && (option == "all" || option == "missing" && len(album.Files) == 0) {
+			if err := s.Store.PatchAlbumData(ctx, album.ID, map[string]any{"monitored": true}); err != nil {
+				return Artist{}, err
+			}
+		}
+	}
 	if option == "none" || !input.Monitored || artist.MusicBrainzID == "" {
 		return s.Artist(ctx, id)
 	}
@@ -829,7 +838,7 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 			}
 		}
 	}
-	return s.Store.DeleteArtist(ctx, id)
+	return s.Store.DeleteArtist(ctx, id, removedMessage("artist", deleteFiles))
 }
 
 func (s *Service) removeAlbumFiles(ctx context.Context, album Album) error {
@@ -843,16 +852,34 @@ func (s *Service) removeAlbumFiles(ctx context.Context, album Album) error {
 		if !ok {
 			continue
 		}
-		if err := library.Archive(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := recycleRemoved(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, err)
 		}
 	}
 	if album.CoverPath != "" {
 		if root, ok := rootByID(cfg, album.RootID); ok {
-			_ = library.Archive(root.Path, album.CoverPath)
+			_ = recycleRemoved(root.Path, album.CoverPath)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// recycleRemoved recycles a library file, then the album and artist folders it left empty; Remove keeps non-empty ones.
+func recycleRemoved(rootPath, rel string) error {
+	if err := library.Archive(rootPath, rel); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if root.Remove(dir) != nil {
+			break
+		}
+	}
+	return nil
 }
 
 func (s *Service) AddAlbum(ctx context.Context, input AddAlbumInput) (Album, error) {
@@ -1052,7 +1079,14 @@ func (s *Service) RemoveAlbum(ctx context.Context, id string, deleteFiles bool) 
 			return err
 		}
 	}
-	return s.Store.DeleteAlbum(ctx, id)
+	return s.Store.DeleteAlbum(ctx, id, removedMessage("album", deleteFiles))
+}
+
+func removedMessage(kind string, deleteFiles bool) string {
+	if deleteFiles {
+		return "Removed " + kind + " and recycled its files"
+	}
+	return "Removed " + kind
 }
 
 // Discover searches MusicBrainz for artists and albums.
@@ -1159,7 +1193,6 @@ func (s *Service) evaluateReleases(ctx context.Context, cfg Config, profile Qual
 			return nil, err
 		}
 	}
-	pending := pendingAcquisition(acquisitions)
 	results := make([]Release, 0, len(releases))
 	for _, release := range releases {
 		release.Decision = evaluate(profile, release.Title, release.Size, current)
@@ -1173,46 +1206,58 @@ func (s *Service) evaluateReleases(ctx context.Context, cfg Config, profile Qual
 		if release.Protocol == "torrent" && release.Seeders <= 0 {
 			reasons = append(reasons, "the torrent has no seeders")
 		}
-		if reason := duplicateReason(acquisitions, release.ID); reason != "" {
+		reason, final := duplicateReason(acquisitions, release.ID)
+		if reason != "" {
 			reasons = append(reasons, reason)
-		} else if pending != nil {
-			reasons = append(reasons, "another release for this album is already being processed")
 		}
 		if len(reasons) > 0 {
 			release.Decision.Allowed = false
 			release.Decision.Reasons = append(release.Decision.Reasons, reasons...)
 		}
+		release.Decision.Overridable = !release.Decision.Allowed && !final
 		results = append(results, release)
 	}
 	sortReleases(results)
 	return results, nil
 }
 
-func duplicateReason(acquisitions []Acquisition, releaseID string) string {
+// duplicateReason explains why the album already has this or another release; a final reason refuses even an override.
+func duplicateReason(acquisitions []Acquisition, releaseID string) (string, bool) {
+	failed := false
 	for _, acquisition := range acquisitions {
 		if acquisition.ReleaseID != releaseID {
 			continue
 		}
 		switch acquisition.Status {
 		case "failed":
-			return "the release previously failed"
+			failed = true
 		case "imported":
-			return "the release is already imported"
+			return "the release is already imported", true
 		case "superseded", "cancelled":
-			continue
 		default:
-			return "the release is already downloading"
+			return "the release is already downloading", true
 		}
 	}
-	return ""
+	if pendingAcquisition(acquisitions) != nil {
+		return "another release for this album is already being processed", true
+	}
+	if failed {
+		return "the release previously failed", false
+	}
+	return "", false
 }
 
-// Grab queues a release for the album and records durable music ownership of the download.
+// Grab queues a release from a fresh search for the album and records durable music ownership of the download.
 func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override bool) (downloads.Job, error) {
 	releaseID = strings.TrimSpace(releaseID)
-	if !validReleaseID(releaseID) {
+	if releaseID == "" || len(releaseID) > maxReleaseBytes {
 		return downloads.Job{}, fmt.Errorf("%w: a release ID is required", ErrInvalid)
 	}
+	return s.grab(ctx, albumID, releaseID, nil, override)
+}
+
+// grab takes the release automation just found as known, so it is not searched for again.
+func (s *Service) grab(ctx context.Context, albumID, releaseID string, known *Release, override bool) (downloads.Job, error) {
 	var job downloads.Job
 	err := s.withAlbumLock(ctx, albumID, func(ctx context.Context) error {
 		album, err := s.Store.Album(ctx, albumID)
@@ -1227,22 +1272,18 @@ func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override 
 		if !ok {
 			return fmt.Errorf("%w: the quality profile does not exist", ErrInvalid)
 		}
-		artist := s.artistName(ctx, album)
-		releases, err := s.searchProviders(ctx, releaseQuery{Artist: artist, Album: album.Title, Year: album.Year})
-		if err != nil {
-			return err
-		}
-		chosen, found := findRelease(releases, releaseID)
-		if !found {
-			// Scheduler RSS grabs come from the usenet feed, which is not part of an album search.
-			if client, err := s.indexer(); err == nil {
-				if feed, err := client.Feed(ctx); err == nil {
-					chosen, found = findRelease(feed, releaseID)
-				}
+		chosen := Release{}
+		if known != nil {
+			chosen = *known
+		} else {
+			releases, err := s.searchProviders(ctx, releaseQuery{Artist: s.artistName(ctx, album), Album: album.Title, Year: album.Year})
+			if err != nil {
+				return err
 			}
-		}
-		if !found {
-			return fmt.Errorf("%w: the release does not appear in a fresh search", ErrInvalid)
+			found := false
+			if chosen, found = findRelease(releases, releaseID); !found {
+				return fmt.Errorf("%w: the release does not appear in a fresh search", ErrInvalid)
+			}
 		}
 		decision := evaluate(profile, chosen.Title, chosen.Size, bestCurrent(profile, album.Files))
 		if !override && !releaseMatchesAlbum(album, chosen) {
@@ -1255,17 +1296,8 @@ func (s *Service) Grab(ctx context.Context, albumID, releaseID string, override 
 		if err != nil {
 			return err
 		}
-		for _, acquisition := range acquisitions {
-			if acquisition.ReleaseID == releaseID {
-				if acquisition.Status == "cancelled" || (acquisition.Status == "failed" && override) {
-					continue
-				}
-				return fmt.Errorf("%w: this release is already being processed", ErrConflict)
-			}
-			switch acquisition.Status {
-			case "queued", "downloading", "paused", "importing", "":
-				return fmt.Errorf("%w: another release for this album is already being processed", ErrConflict)
-			}
+		if reason, final := duplicateReason(acquisitions, releaseID); final || reason != "" && !override {
+			return fmt.Errorf("%w: %s", ErrConflict, reason)
 		}
 		blocked, err := s.Store.Blocked(ctx, album.ID, releaseID)
 		if err != nil {
@@ -1381,30 +1413,74 @@ func (s *Service) ArtistHistory(ctx context.Context, artistID string) ([]History
 	return s.Store.ArtistHistory(ctx, artistID)
 }
 
-// Cover streams the album cover from the configured provider.
-func (s *Service) Cover(ctx context.Context, albumID string) ([]byte, string, error) {
+// Cover opens the album's imported cover, or a provider copy cached in cache, so a warm cache never waits on the provider.
+func (s *Service) Cover(ctx context.Context, cache *os.Root, albumID string) (*os.File, error) {
 	album, err := s.Store.Album(ctx, albumID)
 	if err != nil {
-		return nil, "", err
-	}
-	if album.MusicBrainzID == "" {
-		return nil, "", fmt.Errorf("%w: the album has no MusicBrainz ID", ErrInvalid)
+		return nil, err
 	}
 	cfg, err := s.Store.Config(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, err
+	}
+	if root, ok := rootByID(cfg, album.RootID); ok && album.CoverPath != "" {
+		if folder, err := os.OpenRoot(root.Path); err == nil {
+			file, err := folder.Open(album.CoverPath)
+			folder.Close()
+			if err == nil {
+				return file, nil
+			}
+		}
+	}
+	if album.MusicBrainzID == "" {
+		return nil, fmt.Errorf("%w: the album has no MusicBrainz ID", ErrInvalid)
+	}
+	name := album.MusicBrainzID + ".image"
+	if file, err := cache.Open(name); err == nil {
+		if info, err := file.Stat(); err == nil && time.Since(info.ModTime()) < coverCacheAge {
+			return file, nil
+		}
+		file.Close()
+	}
+	// Most albums without art stay without it, so a recent miss is remembered instead of asking again.
+	if info, err := cache.Stat(name + ".missing"); err == nil && time.Since(info.ModTime()) < 24*time.Hour {
+		return nil, errCoverUnavailable
 	}
 	imageBase, err := coverImageBase(cfg.CoverArtURL)
 	if err != nil || imageBase == nil {
-		return nil, "", fmt.Errorf("%w: cover art is disabled", ErrNotConfigured)
+		return nil, fmt.Errorf("%w: cover art is disabled", ErrNotConfigured)
 	}
 	client, err := s.brainz(cfg)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	coverCtx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	return client.cover(coverCtx, imageBase, album.MusicBrainzID)
+	data, _, err := client.cover(coverCtx, imageBase, album.MusicBrainzID)
+	if errors.Is(err, errCoverUnavailable) {
+		_ = cache.WriteFile(name+".missing", nil, 0o600)
+	}
+	if err != nil {
+		return nil, err
+	}
+	temporary := name + "." + rand.Text() + ".tmp"
+	defer cache.Remove(temporary)
+	if err := cache.WriteFile(temporary, data, 0o600); err != nil {
+		return nil, fmt.Errorf("%w: the cover cache is not writable", ErrUnsafe)
+	}
+	if err := cache.Rename(temporary, name); err != nil {
+		return nil, fmt.Errorf("%w: the cover cache is not writable", ErrUnsafe)
+	}
+	return cache.Open(name)
+}
+
+// CoverCache opens the provider cover cache below the download directory.
+func (s *Service) CoverCache() (*os.Root, error) {
+	directory := filepath.Join(s.Downloads.Config().Directory, "covers")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return nil, fmt.Errorf("%w: the cover cache is not writable", ErrUnsafe)
+	}
+	return os.OpenRoot(directory)
 }
 
 // TestConnections checks the metadata provider, the indexer, and the probe helper.
@@ -1427,16 +1503,12 @@ func (s *Service) TestConnections(ctx context.Context) (ConnectionTests, error) 
 			tests.MusicBrainz.OK = true
 		}
 	}
-	if client, err := s.indexer(); err != nil {
+	checkCtx, cancel := context.WithTimeout(ctx, providerTimeout)
+	defer cancel()
+	if err := s.Downloads.TestIndexers(checkCtx); err != nil {
 		tests.Indexer.Error = err.Error()
 	} else {
-		checkCtx, cancel := context.WithTimeout(ctx, providerTimeout)
-		defer cancel()
-		if err := client.Test(checkCtx); err != nil {
-			tests.Indexer.Error = err.Error()
-		} else {
-			tests.Indexer.OK = true
-		}
+		tests.Indexer.OK = true
 	}
 	if !ffprobeAvailable(cfg.FFprobePath) {
 		tests.FFprobe.Error = "ffprobe is not available; imports fall back to file names"

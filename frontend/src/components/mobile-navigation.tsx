@@ -1,46 +1,87 @@
-import { DownloadIcon, FilmIcon, HouseIcon, MenuIcon, SparklesIcon } from 'lucide-react'
+import { useState } from 'react'
+import { EllipsisIcon, LibraryIcon, LogOutIcon } from 'lucide-react'
 import { cn } from 'cn'
+import { Avatar } from '@/components/ui/avatar'
+import { DialogShell } from '@/components/ui/dialog'
+import { List, ListRow } from '@/components/ui/list'
+import { toast } from '@/components/ui/toast'
+import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-import type { Route } from '@/lib/navigation'
+import { allowedItem, badgeLabel, downloadsItem, libraryRoutes, navGroups, routes, type NavBadge, type NavItem, type Route } from '@/lib/navigation'
 
-const destinations = [
-  { route: 'overview', label: 'Home', icon: HouseIcon, permission: null, related: ['overview'] },
-  { route: 'movies', label: 'Library', icon: FilmIcon, permission: 'library.read', related: ['movies', 'tv-shows', 'music', 'subtitles'] },
-  { route: 'usenet', label: 'Downloads', icon: DownloadIcon, permission: 'downloads.read', related: ['usenet', 'torrents'] },
-  { route: 'calendar', label: 'Discover', icon: SparklesIcon, permission: 'library.read', related: ['calendar', 'requests', 'discover'] },
-] as const
+const libraryItem: NavItem = { id: 'library', label: 'Library', icon: LibraryIcon, routes: libraryRoutes }
+const pageItem = (route: Route): NavItem => ({ id: route, label: routes[route].label, icon: routes[route].icon, routes: [route] })
 
-export function MobileNavigation({ route, activeDownloads, onMore }: {
-  route: Route
-  activeDownloads: number
-  onMore: (trigger: HTMLButtonElement) => void
-}) {
-  const { can } = useAuth()
-  const visible = destinations.filter(item => !item.permission || can(item.permission))
-  const inSystem = !destinations.some(item => (item.related as readonly string[]).includes(route))
-  const itemClass = 'relative flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-1 text-[10.5px] font-semibold tracking-[0.01em] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+const itemClass = 'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium outline-none transition-[color,opacity] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:opacity-60'
+
+// Active transfers show their count in orange; failures alone show in red, or as a red dot beside the active count.
+function TabBadge({ badge }: { badge?: NavBadge }) {
+  if (!badge || (!badge.active && !badge.failed)) return null
+  const count = badge.active || badge.failed
+  return (
+    <>
+      <span aria-hidden="true" className={cn('figures absolute top-2 left-[calc(50%+6px)] flex min-w-4 items-center rounded-full px-1 text-[10px] leading-4 font-semibold text-background', badge.active ? 'bg-signal' : 'bg-destructive')}>
+        {count > 99 ? '99+' : count}
+        {badge.active > 0 && badge.failed > 0 && <span className="absolute -top-0.5 -right-1 size-2 rounded-full border border-background bg-destructive" />}
+      </span>
+      <span className="sr-only">{`, ${badgeLabel(badge)}`}</span>
+    </>
+  )
+}
+
+// Phone and tablet tab bar: four destinations and a compact sheet for everything else.
+export function MobileNavigation({ route, badges, libraryRoute }: { route: Route | null; badges: Record<string, NavBadge>; libraryRoute: Route }) {
+  const { can, user, logout } = useAuth()
+  const [moreOpen, setMoreOpen] = useState(false)
+  const allowed = (item: NavItem) => allowedItem(item, can)
+  const bar = [pageItem('overview'), libraryItem, downloadsItem, pageItem('calendar')].map(allowed).filter((item) => item !== null)
+  const barRoutes = new Set(bar.flatMap((item) => item.routes))
+  const rest = navGroups.flatMap((group) => group.items).map(allowed).filter((item) => item !== null).filter((item) => !item.routes.some((itemRoute) => barRoutes.has(itemRoute)))
+  const current = (item: NavItem) => route !== null && item.routes.includes(route)
 
   return (
-    <nav aria-label="Quick navigation" className="fixed inset-x-3 bottom-[max(10px,env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md gap-1 rounded-[26px] border border-white/10 bg-popover/85 p-1.5 shadow-overlay backdrop-blur-2xl lg:hidden">
-      {visible.map(({ route: target, label, icon: Icon, related }) => {
-        const selected = (related as readonly string[]).includes(route)
-        return (
-          <a key={target} href={`#${target}`} aria-current={selected ? 'page' : undefined}
-            className={cn(itemClass, selected ? 'bg-white/[0.08] text-foreground' : 'text-muted-foreground active:bg-white/[0.05]')}>
-            <Icon className={cn('size-5', selected && 'text-section')} aria-hidden="true" />
-            <span>{label}</span>
-            {target === 'usenet' && activeDownloads > 0 && <>
-              <span aria-hidden="true" className="absolute top-1.5 right-[calc(50%-20px)] min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-bold text-primary-foreground">{activeDownloads > 99 ? '99+' : activeDownloads}</span>
-              <span className="sr-only">{activeDownloads} active downloads</span>
-            </>}
-          </a>
-        )
-      })}
-      <button type="button" onClick={event => onMore(event.currentTarget)} aria-label="More sections" aria-haspopup="dialog"
-        className={cn(itemClass, inSystem ? 'bg-white/[0.08] text-foreground' : 'text-muted-foreground active:bg-white/[0.05]')}>
-        <MenuIcon className={cn('size-5', inSystem && 'text-section')} aria-hidden="true" />
-        <span>More</span>
-      </button>
-    </nav>
+    <>
+      <nav aria-label="Tabs" className="fixed inset-x-0 bottom-0 z-40 flex h-[calc(64px+env(safe-area-inset-bottom))] border-t border-border bg-background px-1 pb-[env(safe-area-inset-bottom)] lg:hidden">
+        {bar.map((item) => {
+          const Icon = item.icon
+          return (
+            <a key={item.id} href={item.id === 'library' && can('library.read') ? `#${libraryRoute}` : item.href} aria-current={current(item) ? 'page' : undefined} className={cn(itemClass, current(item) ? 'text-foreground' : 'text-muted-foreground')}>
+              <Icon aria-hidden="true" className="size-[22px]" />
+              {item.label}
+              <TabBadge badge={badges[item.id]} />
+            </a>
+          )
+        })}
+        <button type="button" aria-haspopup="dialog" onClick={() => setMoreOpen(true)} className={cn(itemClass, rest.some(current) ? 'text-foreground' : 'text-muted-foreground')}>
+          <EllipsisIcon aria-hidden="true" className="size-[22px]" />
+          More
+        </button>
+      </nav>
+      <DialogShell open={moreOpen} onClose={() => setMoreOpen(false)} title="More" size="sm">
+        {/* Any link inside closes the sheet, including one for the page already open. */}
+        <div className="flex flex-col gap-6" onClickCapture={(event) => (event.target as HTMLElement).closest('a') && setMoreOpen(false)}>
+          {rest.length > 0 && (
+            <List>
+              {rest.map((item) => {
+                const Icon = item.icon
+                return <ListRow key={item.id} href={item.href} title={item.label} leading={<Icon aria-hidden="true" className={cn('size-[18px]', current(item) ? 'text-foreground' : 'text-muted-foreground')} />} chevron />
+              })}
+            </List>
+          )}
+          <List>
+            <ListRow
+              title={user?.name ?? 'Signed in'}
+              leading={<Avatar name={user?.name ?? ''} className="w-8" />}
+              trailing={
+                <button type="button" onClick={() => void logout().catch((cause) => toast(`Couldn’t sign out: ${errorMessage(cause)}`, { tone: 'error' }))} className="-mr-2 flex h-11 items-center gap-2 rounded-lg px-3 text-[13.5px] font-medium text-foreground outline-none transition-colors duration-150 hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring active:bg-foreground/[0.1]">
+                  <LogOutIcon aria-hidden="true" className="size-4" />
+                  Sign out
+                </button>
+              }
+            />
+          </List>
+        </div>
+      </DialogShell>
+    </>
   )
 }

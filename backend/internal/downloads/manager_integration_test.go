@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
 const testAPIKey = "synthetic-key-123"
@@ -108,8 +111,25 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if migrations != len(files) || version != len(files) {
-		t.Fatalf("schema_migrations has %d rows and version %d, want migrations 1-%d applied once", migrations, version, len(files))
+	prefix, _, _ := strings.Cut(filepath.Base(files[len(files)-1]), "_")
+	last, _ := strconv.Atoi(prefix)
+	if migrations != len(files) || version != last {
+		t.Fatalf("schema_migrations has %d rows and version %d, want each of the %d migrations applied once", migrations, version, len(files))
+	}
+	// A lower version merged after a higher one has run must still apply.
+	if _, err := pool.Exec(ctx, `DROP TABLE migration_holds; DELETE FROM schema_migrations WHERE version = 21`); err != nil {
+		t.Fatalf("simulate a late migration: %v", err)
+	}
+	// Startup logs this state so operators can confirm an upgrade.
+	upgraded, err := downloads.New(ctx, pool, downloads.Config{Directory: directory})
+	if err != nil {
+		t.Fatalf("New with a late migration: %v", err)
+	}
+	if upgraded.Schema.Version != last || !slices.Equal(upgraded.Schema.Applied, []int{21}) {
+		t.Fatalf("schema after a late migration = %+v, want version %d with [21] applied", upgraded.Schema, last)
+	}
+	if _, err := pool.Exec(ctx, `SELECT 1 FROM migration_holds LIMIT 0`); err != nil {
+		t.Fatalf("late migration was not applied: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM downloads LIMIT 1`); err != nil {
 		t.Fatalf("downloads table is missing: %v", err)
@@ -126,16 +146,16 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if _, err := idle.Search(ctx, "dune"); !errors.Is(err, downloads.ErrNotConfigured) {
 		t.Fatalf("Search without an indexer: got %v, want ErrNotConfigured", err)
 	}
-	if err := idle.TestIndexer(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
-		t.Fatalf("TestIndexer without an indexer: got %v, want ErrNotConfigured", err)
+	if err := idle.TestIndexers(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
+		t.Fatalf("TestIndexers without an indexer: got %v, want ErrNotConfigured", err)
 	}
-	if err := idle.TestUsenet(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
-		t.Fatalf("TestUsenet without a provider: got %v, want ErrNotConfigured", err)
+	if err := idle.TestServers(ctx); !errors.Is(err, downloads.ErrNotConfigured) {
+		t.Fatalf("TestServers without a provider: got %v, want ErrNotConfigured", err)
 	}
 	if _, err := idle.Add(ctx, "release-one", "Title"); !errors.Is(err, downloads.ErrNotConfigured) {
 		t.Fatalf("Add without an indexer: got %v, want ErrNotConfigured", err)
 	}
-	if jobs, err := idle.List(ctx); err != nil || jobs == nil || len(jobs) != 0 {
+	if jobs, err := idle.List(ctx, "usenet", 50, ""); err != nil || jobs == nil || len(jobs) != 0 {
 		t.Fatalf("List without sources: got %+v, %v", jobs, err)
 	}
 	if _, err := idle.Get(ctx, "missing-job"); !errors.Is(err, downloads.ErrNotFound) {
@@ -258,12 +278,12 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if reloaded.ID != first.ID || reloaded.ReleaseID != first.ReleaseID || reloaded.Status != "queued" || reloaded.Title != first.Title {
 		t.Fatalf("reloaded job = %+v, want the original queued job", reloaded)
 	}
-	listed, err := restarted.List(ctx)
+	listed, err := restarted.List(ctx, "usenet", 50, "")
 	if err != nil || len(listed) != 1 || listed[0].ID != first.ID {
 		t.Fatalf("List after restart = %+v, %v", listed, err)
 	}
 
-	// List returns only the newest 50 jobs.
+	// Unfinished jobs are never cut off; finished ones come a page at a time, newest first.
 	const extra = 55
 	for i := 0; i < extra; i++ {
 		id := fmt.Sprintf("extra-job-%02d", i)
@@ -274,12 +294,69 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 			t.Fatalf("insert extra job: %v", err)
 		}
 	}
-	listed, err = restarted.List(ctx)
-	if err != nil {
-		t.Fatalf("List: %v", err)
+	listed, err = restarted.List(ctx, "usenet", 50, "")
+	if err != nil || len(listed) != extra+1 {
+		t.Fatalf("List of queued jobs = %d jobs, %v; want all %d", len(listed), err, extra+1)
 	}
-	if len(listed) != 50 || listed[0].ID != fmt.Sprintf("extra-job-%02d", extra-1) {
-		t.Fatalf("List returned %d jobs starting at %s, want the newest 50", len(listed), listed[0].ID)
+	// The extra jobs finished in creation order; the long-queued first job finishes last and must lead the first page.
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed',
+		finished_at = now() - ((55 - substr(id, 11)::int) * interval '1 second') WHERE id LIKE 'extra-job-%'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'articles are missing' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = restarted.List(ctx, "usenet", 50, "")
+	if err != nil || len(listed) != 50 || listed[0].ID != first.ID || listed[0].FinishedAt == nil || listed[1].ID != fmt.Sprintf("extra-job-%02d", extra-1) {
+		t.Fatalf("first page = %d jobs, %v; want the just-failed job and then the latest finished", len(listed), err)
+	}
+	older, err := restarted.List(ctx, "usenet", 50, listed[49].ID)
+	if err != nil || len(older) != extra+1-50 || older[0].ID != "extra-job-05" {
+		t.Fatalf("next page = %+v, %v; want the 6 oldest finished jobs", older, err)
+	}
+	// A failure stays on the first page however many jobs finish after it, until it is retried.
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET finished_at = now() - interval '1 hour' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 51 || listed[50].ID != first.ID {
+		t.Fatalf("first page = %d jobs, %v; want 50 finished jobs and the older failure", len(listed), err)
+	}
+	// A newer grab for the same movie replaces the failure, and dismissing it lets it age out too.
+	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m1', '{}');
+		INSERT INTO movie_acquisitions (job_id, movie_id) VALUES ($1, 'm1'), ('extra-job-00', 'm1')`, pgx.QueryExecModeSimpleProtocol, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 50 || slices.ContainsFunc(listed, func(job downloads.Job) bool { return job.ID == first.ID }) {
+		t.Fatalf("first page = %d jobs, %v; want the replaced failure to age out", len(listed), err)
+	}
+	if older, err = restarted.List(ctx, "usenet", 50, listed[49].ID); err != nil || older[len(older)-1].ID != first.ID || !older[len(older)-1].Replaced {
+		t.Fatalf("older page = %+v, %v; want the failure marked replaced", older, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM movie_acquisitions`); err != nil {
+		t.Fatal(err)
+	}
+	if dismissed, err := restarted.Cancel(ctx, first.ID); err != nil || dismissed.Status != "cancelled" {
+		t.Fatalf("dismiss failure = %+v, %v", dismissed, err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 50 {
+		t.Fatalf("first page = %d jobs, %v; want the dismissed failure to age out", len(listed), err)
+	}
+	if _, err := restarted.List(ctx, "usenet", 50, "missing-job"); !errors.Is(err, downloads.ErrInvalid) {
+		t.Fatalf("List before an unknown job = %v, want ErrInvalid", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'queued' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err = restarted.List(ctx, "usenet", 1, ""); err != nil || len(listed) != 2 || listed[0].ID != first.ID || listed[0].FinishedAt != nil {
+		t.Fatalf("after a retry = %+v, %v; want the job unfinished and listed first", listed, err)
+	}
+	for _, bad := range []struct {
+		protocol string
+		limit    int
+	}{{"nzb", 50}, {"usenet", 0}, {"usenet", 201}} {
+		if _, err := restarted.List(ctx, bad.protocol, bad.limit, ""); !errors.Is(err, downloads.ErrInvalid) {
+			t.Fatalf("List(%q, %d) = %v, want ErrInvalid", bad.protocol, bad.limit, err)
+		}
 	}
 }
 
@@ -594,4 +671,53 @@ func waitForStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, st
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("job %s never reached status %q", id, status)
+}
+
+// Workstreams merge migrations out of order, so a version below the newest applied one must still run.
+func TestMigrationsApplyMissingVersionsBelowTheNewest(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	directory := t.TempDir()
+	if _, err := downloads.New(ctx, pool, downloads.Config{Directory: directory}); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DROP TABLE download_storage; DELETE FROM schema_migrations WHERE version = 20;
+		INSERT INTO schema_migrations (version) VALUES (999)`); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: directory})
+	if err != nil {
+		t.Fatalf("New after a gap: %v", err)
+	}
+	if _, err := manager.Storage(ctx); err != nil {
+		t.Fatalf("Storage after the missing migration ran: %v", err)
+	}
+}
+
+// A transfer that stalls right after a burst of updates must still store the newest one, not the first of the burst.
+func TestProgressSavesTheLastUpdateBeforeAStall(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	insertJob(t, ctx, pool, "stalled-job", "stalled-release", "downloading", "[]")
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	downloads.ReportProgress(manager, conn, "stalled-job",
+		usenet.Progress{TotalSegments: 8, TotalBytes: 800},
+		usenet.Progress{TotalSegments: 8, TotalBytes: 800, CompletedSegments: 3, DownloadedBytes: 300})
+	deadline := time.Now().Add(3 * time.Second)
+	for segments := 0; segments != 3; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("stored segments = %d after the stall, want the last reported 3", segments)
+		}
+		if err := pool.QueryRow(ctx, `SELECT segments_done FROM downloads WHERE id = 'stalled-job'`).Scan(&segments); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

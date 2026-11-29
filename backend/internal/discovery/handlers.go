@@ -10,8 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery/ai"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
 const maxBodyBytes = 256 << 10
@@ -369,7 +372,7 @@ func (s *Service) caller(w http.ResponseWriter, r *http.Request) (string, bool, 
 func boundedID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
 	id := r.PathValue("id")
 	if id == "" || len(id) > identifierBytes {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " id"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " id"})
 		return "", false
 	}
 	return id, true
@@ -384,11 +387,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, body any, required bool,
 		return true
 	}
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid " + name + " request"})
 		return false
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send one " + name + " request"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Send one " + name + " request"})
 		return false
 	}
 	return true
@@ -414,7 +417,13 @@ func (s *Service) respond(w http.ResponseWriter, status int, body any, err error
 	case errors.Is(err, ErrNotConfigured), errors.Is(err, downloads.ErrNotConfigured), errors.Is(err, ai.ErrNotConfigured):
 		code = http.StatusServiceUnavailable
 	}
-	writeJSON(w, code, map[string]string{"error": sanitize(err.Error())})
+	writeJSON(w, code, map[string]string{"error": publicMessage(err)})
+}
+
+// publicMessage drops the generic wrappers so clients read the specific reason as a sentence.
+func publicMessage(err error) string {
+	return sanitize(apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured, ErrUpstream,
+		movies.ErrNotFound, movies.ErrInvalid, movies.ErrConflict, tv.ErrNotFound, tv.ErrInvalid, tv.ErrConflict, downloads.ErrNotConfigured))
 }
 
 func isAIConfigError(err error) bool {

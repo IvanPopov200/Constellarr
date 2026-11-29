@@ -1,89 +1,100 @@
+import type * as React from 'react'
 import { cn } from 'cn'
 import { mediaStyles } from '@/components/requests-media'
-import { mediaTypeLabel, type CalendarEntry } from '@/lib/discovery-api'
+import { isoDay, mediaTypeLabel, type CalendarEntry } from '@/lib/discovery-api'
 
-const weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const visiblePills = 3
+const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const visible = 3
+const arrows: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
 
-// mondayOffset keeps the grid aligned to a Monday-first week.
-function mondayOffset(date: Date) {
-  return (date.getDay() + 6) % 7
-}
-
-function dayKey(year: number, month: number, day: number) {
-  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-}
-
-export function CalendarMonth({ month, entries, selectedDay, onSelectDay, today }: {
-  month: Date
+// month is YYYY-MM; weeks start on Monday.
+export function CalendarMonth({ month, entries, selectedDay, onSelectDay, today, busy }: {
+  month: string
   entries: CalendarEntry[]
   selectedDay: string
   onSelectDay: (day: string) => void
   today: string
+  busy: boolean
 }) {
-  const year = month.getFullYear()
-  const monthIndex = month.getMonth()
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate()
-  const cells: (number | null)[] = Array.from({ length: mondayOffset(new Date(year, monthIndex, 1)) }, () => null)
-  for (let day = 1; day <= daysInMonth; day++) cells.push(day)
+  const [year, monthNumber] = month.split('-').map(Number)
+  const first = new Date(year, monthNumber - 1, 1)
+  const length = new Date(year, monthNumber, 0).getDate()
+  const cells: (string | null)[] = Array.from({ length: (first.getDay() + 6) % 7 }, () => null)
+  for (let day = 1; day <= length; day++) cells.push(`${month}-${String(day).padStart(2, '0')}`)
   while (cells.length % 7 !== 0) cells.push(null)
+  const focusable = selectedDay.startsWith(month) ? selectedDay : `${month}-01`
 
   const byDay = new Map<string, CalendarEntry[]>()
   for (const entry of entries) {
     const key = entry.date.slice(0, 10)
-    const list = byDay.get(key)
-    if (list) list.push(entry)
-    else byDay.set(key, [entry])
+    byDay.set(key, [...(byDay.get(key) ?? []), entry])
+  }
+
+  // Arrow keys move the selection by a day or a week within the month, like a native date grid.
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const step = arrows[event.key]
+    if (!step) return
+    const date = new Date(`${focusable}T00:00:00`)
+    date.setDate(date.getDate() + step)
+    const next = isoDay(date)
+    if (!next.startsWith(month)) return
+    event.preventDefault()
+    onSelectDay(next)
+    event.currentTarget.querySelector<HTMLElement>(`[data-day="${next}"]`)?.focus()
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-raised">
-      <div className="grid grid-cols-7 border-b border-border bg-white/[0.02]">
-        {weekdayLabels.map((label) => (
-          <div key={label} className="eyebrow py-2.5 text-center text-[10.5px]">
+    <div aria-busy={busy} className={cn('overflow-hidden rounded-xl border border-border transition-opacity duration-200', busy && 'opacity-60')}>
+      <div aria-hidden="true" className="grid grid-cols-7 border-b border-border">
+        {weekdays.map((label) => (
+          <div key={label} className="py-2 text-center text-[12px] text-muted-foreground sm:px-2.5 sm:text-left">
             {label}
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-7">
+      <div role="group" aria-label={first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })} onKeyDown={onKeyDown} className="grid grid-cols-7">
         {cells.map((day, index) => {
           const edges = 'border-r border-b border-border [&:nth-child(7n)]:border-r-0 [&:nth-last-child(-n+7)]:border-b-0'
-          if (day === null) return <div key={`empty-${index}`} className={cn('min-h-28 bg-black/10', edges)} />
-          const key = dayKey(year, monthIndex, day)
-          const dayEntries = byDay.get(key) ?? []
-          const selected = key === selectedDay
-          const isToday = key === today
+          if (!day) return <div key={`blank-${index}`} className={cn('h-14 sm:h-auto sm:min-h-28', edges)} />
+          const dayEntries = byDay.get(day) ?? []
+          const selected = day === selectedDay
           return (
             <button
-              key={key}
+              key={day}
               type="button"
-              onClick={() => onSelectDay(key)}
-              aria-label={`${new Date(year, monthIndex, day).toLocaleDateString(undefined, { dateStyle: 'full' })}, ${dayEntries.length} ${dayEntries.length === 1 ? 'release' : 'releases'}`}
+              data-day={day}
+              tabIndex={day === focusable ? 0 : -1}
+              onClick={() => onSelectDay(day)}
               aria-pressed={selected}
+              aria-label={`${new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { dateStyle: 'full' })}, ${dayEntries.length === 0 ? 'nothing scheduled' : dayEntries.map((entry) => `${entry.title} (${mediaTypeLabel(entry.mediaType)})`).join(', ')}`}
               className={cn(
-                'flex min-h-28 min-w-0 flex-col items-stretch gap-1 p-1.5 text-left transition-colors outline-none hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset',
+                'flex h-14 min-w-0 flex-col items-center gap-1 p-1.5 text-left transition-colors duration-150 outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:bg-foreground/[0.07] sm:h-auto sm:min-h-28 sm:items-stretch',
                 edges,
-                selected && 'bg-section/10 ring-1 ring-section/50 ring-inset',
+                selected && 'bg-foreground/[0.07] hover:bg-foreground/[0.09]',
               )}
             >
               <span
                 className={cn(
-                  'mb-0.5 grid size-6 place-items-center rounded-full text-xs font-semibold tabular-nums',
-                  isToday ? 'bg-section text-background' : 'text-muted-foreground',
+                  'figures grid size-7 shrink-0 place-items-center rounded-full text-[13px] sm:size-6 sm:text-[12.5px]',
+                  day === today ? 'bg-foreground font-semibold text-background' : selected ? 'font-semibold text-foreground' : 'text-muted-foreground',
                 )}
               >
-                {day}
+                {Number(day.slice(8))}
               </span>
-              {dayEntries.slice(0, visiblePills).map((entry) => (
-                <span key={entry.id} className="flex min-w-0 items-center gap-1.5 rounded-md bg-white/[0.05] px-1.5 py-[3px] text-[11px] leading-tight">
-                  <span className={cn('size-1.5 shrink-0 rounded-full', mediaStyles[entry.mediaType].dot)} aria-hidden="true" />
-                  <span className="truncate">{entry.title}</span>
-                  <span className="sr-only">{mediaTypeLabel(entry.mediaType)}</span>
-                </span>
-              ))}
-              {dayEntries.length > visiblePills && (
-                <span className="px-1.5 text-[11px] font-medium text-muted-foreground">+{dayEntries.length - visiblePills} more</span>
-              )}
+              <span aria-hidden="true" className="flex gap-1 sm:hidden">
+                {dayEntries.slice(0, visible).map((entry) => (
+                  <span key={entry.id} className={cn('size-1.5 rounded-full', mediaStyles[entry.mediaType].dot)} />
+                ))}
+              </span>
+              <span aria-hidden="true" className="hidden min-w-0 flex-col gap-1 sm:flex">
+                {dayEntries.slice(0, visible).map((entry) => (
+                  <span key={entry.id} className="flex min-w-0 items-center gap-1.5 px-1 text-[12px] leading-tight text-foreground/85">
+                    <span className={cn('size-1.5 shrink-0 rounded-full', mediaStyles[entry.mediaType].dot)} />
+                    <span className="truncate">{entry.title}</span>
+                  </span>
+                ))}
+                {dayEntries.length > visible && <span className="px-1 text-[12px] text-faint-foreground">{dayEntries.length - visible} more</span>}
+              </span>
             </button>
           )
         })}

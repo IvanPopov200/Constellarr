@@ -12,6 +12,52 @@ export type AlertThresholds = {
   failures: number
 }
 
+const gib = 1024 ** 3
+
+type Threshold = { key: keyof AlertThresholds; label: string; suffix: string; min: number; max: number; scale?: number; step?: number }
+
+// UI copy and editable thresholds for each built-in rule; GiB fields are stored as bytes.
+export const ruleCopy: Record<string, { title: string; description: string; thresholds: Threshold[] }> = {
+  filesystem_low_space: {
+    title: 'Low disk space',
+    description: 'The data volume is running out of room.',
+    thresholds: [
+      { key: 'minimumFreeBytes', label: 'Free space below', suffix: 'GiB', min: 0, max: 1024 ** 2, scale: gib, step: 0.5 },
+      { key: 'minimumFreePercent', label: 'Or below', suffix: '%', min: 0, max: 100 },
+    ],
+  },
+  provider_failures: {
+    title: 'Provider failures',
+    description: 'Indexers, metadata, subtitle or request providers keep failing.',
+    thresholds: [
+      { key: 'threshold', label: 'More than', suffix: 'failures', min: 0, max: 1000 },
+      { key: 'windowMinutes', label: 'Within', suffix: 'min', min: 1, max: 1440 },
+    ],
+  },
+  download_import_failures: {
+    title: 'Download and import failures',
+    description: 'Downloads fail or finished files cannot be imported.',
+    thresholds: [
+      { key: 'threshold', label: 'More than', suffix: 'failures', min: 0, max: 1000 },
+      { key: 'windowMinutes', label: 'Within', suffix: 'min', min: 1, max: 1440 },
+    ],
+  },
+  job_stuck: {
+    title: 'Stuck downloads',
+    description: 'An active download stops making progress.',
+    thresholds: [{ key: 'stuckMinutes', label: 'No progress for', suffix: 'min', min: 1, max: 10080 }],
+  },
+  db_health: {
+    title: 'Database unreachable',
+    description: 'PostgreSQL stops answering health checks.',
+    thresholds: [{ key: 'failures', label: 'Failed checks in a row', suffix: 'checks', min: 1, max: 60 }],
+  },
+}
+
+export function ruleTitle(name: string) {
+  return ruleCopy[name]?.title ?? name.replace(/_/g, ' ')
+}
+
 export type AlertRule = {
   name: string
   enabled: boolean
@@ -39,16 +85,6 @@ export type WebhookSettings = {
 export type WebhookUpdate = Omit<WebhookSettings, 'secretConfigured'> & { secret?: string }
 
 export type AlertsConfig = { rules: AlertRuleConfig[]; webhook: WebhookSettings }
-
-export type AlertHistoryEntry = {
-  id: number
-  name: string
-  firing: boolean
-  severity: AlertSeverity
-  message?: string
-  value: number
-  at: string
-}
 
 export type OperationEvent = {
   id: number
@@ -106,18 +142,20 @@ export type RestoreResult = {
 export type OperationsStatus = {
   database: string
   startedAt: string
-  storage: { freeBytes: number; totalBytes: number; usedPercent: number; known: boolean }
-  downloads: { queued: number; active: number; failed: number; bytesDone: number; bytesTotal: number }
-  torrents: { queued: number; active: number; seeding: number; failed: number; bytesDone: number; bytesTotal: number }
+  storage: { freeBytes: number; totalBytes: number; usedPercent: number; known: boolean; downloadBytes: number; downloadHold?: string }
+  downloads: { queued: number; active: number; paused: number; failed: number; bytesDone: number; bytesTotal: number }
+  torrents: { queued: number; active: number; seeding: number; paused: number; failed: number; bytesDone: number; bytesTotal: number }
   library: { movies: number; series: number; episodes: number; artists: number; albums: number; tracks: number }
   failures: { downloadFailures: number; importErrors: number; providerFailures: number }
+  // Providers whose last call failed, oldest first; null when none are.
+  providers: { name: string; message: string; since: string }[] | null
   alerts: { firing: number; total: number }
   backups: { scheduleEnabled: boolean; intervalHours: number; retentionCount: number; count: number; lastCreatedAt?: string }
   metricsPath: string
 }
 
 // Uploads stay inside the bound the API accepts for base64 JSON; larger archives belong on the server.
-export const maxUploadBytes = 64 * 1024 * 1024
+const maxUploadBytes = 64 * 1024 * 1024
 
 // Backups, restores, and imports outlive the default request window the rest of the interface uses.
 const operationTimeout = 30 * 60 * 1000
@@ -166,10 +204,6 @@ export const operationsApi = {
     request<AlertsConfig>('/operations/alerts/config', { signal: withTimeout(signal, readTimeout) }),
   saveAlertsConfig: (body: { rules: AlertRuleConfig[]; webhook: WebhookUpdate }) =>
     request<AlertsConfig>('/operations/alerts/config', { method: 'PUT', body, signal: withTimeout(undefined, readTimeout) }),
-  alertHistory: (signal?: AbortSignal, name?: string) =>
-    requestList<AlertHistoryEntry>(`/operations/alerts/history${name ? `?name=${encodeURIComponent(name)}` : ''}`, 'events', {
-      signal: withTimeout(signal, readTimeout),
-    }),
   backups: (signal?: AbortSignal) =>
     requestList<Backup>('/operations/backups', 'backups', { signal: withTimeout(signal, readTimeout) }),
   backup: (id: string, signal?: AbortSignal) => request<Backup>(backupPath(id), { signal: withTimeout(signal, readTimeout) }),

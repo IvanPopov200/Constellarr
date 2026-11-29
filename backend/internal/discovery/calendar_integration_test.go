@@ -33,7 +33,7 @@ func calendarEnvironment(t *testing.T, withMusic bool) (*environment, time.Time)
 		t.Fatalf("add movie: %v", err)
 	}
 	series, err := env.tv.Store.Create(ctx, tv.Series{
-		Metadata:  metadata.Title{IMDbID: "tt2234567", Title: "Synthetic Calendar Series", Year: 2026, Type: "series"},
+		Metadata:  metadata.Title{IMDbID: "tt2234567", Title: "Synthetic Calendar Series", Year: 2026, Type: "series", Poster: "https://posters.example/series.jpg"},
 		Monitored: true, MonitorMode: "all",
 	})
 	if err != nil {
@@ -78,6 +78,9 @@ func TestCalendarCombinesSourcesAndFilters(t *testing.T) {
 		types[entry.MediaType]++
 		if entry.ID == "" || entry.Title == "" {
 			t.Fatalf("calendar entry is incomplete: %+v", entry)
+		}
+		if entry.MediaType == discovery.MediaTV && entry.Poster != "/api/v1/movie-poster?imdbId=tt2234567" {
+			t.Fatalf("episode poster = %q; want the server poster proxy, never the provider URL", entry.Poster)
 		}
 	}
 	if types[discovery.MediaMovie] != 1 || types[discovery.MediaTV] != 1 || types[discovery.MediaMusic] != 1 {

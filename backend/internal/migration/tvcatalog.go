@@ -1,7 +1,6 @@
 package migration
 
 import (
-	"path/filepath"
 	"strconv"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -20,22 +19,17 @@ func tvAddInput(series SeriesPlan, profileID, rootID string) tv.AddInput {
 	}
 }
 
-func tvMonitorInput(season int, monitored bool) tv.MonitorInput {
-	return tv.MonitorInput{Season: &season, Monitored: monitored}
-}
-
-func tvImportInput(rootID, relative, seriesID string, file EpisodeFilePlan) tv.ImportInput {
-	return tv.ImportInput{
-		RootID: rootID, Path: relative, SeriesID: seriesID,
+func tvAdoptInput(rootID, relative, seriesID string, file EpisodeFilePlan) tv.AdoptInput {
+	return tv.AdoptInput{
+		SeriesID: seriesID, RootID: rootID, Path: relative, Quality: file.Quality,
 		Season: file.Season, Episodes: file.Numbers,
 	}
 }
 
-func episodesHaveFile(episodes []tv.Episode, relative string) bool {
-	target := filepath.Base(filepath.ToSlash(relative))
+func episodesHaveFile(episodes []tv.Episode, rootID, relative string) bool {
 	for _, episode := range episodes {
 		for _, file := range episode.Files {
-			if !file.Missing && filepath.Base(filepath.ToSlash(file.Path)) == target {
+			if file.RootID == rootID && file.Path == relative {
 				return true
 			}
 		}

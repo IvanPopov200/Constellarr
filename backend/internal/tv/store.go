@@ -165,14 +165,21 @@ func normalizeList(values []string) []string {
 	return normalized
 }
 
+// normalizeRoots gives new folders an ID and drops only blank rows, as music does.
 func normalizeRoots(roots []movies.RootFolder) []movies.RootFolder {
 	normalized := make([]movies.RootFolder, 0, len(roots))
 	for _, root := range roots {
-		path := strings.TrimSpace(root.Path)
+		id, path := strings.TrimSpace(root.ID), strings.TrimSpace(root.Path)
+		if id == "" && path == "" {
+			continue
+		}
+		if id == "" {
+			id = "tv-" + strings.ToLower(rand.Text()[:8])
+		}
 		if path != "" {
 			path = filepath.Clean(path)
 		}
-		normalized = append(normalized, movies.RootFolder{ID: strings.TrimSpace(root.ID), Path: path})
+		normalized = append(normalized, movies.RootFolder{ID: id, Path: path})
 	}
 	return normalized
 }
@@ -312,7 +319,7 @@ func validateConfig(cfg Config) error {
 	ids := make(map[string]bool, len(cfg.RootFolders))
 	for _, root := range cfg.RootFolders {
 		if !validID(root.ID) {
-			return fmt.Errorf("%w: root folder IDs must be non-empty and safe", ErrInvalid)
+			return fmt.Errorf("%w: root folder IDs may contain only letters, digits, dashes, and underscores", ErrInvalid)
 		}
 		if !filepath.IsAbs(root.Path) || len(root.Path) > maxPathBytes || root.Path == string(filepath.Separator) {
 			return fmt.Errorf("%w: root folder paths must be absolute", ErrInvalid)
@@ -404,7 +411,7 @@ func validateRootChanges(ctx context.Context, q querier, current, next Config) e
 			return err
 		}
 		if used {
-			return fmt.Errorf("%w: root folder %q is used by a series, episode file, or import journal", ErrConflict, root.ID)
+			return fmt.Errorf("%w: TV folder %q is used by a series, episode file, or import journal", ErrConflict, root.Path)
 		}
 	}
 	return nil
@@ -894,6 +901,8 @@ type storedEpisode struct {
 	Number       int           `json:"number"`
 	AirDate      string        `json:"airDate"`
 	Rating       *float64      `json:"rating"`
+	TVmazeID     int           `json:"tvmazeId,omitempty"`
+	Manual       bool          `json:"manual,omitempty"`
 	Monitored    bool          `json:"monitored"`
 	Files        []movies.File `json:"files"`
 	LastSearchAt *time.Time    `json:"lastSearchAt"`
@@ -908,6 +917,8 @@ func storedEpisodeOf(episode Episode) storedEpisode {
 		Number:       episode.Number,
 		AirDate:      episode.AirDate,
 		Rating:       episode.Rating,
+		TVmazeID:     episode.TVmazeID,
+		Manual:       episode.Manual,
 		Monitored:    episode.Monitored,
 		Files:        episode.Files,
 		LastSearchAt: episode.LastSearchAt,
@@ -974,6 +985,8 @@ func scanEpisode(row rowScanner) (Episode, error) {
 	episode.Title = stored.Title
 	episode.AirDate = stored.AirDate
 	episode.Rating = stored.Rating
+	episode.TVmazeID = stored.TVmazeID
+	episode.Manual = stored.Manual
 	episode.Monitored = stored.Monitored
 	episode.Files = stored.Files
 	episode.LastSearchAt = stored.LastSearchAt
@@ -1070,15 +1083,18 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 	if err != nil {
 		return Episode{}, err
 	}
-	// A season/number conflict refreshes only metadata; user state stays untouched.
+	// A season/number conflict refreshes only metadata; user state stays untouched, and an IMDb ID, rating, or TVmaze ID the source lacks is kept.
+	// An episode stays manual only while every write is manual, so one metadata lists stops being removable.
 	stored, err := scanEpisode(tx.QueryRow(ctx,
 		`INSERT INTO tv_episodes (id, series_id, season, number, data)
 		 VALUES ($1, $2, $3, $4, $5::jsonb)
 		 ON CONFLICT (series_id, season, number) DO UPDATE SET data = tv_episodes.data || jsonb_build_object(
-		     'imdbId', EXCLUDED.data->'imdbId',
 		     'title', EXCLUDED.data->'title',
 		     'airDate', EXCLUDED.data->'airDate',
-		     'rating', EXCLUDED.data->'rating')
+		     'manual', coalesce((tv_episodes.data->>'manual')::boolean AND (EXCLUDED.data->>'manual')::boolean, false)) || jsonb_strip_nulls(jsonb_build_object(
+		     'imdbId', NULLIF(EXCLUDED.data->>'imdbId', ''),
+		     'rating', EXCLUDED.data->'rating',
+		     'tvmazeId', EXCLUDED.data->'tvmazeId'))
 		 RETURNING `+episodeColumns,
 		episode.ID, episode.SeriesID, episode.Season, episode.Number, string(encoded)))
 	switch {
@@ -1097,6 +1113,19 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 }
 
 var episodePatchFields = map[string]bool{"monitored": true, "files": true, "lastSearchAt": true, "error": true}
+
+// DeleteEpisode refuses an episode that a download still names, unless that download was imported or superseded.
+func (s *Store) DeleteEpisode(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_episodes e WHERE id = $1 AND NOT EXISTS (
+		SELECT 1 FROM tv_acquisitions a WHERE a.release->'episodeIds' ? e.id AND a.status NOT IN ('imported', 'superseded'))`, id)
+	if err != nil {
+		return dbError("delete episode", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: the episode has a download; cancel it first", ErrConflict)
+	}
+	return nil
+}
 
 func (s *Store) PatchEpisode(ctx context.Context, id string, fields map[string]any) (Episode, error) {
 	id = strings.TrimSpace(id)

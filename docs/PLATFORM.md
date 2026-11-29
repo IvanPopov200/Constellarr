@@ -34,8 +34,11 @@ permissions. Administrative writes have a durable audit trail.
 
 Migration uses a connection check, a preview, explicit path and profile mappings,
 and an apply result with per-item errors. Existing applications and media remain
-available throughout migration. Repeating a migration must not duplicate catalog
-items. Unsupported settings are reported rather than silently discarded.
+available throughout migration: files are registered where they are, migrated
+items stay out of automatic search (and subtitle searches pause) until the user
+finishes the migration, and a title the old app had a file for is never released
+into a search without that file registered. Repeating a migration must not
+duplicate catalog items. Unsupported settings are reported rather than silently discarded.
 
 Backups contain database configuration and catalogs, with a versioned manifest,
 integrity checks, download, retention, and a tested restore path. Large media

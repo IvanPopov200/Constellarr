@@ -134,7 +134,7 @@ func envelopeError(body []byte) string {
 	return strings.TrimSpace(payload.Error)
 }
 
-func classifyProviderError(op, message string, status int) error {
+func classifyProviderError(op, message string, status int) *Error {
 	message = strings.ToLower(strings.TrimSpace(message))
 	switch {
 	case strings.Contains(message, "limit") || strings.Contains(message, "too many"):

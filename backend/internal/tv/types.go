@@ -43,7 +43,7 @@ type Series struct {
 	UpdatedAt     time.Time      `json:"updatedAt"`
 	LastRefreshAt *time.Time     `json:"lastRefreshAt"`
 	Error         string         `json:"error"`
-	Episodes      []Episode      `json:"episodes,omitempty"`
+	Episodes      []Episode      `json:"episodes,omitzero"`
 	Status        string         `json:"status"`
 	Downloaded    int            `json:"downloaded"`
 	Total         int            `json:"total"`
@@ -59,6 +59,8 @@ type Episode struct {
 	Number       int           `json:"number"`
 	AirDate      string        `json:"airDate"`
 	Rating       *float64      `json:"rating"`
+	TVmazeID     int           `json:"tvmazeId,omitempty"`
+	Manual       bool          `json:"manual,omitempty"` // added by hand or by explicit import numbering, until metadata lists it
 	Monitored    bool          `json:"monitored"`
 	Files        []movies.File `json:"files"`
 	LastSearchAt *time.Time    `json:"lastSearchAt"`
@@ -149,6 +151,7 @@ type Candidate struct {
 	Episodes        []int  `json:"episodes"`
 	AirDate         string `json:"airDate"`
 	MatchedSeriesID string `json:"matchedSeriesId,omitempty"`
+	InLibrary       bool   `json:"inLibrary,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
 
@@ -166,8 +169,10 @@ type Service struct {
 	Downloads *downloads.Manager
 	pool      *pgxpool.Pool
 	lockSlots chan struct{}
+	tvmaze    *metadata.TVmaze
 	syncMu    sync.Mutex
 	startOnce sync.Once
 	cancel    context.CancelFunc
 	workers   sync.WaitGroup
+	wake      chan struct{}
 }

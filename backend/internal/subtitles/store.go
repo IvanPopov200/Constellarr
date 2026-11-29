@@ -120,6 +120,7 @@ func applyConfigDefaults(cfg Config) Config {
 	fillInt(&cfg.AI.MaxTotalTokens, defaults.AI.MaxTotalTokens)
 	fillInt(&cfg.AI.MaxCharacters, defaults.AI.MaxCharacters)
 	fillFloat(&cfg.AI.Temperature, defaults.AI.Temperature)
+	cfg.AI.BaseURL, cfg.AI.APIKey, cfg.AI.Model = "", "", ""
 	return cfg
 }
 
@@ -140,10 +141,8 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 			}
 		}
 	}
-	if cfg.AI.APIKey == "" {
-		cfg.AI.APIKey = current.AI.APIKey
-	}
-	cfg.AI.APIKeySet = false
+	// Older clients may still send the legacy endpoint fields; they are accepted and dropped.
+	cfg.AI.BaseURL, cfg.AI.APIKey, cfg.AI.Model = "", "", ""
 	encoded, err := encode(cfg)
 	if err != nil {
 		return Config{}, err

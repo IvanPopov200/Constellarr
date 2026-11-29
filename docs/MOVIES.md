@@ -8,24 +8,58 @@ The implementation scope is:
   runtime, languages, certification, posters, and refresh.
 - Sorting and filters over metadata, monitoring, tags, quality, and availability.
 - Individual and bulk monitoring, release availability, scheduled searches,
-  RSS discovery, and an upcoming-release calendar.
+  RSS discovery, and a release calendar for any date range.
+- Monitoring lists a released movie without a file in Wanted. Automatic searches and
+  grabs also need `autoDownload` ("Download automatically"), which is off for new
+  movies in the app. `POST /movies` without it follows `monitored`; `PUT /movies/{id}`
+  without it keeps the saved value, and bulk edits change it only when sent. Wanted's
+  **Search now** searches the movies with automatic downloads; the rest wait for a
+  release choice.
+  Upgrades below the cutoff are wanted only for monitored movies.
 - Ordered quality profiles, upgrade cutoffs, size and language limits, and scored
   release rules for codecs, audio, HDR, editions, and preferred or rejected terms.
+  A name with a resolution but no source, such as `1080p.x264`, counts as HDTV at
+  that resolution, as in Radarr; a name with neither stays unknown and is never chosen.
 - Interactive search with rejection explanations and automatic release selection.
 - Automatic imports, root folders, configurable folder/file naming, rename previews,
   cross-filesystem handling, and recoverable quality replacement.
 - Existing-library scans, manual matching, missing-file detection, and duplicate prevention.
 - Download/import history, failed-release blocking, and alternate-release recovery.
 - Bulk editing, tags, collections, and watchlist imports with scheduled synchronization.
+  A watchlist's `monitor` lists the movies it adds in Wanted; its `autoDownload` sets
+  their "Download automatically". Watchlists saved before the split keep downloading, and
+  a client that omits `autoDownload` gets the old meaning, where `monitor` also downloads.
 - Jellyfin library refresh, NFO sidecars, and webhook notifications after imports.
 
 Metadata and quality parsing are shared backend packages so TV, music, and subtitles
 can reuse their contracts. Importing and safe path handling belong to the shared
 library package. Movie scheduling stays server-side and survives restarts.
 
-Metadata uses configurable OMDb access over HTTPS. Provider credentials stay on the
+Metadata uses configurable OMDb access over HTTPS. Posters are cached by the server and
+served from `/api/v1/movie-poster`; they come from OMDb's poster API when the key allows
+it and otherwise from the public poster URL in the title lookup, so free keys show artwork.
+`?w=` returns a thumbnail 96, 192, or 384 pixels wide (the next size up from the
+request; JPEG, or PNG when the artwork has transparency), cached next to the poster and
+rebuilt when the original changes. Wider or malformed widths, and originals above 25
+megapixels, get the original; at most two thumbnails are built at once.
+Library scans flag files the library already owns with `inLibrary` instead of an error,
+including hard links of catalog files under another path; a manual import of a file the
+catalog already holds, linked or byte-identical, is refused. Scans, RSS, and release
+searches compare titles without accents, so `Amelie.2001` matches Amélie (2001). A finished download is
+imported as soon as the download manager reports it, and a movie's `jobId` names the
+download behind a running, paused, or failed state; `progress` is a running transfer's
+percentage, shown as "Downloading 42%", and is absent while the job is queued or being
+verified, repaired, or extracted. Provider credentials stay on the
 server. An IMDb rating remains distinct from other rating sources; unavailable
 values stay unknown. Saved metadata supports browsing while the provider is offline.
+
+To stay within a free key's 1,000 daily requests, adding a movie counts as its first
+refresh. Scheduled refreshes then look up movies released in the last 90 days, upcoming,
+or undated once a day and the rest about once a week, with a fixed per-movie offset
+so a library imported at once does not fall due at once. Searches and title lookups
+are cached for an hour, so adding a title just found costs no request; scheduled
+refreshes and Refresh metadata always ask OMDb. When OMDb reports its daily
+limit, lookups pause until 00:00 UTC and Connections shows when they resume.
 
 Reference behavior: [Radarr settings](https://wiki.servarr.com/radarr/settings)
 and [OMDb API](https://www.omdbapi.com/).

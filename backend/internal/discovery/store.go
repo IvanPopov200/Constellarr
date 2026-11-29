@@ -38,6 +38,9 @@ func scanRequest(row pgx.Row) (Request, error) {
 		return Request{}, err
 	}
 	request.Delivery = decodeDelivery(delivery)
+	if request.MediaType == MediaMovie || request.MediaType == MediaTV {
+		request.Poster = proxiedPoster(request.ProviderID, request.Poster)
+	}
 	return request, nil
 }
 

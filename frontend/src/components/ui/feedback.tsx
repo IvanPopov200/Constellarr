@@ -11,9 +11,8 @@ import {
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 
-// Composed empty view: what is missing, why, and the next step.
+// Empty view: one line saying what is missing, one sentence of context, and the next step. No boxes or icon tiles.
 function EmptyState({
-  icon: Icon,
   title,
   description,
   action,
@@ -30,43 +29,34 @@ function EmptyState({
   children?: React.ReactNode
 }) {
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center justify-center rounded-xl border border-dashed border-white/10 bg-white/[0.015] text-center",
-        compact ? "gap-2 px-4 py-6" : "gap-3 px-6 py-12",
-        className,
-      )}
-    >
-      {Icon && (
-        <span className={cn("grid place-items-center rounded-xl bg-section/10 text-section ring-1 ring-section/20", compact ? "size-9" : "size-11")}>
-          <Icon aria-hidden="true" className={compact ? "size-4" : "size-5"} />
-        </span>
-      )}
-      {title && <p className={cn("font-heading font-semibold text-foreground", compact ? "text-sm" : "text-[15px]")}>{title}</p>}
+    <div className={cn("flex flex-col items-start", compact ? "gap-1.5 py-5" : "gap-2 py-14 sm:py-20", className)}>
+      {title && <p className={cn(compact ? "text-sm font-medium text-foreground" : "text-[20px] leading-snug font-semibold tracking-[-0.015em] text-foreground")}>{title}</p>}
       {(description || children) && (
-        <div className="max-w-md text-[13px] leading-relaxed text-muted-foreground">{description ?? children}</div>
+        <div className={cn("max-w-md leading-relaxed text-muted-foreground", compact ? "text-[13px]" : "text-[14px]")}>{description ?? children}</div>
       )}
-      {action && <div className="mt-1 flex flex-wrap items-center justify-center gap-2">{action}</div>}
+      {action && <div className={cn("flex flex-wrap items-center gap-2", compact ? "mt-1" : "mt-3")}>{action}</div>}
     </div>
   )
 }
 
 const tones = {
-  info: { icon: InfoIcon, className: "border-info/20 bg-info/[0.06] text-info" },
-  success: { icon: CircleCheckIcon, className: "border-success/20 bg-success/[0.06] text-success" },
-  warning: { icon: TriangleAlertIcon, className: "border-warning/22 bg-warning/[0.06] text-warning" },
-  danger: { icon: CircleAlertIcon, className: "border-destructive/25 bg-destructive/[0.07] text-destructive" },
+  info: { icon: InfoIcon, className: "border-l-info/60 text-info" },
+  success: { icon: CircleCheckIcon, className: "border-l-success/70 text-success" },
+  warning: { icon: TriangleAlertIcon, className: "border-l-signal text-signal" },
+  danger: { icon: CircleAlertIcon, className: "border-l-destructive text-destructive" },
 }
 
-// Inline message banner. Danger callouts announce as alerts; the rest as status.
+// Inline note with a coloured rule. Danger callouts announce as alerts; pass live for other messages that appear in response to an action.
 function Callout({
   tone = "info",
   title,
   action,
   icon,
+  live = false,
   className,
   children,
 }: {
+  live?: boolean
   tone?: keyof typeof tones
   title?: React.ReactNode
   action?: React.ReactNode
@@ -77,8 +67,8 @@ function Callout({
   const Icon = icon ?? tones[tone].icon
   return (
     <div
-      role={tone === "danger" ? "alert" : "status"}
-      className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl border px-3.5 py-3 text-[13px] leading-relaxed", tones[tone].className, className)}
+      role={tone === "danger" ? "alert" : live ? "status" : undefined}
+      className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg border border-border border-l-2 bg-card py-2.5 pr-3 pl-3.5 text-[13px] leading-relaxed", tones[tone].className, className)}
     >
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 flex-1 basis-48 space-y-0.5">
@@ -124,4 +114,38 @@ function Skeleton({ className }: { className?: string }) {
   return <div aria-hidden="true" className={cn("skeleton rounded-md", className)} />
 }
 
-export { EmptyState, Callout, ErrorNote, LoadingState, Spinner, Skeleton }
+// Placeholder rows shaped like List rows.
+function SkeletonRows({ rows = 4, label = "Loading", className }: { rows?: number; label?: string; className?: string }) {
+  return (
+    <div role="status" aria-busy="true" className={cn("divide-y divide-border overflow-hidden rounded-xl border border-border bg-card", className)}>
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, index) => (
+        <div key={index} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+          <Skeleton className="size-9 rounded-lg" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3 w-2/5" />
+            <Skeleton className="h-2.5 w-3/5" />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Placeholder poster grid; square for album art.
+function SkeletonPosters({ count = 12, square = false, label = "Loading", className }: { count?: number; square?: boolean; label?: string; className?: string }) {
+  return (
+    <div role="status" aria-busy="true" className={cn("grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-x-3 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] sm:gap-x-4 sm:gap-y-7", className)}>
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index}>
+          <Skeleton className={cn("w-full rounded-lg", square ? "aspect-square" : "aspect-[2/3]")} />
+          <Skeleton className="mt-2.5 h-3 w-3/4" />
+          <Skeleton className="mt-1.5 h-2.5 w-1/3" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export { EmptyState, Callout, ErrorNote, LoadingState, Spinner, Skeleton, SkeletonRows, SkeletonPosters }

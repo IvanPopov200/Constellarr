@@ -30,7 +30,7 @@ func dbError(op string, cause error) error {
 }
 
 const jobColumns = `id, release_id, title, protocol, status, pause_reason, bytes_done, bytes_total, segments_done, ` +
-	`segments_total, missing_segments, error, files, created_at, updated_at`
+	`segments_total, missing_segments, error, files, created_at, updated_at, finished_at, bytes_per_second`
 
 // activeStatuses are the states a running worker may write through; anything else owns the row.
 const activeStatuses = `('downloading', 'verifying', 'repairing', 'extracting')`
@@ -47,11 +47,15 @@ func scanJob(row rowScanner, extra ...any) (Job, error) {
 	dest := []any{
 		&job.ID, &job.ReleaseID, &job.Title, &job.Protocol, &job.Status, &job.PauseReason, &job.BytesDone, &job.BytesTotal,
 		&job.SegmentsDone, &job.SegmentsTotal, &job.MissingSegments, &job.Error, &rawJSON,
-		&job.CreatedAt, &job.UpdatedAt,
+		&job.CreatedAt, &job.UpdatedAt, &job.FinishedAt, &job.BytesPerSecond,
 	}
 	dest = append(dest, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return Job{}, err
+	}
+	// The last measured speed means nothing once the transfer stops.
+	if job.Status != statusDownloading {
+		job.BytesPerSecond = 0
 	}
 	job.Files = make([]OutputFile, 0)
 	if len(rawJSON) > 0 {
@@ -87,18 +91,82 @@ func (m *Manager) jobByRelease(ctx context.Context, q querier, releaseID string)
 	return job, nil
 }
 
-func (m *Manager) listJobs(ctx context.Context, q querier) ([]Job, error) {
-	rows, err := q.Query(ctx, `SELECT `+jobColumns+` FROM downloads WHERE protocol = 'usenet' ORDER BY created_at DESC, id DESC LIMIT $1`, listLimit)
+// linkColumns name the movie, series episodes, or album each job was grabbed for.
+const linkColumns = `coalesce(link_type, ''), coalesce(link_id, ''), coalesce(link_title, ''),
+	coalesce(link_artist, ''), coalesce(link_year, 0), coalesce(link_poster, ''), coalesce(link_episodes, '[]'),
+	CASE WHEN link_status IN ('imported', 'superseded') THEN 'imported' WHEN link_status = 'import-failed' THEN 'failed' ELSE 'pending' END`
+
+const linkJoin = `LEFT JOIN LATERAL (
+	SELECT 'movie' AS link_type, m.id AS link_id, m.data->'metadata'->>'title' AS link_title, '' AS link_artist,
+		(m.data->'metadata'->>'year')::int AS link_year,
+		CASE WHEN m.data->'metadata'->>'poster' <> '' AND m.imdb_id IS NOT NULL THEN '/api/v1/movie-poster?imdbId=' || m.imdb_id END AS link_poster,
+		NULL::jsonb AS link_episodes, a.status AS link_status
+	FROM movie_acquisitions a JOIN movies m ON m.id = a.movie_id WHERE a.job_id = downloads.id
+	UNION ALL
+	SELECT 'tv', s.id, s.data->'metadata'->>'title', '', (s.data->'metadata'->>'year')::int,
+		CASE WHEN s.data->'metadata'->>'poster' <> '' AND s.imdb_id IS NOT NULL THEN '/api/v1/movie-poster?imdbId=' || s.imdb_id END,
+		(SELECT jsonb_agg(jsonb_build_object('season', e.season, 'episode', e.number) ORDER BY e.season, e.number)
+		 FROM tv_episodes e WHERE e.id IN (SELECT jsonb_array_elements_text(a.release->'episodeIds'))), a.status
+	FROM tv_acquisitions a JOIN tv_series s ON s.id = a.series_id WHERE a.job_id = downloads.id
+	UNION ALL
+	SELECT 'music', al.id, al.title, ar.name, NULL,
+		CASE WHEN al.musicbrainz_id IS NOT NULL OR al.data->>'coverPath' <> '' THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL, a.status
+	FROM music_acquisitions a JOIN music_albums al ON al.id = a.album_id JOIN music_artists ar ON ar.id = al.artist_id
+	WHERE a.job_id = downloads.id
+	LIMIT 1
+) link ON true`
+
+// replaced is true for a failure whose movie, album, or episodes were grabbed again later; the newer download speaks for them.
+const replaced = `(downloads.status = 'failed' AND EXISTS (
+	SELECT 1 FROM movie_acquisitions a JOIN movie_acquisitions b ON b.movie_id = a.movie_id JOIN downloads n ON n.id = b.job_id
+	WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at
+	UNION ALL
+	SELECT 1 FROM music_acquisitions a JOIN music_acquisitions b ON b.album_id = a.album_id JOIN downloads n ON n.id = b.job_id
+	WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at
+	UNION ALL
+	SELECT 1 FROM tv_acquisitions a JOIN tv_acquisitions b ON b.series_id = a.series_id AND (b.release->'episodeIds') @> (a.release->'episodeIds')
+	JOIN downloads n ON n.id = b.job_id WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at))`
+
+// listJobs returns every unfinished or unresolved failed job of the protocol and one page of finished ones, latest finished first.
+// A failure stays until it is retried, dismissed, or replaced; a before cursor pages further back through finished jobs only.
+func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limit int, before string) ([]Job, error) {
+	if before != "" {
+		var known bool
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE id = $1 AND protocol = $2 AND finished_at IS NOT NULL)`, before, protocol).Scan(&known); err != nil {
+			return nil, dbError("list downloads", err)
+		}
+		if !known {
+			return nil, fmt.Errorf("%w: before must be the ID of a finished download", ErrInvalid)
+		}
+	}
+	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+replaced+`, `+linkColumns+` FROM downloads `+linkJoin+`
+		WHERE downloads.id IN (
+			SELECT id FROM downloads WHERE protocol = $1 AND (finished_at IS NULL OR (status = 'failed' AND NOT `+replaced+`)) AND $3 = ''
+			UNION ALL
+			(SELECT id FROM downloads WHERE protocol = $1 AND finished_at IS NOT NULL
+			 AND ($3 = '' OR (finished_at, id) < (SELECT finished_at, id FROM downloads WHERE id = $3))
+			 ORDER BY finished_at DESC, id DESC LIMIT $2))
+		ORDER BY finished_at DESC NULLS FIRST, created_at DESC, id DESC`, protocol, limit, before)
 	if err != nil {
 		return nil, dbError("list downloads", err)
 	}
 	defer rows.Close()
-	jobs := make([]Job, 0, listLimit)
+	jobs := []Job{}
 	for rows.Next() {
-		job, err := scanJob(rows)
+		var link Link
+		var episodes []byte
+		var replaced bool
+		job, err := scanJob(rows, &replaced, &link.MediaType, &link.LibraryID, &link.Title, &link.Artist, &link.Year, &link.Poster, &episodes, &link.Import)
+		if err == nil {
+			err = json.Unmarshal(episodes, &link.Episodes)
+		}
 		if err != nil {
 			return nil, dbError("list downloads", err)
 		}
+		if link.MediaType != "" {
+			job.Link = &link
+		}
+		job.Replaced = replaced
 		jobs = append(jobs, job)
 	}
 	if err := rows.Err(); err != nil {
@@ -168,10 +236,10 @@ func (m *Manager) requeueInterrupted(ctx context.Context, q querier) error {
 func (m *Manager) saveProgress(ctx context.Context, q querier, id string, progress usenet.Progress) error {
 	tag, err := q.Exec(ctx,
 		`UPDATE downloads SET bytes_done = $2, bytes_total = $3, segments_done = $4,
-		 segments_total = $5, missing_segments = $6, updated_at = now()
+		 segments_total = $5, missing_segments = $6, bytes_per_second = $7, updated_at = now()
 		 WHERE id = $1 AND status IN `+activeStatuses,
 		id, progress.DownloadedBytes, progress.TotalBytes, progress.CompletedSegments,
-		progress.TotalSegments, progress.MissingSegments)
+		progress.TotalSegments, progress.MissingSegments, progress.BytesPerSecond)
 	if err != nil {
 		return dbError("save download progress", err)
 	}
@@ -229,7 +297,7 @@ func (m *Manager) failJob(ctx context.Context, q querier, id, message string) er
 func (m *Manager) requeueJob(ctx context.Context, q querier, id string) (Job, error) {
 	job, err := scanJob(q.QueryRow(ctx,
 		`UPDATE downloads SET status = $2, error = '', pause_reason = '', updated_at = now()
-		 WHERE id = $1 AND status IN ('failed', 'cancelled') RETURNING `+jobColumns,
+		 WHERE id = $1 AND status IN ('failed', 'cancelled', 'completed') RETURNING `+jobColumns,
 		id, statusQueued))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, ErrConflict
@@ -286,11 +354,11 @@ func (m *Manager) resumeJob(ctx context.Context, q querier, id string) (Job, err
 	return job, nil
 }
 
-// cancelJob stops a job without touching its files, cache, or history.
+// cancelJob stops a job, or dismisses a failed one, without touching its files, cache, or history.
 func (m *Manager) cancelJob(ctx context.Context, q querier, id string) (Job, error) {
 	job, err := scanJob(q.QueryRow(ctx,
 		`UPDATE downloads SET status = $2, pause_reason = '', error = '', updated_at = now()
-		 WHERE id = $1 AND status IN ('queued', 'paused', 'downloading', 'verifying', 'repairing', 'extracting')
+		 WHERE id = $1 AND status IN ('queued', 'paused', 'downloading', 'verifying', 'repairing', 'extracting', 'failed')
 		 RETURNING `+jobColumns,
 		id, statusCancelled))
 	if errors.Is(err, pgx.ErrNoRows) {

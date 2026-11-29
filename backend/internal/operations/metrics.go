@@ -14,7 +14,7 @@ import (
 )
 
 // Bounded label sets: metric labels never carry titles, paths, hosts or user input.
-var downloadStates = []string{"queued", "downloading", "verifying", "repairing", "extracting", "completed", "failed"}
+var downloadStates = []string{"queued", "paused", "downloading", "verifying", "repairing", "extracting", "completed", "failed"}
 
 var torrentStates = []string{"queued", "metadata", "checking", "downloading", "seeding", "paused", "completed", "failed"}
 
@@ -23,9 +23,11 @@ var libraryKinds = []string{"movies", "series", "episodes", "artists", "albums",
 var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 
 type storageStats struct {
-	Free  int64
-	Total int64
-	Known bool
+	Free          int64
+	Total         int64
+	Known         bool
+	DownloadBytes int64
+	DownloadHold  string
 }
 
 type metricsSnapshot struct {
@@ -218,7 +220,7 @@ func (s *Service) writeMetrics(w io.Writer) {
 	printMetric(w, "constellarr_download_bytes_total", "gauge", "Total Usenet bytes by job state.", total)
 	printMetric(w, "constellarr_jobs_queued", "gauge", "Usenet download jobs waiting to start.",
 		[]series{{labels: nil, value: float64(snapshot.JobsQueued)}})
-	printMetric(w, "constellarr_jobs_active", "gauge", "Usenet download jobs that are not finished.",
+	printMetric(w, "constellarr_jobs_active", "gauge", "Usenet download jobs currently transferring or processing.",
 		[]series{{labels: nil, value: float64(snapshot.JobsActive)}})
 
 	torrents := map[string]downloadStat{}

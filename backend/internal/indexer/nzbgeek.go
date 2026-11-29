@@ -3,14 +3,17 @@ package indexer
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/xml"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -21,6 +24,7 @@ const (
 	maxNZBBytes    = 32 << 20
 	movieCategory  = 2000
 	tvCategory     = 5000
+	musicCategory  = 3000
 	searchPageSize = 50
 	maxQueryRunes  = 256
 	maxIDBytes     = 128
@@ -40,33 +44,61 @@ type Release struct {
 	Season    int       `json:"season,omitempty"`
 	Episode   int       `json:"episode,omitempty"`
 	TVDBID    string    `json:"tvdbId,omitempty"`
+	Artist    string    `json:"artist,omitempty"`
+	Album     string    `json:"album,omitempty"`
+	Year      int       `json:"year,omitempty"`
 }
 
 type Error struct {
-	Op     string // call that failed: "test", "search", "movie", "tv", "rss", "tv rss", or "nzb"
-	Kind   string // stable category, for example "cross-origin redirect" or "invalid response"
-	Status int    // HTTP status code when the server answered
-	Code   int    // Newznab error code when the API returned an error envelope
+	Op         string        // call that failed: "test", "search", "movie", "tv", "music", "rss", "tv rss", "music rss", or "nzb"
+	Kind       string        // stable category, for example "cross-origin redirect" or "invalid response"
+	Status     int           // HTTP status code when the server answered
+	Code       int           // Newznab error code when the API returned an error envelope
+	RetryAfter time.Duration // server-requested wait when it reported a request limit
+}
+
+// RateLimited reports an HTTP 429 or a Newznab request or download limit (codes 429, 500 and 501).
+func (e *Error) RateLimited() bool {
+	return e.Kind == "rate limited"
 }
 
 func (e *Error) Error() string {
+	return "indexer " + e.Op + ": " + e.Reason()
+}
+
+// Reason says what went wrong without naming the call; the server's own description stays out because it can echo request details.
+func (e *Error) Reason() string {
 	switch {
+	case e.RateLimited():
+		return "request limit reached"
+	case e.Code == 100:
+		return "the indexer rejected the API key; check the key"
+	case e.Code == 101:
+		return "the indexer account is suspended"
+	case e.Code == 102:
+		return "the account is not allowed to use the indexer's API"
+	case e.Code == 910:
+		return "the indexer's API is turned off"
 	case e.Code != 0:
-		return "indexer " + e.Op + ": API error " + strconv.Itoa(e.Code)
+		return "API error " + strconv.Itoa(e.Code)
+	case e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden:
+		return "the indexer rejected the API key (HTTP status " + strconv.Itoa(e.Status) + "); check the key"
 	case e.Status != 0:
-		return "indexer " + e.Op + ": HTTP status " + strconv.Itoa(e.Status)
+		return "HTTP status " + strconv.Itoa(e.Status)
 	default:
-		return "indexer " + e.Op + ": " + e.Kind
+		return e.Kind
 	}
 }
 
 type Client struct {
-	base   *url.URL
-	apiKey string
-	http   *http.Client
+	base       *url.URL
+	apiKey     string
+	categories []int
+	http       *http.Client
 }
 
-func New(baseURL, apiKey string) (*Client, error) {
+// New builds a Newznab client; categories, when given, replace the default movie (2000) and TV (5000) categories.
+func New(baseURL, apiKey string, categories ...int) (*Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Scheme == "" || base.Host == "" {
 		return nil, errors.New("indexer URL is not a valid absolute URL")
@@ -80,12 +112,30 @@ func New(baseURL, apiKey string) (*Client, error) {
 	if base.RawQuery != "" || base.Fragment != "" {
 		return nil, errors.New("indexer URL must not include a query or fragment")
 	}
-	client := &Client{base: base, apiKey: apiKey}
+	client := &Client{base: base, apiKey: apiKey, categories: categories}
 	client.http = &http.Client{
 		Timeout:       requestTimeout,
 		CheckRedirect: client.checkRedirect,
 	}
 	return client, nil
+}
+
+// Searches reports whether the configured categories include any in the 1000-wide group of base, such as 2000 for movies.
+func (c *Client) Searches(base int) bool {
+	return c.category(base) != ""
+}
+
+func (c *Client) category(base int) string {
+	if len(c.categories) == 0 {
+		return strconv.Itoa(base)
+	}
+	var picked []string
+	for _, category := range c.categories {
+		if category >= base && category < base+1000 {
+			picked = append(picked, strconv.Itoa(category))
+		}
+	}
+	return strings.Join(picked, ",")
 }
 
 func (c *Client) Test(ctx context.Context) error {
@@ -109,7 +159,7 @@ func (c *Client) Search(ctx context.Context, query string) ([]Release, error) {
 	params := url.Values{
 		"t":        {"search"},
 		"q":        {query},
-		"cat":      {strconv.Itoa(movieCategory)},
+		"cat":      {c.category(movieCategory)},
 		"limit":    {strconv.Itoa(searchPageSize)},
 		"extended": {"1"},
 	}
@@ -139,7 +189,7 @@ func (c *Client) SearchMovie(ctx context.Context, imdbID, title string, year int
 	params := url.Values{
 		"t":      {"movie"},
 		"imdbid": {id},
-		"cat":    {strconv.Itoa(movieCategory)},
+		"cat":    {c.category(movieCategory)},
 	}
 	body, err := c.get(ctx, "movie", params, maxSearchBytes)
 	if err != nil {
@@ -169,7 +219,7 @@ func (c *Client) SearchTV(ctx context.Context, imdbID, title string, season, epi
 	params := url.Values{
 		"t":        {"tvsearch"},
 		"q":        {query},
-		"cat":      {strconv.Itoa(tvCategory)},
+		"cat":      {c.category(tvCategory)},
 		"limit":    {strconv.Itoa(searchPageSize)},
 		"extended": {"1"},
 	}
@@ -190,7 +240,7 @@ func (c *Client) SearchTV(ctx context.Context, imdbID, title string, season, epi
 func (c *Client) RSS(ctx context.Context) ([]Release, error) {
 	params := url.Values{
 		"t":        {"search"},
-		"cat":      {strconv.Itoa(movieCategory)},
+		"cat":      {c.category(movieCategory)},
 		"extended": {"1"},
 	}
 	body, err := c.get(ctx, "rss", params, maxSearchBytes)
@@ -200,11 +250,52 @@ func (c *Client) RSS(ctx context.Context) ([]Release, error) {
 	return parseSearch(body, "rss")
 }
 
+// SearchMusic uses the Newznab audio search, falling back to a plain search on indexers without it; some, including NZBGeek, only filter on q.
+func (c *Client) SearchMusic(ctx context.Context, artist, album, query string, year int) ([]Release, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, errors.New("music search needs an artist, album, or query")
+	}
+	if utf8.RuneCountInString(query) > maxQueryRunes || utf8.RuneCountInString(artist) > maxQueryRunes || utf8.RuneCountInString(album) > maxQueryRunes {
+		return nil, errors.New("search query is too long")
+	}
+	params := url.Values{"t": {"music"}, "q": {query}, "cat": {c.category(musicCategory)}, "limit": {strconv.Itoa(searchPageSize)}, "extended": {"1"}}
+	if artist = strings.TrimSpace(artist); artist != "" {
+		params.Set("artist", artist)
+	}
+	if album = strings.TrimSpace(album); album != "" {
+		params.Set("album", album)
+	}
+	if year > 0 {
+		params.Set("year", strconv.Itoa(year))
+	}
+	releases, err := c.searchAs(ctx, "music", params)
+	var apiErr *Error
+	if errors.As(err, &apiErr) && apiErr.Code != 0 {
+		params.Set("t", "search")
+		return c.searchAs(ctx, "music", params)
+	}
+	return releases, err
+}
+
+// RSSMusic retrieves the recent audio feed without a query.
+func (c *Client) RSSMusic(ctx context.Context) ([]Release, error) {
+	return c.searchAs(ctx, "music rss", url.Values{"t": {"search"}, "cat": {c.category(musicCategory)}, "extended": {"1"}})
+}
+
+func (c *Client) searchAs(ctx context.Context, op string, params url.Values) ([]Release, error) {
+	body, err := c.get(ctx, op, params, maxSearchBytes)
+	if err != nil {
+		return nil, err
+	}
+	return parseSearch(body, op)
+}
+
 // RSSTV retrieves the recent TV feed without a query.
 func (c *Client) RSSTV(ctx context.Context) ([]Release, error) {
 	params := url.Values{
 		"t":        {"search"},
-		"cat":      {strconv.Itoa(tvCategory)},
+		"cat":      {c.category(tvCategory)},
 		"extended": {"1"},
 	}
 	body, err := c.get(ctx, "tv rss", params, maxSearchBytes)
@@ -227,7 +318,7 @@ func (c *Client) NZB(ctx context.Context, id string) ([]byte, error) {
 		return nil, &Error{Op: "nzb", Kind: "invalid response"}
 	}
 	if root == "error" {
-		return nil, &Error{Op: "nzb", Kind: "api", Code: errorCode(attrs)}
+		return nil, apiError("nzb", attrs)
 	}
 	if root != "nzb" {
 		return nil, &Error{Op: "nzb", Kind: "invalid response"}
@@ -264,14 +355,13 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, maxBytes
 		if errors.Is(err, errCrossOriginRedirect) {
 			return nil, &Error{Op: op, Kind: "cross-origin redirect"}
 		}
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) && urlErr.Timeout() {
-			return nil, &Error{Op: op, Kind: "timed out"}
-		}
-		return nil, &Error{Op: op, Kind: "request failed"}
+		return nil, &Error{Op: op, Kind: transportFailure(err)}
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, &Error{Op: op, Kind: "rate limited", Status: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, &Error{Op: op, Status: resp.StatusCode}
 	}
@@ -294,7 +384,7 @@ func parseSearch(body []byte, op string) ([]Release, error) {
 		return nil, &Error{Op: op, Kind: "invalid response"}
 	}
 	if root == "error" {
-		return nil, &Error{Op: op, Kind: "api", Code: errorCode(attrs)}
+		return nil, apiError(op, attrs)
 	}
 	if root != "rss" {
 		return nil, &Error{Op: op, Kind: "invalid response"}
@@ -305,7 +395,8 @@ func parseSearch(body []byte, op string) ([]Release, error) {
 	}
 	releases := make([]Release, 0, len(feed.Channel.Items))
 	for _, item := range feed.Channel.Items {
-		if release, ok := item.release(); ok {
+		// Indexers that ignore cat can answer an audio search with other media, which music must not grab.
+		if release, ok := item.release(); ok && (!strings.HasPrefix(op, "music") || item.inGroup(musicCategory)) {
 			releases = append(releases, release)
 		}
 	}
@@ -329,9 +420,44 @@ func firstElement(body []byte) (string, map[string]string, error) {
 	}
 }
 
-func errorCode(attrs map[string]string) int {
+func apiError(op string, attrs map[string]string) *Error {
 	code, _ := strconv.Atoi(attrs["code"])
-	return code
+	kind := "api"
+	if code == 429 || code == 500 || code == 501 || strings.Contains(strings.ToLower(attrs["description"]), "limit") {
+		kind = "rate limited"
+	}
+	return &Error{Op: op, Kind: kind, Code: code}
+}
+
+// transportFailure names the cause without the *url.Error text, which contains the request URL and its API key.
+func transportFailure(err error) string {
+	var urlErr *url.Error
+	var dnsErr *net.DNSError
+	var certErr *tls.CertificateVerificationError
+	switch {
+	case errors.As(err, &urlErr) && urlErr.Timeout():
+		return "timed out"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.As(err, &dnsErr):
+		return "host not found"
+	case errors.As(err, &certErr):
+		return "certificate not trusted"
+	default:
+		return "request failed"
+	}
+}
+
+// retryAfter accepts delta seconds or an HTTP date, the two forms RFC 9110 allows.
+func retryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 0
 }
 
 type rss struct {
@@ -377,6 +503,7 @@ func (item rssItem) release() (Release, bool) {
 	return Release{
 		ID: id, Title: title, Size: size, Published: parseDate(item.PubDate), IMDbID: item.imdbID(),
 		Season: item.positiveValue("season"), Episode: item.positiveValue("episode"), TVDBID: item.tvdbID(),
+		Artist: strings.TrimSpace(item.attributeFold("artist")), Album: strings.TrimSpace(item.attributeFold("album")), Year: item.positiveValue("year"),
 	}, true
 }
 
@@ -396,6 +523,25 @@ func (item rssItem) attributeFold(name string) string {
 		}
 	}
 	return ""
+}
+
+// inGroup reports whether the item is untagged or tagged with a category in base's 1000-wide group.
+func (item rssItem) inGroup(base int) bool {
+	tagged := false
+	for _, attr := range item.Attributes {
+		if !strings.EqualFold(strings.TrimSpace(attr.Name), "category") {
+			continue
+		}
+		for _, field := range strings.FieldsFunc(attr.Value, func(r rune) bool { return r == ',' || r == ' ' }) {
+			if number, err := strconv.Atoi(field); err == nil && number >= 1000 && number < 10000 {
+				if number >= base && number < base+1000 {
+					return true
+				}
+				tagged = true
+			}
+		}
+	}
+	return !tagged
 }
 
 // positiveValue parses a numeric attribute strictly, treating missing or invalid values as unknown.

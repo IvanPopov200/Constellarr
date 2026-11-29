@@ -1,22 +1,20 @@
-import type { ComponentProps } from 'react'
-import type { Badge } from '@/components/ui/badge'
-import type { ProgressBar } from '@/components/ui/progress'
-import { formatBytes } from '@/lib/format'
-import type { TorrentJob, TorrentStatus } from '@/lib/torrents-api'
+import type { Tone } from '@/components/download-row'
+import { formatAge, formatBytes } from '@/lib/format'
+import type { SeedLimitOrigin, TorrentJob, TorrentStatus } from '@/lib/torrents-api'
 
 export type TorrentDisplayStatus = TorrentStatus | 'extracting'
 
 export const statusLabels: Record<TorrentDisplayStatus, string> = {
   queued: 'Queued',
-  metadata: 'Fetching metadata',
+  metadata: 'Finding metadata',
   checking: 'Checking',
   downloading: 'Downloading',
   seeding: 'Seeding',
   paused: 'Paused',
-  completed: 'Completed',
+  completed: 'Finished',
   failed: 'Failed',
   cancelled: 'Cancelled',
-  extracting: 'Extracting',
+  extracting: 'Importing',
 }
 
 // displayStatus reports archive extraction without changing the engine status.
@@ -31,19 +29,22 @@ export function isExtracting(job: TorrentJob) {
   return state === 'pending' || state === 'running'
 }
 
-type Stage = { badge: ComponentProps<typeof Badge>['variant']; bar: ComponentProps<typeof ProgressBar>['tone'] }
+export const stageTones: Record<TorrentDisplayStatus, Tone> = {
+  queued: 'muted',
+  metadata: 'live',
+  checking: 'live',
+  downloading: 'live',
+  seeding: 'muted',
+  paused: 'muted',
+  completed: 'muted',
+  failed: 'danger',
+  cancelled: 'quiet',
+  extracting: 'live',
+}
 
-export const stageStyles: Record<TorrentDisplayStatus, Stage> = {
-  queued: { badge: 'neutral', bar: 'muted' },
-  metadata: { badge: 'info', bar: 'primary' },
-  checking: { badge: 'info', bar: 'primary' },
-  downloading: { badge: 'default', bar: 'primary' },
-  seeding: { badge: 'success', bar: 'success' },
-  paused: { badge: 'warning', bar: 'muted' },
-  completed: { badge: 'success', bar: 'success' },
-  failed: { badge: 'destructive', bar: 'destructive' },
-  cancelled: { badge: 'neutral', bar: 'muted' },
-  extracting: { badge: 'info', bar: 'primary' },
+// Finished torrents leave the active list; seeding ones stay because they still use the connection.
+export function isFinishedTorrent(job: TorrentJob) {
+  return (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') && !isExtracting(job)
 }
 
 export const sourceLabels: Record<TorrentJob['source'], string> = {
@@ -65,22 +66,55 @@ export function formatRate(bytesPerSecond: number) {
 
 export function formatETA(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return '—'
-  if (seconds < 60) return `${Math.round(seconds)}s`
+  if (seconds < 60) return `${Math.round(seconds)} s`
   const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m`
+  if (minutes < 60) return `${minutes} min`
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ${minutes % 60}m`
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`
+  if (hours < 24) return `${hours} h ${minutes % 60} min`
+  return `${Math.floor(hours / 24)} d ${hours % 24} h`
+}
+
+// Server errors are wrapped Go errors in lower case.
+export function sentence(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+// The par2 stage's errors end in "retry the download", which only fits next to a Retry button; say what went wrong instead.
+export function failureText(error: string) {
+  if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
+  if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
+  return sentence(error.replace(/; retry the download$/i, ''))
 }
 
 export function formatRatio(ratio: number) {
   return Number.isFinite(ratio) && ratio > 0 ? ratio.toFixed(2) : '0.00'
 }
 
-export function formatSeedLimit(limit: number, minutes: number) {
-  const ratio = limit > 0 ? `ratio ${limit}` : 'no ratio limit'
-  const time = minutes > 0 ? `${minutes} min` : 'no time limit'
-  return `${ratio} · ${time}`
+const minutesPerDay = 1440
+
+export function formatSeedTime(minutes: number) {
+  if (minutes >= minutesPerDay) {
+    const days = Math.round((minutes / minutesPerDay) * 10) / 10
+    return `${days} ${days === 1 ? 'day' : 'days'}`
+  }
+  return minutes >= 60 ? `${Math.round((minutes / 60) * 10) / 10} h` : `${minutes} min`
+}
+
+// A job's seed rule as a sentence: private torrents need both limits, public ones stop at the first.
+export function seedRuleText(job: TorrentJob) {
+  const parts = [job.seedRatioLimit > 0 && `ratio ${formatRatio(job.seedRatioLimit)}`, job.seedTimeLimitMinutes > 0 && formatSeedTime(job.seedTimeLimitMinutes)].filter(Boolean)
+  if (parts.length === 0) return 'Stops seeding when the download finishes'
+  return `Seeds until ${parts.join(job.seedRule === 'both' ? ' and ' : ' or ')}`
+}
+
+// What 0 means for a limit under each rule, worded the same in settings and on the torrent sheet.
+export const zeroLimitHint = { both: '0 counts as already met.', either: '0 turns this limit off.' } as const
+
+const limitOrigins: Record<SeedLimitOrigin, string> = { default: 'from the defaults', source: 'from its Torznab source', torrent: 'set for this torrent' }
+
+export function seedOriginText(job: TorrentJob) {
+  if (job.seedRatioFrom === job.seedTimeFrom) return `${sentence(limitOrigins[job.seedRatioFrom])}.`
+  return `Ratio ${limitOrigins[job.seedRatioFrom]}, time ${limitOrigins[job.seedTimeFrom]}.`
 }
 
 export function magnetIsValid(value: string) {
@@ -111,4 +145,23 @@ export function parseCategories(value: string): number[] | null {
     categories.push(category)
   }
   return categories
+}
+
+export const torrentName = (job: TorrentJob) => job.name || job.title || job.infoHash
+
+// Meta line parts for each torrent stage, shared by the queue row and the detail sheet.
+export function torrentParts(job: TorrentJob) {
+  const status = displayStatus(job)
+  const peers = job.peers > 0 && `${job.peers.toLocaleString()} ${job.peers === 1 ? 'peer' : 'peers'}`
+  if (status === 'downloading') return [`${progressPercent(job)}%`, job.downloadRate > 0 && `↓ ${formatRate(job.downloadRate)}`, job.etaSeconds > 0 && `${formatETA(job.etaSeconds)} left`, peers]
+  if (status === 'seeding') return [job.uploadRate > 0 && `↑ ${formatRate(job.uploadRate)}`, `ratio ${formatRatio(job.ratio)}`, peers]
+  if (status === 'metadata') return [peers || 'waiting for peers']
+  if (status === 'checking' || status === 'paused') return [`${progressPercent(job)}%`]
+  if (status === 'extracting') return ['the originals keep seeding']
+  return [isFinishedTorrent(job) && formatAge(job.completedAt ?? job.updatedAt), job.ratio > 0 && `ratio ${formatRatio(job.ratio)}`]
+}
+
+export function torrentError(job: TorrentJob) {
+  if (job.processing?.state === 'failed') return sentence(job.processing.error || 'The download could not be prepared for import.')
+  return job.error ? sentence(job.error) : null
 }

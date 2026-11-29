@@ -47,6 +47,9 @@ func validateMusicTemplate(tmpl string, fileLevel bool) error {
 	if len(tmpl) > 512 {
 		return fmt.Errorf("%w: the template is too long", ErrTemplate)
 	}
+	if fileLevel && strings.ContainsAny(tmpl, `/\`) {
+		return fmt.Errorf("%w: the file template cannot contain folders; put them in the folder template", ErrTemplate)
+	}
 	for i := 0; i < len(tmpl); {
 		open := strings.IndexByte(tmpl[i:], '{')
 		if open < 0 {
@@ -168,9 +171,6 @@ func musicFileName(cfg Config, discs int, values map[string]string, fallbackExt 
 	name := sanitizeComponent(rendered)
 	if name == "" || name == "." || name == ".." {
 		return "", fmt.Errorf("%w: the file name is empty", ErrTemplate)
-	}
-	if strings.ContainsAny(name, `/\`) {
-		return "", fmt.Errorf("%w: the file name contains a path separator", ErrTemplate)
 	}
 	ext := strings.ToLower(strings.TrimSpace(fallbackExt))
 	if ext == "" {

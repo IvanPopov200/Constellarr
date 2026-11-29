@@ -200,6 +200,11 @@ func TestStoreConfigRoundTripAndRootProtection(t *testing.T) {
 	originalToken := cloneConfig(cfg)
 	originalToken.FileTemplate = "{title} - {original}"
 	saveConfig(t, ctx, store, originalToken)
+	added := cloneConfig(cfg)
+	added.RootFolders = append(added.RootFolders, movies.RootFolder{Path: t.TempDir()})
+	if saved, err := store.SaveConfig(ctx, added); err != nil || !strings.HasPrefix(saved.RootFolders[len(saved.RootFolders)-1].ID, "tv-") {
+		t.Fatalf("SaveConfig with a new folder and no ID = %+v, %v; want a generated ID", saved.RootFolders, err)
+	}
 	saveConfig(t, ctx, store, cfg)
 	invalid := []struct {
 		name   string
@@ -239,8 +244,8 @@ func TestStoreConfigRoundTripAndRootProtection(t *testing.T) {
 	createSeries(t, ctx, store, newSeries("series-a"))
 	next := cloneConfig(cfg)
 	next.RootFolders = next.RootFolders[1:]
-	if _, err := store.SaveConfig(ctx, next); !errors.Is(err, tv.ErrConflict) {
-		t.Fatalf("SaveConfig removing a referenced root error = %v, want ErrConflict", err)
+	if _, err := store.SaveConfig(ctx, next); !errors.Is(err, tv.ErrConflict) || !strings.Contains(err.Error(), fmt.Sprintf("%q", cfg.RootFolders[0].Path)) {
+		t.Fatalf("SaveConfig removing a referenced root error = %v, want ErrConflict naming the folder", err)
 	}
 	moved := cloneConfig(cfg)
 	moved.RootFolders[0].Path = filepath.Join(t.TempDir(), "moved")

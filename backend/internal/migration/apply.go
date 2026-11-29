@@ -7,18 +7,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
+	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
 // ApplyInput carries the explicit mappings and source selections the wizard collected.
@@ -40,7 +45,7 @@ type ApplyInput struct {
 	TorrentRoots    map[string]string `json:"torrentRoots"`
 	Profiles        map[string]string `json:"profiles"`
 	MusicProfiles   map[string]string `json:"musicProfiles"`
-	Indexer         string            `json:"indexer"`
+	Indexer         string            `json:"indexer"` // Indexer, Usenet, and UsenetFallbacks come from older wizards; every indexer and server is imported.
 	Usenet          string            `json:"usenet"`
 	UsenetFallbacks []string          `json:"usenetFallbacks"`
 	Torznab         []string          `json:"torznab"`
@@ -92,10 +97,18 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	if err := s.claim(ctx, planID); err != nil {
 		return ApplyResult{}, err
 	}
+	// Each apply keeps the plan and its held credentials alive for another full TTL.
+	s.secrets.extend(planID, s.now().Add(s.ttl))
+	saved := input
+	saved.Connections, saved.RetryFailed = nil, false
+	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET data = jsonb_set(data, '{input}', $2::jsonb) WHERE id = $1`, planID, saved); err != nil {
+		return ApplyResult{}, errors.New("the import choices could not be saved")
+	}
+	// Skips run again too: a file skipped because its album failed must follow the album once it imports, and other skips are idempotent.
 	if input.RetryFailed {
 		if _, err := s.pool.Exec(ctx,
 			`UPDATE migration_plan_items SET status = $2, message = '', updated_at = now()
-			 WHERE plan_id = $1 AND status = $3`, planID, itemPending, itemFailed); err != nil {
+			 WHERE plan_id = $1 AND status IN ($3, $4)`, planID, itemPending, itemFailed, itemSkipped); err != nil {
 			return ApplyResult{}, errors.New("migration: the failed items could not be reset")
 		}
 	}
@@ -125,7 +138,6 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 			entry = refreshed
 		}
 	}
-	resolver.news = selectNewsServers(plan, input.Usenet, input.UsenetFallbacks, entry.providers)
 	resolver.secrets = entry.providers
 	result := ApplyResult{PlanID: planID, Applied: []PlanItem{}, Failures: []PlanItem{}}
 	for _, item := range pending {
@@ -133,7 +145,7 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 			break
 		}
 		status, message := s.applyItem(ctx, plan, item, resolver, entry)
-		message = sanitize(message, entry.sanitizer())
+		message = trimSentinels(sanitize(message, entry.sanitizer()))
 		if err := s.mark(ctx, planID, item.Position, status, message); err != nil {
 			return ApplyResult{}, err
 		}
@@ -172,10 +184,10 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 // claim prevents concurrent duplicate applies while letting a crashed apply be reclaimed.
 func (s *Service) claim(ctx context.Context, planID string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE migration_plans SET status = $2, updated_at = now()
+		`UPDATE migration_plans SET status = $2, updated_at = now(), expires_at = greatest(expires_at, $3)
 		 WHERE id = $1 AND expires_at > now()
-		   AND (status <> $2 OR updated_at < now() - interval '2 minutes')`,
-		planID, statusApplying)
+		   AND status <> $4 AND (status <> $2 OR updated_at < now() - interval '2 minutes')`,
+		planID, statusApplying, s.now().Add(s.ttl), statusFinished)
 	if err != nil {
 		return errors.New("migration: the plan could not be claimed")
 	}
@@ -193,6 +205,9 @@ func (s *Service) claim(ctx context.Context, planID string) error {
 	}
 	if status == statusApplying {
 		return fmt.Errorf("%w: another apply is running for this plan", ErrConflict)
+	}
+	if status == statusFinished {
+		return fmt.Errorf("%w: this migration is already finished; connect your apps again to start a new one", ErrConflict)
 	}
 	return errors.New("migration: the plan could not be claimed")
 }
@@ -238,7 +253,6 @@ type resolver struct {
 	profiles      map[string]string
 	musicProfiles map[string]string
 	roots         map[string]string
-	news          newsSelection
 	secrets       providerSecrets
 }
 
@@ -632,8 +646,6 @@ func (s *Service) applyItem(ctx context.Context, plan *Plan, item PlanItem, reso
 		return s.applyMovie(ctx, plan, item, resolver)
 	case itemSeries:
 		return s.applySeries(ctx, plan, item, resolver)
-	case itemSeason:
-		return s.applySeason(ctx, plan, item, resolver)
 	case itemMovieFile:
 		return s.applyMovieFile(ctx, plan, item, resolver)
 	case itemEpisodeFile:
@@ -642,10 +654,12 @@ func (s *Service) applyItem(ctx context.Context, plan *Plan, item PlanItem, reso
 		return s.applyArtist(ctx, plan, item, resolver)
 	case itemAlbum:
 		return s.applyAlbum(ctx, plan, item, resolver)
+	case itemAlbumFiles:
+		return s.applyAlbumFiles(ctx, plan, item, resolver)
 	case itemIndexer:
 		return s.applyIndexer(ctx, item, resolver.input, entry)
 	case itemUsenet:
-		return s.applyUsenet(ctx, item, resolver)
+		return s.applyUsenet(ctx, plan, item, resolver)
 	case itemTorznab:
 		return s.applyTorznab(ctx, plan, item, resolver.input, entry)
 	case itemJellyfin:
@@ -708,7 +722,7 @@ func (s *Service) applyNaming(ctx context.Context, plan *Plan, item PlanItem, in
 		return itemFailed, "the naming plan is missing"
 	}
 	if !naming.Applicable {
-		return itemFailed, fmt.Sprintf("naming uses tokens Constellarr cannot render: %s", strings.Join(naming.Unsupported, ", "))
+		return itemSkipped, fmt.Sprintf("naming uses tokens Constellarr cannot render: %s", strings.Join(naming.Unsupported, ", "))
 	}
 	switch media {
 	case MediaTV:
@@ -779,11 +793,22 @@ func (s *Service) applyMovie(ctx context.Context, plan *Plan, item PlanItem, res
 	if reason != "" {
 		return itemStatus(skip), reason
 	}
+	var owned []string
+	if movie.Owned {
+		owned = []string{"file"}
+	}
+	if err := s.hold(ctx, holds.Movie, movie.IMDbID, owned); err != nil {
+		return itemFailed, err.Error()
+	}
+	if existing, err := s.movies.Store.FindIMDb(ctx, movie.IMDbID); err == nil {
+		return itemDone, fmt.Sprintf("already in Constellarr as %s; held from automatic search until you finish", movieLabel(existing.Metadata.Title, existing.Metadata.Year))
+	}
 	saved, err := s.movies.Add(ctx, movies.AddInput{
 		IMDbID: movie.IMDbID, Monitored: movie.Monitored, ProfileID: profileID, RootID: rootID, Tags: movie.Tags,
 		Metadata: metadata.Title{IMDbID: movie.IMDbID, Title: movie.Title, Year: movie.Year, Type: "movie", Poster: movie.Poster, Plot: movie.Plot},
 	})
 	if err != nil {
+		s.unhold(ctx, holds.Movie, movie.IMDbID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", movieLabel(saved.Metadata.Title, saved.Metadata.Year))
@@ -816,41 +841,63 @@ func (s *Service) applySeries(ctx context.Context, plan *Plan, item PlanItem, re
 	if reason != "" {
 		return itemStatus(skip), reason
 	}
+	if err := s.hold(ctx, holds.Series, series.IMDbID, series.Owned); err != nil {
+		return itemFailed, err.Error()
+	}
+	if existing, err := s.tv.Store.FindIMDb(ctx, series.IMDbID); err == nil {
+		return itemDone, fmt.Sprintf("already in Constellarr as %s; held from automatic search until you finish", movieLabel(existing.Metadata.Title, existing.Metadata.Year))
+	}
 	saved, err := s.tv.Add(ctx, tvAddInput(series, profileID, rootID))
 	if err != nil {
+		s.unhold(ctx, holds.Series, series.IMDbID)
 		return itemFailed, err.Error()
 	}
-	return itemDone, fmt.Sprintf("imported as %s", movieLabel(saved.Metadata.Title, saved.Metadata.Year))
+	label := movieLabel(saved.Metadata.Title, saved.Metadata.Year)
+	note, err := s.monitorEpisodes(ctx, saved, series)
+	if err != nil {
+		// An unmonitored series is never searched, so a partial failure cannot fetch episodes the source skipped.
+		_, _ = s.tv.Store.Patch(ctx, saved.ID, map[string]any{"monitored": false})
+		return itemFailed, fmt.Sprintf("%s was imported unmonitored because its episode monitoring could not be applied: %v", label, err)
+	}
+	return itemDone, "imported as " + label + note
 }
 
-func (s *Service) applySeason(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
-	if !resolver.input.TV {
-		return itemSkipped, "TV import was not requested"
-	}
-	if s.tv == nil {
-		return itemFailed, ErrUnready.Error()
-	}
-	parts := splitTarget(item.Target, 3)
-	if len(parts) != 3 {
-		return itemFailed, "the season item is invalid"
-	}
-	id, err := parseID(parts[1])
-	season, seasonErr := parseID(parts[2])
-	if err != nil || seasonErr != nil {
-		return itemFailed, "the season item is invalid"
-	}
-	series, ok := plan.series(App(parts[0]), id)
-	if !ok {
-		return itemFailed, "the series is not part of this plan"
-	}
-	stored, err := s.tv.Store.FindIMDb(ctx, series.IMDbID)
+// monitorEpisodes copies per-episode monitoring; unlisted episodes the source skips turn off monitoring of new ones.
+func (s *Service) monitorEpisodes(ctx context.Context, saved tv.Series, series SeriesPlan) (string, error) {
+	episodes, err := s.tv.Store.Episodes(ctx, saved.ID)
 	if err != nil {
-		return itemSkipped, "the series is not imported yet"
+		return "", err
 	}
-	if _, err := s.tv.Monitor(ctx, stored.ID, tvMonitorInput(season, false)); err != nil {
-		return itemFailed, err.Error()
+	unlisted := maps.Clone(series.Episodes)
+	changes := map[bool][]string{}
+	for _, episode := range episodes {
+		key := fmt.Sprintf("%d:%d", episode.Season, episode.Number)
+		if monitored, ok := unlisted[key]; ok {
+			delete(unlisted, key)
+			if monitored != episode.Monitored {
+				changes[monitored] = append(changes[monitored], episode.ID)
+			}
+		}
 	}
-	return itemDone, fmt.Sprintf("season %d unmonitored", season)
+	for monitored, ids := range changes {
+		if _, err := s.tv.Monitor(ctx, saved.ID, tv.MonitorInput{EpisodeIDs: ids, Monitored: monitored}); err != nil {
+			return "", err
+		}
+	}
+	skipped := 0
+	for key, monitored := range unlisted {
+		// New specials are never monitored automatically, so only regular episodes matter here.
+		if !monitored && !strings.HasPrefix(key, "0:") {
+			skipped++
+		}
+	}
+	if skipped == 0 || saved.MonitorMode == "none" {
+		return "", nil
+	}
+	if _, err := s.tv.Store.Patch(ctx, saved.ID, map[string]any{"monitorMode": "none"}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("; Constellarr's episode list does not have %d episodes %s leaves unmonitored yet, so new episodes are not monitored automatically until you change its monitoring", skipped, series.Source.label()), nil
 }
 
 func (s *Service) applyMovieFile(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
@@ -888,13 +935,13 @@ func (s *Service) applyMovieFile(ctx context.Context, plan *Plan, item PlanItem,
 	if err != nil {
 		return itemSkipped, "the movie is not imported yet"
 	}
-	if hasLocalFile(stored.Files, relative) {
-		return itemDone, "the file is already associated"
+	if hasLocalFile(stored.Files, rootID, relative) {
+		return itemDone, "the file is already registered in place"
 	}
-	if _, err := s.movies.Import(ctx, movies.ImportInput{RootID: rootID, Path: relative, MovieID: stored.ID}); err != nil {
+	if _, err := s.movies.Adopt(ctx, movies.AdoptInput{MovieID: stored.ID, RootID: rootID, Path: relative, Quality: movie.FileQuality}); err != nil {
 		return itemFailed, err.Error()
 	}
-	return itemDone, "existing file imported"
+	return itemDone, "existing file registered in place"
 }
 
 func (s *Service) applyEpisodeFile(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
@@ -941,13 +988,13 @@ func (s *Service) applyEpisodeFile(ctx context.Context, plan *Plan, item PlanIte
 	if err != nil {
 		return itemFailed, "the episode list could not be read"
 	}
-	if episodesHaveFile(episodes, relative) {
-		return itemDone, "the file is already associated"
+	if episodesHaveFile(episodes, rootID, relative) {
+		return itemDone, "the file is already registered in place"
 	}
-	if _, err := s.tv.Import(ctx, tvImportInput(rootID, relative, stored.ID, file)); err != nil {
+	if _, err := s.tv.Adopt(ctx, tvAdoptInput(rootID, relative, stored.ID, file)); err != nil {
 		return itemFailed, err.Error()
 	}
-	return itemDone, "existing file imported"
+	return itemDone, "existing file registered in place"
 }
 
 func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
@@ -973,6 +1020,15 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 	if reason != "" {
 		return itemStatus(skip), reason
 	}
+	var owned []string
+	for _, album := range artist.Albums {
+		if album.Owned {
+			owned = append(owned, album.MusicBrainzID)
+		}
+	}
+	if err := s.hold(ctx, holds.Artist, artist.MusicBrainzID, owned); err != nil {
+		return itemFailed, err.Error()
+	}
 	// Lidarr already supplies the MusicBrainz identity; importing it needs no metadata lookup.
 	if existing, err := s.music.Store.ArtistByMusicBrainz(ctx, artist.MusicBrainzID); err == nil {
 		existing.Monitored, existing.MonitorOption = artist.Monitored, artist.MonitorOption
@@ -980,7 +1036,7 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 		if err != nil {
 			return itemFailed, err.Error()
 		}
-		return itemDone, fmt.Sprintf("already in the library as %s", saved.Name)
+		return itemDone, fmt.Sprintf("already in Constellarr as %s; held from automatic search until you finish", saved.Name)
 	} else if !errors.Is(err, music.ErrNotFound) {
 		return itemFailed, "the music catalog could not be read"
 	}
@@ -990,6 +1046,7 @@ func (s *Service) applyArtist(ctx context.Context, plan *Plan, item PlanItem, re
 		MonitorOption: artist.MonitorOption, ProfileID: profileID, RootID: rootID,
 	})
 	if err != nil {
+		s.unhold(ctx, holds.Artist, artist.MusicBrainzID)
 		return itemFailed, err.Error()
 	}
 	return itemDone, fmt.Sprintf("imported as %s", saved.Name)
@@ -1067,82 +1124,52 @@ func (s *Service) applyIndexer(ctx context.Context, item PlanItem, input ApplyIn
 	if s.downloads == nil {
 		return itemFailed, ErrUnready.Error()
 	}
-	selected, reason := selectIndexerSelection(input, item.Target)
-	if reason != "" {
-		return itemSkipped, reason
-	}
 	secret, ok := entry.providers.indexer(item.Target)
 	if !ok {
 		return itemFailed, errMissingCredentials.Error()
 	}
-	current := s.downloads.Config()
-	update := downloads.SettingsUpdate{
-		IndexerURL: secret.URL, APIKey: secret.APIKey,
-		UsenetHost: current.Usenet.Host, UsenetPort: current.Usenet.Port,
-		UsenetUsername: current.Usenet.Username, UsenetPassword: current.Usenet.Password,
-		Connections: current.Usenet.Connections, FallbackHosts: current.Usenet.FallbackHosts,
-	}
-	if err := s.downloads.UpdateSettings(ctx, update); err != nil {
+	added, err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: secret.APIKey, Enabled: true})
+	if err != nil {
 		return itemFailed, err.Error()
 	}
-	return itemDone, fmt.Sprintf("NZBGeek indexer settings updated from %s", selected.Name)
+	if !added {
+		return itemDone, fmt.Sprintf("indexer %s was already configured; its API key was refreshed", secret.Name)
+	}
+	return itemDone, fmt.Sprintf("indexer %s added", secret.Name)
 }
 
-// selectIndexerSelection reports whether this candidate is the explicitly selected indexer.
-func selectIndexerSelection(input ApplyInput, key string) (IndexerPlan, string) {
-	if input.Indexer == "" {
-		return IndexerPlan{Key: key}, ""
-	}
-	if input.Indexer != key {
-		return IndexerPlan{}, "another indexer was selected in the wizard"
-	}
-	return IndexerPlan{Key: key}, ""
-}
-
-func (s *Service) applyUsenet(ctx context.Context, item PlanItem, resolver *resolver) (string, string) {
+func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
 	if !resolver.input.Providers {
 		return itemSkipped, "provider import was not requested"
 	}
 	if s.downloads == nil {
 		return itemFailed, ErrUnready.Error()
 	}
-	selection := resolver.news
-	if selection.primaryKey == "" {
-		reason := selection.reason
-		if reason == "" {
-			reason = "no news server was selected"
-		}
-		return itemSkipped, reason
-	}
-	if item.Target != selection.primaryKey {
-		if host, ok := selection.fallbackHost[item.Target]; ok {
-			return itemDone, fmt.Sprintf("host %s added as a fallback for the primary account", host)
-		}
-		if reason, ok := selection.skipped[item.Target]; ok {
-			return itemSkipped, reason
-		}
-		return itemSkipped, "another news server was selected in the wizard"
-	}
 	secret, ok := resolver.secrets.newsServer(item.Target)
-	if !ok {
+	i := slices.IndexFunc(plan.UsenetSources, func(candidate UsenetPlan) bool { return candidate.Key == item.Target })
+	if !ok || i < 0 {
 		return itemFailed, errMissingCredentials.Error()
 	}
-	current := s.downloads.Config()
-	fallbacks := append([]string{}, selection.fallbackHosts...)
-	update := downloads.SettingsUpdate{
-		IndexerURL: current.IndexerURL, APIKey: current.APIKey,
-		UsenetHost: secret.Host, UsenetPort: secret.Port,
-		UsenetUsername: secret.Username, UsenetPassword: secret.Password,
-		Connections: secret.Connections, FallbackHosts: fallbacks,
+	planned := plan.UsenetSources[i]
+	if !strings.EqualFold(secret.Host, planned.Host) || secret.Port != planned.Port {
+		return itemFailed, fmt.Sprintf("%s's news servers changed since the preview; preview again", planned.Source)
 	}
-	if err := s.downloads.UpdateSettings(ctx, update); err != nil {
+	server := usenet.Server{
+		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: secret.Username,
+		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: true,
+	}
+	added, err := s.downloads.AddServer(ctx, server)
+	if err != nil {
 		return itemFailed, err.Error()
 	}
-	message := fmt.Sprintf("%s news server settings updated", selection.primarySource)
-	if len(fallbacks) > 0 {
-		message += fmt.Sprintf(" with %d fallback host(s)", len(fallbacks))
+	if !added {
+		return itemDone, fmt.Sprintf("%s news server %s was already configured; its password was refreshed", planned.Source, secret.Host)
 	}
-	return itemDone, message
+	role := "primary"
+	if server.Backup {
+		role = "backup"
+	}
+	return itemDone, fmt.Sprintf("%s news server %s added as a %s server", planned.Source, secret.Host, role)
 }
 
 func (s *Service) applyTorznab(ctx context.Context, plan *Plan, item PlanItem, input ApplyInput, entry *secretEntry) (string, string) {
@@ -1177,6 +1204,7 @@ func (s *Service) applyTorznab(ctx context.Context, plan *Plan, item PlanItem, i
 		}
 		if _, err := s.torrents.UpdateSource(ctx, source.ID, torrents.SourceInput{
 			Name: name, URL: candidate.URL, APIKey: connection.APIKey, Categories: source.Categories, Enabled: true,
+			SeedRatioLimit: source.SeedRatioLimit, SeedTimeLimitMinutes: source.SeedTimeLimitMinutes, MinSeeders: &source.MinSeeders,
 		}); err != nil {
 			return itemFailed, err.Error()
 		}
@@ -1469,6 +1497,11 @@ func (s *Service) applyTorrentJob(ctx context.Context, plan *Plan, item PlanItem
 		if _, err := s.torrents.Pause(ctx, existing.ID); err != nil && !errors.Is(err, torrents.ErrConflict) {
 			return itemFailed, err.Error()
 		}
+		if note, err := s.keepSeedLimits(ctx, existing, transfer); err != nil {
+			return itemFailed, err.Error()
+		} else if note != "" {
+			return itemDone, fmt.Sprintf("already imported as %s (left paused); %s", existing.Status, note)
+		}
 		return itemDone, fmt.Sprintf("already imported as %s (left paused)", existing.Status)
 	}
 	message := "imported paused; it will download again when resumed"
@@ -1490,8 +1523,10 @@ func (s *Service) applyTorrentJob(ctx context.Context, plan *Plan, item PlanItem
 			message = "imported paused; no existing data was found locally"
 		}
 	}
+	// Transmission's private flag keeps the job off DHT and PEX and under the private-tracker seed rule.
 	job, err := s.torrents.Add(ctx, torrents.AddInput{
 		Magnet: magnet, Source: "magnet", ReleaseID: "transmission:" + strings.ToLower(transfer.Hash), Title: transfer.Name,
+		Private: transfer.Private,
 	})
 	if err != nil {
 		return itemFailed, err.Error()
@@ -1499,7 +1534,40 @@ func (s *Service) applyTorrentJob(ctx context.Context, plan *Plan, item PlanItem
 	if _, err := s.torrents.Pause(ctx, job.ID); err != nil && !errors.Is(err, torrents.ErrConflict) {
 		return itemFailed, "the torrent was added but could not be paused: " + err.Error()
 	}
+	note, err := s.keepSeedLimits(ctx, job, transfer)
+	if err != nil {
+		return itemFailed, "the torrent was added but its seed limits could not be kept: " + err.Error()
+	}
+	if note != "" {
+		message += "; " + note
+	}
 	return itemDone, message
+}
+
+// keepSeedLimits copies a torrent's own Transmission limits where the job has none of its own, so a re-run keeps later edits.
+// The idle limit becomes the seed time, as for the session settings.
+func (s *Service) keepSeedLimits(ctx context.Context, job torrents.Job, transfer TorrentTransfer) (string, error) {
+	var ratio *float64
+	var minutes *int
+	changed := false
+	if job.SeedRatioFrom == "torrent" {
+		ratio = &job.SeedRatioLimit
+	} else if transfer.SeedRatioLimit != nil {
+		ratio, changed = transfer.SeedRatioLimit, true
+	}
+	if job.SeedTimeFrom == "torrent" {
+		minutes = &job.SeedTimeLimitMinutes
+	} else if transfer.SeedIdleMinutes != nil {
+		minutes, changed = transfer.SeedIdleMinutes, true
+	}
+	if !changed {
+		return "", nil
+	}
+	job, err := s.torrents.UpdateLimits(ctx, job.ID, ratio, minutes)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("kept its own seed limits (ratio %g, %d min)", job.SeedRatioLimit, job.SeedTimeLimitMinutes), nil
 }
 
 type reuseResult struct {
@@ -1634,13 +1702,9 @@ func localFileExists(mappedRoot, relative string) error {
 	return nil
 }
 
-func hasLocalFile(files []movies.File, relative string) bool {
-	target := filepath.Base(filepath.ToSlash(relative))
+func hasLocalFile(files []movies.File, rootID, relative string) bool {
 	for _, file := range files {
-		if file.Missing {
-			continue
-		}
-		if filepath.Base(filepath.ToSlash(file.Path)) == target {
+		if file.RootID == rootID && file.Path == relative {
 			return true
 		}
 	}

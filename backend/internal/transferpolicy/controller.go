@@ -36,6 +36,7 @@ type Controller struct {
 	nextAt    time.Time
 	nextGen   uint64
 	nextValid bool
+	hold      string
 
 	now func() time.Time
 }
@@ -117,15 +118,23 @@ func (c *Controller) Run(ctx context.Context) {
 	}
 }
 
+// Hold pauses transfers for a runtime reason, such as low disk space, until called with an empty reason.
+func (c *Controller) Hold(reason string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hold = reason
+	c.refreshLocked(c.now())
+}
+
 // Limiter returns the process-wide limiter; the pointer is stable and its rate is never zero.
 func (c *Controller) Limiter() *rate.Limiter { return c.limiter }
 
 // Allowed reports whether transfers may run at the current clock without waiting for the ticker.
 func (c *Controller) Allowed() bool {
 	c.mu.Lock()
-	cfg := c.cfg
+	cfg, hold := c.cfg, c.hold
 	c.mu.Unlock()
-	return !decide(cfg, c.now(), nil).paused
+	return hold == "" && !decide(cfg, c.now(), nil).paused
 }
 
 func (c *Controller) apply(cfg Config) {
@@ -152,6 +161,9 @@ func (c *Controller) refreshLocked(now time.Time) {
 		c.nextValid, c.nextGen = true, c.gen
 	}
 	eff := evaluate(c.cfg, now, nil)
+	if c.hold != "" {
+		eff.Paused, eff.Held, eff.Reason = true, true, c.hold
+	}
 	if !c.nextAt.IsZero() {
 		next := c.nextAt
 		eff.NextChange = &next
@@ -160,6 +172,16 @@ func (c *Controller) refreshLocked(now time.Time) {
 		applyLimiter(c.limiter, eff)
 	}
 	c.effective = eff
+	trimSavings(c.limiter, time.Now())
+}
+
+// trimSavings keeps an idle capped limiter to one second of savings; shrinking the burst instead would panic torrent reads in flight.
+func trimSavings(limiter *rate.Limiter, now time.Time) {
+	if limit := limiter.Limit(); limit != rate.Inf {
+		if excess := int(limiter.TokensAt(now) - float64(limit)); excess > 0 {
+			limiter.AllowN(now, excess)
+		}
+	}
 }
 
 // applyLimiter maps the effect onto the shared limiter; a pause keeps the last usable rate.
@@ -169,7 +191,10 @@ func applyLimiter(limiter *rate.Limiter, eff Effective) {
 		return
 	}
 	if eff.LimitBytesPerSecond > 0 {
-		limiter.SetLimit(rate.Limit(eff.LimitBytesPerSecond))
+		now := time.Now()
+		limiter.SetLimitAt(now, rate.Limit(eff.LimitBytesPerSecond))
+		// A new cap starts empty, so tokens saved up while unlimited or paused cannot pass at line speed.
+		limiter.AllowN(now, int(limiter.TokensAt(now)))
 		return
 	}
 	limiter.SetLimit(rate.Inf)

@@ -53,7 +53,6 @@ export type ConnectionTest = { results: ConnectionTestResult[] }
 export type PlanCounts = {
   movies: number
   series: number
-  seasons: number
   files: number
   artists: number
   albums: number
@@ -65,12 +64,23 @@ export type PlanCounts = {
   languages: number
 }
 
+// What Constellarr can do with one folder; hardlinks means it shares a filesystem with the download folder.
+export type PathCheck = {
+  path: string
+  visible: boolean
+  readable: boolean
+  writable: boolean
+  hardlinks?: boolean
+  problem?: string
+}
+
 export type RootPlan = {
   source: MigrationApp
-  media: 'movies' | 'tv'
+  media: 'movies' | 'tv' | 'music'
   path: string
   accessible: boolean
   suggestedLocalPath?: string
+  check?: PathCheck
 }
 
 export type ProfilePlan = {
@@ -98,6 +108,8 @@ export type IndexerPlan = { key: string; source: MigrationApp; name: string; url
 export type UsenetPlan = {
   key: string
   source: MigrationApp
+  name: string
+  backup: boolean
   host: string
   port: number
   usernameSet: boolean
@@ -194,10 +206,10 @@ export type UnsupportedPlan = { area: string; detail: string }
 
 export type MigrationPlan = {
   id: string
-  status: 'ready' | 'applying' | 'applied' | 'partial'
+  status: 'ready' | 'applying' | 'applied' | 'partial' | 'finished'
   createdAt: string
   expiresAt: string
-  sources: { app: MigrationApp; version: string }[] | null
+  sources: { app: MigrationApp; version: string; error?: string }[] | null
   counts: PlanCounts
   roots: RootPlan[] | null
   profiles: ProfilePlan[] | null
@@ -213,7 +225,23 @@ export type MigrationPlan = {
   unsupported: UnsupportedPlan[] | null
   totals: ItemTotals
   failures: PlanItem[] | null
+  skipped: PlanItem[] | null
 }
+
+export type AreaStatus = {
+  area: 'movies' | 'tv' | 'music'
+  held: number
+  withFiles: number
+  missing: number
+  unregistered: number
+  duplicates: number
+  duplicatesChecked: boolean
+}
+// unregistered names titles the old apps had files for that Constellarr did not register; finishing leaves them unmonitored.
+export type MigrationStatus = { held: number; importing: boolean; areas: AreaStatus[]; duplicates: string[]; unregistered: string[] }
+// The import to resume from any tab or device; the choices never include credentials.
+export type ActiveMigration = { held: number; importing: boolean; plan?: MigrationPlan; input?: MigrationApplyInput }
+export type FinishResult = { released: number; unmonitored: string[]; jellyfinRefreshed: boolean; jellyfinError?: string }
 
 export type MigrationApplyInput = {
   movies: boolean
@@ -260,4 +288,8 @@ export const migrationApi = {
     request<MigrationPlan>(`/migration/plans/${encodeURIComponent(id)}`, { signal }),
   apply: (id: string, input: MigrationApplyInput) =>
     request<MigrationApplyResult>(`/migration/plans/${encodeURIComponent(id)}/apply`, { method: 'POST', body: input }),
+  checkPaths: (paths: string[]) => request<{ results: PathCheck[] }>('/migration/paths/check', { method: 'POST', body: { paths } }),
+  status: (signal?: AbortSignal) => request<MigrationStatus>('/migration/status', { signal }),
+  active: () => request<ActiveMigration>('/migration/active'),
+  finish: () => request<FinishResult>('/migration/finish', { method: 'POST', body: {} }),
 }

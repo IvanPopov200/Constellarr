@@ -819,8 +819,8 @@ func TestUnauthenticatedAndUnknownRoutes(t *testing.T) {
 		t.Fatalf("invalid session reported as authenticated: %+v", status)
 	}
 
-	// Unknown API routes are denied by default, and mapped routes without a handler are 404.
-	env.check(t, admin, http.MethodGet, "/api/v1/definitely-unknown", http.StatusForbidden)
+	// Unknown API routes stop before any handler and answer 404, not a misleading permission error.
+	env.check(t, admin, http.MethodGet, "/api/v1/definitely-unknown", http.StatusNotFound)
 	env.check(t, admin, http.MethodGet, "/api/v1/subtitles", http.StatusNotFound)
 	env.check(t, admin, http.MethodGet, "/api/v1/settings", http.StatusNotFound)
 	env.check(t, admin, http.MethodOptions, "/api/v1/settings", http.StatusMethodNotAllowed)

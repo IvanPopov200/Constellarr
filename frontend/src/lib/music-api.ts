@@ -129,6 +129,7 @@ export type ReleaseDecision = {
   allowed: boolean
   upgrade: boolean
   reasons: string[] | null
+  overridable: boolean
 }
 
 export type MusicRelease = {
@@ -150,6 +151,8 @@ export type HistoryEntry = {
   id: number
   albumId: string
   artistId: string
+  albumTitle: string
+  artistName: string
   type: string
   message: string
   createdAt: string
@@ -166,6 +169,8 @@ export type Candidate = {
   format: string
   bitrateKbps: number
   matchedAlbumId?: string
+  // The library already owns this file or folder.
+  inLibrary?: boolean
   error?: string
 }
 
@@ -235,6 +240,11 @@ function albumPath(id: string, suffix = '') {
 export const musicApi = {
   config: (signal?: AbortSignal) => request<MusicConfig>('/music/config', { signal }),
   saveConfig: (config: MusicConfig) => request<MusicConfig>('/music/config', { method: 'PUT', body: config }),
+  // Applies a partial change on top of the stored configuration so edits made on other settings pages survive.
+  updateConfig: async (change: (current: MusicConfig) => Partial<MusicConfig>) => {
+    const current = await request<MusicConfig>('/music/config')
+    return request<MusicConfig>('/music/config', { method: 'PUT', body: { ...current, ...change(current) } })
+  },
   testConfig: () => request<MusicConnectionTests>('/music/config/test', { method: 'POST', body: {} }),
 
   artists: (signal?: AbortSignal) => requestArray<Artist>('/music/artists', { signal }),

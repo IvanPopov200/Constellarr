@@ -50,7 +50,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager) (*
 	if err := os.MkdirAll(defaults.RootFolders[0].Path, 0o755); err != nil {
 		return nil, errors.New("movies: the default library root could not be created")
 	}
-	return &Service{Store: store, Downloads: manager, lockSlots: store.OperationSlots()}, nil
+	service := &Service{Store: store, Downloads: manager, lockSlots: store.OperationSlots(), wake: make(chan struct{}, 1)}
+	manager.OnFinished(service.Wake)
+	return service, nil
 }
 
 func defaultConfig(directory string) Config {
@@ -127,11 +129,18 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	files, present := annotateFiles(cfg, movie.Files)
 	movie.Files = files
 	movie.Error = ""
+	movie.JobID = ""
+	movie.Progress = nil
 	latest := latestAcquisition(acquisitions)
 	switch {
-	case latest != nil && latest.Status != "failed" && latest.Status != "import-failed" && latest.Status != "imported":
+	case latest != nil && latest.Status != "import-failed" && latest.Status != "imported":
+		movie.JobID = latest.JobID
 		job, err := s.Downloads.Get(ctx, latest.JobID)
 		switch {
+		// A failed download stays failed until it is retried from the queue.
+		case latest.Status == "failed" && (err != nil || job.Status == "completed" || job.Status == "failed" || job.Status == "cancelled"):
+			movie.Status = "failed"
+			movie.Error = truncate(latest.Error, maxTextRunes)
 		case err == nil && job.Status == "completed":
 			movie.Status = "importing"
 		case err == nil && (job.Status == "paused" || job.Status == "cancelled"):
@@ -139,19 +148,17 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 		case err == nil && job.Status == "failed":
 			movie.Status = "failed"
 			movie.Error = truncate(firstNonEmpty(latest.Error, job.Error, "download failed"), maxTextRunes)
-		case err == nil:
-			movie.Status = "downloading"
 		default:
 			movie.Status = "downloading"
+			if err == nil && job.Status == "downloading" {
+				movie.Progress = new(transferPercent(job))
+			}
 		}
 	case latest != nil && latest.Status == "import-failed":
 		movie.Status = "import-failed"
 		movie.Error = truncate(latest.Error, maxTextRunes)
-	case latest != nil && latest.Status == "failed":
-		movie.Status = "failed"
-		movie.Error = truncate(latest.Error, maxTextRunes)
 	case len(present) > 0:
-		if !hasProfile || !profile.Upgrade || quality.Satisfied(profile, *bestCurrent(profile, present)) {
+		if !movie.Monitored || !hasProfile || !profile.Upgrade || quality.Satisfied(profile, *bestCurrent(profile, present)) {
 			movie.Status = "available"
 		} else {
 			movie.Status = "cutoff-unmet"
@@ -163,6 +170,16 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	default:
 		movie.Status = "missing"
 	}
+}
+
+func transferPercent(job downloads.Job) int {
+	switch {
+	case job.BytesTotal > 0:
+		return int(min(100, job.BytesDone*100/job.BytesTotal))
+	case job.SegmentsTotal > 0:
+		return min(100, job.SegmentsDone*100/job.SegmentsTotal)
+	}
+	return 0
 }
 
 func latestAcquisition(acquisitions []Acquisition) *Acquisition {
@@ -337,10 +354,14 @@ func (s *Service) metadataClient(ctx context.Context) (*metadata.Client, error) 
 	return client, nil
 }
 
-func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string) (metadata.Title, error) {
+// lookup answers from the shared cache unless fresh, so adding a title just shown in search or a poster costs no request.
+func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string, fresh bool) (metadata.Title, error) {
 	client, err := metadata.New(cfg.MetadataURL, cfg.MetadataAPIKey)
 	if err != nil {
 		return metadata.Title{}, fmt.Errorf("movies: %w", err)
+	}
+	if fresh {
+		client = client.Fresh()
 	}
 	title, err := client.Lookup(ctx, imdbID)
 	if err != nil {
@@ -382,22 +403,27 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		}
 	}
 	movie := Movie{
-		ID:         rand.Text(),
-		Metadata:   input.Metadata,
-		Monitored:  input.Monitored,
-		ProfileID:  profile.ID,
-		RootID:     root.ID,
-		Tags:       normalizeList(input.Tags),
-		Collection: strings.TrimSpace(input.Collection),
-		Files:      []File{},
+		ID:           rand.Text(),
+		Metadata:     input.Metadata,
+		Monitored:    input.Monitored,
+		AutoDownload: input.Monitored,
+		ProfileID:    profile.ID,
+		RootID:       root.ID,
+		Tags:         normalizeList(input.Tags),
+		Collection:   strings.TrimSpace(input.Collection),
+		Files:        []File{},
 	}
+	if input.AutoDownload != nil {
+		movie.AutoDownload = *input.AutoDownload
+	}
+	looked := false
 	switch {
 	case imdbID != "" && s.metadataConfigured(cfg):
-		title, err := s.lookup(ctx, cfg, imdbID)
+		title, err := s.lookup(ctx, cfg, imdbID, false)
 		if err != nil {
 			return Movie{}, err
 		}
-		movie.Metadata = title
+		movie.Metadata, looked = title, true
 	case imdbID != "":
 		// Without a provider the IMDb ID is only a manual claim next to real title data.
 		if strings.TrimSpace(input.Metadata.Title) == "" {
@@ -423,6 +449,9 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		return s.decorated(ctx, saved)
 	}
 	_ = s.Store.Event(ctx, saved.ID, "added", truncate("Added "+movieLabel(saved), maxTextRunes))
+	if looked {
+		_ = s.recordTask(ctx, "metadata:"+saved.ID)
+	}
 	return s.decorated(ctx, saved)
 }
 
@@ -437,11 +466,14 @@ func movieLabel(movie Movie) string {
 	return label
 }
 
-func (s *Service) Update(ctx context.Context, id string, input Movie) (Movie, error) {
+func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (Movie, error) {
 	fields := map[string]any{
 		"monitored":  input.Monitored,
 		"tags":       normalizeList(input.Tags),
 		"collection": strings.TrimSpace(input.Collection),
+	}
+	if input.AutoDownload != nil {
+		fields["autoDownload"] = *input.AutoDownload
 	}
 	if profileID := strings.TrimSpace(input.ProfileID); profileID != "" {
 		if _, err := s.requireProfileByID(ctx, profileID); err != nil {
@@ -545,6 +577,9 @@ func (s *Service) Bulk(ctx context.Context, input BulkInput) ([]Movie, error) {
 	fields := map[string]any{}
 	if input.Monitored != nil {
 		fields["monitored"] = *input.Monitored
+	}
+	if input.AutoDownload != nil {
+		fields["autoDownload"] = *input.AutoDownload
 	}
 	if input.ProfileID != nil {
 		fields["profileId"] = profileID
@@ -707,7 +742,7 @@ func scanTitleKey(title string) string {
 		}
 		kept = append(kept, field)
 	}
-	return normalizeReleaseTitle(strings.Join(kept, " "))
+	return NormalizeTitle(strings.Join(kept, " "))
 }
 
 func (s *Service) blockedReleases(ctx context.Context, movieID string) (map[string]bool, error) {
@@ -926,7 +961,7 @@ func (s *Service) Refresh(ctx context.Context, id string) (Movie, error) {
 	if !s.metadataConfigured(cfg) {
 		return Movie{}, fmt.Errorf("movies: OMDb API key is not configured: %w", ErrNotConfigured)
 	}
-	title, err := s.lookup(ctx, cfg, movie.Metadata.IMDbID)
+	title, err := s.lookup(ctx, cfg, movie.Metadata.IMDbID, true)
 	if err != nil {
 		return Movie{}, err
 	}
@@ -1110,15 +1145,14 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Movie, error) 
 	if path == "" || len(path) > maxPathBytes {
 		return Movie{}, fmt.Errorf("%w: a movie file path is required", ErrInvalid)
 	}
-	if handle, err := library.Open(sourceRoot.Path, path); err != nil {
+	info, err := statBelow(sourceRoot.Path, path)
+	if err != nil {
 		return Movie{}, fmt.Errorf("%w: the movie file is not available below the source root", ErrInvalid)
-	} else {
-		info, statErr := handle.Stat()
-		handle.Close()
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
-			return Movie{}, fmt.Errorf("%w: the movie file is not usable", ErrInvalid)
-		}
 	}
+	if !info.Mode().IsRegular() || info.Size() <= 0 {
+		return Movie{}, fmt.Errorf("%w: the movie file is not usable", ErrInvalid)
+	}
+	size := info.Size()
 	movie, err := s.matchImportMovie(ctx, cfg, input, sourceRoot, path)
 	if err != nil {
 		return Movie{}, err
@@ -1129,6 +1163,15 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Movie, error) 
 		fresh, err := s.Store.Get(ctx, movie.ID)
 		if err != nil {
 			return err
+		}
+		catalog := CatalogFiles{}
+		for _, file := range presentFiles(cfg, fresh.Files) {
+			if root, ok := rootByID(cfg, file.RootID); ok {
+				catalog.Add(root.Path, file.Path, fresh.ID)
+			}
+		}
+		if _, held := catalog.Owner(ctx, sourceRoot.Path, path, size, true); held {
+			return fmt.Errorf("%w: this file is already in the catalog", ErrConflict)
 		}
 		var importErr error
 		saved, importErr = s.importSources(ctx, cfg, fresh, sourceRoot.Path, []library.Source{{Name: path}}, "", "")
@@ -1203,7 +1246,7 @@ func (s *Service) matchCatalogTitle(ctx context.Context, title string, year int)
 	}
 	var matched *Movie
 	for i := range movies {
-		if normalizeReleaseTitle(movies[i].Metadata.Title) != key || movies[i].Metadata.Year != year {
+		if NormalizeTitle(movies[i].Metadata.Title) != key || movies[i].Metadata.Year != year {
 			continue
 		}
 		if matched != nil {
@@ -1214,13 +1257,12 @@ func (s *Service) matchCatalogTitle(ctx context.Context, title string, year int)
 	return matched, nil
 }
 
-func (s *Service) Calendar(ctx context.Context) ([]Movie, error) {
+// Calendar lists movies released between from and to inclusive; a zero to leaves the range open.
+func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]Movie, error) {
 	movies, err := s.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	type dated struct {
 		movie Movie
 		date  time.Time
@@ -1228,7 +1270,7 @@ func (s *Service) Calendar(ctx context.Context) ([]Movie, error) {
 	upcoming := make([]dated, 0, len(movies))
 	for _, movie := range movies {
 		date, ok := parseReleasedDate(movie.Metadata.Released)
-		if !ok || date.Before(today) {
+		if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
 			continue
 		}
 		upcoming = append(upcoming, dated{movie: movie, date: date})
@@ -1266,17 +1308,19 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 	byIMDb := map[string]string{}
 	byTitleYear := map[string][]string{}
 	byPath := map[string]string{}
+	catalog := CatalogFiles{}
 	for _, movie := range movies {
 		if movie.Metadata.IMDbID != "" {
 			byIMDb[strings.ToLower(movie.Metadata.IMDbID)] = movie.ID
 		}
 		if movie.Metadata.Title != "" && movie.Metadata.Year > 0 {
-			key := normalizeReleaseTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
+			key := NormalizeTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
 			byTitleYear[key] = append(byTitleYear[key], movie.ID)
 		}
 		for _, file := range movie.Files {
 			if file.RootID == root.ID {
 				byPath[file.Path] = movie.ID
+				catalog.Add(root.Path, file.Path, movie.ID)
 			}
 		}
 	}
@@ -1295,9 +1339,13 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 				item.MatchedMovieID = ids[0]
 			}
 		}
-		if owner, ok := byPath[candidate.Path]; ok {
+		owner, ok := byPath[candidate.Path]
+		if !ok {
+			owner, ok = catalog.Owner(ctx, root.Path, candidate.Path, candidate.Size, false)
+		}
+		if ok {
 			item.MatchedMovieID = owner
-			item.Error = "file is already in the library"
+			item.InLibrary = true
 		}
 		results = append(results, item)
 	}
@@ -1342,6 +1390,10 @@ func (s *Service) ConfigView(ctx context.Context) (Config, error) {
 func configView(cfg Config) Config {
 	metadataConfigured := cfg.MetadataURL != "" && strings.TrimSpace(cfg.MetadataAPIKey) != ""
 	jellyfinConfigured := cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != ""
+	cfg.MetadataPausedUntil = nil
+	if until := metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey); metadataConfigured && !until.IsZero() {
+		cfg.MetadataPausedUntil = &until
+	}
 	cfg.MetadataAPIKey = ""
 	cfg.JellyfinAPIKey = ""
 	cfg.MetadataConfigured = metadataConfigured
@@ -1380,6 +1432,7 @@ func normalizeConfigInput(cfg Config) Config {
 	cfg.MetadataURL = strings.TrimSpace(cfg.MetadataURL)
 	cfg.JellyfinURL = strings.TrimSpace(cfg.JellyfinURL)
 	cfg.WebhookURL = strings.TrimSpace(cfg.WebhookURL)
+	cfg.MetadataPausedUntil = nil
 	return cfg
 }
 
@@ -1388,14 +1441,12 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	for _, root := range next.RootFolders {
 		kept[strings.TrimSpace(root.ID)] = strings.TrimSpace(root.Path)
 	}
-	changed := make(map[string]bool)
-	paths := make([]string, 0, len(current.RootFolders))
+	changed := make(map[string]string)
 	for _, root := range current.RootFolders {
 		if path, ok := kept[root.ID]; ok && path == root.Path {
 			continue
 		}
-		changed[root.ID] = true
-		paths = append(paths, root.Path)
+		changed[root.ID] = root.Path
 	}
 	if len(changed) == 0 {
 		return nil
@@ -1406,19 +1457,19 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	}
 	for _, movie := range movies {
 		for _, file := range movie.Files {
-			if changed[file.RootID] {
-				return fmt.Errorf("%w: root folder is used by existing movie files", ErrConflict)
+			if path, ok := changed[file.RootID]; ok {
+				return fmt.Errorf("%w: movie folder %q is used by existing movie files", ErrConflict, path)
 			}
 		}
 	}
-	for _, path := range paths {
+	for _, path := range changed {
 		var imported bool
 		if err := s.Store.pool.QueryRow(ctx,
 			`SELECT EXISTS (SELECT 1 FROM download_library_files WHERE ready AND root_path = $1)`, path).Scan(&imported); err != nil {
 			return errors.New("movies: root folder usage could not be checked")
 		}
 		if imported {
-			return fmt.Errorf("%w: root folder contains imported download files", ErrConflict)
+			return fmt.Errorf("%w: movie folder %q contains imported download files", ErrConflict, path)
 		}
 	}
 	return nil
@@ -1431,7 +1482,7 @@ func ensureRoots(roots []RootFolder) error {
 			continue
 		}
 		if err := os.MkdirAll(path, 0o755); err != nil {
-			return fmt.Errorf("%w: root folder could not be created", ErrInvalid)
+			return fmt.Errorf("%w: movie folder %q could not be created; check that the server can write there", ErrInvalid, path)
 		}
 	}
 	return nil

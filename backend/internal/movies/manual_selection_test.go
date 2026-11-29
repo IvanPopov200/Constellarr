@@ -2,17 +2,20 @@ package movies_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
 
 func TestManualMovieDoesNotAuthorizeAutomaticDownload(t *testing.T) {
 	ctx := context.Background()
 	var calls atomic.Int32
 	indexer := indexerServer(t, map[string][]releaseFixture{
-		"": {{title: "Manual Film 2005 1080p BluRay", guid: "manual-release", size: 2 << 30}},
+		"": {{title: "Manual Film 2005 1080p BluRay", guid: "manual-release", size: 2 << 30}, {title: "Waiting Film 2005 1080p BluRay", guid: "waiting-release", size: 2 << 30}},
 	})
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -21,6 +24,14 @@ func TestManualMovieDoesNotAuthorizeAutomaticDownload(t *testing.T) {
 	t.Cleanup(proxy.Close)
 	env := newTestEnv(t, proxy.URL)
 	movie := env.manualMovie(t, "Manual Film", 2005, false)
+	// Monitoring alone lists a title in Wanted; only Download automatically lets automation grab it.
+	manual := false
+	waiting, err := env.service.Add(ctx, movies.AddInput{
+		Metadata: archiveTestTitle("Waiting Film", 2005), Monitored: true, AutoDownload: &manual, ProfileID: "hd", RootID: env.rootID,
+	})
+	if err != nil || waiting.Status != "wanted" || waiting.AutoDownload {
+		t.Fatalf("monitored manual movie = %+v, %v", waiting, err)
+	}
 	for _, force := range []bool{false, true} {
 		result, err := env.service.Sync(ctx, force)
 		if err != nil || result.Searched != 0 || result.Queued != 0 {
@@ -31,16 +42,44 @@ func TestManualMovieDoesNotAuthorizeAutomaticDownload(t *testing.T) {
 		t.Fatalf("adding a manual movie made %d indexer requests", calls.Load())
 	}
 	releases, err := env.service.Search(ctx, movie.ID)
-	if err != nil || len(releases) != 1 {
+	if err != nil || len(releases) != 2 {
 		t.Fatalf("manual release search = %+v, %v", releases, err)
 	}
-	jobs, err := env.manager.List(ctx)
+	jobs, err := env.manager.List(ctx, "usenet", 50, "")
 	if err != nil || len(jobs) != 0 {
 		t.Fatalf("searching releases queued a download: %+v, %v", jobs, err)
 	}
 	job, err := env.service.Grab(ctx, movie.ID, releases[0].ID, false)
 	if err != nil || job.Status != "queued" {
 		t.Fatalf("explicit release selection = %+v, %v", job, err)
+	}
+}
+
+func TestUpdatesKeepDownloadAutomaticallyUnlessTheyChangeIt(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	movie := env.manualMovie(t, "Kept Film", 2005, true)
+	update := func(body string) movies.Movie {
+		var input movies.UpdateInput
+		if err := json.Unmarshal([]byte(body), &input); err != nil {
+			t.Fatal(err)
+		}
+		updated, err := env.service.Update(ctx, movie.ID, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return updated
+	}
+	// Clients that predate Download automatically send the whole movie without it.
+	if !update(`{"monitored":true,"tags":["kept"]}`).AutoDownload {
+		t.Fatal("an update without autoDownload turned automatic downloads off")
+	}
+	if update(`{"monitored":true,"autoDownload":false}`).AutoDownload {
+		t.Fatal("an update could not turn automatic downloads off")
+	}
+	on := true
+	if list, err := env.service.Bulk(ctx, movies.BulkInput{IDs: []string{movie.ID}, AutoDownload: &on}); err != nil || len(list) != 1 || !list[0].AutoDownload {
+		t.Fatalf("bulk turning automatic downloads on = %+v, %v", list, err)
 	}
 }
 
@@ -58,8 +97,8 @@ func TestPausedAndCancelledMovieDownloadsStayStopped(t *testing.T) {
 	if _, err := env.manager.Pause(ctx, job.ID); err != nil {
 		t.Fatal(err)
 	}
-	if movie := statusOf(t, env, movie.ID); movie.Status != "paused" {
-		t.Fatalf("movie after pause = %q", movie.Status)
+	if movie := statusOf(t, env, movie.ID); movie.Status != "paused" || movie.JobID != job.ID {
+		t.Fatalf("movie after pause = %q with job %q", movie.Status, movie.JobID)
 	}
 	result, err := env.service.Sync(ctx, true)
 	if err != nil || result.Searched != 0 || result.Queued != 0 {
@@ -88,5 +127,21 @@ func TestPausedAndCancelledMovieDownloadsStayStopped(t *testing.T) {
 	retried, err := env.service.Grab(ctx, movie.ID, releases[0].ID, false)
 	if err != nil || retried.ID != job.ID || retried.Status != "queued" {
 		t.Fatalf("explicitly retrying a cancelled release = %+v, %v", retried, err)
+	}
+	// A failed download retried from the movie sheet is pending again, not still failed.
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'broken' WHERE id = $1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.SyncDownloads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if movie := statusOf(t, env, movie.ID); movie.Status != "failed" || movie.JobID != job.ID {
+		t.Fatalf("movie after a failed download = %q with job %q", movie.Status, movie.JobID)
+	}
+	if _, err := env.manager.Retry(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if movie := statusOf(t, env, movie.ID); movie.Status != "downloading" {
+		t.Fatalf("movie after retrying its download = %q, want downloading", movie.Status)
 	}
 }

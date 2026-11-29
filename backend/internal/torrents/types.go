@@ -48,34 +48,43 @@ type File struct {
 }
 
 type Job struct {
-	ID                   string      `json:"id"`
-	InfoHash             string      `json:"infoHash"`
-	Name                 string      `json:"name"`
-	Title                string      `json:"title,omitempty"`
-	ReleaseID            string      `json:"releaseId,omitempty"`
-	Source               string      `json:"source"`
-	Status               string      `json:"status"`
-	Private              bool        `json:"private"`
-	BytesDone            int64       `json:"bytesDone"`
-	BytesTotal           int64       `json:"bytesTotal"`
-	Uploaded             int64       `json:"uploaded"`
-	DownloadRate         int64       `json:"downloadRate"`
-	UploadRate           int64       `json:"uploadRate"`
-	Ratio                float64     `json:"ratio"`
-	Peers                int         `json:"peers"`
-	Seeds                int         `json:"seeds"`
-	PiecesDone           int         `json:"piecesDone"`
-	PiecesTotal          int         `json:"piecesTotal"`
-	ETASeconds           int64       `json:"etaSeconds"`
-	SeedRatioLimit       float64     `json:"seedRatioLimit"`
-	SeedTimeLimitMinutes int         `json:"seedTimeLimitMinutes"`
-	SeedingElapsed       int64       `json:"seedingElapsedSeconds"`
-	AddedAt              time.Time   `json:"addedAt"`
-	UpdatedAt            time.Time   `json:"updatedAt"`
-	CompletedAt          *time.Time  `json:"completedAt,omitempty"`
-	Error                string      `json:"error,omitempty"`
-	Files                []File      `json:"files"`
-	Processing           *Processing `json:"processing,omitempty"`
+	ID                   string  `json:"id"`
+	InfoHash             string  `json:"infoHash"`
+	Name                 string  `json:"name"`
+	Title                string  `json:"title,omitempty"`
+	ReleaseID            string  `json:"releaseId,omitempty"`
+	Source               string  `json:"source"`
+	Status               string  `json:"status"`
+	Private              bool    `json:"private"`
+	BytesDone            int64   `json:"bytesDone"`
+	BytesTotal           int64   `json:"bytesTotal"`
+	Uploaded             int64   `json:"uploaded"`
+	DownloadRate         int64   `json:"downloadRate"`
+	UploadRate           int64   `json:"uploadRate"`
+	Ratio                float64 `json:"ratio"`
+	Peers                int     `json:"peers"`
+	Seeds                int     `json:"seeds"`
+	PiecesDone           int     `json:"piecesDone"`
+	PiecesTotal          int     `json:"piecesTotal"`
+	ETASeconds           int64   `json:"etaSeconds"`
+	SourceID             string  `json:"sourceId,omitempty"`
+	SeedRatioLimit       float64 `json:"seedRatioLimit"`
+	SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
+	SeedRule             string  `json:"seedRule"`
+	// Where each limit comes from: torrent, source or default.
+	SeedRatioFrom  string      `json:"seedRatioFrom"`
+	SeedTimeFrom   string      `json:"seedTimeFrom"`
+	SeedingElapsed int64       `json:"seedingElapsedSeconds"`
+	AddedAt        time.Time   `json:"addedAt"`
+	UpdatedAt      time.Time   `json:"updatedAt"`
+	CompletedAt    *time.Time  `json:"completedAt,omitempty"`
+	Error          string      `json:"error,omitempty"`
+	Files          []File      `json:"files"`
+	Processing     *Processing `json:"processing,omitempty"`
+
+	// The job's own seed limits; nil follows its source and then the defaults.
+	ratioOverride   *float64
+	minutesOverride *int
 }
 
 type Peer struct {
@@ -121,15 +130,25 @@ type Source struct {
 	Enabled          bool     `json:"enabled"`
 	APIKeyConfigured bool     `json:"apiKeyConfigured"`
 	Caps             []string `json:"caps,omitempty"`
+	// Seed limit overrides for torrents from this source; nil follows the defaults.
+	SeedRatioLimit       *float64   `json:"seedRatioLimit"`
+	SeedTimeLimitMinutes *int       `json:"seedTimeLimitMinutes"`
+	MinSeeders           int        `json:"minSeeders"`
+	RSSCheckedAt         *time.Time `json:"rssCheckedAt,omitempty"`
+	RSSRetryAt           *time.Time `json:"rssRetryAt,omitempty"`
+	RSSError             string     `json:"rssError,omitempty"`
 }
 
-// SourceInput carries a Torznab source; an empty APIKey keeps the stored key.
+// SourceInput carries a Torznab source; an empty APIKey keeps the stored key and a nil MinSeeders keeps the stored minimum.
 type SourceInput struct {
-	Name       string
-	URL        string
-	APIKey     string
-	Categories []int
-	Enabled    bool
+	Name                 string
+	URL                  string
+	APIKey               string
+	Categories           []int
+	Enabled              bool
+	SeedRatioLimit       *float64
+	SeedTimeLimitMinutes *int
+	MinSeeders           *int
 }
 
 type SourceTest struct {
@@ -148,6 +167,8 @@ type Settings struct {
 	UploadLimitKBps      int     `json:"uploadLimitKBps"`
 	SeedRatioLimit       float64 `json:"seedRatioLimit"`
 	SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
+	PrivateSeedRatio     float64 `json:"privateSeedRatioLimit"`
+	PrivateSeedMinutes   int     `json:"privateSeedTimeLimitMinutes"`
 	RestartRequired      bool    `json:"restartRequired,omitempty"`
 }
 
@@ -160,6 +181,9 @@ type SettingsUpdate struct {
 	UploadLimitKBps      int
 	SeedRatioLimit       float64
 	SeedTimeLimitMinutes int
+	// Nil keeps the stored private-tracker rule so callers unaware of it never weaken it.
+	PrivateSeedRatio   *float64
+	PrivateSeedMinutes *int
 }
 
 type Health struct {
