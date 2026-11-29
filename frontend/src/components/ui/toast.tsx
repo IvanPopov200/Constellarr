@@ -77,4 +77,4 @@ function Toaster() {
   )
 }
 
-export { toast, Toaster }
+export { dismiss, toast, Toaster }

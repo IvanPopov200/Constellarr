@@ -228,6 +228,20 @@ func TestSettingsUpdateKeepsCrossInstanceRotation(t *testing.T) {
 	}
 }
 
+// A clean search still sends an empty failure list, so clients can clear an earlier notice.
+func TestCleanSearchReportsNoIndexerFailures(t *testing.T) {
+	indexer := newIndexerServer(t, "release-a")
+	pool := testSchema(t)
+	handler := api.New(pool, api.Services{Downloads: settingsManager(t, pool, downloads.Config{Directory: t.TempDir(), IndexerURL: indexer.URL + "/api", APIKey: "key"})})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/releases?q=release", nil)
+	req.Host = "localhost"
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if failures, _ := url.PathUnescape(recorder.Header().Get("X-Indexer-Failures")); recorder.Code != http.StatusOK || failures != "[]" {
+		t.Fatalf("clean search: status %d, failures %q", recorder.Code, failures)
+	}
+}
+
 func TestSettingsValidationAndRequestEnforcement(t *testing.T) {
 	pool := testSchema(t)
 	indexer := newIndexerServer(t, "release-a")

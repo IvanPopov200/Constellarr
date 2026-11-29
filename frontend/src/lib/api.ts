@@ -1,4 +1,4 @@
-import { toast } from '@/components/ui/toast'
+import { dismiss, toast } from '@/components/ui/toast'
 
 const basePath = '/api/v1'
 
@@ -240,7 +240,13 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     )
   }
 
-  const failures = indexerFailures(response.headers.get('X-Indexer-Failures'))
+  const header = response.headers.get('X-Indexer-Failures')
+  const failures = indexerFailures(header)
+  // Every search response carries the header; one without failures clears the notice an earlier search left.
+  if (header !== null && !failures && indexerNotice) {
+    dismiss(indexerNotice)
+    indexerNotice = undefined
+  }
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('constellarr:unauthorized'))
     const detail = (await response.json().catch(() => null)) as { error?: unknown } | null
