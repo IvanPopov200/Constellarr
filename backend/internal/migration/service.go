@@ -50,8 +50,9 @@ var (
 var packagePrefix = regexp.MustCompile(`^(migration|movies|tv|music|metadata|library|subtitles|torrents|downloads): `)
 
 const (
-	defaultPlanTTL     = 30 * time.Minute
-	defaultApplyBudget = 40 * time.Second
+	defaultPlanTTL = 30 * time.Minute
+	// Starting items stops after this, leaving a MusicBrainz lookup's 30 s retry budget inside the 60 s write timeout.
+	defaultApplyBudget = 25 * time.Second
 	defaultApplyBatch  = 25
 	defaultRetries     = 2
 	defaultRetryDelay  = 300 * time.Millisecond

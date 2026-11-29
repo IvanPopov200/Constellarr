@@ -155,7 +155,8 @@ func TestBrainzRateLimit(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("calls = %d, want 3", len(calls))
 	}
-	if spacing := calls[2].Sub(calls[1]); spacing < 40*time.Millisecond {
+	// Server-side arrival times jitter by a few milliseconds around the client's 40 ms gate.
+	if spacing := calls[2].Sub(calls[1]); spacing < 35*time.Millisecond {
 		t.Fatalf("requests were not rate limited: %s apart", spacing)
 	}
 }
@@ -193,9 +194,35 @@ func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
 		t.Fatalf("calls = %d, want the busy answer and the dropped connection each retried once", len(calls))
 	}
 	for i := 1; i < len(calls); i++ {
-		if spacing := calls[i].Sub(calls[i-1]); spacing < 40*time.Millisecond {
+		if spacing := calls[i].Sub(calls[i-1]); spacing < 35*time.Millisecond {
 			t.Fatalf("request %d followed %s after the previous one", i, spacing)
 		}
+	}
+}
+
+// A stalled MusicBrainz must fail with a clear error well before the server's write timeout cuts the response.
+func TestBrainzStalledProviderFailsWithinRetryBudget(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	client, err := newBrainz(server.URL, 0)
+	if err != nil {
+		t.Fatalf("newBrainz: %v", err)
+	}
+	client.http.Timeout, client.budget = 100*time.Millisecond, 150*time.Millisecond
+	started := time.Now()
+	_, err = client.searchArtists(context.Background(), "q", 1, 0)
+	if err == nil || !strings.Contains(err.Error(), "could not be reached") {
+		t.Fatalf("stalled provider error = %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("stalled provider took %s; retries must stay within their budget", elapsed)
 	}
 }
 
