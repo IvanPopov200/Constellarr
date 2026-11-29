@@ -26,6 +26,8 @@ const (
 	brainzUserAgent       = "Constellarr/1.0 (self-hosted media server)"
 	brainzAttempts        = 4
 	maxBrainzBackoff      = 10 * time.Second
+	// A lookup's retries end within this budget, well inside the server's 60 s write timeout.
+	brainzBudget = 30 * time.Second
 )
 
 var errCoverUnavailable = errors.New("music: cover art is unavailable")
@@ -36,6 +38,7 @@ type brainzClient struct {
 	http     *http.Client
 	covers   *http.Client
 	interval time.Duration
+	budget   time.Duration
 	gate     *brainzGate
 }
 
@@ -57,7 +60,7 @@ func newBrainz(rawURL string, interval time.Duration) (*brainzClient, error) {
 	}
 	gate, _ := brainzGates.LoadOrStore(strings.ToLower(base.Host), &brainzGate{})
 	return &brainzClient{
-		base: base, interval: interval, gate: gate.(*brainzGate),
+		base: base, interval: interval, budget: brainzBudget, gate: gate.(*brainzGate),
 		http:   &http.Client{Timeout: brainzTimeout, CheckRedirect: sameOriginRedirect(base)},
 		covers: &http.Client{Timeout: brainzTimeout, CheckRedirect: noDowngradeRedirect},
 	}, nil
@@ -132,7 +135,7 @@ func (c *brainzClient) backoff(retryAfter string, attempt int) {
 	}
 }
 
-func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Values, maxBytes int64) (data []byte, err error) {
+func (c *brainzClient) get(caller context.Context, endpoint string, params url.Values, maxBytes int64) (data []byte, err error) {
 	defer func() {
 		if errors.Is(err, ErrNotFound) {
 			operations.ReportProvider("MusicBrainz", nil)
@@ -140,6 +143,17 @@ func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Valu
 			operations.ReportProvider("MusicBrainz", err)
 		}
 	}()
+	ctx, cancel := context.WithTimeout(caller, c.budget)
+	defer cancel()
+	stop := func(busy int) error {
+		if caller.Err() != nil {
+			return caller.Err()
+		}
+		if busy != 0 {
+			return fmt.Errorf("music: the metadata provider returned HTTP status %d", busy)
+		}
+		return errors.New("music: the metadata provider could not be reached")
+	}
 	// Lookup endpoints pass nil; assigning into a nil map would panic.
 	if params == nil {
 		params = url.Values{}
@@ -155,23 +169,29 @@ func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Valu
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", brainzUserAgent)
 	var resp *http.Response
+	busy := 0
 	for attempt := 1; ; attempt++ {
 		if err := c.wait(ctx); err != nil {
-			return nil, err
+			return nil, stop(busy)
 		}
 		resp, err = c.http.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, errors.New("music: the metadata provider could not be reached")
-		}
-		busy := resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests
-		if !busy || attempt == brainzAttempts {
+		// A busy MusicBrainz also drops or stalls connections, so those retry like 503 and 429.
+		if err == nil && resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusTooManyRequests {
 			break
 		}
-		resp.Body.Close()
-		c.backoff(resp.Header.Get("Retry-After"), attempt)
+		if err != nil && (attempt == brainzAttempts || ctx.Err() != nil) {
+			return nil, stop(0)
+		}
+		if attempt == brainzAttempts {
+			break
+		}
+		retryAfter := ""
+		busy = 0
+		if err == nil {
+			retryAfter, busy = resp.Header.Get("Retry-After"), resp.StatusCode
+			resp.Body.Close()
+		}
+		c.backoff(retryAfter, attempt)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -182,8 +202,8 @@ func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Valu
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if caller.Err() != nil {
+			return nil, caller.Err()
 		}
 		return nil, errors.New("music: the metadata response could not be read")
 	}

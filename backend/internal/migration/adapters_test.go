@@ -485,7 +485,7 @@ func TestDiscoverLidarrContract(t *testing.T) {
 		"/api/v1/album": `[{"id":100,"artistId":10,"title":"First Album","foreignAlbumId":"9c8d7e6f-2222-4b3c-9d4e-abcdefabcdef",
 			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":1},
 			{"id":101,"artistId":10,"title":"Bad Album","foreignAlbumId":"","albumType":"Single","releaseDate":"2020-01-01","monitored":false}]`,
-		"/api/v1/config/naming": `{"artistFolderFormat":"{Artist Name}","standardTrackFormat":"{Artist Name} - {Album Title} - {track:00} - {Track Title}","multiDiscTrackFormat":"{Medium Number}-{track:00}"}`,
+		"/api/v1/config/naming": `{"artistFolderFormat":"{Artist Name}","standardTrackFormat":"{Album Title} ({Release Year})/{Artist Name} - {Album Title} - {track:00} - {Track Title}","multiDiscTrackFormat":"{Medium Number}-{track:00}"}`,
 	}
 	server, _ := fixtureServer(t, routes)
 	service := testAdapterService(t, server)

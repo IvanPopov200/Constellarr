@@ -398,7 +398,7 @@ function resumed(input: MigrationApplyInput): Pick<Wizard, 'mapping' | 'options'
   }
 }
 
-// Picks up this tab's plan after a reload, or else the import the server is keeping; credentials are never restored.
+// Picks up this tab's unfinished plan after a reload, or else the import the server is keeping; credentials are never restored.
 export async function hydrate() {
   if (hydrated || state.plan) return
   hydrated = true
@@ -412,8 +412,10 @@ export async function hydrate() {
   if (saved?.planId) {
     try {
       const plan = await migrationApi.getPlan(saved.planId)
-      set({ plan, step: steps.some(([id]) => id === saved.step) ? saved.step : 'preview', mapping: { ...emptyMapping, ...saved.mapping }, options: { ...defaultOptions, ...saved.options }, failures: plan.failures ?? [] })
-      return
+      if (plan.status !== 'finished') {
+        set({ plan, step: steps.some(([id]) => id === saved.step) ? saved.step : 'preview', mapping: { ...emptyMapping, ...saved.mapping }, options: { ...defaultOptions, ...saved.options }, failures: plan.failures ?? [] })
+        return
+      }
     } catch {
       set({ plan: null })
       if (!active?.plan) toast('That migration preview expired. Connect your apps again to continue.')

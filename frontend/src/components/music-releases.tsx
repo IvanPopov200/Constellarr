@@ -60,7 +60,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
   return (
     <DialogShell open onClose={onClose} size="lg" title={`Releases for ${album.title}`} description={[album.artistName, album.year || ''].filter(Boolean).join(' · ')}>
       <div className="flex flex-col gap-4">
-        {downloading && <Callout tone="warning">This album is already downloading. Choosing another release starts a second download.</Callout>}
+        {downloading && <Callout tone="warning">This album is already downloading. Cancel that download before choosing another release.</Callout>}
         {error ? (
           <SourceError service="your indexers" message={error} onRetry={retry} />
         ) : releases === null ? (
@@ -82,6 +82,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
               const reasons = release.decision.reasons ?? []
               const isBest = release === best
               const confirm = confirming === release.id
+              const refused = !release.decision.allowed && !release.decision.overridable
               return (
                 <li key={release.id} className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-start sm:gap-4">
                   <div className="min-w-0 flex-1 space-y-1">
@@ -95,7 +96,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
                       ))}
                     </p>
                     {reasons.length > 0 && <p className="text-xs text-signal first-letter:uppercase">{reasons.join(' · ')}</p>}
-                    {confirm && <p className="text-xs text-foreground/80">This release doesn’t meet the quality profile. Press Confirm to download it anyway.</p>}
+                    {confirm && <p className="text-xs text-foreground/80">Press Confirm to download it anyway.</p>}
                     {grabError.id === release.id && (
                       <p role="alert" className="text-xs text-destructive">
                         {grabError.message}
@@ -108,7 +109,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
                       variant={confirm ? 'destructive' : isBest ? 'default' : 'outline'}
                       className="min-w-24 shrink-0 self-start"
                       busy={busy === release.id}
-                      disabled={busy !== ''}
+                      disabled={busy !== '' || refused}
                       aria-label={`${confirm ? 'Confirm download of' : 'Download'} ${release.title}`}
                       onClick={() => void grab(release)}
                     >

@@ -164,16 +164,18 @@ export function HistoryList({
           <List>
             {rows.map((entry) => {
               const album = albums.get(entry.albumId)
-              const artistName = album?.artistName ?? artistNames.get(entry.artistId)
+              const current = album?.artistName ?? artistNames.get(entry.artistId)
+              const artistName = current || entry.artistName
+              const albumTitle = album?.title || entry.albumTitle
               return (
                 <ListRow
                   key={entry.id}
-                  leading={album ? <Thumb title={album.title} cover={albumCover(album)} /> : <Avatar name={artistName ?? ''} className="w-10" />}
-                  title={album?.title ?? artistName ?? 'Removed from library'}
+                  leading={album ? <Thumb title={album.title} cover={albumCover(album)} /> : <Avatar name={artistName} className="w-10" />}
+                  title={albumTitle || artistName || 'Removed from library'}
                   subtitle={
                     <span title={entry.message}>
                       <span className={isFailure(entry) ? 'text-destructive' : undefined}>{eventLabel(entry)}</span>
-                      {album && ` · ${album.artistName}`}
+                      {albumTitle && artistName && ` · ${artistName}`}
                     </span>
                   }
                   trailing={
@@ -181,7 +183,7 @@ export function HistoryList({
                       {new Date(entry.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                     </time>
                   }
-                  onClick={artistName ? () => onOpen(entry) : undefined}
+                  onClick={current ? () => onOpen(entry) : undefined}
                 />
               )
             })}

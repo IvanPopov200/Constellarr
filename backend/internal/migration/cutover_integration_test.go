@@ -315,4 +315,18 @@ func TestMigrationPathCheckResumeAndFinishGuard(t *testing.T) {
 	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/finish", "{}"); status != http.StatusOK {
 		t.Fatalf("finish after the import: %d %s", status, raw)
 	}
+	// A finished migration is never resumed or applied again.
+	status, raw = migrationCall(t, handler, http.MethodGet, "/api/v1/migration/active", "")
+	if active = (ActiveView{}); status != http.StatusOK || json.Unmarshal(raw, &active) != nil || active.Plan != nil || active.Held != 0 {
+		t.Fatalf("active after finishing: %d %s", status, raw)
+	}
+	if status, raw := migrationCall(t, handler, http.MethodGet, "/api/v1/migration/plans/"+view.ID, ""); status != http.StatusOK || !strings.Contains(string(raw), `"status":"finished"`) {
+		t.Fatalf("finished plan: %d %s", status, raw)
+	}
+	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/plans/"+view.ID+"/apply", string(encoded)); status != http.StatusConflict {
+		t.Fatalf("apply after finishing: %d %s", status, raw)
+	}
+	if status, raw := migrationCall(t, handler, http.MethodPost, "/api/v1/migration/finish", "{}"); status != http.StatusConflict {
+		t.Fatalf("finish again: %d %s", status, raw)
+	}
 }

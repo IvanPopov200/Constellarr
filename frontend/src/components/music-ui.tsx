@@ -83,14 +83,14 @@ export function MusicConfirm({
   )
 }
 
-// Explains a failed provider call and offers the fix: setup for missing configuration, retry otherwise.
+// Explains a failed provider search and offers the fix: setup for missing configuration, retry otherwise; the message names the cause.
 export function SourceError({ service, message, onRetry }: { service: string; message: string; onRetry?: () => void }) {
   const { can } = useAuth()
   const needsSetup = /not configured/i.test(message)
   return (
     <Callout
       tone="danger"
-      title={needsSetup ? `${service} isn’t set up` : `Couldn’t reach ${service}`}
+      title={needsSetup ? `${service} isn’t set up` : `Couldn’t search ${service}`}
       action={
         needsSetup ? (
           can(accessPermissions.settingsRead) && (

@@ -19,7 +19,7 @@ categories include audio (`3000`), like movies and TV.
 | `importMode` | `copy` | `copy`, `hardlink`, or `move`; hardlink keeps torrent sources seeding |
 | `ffprobePath` | `FFPROBE_PATH` or `ffprobe` | Real metadata is preferred; file names are the fallback |
 | `musicBrainzURL` | `https://musicbrainz.org/ws/2/` | Official JSON service, configurable host |
-| `musicBrainzRateMs` | `1100` | Minimum spacing between all MusicBrainz requests to one host; a 503 or 429 waits for its `Retry-After` and is retried up to three times |
+| `musicBrainzRateMs` | `1100` | Minimum spacing between all MusicBrainz requests to one host; a 503, 429, dropped connection, or 20 s stall is retried up to three times (after `Retry-After` when sent), within 30 s per lookup |
 | `coverArtURL` | `https://coverartarchive.org/` | Empty disables the optional image provider |
 | `pollMinutes` | `30` | Feed/monitor interval |
 | `searchHours` | `12` | Per-album scheduled search interval |
@@ -45,7 +45,7 @@ when a provider is not configured.
 | POST | `/music/config/test` | Test MusicBrainz, the indexer, and ffprobe |
 | GET/POST | `/music/artists` | List artists with their albums; add an artist (MusicBrainz ID or manual name) |
 | GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
-| POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`) |
+| POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`); `all` also monitors the artist's existing albums and `missing` those without files |
 | POST | `/music/artists/{id}/refresh` | Re-read metadata and pick up new releases |
 | GET | `/music/artists/{id}/history` | Artist events, including download and import failures of its albums |
 | GET/POST | `/music/albums` | List the album library; add an album for an artist |
@@ -57,7 +57,7 @@ when a provider is not configured.
 | POST | `/music/albums/{id}/rename` | `{preview}` renders or applies the naming templates |
 | GET | `/music/albums/{id}/history` | Album events |
 | GET | `/music/albums/{id}/cover` | The imported cover file, else a Cover Art Archive image cached for 30 days under the download directory (a miss is remembered for a day); `?w=` returns a cached thumbnail as for movie posters |
-| GET | `/music/history` | Newest events across the library |
+| GET | `/music/history` | Newest events across the library; each keeps the `albumTitle` and `artistName` it was written with, and removals are logged as `removed` |
 | GET | `/music/discover?q=&page=` | MusicBrainz artist and album search |
 | GET | `/music/search?q=&albumId=` | Manual release search; `albumId` applies the album profile and duplicate checks |
 | GET | `/music/wanted` | Monitored albums missing files or below cutoff |
@@ -82,6 +82,8 @@ when a provider is not configured.
   "the torrent has no seeders" and are never grabbed automatically. Decisions compare
   format, lossless flag, bitrate, size, and the files already imported; with files in
   place only a genuine improvement is allowed, and equal quality is ordered by seeders.
+  A rejected release is `overridable` unless it is already downloading or imported, or
+  another release for the album is in progress; grab refuses those even with `override`.
 - **Monitoring.** The service runs a monitor loop without a browser: it imports
   finished downloads, retries failed albums with another release, refreshes monitored
   artists for new releases, matches the recent audio feed, and runs scheduled searches

@@ -48,39 +48,39 @@ type File struct {
 }
 
 type Job struct {
-	ID                   string      `json:"id"`
-	InfoHash             string      `json:"infoHash"`
-	Name                 string      `json:"name"`
-	Title                string      `json:"title,omitempty"`
-	ReleaseID            string      `json:"releaseId,omitempty"`
-	Source               string      `json:"source"`
-	Status               string      `json:"status"`
-	Private              bool        `json:"private"`
-	BytesDone            int64       `json:"bytesDone"`
-	BytesTotal           int64       `json:"bytesTotal"`
-	Uploaded             int64       `json:"uploaded"`
-	DownloadRate         int64       `json:"downloadRate"`
-	UploadRate           int64       `json:"uploadRate"`
-	Ratio                float64     `json:"ratio"`
-	Peers                int         `json:"peers"`
-	Seeds                int         `json:"seeds"`
-	PiecesDone           int         `json:"piecesDone"`
-	PiecesTotal          int         `json:"piecesTotal"`
-	ETASeconds           int64       `json:"etaSeconds"`
-	SourceID             string      `json:"sourceId,omitempty"`
-	SeedRatioLimit       float64     `json:"seedRatioLimit"`
-	SeedTimeLimitMinutes int         `json:"seedTimeLimitMinutes"`
-	SeedRule             string      `json:"seedRule"`
+	ID                   string  `json:"id"`
+	InfoHash             string  `json:"infoHash"`
+	Name                 string  `json:"name"`
+	Title                string  `json:"title,omitempty"`
+	ReleaseID            string  `json:"releaseId,omitempty"`
+	Source               string  `json:"source"`
+	Status               string  `json:"status"`
+	Private              bool    `json:"private"`
+	BytesDone            int64   `json:"bytesDone"`
+	BytesTotal           int64   `json:"bytesTotal"`
+	Uploaded             int64   `json:"uploaded"`
+	DownloadRate         int64   `json:"downloadRate"`
+	UploadRate           int64   `json:"uploadRate"`
+	Ratio                float64 `json:"ratio"`
+	Peers                int     `json:"peers"`
+	Seeds                int     `json:"seeds"`
+	PiecesDone           int     `json:"piecesDone"`
+	PiecesTotal          int     `json:"piecesTotal"`
+	ETASeconds           int64   `json:"etaSeconds"`
+	SourceID             string  `json:"sourceId,omitempty"`
+	SeedRatioLimit       float64 `json:"seedRatioLimit"`
+	SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
+	SeedRule             string  `json:"seedRule"`
 	// Where each limit comes from: torrent, source or default.
-	SeedRatioFrom        string      `json:"seedRatioFrom"`
-	SeedTimeFrom         string      `json:"seedTimeFrom"`
-	SeedingElapsed       int64       `json:"seedingElapsedSeconds"`
-	AddedAt              time.Time   `json:"addedAt"`
-	UpdatedAt            time.Time   `json:"updatedAt"`
-	CompletedAt          *time.Time  `json:"completedAt,omitempty"`
-	Error                string      `json:"error,omitempty"`
-	Files                []File      `json:"files"`
-	Processing           *Processing `json:"processing,omitempty"`
+	SeedRatioFrom  string      `json:"seedRatioFrom"`
+	SeedTimeFrom   string      `json:"seedTimeFrom"`
+	SeedingElapsed int64       `json:"seedingElapsedSeconds"`
+	AddedAt        time.Time   `json:"addedAt"`
+	UpdatedAt      time.Time   `json:"updatedAt"`
+	CompletedAt    *time.Time  `json:"completedAt,omitempty"`
+	Error          string      `json:"error,omitempty"`
+	Files          []File      `json:"files"`
+	Processing     *Processing `json:"processing,omitempty"`
 
 	// The job's own seed limits; nil follows its source and then the defaults.
 	ratioOverride   *float64

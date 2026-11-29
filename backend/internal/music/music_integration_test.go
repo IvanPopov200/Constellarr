@@ -201,6 +201,38 @@ func (e *env) addAlbum(t *testing.T, artist, album string, monitored bool) music
 	return release
 }
 
+// Switching an artist to all or missing albums covers the albums already in the library, not only new releases.
+func TestMusicArtistMonitorOptionCoversExistingAlbums(t *testing.T) {
+	env := newEnv(t, nil, "Muse", "Absolution")
+	ctx := context.Background()
+	env.libraryConfig(t)
+	missing := env.addAlbum(t, "Muse", "Absolution", false)
+	owned, err := env.service.AddAlbum(ctx, music.AddAlbumInput{ArtistID: missing.ArtistID, Title: "Origin of Symmetry", Year: 2001})
+	if err != nil {
+		t.Fatalf("AddAlbum: %v", err)
+	}
+	if err := env.service.Store.PatchAlbumData(ctx, owned.ID, map[string]any{"monitored": false, "files": []music.File{{Path: "01 - New Born.flac"}}}); err != nil {
+		t.Fatal(err)
+	}
+	monitored := func(option string) map[string]bool {
+		artist, err := env.service.MonitorArtist(ctx, missing.ArtistID, music.MonitorInput{Monitored: true, MonitorOption: option})
+		if err != nil {
+			t.Fatalf("MonitorArtist %s: %v", option, err)
+		}
+		states := map[string]bool{}
+		for _, album := range artist.Albums {
+			states[album.Title] = album.Monitored
+		}
+		return states
+	}
+	if got := monitored("missing"); !got["Absolution"] || got["Origin of Symmetry"] {
+		t.Fatalf("missing albums = %v; want only the album without files monitored", got)
+	}
+	if got := monitored("all"); !got["Absolution"] || !got["Origin of Symmetry"] {
+		t.Fatalf("all albums = %v; want every album monitored", got)
+	}
+}
+
 func (e *env) downloadRow(t *testing.T, jobID string) (bool, string) {
 	t.Helper()
 	var adopted bool
@@ -232,6 +264,13 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	acquisitions, err := env.service.Store.AcquisitionsFor(ctx, album.ID)
 	if err != nil || len(acquisitions) != 1 || acquisitions[0].ReleaseID != "rel-flac-1" {
 		t.Fatalf("acquisitions = %+v, %v", acquisitions, err)
+	}
+	// A release that is already downloading is refused even with override, so the search must not offer one.
+	if releases, err := env.service.Search(ctx, album.ID); err != nil || len(releases) != 1 || releases[0].Decision.Allowed || releases[0].Decision.Overridable {
+		t.Fatalf("search while downloading = %+v, %v; want a refusal that cannot be overridden", releases, err)
+	}
+	if _, err := env.service.Grab(ctx, album.ID, "rel-flac-1", true); !errors.Is(err, music.ErrConflict) {
+		t.Fatalf("override grab while downloading error = %v, want ErrConflict", err)
 	}
 
 	// Movie and TV adoption must not claim a music download.
@@ -279,6 +318,24 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	}
 	if err := env.service.RemoveAlbum(ctx, album.ID, true); err != nil {
 		t.Fatalf("RemoveAlbum: %v", err)
+	}
+	// A racing second removal finds nothing to delete and must not log another removal.
+	if err := env.service.Store.DeleteAlbum(ctx, album.ID, "Removed album"); !errors.Is(err, music.ErrNotFound) {
+		t.Fatalf("second delete = %v, want ErrNotFound", err)
+	}
+	// History keeps the removed album's names and records the removal itself, once.
+	history, err := env.service.Store.History(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]int{}
+	for _, event := range history {
+		if event.AlbumID == album.ID && event.AlbumTitle == "Absolution" && event.ArtistName == "Muse" {
+			kept[event.Type]++
+		}
+	}
+	if kept["imported"] == 0 || kept["removed"] != 1 {
+		t.Fatalf("history after removal = %+v; want the import and the removal named", history)
 	}
 	again := env.addAlbum(t, "Muse", "Absolution", true)
 	if regrabbed, err := env.service.Grab(ctx, again.ID, "rel-flac-1", false); err != nil || regrabbed.ID != job.ID || regrabbed.Status != "queued" {

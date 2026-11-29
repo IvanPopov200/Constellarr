@@ -55,6 +55,7 @@ const (
 	statusApplying = "applying"
 	statusApplied  = "applied"
 	statusPartial  = "partial"
+	statusFinished = "finished"
 
 	itemPending = "pending"
 	itemDone    = "done"

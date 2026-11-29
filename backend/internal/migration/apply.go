@@ -186,8 +186,8 @@ func (s *Service) claim(ctx context.Context, planID string) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE migration_plans SET status = $2, updated_at = now(), expires_at = greatest(expires_at, $3)
 		 WHERE id = $1 AND expires_at > now()
-		   AND (status <> $2 OR updated_at < now() - interval '2 minutes')`,
-		planID, statusApplying, s.now().Add(s.ttl))
+		   AND status <> $4 AND (status <> $2 OR updated_at < now() - interval '2 minutes')`,
+		planID, statusApplying, s.now().Add(s.ttl), statusFinished)
 	if err != nil {
 		return errors.New("migration: the plan could not be claimed")
 	}
@@ -205,6 +205,9 @@ func (s *Service) claim(ctx context.Context, planID string) error {
 	}
 	if status == statusApplying {
 		return fmt.Errorf("%w: another apply is running for this plan", ErrConflict)
+	}
+	if status == statusFinished {
+		return fmt.Errorf("%w: this migration is already finished; connect your apps again to start a new one", ErrConflict)
 	}
 	return errors.New("migration: the plan could not be claimed")
 }

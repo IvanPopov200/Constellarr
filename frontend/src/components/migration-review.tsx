@@ -46,7 +46,10 @@ export function MigrationReview() {
   if (!plan) return null
   const roots = [...(plan.roots ?? []), ...(plan.music?.roots ?? [])]
   const transfers = plan.torrents?.transfers ?? []
-  const torrentKey = `torrent|${plan.torrents?.downloadDir ?? ''}`
+  const folders = [
+    ...roots.map((root) => ({ key: `${root.media}|${root.path}`, path: root.path, detail: `${mediaLabels[root.media]} · ${migrationAppLabels[root.source]}${root.accessible ? '' : ' · unreachable from ' + migrationAppLabels[root.source]}`, unmapped: pathProblem('') })),
+    ...(transfers.length > 0 ? [{ key: `torrent|${plan.torrents?.downloadDir ?? ''}`, path: plan.torrents?.downloadDir ?? '', detail: 'Torrent data · Transmission', unmapped: 'Not mapped. Torrents start over unless their data is found.' }] : []),
+  ]
   const unmapped = unmappedFolders(mapping)
   const videoProfiles = plan.profiles ?? []
   const lidarrProfiles = plan.music?.profiles ?? []
@@ -55,42 +58,31 @@ export function MigrationReview() {
   return (
     <div className="flex flex-col">
 
-      {(roots.length > 0 || transfers.length > 0) && (
+      {folders.length > 0 && (
         <SettingsSection
           title="Folders"
           aside={unmapped > 0 && <span className="figures text-xs font-medium text-signal">{unmapped} to map</span>}
           description="Where each source folder is on this server. Files inside are registered where they are; nothing is renamed or moved."
         >
           <div className="divide-y divide-border">
-            {roots.map((root) => {
-              const key = `${root.media}|${root.path}`
+            {folders.map(({ key, path, detail, unmapped }) => {
               const local = mapping.roots[key]?.trim() ?? ''
               const check = pathProblem(local) ? undefined : checks[local]
+              const problem = local ? pathProblem(local) || check?.problem : unmapped
               return (
                 <MappingRow
                   key={key}
                   id={elementId('root', key)}
-                  source={<span className="font-mono text-[12.5px]" title={root.path}>{root.path}</span>}
-                  detail={`${mediaLabels[root.media]} · ${migrationAppLabels[root.source]}${root.accessible ? '' : ' · unreachable from ' + migrationAppLabels[root.source]}`}
-                  problem={pathProblem(local) || check?.problem}
+                  source={<span className="font-mono text-[12.5px]" title={path}>{path}</span>}
+                  detail={detail}
+                  problem={problem}
                   tone={local && (pathProblem(local) || !check?.visible || !check.readable) ? 'error' : 'muted'}
                   status={check && !check.problem && <StatusLabel state={pathStatus(check)} className="text-xs" />}
                 >
-                  <PathInput id={elementId('root', key)} described={Boolean(pathProblem(local) || check?.problem)} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} onBlur={() => void checkPaths([local])} />
+                  <PathInput id={elementId('root', key)} described={Boolean(problem)} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} onBlur={() => void checkPaths([local])} />
                 </MappingRow>
               )
             })}
-            {transfers.length > 0 && (
-              <MappingRow
-                id={elementId('root', torrentKey)}
-                source={<span className="font-mono text-[12.5px]">{plan.torrents?.downloadDir}</span>}
-                detail="Torrent data · Transmission"
-                problem={mapping.roots[torrentKey]?.trim() ? pathProblem(mapping.roots[torrentKey]) : 'Not mapped. Torrents start over unless their data is found.'}
-                tone={mapping.roots[torrentKey]?.trim() ? 'error' : 'muted'}
-              >
-                <PathInput id={elementId('root', torrentKey)} described value={mapping.roots[torrentKey] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [torrentKey]: value } })} />
-              </MappingRow>
-            )}
           </div>
         </SettingsSection>
       )}

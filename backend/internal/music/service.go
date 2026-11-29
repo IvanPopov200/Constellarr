@@ -757,6 +757,14 @@ func (s *Service) MonitorArtist(ctx context.Context, id string, input MonitorInp
 	if err != nil {
 		return Artist{}, err
 	}
+	// The option covers albums already in the library, as when the artist was added; switching off leaves them as they are.
+	for _, album := range artist.Albums {
+		if input.Monitored && !album.Monitored && (option == "all" || option == "missing" && len(album.Files) == 0) {
+			if err := s.Store.PatchAlbumData(ctx, album.ID, map[string]any{"monitored": true}); err != nil {
+				return Artist{}, err
+			}
+		}
+	}
 	if option == "none" || !input.Monitored || artist.MusicBrainzID == "" {
 		return s.Artist(ctx, id)
 	}
@@ -830,7 +838,7 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 			}
 		}
 	}
-	return s.Store.DeleteArtist(ctx, id)
+	return s.Store.DeleteArtist(ctx, id, removedMessage("artist", deleteFiles))
 }
 
 func (s *Service) removeAlbumFiles(ctx context.Context, album Album) error {
@@ -1071,7 +1079,14 @@ func (s *Service) RemoveAlbum(ctx context.Context, id string, deleteFiles bool) 
 			return err
 		}
 	}
-	return s.Store.DeleteAlbum(ctx, id)
+	return s.Store.DeleteAlbum(ctx, id, removedMessage("album", deleteFiles))
+}
+
+func removedMessage(kind string, deleteFiles bool) string {
+	if deleteFiles {
+		return "Removed " + kind + " and recycled its files"
+	}
+	return "Removed " + kind
 }
 
 // Discover searches MusicBrainz for artists and albums.
@@ -1178,7 +1193,6 @@ func (s *Service) evaluateReleases(ctx context.Context, cfg Config, profile Qual
 			return nil, err
 		}
 	}
-	pending := pendingAcquisition(acquisitions)
 	results := make([]Release, 0, len(releases))
 	for _, release := range releases {
 		release.Decision = evaluate(profile, release.Title, release.Size, current)
@@ -1192,38 +1206,45 @@ func (s *Service) evaluateReleases(ctx context.Context, cfg Config, profile Qual
 		if release.Protocol == "torrent" && release.Seeders <= 0 {
 			reasons = append(reasons, "the torrent has no seeders")
 		}
-		if reason := duplicateReason(acquisitions, release.ID); reason != "" {
+		reason, final := duplicateReason(acquisitions, release.ID)
+		if reason != "" {
 			reasons = append(reasons, reason)
-		} else if pending != nil {
-			reasons = append(reasons, "another release for this album is already being processed")
 		}
 		if len(reasons) > 0 {
 			release.Decision.Allowed = false
 			release.Decision.Reasons = append(release.Decision.Reasons, reasons...)
 		}
+		release.Decision.Overridable = !release.Decision.Allowed && !final
 		results = append(results, release)
 	}
 	sortReleases(results)
 	return results, nil
 }
 
-func duplicateReason(acquisitions []Acquisition, releaseID string) string {
+// duplicateReason explains why the album already has this or another release; a final reason refuses even an override.
+func duplicateReason(acquisitions []Acquisition, releaseID string) (string, bool) {
+	failed := false
 	for _, acquisition := range acquisitions {
 		if acquisition.ReleaseID != releaseID {
 			continue
 		}
 		switch acquisition.Status {
 		case "failed":
-			return "the release previously failed"
+			failed = true
 		case "imported":
-			return "the release is already imported"
+			return "the release is already imported", true
 		case "superseded", "cancelled":
-			continue
 		default:
-			return "the release is already downloading"
+			return "the release is already downloading", true
 		}
 	}
-	return ""
+	if pendingAcquisition(acquisitions) != nil {
+		return "another release for this album is already being processed", true
+	}
+	if failed {
+		return "the release previously failed", false
+	}
+	return "", false
 }
 
 // Grab queues a release from a fresh search for the album and records durable music ownership of the download.
@@ -1275,17 +1296,8 @@ func (s *Service) grab(ctx context.Context, albumID, releaseID string, known *Re
 		if err != nil {
 			return err
 		}
-		for _, acquisition := range acquisitions {
-			if acquisition.ReleaseID == releaseID {
-				if acquisition.Status == "cancelled" || (acquisition.Status == "failed" && override) {
-					continue
-				}
-				return fmt.Errorf("%w: this release is already being processed", ErrConflict)
-			}
-			switch acquisition.Status {
-			case "queued", "downloading", "paused", "importing", "":
-				return fmt.Errorf("%w: another release for this album is already being processed", ErrConflict)
-			}
+		if reason, final := duplicateReason(acquisitions, releaseID); final || reason != "" && !override {
+			return fmt.Errorf("%w: %s", ErrConflict, reason)
 		}
 		blocked, err := s.Store.Blocked(ctx, album.ID, releaseID)
 		if err != nil {
