@@ -411,7 +411,7 @@ func validateRootChanges(ctx context.Context, q querier, current, next Config) e
 			return err
 		}
 		if used {
-			return fmt.Errorf("%w: root folder %q is used by a series, episode file, or import journal", ErrConflict, root.ID)
+			return fmt.Errorf("%w: TV folder %q is used by a series, episode file, or import journal", ErrConflict, root.Path)
 		}
 	}
 	return nil

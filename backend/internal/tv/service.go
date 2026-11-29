@@ -126,7 +126,7 @@ func (s *Service) tvCheckRootOwnership(ctx context.Context, current, next Config
 			return errors.New("tv: root folder usage could not be checked")
 		}
 		if used {
-			return fmt.Errorf("%w: root folder %q is used by a series or episode file", ErrConflict, root.ID)
+			return fmt.Errorf("%w: TV folder %q is used by a series or episode file", ErrConflict, root.Path)
 		}
 	}
 	return nil

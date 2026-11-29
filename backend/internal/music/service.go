@@ -250,12 +250,12 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	for _, root := range next.RootFolders {
 		kept[root.ID] = root.Path
 	}
-	changed := map[string]bool{}
+	changed := map[string]string{}
 	for _, root := range current.RootFolders {
 		if path, ok := kept[root.ID]; ok && path == root.Path {
 			continue
 		}
-		changed[root.ID] = true
+		changed[root.ID] = root.Path
 	}
 	if len(changed) == 0 {
 		return nil
@@ -266,8 +266,8 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	}
 	for _, album := range albums {
 		for _, file := range album.Files {
-			if changed[file.RootID] {
-				return fmt.Errorf("%w: a root folder is used by existing music files", ErrConflict)
+			if path, ok := changed[file.RootID]; ok {
+				return fmt.Errorf("%w: music folder %q is used by existing music files", ErrConflict, path)
 			}
 		}
 	}
