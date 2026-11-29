@@ -142,7 +142,7 @@ export function CalendarPage() {
       {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
 
       {view === 'month' ? (
-        <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="min-w-0 space-y-3">
             <h2 aria-live="polite" className="text-[20px] font-semibold tracking-[-0.015em]">
               {parseDay(`${month}-01`).toLocaleDateString(undefined, { month: 'long', ...(month.slice(0, 4) !== today.slice(0, 4) && { year: 'numeric' }) })}
@@ -201,7 +201,7 @@ function Agenda({ groups, today, dimmed }: { groups: { date: string; entries: Ca
                 {date.toLocaleDateString(undefined, { month: 'long', ...(group.date.slice(0, 4) !== today.slice(0, 4) && { year: 'numeric' }) })}
               </h2>
             )}
-            <div className="grid border-t border-border py-2 sm:grid-cols-[5rem_minmax(0,1fr)] sm:py-3">
+            <div className="grid grid-cols-[minmax(0,1fr)] border-t border-border py-2 sm:grid-cols-[5rem_minmax(0,1fr)] sm:py-3">
               <h3 className="sticky top-14 z-10 flex items-baseline gap-2 bg-background py-2 sm:static sm:flex-col sm:gap-0 sm:bg-transparent sm:py-1.5">
                 <span className="figures text-[15px] font-semibold sm:text-[22px] sm:leading-none sm:tracking-[-0.02em]">{date.getDate()}</span>
                 <span className="text-[13px] text-muted-foreground sm:mt-1 sm:text-[12px]">{date.toLocaleDateString(undefined, { weekday: 'short' })}</span>
@@ -263,7 +263,7 @@ function AgendaSkeleton() {
       <span className="sr-only">Loading the calendar</span>
       <Skeleton className="mb-3 h-5 w-28" />
       {[2, 1, 2].map((rows, group) => (
-        <div key={group} className="grid border-t border-border py-3 sm:grid-cols-[5rem_minmax(0,1fr)]">
+        <div key={group} className="grid grid-cols-[minmax(0,1fr)] border-t border-border py-3 sm:grid-cols-[5rem_minmax(0,1fr)]">
           <Skeleton className="mb-2 h-5 w-8" />
           <div className="space-y-2">
             {Array.from({ length: rows }, (_, row) => (
