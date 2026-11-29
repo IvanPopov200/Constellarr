@@ -147,6 +147,8 @@ export type OperationsStatus = {
   torrents: { queued: number; active: number; seeding: number; paused: number; failed: number; bytesDone: number; bytesTotal: number }
   library: { movies: number; series: number; episodes: number; artists: number; albums: number; tracks: number }
   failures: { downloadFailures: number; importErrors: number; providerFailures: number }
+  // Providers whose last call failed, oldest first; null when none are.
+  providers: { name: string; message: string; since: string }[] | null
   alerts: { firing: number; total: number }
   backups: { scheduleEnabled: boolean; intervalHours: number; retentionCount: number; count: number; lastCreatedAt?: string }
   metricsPath: string

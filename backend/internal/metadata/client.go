@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
@@ -221,7 +223,7 @@ func (c *Client) pausedLocked() time.Time {
 }
 
 // get answers repeated searches and lookups from a short shared cache; seasons and tests always reach OMDb.
-func (c *Client) get(ctx context.Context, op string, params url.Values, cacheable bool) ([]byte, error) {
+func (c *Client) get(ctx context.Context, op string, params url.Values, cacheable bool) (body []byte, err error) {
 	target := *c.base
 	target.RawQuery = params.Encode()
 	cacheKey := c.quotaKey() + target.String()
@@ -235,6 +237,7 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, cacheabl
 	if hit && cacheable && !c.fresh && time.Now().Before(cached.expires) {
 		return cached.body, nil
 	}
+	defer func() { report("OMDb", err) }()
 	params.Set("apikey", c.apiKey)
 	target.RawQuery = params.Encode()
 	resp, body, err := fetch(ctx, c.http, op, target, maxResponseBytes)
@@ -257,6 +260,14 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, cacheabl
 		c.remember(cacheKey, body)
 	}
 	return body, nil
+}
+
+// report tells System Health how a call that reached the provider went; a title it does not have is an answer, not a failure.
+func report(source string, err error) {
+	if providerErr, ok := errors.AsType[*Error](err); ok && providerErr.Kind == "not found" {
+		err = nil
+	}
+	operations.ReportProvider(source, err)
 }
 
 // fetch performs one GET, returning the closed response with its body, and maps transport failures to sanitized errors.

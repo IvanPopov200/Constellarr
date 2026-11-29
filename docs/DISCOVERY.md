@@ -104,7 +104,9 @@ and `cancelled` (both allow the same media to be requested again). The active re
 is unique per user and media through a partial index, so concurrent submissions cannot
 duplicate; a duplicate submission returns the existing request instead of an error.
 A request starts as `available` only when the library already has the media's files;
-a catalogued title without files stays `pending` for an approver.
+a catalogued title without files stays `pending` for an approver. Upgrading reopens
+requests an older build marked `available` without files or an approver, recording a
+`reopened` event.
 
 Approval is idempotent and never claims success early: the request moves to
 `approving` under a row lock, the owning module's `Add` runs outside that lock, and

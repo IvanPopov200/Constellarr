@@ -262,8 +262,13 @@ function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, 
   const action = canApprove && !approving && (request.status === 'pending' || request.status === 'approving')
   // The status is left out where the tab already says it, such as Needs review in the review queue.
   const status = !quiet && <StatusLabel state={state} className="pointer-events-none text-[12.5px] font-medium" />
+  const approve = (action || approving) && (
+    <Button variant="outline" size="sm" onClick={onApprove} className="w-24 pointer-coarse:h-11" busy={approving}>
+      {request.status === 'approving' ? 'Retry' : 'Approve'}
+    </Button>
+  )
   return (
-    <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-x-3.5 px-4 py-3 transition-colors duration-150 hover:bg-foreground/[0.035] active:bg-foreground/[0.06] max-sm:pr-3">
+    <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)] items-center sm:grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-x-3.5 px-4 py-3 transition-colors duration-150 hover:bg-foreground/[0.035] active:bg-foreground/[0.06] max-sm:pr-3">
       <button
         type="button"
         onClick={onOpen}
@@ -276,29 +281,21 @@ function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, 
           <span className="truncate text-[14px] font-medium">{request.title}</span>
           {request.year > 0 && <span className="figures shrink-0 text-[13px] text-faint-foreground">{request.year}</span>}
         </p>
-        <p className="mt-0.5 flex min-w-0 items-center gap-x-1.5 text-[12.5px] text-muted-foreground">
-          <MediaKind type={request.mediaType} className="shrink-0" />
-          <span aria-hidden="true" className="text-faint-foreground">·</span>
+        <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-muted-foreground [&>*+*]:before:mr-1.5 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">
+          <MediaKind type={request.mediaType} />
           <span className="truncate">{requester}</span>
-          <span aria-hidden="true" className="text-faint-foreground">·</span>
-          <span className="shrink-0">{relativeAge(request.createdAt)}</span>
+          <span>{relativeAge(request.createdAt)}</span>
         </p>
         {request.message && <p className="mt-1 line-clamp-1 text-[13px] text-foreground/70">{request.message}</p>}
         {status && <div className="mt-1 sm:hidden">{status}</div>}
         {state.progress !== undefined && <ProgressBar value={state.progress} label={state.label} size="sm" className="mt-2 max-w-64" />}
         {state.detail && <p className={cn('mt-1 line-clamp-2 text-[12.5px]', state.tone === 'destructive' ? 'text-destructive' : 'text-muted-foreground')}>{state.detail}</p>}
+        {/* Phones put Approve under the details so the title and requester keep the row's width. */}
+        {approve && <div className="pointer-events-auto relative z-10 mt-2 w-fit sm:hidden">{approve}</div>}
       </div>
-      <div className="flex items-center justify-end gap-4">
-        {status && <div className="max-sm:hidden">{status}</div>}
-        {canApprove && (
-          <div className="relative z-10 flex shrink-0 justify-end empty:max-sm:hidden sm:w-24">
-            {(action || approving) && (
-              <Button variant="outline" size="sm" onClick={onApprove} className="w-24 pointer-coarse:h-11" busy={approving}>
-                {request.status === 'approving' ? 'Retry' : 'Approve'}
-              </Button>
-            )}
-          </div>
-        )}
+      <div className="flex items-center justify-end gap-4 max-sm:hidden">
+        {status}
+        {canApprove && <div className="relative z-10 flex w-24 shrink-0 justify-end">{approve}</div>}
       </div>
     </li>
   )

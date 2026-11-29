@@ -152,8 +152,9 @@ function Summary({ snapshot }: { snapshot: Snapshot | null }) {
   if (!snapshot) return <span aria-hidden="true" className="skeleton inline-block h-3.5 w-64 max-w-full rounded-md align-middle" />
   const { status, errors, at } = snapshot
   const firing = firingAlerts(snapshot.alerts)
+  const providers = status?.providers ?? []
   const down = status !== null && status.database !== 'connected'
-  const tone = errors.status || down || firing.some((alert) => alert.severity === 'critical') ? 'destructive' : firing.length > 0 ? 'primary' : 'success'
+  const tone = errors.status || down || firing.some((alert) => alert.severity === 'critical') ? 'destructive' : firing.length + providers.length > 0 ? 'primary' : 'success'
   const text = !status
     ? "Couldn't load server status"
     : errors.status
@@ -162,7 +163,9 @@ function Summary({ snapshot }: { snapshot: Snapshot | null }) {
         ? 'Database unavailable'
         : firing.length > 0
           ? `${firing.length} ${firing.length === 1 ? 'alert needs' : 'alerts need'} attention`
-          : 'Everything is running normally'
+          : providers.length > 0
+            ? providers.length === 1 ? `${providers[0].name} is failing` : `${providers.length} providers are failing`
+            : 'Everything is running normally'
   return (
     <StatusDot tone={tone} className="text-[13.5px] font-normal text-muted-foreground">
       <span className={cn(tone !== 'success' && 'font-medium text-foreground')}>{text}</span>
@@ -193,7 +196,7 @@ function Fact({ label, value, detail, href, tone, children }: { label: string; v
 function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { snapshot: Snapshot; status: OperationsStatus; onRetry: () => void }) {
   const [expanded, setExpanded] = useState(false)
   const firing = firingAlerts(alerts)
-  const { storage, downloads, torrents, backups, library, failures } = status
+  const { storage, downloads, torrents, backups, library, failures, providers } = status
   const transfersFailed = downloads.failed + torrents.failed
   const transfersPaused = downloads.paused + torrents.paused
   const shown = expanded ? events ?? [] : (events ?? []).slice(0, 12)
@@ -212,6 +215,19 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
               title={<StatusDot tone={severityTones[alert.severity]} pulse={alert.severity === 'critical'} className="gap-2 text-[13.5px]">{ruleTitle(alert.name)}</StatusDot>}
               subtitle={alert.message}
               trailing={alert.since && <span className="figures text-xs">started {formatAge(alert.since)}</span>}
+            />
+          ))}
+        </List>
+      )}
+      {providers && providers.length > 0 && (
+        <List aria-label="Failing providers">
+          {providers.map((provider) => (
+            <ListRow
+              key={provider.name}
+              wrap
+              title={<StatusDot tone="primary" className="gap-2 text-[13.5px]">{provider.name}</StatusDot>}
+              subtitle={provider.message}
+              trailing={<span className="figures text-xs">first failed {formatAge(provider.since)}</span>}
             />
           ))}
         </List>

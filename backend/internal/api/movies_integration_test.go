@@ -12,17 +12,21 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
@@ -370,6 +374,17 @@ func TestMovieConfigSecretsAndMetadata(t *testing.T) {
 	assertHidden(t, raw, "synthetic-metadata-key")
 	if err := json.Unmarshal(raw, &config); err != nil || !config.MetadataConfigured || config.MetadataAPIKey != "" {
 		t.Fatalf("movie config view = %s, %v", raw, err)
+	}
+
+	// A folder the server cannot create is named, so the settings form can point at its row.
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(root, "file", "movies")
+	status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", movieConfigBody(t, fixture.URL, "", blocked), nil)
+	var failure struct{ Error string }
+	if err := json.Unmarshal(raw, &failure); status != http.StatusBadRequest || err != nil || !strings.Contains(failure.Error, strconv.Quote(blocked)) {
+		t.Fatalf("PUT movie-config with an uncreatable folder: status %d, body %s; want 400 naming the folder", status, raw)
 	}
 
 	// A blank key keeps the saved secret while the remaining fields are replaced.
@@ -873,4 +888,66 @@ func (f *metadataFixture) lastKey() string {
 		return ""
 	}
 	return f.keys[len(f.keys)-1]
+}
+
+// Failing metadata and indexer providers reach System Health once per failure and minute, and stay listed until they answer again.
+func TestProviderFailuresReachSystemHealth(t *testing.T) {
+	var healthy atomic.Bool
+	failing := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if healthy.Load() && r.URL.Query().Has("t") {
+			fmt.Fprint(w, `<rss version="2.0"><channel></channel></rss>`)
+			return
+		}
+		if healthy.Load() {
+			fmt.Fprint(w, metadataSearchResponse)
+			return
+		}
+		if r.URL.Query().Has("t") {
+			fmt.Fprint(w, `<error code="100" description="Invalid API Key"/>`)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"Response":"False","Error":"Invalid API key!"}`)
+	})
+	pool, _, service, handler := movieEnvironment(t, downloads.Config{IndexerURL: failing.URL + "/api", APIKey: indexerAPIKey})
+	saveProviderConfig(t, service, failing.URL)
+	ops, err := operations.New(context.Background(), pool, operations.Options{DataDir: t.TempDir(), MonitorInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops.Start(context.Background())
+	t.Cleanup(ops.Close)
+	for range 2 {
+		request(t, handler, http.MethodGet, "/api/v1/movies/discover?q=synthetic", "", nil)
+	}
+	request(t, handler, http.MethodGet, "/api/v1/releases?q=synthetic", "", nil)
+	rows, _ := pool.Query(context.Background(), `SELECT source || ': ' || message FROM operations_events WHERE kind = 'provider_failure' ORDER BY id`)
+	events, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(events) != 2 || !strings.HasPrefix(events[0], "OMDb: ") || !strings.Contains(events[1], "rejected the API key") {
+		t.Fatalf("provider failure events = %q, %v; want one OMDb and one indexer failure", events, err)
+	}
+	mux := http.NewServeMux()
+	ops.Register(mux)
+	failingProviders := func() (names []string) {
+		var status struct{ Providers []operations.ProviderState }
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/operations/status", nil))
+		if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+			t.Fatalf("status: %v (%s)", err, response.Body.String())
+		}
+		for _, provider := range status.Providers {
+			names = append(names, provider.Name)
+		}
+		return names
+	}
+	if names := failingProviders(); len(names) != 2 || names[0] != "OMDb" {
+		t.Fatalf("failing providers = %q, want OMDb then the indexer", names)
+	}
+	healthy.Store(true)
+	request(t, handler, http.MethodGet, "/api/v1/movies/discover?q=recovered", "", nil)
+	// Searches skip an indexer while it backs off, so a source test is what reaches it again.
+	request(t, handler, http.MethodPost, "/api/v1/sources/test", "", nil)
+	if names := failingProviders(); len(names) != 0 {
+		t.Fatalf("failing providers after they answered = %q, want none", names)
+	}
 }

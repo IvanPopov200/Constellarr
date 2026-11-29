@@ -436,9 +436,10 @@ func TestConfigRetainsSecretsAndProtectsRoots(t *testing.T) {
 		t.Fatalf("Save movie file: %v", err)
 	}
 	removed := env.config(t)
+	used := fmt.Sprintf("%q", removed.RootFolders[0].Path)
 	removed.RootFolders = []movies.RootFolder{{ID: "other", Path: filepath.Join(env.directory, "other")}}
-	if _, err := env.service.SetConfig(ctx, removed); !errors.Is(err, movies.ErrConflict) {
-		t.Fatalf("removing a used root error = %v, want ErrConflict", err)
+	if _, err := env.service.SetConfig(ctx, removed); !errors.Is(err, movies.ErrConflict) || !strings.Contains(err.Error(), used) {
+		t.Fatalf("removing a used root error = %v, want ErrConflict naming %s", err, used)
 	}
 	added := env.config(t)
 	added.RootFolders = append(added.RootFolders, movies.RootFolder{ID: "extra", Path: filepath.Join(env.directory, "extra")})

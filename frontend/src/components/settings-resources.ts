@@ -5,6 +5,7 @@ import { api, errorMessage, type IndexerInput, type IndexerStatus, type ServerIn
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import { moviesApi, type MovieConfig } from '@/lib/movies-api'
 import { musicApi, type MusicConfig } from '@/lib/music-api'
+import { namedFolder } from '@/lib/paths'
 import { tvApi, type TvConfig } from '@/lib/tv-api'
 
 export type ResourceSpec<S, D> = {
@@ -86,16 +87,22 @@ export class FieldError extends Error {
   }
 }
 
-// Number fields can be empty while typing; saving points at the field instead of sending zero.
-export function need(value: number | null, message: string, field: string) {
-  if (value === null) throw new FieldError(message, field)
+// Number fields can be empty or out of range while typing; saving points at the field instead of sending them.
+export function need(value: number | null, message: string, field: string, [min, max] = [-Infinity, Infinity]) {
+  if (value === null || value < min || value > max) throw new FieldError(message, field)
   return value
 }
 
-// Root folder rows have ids "<list>-<index>"; an empty list points at its add button.
-function needPaths(folders: { path: string }[], library: string, list: string) {
+// Root folder rows have ids "<list>-<index>"; an empty row, or one the server names in quotes, gets the error.
+async function saveFolders<T>(folders: { path: string }[], library: string, list: string, save: () => Promise<T>) {
   const empty = folders.findIndex(folder => !folder.path.trim())
   if (empty >= 0) throw new FieldError(`Enter a path for each ${library} folder, or remove the empty row.`, `${list}-${empty}`)
+  try {
+    return await save()
+  } catch (cause) {
+    const named = namedFolder(folders.map(folder => folder.path), errorMessage(cause))
+    throw named >= 0 ? new FieldError(errorMessage(cause), `${list}-${named}`) : cause
+  }
 }
 
 function reveal(id: string) {
@@ -111,14 +118,19 @@ export function useSettingsDocument(parts: Part[]) {
   const revision = parts.reduce((sum, part) => sum + part.revision, 0)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState('')
-  const [failure, setFailure] = useState<{ message: string; field?: string; revision: number } | null>(null)
+  const [failure, setFailure] = useState<{ errors: { message: string; field?: string }[]; revision: number } | null>(null)
   const [tests, setTests] = useState<{ revision: number; results: Record<string, ServiceResult> }>({ revision: -1, results: {} })
-  const current = failure?.revision === revision ? failure : null
+  const current = failure?.revision === revision ? failure.errors : []
+  const firstField = current.find(error => error.field)?.field
 
-  // Field errors show beside a rendered field; anything else belongs to the save bar.
-  function fail(cause: unknown) {
-    const field = cause instanceof FieldError && document.getElementById(cause.field) ? cause.field : undefined
-    setFailure({ message: errorMessage(cause), field, revision })
+  // Field errors show beside a rendered field, each resource's at once; anything else belongs to the save bar.
+  function fail(causes: unknown[]) {
+    const errors = causes.map(cause => ({
+      message: errorMessage(cause),
+      field: cause instanceof FieldError && document.getElementById(cause.field) ? cause.field : undefined,
+    }))
+    setFailure({ errors, revision })
+    const field = errors.find(error => error.field)?.field
     // A dialog would pull focus straight back; it reveals the field itself once closed.
     if (field && !document.querySelector('[role=dialog]')) reveal(field)
   }
@@ -128,9 +140,9 @@ export function useSettingsDocument(parts: Part[]) {
     setFailure(null)
     const outcomes = await Promise.allSettled(parts.filter(part => part.dirty).map(part => part.commit()))
     setSaving(false)
-    const failed = outcomes.find(outcome => outcome.status === 'rejected')
-    if (failed) {
-      fail(failed.reason)
+    const failed = outcomes.flatMap(outcome => (outcome.status === 'rejected' ? [outcome.reason] : []))
+    if (failed.length > 0) {
+      fail(failed)
       return false
     }
     toast('Settings saved', { tone: 'success' })
@@ -146,7 +158,7 @@ export function useSettingsDocument(parts: Part[]) {
       await pending?.()
       record((await run())[key])
     } catch (cause) {
-      if (cause instanceof FieldError) fail(cause)
+      if (cause instanceof FieldError) fail([cause])
       else record({ ok: false, error: errorMessage(cause) })
     } finally {
       setTesting('')
@@ -157,14 +169,14 @@ export function useSettingsDocument(parts: Part[]) {
     dirty,
     saving,
     testing,
-    error: current && !current.field ? current.message : '',
+    error: current.find(error => !error.field)?.message ?? '',
     // Matches a field id, or every id in a group such as "movie-folders".
-    fieldError: (id: string) => (current?.field === id || current?.field?.startsWith(`${id}-`) ? current.message : undefined),
+    fieldError: (id: string) => current.find(error => error.field === id || error.field?.startsWith(`${id}-`))?.message,
     // Results describe the configuration that was tested, so any later edit hides them.
     results: tests.revision === revision ? tests.results : {},
     save,
     test,
-    revealError: () => current?.field && reveal(current.field),
+    revealError: () => firstField && reveal(firstField),
     discard: () => {
       parts.forEach(part => part.discard())
       setFailure(null)
@@ -200,14 +212,13 @@ export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   load: signal => moviesApi.config(signal),
   toDraft: config => ({ ...config, metadataAPIKey: '', jellyfinAPIKey: '' }),
   save: async draft => {
-    needPaths(draft.rootFolders, 'movie', 'movie-folders')
-    const config = await moviesApi.saveConfig({
+    const config = await saveFolders(draft.rootFolders, 'movie', 'movie-folders', () => moviesApi.saveConfig({
       ...draft,
       pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.', 'movie-poll'),
       searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.', 'movie-search'),
       metadataAPIKey: draft.metadataAPIKey.trim() || undefined,
       jellyfinAPIKey: draft.jellyfinAPIKey.trim() || undefined,
-    })
+    }))
     window.dispatchEvent(new Event('movies-changed'))
     return config
   },
@@ -219,12 +230,11 @@ export const tvSpec: ResourceSpec<TvConfig, TvDraft> = {
   load: signal => tvApi.config(signal),
   toDraft: config => config,
   save: async draft => {
-    needPaths(draft.rootFolders, 'TV', 'tv-folders')
-    const config = await tvApi.saveConfig({
+    const config = await saveFolders(draft.rootFolders, 'TV', 'tv-folders', () => tvApi.saveConfig({
       ...draft,
       pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for TV.', 'tv-poll'),
       searchHours: need(draft.searchHours, 'Enter how often to search for missing episodes.', 'tv-search'),
-    })
+    }))
     window.dispatchEvent(new Event('tv-changed'))
     return config
   },
@@ -236,9 +246,9 @@ export const musicSpec: ResourceSpec<MusicConfig, MusicDraft> = {
   load: signal => musicApi.config(signal),
   toDraft: config => config,
   save: draft => {
-    needPaths(draft.rootFolders, 'music', 'music-folders')
     if (draft.rootFolders.length === 0) throw new FieldError('Add at least one music folder.', 'music-folders-add')
-    return musicApi.saveConfig({ ...draft, musicBrainzRateMs: need(draft.musicBrainzRateMs, 'Enter the delay between MusicBrainz requests.', 'musicbrainz-rate') })
+    return saveFolders(draft.rootFolders, 'music', 'music-folders', () =>
+      musicApi.saveConfig({ ...draft, musicBrainzRateMs: need(draft.musicBrainzRateMs, 'Enter the delay between MusicBrainz requests.', 'musicbrainz-rate') }))
   },
 }
 

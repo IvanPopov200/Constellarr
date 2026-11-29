@@ -100,11 +100,17 @@ to `source=torrents`. Media import failures are detected the same way from
 (`type = 'error'` with an `Import failed:` message), with references namespaced per
 source so every failure is stored once.
 
-Other packages report failures through the exported hooks; the minimal integration is:
+Other packages report failures through the exported hooks:
 
-- `ops.RecordProviderFailure(ctx, name, message)` from indexer, metadata, subtitle, and
-  music provider error paths (for example `nzbfinder`, `omdb`, `opensubtitles`,
-  `musicbrainz`).
+- `operations.ReportProvider(name, err)` after every indexer, OMDb, TVmaze,
+  MusicBrainz, and OpenSubtitles call. A failure is recorded with the running service as a
+  `provider_failure` with `source` set to the indexer or provider name, and the provider
+  is listed under `providers` in `/api/v1/operations/status` (and in System Health's
+  header) until a call to it succeeds. Cancelled calls, titles a provider does not have,
+  and calls skipped while an indexer backs off or OMDb's daily quota is paused are not
+  failures, so a paused provider stays listed until it answers again; the same failure
+  from one provider is recorded at most once a minute. The list lives in memory and
+  starts empty after a restart.
 - `ops.RecordRequestFailure(ctx, message)` from request approval and delivery failures
   in the requests service; it is recorded as a provider failure with `source=requests`
   and feeds the `provider_failures` rule.

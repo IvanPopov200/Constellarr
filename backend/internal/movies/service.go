@@ -1427,14 +1427,12 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	for _, root := range next.RootFolders {
 		kept[strings.TrimSpace(root.ID)] = strings.TrimSpace(root.Path)
 	}
-	changed := make(map[string]bool)
-	paths := make([]string, 0, len(current.RootFolders))
+	changed := make(map[string]string)
 	for _, root := range current.RootFolders {
 		if path, ok := kept[root.ID]; ok && path == root.Path {
 			continue
 		}
-		changed[root.ID] = true
-		paths = append(paths, root.Path)
+		changed[root.ID] = root.Path
 	}
 	if len(changed) == 0 {
 		return nil
@@ -1445,19 +1443,19 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	}
 	for _, movie := range movies {
 		for _, file := range movie.Files {
-			if changed[file.RootID] {
-				return fmt.Errorf("%w: root folder is used by existing movie files", ErrConflict)
+			if path, ok := changed[file.RootID]; ok {
+				return fmt.Errorf("%w: movie folder %q is used by existing movie files", ErrConflict, path)
 			}
 		}
 	}
-	for _, path := range paths {
+	for _, path := range changed {
 		var imported bool
 		if err := s.Store.pool.QueryRow(ctx,
 			`SELECT EXISTS (SELECT 1 FROM download_library_files WHERE ready AND root_path = $1)`, path).Scan(&imported); err != nil {
 			return errors.New("movies: root folder usage could not be checked")
 		}
 		if imported {
-			return fmt.Errorf("%w: root folder contains imported download files", ErrConflict)
+			return fmt.Errorf("%w: movie folder %q contains imported download files", ErrConflict, path)
 		}
 	}
 	return nil
@@ -1470,7 +1468,7 @@ func ensureRoots(roots []RootFolder) error {
 			continue
 		}
 		if err := os.MkdirAll(path, 0o755); err != nil {
-			return fmt.Errorf("%w: root folder could not be created", ErrInvalid)
+			return fmt.Errorf("%w: movie folder %q could not be created; check that the server can write there", ErrInvalid, path)
 		}
 	}
 	return nil

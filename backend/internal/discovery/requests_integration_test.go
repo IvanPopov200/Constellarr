@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
@@ -689,5 +692,28 @@ func TestRequestForCataloguedTitleWithoutFilesNeedsApproval(t *testing.T) {
 	series, err = env.tv.Get(context.Background(), series.ID)
 	if err != nil || !series.Monitored || series.MonitorMode != "first" || series.ProfileID != profileID || series.RootID != "tv-approved" {
 		t.Fatalf("series after approval = %+v, %v; want monitored first-season with the approver's profile and folder", series, err)
+	}
+}
+
+// Older builds marked a request available once its title was catalogued; the upgrade reopens those without files.
+func TestUpgradeReopensRequestsMarkedAvailableWithoutFiles(t *testing.T) {
+	env := newEnvironment(t, envOptions{})
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `
+		INSERT INTO movies (id, data) VALUES ('empty', '{"files": null}'), ('gone', '{"files": [{"path": "/a.mkv", "missing": true}]}'), ('kept', '{"files": [{"path": "/b.mkv"}]}');
+		INSERT INTO discovery_requests (id, user_id, media_type, provider_id, title, status, library_id, decided_by) VALUES
+			('old-empty', 'u', 'movie', 'tt1', 'Empty', 'available', 'empty', ''), ('old-gone', 'u', 'movie', 'tt2', 'Gone', 'available', 'gone', ''),
+			('old-kept', 'u', 'movie', 'tt3', 'Kept', 'available', 'kept', ''), ('approved', 'u', 'movie', 'tt4', 'Approved', 'available', 'empty', 'approver');
+		DELETE FROM schema_migrations WHERE version = 26`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := downloads.New(ctx, env.pool, downloads.Config{Directory: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := env.pool.Query(ctx, `SELECT r.id || '=' || r.status || ':' || count(e.id) FROM discovery_requests r
+		LEFT JOIN discovery_request_events e ON e.request_id = r.id AND e.action = 'reopened' GROUP BY r.id ORDER BY r.id`)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if want := "[approved=available:0 old-empty=pending:1 old-gone=pending:1 old-kept=available:0]"; err != nil || fmt.Sprint(got) != want {
+		t.Fatalf("requests after upgrade = %v, %v; want %s", got, err, want)
 	}
 }

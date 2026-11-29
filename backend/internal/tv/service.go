@@ -126,7 +126,7 @@ func (s *Service) tvCheckRootOwnership(ctx context.Context, current, next Config
 			return errors.New("tv: root folder usage could not be checked")
 		}
 		if used {
-			return fmt.Errorf("%w: root folder %q is used by a series or episode file", ErrConflict, root.ID)
+			return fmt.Errorf("%w: TV folder %q is used by a series or episode file", ErrConflict, root.Path)
 		}
 	}
 	return nil
@@ -139,7 +139,7 @@ func tvEnsureRoots(roots []movies.RootFolder) error {
 			continue
 		}
 		if err := os.MkdirAll(path, 0o755); err != nil {
-			return fmt.Errorf("%w: root folder could not be created", ErrInvalid)
+			return fmt.Errorf("%w: TV folder %q could not be created; check that the server can write there", ErrInvalid, path)
 		}
 	}
 	return nil
