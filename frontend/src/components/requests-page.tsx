@@ -276,12 +276,10 @@ function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, 
           <span className="truncate text-[14px] font-medium">{request.title}</span>
           {request.year > 0 && <span className="figures shrink-0 text-[13px] text-faint-foreground">{request.year}</span>}
         </p>
-        <p className="mt-0.5 flex min-w-0 items-center gap-x-1.5 text-[12.5px] text-muted-foreground">
-          <MediaKind type={request.mediaType} className="shrink-0" />
-          <span aria-hidden="true" className="text-faint-foreground">·</span>
+        <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-muted-foreground [&>*+*]:before:mr-1.5 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">
+          <MediaKind type={request.mediaType} />
           <span className="truncate">{requester}</span>
-          <span aria-hidden="true" className="text-faint-foreground">·</span>
-          <span className="shrink-0">{relativeAge(request.createdAt)}</span>
+          <span>{relativeAge(request.createdAt)}</span>
         </p>
         {request.message && <p className="mt-1 line-clamp-1 text-[13px] text-foreground/70">{request.message}</p>}
         {status && <div className="mt-1 sm:hidden">{status}</div>}
