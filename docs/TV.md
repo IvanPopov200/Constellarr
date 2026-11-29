@@ -24,7 +24,9 @@ built-in Usenet queue. Jellyfin remains the player.
 TV reuses the movie workspace's metadata and Jellyfin connection settings and shared
 quality profiles. TV storage roots and naming are configured separately.
 Ambiguous files and unsupported absolute episode numbering require manual matching;
-unknown air dates remain unknown. Automation runs on the server without an open browser.
+unknown air dates remain unknown. A monitored episode without a file and with no air
+date is wanted and reads Missing; only a known future date reads Coming soon.
+Automation runs on the server without an open browser.
 
 ## Metadata sources
 

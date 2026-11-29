@@ -77,9 +77,10 @@ export function todayStart() {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
 }
 
-export function isAired(episode: Episode) {
+// Like the server, an unknown air date is not upcoming, so a monitored episode without one is wanted.
+export function isUpcoming(episode: Episode) {
   const at = airDateValue(episode.airDate)
-  return at !== null && at <= todayStart()
+  return at !== null && at > todayStart()
 }
 
 export function formatDate(value: number | null, withYear = true) {
@@ -144,14 +145,14 @@ export function episodeState(episode: Episode): Status {
   if (bestFile(episode)) return status === 'cutoff-unmet' ? { label: 'Upgrade wanted', tone: 'info' } : { label: 'Downloaded', tone: 'neutral' }
   // The server status also covers an unmonitored series, whatever the episode's own flag says.
   if (!episode.monitored || status === 'unmonitored') return { label: 'Unmonitored', tone: 'faint' }
-  if (!isAired(episode)) return { label: 'Coming soon', tone: 'neutral' }
+  if (isUpcoming(episode)) return { label: 'Coming soon', tone: 'neutral' }
   return { label: 'Missing', tone: 'signal' }
 }
 
-// Aired, monitored, and without a usable file or below the cutoff; the one definition of "wanted".
+// Not upcoming, monitored, and without a usable file or below the cutoff; the one definition of "wanted".
 export function isWanted(episode: Episode) {
   const status = normalizeStatus(episode.status)
-  if (!isAired(episode) || activeStatuses.has(status)) return false
+  if (isUpcoming(episode) || activeStatuses.has(status)) return false
   return status === 'cutoff-unmet' || availableFiles(episode).length === 0
 }
 
