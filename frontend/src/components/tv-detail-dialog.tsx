@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
 import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -92,6 +92,7 @@ function EpisodeRow({
   onRemove: () => Promise<unknown>
 }) {
   const [removing, setRemoving] = useState(false)
+  const actions = useRef<HTMLButtonElement>(null)
   const file = bestFile(episode)
   const state = episodeState(episode)
   const code = episodeCode(episode)
@@ -143,7 +144,7 @@ function EpisodeRow({
         <>
           <Menu
             trigger={
-              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} title="More actions">
+              <Button ref={actions} variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} title="More actions">
                 <EllipsisIcon />
               </Button>
             }
@@ -160,6 +161,7 @@ function EpisodeRow({
           <ConfirmDialog
             open={removing}
             onOpenChange={setRemoving}
+            returnFocus={actions}
             title={`Remove ${code}?`}
             description="This episode was added by hand and has no file. You can add it again later."
             confirmLabel="Remove"

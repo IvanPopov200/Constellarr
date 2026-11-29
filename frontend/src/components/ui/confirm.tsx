@@ -5,11 +5,12 @@ import { Spinner } from "@/components/ui/feedback"
 import { errorMessage } from "@/lib/api"
 
 // Confirmation for consequential actions. Stays open with the error if the action fails.
-// Without a trigger, open and onOpenChange control it, for example from a menu item.
+// Without a trigger, open and onOpenChange control it, for example from a menu item, and focus returns to returnFocus.
 function ConfirmDialog({
   trigger,
   open: controlledOpen,
   onOpenChange,
+  returnFocus,
   title,
   description,
   confirmLabel,
@@ -19,6 +20,7 @@ function ConfirmDialog({
   trigger?: React.ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  returnFocus?: React.RefObject<HTMLElement | null>
   title: string
   description: React.ReactNode
   confirmLabel: string
@@ -60,7 +62,13 @@ function ConfirmDialog({
       {trigger && <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>}
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-50 bg-black/70 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
-        <AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-overlay outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none">
+        <AlertDialog.Content
+          onCloseAutoFocus={(event) => {
+            if (trigger) return
+            event.preventDefault()
+            returnFocus?.current?.focus()
+          }}
+          className="fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-popover p-5 text-popover-foreground shadow-overlay outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none">
           <AlertDialog.Title className="text-[17px] font-semibold tracking-[-0.015em]">{title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">{description}</AlertDialog.Description>
           {error && <p role="alert" className="mt-3 text-[13px] text-destructive">{error}</p>}
