@@ -173,7 +173,7 @@ export function TransferRow({
             {figure && <span className="float-right ml-4 whitespace-nowrap">{figure}</span>}
             {meta}
           </p>
-          {notice && <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-snug text-destructive [overflow-wrap:anywhere]">{notice}</p>}
+          {notice && <p className="mt-1.5 text-[12.5px] leading-snug text-destructive [overflow-wrap:anywhere]">{notice}</p>}
         </div>
         {actions !== undefined && <div data-actions className="pointer-events-auto relative -my-1 -mr-1.5 flex min-w-16 shrink-0 items-center justify-end pointer-coarse:min-w-22 max-sm:empty:hidden">{actions}</div>}
       </div>
