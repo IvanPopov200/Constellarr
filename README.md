@@ -284,7 +284,9 @@ downloading. Windows use the saved timezone, support overnight periods, and may
 not overlap; an unnamed window is called "Window 2" and so on by its current position, and
 a new one starts where the last one ends. Setting a cap applies it from that moment,
 without a burst saved up while downloads were unlimited, and an idle cap saves at most
-one second of its rate for the next download. A global pause takes precedence; resuming returns to the schedule
+one second of its rate for the next download. A Usenet job's `bytesPerSecond` is
+its network speed over the last few seconds, counted as the cap lets bytes through,
+so the queue never shows whole finished segments as a burst past the cap. A global pause takes precedence; resuming returns to the schedule
 and keeps individually paused jobs stopped. Completed torrents can continue
 seeding under their separate upload and seeding limits.
 

@@ -312,7 +312,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const movieList = movies.data ?? []
   const seriesList = series.data ?? []
   const transfers: Transfer[] = [
-    ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, fallback: '#usenet' })),
+    ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, rate: job.bytesPerSecond, fallback: '#usenet' })),
     ...(torrents ?? []).filter((torrent) => activeTorrent.has(torrent.status)).map((torrent) => ({ id: `torrent-${torrent.id}`, release: torrent.title || torrent.name, status: torrent.status, done: torrent.bytesDone, total: torrent.bytesTotal, rate: torrent.downloadRate, fallback: '#torrents' })),
   ]
 

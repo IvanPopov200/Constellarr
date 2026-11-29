@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,22 @@ func TestDownloadThrottlesAggregateRate(t *testing.T) {
 	}
 	if elapsed > 10*time.Second {
 		t.Fatalf("capped download took %s", elapsed)
+	}
+}
+
+// Whole segments finish in bursts under a cap; the reported speed must follow the cap instead.
+func TestDownloadReportsSpeedWithinTheCap(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+	articles, nzb, _ := throttleFixture(t, "speed.mkv", 200<<10, 8)
+	cfg := testConfig(newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles), 2)
+	cfg.Limiter = rate.NewLimiter(rate.Limit(400<<10), 16<<10)
+	var speeds []int64
+	if _, err := Download(context.Background(), nzb, t.TempDir(), cfg, func(p Progress) { speeds = append(speeds, p.BytesPerSecond) }); err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	if fastest := slices.Max(speeds); fastest < 200<<10 || fastest > 480<<10 {
+		t.Fatalf("reported speeds %v under a 400 KiB/s cap", speeds)
 	}
 }
 

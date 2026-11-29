@@ -31,41 +31,6 @@ const stages: Record<JobStatus, { label: string; tone: Tone }> = {
 const processing: JobStatus[] = ['verifying', 'repairing', 'extracting']
 const historyPage = 10
 
-type RateTracker = {
-  jobs: Job[] | null
-  seen: Record<string, { bytes: number; at: number; idle: number }>
-  rates: Record<string, number>
-}
-
-// The API reports no speed, so derive it from how far bytes moved between server updates.
-function trackRates(previous: RateTracker, jobs: Job[] | null): RateTracker {
-  const seen: RateTracker['seen'] = {}
-  const rates: RateTracker['rates'] = {}
-  for (const job of jobs ?? []) {
-    const at = Date.parse(job.updatedAt)
-    const before = previous.seen[job.id]
-    const known = previous.rates[job.id]
-    const unchanged = before !== undefined && at === before.at
-    const advanced = before !== undefined && at > before.at && job.bytesDone >= before.bytes
-    const idle = unchanged ? before.idle + 1 : 0
-    seen[job.id] = unchanged ? { ...before, idle } : { bytes: job.bytesDone, at, idle: 0 }
-    if (job.status !== 'downloading') continue
-    if (advanced) {
-      const instant = (job.bytesDone - before.bytes) / ((at - before.at) / 1000)
-      rates[job.id] = known === undefined ? instant : known * 0.6 + instant * 0.4
-    } else if (known !== undefined && idle < 3) {
-      rates[job.id] = known
-    }
-  }
-  return { jobs, seen, rates }
-}
-
-function useTransferRates(jobs: Job[] | null) {
-  const [tracker, setTracker] = useState<RateTracker>({ jobs: null, seen: {}, rates: {} })
-  if (tracker.jobs !== jobs) setTracker(trackRates(tracker, jobs))
-  return tracker.rates
-}
-
 function jobPercent(job: Job) {
   if (job.status === 'completed') return 100
   if (job.bytesTotal > 0) return Math.min(100, Math.floor((job.bytesDone / job.bytesTotal) * 100))
@@ -88,12 +53,13 @@ function linkLabel(link: JobLink) {
   return `${link.title} · ${code}`
 }
 
-function UsenetRow({ job, rate, held, canWrite, inHistory, actions }: { job: Job; rate?: number; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
+function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
   const [pending, run] = useRowAction(job.id)
   const active = isActiveJob(job)
   const working = processing.includes(job.status)
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
+  const rate = job.bytesPerSecond
   const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
   const stage = waiting
     ? { label: 'Held', tone: 'muted' as const }
@@ -254,11 +220,10 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   }
   const { can } = useAuth()
   const canWrite = can(accessPermissions.downloadsWrite)
-  const rates = useTransferRates(jobs)
   const effective = usePolicy().snapshot?.effective
   const held = !effective?.paused ? '' : effective.held ? 'waiting for disk space' : 'downloads are paused'
   const actions = { onRetry, onPause, onResume, onCancel }
-  const row = (job: Job, inHistory?: boolean) => <UsenetRow key={job.id} job={job} rate={rates[job.id]} held={held} canWrite={canWrite} inHistory={inHistory} actions={actions} />
+  const row = (job: Job, inHistory?: boolean) => <UsenetRow key={job.id} job={job} held={held} canWrite={canWrite} inHistory={inHistory} actions={actions} />
 
   const emptyLink = emptyAction && can(accessPermissions.libraryRead) && (
     <Button asChild size="sm" variant="outline">
@@ -299,7 +264,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
       setLoadingOlder(false)
     }
   }
-  const totalRate = Object.values(rates).reduce((sum, rate) => sum + rate, 0)
+  const totalRate = usenet.reduce((sum, job) => sum + job.bytesPerSecond, 0)
 
   return (
     <div className="flex flex-col gap-8">

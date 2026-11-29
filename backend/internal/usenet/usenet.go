@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -55,6 +56,8 @@ type Progress struct {
 	CompletedSegments int
 	TotalSegments     int
 	MissingSegments   int
+	// BytesPerSecond is the recent network speed of this transfer.
+	BytesPerSecond int64
 }
 
 type Result struct {
@@ -76,7 +79,7 @@ func Test(ctx context.Context, server Server) error {
 	}
 	tctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	provider := providerFor(server, nil)
+	provider := providerFor(server, nil, nil)
 	provider.Factory = func(ctx context.Context) (net.Conn, error) {
 		conn, err := dial(ctx, server)
 		if err == nil {
@@ -147,7 +150,8 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 
 	jobCtx, jobCancel := context.WithCancel(ctx)
 	defer jobCancel()
-	clients, err := newClients(jobCtx, servers, cfg.Limiter)
+	speed := &meter{}
+	clients, err := newClients(jobCtx, servers, cfg.Limiter, &speed.paid)
 	if err != nil {
 		return Result{}, err
 	}
@@ -184,7 +188,25 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		damagedErr error
 		fatal      error
 	)
-	for res := range resultCh {
+	// Finished segments are too coarse to time a transfer under a low cap, so the speed comes from the bytes the limiter let through.
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+transfer:
+	for {
+		var res segmentResult
+		select {
+		case <-ticker.C:
+			if bytes := speed.rate(time.Now()); bytes != state.speed {
+				state.speed = bytes
+				emit(onProgress, state.snapshot())
+			}
+			continue
+		case result, ok := <-resultCh:
+			if !ok {
+				break transfer
+			}
+			res = result
+		}
 		st := states[res.task.file]
 		if res.err != nil {
 			if res.hard {
@@ -288,10 +310,10 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 }
 
 // newClients gives each server its own lazy single-provider pool so priority order is enforced here.
-func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter) ([]*nntppool.Client, error) {
+func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter, paid *atomic.Int64) ([]*nntppool.Client, error) {
 	clients := make([]*nntppool.Client, 0, len(servers))
 	for _, server := range servers {
-		client, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter)}, nntppool.WithStatProbe(false))
+		client, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter, paid)}, nntppool.WithStatProbe(false))
 		if err != nil {
 			closeClients(clients)
 			return nil, fmt.Errorf("usenet: %w", err)
@@ -307,7 +329,7 @@ func closeClients(clients []*nntppool.Client) {
 	}
 }
 
-func providerFor(server Server, limiter *rate.Limiter) nntppool.Provider {
+func providerFor(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntppool.Provider {
 	provider := nntppool.Provider{
 		Name:           server.Host,
 		Host:           net.JoinHostPort(server.Host, strconv.Itoa(server.Port)),
@@ -324,19 +346,21 @@ func providerFor(server Server, limiter *rate.Limiter) nntppool.Provider {
 	if limiter != nil {
 		// Queue and token waits use no short wall-clock budget; socket stalls remain bounded.
 		provider.AttemptTimeout = 365 * 24 * time.Hour
-		provider.Factory = dialFactory(server, limiter)
+		provider.Factory = dialFactory(server, limiter, paid)
 	}
 	return provider
 }
 
-// dialFactory returns a dialer, verified-TLS when enabled, that routes reads through the shared transfer limiter.
-func dialFactory(server Server, limiter *rate.Limiter) nntppool.ConnFactory {
+// dialFactory returns a dialer, verified-TLS when enabled, that routes reads through the shared transfer limiter and counts them in paid.
+func dialFactory(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntppool.ConnFactory {
 	return func(ctx context.Context) (net.Conn, error) {
 		conn, err := dial(ctx, server)
 		if err != nil {
 			return nil, err
 		}
-		return newLimitedConn(ctx, conn, limiter), nil
+		limited := newLimitedConn(ctx, conn, limiter)
+		limited.paid = paid
+		return limited, nil
 	}
 }
 
@@ -431,6 +455,7 @@ type progressState struct {
 	completed     int
 	totalSegments int
 	missing       int
+	speed         int64
 }
 
 func (p *progressState) snapshot() Progress {
@@ -440,6 +465,7 @@ func (p *progressState) snapshot() Progress {
 		CompletedSegments: p.completed,
 		TotalSegments:     p.totalSegments,
 		MissingSegments:   p.missing,
+		BytesPerSecond:    p.speed,
 	}
 }
 

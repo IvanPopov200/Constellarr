@@ -30,7 +30,7 @@ func dbError(op string, cause error) error {
 }
 
 const jobColumns = `id, release_id, title, protocol, status, pause_reason, bytes_done, bytes_total, segments_done, ` +
-	`segments_total, missing_segments, error, files, created_at, updated_at, finished_at`
+	`segments_total, missing_segments, error, files, created_at, updated_at, finished_at, bytes_per_second`
 
 // activeStatuses are the states a running worker may write through; anything else owns the row.
 const activeStatuses = `('downloading', 'verifying', 'repairing', 'extracting')`
@@ -47,11 +47,15 @@ func scanJob(row rowScanner, extra ...any) (Job, error) {
 	dest := []any{
 		&job.ID, &job.ReleaseID, &job.Title, &job.Protocol, &job.Status, &job.PauseReason, &job.BytesDone, &job.BytesTotal,
 		&job.SegmentsDone, &job.SegmentsTotal, &job.MissingSegments, &job.Error, &rawJSON,
-		&job.CreatedAt, &job.UpdatedAt, &job.FinishedAt,
+		&job.CreatedAt, &job.UpdatedAt, &job.FinishedAt, &job.BytesPerSecond,
 	}
 	dest = append(dest, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return Job{}, err
+	}
+	// The last measured speed means nothing once the transfer stops.
+	if job.Status != statusDownloading {
+		job.BytesPerSecond = 0
 	}
 	job.Files = make([]OutputFile, 0)
 	if len(rawJSON) > 0 {
@@ -232,10 +236,10 @@ func (m *Manager) requeueInterrupted(ctx context.Context, q querier) error {
 func (m *Manager) saveProgress(ctx context.Context, q querier, id string, progress usenet.Progress) error {
 	tag, err := q.Exec(ctx,
 		`UPDATE downloads SET bytes_done = $2, bytes_total = $3, segments_done = $4,
-		 segments_total = $5, missing_segments = $6, updated_at = now()
+		 segments_total = $5, missing_segments = $6, bytes_per_second = $7, updated_at = now()
 		 WHERE id = $1 AND status IN `+activeStatuses,
 		id, progress.DownloadedBytes, progress.TotalBytes, progress.CompletedSegments,
-		progress.TotalSegments, progress.MissingSegments)
+		progress.TotalSegments, progress.MissingSegments, progress.BytesPerSecond)
 	if err != nil {
 		return dbError("save download progress", err)
 	}

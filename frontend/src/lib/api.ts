@@ -86,6 +86,8 @@ export type Job = {
   segmentsDone: number
   segmentsTotal: number
   missingSegments: number
+  // Recent network speed while downloading, measured where the speed cap applies; zero otherwise.
+  bytesPerSecond: number
   createdAt: string
   updatedAt: string
   finishedAt?: string
