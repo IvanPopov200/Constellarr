@@ -177,12 +177,14 @@ type Acquisition struct {
 }
 
 type History struct {
-	ID        int64     `json:"id"`
-	AlbumID   string    `json:"albumId"`
-	ArtistID  string    `json:"artistId"`
-	Type      string    `json:"type"`
-	Message   string    `json:"message"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID         int64     `json:"id"`
+	AlbumID    string    `json:"albumId"`
+	ArtistID   string    `json:"artistId"`
+	AlbumTitle string    `json:"albumTitle"`
+	ArtistName string    `json:"artistName"`
+	Type       string    `json:"type"`
+	Message    string    `json:"message"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type CalendarEntry struct {

@@ -713,7 +713,7 @@ func (s *Store) ArtistHistory(ctx context.Context, artistID string) ([]History, 
 		return nil, ErrNotFound
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, album_id, artist_id, type, message, created_at FROM music_history
+		`SELECT id, album_id, artist_id, album_title, artist_name, type, message, created_at FROM music_history
 		 WHERE artist_id = $1 ORDER BY id DESC LIMIT $2`, artistID, historyLimit)
 	if err != nil {
 		return nil, dbError("load music history", err)
@@ -722,7 +722,7 @@ func (s *Store) ArtistHistory(ctx context.Context, artistID string) ([]History, 
 	history := make([]History, 0, 16)
 	for rows.Next() {
 		var event History
-		if err := rows.Scan(&event.ID, &event.AlbumID, &event.ArtistID, &event.Type, &event.Message, &event.CreatedAt); err != nil {
+		if err := rows.Scan(&event.ID, &event.AlbumID, &event.ArtistID, &event.AlbumTitle, &event.ArtistName, &event.Type, &event.Message, &event.CreatedAt); err != nil {
 			return nil, dbError("load music history", err)
 		}
 		history = append(history, event)
@@ -792,7 +792,7 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 
 // History returns one album's events, or the newest events across all albums for a blank ID.
 func (s *Store) History(ctx context.Context, albumID string) ([]History, error) {
-	query := `SELECT id, album_id, artist_id, type, message, created_at FROM music_history ORDER BY id DESC LIMIT $1`
+	query := `SELECT id, album_id, artist_id, album_title, artist_name, type, message, created_at FROM music_history ORDER BY id DESC LIMIT $1`
 	args := []any{historyLimit}
 	if albumID != "" {
 		if !validID(albumID) {
@@ -805,7 +805,7 @@ func (s *Store) History(ctx context.Context, albumID string) ([]History, error) 
 		if !exists {
 			return nil, ErrNotFound
 		}
-		query = `SELECT id, album_id, artist_id, type, message, created_at FROM music_history
+		query = `SELECT id, album_id, artist_id, album_title, artist_name, type, message, created_at FROM music_history
 		 WHERE album_id = $1 ORDER BY id DESC LIMIT $2`
 		args = []any{albumID, historyLimit}
 	}
@@ -817,7 +817,7 @@ func (s *Store) History(ctx context.Context, albumID string) ([]History, error) 
 	history := make([]History, 0, 16)
 	for rows.Next() {
 		var event History
-		if err := rows.Scan(&event.ID, &event.AlbumID, &event.ArtistID, &event.Type, &event.Message, &event.CreatedAt); err != nil {
+		if err := rows.Scan(&event.ID, &event.AlbumID, &event.ArtistID, &event.AlbumTitle, &event.ArtistName, &event.Type, &event.Message, &event.CreatedAt); err != nil {
 			return nil, dbError("load music history", err)
 		}
 		history = append(history, event)
@@ -827,7 +827,11 @@ func (s *Store) History(ctx context.Context, albumID string) ([]History, error) 
 
 func (s *Store) Event(ctx context.Context, albumID, artistID, kind, message string) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO music_history (album_id, artist_id, type, message) VALUES ($1, $2, $3, $4)`,
+		`INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
+		 SELECT $1, $2, coalesce(al.title, ''), coalesce(ar.name, ''), $3, $4
+		 FROM (SELECT 1) one
+		 LEFT JOIN music_albums al ON al.id = $1
+		 LEFT JOIN music_artists ar ON ar.id = coalesce(nullif($2, ''), al.artist_id)`,
 		truncate(albumID, maxIDBytes), truncate(artistID, maxIDBytes), truncate(kind, 64), truncate(message, maxTextRunes))
 	return wrapDB("save music event", err)
 }

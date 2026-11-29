@@ -151,6 +151,8 @@ export type HistoryEntry = {
   id: number
   albumId: string
   artistId: string
+  albumTitle: string
+  artistName: string
   type: string
   message: string
   createdAt: string

@@ -57,7 +57,7 @@ when a provider is not configured.
 | POST | `/music/albums/{id}/rename` | `{preview}` renders or applies the naming templates |
 | GET | `/music/albums/{id}/history` | Album events |
 | GET | `/music/albums/{id}/cover` | The imported cover file, else a Cover Art Archive image cached for 30 days under the download directory (a miss is remembered for a day); `?w=` returns a cached thumbnail as for movie posters |
-| GET | `/music/history` | Newest events across the library |
+| GET | `/music/history` | Newest events across the library; each keeps the `albumTitle` and `artistName` it was written with, and removals are logged as `removed` |
 | GET | `/music/discover?q=&page=` | MusicBrainz artist and album search |
 | GET | `/music/search?q=&albumId=` | Manual release search; `albumId` applies the album profile and duplicate checks |
 | GET | `/music/wanted` | Monitored albums missing files or below cutoff |

@@ -838,6 +838,8 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 			}
 		}
 	}
+	// Written first so the event still finds the name it keeps.
+	_ = s.Store.Event(ctx, "", id, "removed", removedMessage("artist", deleteFiles))
 	return s.Store.DeleteArtist(ctx, id)
 }
 
@@ -1079,7 +1081,15 @@ func (s *Service) RemoveAlbum(ctx context.Context, id string, deleteFiles bool) 
 			return err
 		}
 	}
+	_ = s.Store.Event(ctx, id, album.ArtistID, "removed", removedMessage("album", deleteFiles))
 	return s.Store.DeleteAlbum(ctx, id)
+}
+
+func removedMessage(kind string, deleteFiles bool) string {
+	if deleteFiles {
+		return "Removed " + kind + " and recycled its files"
+	}
+	return "Removed " + kind
 }
 
 // Discover searches MusicBrainz for artists and albums.
