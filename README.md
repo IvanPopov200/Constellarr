@@ -67,9 +67,9 @@ release title, the higher one is kept and its NZB is fetched from that indexer.
 A failing indexer never fails a search: the response comes from the others, and
 an `X-Indexer-Failures` header (URL-encoded JSON of `indexer`, `error`, and
 `until` while it is skipped) names each indexer that failed or was skipped; the
-web app shows it as a notice that stays until dismissed, with the retry time in the
-viewer's own time zone. When none answers, the error names them all and the header
-is sent with it. Errors say what to fix in plain words, such as a rejected API key,
+web app shows it as a notice, with the retry time in the viewer's own time zone,
+until it is dismissed or a later search reaches every indexer (the header is then `[]`).
+When none answers, the error names them all and the header is sent with it. Errors say what to fix in plain words, such as a rejected API key,
 a refused connection, or an untrusted certificate, without echoing the server's text.
 A release that was already downloaded keeps that download's ID whichever indexer
 lists it, so blocklists and duplicate checks still apply. HTTP 429 with `Retry-After`,
@@ -280,7 +280,8 @@ downloads. Choose to pause outside those windows for overnight-only
 downloading. Windows use the saved timezone, support overnight periods, and may
 not overlap; an unnamed window is called "Window 2" and so on by its current position, and
 a new one starts where the last one ends. Setting a cap applies it from that moment,
-without a burst saved up while downloads were unlimited. A global pause takes precedence; resuming returns to the schedule
+without a burst saved up while downloads were unlimited, and an idle cap saves at most
+one second of its rate for the next download. A global pause takes precedence; resuming returns to the schedule
 and keeps individually paused jobs stopped. Completed torrents can continue
 seeding under their separate upload and seeding limits.
 
@@ -357,6 +358,8 @@ compose.dev.yaml  Local database port override
 
 `GET /api/v1/health` reports PostgreSQL readiness; `GET /healthz` reports process
 liveness. `GET` and `PUT /api/v1/settings` read and save the indexer and news server lists;
+a `PUT` that sends back the `revision` it loaded gets HTTP 409, and saves nothing, when the lists
+changed since, so a stale tab cannot drop entries saved elsewhere;
 `POST /api/v1/sources/test` tests every saved source, or one submitted `indexer` or
 `server` without saving it.
 `/api/v1/sources`, `/releases`, and `/downloads` expose the first

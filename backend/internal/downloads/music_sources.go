@@ -20,8 +20,7 @@ func (m *Manager) RSSMusic(ctx context.Context) ([]indexer.Release, error) {
 	return m.searchIndexers(ctx, musicCategory, func(client *indexer.Client) ([]indexer.Release, error) { return client.RSSMusic(ctx) })
 }
 
-// ReportIndexerFailures names the indexers that failed or were skipped in X-Indexer-Failures, a URL-encoded JSON array.
-// A clean search sends an empty array, so clients can clear the notice an earlier search left.
+// ReportIndexerFailures names failed or skipped indexers in X-Indexer-Failures, a URL-encoded JSON array that is empty after a clean search.
 func ReportIndexerFailures(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, failures := TrackIndexerFailures(r.Context())
