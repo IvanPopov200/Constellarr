@@ -98,7 +98,7 @@ func ensureRoots(roots []RootFolder) error {
 			return fmt.Errorf("%w: music root folders must be absolute paths", ErrInvalid)
 		}
 		if err := os.MkdirAll(path, 0o755); err != nil {
-			return fmt.Errorf("%w: the music root folder could not be created", ErrInvalid)
+			return fmt.Errorf("%w: music folder %q could not be created; check that the server can write there", ErrInvalid, path)
 		}
 	}
 	return nil

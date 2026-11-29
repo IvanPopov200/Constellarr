@@ -92,10 +92,16 @@ export function need(value: number | null, message: string, field: string, [min,
   return value
 }
 
-// Root folder rows have ids "<list>-<index>"; an empty list points at its add button.
-function needPaths(folders: { path: string }[], library: string, list: string) {
+// Root folder rows have ids "<list>-<index>"; an empty row, or one the server names in quotes, gets the error.
+async function saveFolders<T>(folders: { path: string }[], library: string, list: string, save: () => Promise<T>) {
   const empty = folders.findIndex(folder => !folder.path.trim())
   if (empty >= 0) throw new FieldError(`Enter a path for each ${library} folder, or remove the empty row.`, `${list}-${empty}`)
+  try {
+    return await save()
+  } catch (cause) {
+    const named = folders.findIndex(folder => errorMessage(cause).includes(JSON.stringify(folder.path.trim())))
+    throw named >= 0 ? new FieldError(errorMessage(cause), `${list}-${named}`) : cause
+  }
 }
 
 function reveal(id: string) {
@@ -200,14 +206,13 @@ export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   load: signal => moviesApi.config(signal),
   toDraft: config => ({ ...config, metadataAPIKey: '', jellyfinAPIKey: '' }),
   save: async draft => {
-    needPaths(draft.rootFolders, 'movie', 'movie-folders')
-    const config = await moviesApi.saveConfig({
+    const config = await saveFolders(draft.rootFolders, 'movie', 'movie-folders', () => moviesApi.saveConfig({
       ...draft,
       pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.', 'movie-poll'),
       searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.', 'movie-search'),
       metadataAPIKey: draft.metadataAPIKey.trim() || undefined,
       jellyfinAPIKey: draft.jellyfinAPIKey.trim() || undefined,
-    })
+    }))
     window.dispatchEvent(new Event('movies-changed'))
     return config
   },
@@ -219,12 +224,11 @@ export const tvSpec: ResourceSpec<TvConfig, TvDraft> = {
   load: signal => tvApi.config(signal),
   toDraft: config => config,
   save: async draft => {
-    needPaths(draft.rootFolders, 'TV', 'tv-folders')
-    const config = await tvApi.saveConfig({
+    const config = await saveFolders(draft.rootFolders, 'TV', 'tv-folders', () => tvApi.saveConfig({
       ...draft,
       pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for TV.', 'tv-poll'),
       searchHours: need(draft.searchHours, 'Enter how often to search for missing episodes.', 'tv-search'),
-    })
+    }))
     window.dispatchEvent(new Event('tv-changed'))
     return config
   },
@@ -236,9 +240,9 @@ export const musicSpec: ResourceSpec<MusicConfig, MusicDraft> = {
   load: signal => musicApi.config(signal),
   toDraft: config => config,
   save: draft => {
-    needPaths(draft.rootFolders, 'music', 'music-folders')
     if (draft.rootFolders.length === 0) throw new FieldError('Add at least one music folder.', 'music-folders-add')
-    return musicApi.saveConfig({ ...draft, musicBrainzRateMs: need(draft.musicBrainzRateMs, 'Enter the delay between MusicBrainz requests.', 'musicbrainz-rate') })
+    return saveFolders(draft.rootFolders, 'music', 'music-folders', () =>
+      musicApi.saveConfig({ ...draft, musicBrainzRateMs: need(draft.musicBrainzRateMs, 'Enter the delay between MusicBrainz requests.', 'musicbrainz-rate') }))
   },
 }
 

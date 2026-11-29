@@ -92,10 +92,10 @@ export function SecretField({ id, label, configured, value, onChange, hint, clas
 type Root = { id: string; path: string }
 
 // Editable folder paths as hairline rows; a new row takes focus and the server assigns its ID.
-// With an id, rows are "<id>-<index>" and the add button "<id>-add", so a save error can point at them; empty rows show the error.
-export function RootFolders({ id, error, title, label, folders, placeholder, addLabel = 'Add folder', empty, onChange }: {
+// With an id, rows are "<id>-<index>" and the add button "<id>-add", so a save error can point at them; empty and named rows show it.
+export function RootFolders({ id, fieldError, title, label, folders, placeholder, addLabel = 'Add folder', empty, onChange }: {
   id?: string
-  error?: string
+  fieldError?: (id: string) => string | undefined
   title?: string
   label: string
   folders: Root[]
@@ -105,6 +105,7 @@ export function RootFolders({ id, error, title, label, folders, placeholder, add
   onChange: (next: Root[]) => void
 }) {
   const added = useRef(false)
+  const error = id && fieldError?.(id)
   return (
     <fieldset className="min-w-0 space-y-2">
       {title && <legend className="mb-1.5 text-[13px] font-medium text-foreground/90">{title}</legend>}
@@ -116,7 +117,7 @@ export function RootFolders({ id, error, title, label, folders, placeholder, add
             <li key={root.id || `new-${index}`} className="group/root flex items-center focus-within:bg-foreground/[0.02]">
               <Input
                 id={id && `${id}-${index}`}
-                aria-invalid={error && !root.path.trim() ? true : undefined}
+                aria-invalid={(error && !root.path.trim()) || fieldError?.(`${id}-${index}`) ? true : undefined}
                 ref={index === folders.length - 1 ? (element) => { if (element && added.current) { added.current = false; element.focus() } } : undefined}
                 value={root.path}
                 title={root.path}

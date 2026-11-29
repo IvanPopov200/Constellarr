@@ -1470,7 +1470,7 @@ func ensureRoots(roots []RootFolder) error {
 			continue
 		}
 		if err := os.MkdirAll(path, 0o755); err != nil {
-			return fmt.Errorf("%w: root folder could not be created", ErrInvalid)
+			return fmt.Errorf("%w: movie folder %q could not be created; check that the server can write there", ErrInvalid, path)
 		}
 	}
 	return nil

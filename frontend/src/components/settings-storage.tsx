@@ -112,7 +112,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         <Loaded resource={movie} rows={4}>
           {draft => (
             <>
-              <RootFolders id="movie-folders" error={doc.fieldError('movie-folders')} title="Folders" label="Movie folder" folders={draft.rootFolders} placeholder="/media/movies" empty="No movie folders yet." onChange={rootFolders => movie.set({ rootFolders })} />
+              <RootFolders id="movie-folders" fieldError={doc.fieldError} title="Folders" label="Movie folder" folders={draft.rootFolders} placeholder="/media/movies" empty="No movie folders yet." onChange={rootFolders => movie.set({ rootFolders })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Folder name" htmlFor="movie-folder-template">
                   <Input id="movie-folder-template" spellCheck={false} value={draft.folderTemplate} placeholder="{title} ({year})" className="font-mono text-[12.5px]" onChange={event => movie.set({ folderTemplate: event.target.value })} />
@@ -135,7 +135,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         <Loaded resource={tv} rows={4}>
           {draft => (
             <>
-              <RootFolders id="tv-folders" error={doc.fieldError('tv-folders')} title="Folders" label="TV folder" folders={draft.rootFolders} placeholder="/media/tv" empty="No TV folders yet." onChange={rootFolders => tv.set({ rootFolders })} />
+              <RootFolders id="tv-folders" fieldError={doc.fieldError} title="Folders" label="TV folder" folders={draft.rootFolders} placeholder="/media/tv" empty="No TV folders yet." onChange={rootFolders => tv.set({ rootFolders })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Series folder name" htmlFor="tv-folder-template">
                   <Input id="tv-folder-template" spellCheck={false} value={draft.folderTemplate} placeholder="{title} ({year})" className="font-mono text-[12.5px]" onChange={event => tv.set({ folderTemplate: event.target.value })} />
@@ -161,7 +161,7 @@ export function StorageSettings({ canWrite }: { canWrite: boolean }) {
         <Loaded resource={music} rows={4}>
           {draft => (
             <>
-              <RootFolders id="music-folders" error={doc.fieldError('music-folders')} title="Folders" label="Music folder" folders={draft.rootFolders} placeholder="/media/music" empty="Add at least one music folder." onChange={rootFolders => music.set({ rootFolders })} />
+              <RootFolders id="music-folders" fieldError={doc.fieldError} title="Folders" label="Music folder" folders={draft.rootFolders} placeholder="/media/music" empty="Add at least one music folder." onChange={rootFolders => music.set({ rootFolders })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Album folder name" htmlFor="music-folder-template">
                   <Input id="music-folder-template" spellCheck={false} value={draft.folderTemplate} placeholder="{artist}/{album} ({year})" className="font-mono text-[12.5px]" onChange={event => music.set({ folderTemplate: event.target.value })} />

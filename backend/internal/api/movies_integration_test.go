@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -370,6 +371,17 @@ func TestMovieConfigSecretsAndMetadata(t *testing.T) {
 	assertHidden(t, raw, "synthetic-metadata-key")
 	if err := json.Unmarshal(raw, &config); err != nil || !config.MetadataConfigured || config.MetadataAPIKey != "" {
 		t.Fatalf("movie config view = %s, %v", raw, err)
+	}
+
+	// A folder the server cannot create is named, so the settings form can point at its row.
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(root, "file", "movies")
+	status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", movieConfigBody(t, fixture.URL, "", blocked), nil)
+	var failure struct{ Error string }
+	if err := json.Unmarshal(raw, &failure); status != http.StatusBadRequest || err != nil || !strings.Contains(failure.Error, strconv.Quote(blocked)) {
+		t.Fatalf("PUT movie-config with an uncreatable folder: status %d, body %s; want 400 naming the folder", status, raw)
 	}
 
 	// A blank key keeps the saved secret while the remaining fields are replaced.
