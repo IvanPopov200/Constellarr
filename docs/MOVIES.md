@@ -41,7 +41,8 @@ rebuilt when the original changes. Wider or malformed widths, and originals abov
 megapixels, get the original; at most two thumbnails are built at once.
 Library scans flag files the library already owns with `inLibrary` instead of an error,
 including hard links of catalog files under another path; a manual import of a file the
-catalog already holds, linked or byte-identical, is refused. A finished download is
+catalog already holds, linked or byte-identical, is refused. Scans, RSS, and release
+searches compare titles without accents, so `Amelie.2001` matches Amélie (2001). A finished download is
 imported as soon as the download manager reports it, and a movie's `jobId` names the
 download behind a running, paused, or failed state. Provider credentials stay on the
 server. An IMDb rating remains distinct from other rating sources; unavailable

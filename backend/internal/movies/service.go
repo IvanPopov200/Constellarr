@@ -728,7 +728,7 @@ func scanTitleKey(title string) string {
 		}
 		kept = append(kept, field)
 	}
-	return normalizeReleaseTitle(strings.Join(kept, " "))
+	return NormalizeTitle(strings.Join(kept, " "))
 }
 
 func (s *Service) blockedReleases(ctx context.Context, movieID string) (map[string]bool, error) {
@@ -1232,7 +1232,7 @@ func (s *Service) matchCatalogTitle(ctx context.Context, title string, year int)
 	}
 	var matched *Movie
 	for i := range movies {
-		if normalizeReleaseTitle(movies[i].Metadata.Title) != key || movies[i].Metadata.Year != year {
+		if NormalizeTitle(movies[i].Metadata.Title) != key || movies[i].Metadata.Year != year {
 			continue
 		}
 		if matched != nil {
@@ -1300,7 +1300,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 			byIMDb[strings.ToLower(movie.Metadata.IMDbID)] = movie.ID
 		}
 		if movie.Metadata.Title != "" && movie.Metadata.Year > 0 {
-			key := normalizeReleaseTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
+			key := NormalizeTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
 			byTitleYear[key] = append(byTitleYear[key], movie.ID)
 		}
 		for _, file := range movie.Files {

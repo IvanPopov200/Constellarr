@@ -740,8 +740,10 @@ func TestScanMatchesConservatively(t *testing.T) {
 	env.manualMovie(t, "Ambiguous Film", 2001, false)
 	unique := env.manualMovie(t, "Unique Film", 2002, true)
 	known := env.manualMovie(t, "Known Film", 2003, true)
+	accented := env.manualMovie(t, "Amélie", 2001, true)
 
 	env.writeLibraryFile(t, "Matched Film (1999) [imdb-tt1111111]/movie.mkv", "a")
+	env.writeLibraryFile(t, "Amelie (2001)/Amelie.2001.1080p.BluRay.x264-GRP.mkv", "e")
 	env.writeLibraryFile(t, "Ambiguous Film (2001)/movie.mkv", "b")
 	env.writeLibraryFile(t, "Unique Film (2002)/movie.mkv", "c")
 	knownFile := env.writeLibraryFile(t, "Known Film (2003)/movie.mkv", "d")
@@ -770,6 +772,10 @@ func TestScanMatchesConservatively(t *testing.T) {
 	}
 	if match := byPath["Unique Film (2002)/movie.mkv"]; match.MatchedMovieID != unique.ID {
 		t.Fatalf("unique candidate = %+v, want %s", match, unique.ID)
+	}
+	// Release and folder names are ASCII, so accents in the catalog title must not block a match.
+	if match := byPath["Amelie (2001)/Amelie.2001.1080p.BluRay.x264-GRP.mkv"]; match.MatchedMovieID != accented.ID {
+		t.Fatalf("ASCII name for an accented title = %+v, want %s", match, accented.ID)
 	}
 	if match := byPath["Known Film (2003)/movie.mkv"]; match.MatchedMovieID != known.ID || !match.InLibrary || match.Error != "" {
 		t.Fatalf("known file candidate = %+v, want known movie flagged as in the library", match)
