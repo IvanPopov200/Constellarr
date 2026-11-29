@@ -172,6 +172,16 @@ func (c *Controller) refreshLocked(now time.Time) {
 		applyLimiter(c.limiter, eff)
 	}
 	c.effective = eff
+	trimSavings(c.limiter, time.Now())
+}
+
+// trimSavings keeps an idle capped limiter to one second of savings; shrinking the burst instead would panic torrent reads in flight.
+func trimSavings(limiter *rate.Limiter, now time.Time) {
+	if limit := limiter.Limit(); limit != rate.Inf {
+		if excess := int(limiter.TokensAt(now) - float64(limit)); excess > 0 {
+			limiter.AllowN(now, excess)
+		}
+	}
 }
 
 // applyLimiter maps the effect onto the shared limiter; a pause keeps the last usable rate.

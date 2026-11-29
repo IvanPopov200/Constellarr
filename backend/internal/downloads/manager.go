@@ -62,23 +62,25 @@ type OutputFile struct {
 }
 
 type Job struct {
-	ID              string       `json:"id"`
-	Protocol        string       `json:"protocol"`
-	ReleaseID       string       `json:"releaseId"`
-	Title           string       `json:"title"`
-	Status          string       `json:"status"`
-	PauseReason     string       `json:"pauseReason,omitempty"`
-	BytesDone       int64        `json:"bytesDone"`
-	BytesTotal      int64        `json:"bytesTotal"`
-	SegmentsDone    int          `json:"segmentsDone"`
-	SegmentsTotal   int          `json:"segmentsTotal"`
-	MissingSegments int          `json:"missingSegments"`
-	CreatedAt       time.Time    `json:"createdAt"`
-	UpdatedAt       time.Time    `json:"updatedAt"`
-	FinishedAt      *time.Time   `json:"finishedAt,omitempty"`
-	Error           string       `json:"error,omitempty"`
-	Files           []OutputFile `json:"files"`
-	Link            *Link        `json:"link,omitempty"`
+	ID              string `json:"id"`
+	Protocol        string `json:"protocol"`
+	ReleaseID       string `json:"releaseId"`
+	Title           string `json:"title"`
+	Status          string `json:"status"`
+	PauseReason     string `json:"pauseReason,omitempty"`
+	BytesDone       int64  `json:"bytesDone"`
+	BytesTotal      int64  `json:"bytesTotal"`
+	SegmentsDone    int    `json:"segmentsDone"`
+	SegmentsTotal   int    `json:"segmentsTotal"`
+	MissingSegments int    `json:"missingSegments"`
+	// BytesPerSecond is the recent network speed while downloading, and zero otherwise.
+	BytesPerSecond int64        `json:"bytesPerSecond"`
+	CreatedAt      time.Time    `json:"createdAt"`
+	UpdatedAt      time.Time    `json:"updatedAt"`
+	FinishedAt     *time.Time   `json:"finishedAt,omitempty"`
+	Error          string       `json:"error,omitempty"`
+	Files          []OutputFile `json:"files"`
+	Link           *Link        `json:"link,omitempty"`
 	// Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
 	Replaced bool `json:"replaced,omitempty"`
 }

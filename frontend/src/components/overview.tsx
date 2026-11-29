@@ -312,7 +312,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const movieList = movies.data ?? []
   const seriesList = series.data ?? []
   const transfers: Transfer[] = [
-    ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, fallback: '#usenet' })),
+    ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, rate: job.bytesPerSecond, fallback: '#usenet' })),
     ...(torrents ?? []).filter((torrent) => activeTorrent.has(torrent.status)).map((torrent) => ({ id: `torrent-${torrent.id}`, release: torrent.title || torrent.name, status: torrent.status, done: torrent.bytesDone, total: torrent.bytesTotal, rate: torrent.downloadRate, fallback: '#torrents' })),
   ]
 
@@ -326,7 +326,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
     const another = job.link && /missing segment/.test(job.error ?? '') ? jobLinkHref(job.link) : ''
     const trailing = !can('downloads.write') ? undefined : another ? (
       <Button asChild size="sm" variant="outline">
-        <a href={another} aria-label={`Choose another release for ${title}`}>Choose release</a>
+        <a href={another} aria-label={`Choose release for ${title}`}>Choose release</a>
       </Button>
     ) : (
       <RetryButton job={job} title={title} onRetry={onRetry} />

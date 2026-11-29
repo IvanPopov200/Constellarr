@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -35,6 +37,8 @@ func (e InvalidSettingError) Is(target error) bool { return target == ErrInvalid
 type SettingsUpdate struct {
 	Indexers []Indexer
 	Servers  []usenet.Server
+	// Revision, when given, must still be the saved one, so a stale tab cannot drop entries saved elsewhere.
+	Revision *string
 }
 
 // Attach the runtime limiter only to snapshots so it cannot be persisted as a setting.
@@ -106,7 +110,11 @@ func (m *Manager) editSettings(ctx context.Context, edit func(Config) SettingsUp
 	if err := loadSettings(ctx, tx, &current); err != nil {
 		return err
 	}
-	merged, err := mergeSettings(current, edit(current))
+	update := edit(current)
+	if update.Revision != nil && *update.Revision != current.Revision {
+		return fmt.Errorf("%w: connections changed elsewhere, so nothing was saved. Load the latest settings, then make your change again", ErrConflict)
+	}
+	merged, err := mergeSettings(current, update)
 	if err != nil {
 		return err
 	}
@@ -114,7 +122,7 @@ func (m *Manager) editSettings(ctx context.Context, edit func(Config) SettingsUp
 	if err != nil {
 		return err
 	}
-	if err := saveSettings(ctx, tx, merged); err != nil {
+	if merged.Revision, err = saveSettings(ctx, tx, merged); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -262,34 +270,41 @@ func seedIndexer(cfg *Config) {
 // loadSettings replaces the bootstrap lists once settings have been saved.
 func loadSettings(ctx context.Context, q querier, cfg *Config) error {
 	var indexers, servers []byte
-	err := q.QueryRow(ctx, `SELECT indexers, servers FROM settings WHERE id`).Scan(&indexers, &servers)
+	var saved time.Time
+	err := q.QueryRow(ctx, `SELECT indexers, servers, updated_at FROM settings WHERE id`).Scan(&indexers, &servers, &saved)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return dbError("load settings", err)
 	}
-	cfg.Indexers, cfg.Usenet.Servers = nil, nil
+	cfg.Indexers, cfg.Usenet.Servers, cfg.Revision = nil, nil, revision(saved)
 	if json.Unmarshal(indexers, &cfg.Indexers) != nil || json.Unmarshal(servers, &cfg.Usenet.Servers) != nil {
 		return errors.New("downloads: saved settings are invalid")
 	}
 	return nil
 }
 
-func saveSettings(ctx context.Context, q querier, cfg Config) error {
+// saveSettings returns the new revision; clock_timestamp runs under the settings lock, so each save gets its own.
+func saveSettings(ctx context.Context, q querier, cfg Config) (string, error) {
 	indexers, err := json.Marshal(cfg.Indexers)
 	if err != nil {
-		return errors.New("downloads: settings could not be encoded")
+		return "", errors.New("downloads: settings could not be encoded")
 	}
 	servers, err := json.Marshal(cfg.Usenet.Servers)
 	if err != nil {
-		return errors.New("downloads: settings could not be encoded")
+		return "", errors.New("downloads: settings could not be encoded")
 	}
-	_, err = q.Exec(ctx, `INSERT INTO settings (id, indexers, servers) VALUES (true, $1::jsonb, $2::jsonb)
-		 ON CONFLICT (id) DO UPDATE SET indexers = EXCLUDED.indexers, servers = EXCLUDED.servers, updated_at = now()`,
-		string(indexers), string(servers))
+	var saved time.Time
+	err = q.QueryRow(ctx, `INSERT INTO settings (id, indexers, servers, updated_at) VALUES (true, $1::jsonb, $2::jsonb, clock_timestamp())
+		 ON CONFLICT (id) DO UPDATE SET indexers = EXCLUDED.indexers, servers = EXCLUDED.servers, updated_at = EXCLUDED.updated_at
+		 RETURNING updated_at`, string(indexers), string(servers)).Scan(&saved)
 	if err != nil {
-		return dbError("save settings", err)
+		return "", dbError("save settings", err)
 	}
-	return nil
+	return revision(saved), nil
+}
+
+func revision(saved time.Time) string {
+	return strconv.FormatInt(saved.UnixMicro(), 36)
 }
