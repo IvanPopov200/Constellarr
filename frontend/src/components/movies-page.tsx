@@ -115,7 +115,7 @@ export function MoviesPage() {
   useEffect(() => () => watchTimers.current.forEach((timer) => window.clearTimeout(timer)), [])
 
   // A link such as #movies?open=<id> opens that movie once the catalog has loaded.
-  const closeLink = useItemLink({
+  const { opened, close: closeLink } = useItemLink({
     route: 'movies',
     ids: useMemo(() => movies?.map((movie) => movie.id) ?? null, [movies]),
     fetch: (id) =>
@@ -194,7 +194,13 @@ export function MoviesPage() {
 
   const imported = useCallback((movie: Movie) => setMovies((list) => [movie, ...(list ?? []).filter((item) => item.id !== movie.id)]), [])
 
-  const openMovie = useCallback((id: string, detailTab: DetailTab = 'overview') => setDetail({ id, tab: detailTab, open: true, at: Date.now() }), [])
+  const openMovie = useCallback(
+    (id: string, detailTab: DetailTab = 'overview') => {
+      opened(id)
+      setDetail({ id, tab: detailTab, open: true, at: Date.now() })
+    },
+    [opened],
+  )
 
   const counts = useMemo(() => {
     const today = startOfToday()

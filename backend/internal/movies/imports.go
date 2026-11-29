@@ -430,10 +430,10 @@ func (s *Service) rejectLegacyPack(ctx context.Context, cfg Config, job download
 }
 
 func representativeCandidate(candidates []library.Candidate, jobTitle string) library.Candidate {
-	title := normalizeReleaseTitle(jobTitle)
+	title := NormalizeTitle(jobTitle)
 	best, found := library.Candidate{}, false
 	for _, candidate := range candidates {
-		name := normalizeReleaseTitle(candidate.Title)
+		name := NormalizeTitle(candidate.Title)
 		if name == "" || !strings.Contains(title, name) {
 			continue
 		}

@@ -21,6 +21,7 @@ import { SeriesDetailDialog } from '@/components/tv-detail-dialog'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { ScanDialog } from '@/components/tv-scan-dialog'
 import { useDialog } from '@/components/tv-dialog'
+import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { accessPermissions } from '@/lib/auth-api'
@@ -806,7 +807,7 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
                 onClick={() => onOpenSeries(item.id)}
                 leading={<Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" width={32} className="h-12 w-8 rounded" />}
                 title={item.metadata.title || 'Untitled'}
-                subtitle={<span className="text-destructive first-letter:uppercase">{item.error}</span>}
+                subtitle={<span className="text-destructive">{failureText(item.error)}</span>}
                 wrap
                 chevron
               />
@@ -848,7 +849,7 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
                 <ListRow
                   key={entry.id}
                   onClick={title !== undefined ? () => onOpenSeries(entry.seriesId) : undefined}
-                  title={event.item}
+                  title={event.tone === 'text-destructive' ? failureText(event.item) : event.item}
                   subtitle={
                     <>
                       <span className={event.tone}>{event.label}</span>
@@ -1021,7 +1022,7 @@ export function TVPage({ active }: { active: boolean }) {
     [loadDetails],
   )
 
-  const openSeries = useCallback(
+  const showSeries = useCallback(
     (id: string) => {
       hideDialog()
       showDetail(id)
@@ -1033,17 +1034,24 @@ export function TVPage({ active }: { active: boolean }) {
   )
 
   // #tv-shows?open=<id> opens that series once the library has loaded.
-  const closeLink = useItemLink({
+  const { opened, close: closeLink } = useItemLink({
     route: 'tv-shows',
     ids: useMemo(() => series?.map((item) => item.id) ?? null, [series]),
     fetch: async (id) => (await loadDetails([id])).length === 0,
-    open: openSeries,
+    open: showSeries,
     close: () => {
       hideDetail()
       detailIdRef.current = null
     },
     missing: () => toast('That series is no longer in the library', { tone: 'error' }),
   })
+  const openSeries = useCallback(
+    (id: string) => {
+      opened(id)
+      showSeries(id)
+    },
+    [opened, showSeries],
+  )
 
   const addSeries = useCallback(
     async (input: AddSeriesInput) => {

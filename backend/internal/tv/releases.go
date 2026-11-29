@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
@@ -31,7 +30,7 @@ func releaseEpisodes(series Series, episodes []Episode, release indexer.Release)
 		if identity.Title == "" {
 			return nil, false, fmt.Errorf("%w: the release name has no series title", ErrInvalid)
 		}
-		if series.Metadata.Title != "" && normalizeTVTitle(identity.Title) != normalizeTVTitle(series.Metadata.Title) {
+		if series.Metadata.Title != "" && movies.NormalizeTitle(identity.Title) != movies.NormalizeTitle(series.Metadata.Title) {
 			return nil, false, fmt.Errorf("%w: the release title does not match this series", ErrInvalid)
 		}
 		if identity.Year > 0 && series.Metadata.Year > 0 && identity.Year != series.Metadata.Year {
@@ -120,7 +119,7 @@ func evaluateRelease(profile quality.Profile, series Series, episodes []Episode,
 }
 
 func Needed(profile quality.Profile, episode Episode) bool {
-	if !episode.Monitored || !tvAired(episode.AirDate) {
+	if !episode.Monitored || !tvAired(episode) {
 		return false
 	}
 	files := tvUsableFiles(episode.Files)
@@ -210,25 +209,15 @@ func tvAirDate(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func tvAired(airDate string) bool {
-	date, ok := tvAirDate(airDate)
+// An unknown air date is TBA, except on an episode added by hand, which someone already knows exists.
+func tvAired(episode Episode) bool {
+	date, ok := tvAirDate(episode.AirDate)
 	if !ok {
-		return false
+		return episode.Manual && episode.AirDate == ""
 	}
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	return !date.After(today)
-}
-
-// tvFutureDate is false for unknown dates; callers treat unknown separately from a future airing.
-func tvFutureDate(airDate string) bool {
-	date, ok := tvAirDate(airDate)
-	if !ok {
-		return false
-	}
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	return date.After(today)
 }
 
 func tvUpcoming(airDate string) bool {
@@ -239,15 +228,6 @@ func tvUpcoming(airDate string) bool {
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	return !date.Before(today)
-}
-
-func normalizeTVTitle(title string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return unicode.ToLower(r)
-		}
-		return -1
-	}, title)
 }
 
 func tvFindRelease(releases []indexer.Release, releaseID string) (indexer.Release, bool) {

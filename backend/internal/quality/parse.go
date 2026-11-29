@@ -163,6 +163,11 @@ func qualityID(resolution int, source string) string {
 		if resolution == 2160 || resolution == 1080 || resolution == 720 {
 			return "Remux-" + strconv.Itoa(resolution) + "p"
 		}
+	case "":
+		// Like Radarr and Sonarr, a known resolution without a source counts as the lowest quality at that resolution.
+		if resolution != 0 {
+			return "HDTV-" + strconv.Itoa(resolution) + "p"
+		}
 	case "Bluray", "WEB", "HDTV":
 		if resolution != 0 {
 			return source + "-" + strconv.Itoa(resolution) + "p"

@@ -902,6 +902,7 @@ type storedEpisode struct {
 	AirDate      string        `json:"airDate"`
 	Rating       *float64      `json:"rating"`
 	TVmazeID     int           `json:"tvmazeId,omitempty"`
+	Manual       bool          `json:"manual,omitempty"`
 	Monitored    bool          `json:"monitored"`
 	Files        []movies.File `json:"files"`
 	LastSearchAt *time.Time    `json:"lastSearchAt"`
@@ -917,6 +918,7 @@ func storedEpisodeOf(episode Episode) storedEpisode {
 		AirDate:      episode.AirDate,
 		Rating:       episode.Rating,
 		TVmazeID:     episode.TVmazeID,
+		Manual:       episode.Manual,
 		Monitored:    episode.Monitored,
 		Files:        episode.Files,
 		LastSearchAt: episode.LastSearchAt,
@@ -984,6 +986,7 @@ func scanEpisode(row rowScanner) (Episode, error) {
 	episode.AirDate = stored.AirDate
 	episode.Rating = stored.Rating
 	episode.TVmazeID = stored.TVmazeID
+	episode.Manual = stored.Manual
 	episode.Monitored = stored.Monitored
 	episode.Files = stored.Files
 	episode.LastSearchAt = stored.LastSearchAt
@@ -1081,12 +1084,14 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 		return Episode{}, err
 	}
 	// A season/number conflict refreshes only metadata; user state stays untouched, and an IMDb ID, rating, or TVmaze ID the source lacks is kept.
+	// An episode stays manual only while every write is manual, so one metadata lists stops being removable.
 	stored, err := scanEpisode(tx.QueryRow(ctx,
 		`INSERT INTO tv_episodes (id, series_id, season, number, data)
 		 VALUES ($1, $2, $3, $4, $5::jsonb)
 		 ON CONFLICT (series_id, season, number) DO UPDATE SET data = tv_episodes.data || jsonb_build_object(
 		     'title', EXCLUDED.data->'title',
-		     'airDate', EXCLUDED.data->'airDate') || jsonb_strip_nulls(jsonb_build_object(
+		     'airDate', EXCLUDED.data->'airDate',
+		     'manual', coalesce((tv_episodes.data->>'manual')::boolean AND (EXCLUDED.data->>'manual')::boolean, false)) || jsonb_strip_nulls(jsonb_build_object(
 		     'imdbId', NULLIF(EXCLUDED.data->>'imdbId', ''),
 		     'rating', EXCLUDED.data->'rating',
 		     'tvmazeId', EXCLUDED.data->'tvmazeId'))
@@ -1108,6 +1113,19 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 }
 
 var episodePatchFields = map[string]bool{"monitored": true, "files": true, "lastSearchAt": true, "error": true}
+
+// DeleteEpisode refuses an episode that a download still names, unless that download was imported or superseded.
+func (s *Store) DeleteEpisode(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_episodes e WHERE id = $1 AND NOT EXISTS (
+		SELECT 1 FROM tv_acquisitions a WHERE a.release->'episodeIds' ? e.id AND a.status NOT IN ('imported', 'superseded'))`, id)
+	if err != nil {
+		return dbError("delete episode", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: the episode has a download; cancel it first", ErrConflict)
+	}
+	return nil
+}
 
 func (s *Store) PatchEpisode(ctx context.Context, id string, fields map[string]any) (Episode, error) {
 	id = strings.TrimSpace(id)

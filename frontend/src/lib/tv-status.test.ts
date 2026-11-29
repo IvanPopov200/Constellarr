@@ -1,5 +1,5 @@
 import type { Episode, Series } from './tv-api.ts'
-import { episodeState, seriesStateKey } from '../components/tv-shared.ts'
+import { episodeState, isWanted, seriesStateKey } from '../components/tv-shared.ts'
 
 // Runs with `node --test src/lib/tv-status.test.ts`; the labels must follow the server's monitoring, not just the item's own flag.
 
@@ -12,6 +12,14 @@ const aired = { id: 'e1', seriesId: 's1', imdbId: '', title: '', season: 1, numb
 // Monitoring a season of an unmonitored series wants nothing, so its episodes are not Missing.
 expectEqual(episodeState({ ...aired, monitored: true, status: 'unmonitored' } as Episode).label, 'Unmonitored', 'episode of an unmonitored series')
 expectEqual(episodeState({ ...aired, monitored: true, status: 'wanted' } as Episode).label, 'Missing', 'wanted episode')
+
+// Like the server, a hand-added episode without an air date is wanted; a metadata one is TBA.
+const undated = { ...aired, airDate: '', monitored: true, manual: true, status: 'wanted' } as Episode
+expectEqual(episodeState(undated).label, 'Missing', 'undated hand-added episode')
+expectEqual(isWanted(undated), true, 'undated hand-added episode in Wanted')
+expectEqual(episodeState({ ...undated, manual: false, status: 'missing' }).label, 'Coming soon', 'TBA metadata episode')
+expectEqual(isWanted({ ...undated, manual: false, status: 'missing' }), false, 'TBA metadata episode in Wanted')
+expectEqual(episodeState({ ...undated, airDate: '2999-01-01', status: 'missing' }).label, 'Coming soon', 'future episode')
 
 // A monitored series whose mode covers no current episode is monitored, not Unmonitored.
 const series = { monitored: true, monitorMode: 'future', status: 'unmonitored', wanted: 0, total: 10 } as Series

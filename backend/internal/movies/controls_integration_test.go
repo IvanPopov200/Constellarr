@@ -3,6 +3,7 @@ package movies_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,5 +87,32 @@ func TestPausedMovieDownloadBlocksOtherReleases(t *testing.T) {
 	if _, err := env.service.Grab(ctx, movie.ID, "blocked-release-a", false); !errors.Is(err, movies.ErrConflict) ||
 		!strings.Contains(err.Error(), "this release is already being processed") {
 		t.Fatalf("grabbing the paused release = %v, want a paused conflict", err)
+	}
+}
+
+// A running transfer reports its percentage so the movie can read "Downloading 42%"; a queued one has none yet.
+func TestDownloadingMovieReportsProgress(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	for _, job := range []struct {
+		status string
+		want   string
+	}{{"downloading", "42"}, {"queued", "none"}} {
+		movie := env.manualMovie(t, "Progress Film "+job.status, 2019, true)
+		if _, err := env.pool.Exec(ctx,
+			`INSERT INTO downloads (id, release_id, title, nzb, status, bytes_done, bytes_total) VALUES ($1, $1, 'Progress Film 2019 1080p WEB-DL', '\x00'::bytea, $2, 42, 100)`, "job-"+job.status, job.status); err != nil {
+			t.Fatalf("insert %s download: %v", job.status, err)
+		}
+		if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: "job-" + job.status, ReleaseID: "job-" + job.status, Status: "queued"}); err != nil {
+			t.Fatalf("SaveAcquisition: %v", err)
+		}
+		got := statusOf(t, env, movie.ID)
+		progress := "none"
+		if got.Progress != nil {
+			progress = strconv.Itoa(*got.Progress)
+		}
+		if got.Status != "downloading" || progress != job.want {
+			t.Fatalf("%s job: movie = %q with progress %s, want downloading with %s", job.status, got.Status, progress, job.want)
+		}
 	}
 }

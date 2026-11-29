@@ -117,7 +117,9 @@ monitored when the approval asks for monitoring) or,
 after five failed attempts, returns the request to `pending` with the reason. A
 successful approval queues one monitor/search pass in the owning module, and the
 background pass maps the library item's state onto `delivery` (phase, job progress,
-episode counts, sanitized error) until the media is `available`.
+episode counts, sanitized error) until the media is `available`. When the item is
+removed, `delivery` reads `removed`; once the same title is added again, the request
+follows its new library ID.
 
 ## Calendar API
 

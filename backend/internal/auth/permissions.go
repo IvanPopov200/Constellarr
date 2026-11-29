@@ -211,6 +211,7 @@ var routeRules = []routeRule{
 		"/api/v1/tv/sync",
 		"/api/v1/tv/{id}",
 		"/api/v1/tv/{id}/episodes",
+		"/api/v1/tv/{id}/episodes/{episodeId}",
 		"/api/v1/tv/{id}/grab",
 		"/api/v1/tv/{id}/monitor",
 		"/api/v1/tv/{id}/refresh",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Status, Tone } from '@/components/ui/status'
 import { errorMessage } from '@/lib/api'
 import type { Movie, MovieFile, MovieProfile } from '@/lib/movies-api'
+import { sentence } from '@/components/torrents-shared'
 import { routeOf } from '@/lib/navigation'
 
 export function strings(value: string[] | null | undefined) {
@@ -17,6 +18,13 @@ export function splitList(value: string) {
 
 export function pluralize(count: number, singular: string, plural = `${singular}s`) {
   return `${count.toLocaleString()} ${count === 1 ? singular : plural}`
+}
+
+// When every release is held back for one reason, such as a file that meets the cutoff, say that instead.
+export function rejectedSummary(rejected: { decision: { reasons?: string[] | null } }[]) {
+  const shared = strings(rejected[0]?.decision.reasons).find((reason) => rejected.every((release) => strings(release.decision.reasons).includes(reason)))
+  const count = pluralize(rejected.length, 'release')
+  return shared ? `${sentence(shared)}, so none of the ${count} is chosen automatically.` : `None of the ${count} meet the quality profile.`
 }
 
 // The server's IMDb ID rule: tt and 7 to 12 digits.
@@ -152,6 +160,7 @@ const stateTones: Record<MovieState, Tone> = {
 export function stateLabel(movie: Movie, state = movieState(movie)) {
   const released = releasedTimestamp(movie)
   if (state === 'soon' && released !== null && released >= startOfToday()) return `Coming ${formatDate(released, { month: 'short', day: 'numeric' })}`
+  if (state === 'downloading' && movie.progress !== undefined) return `Downloading ${movie.progress}%`
   return stateLabels[state]
 }
 

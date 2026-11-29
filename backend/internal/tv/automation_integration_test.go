@@ -177,10 +177,11 @@ func TestTVAutomationSkipsFutureUnknownAndUnmonitored(t *testing.T) {
 	}
 }
 
+// addEpisodeWithAirDate stores a metadata episode, not one added by hand.
 func (e *tvEnv) addEpisodeWithAirDate(t *testing.T, seriesID string, season, number int, airDate string) tv.Episode {
 	t.Helper()
-	episode, err := e.service.AddEpisode(context.Background(), seriesID, tv.Episode{
-		Title: fmt.Sprintf("Episode %d", number), Season: season, Number: number,
+	episode, err := e.service.Store.UpsertEpisode(context.Background(), tv.Episode{
+		SeriesID: seriesID, Title: fmt.Sprintf("Episode %d", number), Season: season, Number: number,
 		AirDate: airDate, Monitored: true,
 	})
 	if err != nil {

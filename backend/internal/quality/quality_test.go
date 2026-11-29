@@ -76,7 +76,8 @@ func TestParseMalformedAndAmbiguousTitles(t *testing.T) {
 		{"", "", 0},
 		{"Movie 2019 1920x1080 x264", "", 0},
 		{"Movie.2019.1080p.720p.BluRay.x264", "Bluray-1080p", 1080},
-		{"Movie.2019.1080p.x264", "", 1080},
+		{"Movie.2019.1080p.x264", "HDTV-1080p", 1080},
+		{"big buck bunny 480p h264", "HDTV-480p", 480},
 		{"Movie.2019.HDTV.XviD", "SD", 480},
 		{"Movie.2019.HDCAM.x264", "CAM", 0},
 		{"Movie.2019.2160p.CAM", "CAM", 2160},
@@ -362,7 +363,7 @@ func TestEvaluateRejectsUnknownQualities(t *testing.T) {
 		title  string
 		reason string
 	}{
-		{"Movie.2019.1080p.x264-GROUP", "unknown"},
+		{"Movie.2019.x264-GROUP", "unknown"},
 		{"Movie.2019.HDCAM-GROUP", "never selected"},
 		{"Movie.2019.2160p.TS-GROUP", "never selected"},
 	}
@@ -374,6 +375,20 @@ func TestEvaluateRejectsUnknownQualities(t *testing.T) {
 		if !hasReason(decision, tc.reason) {
 			t.Fatalf("%q lacks reason %q: %v", tc.title, tc.reason, decision.Reasons)
 		}
+	}
+}
+
+func TestEvaluateResolutionWithoutSource(t *testing.T) {
+	profiles := map[string]quality.Profile{}
+	for _, profile := range quality.Defaults() {
+		profiles[profile.ID] = profile
+	}
+	if decision := quality.Evaluate(profiles["any"], "Big.Buck.Bunny.2008.1080p.x264-60fps", 454<<20, nil); !decision.Allowed {
+		t.Fatalf("Any profile rejected a 1080p release without a source: %v", decision.Reasons)
+	}
+	current := quality.Parse("Movie.2008.1080p.x264-GRP").Quality
+	if decision := quality.Evaluate(profiles["hd"], "Movie.2008.720p.WEB-DL-GRP", 0, &quality.Current{Quality: current}); decision.Allowed {
+		t.Fatalf("WEB-720p replaced a %s file: %+v", current, decision)
 	}
 }
 

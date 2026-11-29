@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -288,15 +290,16 @@ func rssMatches(movie Movie, release indexer.Release) bool {
 	if movie.Metadata.Year <= 0 {
 		return false
 	}
-	prefix := normalizeReleaseTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
-	return strings.HasPrefix(normalizeReleaseTitle(release.Title), prefix)
+	prefix := NormalizeTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
+	return strings.HasPrefix(NormalizeTitle(release.Title), prefix)
 }
 
-func normalizeReleaseTitle(title string) string {
+// NormalizeTitle keeps lower-case letters and digits, folding accents because release names are ASCII.
+func NormalizeTitle(title string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return unicode.ToLower(r)
 		}
 		return -1
-	}, title)
+	}, norm.NFD.String(title))
 }

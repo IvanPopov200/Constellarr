@@ -14,7 +14,7 @@ import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
 import { moviesApi, type MovieProfile, type RootFolder, type Watchlist } from '@/lib/movies-api'
 
-const blank: Watchlist = { id: '', name: '', url: '', imdbIds: [], monitor: true, profileId: '', rootId: '', intervalHours: 24, lastSyncAt: null, error: '' }
+const blank: Watchlist = { id: '', name: '', url: '', imdbIds: [], monitor: true, autoDownload: false, profileId: '', rootId: '', intervalHours: 24, lastSyncAt: null, error: '' }
 
 export function WatchlistsTab({ profiles, roots, canWrite, onCatalogChanged }: { profiles: MovieProfile[]; roots: RootFolder[]; canWrite: boolean; onCatalogChanged: () => void }) {
   const { data: lists, error, reload } = useLoad((signal) => moviesApi.watchlists(signal))
@@ -63,7 +63,7 @@ export function WatchlistsTab({ profiles, roots, canWrite, onCatalogChanged }: {
                   list.error ? (
                     <span className="text-destructive" title={list.error}>Last sync failed: {list.error}</span>
                   ) : (
-                    [pluralize(strings(list.imdbIds).length, 'title'), list.url && 'IMDb list', `every ${list.intervalHours}h`, list.lastSyncAt ? `synced ${formatAge(list.lastSyncAt)}` : 'never synced', !list.monitor && 'unmonitored'].filter(Boolean).join(' · ')
+                    [pluralize(strings(list.imdbIds).length, 'title'), list.url && 'IMDb list', `every ${list.intervalHours}h`, list.lastSyncAt ? `synced ${formatAge(list.lastSyncAt)}` : 'never synced', !list.monitor ? 'unmonitored' : list.autoDownload && 'downloads automatically'].filter(Boolean).join(' · ')
                   )
                 }
                 onClick={canWrite ? () => setEditing(list) : undefined}
@@ -113,7 +113,7 @@ function WatchlistDialog({ list, profiles, roots, onClose, onSaved }: { list: Wa
     setBusy(true)
     setError('')
     try {
-      const saved = await moviesApi.saveWatchlist({ ...list, name: draft.name.trim(), url: draft.url.trim(), imdbIds: ids, monitor: draft.monitor, profileId: draft.profileId, rootId: draft.rootId, intervalHours: draft.interval ?? 24 })
+      const saved = await moviesApi.saveWatchlist({ ...list, name: draft.name.trim(), url: draft.url.trim(), imdbIds: ids, monitor: draft.monitor, autoDownload: draft.monitor && draft.autoDownload, profileId: draft.profileId, rootId: draft.rootId, intervalHours: draft.interval ?? 24 })
       onSaved(`Saved ${saved.name}`)
     } catch (cause) {
       setError(errorMessage(cause))
@@ -175,7 +175,8 @@ function WatchlistDialog({ list, profiles, roots, onClose, onSaved }: { list: Wa
             <NumberInput id="watchlist-interval" min={1} suffix="hours" value={draft.interval} onChange={(interval) => setDraft({ ...draft, interval })} />
           </Field>
         </div>
-        <Switch id="watchlist-monitor" label="Monitor new movies" description="Movies this list adds are searched and downloaded automatically." checked={draft.monitor} onChange={(monitor) => setDraft({ ...draft, monitor })} />
+        <Switch id="watchlist-monitor" label="Monitor new movies" description="Movies this list adds wait in Wanted until you choose a release or turn on automatic downloads." checked={draft.monitor} onChange={(monitor) => setDraft({ ...draft, monitor })} />
+        <Switch id="watchlist-auto" label="Download automatically" description="Constellarr searches for and downloads the best release for each new movie." checked={draft.monitor && draft.autoDownload} disabled={!draft.monitor} onChange={(autoDownload) => setDraft({ ...draft, autoDownload })} />
         {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
         <button type="submit" hidden />
       </form>

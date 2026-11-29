@@ -65,6 +65,8 @@ type Movie struct {
 	Error        string         `json:"error"`
 	// JobID names the download behind a running, paused, or failed state, for queue actions.
 	JobID string `json:"jobId,omitempty"`
+	// Progress is the running transfer's completed percentage, absent while queued or processing.
+	Progress *int `json:"progress,omitempty"`
 }
 
 type History struct {
@@ -92,11 +94,27 @@ type Watchlist struct {
 	URL           string     `json:"url"`
 	IMDbIDs       []string   `json:"imdbIds"`
 	Monitor       bool       `json:"monitor"`
+	AutoDownload  bool       `json:"autoDownload"`
 	ProfileID     string     `json:"profileId"`
 	RootID        string     `json:"rootId"`
 	IntervalHours int        `json:"intervalHours"`
 	LastSyncAt    *time.Time `json:"lastSyncAt"`
 	Error         string     `json:"error"`
+}
+
+// WatchlistInput lets a client that predates autoDownload omit it, keeping Monitor's old meaning of downloading.
+type WatchlistInput struct {
+	Watchlist
+	AutoDownload *bool `json:"autoDownload"`
+}
+
+func (input WatchlistInput) List() Watchlist {
+	list := input.Watchlist
+	list.AutoDownload = list.Monitor
+	if input.AutoDownload != nil {
+		list.AutoDownload = *input.AutoDownload
+	}
+	return list
 }
 
 type AddInput struct {

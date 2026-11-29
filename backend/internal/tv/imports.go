@@ -273,18 +273,18 @@ func sourceIdentity(name string) (library.EpisodeIdentity, bool) {
 
 // seriesMatches requires a full normalized title match; a differing parsed title is never overridden.
 func seriesMatches(series Series, identity library.EpisodeIdentity, jobTitle string) bool {
-	key := normalizeTVTitle(series.Metadata.Title)
+	key := movies.NormalizeTitle(series.Metadata.Title)
 	if key == "" {
 		return false
 	}
 	if identity.Title != "" {
-		if normalizeTVTitle(identity.Title) != key {
+		if movies.NormalizeTitle(identity.Title) != key {
 			return false
 		}
 		return identity.Year == 0 || series.Metadata.Year == 0 || identity.Year == series.Metadata.Year
 	}
 	parsed, ok := library.ParseEpisode(jobTitle)
-	if !ok || normalizeTVTitle(parsed.Title) != key {
+	if !ok || movies.NormalizeTitle(parsed.Title) != key {
 		return false
 	}
 	return parsed.Year == 0 || series.Metadata.Year == 0 || parsed.Year == series.Metadata.Year
@@ -1149,13 +1149,13 @@ func strictSeriesMatch(seriesList []Series, title string, year int, imdbID strin
 		}
 		return Series{}, false
 	}
-	key := normalizeTVTitle(title)
+	key := movies.NormalizeTitle(title)
 	if key == "" || year <= 0 {
 		return Series{}, false
 	}
 	var matches []Series
 	for _, series := range seriesList {
-		if normalizeTVTitle(series.Metadata.Title) == key && series.Metadata.Year == year {
+		if movies.NormalizeTitle(series.Metadata.Title) == key && series.Metadata.Year == year {
 			matches = append(matches, series)
 		}
 	}
@@ -1170,8 +1170,8 @@ func seriesCandidateMatches(series Series, candidate library.TVCandidate) bool {
 	if imdbID != "" && series.Metadata.IMDbID != "" {
 		return strings.EqualFold(imdbID, series.Metadata.IMDbID)
 	}
-	key := normalizeTVTitle(series.Metadata.Title)
-	if key == "" || normalizeTVTitle(candidate.Title) != key {
+	key := movies.NormalizeTitle(series.Metadata.Title)
+	if key == "" || movies.NormalizeTitle(candidate.Title) != key {
 		return false
 	}
 	return candidate.Year == 0 || series.Metadata.Year == 0 || candidate.Year == series.Metadata.Year
@@ -1223,7 +1223,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 		if imdbID := strings.ToLower(strings.TrimSpace(series.Metadata.IMDbID)); imdbID != "" {
 			byIMDb[imdbID] = append(byIMDb[imdbID], series.ID)
 		}
-		if key := normalizeTVTitle(series.Metadata.Title); key != "" && series.Metadata.Year > 0 {
+		if key := movies.NormalizeTitle(series.Metadata.Title); key != "" && series.Metadata.Year > 0 {
 			byTitleYear[seriesYearKey(key, series.Metadata.Year)] = append(byTitleYear[seriesYearKey(key, series.Metadata.Year)], series.ID)
 		}
 	}
@@ -1247,8 +1247,8 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 				item.MatchedSeriesID = ids[0]
 			}
 		}
-		if item.MatchedSeriesID == "" && normalizeTVTitle(candidate.Title) != "" && candidate.Year > 0 {
-			if ids := byTitleYear[seriesYearKey(normalizeTVTitle(candidate.Title), candidate.Year)]; len(ids) == 1 {
+		if item.MatchedSeriesID == "" && movies.NormalizeTitle(candidate.Title) != "" && candidate.Year > 0 {
+			if ids := byTitleYear[seriesYearKey(movies.NormalizeTitle(candidate.Title), candidate.Year)]; len(ids) == 1 {
 				item.MatchedSeriesID = ids[0]
 			}
 		}
@@ -1457,7 +1457,7 @@ func (s *Service) ensureEpisodes(ctx context.Context, series Series, season int,
 		}
 		created, err := s.Store.UpsertEpisode(ctx, Episode{
 			SeriesID: series.ID, Season: season, Number: number,
-			Title: "Episode " + strconv.Itoa(number), Monitored: true,
+			Title: "Episode " + strconv.Itoa(number), Monitored: true, Manual: true,
 		})
 		if err != nil {
 			return nil, err

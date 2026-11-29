@@ -18,12 +18,17 @@ The implementation scope is:
   Upgrades below the cutoff are wanted only for monitored movies.
 - Ordered quality profiles, upgrade cutoffs, size and language limits, and scored
   release rules for codecs, audio, HDR, editions, and preferred or rejected terms.
+  A name with a resolution but no source, such as `1080p.x264`, counts as HDTV at
+  that resolution, as in Radarr; a name with neither stays unknown and is never chosen.
 - Interactive search with rejection explanations and automatic release selection.
 - Automatic imports, root folders, configurable folder/file naming, rename previews,
   cross-filesystem handling, and recoverable quality replacement.
 - Existing-library scans, manual matching, missing-file detection, and duplicate prevention.
 - Download/import history, failed-release blocking, and alternate-release recovery.
 - Bulk editing, tags, collections, and watchlist imports with scheduled synchronization.
+  A watchlist's `monitor` lists the movies it adds in Wanted; its `autoDownload` sets
+  their "Download automatically". Watchlists saved before the split keep downloading, and
+  a client that omits `autoDownload` gets the old meaning, where `monitor` also downloads.
 - Jellyfin library refresh, NFO sidecars, and webhook notifications after imports.
 
 Metadata and quality parsing are shared backend packages so TV, music, and subtitles
@@ -39,9 +44,12 @@ rebuilt when the original changes. Wider or malformed widths, and originals abov
 megapixels, get the original; at most two thumbnails are built at once.
 Library scans flag files the library already owns with `inLibrary` instead of an error,
 including hard links of catalog files under another path; a manual import of a file the
-catalog already holds, linked or byte-identical, is refused. A finished download is
+catalog already holds, linked or byte-identical, is refused. Scans, RSS, and release
+searches compare titles without accents, so `Amelie.2001` matches Amélie (2001). A finished download is
 imported as soon as the download manager reports it, and a movie's `jobId` names the
-download behind a running, paused, or failed state. Provider credentials stay on the
+download behind a running, paused, or failed state; `progress` is a running transfer's
+percentage, shown as "Downloading 42%", and is absent while the job is queued or being
+verified, repaired, or extracted. Provider credentials stay on the
 server. An IMDb rating remains distinct from other rating sources; unavailable
 values stay unknown. Saved metadata supports browsing while the provider is offline.
 

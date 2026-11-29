@@ -717,3 +717,32 @@ func TestUpgradeReopensRequestsMarkedAvailableWithoutFiles(t *testing.T) {
 		t.Fatalf("requests after upgrade = %v, %v; want %s", got, err, want)
 	}
 }
+
+// Removing and adding the title again gives it a new library ID; the request follows it instead of staying removed.
+func TestRequestFollowsReaddedLibraryItem(t *testing.T) {
+	ctx := context.Background()
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{}`,
+		callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
+		t.Fatalf("approve: status %d, body %s", status, raw)
+	}
+	library, err := env.movies.List(ctx)
+	if err != nil || len(library) != 1 {
+		t.Fatalf("library = %+v, %v", library, err)
+	}
+	if err := env.movies.Remove(ctx, library[0].ID, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	readded, err := env.movies.Add(ctx, movies.AddInput{IMDbID: "tt0133093", Monitored: true})
+	if err != nil {
+		t.Fatalf("Add again: %v", err)
+	}
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	status, raw := env.call(t, http.MethodGet, "/api/v1/requests/"+url.PathEscape(request.ID), "", callOptions{user: testApprover, canApprove: true})
+	if detail := decode[discovery.Detail](t, raw); status != http.StatusOK || detail.Request.LibraryID != readded.ID || detail.Request.Delivery.Phase == discovery.PhaseRemoved {
+		t.Fatalf("request after re-add = %+v (status %d), want it linked to %s", detail.Request, status, readded.ID)
+	}
+}

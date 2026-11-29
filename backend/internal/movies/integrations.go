@@ -248,8 +248,9 @@ func (s *Service) SyncWatchlist(ctx context.Context, id string) (int, error) {
 			problems = append(problems, imdbID+": "+err.Error())
 			continue
 		}
+		autoDownload := list.Monitor && list.AutoDownload
 		if _, err := s.Add(ctx, AddInput{
-			IMDbID: imdbID, Monitored: list.Monitor, ProfileID: list.ProfileID, RootID: list.RootID,
+			IMDbID: imdbID, Monitored: list.Monitor, AutoDownload: &autoDownload, ProfileID: list.ProfileID, RootID: list.RootID,
 		}); err != nil {
 			problems = append(problems, imdbID+": "+sanitizeMessage(Config{}, err.Error()))
 			continue

@@ -130,6 +130,7 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	movie.Files = files
 	movie.Error = ""
 	movie.JobID = ""
+	movie.Progress = nil
 	latest := latestAcquisition(acquisitions)
 	switch {
 	case latest != nil && latest.Status != "import-failed" && latest.Status != "imported":
@@ -149,6 +150,9 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 			movie.Error = truncate(firstNonEmpty(latest.Error, job.Error, "download failed"), maxTextRunes)
 		default:
 			movie.Status = "downloading"
+			if err == nil && job.Status == "downloading" {
+				movie.Progress = new(transferPercent(job))
+			}
 		}
 	case latest != nil && latest.Status == "import-failed":
 		movie.Status = "import-failed"
@@ -166,6 +170,16 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	default:
 		movie.Status = "missing"
 	}
+}
+
+func transferPercent(job downloads.Job) int {
+	switch {
+	case job.BytesTotal > 0:
+		return int(min(100, job.BytesDone*100/job.BytesTotal))
+	case job.SegmentsTotal > 0:
+		return min(100, job.SegmentsDone*100/job.SegmentsTotal)
+	}
+	return 0
 }
 
 func latestAcquisition(acquisitions []Acquisition) *Acquisition {
@@ -728,7 +742,7 @@ func scanTitleKey(title string) string {
 		}
 		kept = append(kept, field)
 	}
-	return normalizeReleaseTitle(strings.Join(kept, " "))
+	return NormalizeTitle(strings.Join(kept, " "))
 }
 
 func (s *Service) blockedReleases(ctx context.Context, movieID string) (map[string]bool, error) {
@@ -1232,7 +1246,7 @@ func (s *Service) matchCatalogTitle(ctx context.Context, title string, year int)
 	}
 	var matched *Movie
 	for i := range movies {
-		if normalizeReleaseTitle(movies[i].Metadata.Title) != key || movies[i].Metadata.Year != year {
+		if NormalizeTitle(movies[i].Metadata.Title) != key || movies[i].Metadata.Year != year {
 			continue
 		}
 		if matched != nil {
@@ -1300,7 +1314,7 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 			byIMDb[strings.ToLower(movie.Metadata.IMDbID)] = movie.ID
 		}
 		if movie.Metadata.Title != "" && movie.Metadata.Year > 0 {
-			key := normalizeReleaseTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
+			key := NormalizeTitle(movie.Metadata.Title) + strconv.Itoa(movie.Metadata.Year)
 			byTitleYear[key] = append(byTitleYear[key], movie.ID)
 		}
 		for _, file := range movie.Files {

@@ -70,6 +70,8 @@ export type Movie = {
   error: string
   // The download behind a running, paused, or failed state.
   jobId?: string
+  // The running transfer's completed percentage; absent while queued or processing.
+  progress?: number
 }
 
 export type HistoryEntry = {
@@ -142,6 +144,7 @@ export type Watchlist = {
   url: string
   imdbIds: string[] | null
   monitor: boolean
+  autoDownload: boolean
   profileId: string
   rootId: string
   intervalHours: number

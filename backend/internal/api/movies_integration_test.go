@@ -253,7 +253,8 @@ func TestMovieWatchlistAPI(t *testing.T) {
 		t.Fatalf("PUT movie-watchlist: status %d, body %s", status, raw)
 	}
 	var saved movies.Watchlist
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.ID == "" || !saved.Monitor || len(saved.IMDbIDs) != 1 {
+	// A client that predates autoDownload omits it, so Monitor keeps its old meaning of downloading.
+	if err := json.Unmarshal(raw, &saved); err != nil || saved.ID == "" || !saved.Monitor || !saved.AutoDownload || len(saved.IMDbIDs) != 1 {
 		t.Fatalf("saved watchlist = %s, %v", raw, err)
 	}
 

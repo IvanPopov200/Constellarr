@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from 'radix-ui'
-import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, XIcon } from 'lucide-react'
+import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -81,6 +81,7 @@ function EpisodeRow({
   canReadSubtitles,
   onToggle,
   onSearch,
+  onRemove,
 }: {
   seriesId: string
   episode: Episode
@@ -88,7 +89,10 @@ function EpisodeRow({
   canReadSubtitles: boolean
   onToggle: () => void
   onSearch: () => void
+  onRemove: () => Promise<unknown>
 }) {
+  const [removing, setRemoving] = useState(false)
+  const actions = useRef<HTMLButtonElement>(null)
   const file = bestFile(episode)
   const state = episodeState(episode)
   const code = episodeCode(episode)
@@ -136,6 +140,34 @@ function EpisodeRow({
             </MenuItem>
           )}
         </Menu>
+      ) : canWrite && episode.manual ? (
+        <>
+          <Menu
+            trigger={
+              <Button ref={actions} variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} title="More actions">
+                <EllipsisIcon />
+              </Button>
+            }
+          >
+            <MenuItem onSelect={onSearch}>
+              <SearchIcon />
+              Search releases
+            </MenuItem>
+            <MenuItem destructive onSelect={() => setRemoving(true)}>
+              <Trash2Icon />
+              Remove episode…
+            </MenuItem>
+          </Menu>
+          <ConfirmDialog
+            open={removing}
+            onOpenChange={setRemoving}
+            returnFocus={actions}
+            title={`Remove ${code}?`}
+            description="This episode was added by hand and has no file. You can add it again later."
+            confirmLabel="Remove"
+            onConfirm={onRemove}
+          />
+        </>
       ) : canWrite ? (
         <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${name}`} title="Search releases" onClick={onSearch}>
           <SearchIcon />
@@ -495,7 +527,7 @@ export function SeriesDetailDialog({
       <div aria-hidden="true" ref={watchHero} />
 
       <div className="space-y-10 px-5 pt-4 pb-10 sm:px-6">
-        {series.error && <ErrorNote>{series.error}</ErrorNote>}
+        {series.error && <ErrorNote>{failureText(series.error)}</ErrorNote>}
 
         <section aria-label="Episodes">
           {stored.episodes == null && episodesError ? (
@@ -535,6 +567,11 @@ export function SeriesDetailDialog({
                       canReadSubtitles={canReadSubtitles}
                       onToggle={() => void monitor([episode], !episode.monitored, { episodeIds: [episode.id] }, episodeCode(episode))}
                       onSearch={() => showRelease({ season: episode.season, episode: episode.number })}
+                      onRemove={async () => {
+                        await tvApi.removeEpisode(stored.id, episode.id)
+                        await onReload()
+                        toast(`Removed ${episodeCode(episode)}`, { tone: 'success' })
+                      }}
                     />
                   ))}
                 </Season>
