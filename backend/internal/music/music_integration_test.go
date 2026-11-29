@@ -319,18 +319,22 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	if err := env.service.RemoveAlbum(ctx, album.ID, true); err != nil {
 		t.Fatalf("RemoveAlbum: %v", err)
 	}
-	// History keeps the removed album's names and records the removal itself.
+	// A racing second removal finds nothing to delete and must not log another removal.
+	if err := env.service.Store.DeleteAlbum(ctx, album.ID, "Removed album"); !errors.Is(err, music.ErrNotFound) {
+		t.Fatalf("second delete = %v, want ErrNotFound", err)
+	}
+	// History keeps the removed album's names and records the removal itself, once.
 	history, err := env.service.Store.History(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept := map[string]bool{}
+	kept := map[string]int{}
 	for _, event := range history {
 		if event.AlbumID == album.ID && event.AlbumTitle == "Absolution" && event.ArtistName == "Muse" {
-			kept[event.Type] = true
+			kept[event.Type]++
 		}
 	}
-	if !kept["imported"] || !kept["removed"] {
+	if kept["imported"] == 0 || kept["removed"] != 1 {
 		t.Fatalf("history after removal = %+v; want the import and the removal named", history)
 	}
 	again := env.addAlbum(t, "Muse", "Absolution", true)

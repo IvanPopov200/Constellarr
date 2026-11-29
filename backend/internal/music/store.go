@@ -247,8 +247,12 @@ func (s *Store) saveArtist(ctx context.Context, q querier, artist Artist, albums
 	return saved, nil
 }
 
-func (s *Store) DeleteArtist(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM music_artists WHERE id = $1`, id)
+// DeleteArtist logs the removal in the same statement, so history never shows a removal that did not happen.
+func (s *Store) DeleteArtist(ctx context.Context, id, message string) error {
+	tag, err := s.pool.Exec(ctx,
+		`WITH gone AS (DELETE FROM music_artists WHERE id = $1 RETURNING id, name)
+		 INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
+		 SELECT '', id, '', name, 'removed', $2 FROM gone`, id, message)
 	if err != nil {
 		return dbError("delete artist", err)
 	}
@@ -488,8 +492,12 @@ func (s *Store) saveAlbum(ctx context.Context, q querier, album Album, tracks []
 	return saved, nil
 }
 
-func (s *Store) DeleteAlbum(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM music_albums WHERE id = $1`, id)
+func (s *Store) DeleteAlbum(ctx context.Context, id, message string) error {
+	tag, err := s.pool.Exec(ctx,
+		`WITH gone AS (DELETE FROM music_albums WHERE id = $1 RETURNING id, artist_id, title)
+		 INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
+		 SELECT gone.id, gone.artist_id, gone.title, coalesce(ar.name, ''), 'removed', $2
+		 FROM gone LEFT JOIN music_artists ar ON ar.id = gone.artist_id`, id, message)
 	if err != nil {
 		return dbError("delete album", err)
 	}
