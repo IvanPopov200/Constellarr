@@ -757,6 +757,14 @@ func (s *Service) MonitorArtist(ctx context.Context, id string, input MonitorInp
 	if err != nil {
 		return Artist{}, err
 	}
+	// The option covers albums already in the library, as when the artist was added; switching off leaves them as they are.
+	for _, album := range artist.Albums {
+		if input.Monitored && !album.Monitored && (option == "all" || option == "missing" && len(album.Files) == 0) {
+			if err := s.Store.PatchAlbumData(ctx, album.ID, map[string]any{"monitored": true}); err != nil {
+				return Artist{}, err
+			}
+		}
+	}
 	if option == "none" || !input.Monitored || artist.MusicBrainzID == "" {
 		return s.Artist(ctx, id)
 	}

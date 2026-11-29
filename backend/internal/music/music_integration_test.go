@@ -201,6 +201,38 @@ func (e *env) addAlbum(t *testing.T, artist, album string, monitored bool) music
 	return release
 }
 
+// Switching an artist to all or missing albums covers the albums already in the library, not only new releases.
+func TestMusicArtistMonitorOptionCoversExistingAlbums(t *testing.T) {
+	env := newEnv(t, nil, "Muse", "Absolution")
+	ctx := context.Background()
+	env.libraryConfig(t)
+	missing := env.addAlbum(t, "Muse", "Absolution", false)
+	owned, err := env.service.AddAlbum(ctx, music.AddAlbumInput{ArtistID: missing.ArtistID, Title: "Origin of Symmetry", Year: 2001})
+	if err != nil {
+		t.Fatalf("AddAlbum: %v", err)
+	}
+	if err := env.service.Store.PatchAlbumData(ctx, owned.ID, map[string]any{"monitored": false, "files": []music.File{{Path: "01 - New Born.flac"}}}); err != nil {
+		t.Fatal(err)
+	}
+	monitored := func(option string) map[string]bool {
+		artist, err := env.service.MonitorArtist(ctx, missing.ArtistID, music.MonitorInput{Monitored: true, MonitorOption: option})
+		if err != nil {
+			t.Fatalf("MonitorArtist %s: %v", option, err)
+		}
+		states := map[string]bool{}
+		for _, album := range artist.Albums {
+			states[album.Title] = album.Monitored
+		}
+		return states
+	}
+	if got := monitored("missing"); !got["Absolution"] || got["Origin of Symmetry"] {
+		t.Fatalf("missing albums = %v; want only the album without files monitored", got)
+	}
+	if got := monitored("all"); !got["Absolution"] || !got["Origin of Symmetry"] {
+		t.Fatalf("all albums = %v; want every album monitored", got)
+	}
+}
+
 func (e *env) downloadRow(t *testing.T, jobID string) (bool, string) {
 	t.Helper()
 	var adopted bool
