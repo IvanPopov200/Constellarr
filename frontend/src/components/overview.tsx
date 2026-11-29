@@ -326,7 +326,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
     const another = job.link && /missing segment/.test(job.error ?? '') ? jobLinkHref(job.link) : ''
     const trailing = !can('downloads.write') ? undefined : another ? (
       <Button asChild size="sm" variant="outline">
-        <a href={another} aria-label={`Choose another release for ${title}`}>Choose release</a>
+        <a href={another} aria-label={`Choose release for ${title}`}>Choose release</a>
       </Button>
     ) : (
       <RetryButton job={job} title={title} onRetry={onRetry} />
