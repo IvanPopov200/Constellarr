@@ -70,7 +70,7 @@ export type Movie = {
   error: string
   // The download behind a running, paused, or failed state.
   jobId?: string
-  // The running transfer's completed percentage.
+  // The running transfer's completed percentage; absent while queued or processing.
   progress?: number
 }
 

@@ -160,7 +160,7 @@ const stateTones: Record<MovieState, Tone> = {
 export function stateLabel(movie: Movie, state = movieState(movie)) {
   const released = releasedTimestamp(movie)
   if (state === 'soon' && released !== null && released >= startOfToday()) return `Coming ${formatDate(released, { month: 'short', day: 'numeric' })}`
-  if (state === 'downloading' && movie.status === 'downloading') return `Downloading ${movie.progress ?? 0}%`
+  if (state === 'downloading' && movie.progress !== undefined) return `Downloading ${movie.progress}%`
   return stateLabels[state]
 }
 

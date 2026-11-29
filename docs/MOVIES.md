@@ -47,7 +47,8 @@ catalog already holds, linked or byte-identical, is refused. Scans, RSS, and rel
 searches compare titles without accents, so `Amelie.2001` matches Amélie (2001). A finished download is
 imported as soon as the download manager reports it, and a movie's `jobId` names the
 download behind a running, paused, or failed state; `progress` is a running transfer's
-percentage, shown as "Downloading 42%". Provider credentials stay on the
+percentage, shown as "Downloading 42%", and is absent while the job is queued or being
+verified, repaired, or extracted. Provider credentials stay on the
 server. An IMDb rating remains distinct from other rating sources; unavailable
 values stay unknown. Saved metadata supports browsing while the provider is offline.
 
