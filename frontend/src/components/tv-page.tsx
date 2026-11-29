@@ -849,7 +849,7 @@ function HistoryTab({ series, onOpenSeries }: { series: Series[]; onOpenSeries: 
                 <ListRow
                   key={entry.id}
                   onClick={title !== undefined ? () => onOpenSeries(entry.seriesId) : undefined}
-                  title={event.item}
+                  title={event.tone === 'text-destructive' ? failureText(event.item) : event.item}
                   subtitle={
                     <>
                       <span className={event.tone}>{event.label}</span>
