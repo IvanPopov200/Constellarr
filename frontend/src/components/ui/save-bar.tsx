@@ -37,7 +37,7 @@ function SaveBar({
         {dirty && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-signal" />}
         {status ?? (dirty ? "You have unsaved changes." : "All changes saved.")}
       </p>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         {extra}
         {onDiscard && (
           // Keeping focus in the edited field stops its blur from moving this button between press and release.
