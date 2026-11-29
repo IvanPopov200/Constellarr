@@ -1022,7 +1022,7 @@ export function TVPage({ active }: { active: boolean }) {
     [loadDetails],
   )
 
-  const openSeries = useCallback(
+  const showSeries = useCallback(
     (id: string) => {
       hideDialog()
       showDetail(id)
@@ -1034,17 +1034,24 @@ export function TVPage({ active }: { active: boolean }) {
   )
 
   // #tv-shows?open=<id> opens that series once the library has loaded.
-  const closeLink = useItemLink({
+  const { opened, close: closeLink } = useItemLink({
     route: 'tv-shows',
     ids: useMemo(() => series?.map((item) => item.id) ?? null, [series]),
     fetch: async (id) => (await loadDetails([id])).length === 0,
-    open: openSeries,
+    open: showSeries,
     close: () => {
       hideDetail()
       detailIdRef.current = null
     },
     missing: () => toast('That series is no longer in the library', { tone: 'error' }),
   })
+  const openSeries = useCallback(
+    (id: string) => {
+      opened(id)
+      showSeries(id)
+    },
+    [opened, showSeries],
+  )
 
   const addSeries = useCallback(
     async (input: AddSeriesInput) => {

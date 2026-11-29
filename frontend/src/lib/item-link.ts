@@ -12,7 +12,7 @@ type ItemLink = {
   missing: () => void
 }
 
-// Follows #route?open=<id> links: Back closes the item again, and an id the library no longer has is reported.
+// Follows #route?open=<id> links and records items opened on the page: Back closes the item again, and an id the library no longer has is reported.
 export function useItemLink(link: ItemLink) {
   const latest = useRef(link)
   const followed = useRef(false)
@@ -41,10 +41,20 @@ export function useItemLink(link: ItemLink) {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [ready, route])
+  // An item opened on the page gets its own history entry too, so Back closes it instead of leaving the page.
+  const opened = useCallback(
+    (id: string) => {
+      if (readRouteQuery().get('open') === id) return
+      window.history.pushState(null, '', `#${route}?open=${encodeURIComponent(id)}`)
+      followed.current = true
+    },
+    [route],
+  )
   // Closing returns to the page the link was followed from, or drops the query when the link opened the app.
-  return useCallback(() => {
+  const close = useCallback(() => {
     if (readRouteQuery().get('open') === null) return
     if (followed.current) window.history.back()
     else clearRouteQuery()
   }, [])
+  return { opened, close }
 }
