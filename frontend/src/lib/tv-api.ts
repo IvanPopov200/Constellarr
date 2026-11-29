@@ -44,6 +44,8 @@ export type Episode = {
   number: number
   airDate: string
   rating: number | null
+  // Set on episodes from TVmaze; with no IMDb ID either, the episode was added by hand.
+  tvmazeId?: number
   monitored: boolean
   files: MovieFile[] | null
   lastSearchAt: string | null
@@ -169,6 +171,8 @@ export const tvApi = {
   refresh: (id: string) => request<Series>(seriesPath(id, '/refresh'), { method: 'POST', body: {} }),
   addEpisode: (id: string, input: ManualEpisodeInput) =>
     request<Episode>(seriesPath(id, '/episodes'), { method: 'POST', body: input }),
+  removeEpisode: (id: string, episodeId: string) =>
+    request<{ ok: boolean }>(seriesPath(id, `/episodes/${encodeURIComponent(episodeId)}`), { method: 'DELETE' }),
   monitor: (id: string, input: MonitorInput) =>
     request<Series>(seriesPath(id, '/monitor'), { method: 'POST', body: input }),
   search: (id: string, target: Target, signal?: AbortSignal) =>

@@ -1384,3 +1384,38 @@ func TestRefreshRevisitsOldSeasonsWithoutStarvation(t *testing.T) {
 		}
 	}
 }
+
+// Only an episode added by hand, without files or downloads, can be removed.
+func TestRemoveEpisodeOnlyRemovesHandAddedEpisodes(t *testing.T) {
+	ctx := context.Background()
+	env := tvNewTestEnv(t, "", "")
+	series, err := env.service.Add(ctx, tv.AddInput{Metadata: metadata.Title{Title: "Manual Show", Year: 2020, Type: "series"}, Monitored: true, MonitorMode: "all"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	special, err := env.service.AddEpisode(ctx, series.ID, tv.Episode{Title: "Typo special", Season: 0, Number: 1})
+	if err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
+	listed, err := env.service.AddEpisode(ctx, series.ID, tv.Episode{Title: "Pilot", Season: 1, Number: 1, IMDbID: "tt7000001"})
+	if err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
+	filed, err := env.service.AddEpisode(ctx, series.ID, tv.Episode{Title: "Filed", Season: 1, Number: 2})
+	if err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
+	env.setEpisodeFiles(t, filed.ID, []movies.File{env.writeEpisodeFile(t, "Manual Show (2020)/Season 01/Manual Show - S01E02.mkv", "video")})
+	for _, kept := range []tv.Episode{listed, filed} {
+		if err := env.service.RemoveEpisode(ctx, series.ID, kept.ID); !errors.Is(err, tv.ErrConflict) {
+			t.Fatalf("RemoveEpisode(%s) = %v, want ErrConflict", kept.Title, err)
+		}
+	}
+	if err := env.service.RemoveEpisode(ctx, series.ID, special.ID); err != nil {
+		t.Fatalf("RemoveEpisode(special): %v", err)
+	}
+	loaded, err := env.service.Get(ctx, series.ID)
+	if err != nil || len(loaded.Episodes) != 2 {
+		t.Fatalf("episodes after removal = %d, %v; want the two kept", len(loaded.Episodes), err)
+	}
+}

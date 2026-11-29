@@ -1244,6 +1244,33 @@ func (s *Service) addEpisode(ctx context.Context, seriesID string, input Episode
 	return stored, nil
 }
 
+// RemoveEpisode deletes an episode added by hand; metadata episodes, files, and running downloads stay.
+func (s *Service) RemoveEpisode(ctx context.Context, seriesID, episodeID string) error {
+	return s.withSeriesLock(ctx, strings.TrimSpace(seriesID), func(ctx context.Context) error {
+		episode, err := s.Store.Episode(ctx, episodeID)
+		if err != nil || episode.SeriesID != strings.TrimSpace(seriesID) {
+			return ErrNotFound
+		}
+		acquisitions, err := s.Store.Acquisitions(ctx)
+		if err != nil {
+			return err
+		}
+		switch {
+		case episode.TVmazeID != 0 || episode.IMDbID != "":
+			return fmt.Errorf("%w: only episodes added by hand can be removed", ErrConflict)
+		case len(episode.Files) > 0:
+			return fmt.Errorf("%w: remove the episode's files first", ErrConflict)
+		case tvEpisodeAcquisition(episode.ID, acquisitions) != nil:
+			return fmt.Errorf("%w: the episode has a download; cancel it first", ErrConflict)
+		}
+		if err := s.Store.DeleteEpisode(ctx, episode.ID); err != nil {
+			return err
+		}
+		_ = s.Store.Event(ctx, episode.SeriesID, "", "episode-removed", truncate("Removed "+tvEpisodeLabel(episode), maxTextRunes))
+		return nil
+	})
+}
+
 func (s *Service) Monitor(ctx context.Context, seriesID string, input MonitorInput) (Series, error) {
 	var series Series
 	err := s.withSeriesLock(ctx, strings.TrimSpace(seriesID), func(ctx context.Context) error {

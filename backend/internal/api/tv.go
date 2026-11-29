@@ -91,6 +91,14 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 	mux.HandleFunc("POST /api/v1/tv/{id}/episodes", tvBody(http.StatusCreated, true, func(ctx context.Context, id string, episode tv.Episode) (any, error) {
 		return service.AddEpisode(ctx, id, episode)
 	}))
+	mux.HandleFunc("DELETE /api/v1/tv/{id}/episodes/{episodeId}", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "series")
+		if !ok {
+			return
+		}
+		err := service.RemoveEpisode(r.Context(), id, r.PathValue("episodeId"))
+		respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+	})
 	mux.HandleFunc("POST /api/v1/tv/{id}/monitor", tvBody(http.StatusOK, true, func(ctx context.Context, id string, input tv.MonitorInput) (any, error) {
 		return service.Monitor(ctx, id, input)
 	}))

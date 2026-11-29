@@ -19,6 +19,8 @@ built-in Usenet queue. Jellyfin remains the player.
   matching, and recoverable quality upgrades.
 - Persistent download ownership and import journals that survive restarts and keep
   TV files out of movie adoption. Imports preserve unrelated episodes and source media.
+- Episodes can be added by hand. One added by hand, with no TVmaze or IMDb ID, file,
+  or download, can be removed again (`DELETE /api/v1/tv/{id}/episodes/{episodeId}`).
 - Jellyfin refresh and TV and episode NFO sidecars after successful imports.
 
 TV reuses the movie workspace's metadata and Jellyfin connection settings and shared

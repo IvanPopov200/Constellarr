@@ -1109,6 +1109,13 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 
 var episodePatchFields = map[string]bool{"monitored": true, "files": true, "lastSearchAt": true, "error": true}
 
+func (s *Store) DeleteEpisode(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM tv_episodes WHERE id = $1`, id); err != nil {
+		return dbError("delete episode", err)
+	}
+	return nil
+}
+
 func (s *Store) PatchEpisode(ctx context.Context, id string, fields map[string]any) (Episode, error) {
 	id = strings.TrimSpace(id)
 	if !validID(id) {

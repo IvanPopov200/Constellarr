@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Dialog } from 'radix-ui'
-import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, XIcon } from 'lucide-react'
+import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -81,6 +81,7 @@ function EpisodeRow({
   canReadSubtitles,
   onToggle,
   onSearch,
+  onRemove,
 }: {
   seriesId: string
   episode: Episode
@@ -88,6 +89,7 @@ function EpisodeRow({
   canReadSubtitles: boolean
   onToggle: () => void
   onSearch: () => void
+  onRemove: () => Promise<unknown>
 }) {
   const file = bestFile(episode)
   const state = episodeState(episode)
@@ -137,9 +139,24 @@ function EpisodeRow({
           )}
         </Menu>
       ) : canWrite ? (
-        <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${name}`} title="Search releases" onClick={onSearch}>
-          <SearchIcon />
-        </Button>
+        <>
+          <Button variant="ghost" size="icon-sm" aria-label={`Search releases for ${name}`} title="Search releases" onClick={onSearch}>
+            <SearchIcon />
+          </Button>
+          {!episode.tvmazeId && !episode.imdbId && (episode.files ?? []).length === 0 && (
+            <ConfirmDialog
+              trigger={
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${name}`} title="Remove episode">
+                  <Trash2Icon />
+                </Button>
+              }
+              title={`Remove ${code}?`}
+              description="This episode was added by hand and has no file. You can add it again later."
+              confirmLabel="Remove"
+              onConfirm={onRemove}
+            />
+          )}
+        </>
       ) : (
         <span className="w-8 shrink-0" />
       )}
@@ -535,6 +552,11 @@ export function SeriesDetailDialog({
                       canReadSubtitles={canReadSubtitles}
                       onToggle={() => void monitor([episode], !episode.monitored, { episodeIds: [episode.id] }, episodeCode(episode))}
                       onSearch={() => showRelease({ season: episode.season, episode: episode.number })}
+                      onRemove={async () => {
+                        await tvApi.removeEpisode(stored.id, episode.id)
+                        await onReload()
+                        toast(`Removed ${episodeCode(episode)}`, { tone: 'success' })
+                      }}
                     />
                   ))}
                 </Season>
