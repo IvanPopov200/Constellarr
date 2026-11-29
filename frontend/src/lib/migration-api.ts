@@ -206,7 +206,7 @@ export type UnsupportedPlan = { area: string; detail: string }
 
 export type MigrationPlan = {
   id: string
-  status: 'ready' | 'applying' | 'applied' | 'partial'
+  status: 'ready' | 'applying' | 'applied' | 'partial' | 'finished'
   createdAt: string
   expiresAt: string
   sources: { app: MigrationApp; version: string; error?: string }[] | null

@@ -158,7 +158,7 @@ func (s *Service) Active(ctx context.Context) (ActiveView, error) {
 	view.Importing = importing
 	var id string
 	err = s.pool.QueryRow(ctx,
-		`SELECT id FROM migration_plans WHERE expires_at > now() AND data ? 'input' ORDER BY updated_at DESC LIMIT 1`).Scan(&id)
+		`SELECT id FROM migration_plans WHERE expires_at > now() AND data ? 'input' AND status <> $1 ORDER BY updated_at DESC LIMIT 1`, statusFinished).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return view, nil
 	}
@@ -202,6 +202,9 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 		return FinishResult{}, errors.New("the migration hold could not be released")
 	}
 	result.Released = int(tag.RowsAffected())
+	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET status = $1, updated_at = now() WHERE data ? 'input' AND status <> $1`, statusFinished); err != nil {
+		return FinishResult{}, errors.New("the migration could not be marked finished")
+	}
 	if s.movies != nil {
 		refreshed, err := s.movies.RefreshJellyfin(ctx)
 		result.JellyfinRefreshed = refreshed

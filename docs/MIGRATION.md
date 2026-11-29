@@ -104,8 +104,9 @@ MergerFS, hardlinks also need a path-preserving create policy such as
    Finishing leaves each title without a registered file unmonitored (and lists
    it), releases the hold, and asks Jellyfin for one library scan. It is refused
    while an import has items left; an abandoned import stops blocking 30 minutes
-   after its last batch. Keep the old apps installed but stopped until Constellarr
-   has run cleanly for a while.
+   after its last batch. Its plan is then marked `finished`: the wizard opens on
+   Connect for a new run and the plan cannot be applied again. Keep the old apps
+   installed but stopped until Constellarr has run cleanly for a while.
 
 ### The hold
 
@@ -211,10 +212,10 @@ The preview lists these instead of dropping them silently:
 | `POST /api/v1/migration/preview` | Stores a plan and returns counts, folders with `check`, warnings, and `unsupported`. Sources that failed carry `error`; the call fails only when no source can be read. |
 | `POST /api/v1/migration/paths/check` | `{"paths": [...]}` returns `visible`, `readable`, `writable`, `hardlinks`, and `problem` per folder. It never writes. |
 | `GET /api/v1/migration/plans/{id}` | The plan with totals, failures, and skipped items. |
-| `POST /api/v1/migration/plans/{id}/apply` | Applies one bounded batch and extends the plan's expiry. |
-| `GET /api/v1/migration/active` | Cheap: the hold count, whether an import has items left, and the latest started plan with its saved choices (no credentials), for resuming. |
+| `POST /api/v1/migration/plans/{id}/apply` | Applies one bounded batch and extends the plan's expiry. `409` once the migration is finished. |
+| `GET /api/v1/migration/active` | Cheap: the hold count, whether an import has items left, and the latest started, unfinished plan with its saved choices (no credentials), for resuming. |
 | `GET /api/v1/migration/status` | Verify: held items, registered and missing files, unregistered titles, and folders to review per area. It reads the disk, so the wizard loads it only on Verify and Finish. |
-| `POST /api/v1/migration/finish` | Unmonitors unregistered titles, releases every hold, and requests one Jellyfin scan. `409` while an import has items left. |
+| `POST /api/v1/migration/finish` | Unmonitors unregistered titles, releases every hold, requests one Jellyfin scan, and marks started plans `finished`. `409` while an import has items left. |
 
 Errors are single sentences. Expired plans return `410`. Apply is idempotent per
 item (`done`, `failed`, `skipped`), a crashed apply is reclaimed after two minutes,
@@ -254,7 +255,8 @@ TV, and music automation loops and the subtitle scheduler. Files are registered 
   Constellarr did not register are unmonitored rather than searched after finish,
   and that Jellyfin is asked to scan exactly once.
   `TestMigrationPathCheckResumeAndFinishGuard` covers the path check, the expiry
-  extension, the `409` from finishing mid-import, and resuming from the server.
+  extension, the `409` from finishing mid-import, resuming from the server, and
+  that a finished plan is neither resumed nor applied again.
   The subtitles package checks that a hold pauses subtitle searches.
 - `MIGRATION_LIVE_SOURCES=/path/private.json go -C backend test ./internal/migration -run TestLiveSourceContracts`
   checks adapters against real applications and keeps credentials outside the
