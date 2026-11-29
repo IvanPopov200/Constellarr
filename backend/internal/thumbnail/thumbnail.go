@@ -1,6 +1,7 @@
 package thumbnail
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"image"
@@ -15,6 +16,7 @@ import (
 )
 
 // Widths are the cached sizes; a request snaps up to the next one and anything wider gets the original.
+// A narrower original is cached at its own width, re-encoded only when that makes it smaller.
 var widths = []int{96, 192, 384}
 
 // maxPixels bounds the decoded original (about 100 MB as 8-bit RGBA); larger images are served as they are.
@@ -92,9 +94,10 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 		return thumb, nil
 	}
 	config, _, err := image.DecodeConfig(io.NewSectionReader(source, 0, info.Size()))
-	if err != nil || config.Width <= width || config.Width*config.Height > maxPixels {
+	if err != nil || config.Width*config.Height > maxPixels {
 		return nil, errNoThumbnail
 	}
+	width = min(width, config.Width)
 	building <- struct{}{}
 	defer func() { <-building }()
 	if thumb := fresh(); thumb != nil {
@@ -110,16 +113,26 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 		return nil, err
 	}
 	defer cache.Remove(temporary)
-	small := shrink(img, width)
-	// JPEG has no alpha channel, so artwork with transparency stays PNG instead of turning black.
-	var encodeErr error
-	if opaque, ok := img.(interface{ Opaque() bool }); ok && !opaque.Opaque() {
-		encodeErr = png.Encode(out, small)
-	} else {
-		encodeErr = jpeg.Encode(out, small, &jpeg.Options{Quality: 85})
+	small := img
+	if width < config.Width {
+		small = shrink(img, width)
 	}
-	if closeErr := out.Close(); encodeErr != nil || closeErr != nil {
-		return nil, errors.Join(encodeErr, closeErr)
+	// JPEG has no alpha channel, so artwork with transparency stays PNG instead of turning black.
+	var encoded bytes.Buffer
+	if opaque, ok := img.(interface{ Opaque() bool }); ok && !opaque.Opaque() {
+		err = png.Encode(&encoded, small)
+	} else {
+		err = jpeg.Encode(&encoded, small, &jpeg.Options{Quality: 85})
+	}
+	var body io.Reader = &encoded
+	if width == config.Width && int64(encoded.Len()) >= info.Size() {
+		body = io.NewSectionReader(source, 0, info.Size())
+	}
+	if err == nil {
+		_, err = io.Copy(out, body)
+	}
+	if closeErr := out.Close(); err != nil || closeErr != nil {
+		return nil, errors.Join(err, closeErr)
 	}
 	if err := cache.Chtimes(temporary, info.ModTime(), info.ModTime()); err != nil {
 		return nil, err

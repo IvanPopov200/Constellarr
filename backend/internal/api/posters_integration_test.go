@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -485,5 +486,19 @@ func TestMoviePosterServesCachedThumbnails(t *testing.T) {
 		if original := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w="+width, "", nil); !bytes.Equal(original.Body.Bytes(), refreshed) {
 			t.Fatalf("w=%s served %d bytes; want the refreshed original poster", width, original.Body.Len())
 		}
+	}
+	// An original narrower than the requested size is still re-encoded when that makes it smaller.
+	noisy := image.NewRGBA(image.Rect(0, 0, 300, 450))
+	_, _ = rand.Read(noisy.Pix)
+	for index := 3; index < len(noisy.Pix); index += 4 {
+		noisy.Pix[index] = 255
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, noisy); err != nil || os.WriteFile(filepath.Join(posters, "tt0133093.image"), encoded.Bytes(), 0o600) != nil {
+		t.Fatal(err)
+	}
+	thumb := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w=384", "", nil)
+	if img, err := jpeg.Decode(bytes.NewReader(thumb.Body.Bytes())); err != nil || img.Bounds().Dx() != 300 || thumb.Body.Len() >= encoded.Len() {
+		t.Fatalf("w=384 of a 300px PNG = %d bytes, %v; want a smaller 300px JPEG than the %d byte original", thumb.Body.Len(), err, encoded.Len())
 	}
 }
