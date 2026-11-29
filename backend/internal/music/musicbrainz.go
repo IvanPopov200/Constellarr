@@ -151,18 +151,25 @@ func (c *brainzClient) get(ctx context.Context, endpoint string, params url.Valu
 			return nil, err
 		}
 		resp, err = c.http.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, errors.New("music: the metadata provider could not be reached")
+		if err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		busy := resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests
-		if !busy || attempt == brainzAttempts {
+		// A busy MusicBrainz also drops or stalls connections, so those retry like 503 and 429.
+		if err == nil && resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusTooManyRequests {
 			break
 		}
-		resp.Body.Close()
-		c.backoff(resp.Header.Get("Retry-After"), attempt)
+		if attempt == brainzAttempts {
+			if err != nil {
+				return nil, errors.New("music: the metadata provider could not be reached")
+			}
+			break
+		}
+		retryAfter := ""
+		if err == nil {
+			retryAfter = resp.Header.Get("Retry-After")
+			resp.Body.Close()
+		}
+		c.backoff(retryAfter, attempt)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {

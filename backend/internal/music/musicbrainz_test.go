@@ -170,10 +170,17 @@ func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if len(calls) == 4 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close()
+			return
+		}
 		writeJSONBody(t, w, `{"artists":[]}`)
 	}))
+	// Fresh connections keep net/http from silently retrying the dropped one itself.
+	server.Config.SetKeepAlivesEnabled(false)
 	defer server.Close()
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		client, err := newBrainz(server.URL, 40*time.Millisecond)
 		if err != nil {
 			t.Fatalf("newBrainz: %v", err)
@@ -182,8 +189,8 @@ func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
 			t.Fatalf("search %d: %v", i, err)
 		}
 	}
-	if len(calls) != 3 {
-		t.Fatalf("calls = %d, want the busy answer retried once", len(calls))
+	if len(calls) != 5 {
+		t.Fatalf("calls = %d, want the busy answer and the dropped connection each retried once", len(calls))
 	}
 	for i := 1; i < len(calls); i++ {
 		if spacing := calls[i].Sub(calls[i-1]); spacing < 40*time.Millisecond {
