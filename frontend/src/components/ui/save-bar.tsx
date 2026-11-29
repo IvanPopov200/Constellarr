@@ -28,7 +28,7 @@ function SaveBar({
   return (
     <div
       className={cn(
-        "z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5 transition-[background-color,border-color,box-shadow] duration-200",
+        "z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5 max-sm:gap-2 max-sm:px-3 transition-[background-color,border-color,box-shadow] duration-200",
         dirty ? "sticky bottom-[calc(76px+env(safe-area-inset-bottom))] border-signal/40 bg-popover shadow-overlay lg:bottom-4" : "border-transparent bg-transparent",
         className,
       )}
@@ -41,7 +41,7 @@ function SaveBar({
         {extra}
         {onDiscard && (
           // Keeping focus in the edited field stops its blur from moving this button between press and release.
-          <Button type="button" variant="ghost" size="sm" disabled={!dirty || saving} onMouseDown={(event) => event.preventDefault()} onClick={onDiscard}>
+          <Button type="button" variant="ghost" size="sm" className="max-sm:px-2" disabled={!dirty || saving} onMouseDown={(event) => event.preventDefault()} onClick={onDiscard}>
             Discard
           </Button>
         )}

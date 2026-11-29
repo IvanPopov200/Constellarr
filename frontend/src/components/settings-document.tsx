@@ -23,7 +23,7 @@ export function SettingsForm({ doc, canWrite, children }: { doc: SettingsDocumen
             dirty={doc.dirty}
             saving={doc.saving}
             disabled={doc.testing !== ''}
-            status={doc.error ? <span className="text-destructive">{doc.error}</span> : <span className="truncate">Unsaved changes</span>}
+            status={doc.error ? <span className="text-destructive">{doc.error}</span> : <span className="truncate">Unsaved<span className="max-sm:hidden"> changes</span></span>}
             onDiscard={doc.discard}
             className={doc.error ? 'static' : 'static flex-nowrap'}
           />
