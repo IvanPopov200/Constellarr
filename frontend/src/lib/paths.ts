@@ -8,7 +8,7 @@ export function cleanPath(path: string) {
   return (path.trim().startsWith('/') ? '/' : '') + parts.join('/') || '.'
 }
 
-// The index of the folder a server error names in quotes, or -1.
+// The index of the folder a server error names in quotes, as typed or cleaned, or -1.
 export function namedFolder(paths: string[], message: string) {
-  return paths.findIndex((path) => path.trim() !== '' && message.includes(JSON.stringify(cleanPath(path))))
+  return paths.findIndex((path) => path.trim() !== '' && [path.trim(), cleanPath(path)].some((form) => message.includes(JSON.stringify(form))))
 }
