@@ -124,10 +124,9 @@ export function ScanDialog({
     }
   }
 
-  const pending = (candidates ?? []).filter((candidate) => !imported[candidate.path] && !importing.has(candidate.path))
-  const ready = pending.filter((candidate) => !candidate.error && typeof parseDraft(drafts[candidate.path]) !== 'string')
   const owned = (candidates ?? []).filter(inLibrary)
   const actionable = (candidates ?? []).filter((candidate) => !inLibrary(candidate))
+  const ready = actionable.filter((candidate) => !imported[candidate.path] && !importing.has(candidate.path) && !candidate.error && typeof parseDraft(drafts[candidate.path]) !== 'string')
 
   const importReady = async () => {
     setImportingAll(true)
