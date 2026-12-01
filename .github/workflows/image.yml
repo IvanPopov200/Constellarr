@@ -4,27 +4,23 @@ on:
     tags: ['v*']
 permissions:
   contents: write
-  packages: write
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Publish Linux amd64 image
+      - name: Build Linux amd64 image
         env:
           OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          image="constellarr:$GITHUB_REF_NAME"
           docker build --build-arg OMDB_PROXY_URL --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
-          docker push "$image"
 
       - name: Attach installable files to the release draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          image="constellarr:$GITHUB_REF_NAME"
           dest="$(mktemp -d)"
           docker save "$image" | gzip -1 > "$dest/constellarr-linux-amd64.tar.gz"
           sed "s|^    build: [.]$|    image: $image|" compose.yaml > "$dest/compose.yaml"
