@@ -27,7 +27,7 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
           dest="$(mktemp -d)"
           docker save "$image" | gzip -1 > "$dest/constellarr-linux-amd64.tar.gz"
-          sed "s@^    build: \\.$@    image: $image@" compose.yaml > "$dest/compose.yaml"
+          sed "s|^    build: [.]$|    image: $image|" compose.yaml > "$dest/compose.yaml"
           (cd "$dest" && sha256sum constellarr-linux-amd64.tar.gz compose.yaml > SHA256SUMS)
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Constellarr $GITHUB_REF_NAME" --generate-notes
