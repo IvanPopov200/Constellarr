@@ -45,7 +45,7 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 			file.Close()
 		}
 		cfg, err := service.Store.Config(r.Context())
-		if err != nil || cfg.MetadataAPIKey == "" {
+		if err != nil || !metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) {
 			servePosterFile(w, r, root, id)
 			return
 		}
@@ -54,7 +54,7 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 			baseURL = "https://img.omdbapi.com/"
 		}
 		target, ok := posterSource(baseURL)
-		if ok {
+		if ok && cfg.MetadataAPIKey != "" {
 			target.RawQuery = url.Values{"i": {id}, "h": {"900"}, "apikey": {cfg.MetadataAPIKey}}.Encode()
 			if cachePoster(r, root, name, target) {
 				servePosterFile(w, r, root, id)

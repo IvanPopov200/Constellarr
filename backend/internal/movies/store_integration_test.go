@@ -642,6 +642,16 @@ func TestStoreConfigSaveAndSecrets(t *testing.T) {
 		} else {
 			repointed.JellyfinURL = "https://other.example/"
 		}
+		if provider == "metadata" {
+			saved, err := store.SaveConfig(ctx, repointed)
+			if err != nil || saved.MetadataAPIKey != "" || !saved.MetadataConfigured {
+				t.Fatal("proxy must be configured without the previous credential", err)
+			}
+			if _, err := store.SaveConfig(ctx, stored); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if _, err := store.SaveConfig(ctx, repointed); !errors.Is(err, movies.ErrInvalid) {
 			t.Fatalf("%s secret moved to another origin: %v", provider, err)
 		}

@@ -717,15 +717,16 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 	} else if err != nil {
 		return Config{}, err
 	}
-	if strings.TrimSpace(cfg.MetadataAPIKey) == "" && current.MetadataAPIKey != "" && cfg.MetadataURL != "" && providerOrigin(cfg.MetadataURL) != providerOrigin(current.MetadataURL) {
-		return Config{}, fmt.Errorf("%w: provide the metadata API key when changing its server", ErrInvalid)
-	}
 	if strings.TrimSpace(cfg.JellyfinAPIKey) == "" && current.JellyfinAPIKey != "" && cfg.JellyfinURL != "" && providerOrigin(cfg.JellyfinURL) != providerOrigin(current.JellyfinURL) {
 		return Config{}, fmt.Errorf("%w: provide the Jellyfin API key when changing its server", ErrInvalid)
 	}
 	// Blank keys stay bound to their configured origin.
 	if key := strings.TrimSpace(cfg.MetadataAPIKey); key == "" || key == current.MetadataAPIKey {
-		cfg.MetadataAPIKey = current.MetadataAPIKey
+		if cfg.MetadataURL == "" || providerOrigin(cfg.MetadataURL) == providerOrigin(current.MetadataURL) {
+			cfg.MetadataAPIKey = current.MetadataAPIKey
+		} else {
+			cfg.MetadataAPIKey = ""
+		}
 	} else if len(cfg.MetadataAPIKey) > maxSecretBytes {
 		return Config{}, fmt.Errorf("%w: metadata API key is too long", ErrInvalid)
 	}
@@ -737,7 +738,7 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 	if err := validateConfig(cfg); err != nil {
 		return Config{}, err
 	}
-	cfg.MetadataConfigured = cfg.MetadataURL != "" && cfg.MetadataAPIKey != ""
+	cfg.MetadataConfigured = metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
 	cfg.JellyfinConfigured = cfg.JellyfinURL != "" && cfg.JellyfinAPIKey != ""
 	encoded, err := encode(cfg)
 	if err != nil {

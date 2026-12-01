@@ -81,14 +81,23 @@ type Client struct {
 	fresh  bool
 }
 
+func Configured(raw, key string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	_, err := New(raw, key)
+	return err == nil
+}
+
 func New(baseURL, apiKey string) (*Client, error) {
 	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return nil, errors.New("metadata: an OMDb API key is required")
-	}
 	base, err := parseBaseURL(baseURL, defaultBaseURL)
 	if err != nil {
 		return nil, err
+	}
+	host := strings.ToLower(strings.TrimSuffix(base.Hostname(), "."))
+	if apiKey == "" && (host == "omdbapi.com" || strings.HasSuffix(host, ".omdbapi.com")) {
+		return nil, errors.New("metadata: an OMDb API key is required")
 	}
 	return &Client{base: base, apiKey: apiKey, http: &http.Client{Timeout: requestTimeout, CheckRedirect: sameOrigin(base)}}, nil
 }
@@ -238,7 +247,9 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, cacheabl
 		return cached.body, nil
 	}
 	defer func() { report("OMDb", err) }()
-	params.Set("apikey", c.apiKey)
+	if c.apiKey != "" {
+		params.Set("apikey", c.apiKey)
+	}
 	target.RawQuery = params.Encode()
 	resp, body, err := fetch(ctx, c.http, op, target, maxResponseBytes)
 	if err != nil {

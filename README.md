@@ -384,3 +384,10 @@ expose catalog, profiles, import settings, and watchlists. `/api/v1/tv` and `/tv
 expose series, episode monitoring, searches, imports, and TV settings.
 Completed file endpoints support HTTP range requests. Unknown API
 routes return JSON errors; production browser routes use the embedded frontend.
+
+### Shared OMDb metadata
+
+Set the metadata URL to a running [Constellarr OMDb proxy](https://github.com/IvanPopov200/constellarr-omdb-proxy)
+and leave the metadata API key empty. For a fresh Compose installation set
+`OMDB_URL` before first startup. Direct connections to OMDb still require
+your own key.

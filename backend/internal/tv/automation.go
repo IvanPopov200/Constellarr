@@ -3,6 +3,7 @@ package tv
 import (
 	"context"
 	"errors"
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"log/slog"
 	"slices"
 	"strings"
@@ -332,7 +333,7 @@ func grabTarget(release Release, episodes []Episode) (Target, bool) {
 
 func (s *Service) refreshDueSeries(ctx context.Context, seriesList []Series, backgroundErrors *[]error) error {
 	sharedCfg, err := s.Shared.Config(ctx)
-	if err != nil || strings.TrimSpace(sharedCfg.MetadataAPIKey) == "" {
+	if err != nil || !metadata.Configured(sharedCfg.MetadataURL, sharedCfg.MetadataAPIKey) {
 		return nil
 	}
 	refreshed := 0

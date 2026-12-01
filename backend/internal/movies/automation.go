@@ -232,7 +232,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		}
 	}
 	// While OMDb's daily limit is reached, scheduled refreshes wait instead of spending their turn on failures.
-	if cfg.MetadataAPIKey != "" && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero() {
+	if metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero() {
 		refreshed := 0
 		for _, movie := range movies {
 			if refreshed >= 5 || ctx.Err() != nil {

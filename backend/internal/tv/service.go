@@ -1718,7 +1718,7 @@ func (s *Service) tvOptionalMetadataClient(ctx context.Context) (*metadata.Clien
 	if err != nil {
 		return nil, false, err
 	}
-	if strings.TrimSpace(cfg.MetadataURL) == "" || strings.TrimSpace(cfg.MetadataAPIKey) == "" {
+	if !metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) {
 		return nil, false, nil
 	}
 	client, err := metadata.New(cfg.MetadataURL, cfg.MetadataAPIKey)

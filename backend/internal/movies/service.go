@@ -336,7 +336,7 @@ func (s *Service) requireProfile(ctx context.Context, movie Movie) (quality.Prof
 }
 
 func (s *Service) metadataConfigured(cfg Config) bool {
-	return strings.TrimSpace(cfg.MetadataURL) != "" && strings.TrimSpace(cfg.MetadataAPIKey) != ""
+	return metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
 }
 
 func (s *Service) metadataClient(ctx context.Context) (*metadata.Client, error) {
@@ -1388,7 +1388,7 @@ func (s *Service) ConfigView(ctx context.Context) (Config, error) {
 }
 
 func configView(cfg Config) Config {
-	metadataConfigured := cfg.MetadataURL != "" && strings.TrimSpace(cfg.MetadataAPIKey) != ""
+	metadataConfigured := metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
 	jellyfinConfigured := cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != ""
 	cfg.MetadataPausedUntil = nil
 	if until := metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey); metadataConfigured && !until.IsZero() {
