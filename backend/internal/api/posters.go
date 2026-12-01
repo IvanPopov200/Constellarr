@@ -46,11 +46,11 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 		}
 		cfg, err := service.Store.Config(r.Context())
 		if err != nil || cfg.MetadataAPIKey == "" {
-			posterError(w)
+			servePosterFile(w, r, root, id)
 			return
 		}
 		baseURL := os.Getenv("OMDB_POSTER_URL")
-		if baseURL == "" {
+		if baseURL == "" && officialMetadataOrigin(cfg.MetadataURL) {
 			baseURL = "https://img.omdbapi.com/"
 		}
 		target, ok := posterSource(baseURL)
@@ -66,8 +66,16 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 			servePosterFile(w, r, root, id)
 			return
 		}
-		posterError(w)
+		servePosterFile(w, r, root, id)
 	})
+}
+
+func officialMetadataOrigin(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && (u.Host == "www.omdbapi.com" || u.Host == "omdbapi.com")
 }
 
 func posterSource(raw string) (url.URL, bool) {

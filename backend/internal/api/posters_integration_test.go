@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -212,6 +213,11 @@ func TestMoviePosterProxyServesCachedImages(t *testing.T) {
 
 	upstream.Close()
 	for _, tc := range cases {
+		cached := filepath.Join(manager.Config().Directory, "posters", tc.id+".image")
+		expired := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(cached, expired, expired); err != nil {
+			t.Fatal(err)
+		}
 		recorder := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+tc.id, "", nil)
 		if recorder.Code != http.StatusOK || !bytes.Equal(recorder.Body.Bytes(), tc.image) {
 			t.Fatalf("poster %s without the provider: status %d, %d bytes; want the disk-cached image", tc.id, recorder.Code, recorder.Body.Len())
