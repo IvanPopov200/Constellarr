@@ -27,6 +27,8 @@ COPY THIRD_PARTY_NOTICES.md /usr/share/constellarr/THIRD_PARTY_NOTICES.md
 COPY third_party/licenses /usr/share/constellarr/third_party/licenses
 COPY third_party/source-manifest.json third_party/collect_sources.py /usr/share/constellarr/third_party/
 USER constellarr
+ARG OMDB_PROXY_URL
+ENV OMDB_PROXY_URL=${OMDB_PROXY_URL}
 ENV HTTP_ADDR=:8080
 ENV PATH="/opt/subtitle-tools/bin:${PATH}"
 EXPOSE 8080 51413/tcp 51413/udp 51414/tcp 51414/udp

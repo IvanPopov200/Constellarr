@@ -391,3 +391,12 @@ Set the metadata URL to a running [Constellarr OMDb proxy](https://github.com/Iv
 and leave the metadata API key empty. For a fresh Compose installation set
 `OMDB_URL` before first startup. Direct connections to OMDb still require
 your own key.
+
+For release builds, set the GitHub Actions **repository variable**
+`OMDB_PROXY_URL` to the public HTTPS address before pushing a new version tag.
+The image includes that address as its default for fresh installations. Changing
+the repository variable takes effect in the next build. For a local image build,
+pass `--build-arg OMDB_PROXY_URL=https://metadata.example.org/` to Docker.
+An explicit runtime `OMDB_URL` overrides the image default. A personal
+`OMDB_API_KEY` with no URL selects OMDb directly. Existing installations retain
+their saved metadata settings.

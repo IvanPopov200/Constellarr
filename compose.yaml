@@ -18,7 +18,7 @@ services:
       USENET_PASSWORD: ${USENET_PASSWORD:-}
       USENET_CONNECTIONS: ${USENET_CONNECTIONS:-8}
       USENET_FALLBACK_HOSTS: ${USENET_FALLBACK_HOSTS:-news.frugalusenet.com}
-      OMDB_URL: ${OMDB_URL:-https://www.omdbapi.com/}
+      OMDB_URL: ${OMDB_URL:-}
       OMDB_API_KEY: ${OMDB_API_KEY:-}
       TVMAZE_URL: ${TVMAZE_URL:-https://api.tvmaze.com}
       JELLYFIN_URL: ${JELLYFIN_URL:-}

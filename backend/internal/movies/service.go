@@ -56,6 +56,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager) (*
 }
 
 func defaultConfig(directory string) Config {
+	metadataURL := "https://www.omdbapi.com/"
+	metadataKey := strings.TrimSpace(os.Getenv("OMDB_API_KEY"))
+	if metadataKey == "" {
+		metadataURL = envValue("OMDB_PROXY_URL", metadataURL)
+	}
 	return Config{
 		RootFolders:         []RootFolder{{ID: "movies", Path: filepath.Join(directory, "library", "movies")}},
 		FolderTemplate:      "{title} ({year}) [imdb-{imdbId}]",
@@ -66,8 +71,8 @@ func defaultConfig(directory string) Config {
 		SearchHours:         6,
 		MinimumAvailability: "released",
 		RetryFailed:         true,
-		MetadataURL:         envValue("OMDB_URL", "https://www.omdbapi.com/"),
-		MetadataAPIKey:      strings.TrimSpace(os.Getenv("OMDB_API_KEY")),
+		MetadataURL:         envValue("OMDB_URL", metadataURL),
+		MetadataAPIKey:      metadataKey,
 		JellyfinURL:         strings.TrimSpace(os.Getenv("JELLYFIN_URL")),
 		JellyfinAPIKey:      strings.TrimSpace(os.Getenv("JELLYFIN_API_KEY")),
 		WebhookURL:          strings.TrimSpace(os.Getenv("IMPORT_WEBHOOK_URL")),
