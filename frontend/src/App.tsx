@@ -29,6 +29,7 @@ const SubtitlesPage = lazy(() => import('@/components/subtitles-page').then((mod
 const TorrentsPage = lazy(() => import('@/components/torrents-page').then((module) => ({ default: module.TorrentsPage })))
 const OperationsPage = lazy(() => import('@/components/operations-page').then((module) => ({ default: module.OperationsPage })))
 const BackupPanel = lazy(() => import('@/components/operations-backup-panel').then((module) => ({ default: module.BackupPanel })))
+const SetupRoute = lazy(() => import('@/components/setup-guide').then((module) => ({ default: module.SetupRoute })))
 const SettingsPage = lazy(() => import('@/components/settings-page').then((module) => ({ default: module.SettingsPage })))
 
 // Stands in for a page while its code loads: a title and rows where the page will draw them.
@@ -173,7 +174,7 @@ function App() {
     )
   }
 
-  return (
+  const shell = (
     <>
       <a
         href="#main-content"
@@ -187,6 +188,10 @@ function App() {
       </AppShell>
     </>
   )
+  if (allowed && known && can('migration.manage') && (route === 'overview' || route === 'setup' || route === 'migration')) {
+    return <Suspense fallback={<PageSkeleton />}><SetupRoute key={route} route={route}>{shell}</SetupRoute></Suspense>
+  }
+  return shell
 }
 
 export default App

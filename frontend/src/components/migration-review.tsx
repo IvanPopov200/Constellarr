@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRightIcon } from 'lucide-react'
 import { StepFooter } from '@/components/migration-cutover'
 import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
+import { FolderPicker } from '@/components/folder-picker'
 import { List, ListRow } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
@@ -79,7 +79,8 @@ export function MigrationReview() {
                   tone={local && (pathProblem(local) || !check?.visible || !check.readable) ? 'error' : 'muted'}
                   status={check && !check.problem && <StatusLabel state={pathStatus(check)} className="text-xs" />}
                 >
-                  <PathInput id={elementId('root', key)} described={Boolean(problem)} value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} onBlur={() => void checkPaths([local])} />
+                  <FolderPicker id={elementId('root', key)} label={`Local folder for ${path}`} aria-describedby={problem ? `${elementId('root', key)}-problem` : undefined}
+                    value={mapping.roots[key] ?? ''} onChange={(value) => setMapping({ roots: { ...mapping.roots, [key]: value } })} onCommit={(value) => void checkPaths([value])} />
                 </MappingRow>
               )
             })}
@@ -251,21 +252,5 @@ function MappingRow({ id, source, detail, problem, tone = 'muted', status, child
         {problem && <p id={`${id}-problem`} className={cn('text-xs', tone === 'error' ? 'text-destructive' : 'text-muted-foreground')}>{problem}</p>}
       </div>
     </div>
-  )
-}
-
-function PathInput({ id, value, described, onChange, onBlur }: { id: string; value: string; described: boolean; onChange: (value: string) => void; onBlur?: () => void }) {
-  return (
-    <Input
-      id={id}
-      value={value}
-      placeholder="/path/on/this/server"
-      autoComplete="off"
-      spellCheck={false}
-      aria-describedby={described ? `${id}-problem` : undefined}
-      className="font-mono text-[12.5px]"
-      onChange={(event) => onChange(event.target.value)}
-      onBlur={onBlur}
-    />
   )
 }

@@ -40,6 +40,7 @@ export function AuthSetup() {
     setError('')
     try {
       await completeSetup({ name: name.trim(), password })
+      window.location.hash = 'setup'
     } catch (cause) {
       setError(errorMessage(cause))
       setBusy(false)

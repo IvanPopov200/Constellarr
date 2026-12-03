@@ -188,33 +188,35 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
   )
 }
 
-export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourcesChanged }: TorrentSourceSettingsProps) {
+export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourcesChanged, guided = false }: TorrentSourceSettingsProps & { guided?: boolean }) {
   const [editing, setEditing] = useState<{ source: TorrentSource | null; open: boolean; key: number } | null>(null)
   // The dialog stays mounted while closing so it animates out.
   const edit = (source: TorrentSource | null) => setEditing((current) => ({ source, open: true, key: (current?.key ?? 0) + 1 }))
 
+  const list = (
+    <>
+      {sources === null ? (
+        sourcesError ? <ErrorNote onRetry={onSourcesChanged}>Could not load sources. {sourcesError}</ErrorNote> : <SkeletonRows rows={2} />
+      ) : sources.length === 0 ? (
+        !guided && <EmptyState compact title="No torrent indexers yet" description="Add Prowlarr, Jackett or any Torznab indexer to search for torrents." className="py-0" />
+      ) : (
+        <ul className="divide-y divide-border border-y border-border">
+          {sources.map((source) => (
+            <SourceRow key={source.id} source={source} canWrite={canWrite} onEdit={() => edit(source)} onChanged={onSourcesChanged} />
+          ))}
+        </ul>
+      )}
+      {canWrite && (
+        <Button size="sm" variant="outline" onClick={() => edit(null)}>
+          <PlusIcon data-icon="inline-start" aria-hidden="true" />
+          Add torrent indexer
+        </Button>
+      )}
+    </>
+  )
   return (
     <>
-      <SettingsSection title="Torrent indexers" description="Add a Torznab feed to search for torrent releases. Prowlarr and Jackett provide a separate feed URL for each tracker.">
-        {sources === null ? (
-          sourcesError ? <ErrorNote onRetry={onSourcesChanged}>Could not load sources. {sourcesError}</ErrorNote> : <SkeletonRows rows={2} />
-        ) : sources.length === 0 ? (
-          <EmptyState compact title="No torrent indexers yet" description="Add Prowlarr, Jackett or any Torznab indexer to search for torrents." className="py-0" />
-        ) : (
-          <ul className="divide-y divide-border border-y border-border">
-            {sources.map((source) => (
-              <SourceRow key={source.id} source={source} canWrite={canWrite} onEdit={() => edit(source)} onChanged={onSourcesChanged} />
-            ))}
-          </ul>
-        )}
-        {canWrite && (
-          <Button size="sm" variant="outline" onClick={() => edit(null)}>
-            <PlusIcon data-icon="inline-start" aria-hidden="true" />
-            Add torrent indexer
-          </Button>
-        )}
-      </SettingsSection>
-
+      {guided ? <div className="space-y-4">{list}</div> : <SettingsSection title="Torrent indexers" description="Add a Torznab feed to search for torrent releases. Prowlarr and Jackett provide a separate feed URL for each tracker.">{list}</SettingsSection>}
       {editing && <SourceDialog key={editing.key} source={editing.source} open={editing.open} onClose={() => setEditing({ ...editing, open: false })} onSaved={onSourcesChanged} />}
     </>
   )

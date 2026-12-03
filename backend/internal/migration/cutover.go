@@ -205,12 +205,23 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 		}
 		result.Unmonitored = append(result.Unmonitored, gap.label)
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM migration_holds`)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return FinishResult{}, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `DELETE FROM migration_holds`)
 	if err != nil {
 		return FinishResult{}, errors.New("the migration hold could not be released")
 	}
 	result.Released = int(tag.RowsAffected())
-	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET status = $1, updated_at = now() WHERE data ? 'input' AND status <> $1`, statusFinished); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE migration_plans SET status = $1, updated_at = now() WHERE data ? 'input' AND status <> $1`, statusFinished); err != nil {
+		return FinishResult{}, errors.New("the migration could not be marked finished")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE onboarding SET step = 'complete' WHERE id AND step = 'migration'`); err != nil {
+		return FinishResult{}, errors.New("setup progress could not be saved")
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return FinishResult{}, errors.New("the migration could not be marked finished")
 	}
 	if s.movies != nil {

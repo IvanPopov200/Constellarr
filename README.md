@@ -208,11 +208,19 @@ continue to work without an AI provider.
 
 ## Accounts and administration
 
-The first visit creates the administrator account. Until the first download starts,
-Home shows a setup checklist: connect an indexer and a Usenet provider, add a
-metadata key, choose library folders outside Constellarr's data folder, add a title,
-and download it. Monitored titles wait in Wanted until you choose a release or turn
-on automatic downloads. Users & Access manages
+Create an administrator on the first visit, then choose **Start fresh** or **Import
+from existing apps**. Fresh setup walks through the sources for your selected
+download methods and the folders for your library. The folder picker shows paths
+as the Constellarr container sees them. Mount any host media directories into the
+container before choosing them.
+
+When importing, select the apps you run. If they share a host, enter its address
+once to fill in their default service URLs. You can edit individual ports or URL
+prefixes before testing connections and mapping library paths. Home also links
+to the setup guide for administrators who want to revisit it.
+
+Monitored titles wait in Wanted until you choose a release or turn on automatic
+downloads. Users & Access manages
 accounts, built-in or custom roles, personal API tokens, and an audit trail.
 Permissions apply to both the interface and API. Native clients and scripts use
 scoped bearer tokens; browser sessions use an HTTP-only cookie.

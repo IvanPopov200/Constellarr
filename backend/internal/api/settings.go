@@ -102,6 +102,7 @@ func outcome(err error) *testResult {
 }
 
 func registerSettings(mux *http.ServeMux, m *downloads.Manager) {
+	mux.HandleFunc("GET /api/v1/storage/folders", folderBrowser(m.Config().Directory))
 	mux.HandleFunc("GET /api/v1/settings", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, settingsView(m))
 	})

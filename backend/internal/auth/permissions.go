@@ -313,6 +313,7 @@ var routeRules = []routeRule{
 		"/api/v1/subtitle-profiles",
 		"/api/v1/subtitles/providers",
 	}},
+	{permission: PermSettingsWrite, methods: getOnly, patterns: []string{"/api/v1/storage/folders"}},
 	{permission: PermSettingsWrite, methods: writeOnly, patterns: []string{
 		"/api/v1/downloads/policy",
 		"/api/v1/downloads/storage",
@@ -341,6 +342,7 @@ var routeRules = []routeRule{
 		"/api/v1/subtitles/providers/test",
 		"/api/v1/operations/alerts/config",
 	}},
+	{permission: PermMigrationManage, methods: []string{http.MethodGet, http.MethodPut}, patterns: []string{"/api/v1/onboarding"}},
 	{permission: PermMigrationManage, methods: readWrite, patterns: []string{
 		"/api/v1/migration/plans/{id}",
 		"/api/v1/migration/plans/{id}/apply",

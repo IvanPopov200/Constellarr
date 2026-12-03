@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Status } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
+import { sharedAddress } from '@/lib/migration-address'
 import {
   migrationApi,
   migrationAppCredentials,
@@ -20,7 +21,7 @@ import {
 // The wizard lives outside React so an import keeps running when the user leaves the page.
 // This tab keeps its non-secret progress in sessionStorage; a started import also resumes from the server in any tab.
 
-export type Draft = { enabled: boolean; url: string; apiKey: string; username: string; password: string }
+export type Draft = { enabled: boolean; url: string; customUrl: boolean; apiKey: string; username: string; password: string }
 export type Test = { pending: true } | { pending: false; ok: boolean; version?: string; error?: string }
 export type Mapping = {
   roots: Record<string, string>
@@ -48,6 +49,8 @@ export const steps: [Step, string][] = [
 
 type Wizard = {
   step: Step
+  useSharedHost: boolean
+  sharedHost: string
   drafts: Record<MigrationApp, Draft>
   tests: Partial<Record<MigrationApp, Test>>
   attempted: boolean
@@ -80,7 +83,9 @@ const defaultOptions: Options = {
 
 let state: Wizard = {
   step: 'connect',
-  drafts: Object.fromEntries(migrationApps.map((app) => [app, { enabled: false, url: '', apiKey: '', username: '', password: '' }])) as Wizard['drafts'],
+  useSharedHost: false,
+  sharedHost: '',
+  drafts: Object.fromEntries(migrationApps.map((app) => [app, { enabled: false, url: '', customUrl: false, apiKey: '', username: '', password: '' }])) as Wizard['drafts'],
   tests: {},
   attempted: false,
   previewing: false,
@@ -133,7 +138,8 @@ export function draftErrors(app: MigrationApp, draft: Draft) {
   }
   if (!draft.url.trim()) errors.url = 'Enter the address'
   else if (!url || !/^https?:$/.test(url.protocol)) errors.url = 'Use a full http:// or https:// address'
-  else if (url.username || url.password) errors.url = 'Put credentials in their own fields, not in the address'
+  else if (url.username || url.password) errors.url = 'Enter credentials in their own fields'
+  else if (/[?#\\]/.test(draft.url)) errors.url = 'Use the app address and optional base path only'
   const { apiKey, login } = migrationAppCredentials[app]
   if (apiKey && !draft.apiKey.trim()) errors.apiKey = 'Required'
   if (login && app === 'nzbget' && (!draft.username || !draft.password)) errors.login = 'Enter the username and password'
@@ -181,8 +187,24 @@ export function changeDraft(app: MigrationApp, patch: Partial<Draft>) {
   }))
 }
 
+export function setSharedHost(enabled: boolean, host = state.sharedHost) {
+  const drafts = { ...state.drafts }
+  const tests = { ...state.tests }
+  if (enabled) {
+    for (const app of migrationApps) {
+      const url = sharedAddress(host, app)
+      if (!drafts[app].customUrl && drafts[app].url !== url) {
+        drafts[app] = { ...drafts[app], url }
+        delete tests[app]
+      }
+    }
+  }
+  set({ useSharedHost: enabled, sharedHost: host, drafts, tests, previewError: '' })
+}
+
 export async function testApp(app: MigrationApp) {
   if (!valid(app)) return set({ attempted: true })
+  const draft = state.drafts[app]
   set((current) => ({ tests: { ...current.tests, [app]: { pending: true } } }))
   let result: Test
   try {
@@ -191,7 +213,7 @@ export async function testApp(app: MigrationApp) {
   } catch (cause) {
     result = { pending: false, ok: false, error: errorMessage(cause) }
   }
-  set((current) => ({ tests: { ...current.tests, [app]: result } }))
+  if (state.drafts[app] === draft) set((current) => ({ tests: { ...current.tests, [app]: result } }))
 }
 
 export function testAll() {
@@ -306,9 +328,11 @@ export async function finishMigration() {
     const unmonitored = finished.unmonitored.length
     toast(`${finished.released} ${finished.released === 1 ? 'item is' : 'items are'} back under automatic search${unmonitored > 0 ? `; ${unmonitored} without a registered file ${unmonitored === 1 ? 'is' : 'are'} unmonitored` : ''}.`)
     await loadStatus()
+    return true
   } catch (cause) {
     toast(errorMessage(cause))
     await loadStatus()
+    return false
   } finally {
     set({ finishing: false })
   }

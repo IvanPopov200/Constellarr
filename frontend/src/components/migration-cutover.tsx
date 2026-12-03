@@ -185,7 +185,7 @@ const checklist: [string, ReactNode][] = [
   ],
 ]
 
-export function MigrationFinish() {
+export function MigrationFinish({ onboarding }: { onboarding?: boolean }) {
   const { status, finishing, finished } = useWizard()
   const [done, setDone] = useState<Record<string, boolean>>({})
   const ticked = checklist.filter(([key]) => done[key]).length
@@ -236,7 +236,9 @@ export function MigrationFinish() {
                 </>
               }
               confirmLabel="Finish migration"
-              onConfirm={finishMigration}
+              onConfirm={async () => {
+                if (await finishMigration() && onboarding) window.location.hash = 'overview'
+              }}
               trigger={<Button busy={finishing} disabled={!status || status.importing}>Finish migration</Button>}
             />
             {ticked < checklist.length && <span className="figures text-[13px] text-signal">{checklist.length - ticked} {checklist.length - ticked === 1 ? 'step is' : 'steps are'} not ticked</span>}

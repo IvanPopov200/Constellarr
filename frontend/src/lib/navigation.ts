@@ -22,6 +22,7 @@ import type { LucideIcon } from 'lucide-react'
 
 export type Route =
   | 'overview'
+  | 'setup'
   | 'movies'
   | 'tv-shows'
   | 'music'
@@ -43,6 +44,7 @@ type RouteInfo = { label: string; icon: LucideIcon; permission?: string; keyword
 
 // The single source for every page: the sidebar, tab bar, palette, frames, and document title derive from it.
 export const routes: Record<Route, RouteInfo> = {
+  setup: { label: 'Setup guide', icon: SettingsIcon, permission: 'migration.manage', keywords: 'onboarding start fresh import' },
   overview: { label: 'Home', icon: HouseIcon, keywords: 'dashboard start overview' },
   movies: { label: 'Movies', icon: FilmIcon, permission: 'library.read', keywords: 'films radarr add' },
   'tv-shows': { label: 'TV shows', icon: TvIcon, permission: 'library.read', keywords: 'series episodes sonarr' },

@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/disclosure'
 import { Callout } from '@/components/ui/feedback'
+import { FolderPicker } from '@/components/folder-picker'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -115,17 +116,17 @@ export function RootFolders({ id, fieldError, title, label, folders, placeholder
         <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border">
           {folders.map((root, index) => (
             <li key={root.id || `new-${index}`} className="group/root flex items-center focus-within:bg-foreground/[0.02]">
-              <Input
+              <FolderPicker
                 id={id && `${id}-${index}`}
                 aria-invalid={(error && !root.path.trim()) || fieldError?.(`${id}-${index}`) ? true : undefined}
                 ref={index === folders.length - 1 ? (element) => { if (element && added.current) { added.current = false; element.focus() } } : undefined}
                 value={root.path}
                 title={root.path}
-                aria-label={`${label} ${index + 1}`}
+                label={`${label} ${index + 1}`}
                 placeholder={placeholder}
                 spellCheck={false}
                 className="h-10 truncate rounded-none border-0 bg-transparent font-mono text-[12.5px] focus-visible:ring-0 aria-invalid:bg-destructive/[0.06] aria-invalid:ring-0"
-                onChange={(event) => onChange(folders.map((item, itemIndex) => (itemIndex === index ? { ...item, path: event.target.value } : item)))}
+                onChange={(path) => onChange(folders.map((item, itemIndex) => (itemIndex === index ? { ...item, path } : item)))}
               />
               <Button
                 type="button"

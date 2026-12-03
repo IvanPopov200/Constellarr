@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { CheckIcon, CircleAlertIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
+import { CircleAlertIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, Rail, railCard, RecentlyAdded, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
@@ -16,7 +16,6 @@ import { formatBytes } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 import { itemLink, jobLinkHref } from '@/lib/navigation'
-import { downloadStarted, storageChosen } from '@/lib/setup'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
@@ -173,38 +172,6 @@ function failureReason(error: string) {
   return sentence(error) || 'The download failed.'
 }
 
-type Step = { id: string; title: string; detail: string; href: string; action: string; done: boolean }
-
-// A fresh install gets an ordered checklist instead of empty widgets; the next step's button is the only emphasis and its detail is never cut off.
-function SetupChecklist({ steps, canMigrate }: { steps: Step[]; canMigrate: boolean }) {
-  const next = steps.find((step) => !step.done)
-  const done = steps.filter((step) => step.done).length
-  return (
-    <div className="flex max-w-2xl flex-col gap-6">
-      <PageHeader title="Set up Constellarr" count={`${done} of ${steps.length}`} actions={canMigrate && <Button asChild size="sm" variant="outline"><a href="#migration">Import from existing apps</a></Button>} />
-      <List>
-        {steps.map((step, index) => (
-          <ListRow
-            key={step.id}
-            href={step === next ? undefined : step.href}
-            title={step.title}
-            subtitle={step.done ? 'Done' : <span className={cn(step !== next && 'line-clamp-2')}>{step.detail}</span>}
-            wrap
-            className={cn(step.done && 'text-muted-foreground')}
-            leading={
-              <span aria-hidden="true" className={cn('figures grid size-6 place-items-center rounded-full text-xs font-medium', !step.done && 'border border-border-strong', step === next ? 'text-foreground' : 'text-muted-foreground')}>
-                {step.done ? <CheckIcon className="size-4" /> : index + 1}
-              </span>
-            }
-            trailing={step === next ? <Button asChild size="sm"><a href={step.href}>{step.action}</a></Button> : undefined}
-            chevron={step !== next}
-          />
-        ))}
-      </List>
-    </div>
-  )
-}
-
 // One neutral placeholder shaped like Home until every list it depends on has answered, so the layout swaps once.
 function HomeSkeleton() {
   return (
@@ -261,17 +228,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const sources = useLive(api.getSources, canSettings)
   const torrentSources = useLive(torrentsApi.listSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
-  const libraries = [movies, series, artists]
-  // A list that failed to load is unknown, not empty or full. The install is fresh while every list that loaded is empty,
-  // or, for someone who can download, until the first download starts.
-  const loaded = libraries.filter((live) => live.data !== null)
-  const libraryKnown = !canLibrary || libraries.every(settled)
-  const empty = loaded.every((live) => live.data?.length === 0)
-  const library = { movies: movies.data ?? [], series: series.data ?? [], artists: artists.data ?? [] }
-  const waiting = canDownloads && jobs !== null && torrents !== null && !downloadStarted(library, [...jobs, ...torrents])
-  const fresh = canLibrary && libraryKnown && loaded.length > 0 && (empty || waiting)
-  const movieConfig = useLive(moviesApi.config, canSettings && canLibrary && (!libraryKnown || fresh), 15_000)
-  const storage = useLive(api.getDownloadStorage, canSettings && canLibrary && (!libraryKnown || fresh), 15_000)
+  const libraryKnown = !canLibrary || [movies, series, artists].every(settled)
   const effective = usePolicy(canDownloads).snapshot?.effective
 
   if (!canLibrary && !canDownloads && !canSettings) {
@@ -281,39 +238,8 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   const sourcesData = sources.data
   const hasTorrentIndexer = torrentSources.data?.some((source) => source.enabled)
-  const config = movieConfig.data
   const ready = libraryKnown && (!canSettings || (settled(sources) && settled(torrentSources))) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
-  if (!ready || (fresh && canSettings && (!settled(movieConfig) || !settled(storage)))) return <HomeSkeleton />
-  if (fresh) {
-    const steps: Step[] = [
-      ...(canSettings
-        ? [{
-            id: 'sources',
-            title: 'Connect download sources',
-            detail: 'Add a torrent indexer, a Usenet indexer and news server, or both.',
-            href: '#connections',
-            action: 'Connect sources',
-            done: Boolean(hasTorrentIndexer || (sourcesData?.indexer.configured && sourcesData.usenet.configured)),
-          }]
-        : []),
-      ...(config
-        ? [
-            { id: 'metadata', title: 'Connect movie and TV metadata', detail: 'Titles, posters, and release dates for your library.', href: '#connections', action: 'Configure', done: config.metadataConfigured },
-            {
-              id: 'storage',
-              title: 'Choose where media is stored',
-              detail: config.rootFolders.length ? `Media goes to ${config.rootFolders[0].path}, inside Constellarr’s data folder. Choose your library folders.` : 'Library folders for movies, series, and music.',
-              href: '#storage',
-              action: 'Choose folders',
-              done: storageChosen(config.rootFolders.map((root) => root.path), storage.data?.directory),
-            },
-          ]
-        : []),
-      { id: 'title', title: 'Add your first title', detail: 'Search for a movie and add it to your library.', href: '#movies', action: 'Add a movie', done: !empty },
-      { id: 'download', title: 'Download your first title', detail: 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.', href: '#movies', action: 'Open Movies', done: false },
-    ]
-    return <SetupChecklist steps={steps} canMigrate={can('migration.manage')} />
-  }
+  if (!ready) return <HomeSkeleton />
 
   const movieList = movies.data ?? []
   const seriesList = series.data ?? []
@@ -368,7 +294,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   return (
     <div className="flex flex-col gap-10">
-      <PageHeader title="Home" meta={summary || undefined} />
+      <PageHeader title="Home" meta={summary || undefined} actions={can('migration.manage') && <Button asChild size="sm" variant="outline"><a href="#setup">Setup guide</a></Button>} />
       {error && canDownloads && <p role="alert" className="-mt-6 text-[13px] text-destructive">Downloads could not be loaded: {error}</p>}
       <NeedsAttention items={attention} />
       <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-12">

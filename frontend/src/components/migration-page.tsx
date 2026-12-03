@@ -1,34 +1,37 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react'
-import { ChevronRightIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon } from 'lucide-react'
 import { MigrationFinish, MigrationPreview, MigrationVerify } from '@/components/migration-cutover'
 import { MigrationImport } from '@/components/migration-import'
 import { MigrationReview } from '@/components/migration-review'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CheckboxInput } from '@/components/ui/checkbox'
+import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
 import { Callout, Spinner } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
 import { cn } from 'cn'
+import { errorMessage } from '@/lib/api'
+import { migrationPorts, sharedAddress } from '@/lib/migration-address'
+import { saveOnboarding } from '@/lib/onboarding'
 import { migrationAppCredentials, migrationAppLabels, migrationApps, type MigrationApp } from '@/lib/migration-api'
-import { changeDraft, draftErrors, hydrate, preview, setStep, steps, testAll, testApp, useWizard } from '@/lib/migration-wizard'
+import { changeDraft, draftErrors, hydrate, preview, setSharedHost, setStep, steps, testAll, testApp, useWizard } from '@/lib/migration-wizard'
 
-const appDetails: Record<MigrationApp, { brings: string; port: number }> = {
-  radarr: { brings: 'Movies, quality profiles, folders and naming', port: 7878 },
-  sonarr: { brings: 'Series, quality profiles, folders and naming', port: 8989 },
-  lidarr: { brings: 'Artists, albums and quality profiles', port: 8686 },
-  prowlarr: { brings: 'Usenet and torrent indexers', port: 9696 },
-  bazarr: { brings: 'Subtitle languages, profiles and providers', port: 6767 },
-  sabnzbd: { brings: 'News server accounts', port: 8080 },
-  nzbget: { brings: 'News server accounts', port: 6789 },
-  transmission: { brings: 'Torrents, speed limits and seeding rules', port: 9091 },
-  jellyfin: { brings: 'Library locations, used to suggest folders', port: 8096 },
+const appDetails: Record<MigrationApp, string> = {
+  radarr: 'Movies, quality profiles, folders and naming',
+  sonarr: 'Series, quality profiles, folders and naming',
+  lidarr: 'Artists, albums and quality profiles',
+  prowlarr: 'Usenet and torrent indexers',
+  bazarr: 'Subtitle languages, profiles and providers',
+  sabnzbd: 'News server accounts',
+  nzbget: 'News server accounts',
+  transmission: 'Torrents, speed limits and seeding rules',
+  jellyfin: 'Library locations, used to suggest folders',
 }
 
 const stepViews = { preview: MigrationPreview, mappings: MigrationReview, apply: MigrationImport, verify: MigrationVerify, finish: MigrationFinish }
 
-export function MigrationPage() {
+export function MigrationPage({ onboarding = false }: { onboarding?: boolean }) {
   const wizard = useWizard()
   const current = steps.findIndex(([id]) => id === wizard.step)
   const { held, importing } = wizard
@@ -78,7 +81,7 @@ export function MigrationPage() {
           {held} migrated {held === 1 ? 'item is' : 'items are'} held from automatic search, and subtitle searches are paused, until you finish the migration.
         </Callout>
       )}
-      <StepView />
+      <StepView onboarding={onboarding} />
     </div>
   )
 }
@@ -93,11 +96,25 @@ function connectionSummary(selected: MigrationApp[], tests: ReturnType<typeof us
   return [`${connected} of ${selected.length} connected`, failed.length > 0 && `${failed.join(', ')} failed`].filter(Boolean).join(' · ')
 }
 
-function ConnectStep() {
+function ConnectStep({ onboarding }: { onboarding?: boolean }) {
   const wizard = useWizard()
   const form = useRef<HTMLFormElement>(null)
+  const [leaving, setLeaving] = useState(false)
+  const [leaveError, setLeaveError] = useState('')
   const selected = migrationApps.filter((app) => wizard.drafts[app].enabled)
   const testing = selected.some((app) => wizard.tests[app]?.pending)
+
+  async function backToSetup() {
+    setLeaving(true)
+    try {
+      await saveOnboarding('', [])
+      window.location.hash = 'setup'
+    } catch (cause) {
+      setLeaveError(errorMessage(cause))
+    } finally {
+      setLeaving(false)
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -107,9 +124,24 @@ function ConnectStep() {
 
   return (
     <form ref={form} onSubmit={(event) => void submit(event)} noValidate className="space-y-3 [&_input]:scroll-mb-44">
-      <ul aria-label="Source applications" className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-        {migrationApps.map((app) => <SourceRow key={app} app={app} />)}
-      </ul>
+      {onboarding && <Button type="button" variant="ghost" size="sm" className="-ml-2" onClick={() => void backToSetup()} busy={leaving}><ChevronLeftIcon data-icon="inline-start" />Back to setup</Button>}
+      {leaveError && <p role="alert" className="text-sm text-destructive">{leaveError}</p>}
+      <fieldset disabled={wizard.previewing || leaving} className="space-y-3">
+        <legend className="mb-2 text-base font-semibold">Choose the apps to import</legend>
+        <div className="space-y-3 rounded-xl border border-border bg-card px-4 py-3">
+          <Checkbox id="migration-one-host" checked={wizard.useSharedHost} onChange={(on) => setSharedHost(on)} label="All apps are on the same host" description="Fill in one server address and use each app’s usual port. You can edit individual addresses below." />
+          {wizard.useSharedHost && (
+            <Field label="Shared host" htmlFor="migration-shared-host" className="max-w-md pl-7"
+              hint="Use a hostname or IP reachable from Constellarr. Include https:// for TLS."
+              error={wizard.sharedHost.trim() && !sharedAddress(wizard.sharedHost, 'radarr') ? 'Enter a hostname or IP. Set custom ports and paths on each app.' : undefined}>
+              <Input id="migration-shared-host" value={wizard.sharedHost} placeholder="media-server.local" autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(event) => setSharedHost(true, event.target.value)} />
+            </Field>
+          )}
+        </div>
+        <ul aria-label="Source applications" className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          {migrationApps.map((app) => <SourceRow key={app} app={app} />)}
+        </ul>
+      </fieldset>
       <p className="text-xs leading-relaxed text-faint-foreground">
         Credentials stay in server memory for this migration only. They are never written to the plan or sent back to the browser.
       </p>
@@ -141,6 +173,7 @@ function SourceRow({ app }: { app: MigrationApp }) {
   const draft = wizard.drafts[app]
   const test = wizard.tests[app]
   const credentials = migrationAppCredentials[app]
+  const suggested = wizard.useSharedHost ? sharedAddress(wizard.sharedHost, app) : ''
   const errors = wizard.attempted && draft.enabled ? draftErrors(app, draft) : {}
   const id = `migration-${app}`
 
@@ -150,7 +183,7 @@ function SourceRow({ app }: { app: MigrationApp }) {
         <CheckboxInput id={`${id}-enabled`} checked={draft.enabled} onChange={(event) => changeDraft(app, { enabled: event.target.checked })} aria-describedby={`${id}-brings`} />
         <label htmlFor={`${id}-enabled`} className="min-w-0 flex-1 cursor-pointer">
           <span className="block text-[13.5px] font-medium">{migrationAppLabels[app]}</span>
-          <span id={`${id}-brings`} className="block truncate text-[12.5px] text-muted-foreground">{appDetails[app].brings}</span>
+          <span id={`${id}-brings`} className="block truncate text-[12.5px] text-muted-foreground">{appDetails[app]}</span>
         </label>
         {draft.enabled && test && (
           <span role="status" className="shrink-0 text-xs">
@@ -166,7 +199,8 @@ function SourceRow({ app }: { app: MigrationApp }) {
       </div>
       {draft.enabled && (
         <div className="mt-3 grid gap-3 pl-7 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto] sm:items-start">
-          <Field label="Address" htmlFor={`${id}-url`} error={errors.url}>
+          <Field label="Address" htmlFor={`${id}-url`} error={errors.url}
+            aside={draft.customUrl && suggested && <button type="button" className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => changeDraft(app, { url: suggested, customUrl: false })}>Use shared address</button>}>
             <Input
               id={`${id}-url`}
               value={draft.url}
@@ -174,8 +208,8 @@ function SourceRow({ app }: { app: MigrationApp }) {
               inputMode="url"
               autoComplete="off"
               spellCheck={false}
-              placeholder={`http://localhost:${appDetails[app].port}`}
-              onChange={(event) => changeDraft(app, { url: event.target.value })}
+              placeholder={`http://media-server:${migrationPorts[app]}`}
+              onChange={(event) => changeDraft(app, { url: event.target.value, customUrl: true })}
             />
           </Field>
           {credentials.apiKey && (

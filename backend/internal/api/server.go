@@ -32,6 +32,9 @@ type Module interface {
 
 func New(pool *pgxpool.Pool, services ...Services) http.Handler {
 	mux := http.NewServeMux()
+	if pool != nil {
+		registerOnboarding(mux, pool)
+	}
 	if len(services) != 0 && services[0].Downloads != nil {
 		registerDownloads(mux, services[0].Downloads)
 	}
