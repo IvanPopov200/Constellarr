@@ -1,0 +1,221 @@
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
+import { DialogShell } from '@/components/ui/dialog'
+import { EmptyState, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Field } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { NumberInput } from '@/components/ui/number-input'
+import { SettingsSection } from '@/components/ui/settings-section'
+import { toast } from '@/components/ui/toast'
+import { errorMessage } from '@/lib/api'
+import { torrentsApi, type TorrentSource, type TorrentSourceInput } from '@/lib/torrents-api'
+import { holdFocus, useRowAction } from '@/lib/use-downloads'
+import { RowAction } from '@/components/download-row'
+import { formatAge, formatUntil } from '@/lib/format'
+import { formatRatio, formatSeedTime, parseCategories, sentence } from '@/components/torrents-shared'
+import { SeedTimeInput } from '@/components/torrents-seed-time'
+
+export type TorrentSourceSettingsProps = {
+  sources: TorrentSource[] | null
+  sourcesError: string | null
+  canWrite: boolean
+  onSourcesChanged: () => void
+}
+
+function SourceDialog({ source, open, onClose, onSaved }: { source: TorrentSource | null; open: boolean; onClose: () => void; onSaved: () => void }) {
+  const [draft, setDraft] = useState<TorrentSourceInput>({
+    name: source?.name ?? '',
+    url: source?.url ?? '',
+    apiKey: '',
+    categories: [],
+    enabled: source?.enabled ?? true,
+    seedRatioLimit: source?.seedRatioLimit ?? null,
+    seedTimeLimitMinutes: source?.seedTimeLimitMinutes ?? null,
+    minSeeders: source?.minSeeders ?? 1,
+  })
+  const [categories, setCategories] = useState(source?.categories.join(', ') ?? '')
+  const [errors, setErrors] = useState<{ name?: string; url?: string; categories?: string; form?: string }>({})
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    const parsed = parseCategories(categories)
+    const found = {
+      name: draft.name.trim() ? undefined : 'Enter a name.',
+      url: /^https?:\/\/\S+$/.test(draft.url.trim()) ? undefined : 'Enter the Torznab URL, starting with http:// or https://.',
+      categories: parsed ? undefined : 'Use category numbers separated by commas.',
+    }
+    setErrors(found)
+    if (found.name || found.url || !parsed) return
+    setBusy(true)
+    try {
+      const input = { ...draft, name: draft.name.trim(), url: draft.url.trim(), categories: parsed }
+      if (source) await torrentsApi.updateSource(source.id, input)
+      else await torrentsApi.createSource(input)
+      onSaved()
+      toast(source ? 'Source saved' : `Added ${input.name}`, { tone: 'success' })
+      onClose()
+    } catch (cause) {
+      setErrors({ form: errorMessage(cause) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <DialogShell
+      open={open}
+      onClose={() => !busy && onClose()}
+      size="sm"
+      title={source ? `Edit ${source.name}` : 'Add Torznab source'}
+      footer={
+        <>
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="torznab-source" busy={busy}>
+            {source ? 'Save' : 'Add source'}
+          </Button>
+        </>
+      }
+    >
+      <form id="torznab-source" className="grid gap-4" onSubmit={submit} noValidate>
+        {errors.form && <ErrorNote>{errors.form}</ErrorNote>}
+        <Field label="Name" error={errors.name}>
+          <Input autoFocus value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Prowlarr" />
+        </Field>
+        <Field label="Torznab URL" error={errors.url}>
+          <Input type="url" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="http://host:9696/1/api" spellCheck={false} />
+        </Field>
+        <Field label="API key" hint={source?.apiKeyConfigured ? 'Leave empty to keep the saved key.' : undefined}>
+          <Input type="password" autoComplete="off" value={draft.apiKey ?? ''} onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })} />
+        </Field>
+        <Disclosure title="Search and seeding rules">
+          <Field label="Categories" hint="Leave empty to search all." error={errors.categories}>
+            <Input inputMode="numeric" value={categories} onChange={(event) => setCategories(event.target.value)} placeholder="2000, 5000" />
+          </Field>
+          <Field label="Minimum seeders" hint="Automatic grabs skip releases with fewer. Manual searches show everything.">
+            <NumberInput value={draft.minSeeders} onChange={(minSeeders) => setDraft({ ...draft, minSeeders: minSeeders ?? 0 })} min={0} step={1} />
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Seed ratio" hint="Empty uses the defaults.">
+              <NumberInput value={draft.seedRatioLimit} onChange={(seedRatioLimit) => setDraft({ ...draft, seedRatioLimit })} min={0} step={0.1} placeholder="Default" />
+            </Field>
+            <Field label="Seed time" hint="Private torrents need both.">
+              <SeedTimeInput minutes={draft.seedTimeLimitMinutes} onChange={(seedTimeLimitMinutes) => setDraft({ ...draft, seedTimeLimitMinutes })} preferDays placeholder="Default" />
+            </Field>
+          </div>
+        </Disclosure>
+        <Switch label="Search this source" description="Also polled for new releases with the indexer RSS." checked={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} />
+      </form>
+    </DialogShell>
+  )
+}
+
+function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSource; canWrite: boolean; onEdit: () => void; onChanged: () => void }) {
+  const [pending, run] = useRowAction()
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const caps = source.caps ?? []
+  const overrides = [source.seedRatioLimit !== null && `ratio ${formatRatio(source.seedRatioLimit)}`, source.seedTimeLimitMinutes !== null && formatSeedTime(source.seedTimeLimitMinutes)].filter(Boolean)
+  const rssFailing = Boolean(source.rssError && source.rssRetryAt)
+  const test = () =>
+    void run('test', async () => {
+      setResult(null)
+      const outcome = await torrentsApi.testSource(source.id)
+      setResult(outcome.ok ? { ok: true, text: outcome.caps.length ? `Responding · ${outcome.caps.join(', ')}` : 'Responding' } : { ok: false, text: sentence(outcome.error || 'No response to the capabilities request.') })
+      if (outcome.ok) onChanged()
+    })
+
+  return (
+    <li data-row={source.id} className="flex items-start gap-3 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-medium">
+          {source.name}
+          {!source.enabled && <span className="ml-2 text-[12.5px] font-normal text-faint-foreground">Off</span>}
+        </p>
+        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>
+        <p className="mt-1 text-[12.5px] text-muted-foreground">
+          {[
+            source.categories.length > 0 ? `Categories ${source.categories.join(', ')}` : 'All categories',
+            `${source.minSeeders === 1 ? '1 seeder' : `${source.minSeeders} seeders`} minimum`,
+            overrides.length > 0 && `Seeds to ${overrides.join(' and ')}`,
+            source.apiKeyConfigured && 'API key saved',
+            !result && caps.length > 0 && caps.join(', '),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+        {source.enabled && rssFailing ? (
+          <p className="mt-1 text-[12.5px] text-destructive">
+            RSS failed: {sentence(source.rssError ?? '')} · retrying {formatUntil(source.rssRetryAt ?? '')}
+          </p>
+        ) : (
+          source.enabled && source.rssCheckedAt && <p className="mt-1 text-[12.5px] text-muted-foreground">RSS checked {formatAge(source.rssCheckedAt)}</p>
+        )}
+        {result && (
+          <p role="status" className={result.ok ? 'mt-1 text-[12.5px] text-success' : 'mt-1 text-[12.5px] text-destructive'}>
+            {result.text}
+          </p>
+        )}
+      </div>
+      {canWrite && (
+        <div className="-my-1 -mr-1.5 flex shrink-0 items-center">
+          <Button variant="ghost" size="sm" className="w-[62px]" disabled={pending !== null} onClick={test}>
+            {pending === 'test' ? <Spinner className="text-current" /> : 'Test'}
+          </Button>
+          <RowAction label={`Edit ${source.name}`} icon={PencilIcon} onClick={onEdit} />
+          <ConfirmDialog
+            trigger={<RowAction label={`Remove ${source.name}`} icon={Trash2Icon} tone="destructive" />}
+            title={`Remove ${source.name}?`}
+            description="Its saved API key is deleted with it."
+            confirmLabel="Remove source"
+            onConfirm={async () => {
+              const restore = holdFocus(source.id, 'button')
+              await torrentsApi.deleteSource(source.id)
+              onChanged()
+              toast('Source removed')
+              restore()
+            }}
+          />
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourcesChanged }: TorrentSourceSettingsProps) {
+  const [editing, setEditing] = useState<{ source: TorrentSource | null; open: boolean; key: number } | null>(null)
+  // The dialog stays mounted while closing so it animates out.
+  const edit = (source: TorrentSource | null) => setEditing((current) => ({ source, open: true, key: (current?.key ?? 0) + 1 }))
+
+  return (
+    <>
+      <SettingsSection title="Torrent indexers" description="Add a Torznab feed to search for torrent releases. Prowlarr and Jackett provide a separate feed URL for each tracker.">
+        {sources === null ? (
+          sourcesError ? <ErrorNote onRetry={onSourcesChanged}>Could not load sources. {sourcesError}</ErrorNote> : <SkeletonRows rows={2} />
+        ) : sources.length === 0 ? (
+          <EmptyState compact title="No torrent indexers yet" description="Add Prowlarr, Jackett or any Torznab indexer to search for torrents." className="py-0" />
+        ) : (
+          <ul className="divide-y divide-border border-y border-border">
+            {sources.map((source) => (
+              <SourceRow key={source.id} source={source} canWrite={canWrite} onEdit={() => edit(source)} onChanged={onSourcesChanged} />
+            ))}
+          </ul>
+        )}
+        {canWrite && (
+          <Button size="sm" variant="outline" onClick={() => edit(null)}>
+            <PlusIcon data-icon="inline-start" aria-hidden="true" />
+            Add torrent indexer
+          </Button>
+        )}
+      </SettingsSection>
+
+      {editing && <SourceDialog key={editing.key} source={editing.source} open={editing.open} onClose={() => setEditing({ ...editing, open: false })} onSaved={onSourcesChanged} />}
+    </>
+  )
+}

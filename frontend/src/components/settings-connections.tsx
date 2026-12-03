@@ -1,4 +1,7 @@
 import { AIProviderSection } from '@/components/recommendations-ai-settings'
+import { TorrentSourceSettings } from '@/components/torrent-source-settings'
+import { torrentsApi } from '@/lib/torrents-api'
+import { usePoll } from '@/lib/use-downloads'
 import { Loaded, ServiceError, ServiceStatus, SettingsForm } from '@/components/settings-document'
 import { aiSpec, movieSpec, musicSpec, sourcesSpec, useResource, useSettingsDocument } from '@/components/settings-resources'
 import { SecretField } from '@/components/settings-shared'
@@ -17,6 +20,16 @@ const testMusic = () => musicApi.testConfig()
 
 // Settings › Connections: every external service on one document with one save bar.
 export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
+  const torrentSources = usePoll(torrentsApi.listSources, () => 60_000)
+  return (
+    <>
+      <TorrentSourceSettings sources={torrentSources.data} sourcesError={torrentSources.error} canWrite={canWrite} onSourcesChanged={torrentSources.refresh} />
+      <ConnectionsForm canWrite={canWrite} />
+    </>
+  )
+}
+
+function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
   const sources = useResource(sourcesSpec)
   const movie = useResource(movieSpec)
   const music = useResource(musicSpec)

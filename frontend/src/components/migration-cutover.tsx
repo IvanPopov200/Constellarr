@@ -176,7 +176,7 @@ const checklist: [string, ReactNode][] = [
   [
     'torznab',
     <>
-      Constellarr: review the torrent indexers imported from Prowlarr in{' '}
+      Keep Prowlarr running for its Torznab feeds. Review the imported torrent indexers in{' '}
       <a href="#torrents?view=settings" className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
         Torrent settings
       </a>

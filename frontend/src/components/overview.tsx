@@ -17,7 +17,7 @@ import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 import { itemLink, jobLinkHref } from '@/lib/navigation'
 import { downloadStarted, storageChosen } from '@/lib/setup'
-import type { TorrentJob } from '@/lib/torrents-api'
+import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
 import { cn } from 'cn'
@@ -176,12 +176,12 @@ function failureReason(error: string) {
 type Step = { id: string; title: string; detail: string; href: string; action: string; done: boolean }
 
 // A fresh install gets an ordered checklist instead of empty widgets; the next step's button is the only emphasis and its detail is never cut off.
-function SetupChecklist({ steps }: { steps: Step[] }) {
+function SetupChecklist({ steps, canMigrate }: { steps: Step[]; canMigrate: boolean }) {
   const next = steps.find((step) => !step.done)
   const done = steps.filter((step) => step.done).length
   return (
     <div className="flex max-w-2xl flex-col gap-6">
-      <PageHeader title="Set up Constellarr" count={`${done} of ${steps.length}`} />
+      <PageHeader title="Set up Constellarr" count={`${done} of ${steps.length}`} actions={canMigrate && <Button asChild size="sm" variant="outline"><a href="#migration">Import from existing apps</a></Button>} />
       <List>
         {steps.map((step, index) => (
           <ListRow
@@ -259,6 +259,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const artists = useLive(musicApi.artists, canLibrary)
   const upcoming = useLive(loadUpcoming, canLibrary, 300_000)
   const sources = useLive(api.getSources, canSettings)
+  const torrentSources = useLive(torrentsApi.listSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
   const libraries = [movies, series, artists]
   // A list that failed to load is unknown, not empty or full. The install is fresh while every list that loaded is empty,
@@ -279,20 +280,25 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   }
 
   const sourcesData = sources.data
+  const hasTorrentIndexer = torrentSources.data?.some((source) => source.enabled)
   const config = movieConfig.data
-  const ready = libraryKnown && (!canSettings || settled(sources)) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
+  const ready = libraryKnown && (!canSettings || (settled(sources) && settled(torrentSources))) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
   if (!ready || (fresh && canSettings && (!settled(movieConfig) || !settled(storage)))) return <HomeSkeleton />
   if (fresh) {
     const steps: Step[] = [
-      ...(sourcesData
-        ? [
-            { id: 'indexer', title: 'Connect an indexer', detail: 'Where Constellarr searches for releases.', href: '#connections', action: 'Connect', done: sourcesData.indexer.configured },
-            { id: 'usenet', title: 'Connect a Usenet provider', detail: 'The server that downloads what the indexer finds.', href: '#connections', action: 'Connect', done: sourcesData.usenet.configured },
-          ]
+      ...(canSettings
+        ? [{
+            id: 'sources',
+            title: 'Connect download sources',
+            detail: 'Add a torrent indexer, a Usenet indexer and news server, or both.',
+            href: '#connections',
+            action: 'Connect sources',
+            done: Boolean(hasTorrentIndexer || (sourcesData?.indexer.configured && sourcesData.usenet.configured)),
+          }]
         : []),
       ...(config
         ? [
-            { id: 'metadata', title: 'Add a metadata key', detail: 'Titles, posters, and release dates for your library.', href: '#connections', action: 'Add key', done: config.metadataConfigured },
+            { id: 'metadata', title: 'Connect movie and TV metadata', detail: 'Titles, posters, and release dates for your library.', href: '#connections', action: 'Configure', done: config.metadataConfigured },
             {
               id: 'storage',
               title: 'Choose where media is stored',
@@ -306,7 +312,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       { id: 'title', title: 'Add your first title', detail: 'Search for a movie and add it to your library.', href: '#movies', action: 'Add a movie', done: !empty },
       { id: 'download', title: 'Download your first title', detail: 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.', href: '#movies', action: 'Open Movies', done: false },
     ]
-    return <SetupChecklist steps={steps} />
+    return <SetupChecklist steps={steps} canMigrate={can('migration.manage')} />
   }
 
   const movieList = movies.data ?? []
@@ -339,8 +345,9 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   for (const movie of movieList.filter((item) => item.status === 'import-failed').slice(0, 3)) {
     attention.push({ id: `import-${movie.id}`, title: `${movie.metadata.title} wasn’t imported`, detail: sentence(movie.error) || 'The download finished but the file could not be moved into the library.', leading: thumb({ title: movie.metadata.title, detail: '', poster: movie.metadata.poster, kind: 'movie' }), href: itemLink('movies', movie.id) })
   }
-  if (sourcesData && !sourcesData.indexer.configured) attention.push({ id: 'indexer', title: 'Connect an indexer', detail: 'Searches for new releases are off until one is set up.', leading: mark(PlugIcon, 'text-signal'), href: '#connections' })
-  if (sourcesData && !sourcesData.usenet.configured) attention.push({ id: 'usenet', title: 'Connect a Usenet provider', detail: 'Downloads can’t start until one is set up.', leading: mark(PlugIcon, 'text-signal'), href: '#connections' })
+  if (sourcesData && hasTorrentIndexer === false && !(sourcesData.indexer.configured && sourcesData.usenet.configured)) {
+    attention.push({ id: 'sources', title: 'Connect download sources', detail: 'Set up a torrent indexer or connect both a Usenet indexer and a news server.', leading: mark(PlugIcon, 'text-signal'), href: '#connections' })
+  }
   const pending = requests.data?.canApprove ? (requests.data.requests ?? []).filter((request) => request.status === 'pending').length : 0
   if (pending) attention.push({ id: 'requests', title: `${plural(pending, 'request')} waiting for review`, detail: (requests.data?.requests ?? []).filter((request) => request.status === 'pending').slice(0, 3).map((request) => request.title).join(', '), leading: mark(InboxIcon, 'text-signal'), href: '#requests' })
 

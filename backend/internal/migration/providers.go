@@ -56,6 +56,18 @@ func (s *Service) discoverProwlarr(ctx context.Context, connection Connection) (
 			continue
 		}
 		inspected++
+		name := strings.TrimSpace(indexer.Name)
+		if name == "" {
+			name = fmt.Sprintf("Indexer %d", indexer.ID)
+		}
+		if protocol == "torrent" {
+			out.Torznab = append(out.Torznab, TorznabPlan{
+				Key: indexerCandidateKey(indexer.ID), Source: AppProwlarr, Name: name,
+				URL:      fmt.Sprintf("%s/%d/api", connection.URL, indexer.ID),
+				Protocol: "torrent", APIKeySet: connection.APIKey != "",
+			})
+			continue
+		}
 		detail := indexer
 		if len(detail.Fields) == 0 {
 			if err := s.requestJSON(ctx, connection, http.MethodGet, fmt.Sprintf("/api/v1/indexer/%d", indexer.ID), headers, nil, &detail); err != nil {
@@ -66,18 +78,6 @@ func (s *Service) discoverProwlarr(ctx context.Context, connection Connection) (
 		baseURL, _ := prowlarrField(detail, "baseurl")
 		apiPath, _ := prowlarrField(detail, "apipath")
 		apiKey, _ := prowlarrField(detail, "apikey")
-		name := strings.TrimSpace(detail.Name)
-		if name == "" {
-			name = fmt.Sprintf("Indexer %d", detail.ID)
-		}
-		if protocol == "torrent" {
-			out.Torznab = append(out.Torznab, TorznabPlan{
-				Key: indexerCandidateKey(indexer.ID), Source: AppProwlarr, Name: name,
-				URL:      fmt.Sprintf("%s/%d/api", connection.URL, indexer.ID),
-				Protocol: "torrent", APIKeySet: connection.APIKey != "",
-			})
-			continue
-		}
 		feedURL := newznabURL(baseURL, apiPath)
 		if feedURL == "" || apiKey == "" {
 			out.Unsupported = append(out.Unsupported, Unsupported{Area: "indexer", Detail: fmt.Sprintf("Prowlarr indexer %q has no readable base URL or API key", name)})

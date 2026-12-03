@@ -209,7 +209,6 @@ func TestDiscoverProwlarrContract(t *testing.T) {
 			{"id":2,"name":"Public tracker","enable":true,"definitionName":"Cardigann","protocol":"torrent","fields":[]}]`,
 		"/api/v1/indexer/1": `{"id":1,"name":"NZBGeek","fields":[
 			{"name":"baseUrl","value":"https://api.nzbgeek.info"},{"name":"apiPath","value":"/api"},{"name":"apiKey","value":"indexer-key"}]}`,
-		"/api/v1/indexer/2": `{"id":2,"name":"Public tracker","fields":[{"name":"baseUrl","value":"https://tracker.example"}]}`,
 	}
 	server, _ := fixtureServer(t, routes)
 	service := testAdapterService(t, server)

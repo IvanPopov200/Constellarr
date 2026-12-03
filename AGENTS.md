@@ -107,3 +107,9 @@ built-in Usenet pipeline. These are the initial reference integrations.
   be opt-in and use credentials supplied outside the repository.
 - Run checks relevant to the change. Verify UI changes in the browser and report
   what was exercised and any remaining limitations.
+- After every batch of changes, run both onboarding paths end to end in a real
+  browser. Start each path with a newly created disposable PostgreSQL database
+  and empty application data. Create the administrator, complete the Setup guide
+  on one installation and the *arr import wizard on the other, then select and
+  download both a torrent and an NZB through the UI on each. Verify the queue
+  outcome and imported files. Mock *arr responses and use controlled media.
