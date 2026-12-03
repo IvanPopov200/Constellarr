@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { SearchInput } from '@/components/ui/search-input'
+import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { pluralize } from '@/components/movies-model'
 import { DownloadButton, ReleaseAge, ReleaseRow } from '@/components/movies-releases'
@@ -9,19 +10,29 @@ import { api, errorMessage, type Job, type Release } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatBytes } from '@/lib/format'
+import { releaseProtocolOptions, releaseSourceFacts, useReleaseProtocol } from '@/lib/release-protocol'
+import type { TorrentJob } from '@/lib/torrents-api'
 
 type SearchState = { status: 'idle' } | { status: 'loading'; query: string } | { status: 'error'; message: string; query: string } | { status: 'ready'; query: string; releases: Release[] }
 
-const jobLabels: Partial<Record<Job['status'], string>> = { completed: 'Downloaded', failed: 'Failed', cancelled: 'Cancelled' }
+const jobLabels: Partial<Record<Job['status'] | TorrentJob['status'], string>> = { completed: 'Downloaded', seeding: 'Seeding', failed: 'Failed', cancelled: 'Cancelled' }
 
-export function ReleaseSearch({ jobs, onDownload }: { jobs: Job[]; onDownload: (release: Release) => Promise<void> }) {
+export function ReleaseSearch({ jobs, torrents, onDownload }: { jobs: Job[]; torrents: TorrentJob[]; onDownload: (release: Release) => Promise<void> }) {
   const [query, setQuery] = useState('')
   const [state, setState] = useState<SearchState>({ status: 'idle' })
   const [pendingId, setPendingId] = useState<string | null>(null)
+  const [queued, setQueued] = useState<Set<string>>(new Set())
+  const { filtered, mixed, protocol, setProtocol } = useReleaseProtocol(state.status === 'ready' ? state.releases : null)
   const { can } = useAuth()
   const canDownload = can(accessPermissions.downloadsWrite)
   const controller = useRef<AbortController | null>(null)
-  const jobStatus = useMemo(() => new Map(jobs.map((job) => [job.releaseId, job.status])), [jobs])
+  const jobStatus = useMemo(() => {
+    const status = new Map<string, Job['status'] | TorrentJob['status']>(jobs.map((job) => [job.releaseId, job.status]))
+    for (const torrent of torrents) {
+      if (torrent.sourceId && torrent.releaseId) status.set(`torrent_${torrent.sourceId}_${torrent.releaseId}`, torrent.status)
+    }
+    return status
+  }, [jobs, torrents])
 
   useEffect(() => () => controller.current?.abort(), [])
 
@@ -42,6 +53,7 @@ export function ReleaseSearch({ jobs, onDownload }: { jobs: Job[]; onDownload: (
     setPendingId(release.id)
     try {
       await onDownload(release)
+      setQueued((current) => new Set(current).add(release.id))
       const href = release.protocol === 'torrent' ? '#torrents' : '#usenet'
       toast('Download queued', { tone: 'success', action: { label: 'View', run: () => (window.location.hash = href) } })
     } catch (cause) {
@@ -89,21 +101,24 @@ export function ReleaseSearch({ jobs, onDownload }: { jobs: Job[]; onDownload: (
           <p className="text-[13px] text-muted-foreground">Nothing matched “{state.query}”. Try fewer keywords.</p>
         ) : (
           <div>
-            <p role="status" className="figures pb-1 text-[13px] text-muted-foreground">{pluralize(state.releases.length, 'release')}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <p role="status" className="figures text-[13px] text-muted-foreground">{pluralize(filtered.length, 'release')}</p>
+              {mixed && <Segmented size="sm" label="Release protocol" value={protocol} onChange={setProtocol} options={releaseProtocolOptions} />}
+            </div>
             <ul className="divide-y divide-border border-t border-border">
-              {state.releases.map((release) => {
+              {filtered.map((release) => {
                 const status = jobStatus.get(release.id)
                 return (
                   <ReleaseRow
                     key={release.id}
                     title={release.title}
-                    facts={[formatBytes(release.size), <ReleaseAge published={release.published} />, release.source || (release.protocol === 'torrent' ? 'Torrent' : 'Usenet'), release.protocol === 'torrent' && release.seeders !== undefined && pluralize(release.seeders, 'seeder')]}
+                    facts={[formatBytes(release.size), <ReleaseAge published={release.published} />, ...releaseSourceFacts(release)]}
                     action={
                       canDownload &&
                       (status && jobLabels[status] ? (
                         <span className="inline-flex h-8 items-center text-[13px] text-muted-foreground">{jobLabels[status]}</span>
                       ) : (
-                        <DownloadButton state={status ? 'done' : pendingId === release.id ? 'busy' : 'idle'} disabled={pendingId !== null} aria-label={`Download ${release.title}`} onClick={() => void download(release)} />
+                        <DownloadButton state={status || queued.has(release.id) ? 'done' : pendingId === release.id ? 'busy' : 'idle'} disabled={pendingId !== null} aria-label={`Download ${release.title}`} onClick={() => void download(release)} />
                       ))
                     }
                   />

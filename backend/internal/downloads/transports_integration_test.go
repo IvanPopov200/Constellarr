@@ -15,9 +15,11 @@ import (
 type torrentFixture struct {
 	job       downloads.Job
 	directory string
+	query     string
 }
 
-func (f *torrentFixture) Search(context.Context, string) ([]indexer.Release, error) {
+func (f *torrentFixture) Search(_ context.Context, query string) ([]indexer.Release, error) {
+	f.query = query
 	return []indexer.Release{{ID: f.job.ReleaseID, Title: f.job.Title, Protocol: "torrent"}}, nil
 }
 func (f *torrentFixture) Add(context.Context, string, string) (downloads.Job, error) {
@@ -42,6 +44,20 @@ func (f *torrentFixture) Cancel(context.Context, string) (downloads.Job, error) 
 }
 func (f *torrentFixture) OutputDirectory(string) (string, error) { return f.directory, nil }
 
+func TestTorrentTVSpecialSearch(t *testing.T) {
+	manager := new(downloads.Manager)
+	fixture := new(torrentFixture)
+	manager.SetTorrents(fixture)
+	for _, tc := range []struct {
+		season, episode int
+		want            string
+	}{{-1, 0, "Example"}, {0, 0, "Example S00"}, {0, 1, "Example S00E01"}, {2, 1, "Example S02E01"}} {
+		if _, err := manager.SearchTV(t.Context(), "", "Example", tc.season, tc.episode); err != nil || fixture.query != tc.want {
+			t.Fatalf("torrent search for season %d episode %d = %q, %v; want %q", tc.season, tc.episode, fixture.query, err, tc.want)
+		}
+	}
+}
+
 func TestTorrentAcquisitionPersistsAndKeepsSeedingFiles(t *testing.T) {
 	pool := testSchema(t)
 	ctx := context.Background()
@@ -58,6 +74,10 @@ func TestTorrentAcquisitionPersistsAndKeepsSeedingFiles(t *testing.T) {
 	results, err := manager.SearchMovie(ctx, "tt1727587", "Sintel", 2010)
 	if err != nil || len(results) != 1 || results[0].Protocol != "torrent" {
 		t.Fatalf("torrent-only search = %v, %v", results, err)
+	}
+	direct, err := manager.Search(ctx, "Sintel")
+	if err != nil || len(direct) != 1 || direct[0].ID != fixture.job.ReleaseID || direct[0].Protocol != "torrent" {
+		t.Fatalf("direct torrent search = %v, %v", direct, err)
 	}
 	job, err := manager.Add(ctx, fixture.job.ReleaseID, fixture.job.Title)
 	if err != nil || job.Protocol != "torrent" {

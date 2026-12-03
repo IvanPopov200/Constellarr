@@ -76,6 +76,48 @@ func magnetFeed(t *testing.T, fileBytes []byte) *httptest.Server {
 	return server
 }
 
+func TestTorznabDownloadRedirectToMagnet(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("apikey") != fixtureKey {
+			http.Error(w, "missing key", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api":
+			fmt.Fprint(w, `<rss><channel><item><title>Film</title><enclosure url="/link"/></item></channel></rss>`)
+		case "/link":
+			w.Header().Set("Location", privateMag)
+			w.WriteHeader(http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	source, err := service.CreateSource(ctx, SourceInput{Name: "fixture", URL: server.URL + "/api", APIKey: fixtureKey, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := service.Search(ctx, "Film", source.ID)
+	if err != nil || len(response.Results) != 1 {
+		t.Fatalf("search: %v, %v", response, err)
+	}
+	job, err := service.AddFromResult(ctx, source.ID, response.Results[0].ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := service.storedByID(ctx, pool, job.ID)
+	if err != nil || stored.magnet != privateMag || job.InfoHash != privateHash {
+		t.Fatal("the queued magnet lost its info hash or tracker")
+	}
+}
+
 func TestTorznabKeepsTrackersServerSideAndHonoursPrivacy(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

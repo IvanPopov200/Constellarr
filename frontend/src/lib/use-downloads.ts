@@ -127,7 +127,10 @@ export function useDownloads(enabled = true) {
     [refresh, setData],
   )
 
-  const download = useCallback(async (release: Release) => apply(await api.createDownload(release)), [apply])
+  const download = useCallback(async (release: Release) => {
+    const job = await api.createDownload(release)
+    if (job.protocol === 'usenet') apply(job)
+  }, [apply])
   const retry = useCallback(async (job: Job) => apply(await api.retryDownload(job.id)), [apply])
   const pause = useCallback(async (job: Job) => apply(await api.pauseDownload(job.id)), [apply])
   const resume = useCallback(async (job: Job) => apply(await api.resumeDownload(job.id)), [apply])

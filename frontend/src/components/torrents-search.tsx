@@ -18,6 +18,7 @@ type Props = {
   sources: TorrentSource[] | null
   canAdd: boolean
   canReadSources: boolean
+  onView: (id: string) => void
   onAdded: (job: TorrentJob) => void
   onConfigure?: () => void
 }
@@ -36,7 +37,7 @@ const compare: Record<Sort, (a: TorrentSearchResult, b: TorrentSearchResult) => 
   newest: (a, b) => Date.parse(b.published ?? '') - Date.parse(a.published ?? '') || 0,
 }
 
-function ResultRow({ result, canAdd, onAdded }: { result: TorrentSearchResult; canAdd: boolean; onAdded: (job: TorrentJob) => void }) {
+function ResultRow({ result, canAdd, onAdded, onView }: Pick<Props, 'canAdd' | 'onAdded' | 'onView'> & { result: TorrentSearchResult }) {
   const [state, setState] = useState<'idle' | 'adding' | 'added'>('idle')
   const add = async () => {
     setState('adding')
@@ -44,7 +45,7 @@ function ResultRow({ result, canAdd, onAdded }: { result: TorrentSearchResult; c
       const job = await torrentsApi.add({ sourceId: result.sourceId, resultId: result.id })
       setState('added')
       onAdded(job)
-      toast(`Added ${torrentName(job)}`, { tone: 'success' })
+      toast(`Added ${torrentName(job)}`, { tone: 'success', action: { label: 'View transfer', run: () => onView(job.id) } })
     } catch (cause) {
       setState('idle')
       toast(errorMessage(cause), { tone: 'error' })
@@ -76,7 +77,7 @@ function ResultRow({ result, canAdd, onAdded }: { result: TorrentSearchResult; c
   )
 }
 
-export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onConfigure }: Props) {
+export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onView, onConfigure }: Props) {
   const [query, setQuery] = useState('')
   const [sourceId, setSourceId] = useState('')
   const [sort, setSort] = useState<Sort>('seeders')
@@ -158,7 +159,7 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onConf
             </div>
             <ul className="divide-y divide-border">
               {results.map((result) => (
-                <ResultRow key={`${searched}-${result.sourceId}-${result.id}`} result={result} canAdd={canAdd} onAdded={onAdded} />
+                <ResultRow key={`${searched}-${result.sourceId}-${result.id}`} result={result} canAdd={canAdd} onAdded={onAdded} onView={onView} />
               ))}
             </ul>
           </section>

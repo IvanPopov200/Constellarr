@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -548,6 +549,11 @@ func TestTorrentSourceExtractsArchiveForImport(t *testing.T) {
 	if err != nil || detail.Job.Processing == nil || detail.Job.Processing.State != "completed" {
 		t.Fatalf("processing state = %+v (%v)", detail.Job.Processing, err)
 	}
+	if !slices.ContainsFunc(detail.Extracted, func(file torrents.File) bool {
+		return filepath.Base(file.Name) == "archive.mkv" && file.URL != "" && file.Done == int64(len(payload))
+	}) {
+		t.Fatal("the detail sheet must expose the extracted movie")
+	}
 }
 
 // TestTorznabRSSFeedsMovieAutomation proves an RSS-only torrent release is grabbed automatically and a dead one is skipped.
@@ -577,5 +583,9 @@ func TestTorznabRSSFeedsMovieAutomation(t *testing.T) {
 	acquisitions, err := pipeline.library.Store.Acquisitions(ctx)
 	if err != nil || len(acquisitions) != 1 || acquisitions[0].MovieID != movie.ID || acquisitions[0].Title != "RSS Film 2021 1080p WEB-DL x264" {
 		t.Fatalf("the seeded RSS release must be grabbed: %+v (%v)", acquisitions, err)
+	}
+	movie, err = pipeline.library.Get(ctx, movie.ID)
+	if err != nil || movie.JobProtocol != "torrent" || movie.JobID != acquisitions[0].JobID {
+		t.Fatalf("missing torrent queue link: %s %s (%v)", movie.JobProtocol, movie.JobID, err)
 	}
 }

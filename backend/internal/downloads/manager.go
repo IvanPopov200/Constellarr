@@ -212,8 +212,10 @@ func (m *Manager) Close() {
 }
 
 func (m *Manager) Search(ctx context.Context, query string) ([]indexer.Release, error) {
-	return m.searchIndexers(ctx, movieCategory, func(client *indexer.Client) ([]indexer.Release, error) {
-		return client.Search(ctx, query)
+	return m.searchMedia(ctx, query, func() ([]indexer.Release, error) {
+		return m.searchIndexers(ctx, movieCategory, func(client *indexer.Client) ([]indexer.Release, error) {
+			return client.Search(ctx, query)
+		})
 	})
 }
 
@@ -602,9 +604,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 	}
 	// A paused or cancelled row is not the worker's to overwrite.
 	if err := m.complete(session.ctx, session.conn, job.ID, outputs); err == nil {
-		for _, notify := range m.finished {
-			notify()
-		}
+		m.NotifyFinished()
 	} else if !errors.Is(err, ErrConflict) {
 		session.fail()
 	}
@@ -614,6 +614,13 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 // OnFinished registers a non-blocking callback for completed downloads; call it before Start.
 func (m *Manager) OnFinished(notify func()) {
 	m.finished = append(m.finished, notify)
+}
+
+// NotifyFinished wakes library imports after either transfer engine has usable files on disk.
+func (m *Manager) NotifyFinished() {
+	for _, notify := range m.finished {
+		notify()
+	}
 }
 
 func (m *Manager) stopForControl(session *lockSession, id string, control *jobControl) {

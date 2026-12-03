@@ -126,8 +126,8 @@ function App() {
       <div className="flex flex-col gap-8">
         <MoviesPage />
         {can('downloads.write') && (
-          <Disclosure title="Search an NZB release directly" description="Find a release by name without adding a movie to the library.">
-            <ReleaseSearch jobs={jobs ?? []} onDownload={download} />
+          <Disclosure title="Search releases directly" description="Find torrents and NZBs by name without adding a movie to the library.">
+            <ReleaseSearch jobs={jobs ?? []} torrents={torrents ?? []} onDownload={download} />
           </Disclosure>
         )}
       </div>

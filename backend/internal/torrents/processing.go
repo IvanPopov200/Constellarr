@@ -207,6 +207,9 @@ func (s *Service) saveProcessing(ctx context.Context, q querier, row processingR
 	if err != nil {
 		return storeError("save processing state", err)
 	}
+	if s.onImportReady != nil && (row.state == processCompleted || row.state == processSkipped) {
+		s.onImportReady()
+	}
 	return nil
 }
 

@@ -200,7 +200,7 @@ export function MovieDetail({
   // A paused download still holds the movie, and an unmonitored movie with a file needs nothing.
   const wantsRelease = (['missing', 'failed', 'upgrade'].includes(state) || (state === 'unmonitored' && !present)) && tab !== 'releases'
   const queued = (activeStates.has(state) || state === 'paused' || state === 'failed') && !!movie.jobId
-  const queueLink = movie.jobId?.startsWith('torrent_') ? '#torrents' : '#usenet'
+  const queueLink = movie.jobProtocol === 'torrent' ? '#torrents' : '#usenet'
   const facts = [
     metadata.year > 0 && <span className="figures">{metadata.year}</span>,
     runtimeText(movie),

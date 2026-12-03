@@ -14,7 +14,7 @@ export const statusLabels: Record<TorrentDisplayStatus, string> = {
   completed: 'Finished',
   failed: 'Failed',
   cancelled: 'Cancelled',
-  extracting: 'Importing',
+  extracting: 'Extracting',
 }
 
 // displayStatus reports archive extraction without changing the engine status.
@@ -55,6 +55,7 @@ export const sourceLabels: Record<TorrentJob['source'], string> = {
 
 export function progressPercent(job: TorrentJob) {
   if (job.status === 'completed' || job.status === 'seeding') return 100
+  if (job.bytesTotal > 0) return Math.min(100, Math.floor((job.bytesDone / job.bytesTotal) * 100))
   if (job.piecesTotal <= 0) return 0
   return Math.min(100, Math.round((job.piecesDone / job.piecesTotal) * 100))
 }
@@ -153,11 +154,11 @@ export const torrentName = (job: TorrentJob) => job.name || job.title || job.inf
 export function torrentParts(job: TorrentJob) {
   const status = displayStatus(job)
   const peers = job.peers > 0 && `${job.peers.toLocaleString()} ${job.peers === 1 ? 'peer' : 'peers'}`
-  if (status === 'downloading') return [`${progressPercent(job)}%`, job.downloadRate > 0 && `↓ ${formatRate(job.downloadRate)}`, job.etaSeconds > 0 && `${formatETA(job.etaSeconds)} left`, peers]
+  if (status === 'downloading') return [`${progressPercent(job)}%`, job.downloadRate > 0 && `↓ ${formatRate(job.downloadRate)}`, job.etaSeconds > 0 && `${formatETA(job.etaSeconds)} left`, peers || 'waiting for peers']
   if (status === 'seeding') return [job.uploadRate > 0 && `↑ ${formatRate(job.uploadRate)}`, `ratio ${formatRatio(job.ratio)}`, peers]
   if (status === 'metadata') return [peers || 'waiting for peers']
   if (status === 'checking' || status === 'paused') return [`${progressPercent(job)}%`]
-  if (status === 'extracting') return ['the originals keep seeding']
+  if (status === 'extracting') return [job.status === 'seeding' && 'originals seeding']
   return [isFinishedTorrent(job) && formatAge(job.completedAt ?? job.updatedAt), job.ratio > 0 && `ratio ${formatRatio(job.ratio)}`]
 }
 

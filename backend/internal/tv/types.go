@@ -118,9 +118,10 @@ type Acquisition struct {
 
 type Release struct {
 	indexer.Release
-	Decision   quality.Decision `json:"decision"`
-	EpisodeIDs []string         `json:"episodeIds"`
-	Pack       bool             `json:"pack"`
+	Decision    quality.Decision `json:"decision"`
+	Overridable bool             `json:"overridable"`
+	EpisodeIDs  []string         `json:"episodeIds"`
+	Pack        bool             `json:"pack"`
 }
 
 type History struct {

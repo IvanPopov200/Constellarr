@@ -95,8 +95,9 @@ type Peer struct {
 }
 
 type Detail struct {
-	Job   Job    `json:"job"`
-	Peers []Peer `json:"peers"`
+	Job       Job    `json:"job"`
+	Peers     []Peer `json:"peers"`
+	Extracted []File `json:"extracted,omitempty"`
 }
 
 type SearchResult struct {

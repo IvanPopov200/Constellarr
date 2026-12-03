@@ -64,7 +64,8 @@ type Movie struct {
 	LastSearchAt *time.Time     `json:"lastSearchAt"`
 	Error        string         `json:"error"`
 	// JobID names the download behind a running, paused, or failed state, for queue actions.
-	JobID string `json:"jobId,omitempty"`
+	JobID       string `json:"jobId,omitempty"`
+	JobProtocol string `json:"jobProtocol,omitempty"`
 	// Progress is the running transfer's completed percentage, absent while queued or processing.
 	Progress *int `json:"progress,omitempty"`
 }

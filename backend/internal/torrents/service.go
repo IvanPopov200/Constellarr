@@ -23,17 +23,19 @@ import (
 const defaultListenPort = 51413
 
 type Options struct {
-	Directory  string
-	Testing    bool
-	ListenPort int
-	Policy     Policy
+	Directory     string
+	Testing       bool
+	ListenPort    int
+	Policy        Policy
+	OnImportReady func()
 }
 
 type Service struct {
-	pool      *pgxpool.Pool
-	directory string
-	root      string
-	testing   bool
+	pool          *pgxpool.Pool
+	directory     string
+	root          string
+	testing       bool
+	onImportReady func()
 
 	configMu     sync.RWMutex
 	cfg          Settings
@@ -98,7 +100,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, er
 		return nil, errors.New("torrents: the download directory could not be created")
 	}
 	service := &Service{
-		pool: pool, directory: directory, root: root, testing: options.Testing,
+		pool: pool, directory: directory, root: root, testing: options.Testing, onImportReady: options.OnImportReady,
 		runs: make(map[string]*jobRun), intents: make(map[string]jobIntent), wake: make(chan struct{}, 1),
 		processCancels:  make(map[string]context.CancelFunc),
 		downloadLimiter: rate.NewLimiter(rate.Inf, 1<<20), uploadLimiter: rate.NewLimiter(rate.Inf, 1<<20),
@@ -356,10 +358,14 @@ func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
 		return Detail{}, err
 	}
 	job = s.liveJob(job)
-	if row, err := s.loadProcessing(ctx, s.pool, id); err == nil {
-		job.Processing = row.public()
-	}
 	detail := Detail{Job: job, Peers: []Peer{}}
+	if row, err := s.loadProcessing(ctx, s.pool, id); err == nil {
+		detail.Job.Processing = row.public()
+		if row.state == processCompleted && (job.Status == statusSeeding || job.Status == statusCompleted) {
+			detail.Extracted = row.files
+			readyFiles(job.ID, detail.Extracted)
+		}
+	}
 	if run := s.run(id); run != nil {
 		detail.Peers = peersOf(run)
 	}
@@ -370,6 +376,9 @@ func (s *Service) liveJob(job Job) Job {
 	s.applySeedRule(&job)
 	if job.Files == nil {
 		job.Files = []File{}
+	}
+	if job.Status == statusCompleted || job.Status == statusSeeding {
+		readyFiles(job.ID, job.Files)
 	}
 	run := s.run(job.ID)
 	if run == nil {
@@ -402,28 +411,33 @@ func (s *Service) liveJob(job Job) Job {
 	}
 	job.Peers = stats.ActivePeers + stats.PendingPeers
 	job.Seeds = stats.ConnectedSeeders
-	job.Files = liveFiles(run, job.Files, job.Status)
+	if job.Status != statusCompleted && job.Status != statusSeeding {
+		liveFiles(tor, job.Files)
+	}
 	return job
 }
 
-func liveFiles(run *jobRun, files []File, status string) []File {
+func liveFiles(tor *torrent.Torrent, files []File) {
 	byName := make(map[string]*torrent.File, len(files))
-	info := run.tor.Info()
+	info := tor.Info()
 	if info == nil {
-		return files
+		return
 	}
-	for _, file := range run.tor.Files() {
+	for _, file := range tor.Files() {
 		byName[safeFilePath(info, file.FileInfo())] = file
 	}
 	for index := range files {
 		if file := byName[files[index].Name]; file != nil {
 			files[index].Done = file.BytesCompleted()
 		}
-		if status == statusCompleted || status == statusSeeding {
-			files[index].URL = torrentFileURL(run.job.ID, files[index].Name)
-		}
 	}
-	return files
+}
+
+func readyFiles(id string, files []File) {
+	for i := range files {
+		files[i].Done = files[i].Size
+		files[i].URL = torrentFileURL(id, files[i].Name)
+	}
 }
 
 func torrentFileURL(id, name string) string {

@@ -112,7 +112,7 @@ func runServer(shutdown context.Context, addr, databaseURL string) (restart bool
 		return false, err
 	}
 	automation.add(musicLibrary.Close)
-	transfers, err := torrents.New(workersCtx, pool, torrents.Options{Directory: settings.Directory, Policy: manager.Policy()})
+	transfers, err := torrents.New(workersCtx, pool, torrents.Options{Directory: settings.Directory, Policy: manager.Policy(), OnImportReady: manager.NotifyFinished})
 	if err != nil {
 		return false, err
 	}

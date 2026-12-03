@@ -15,9 +15,17 @@ export function formatUntil(iso: string) {
   return hours < 24 ? `in ${hours}h` : `in ${Math.round(hours / 24)}d`
 }
 
+const zeroTime = Date.parse('0001-01-01T00:00:00Z')
+
+export function timestamp(value: string) {
+  const time = Date.parse(value)
+  return Number.isFinite(time) && time !== zeroTime ? time : null
+}
+
 export function formatAge(published: string) {
-  const elapsed = Date.now() - Date.parse(published)
-  if (!Number.isFinite(elapsed)) return 'unknown age'
+  const time = timestamp(published)
+  if (time === null) return 'unknown age'
+  const elapsed = Date.now() - time
   const minutes = Math.max(0, Math.floor(elapsed / 60_000))
   if (minutes < 1) return 'just now'
   if (minutes < 60) return `${minutes}m ago`

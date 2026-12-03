@@ -9,6 +9,7 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
+import { releaseProtocolOptions, releaseSourceFacts, useReleaseProtocol } from '@/lib/release-protocol'
 import { formatAge, formatBytes } from '@/lib/format'
 import { ReleaseName } from '@/components/download-row'
 import { rejectedSummary } from '@/components/movies-model'
@@ -93,7 +94,6 @@ export function ReleaseDialog({
         if (controller.signal.aborted) return
         setReleases(found)
         setGrabbed(new Set())
-        if (!found.some((release) => release.decision.allowed)) setShow('all')
       })
       .catch((cause) => !controller.signal.aborted && setError(errorMessage(cause)))
       .finally(() => !controller.signal.aborted && setSearching(false))
@@ -121,9 +121,9 @@ export function ReleaseDialog({
     }
   }
 
-  const all = releases ?? []
+  const { filtered: all, mixed, protocol, setProtocol } = useReleaseProtocol(releases)
   const allowedCount = all.filter((release) => release.decision.allowed).length
-  const shown = show === 'allowed' ? all.filter((release) => release.decision.allowed) : all
+  const shown = show === 'allowed' && allowedCount > 0 ? all.filter((release) => release.decision.allowed) : all
 
   return (
     <DialogShell
@@ -162,6 +162,7 @@ export function ReleaseDialog({
         <EmptyState compact title="No releases found" description="Your indexers returned nothing for this search. Try again later." />
       ) : (
         <>
+        {mixed && <Segmented size="sm" label="Release protocol" value={protocol} onChange={setProtocol} options={releaseProtocolOptions} className="my-2" />}
         {allowedCount === 0 && <p className="pt-3 pb-1 text-[13px] text-muted-foreground">{rejectedSummary(all)}</p>}
         <ul className={cn('divide-y divide-border transition-opacity duration-200', searching && 'opacity-50')} aria-busy={searching}>
           {shown.map((release, index) => {
@@ -173,23 +174,24 @@ export function ReleaseDialog({
               decision.details.quality,
               formatBytes(release.size),
               formatAge(release.published),
-              release.source,
-              release.protocol === 'torrent' ? (release.seeders !== undefined ? `${release.seeders} seeders` : 'Torrent') : 'Usenet',
+              ...releaseSourceFacts(release),
               release.pack ? `Season pack${covers > 1 ? ` · ${covers} episodes` : ''}` : '',
               decision.details.hdr,
               decision.details.proper ? 'Proper' : '',
             ].filter(Boolean)
+            const unavailable = !decision.allowed && !release.overridable
+            const label = done ? 'Queued' : unavailable ? 'Unavailable' : decision.allowed ? 'Download' : 'Download anyway'
             const button = (
               <Button
                 size="sm"
                 variant={done ? 'ghost' : decision.allowed && index === 0 ? 'default' : 'outline'}
-                disabled={grabbing !== '' || done}
-                aria-label={`${decision.allowed ? 'Download' : 'Download anyway'} ${release.title}`}
+                disabled={grabbing !== '' || done || unavailable}
+                aria-label={`${label} ${release.title}`}
                 onClick={decision.allowed ? () => void grab(release).catch(() => {}) : undefined}
                 className="min-w-28"
               >
                 {grabbing === release.id ? <Spinner className="text-current" /> : done ? <CheckIcon data-icon="inline-start" /> : null}
-                {done ? 'Queued' : decision.allowed ? 'Download' : 'Download anyway'}
+                {label}
               </Button>
             )
             return (
@@ -212,7 +214,7 @@ export function ReleaseDialog({
                   )}
                 </div>
                 <div className="shrink-0 max-sm:self-end">
-                  {decision.allowed || done ? (
+                  {decision.allowed || done || unavailable ? (
                     button
                   ) : (
                     <ConfirmDialog

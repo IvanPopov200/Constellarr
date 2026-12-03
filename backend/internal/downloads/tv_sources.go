@@ -9,7 +9,7 @@ import (
 
 func (m *Manager) SearchTV(ctx context.Context, imdbID, title string, season, episode int) ([]indexer.Release, error) {
 	query := title
-	if season > 0 {
+	if season >= 0 {
 		query += fmt.Sprintf(" S%02d", season)
 	}
 	if episode > 0 {

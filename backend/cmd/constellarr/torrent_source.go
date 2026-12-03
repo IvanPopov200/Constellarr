@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -18,7 +19,8 @@ func (s torrentSource) Search(ctx context.Context, query string) ([]indexer.Rele
 		return nil, torrentError(err)
 	}
 	if len(response.Results) == 0 && len(response.Errors) > 0 {
-		return nil, errors.New("torrent indexers could not complete the search")
+		failure := response.Errors[0]
+		return nil, fmt.Errorf("%s: %s", failure.Source, failure.Error)
 	}
 	return releases(response.Results), nil
 }
@@ -97,7 +99,7 @@ func torrentError(err error) error {
 	case errors.Is(err, torrents.ErrNotConfigured):
 		return downloads.ErrNotConfigured
 	case errors.Is(err, torrents.ErrInvalid):
-		return downloads.ErrInvalid
+		return fmt.Errorf("%w: %s", downloads.ErrInvalid, err)
 	}
 	return err
 }

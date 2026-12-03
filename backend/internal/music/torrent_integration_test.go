@@ -138,6 +138,7 @@ func TestMusicSearchMergesUsenetAndTorrentProviders(t *testing.T) {
 	env := newEnv(t, []fakeRelease{{ID: "rel-flac-usenet", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20}}, "Muse", "Absolution")
 	torrents := newFakeTorrents(t, []indexer.Release{
 		torrentIndexerRelease("aaaaaaaaaaaaaaaaaaaa", "Muse - Absolution (2003) [FLAC] [24bit]", "alpha", 30, 450<<20),
+		torrentIndexerRelease("eeeeeeeeeeeeeeeeeeee", "Muse - Absolution (2003) [FLAC]", "alpha", -1, 400<<20),
 		torrentIndexerRelease("bbbbbbbbbbbbbbbbbbbb", "Some.Movie.2020.1080p.BluRay.x264-GROUP", "alpha", 90, 8<<30),
 		torrentIndexerRelease("cccccccccccccccccccc", "Muse - Absolution (2003) [MP3 320]", "alpha", 0, 120<<20),
 	})
@@ -170,6 +171,9 @@ func TestMusicSearchMergesUsenetAndTorrentProviders(t *testing.T) {
 	if _, found := byID["torrent_alpha_bbbbbbbbbbbbbbbbbbbb"]; found {
 		t.Fatal("a video torrent was offered as music")
 	}
+	if unknown := byID["torrent_alpha_eeeeeeeeeeeeeeeeeeee"]; !unknown.Decision.Allowed || unknown.Seeders != -1 {
+		t.Fatalf("torrent with unreported seeders = %+v", unknown)
+	}
 	dead, found := byID["torrent_alpha_cccccccccccccccccccc"]
 	if !found {
 		t.Fatalf("seederless torrent was dropped instead of explained: %+v", releases)
@@ -200,7 +204,7 @@ func TestMusicTorrentImportKeepsPayloadSeedable(t *testing.T) {
 	env := newEnv(t, nil, "Muse", "Absolution")
 	releaseID := downloads.TorrentPrefix + "alpha_dddddddddddddddddddd"
 	torrents := newFakeTorrents(t, []indexer.Release{
-		torrentIndexerRelease("dddddddddddddddddddd", "Muse - Absolution (2003) [FLAC]", "alpha", 25, 400<<20),
+		torrentIndexerRelease("dddddddddddddddddddd", "Muse - Absolution (2003) [FLAC]", "alpha", -1, 400<<20),
 	})
 	env.manager.SetTorrents(torrents)
 	ctx := context.Background()

@@ -88,6 +88,7 @@ export type ManualEpisodeInput = {
 }
 
 export type TvRelease = Release & {
+  overridable: boolean
   imdbId?: string
   season?: number
   episode?: number

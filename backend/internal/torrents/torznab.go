@@ -77,6 +77,9 @@ func boundedHTTPClient() *http.Client {
 			if len(via) >= maxRedirects {
 				return errors.New("torrents: too many redirects")
 			}
+			if request.URL.Scheme == "magnet" {
+				return http.ErrUseLastResponse
+			}
 			if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
 				return errors.New("torrents: the redirect target is not HTTP(S)")
 			}
@@ -573,22 +576,21 @@ func (s *Service) AddFromResult(ctx context.Context, sourceID, resultID, title s
 	if !ok || entry.sourceID != sourceID {
 		return Job{}, invalid("the search result expired; search again")
 	}
+	input := AddInput{Source: sourceTorznab, SourceID: sourceID, ReleaseID: resultID, Private: entry.private, Title: firstNonEmpty(title, entry.title)}
 	if entry.url == "" {
-		if entry.magnet == "" {
-			return Job{}, ErrNotConfigured
+		input.Magnet = entry.magnet
+	} else {
+		body, err := s.fetch(ctx, source, entry.url)
+		if err != nil {
+			return Job{}, err
 		}
-		return s.Add(ctx, AddInput{Magnet: entry.magnet, Source: sourceTorznab, SourceID: sourceID, ReleaseID: resultID,
-			Private: entry.private, Title: firstNonEmpty(title, entry.title)})
+		if len(body) <= maxMagnetBytes && strings.HasPrefix(strings.ToLower(strings.TrimSpace(string(body))), "magnet:") {
+			input.Magnet = strings.TrimSpace(string(body))
+		} else {
+			input.Torrent = body
+		}
 	}
-	body, err := s.fetch(ctx, source, entry.url)
-	if err != nil {
-		return Job{}, err
-	}
-	if _, _, err := loadMetainfo(body); err != nil {
-		return Job{}, err
-	}
-	return s.Add(ctx, AddInput{Torrent: body, Source: sourceTorznab, SourceID: sourceID, ReleaseID: resultID,
-		Private: entry.private, Title: firstNonEmpty(title, entry.title)})
+	return s.Add(ctx, input)
 }
 
 func (s *Service) torznabRequest(ctx context.Context, source storedSource, params url.Values) ([]byte, error) {
@@ -603,12 +605,16 @@ func (s *Service) torznabRequest(ctx context.Context, source storedSource, param
 }
 
 func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string) ([]byte, error) {
-	parsed, err := url.Parse(rawURL)
+	sourceURL, err := url.Parse(source.source.URL)
+	if err != nil {
+		return nil, errors.New("the indexer URL is invalid")
+	}
+	parsed, err := sourceURL.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, errors.New("the source URL is not a valid HTTP(S) URL")
 	}
 	// Download links may point at a CDN; the indexer key stays on the indexer host.
-	if sourceURL, err := url.Parse(source.source.URL); source.apiKey != "" && err == nil && sameOrigin(sourceURL, parsed) {
+	if source.apiKey != "" && sameOrigin(sourceURL, parsed) {
 		query := parsed.Query()
 		if query.Get("apikey") == "" {
 			query.Set("apikey", source.apiKey)
@@ -628,6 +634,13 @@ func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string)
 		return nil, redactError(errors.New("the source could not be reached"), source.apiKey)
 	}
 	defer response.Body.Close()
+	// Indexers may answer a download link with a tracker-bearing magnet redirect.
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		location := response.Header.Get("Location")
+		if _, err := parseMagnet(location); err == nil {
+			return []byte(location), nil
+		}
+	}
 	if response.StatusCode != http.StatusOK {
 		return nil, statusError{code: response.StatusCode, retryAfter: retryAfter(response.Header.Get("Retry-After"))}
 	}

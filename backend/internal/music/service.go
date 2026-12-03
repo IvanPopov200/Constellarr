@@ -1203,7 +1203,7 @@ func (s *Service) evaluateReleases(ctx context.Context, cfg Config, profile Qual
 		if blocked[release.ID] {
 			reasons = append(reasons, "the release is blocked")
 		}
-		if release.Protocol == "torrent" && release.Seeders <= 0 {
+		if release.Protocol == "torrent" && release.Seeders == 0 {
 			reasons = append(reasons, "the torrent has no seeders")
 		}
 		reason, final := duplicateReason(acquisitions, release.ID)
@@ -1289,7 +1289,7 @@ func (s *Service) grab(ctx context.Context, albumID, releaseID string, known *Re
 		if !override && !releaseMatchesAlbum(album, chosen) {
 			return fmt.Errorf("%w: the release does not match this album", ErrInvalid)
 		}
-		if !override && chosen.Protocol == "torrent" && chosen.Seeders <= 0 {
+		if !override && chosen.Protocol == "torrent" && chosen.Seeders == 0 {
 			return fmt.Errorf("%w: the torrent has no seeders", ErrConflict)
 		}
 		acquisitions, err := s.Store.AcquisitionsFor(ctx, album.ID)

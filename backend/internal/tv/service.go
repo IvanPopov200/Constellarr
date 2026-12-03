@@ -1497,21 +1497,22 @@ func (s *Service) Search(ctx context.Context, seriesID string, target Target) ([
 	for _, release := range releases {
 		item := evaluateRelease(profile, series, annotated, release)
 		reasons := make([]string, 0, 3)
-		if len(item.EpisodeIDs) > 0 {
-			if !tvTargetCovers(target, item.EpisodeIDs, byID) {
-				reasons = append(reasons, "release does not match the requested episode")
-			}
+		coversTarget := tvTargetCovers(target, item.EpisodeIDs, byID)
+		if len(item.EpisodeIDs) > 0 && !coversTarget {
+			reasons = append(reasons, "release does not match the requested episode")
 		}
 		if blocked[release.ID] {
 			reasons = append(reasons, "release is blocked")
 		}
-		if reason := tvAcquisitionReason(acquisitions, release.ID, item.EpisodeIDs); reason != "" {
+		reason, active := tvAcquisitionReason(acquisitions, release.ID, item.EpisodeIDs)
+		if reason != "" {
 			reasons = append(reasons, reason)
 		}
 		if len(reasons) > 0 {
 			item.Decision.Allowed = false
 			item.Decision.Reasons = append(item.Decision.Reasons, reasons...)
 		}
+		item.Overridable = !item.Decision.Allowed && coversTarget && !active
 		results = append(results, item)
 	}
 	tvSortReleases(results)
@@ -1796,35 +1797,38 @@ func (s *Service) tvBlockedReleases(ctx context.Context, seriesID string) (map[s
 	return blocked, rows.Err()
 }
 
-func tvAcquisitionReason(acquisitions []Acquisition, releaseID string, episodeIDs []string) string {
+func tvAcquisitionReason(acquisitions []Acquisition, releaseID string, episodeIDs []string) (string, bool) {
+	reason := ""
 	for _, acquisition := range acquisitions {
-		if acquisition.ReleaseID != releaseID {
+		same := acquisition.ReleaseID == releaseID
+		if !same && !tvOverlap(acquisition.EpisodeIDs, episodeIDs) {
 			continue
 		}
 		switch acquisition.Status {
-		case "failed":
-			return "release previously failed"
-		case "import-failed":
-			return "release was already downloaded; its import is retrying"
-		case "imported":
-			return "release is already imported"
 		case "superseded", "cancelled":
 			continue
+		case "failed":
+			if same {
+				reason = "release previously failed"
+			}
+		case "imported":
+			if same {
+				reason = "release is already imported"
+			}
+		case "import-failed":
+			if same {
+				reason = "release was already downloaded; its import is retrying"
+			} else {
+				reason = "a download covering these episodes is already in progress"
+			}
 		default:
-			return "release is already downloading"
+			if same {
+				return "release is already downloading", true
+			}
+			return "a download covering these episodes is already in progress", true
 		}
 	}
-	for _, acquisition := range acquisitions {
-		switch acquisition.Status {
-		case "queued", "downloading", "paused", "importing", "import-failed", "":
-		default:
-			continue
-		}
-		if tvOverlap(acquisition.EpisodeIDs, episodeIDs) {
-			return "a download covering these episodes is already in progress"
-		}
-	}
-	return ""
+	return reason, false
 }
 
 func (s *Service) withSeriesLock(ctx context.Context, seriesID string, fn func(context.Context) error) error {

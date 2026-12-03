@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Segmented } from '@/components/ui/tabs'
+import { releaseProtocolOptions, releaseSourceFacts, useReleaseProtocol } from '@/lib/release-protocol'
 import { DialogShell } from '@/components/ui/dialog'
 import { Callout, EmptyState, SkeletonRows } from '@/components/ui/feedback'
 import { errorMessage } from '@/lib/api'
@@ -10,12 +12,11 @@ import { SourceError } from '@/components/music-ui'
 
 function describe(release: MusicRelease) {
   const { decision } = release
-  const source = release.protocol === 'torrent' ? `${release.source || 'Torrent'} · ${release.seeders ?? 0} seeders` : release.source || 'Usenet'
   return [
     [decision.format?.toUpperCase() || 'Unknown format', decision.bitrateKbps ? `${decision.bitrateKbps} kbps` : ''].filter(Boolean).join(' '),
     release.size > 0 ? formatBytes(release.size) : '',
     formatAge(release.published),
-    source,
+    ...releaseSourceFacts(release),
   ].filter(Boolean)
 }
 
@@ -54,13 +55,15 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
     setAttempt((current) => current + 1)
   }
 
-  const best = releases?.find((release) => release.decision.allowed)
+  const { filtered, mixed, protocol, setProtocol } = useReleaseProtocol(releases)
+  const best = filtered.find((release) => release.decision.allowed)
   const downloading = isActive(album)
 
   return (
     <DialogShell open onClose={onClose} size="lg" title={`Releases for ${album.title}`} description={[album.artistName, album.year || ''].filter(Boolean).join(' · ')}>
       <div className="flex flex-col gap-4">
         {downloading && <Callout tone="warning">This album is already downloading. Cancel that download before choosing another release.</Callout>}
+        {mixed && <Segmented size="sm" label="Release protocol" value={protocol} onChange={setProtocol} options={releaseProtocolOptions} className="self-start" />}
         {error ? (
           <SourceError service="your indexers" message={error} onRetry={retry} />
         ) : releases === null ? (
@@ -78,7 +81,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
           />
         ) : (
           <ul className="-my-1 divide-y divide-border">
-            {releases.map((release) => {
+            {filtered.map((release) => {
               const reasons = release.decision.reasons ?? []
               const isBest = release === best
               const confirm = confirming === release.id
@@ -109,7 +112,7 @@ export function ReleaseDialog({ album, canWrite, onClose, onQueued }: { album: A
                       variant={confirm ? 'destructive' : isBest ? 'default' : 'outline'}
                       className="min-w-24 shrink-0 self-start"
                       busy={busy === release.id}
-                      disabled={busy !== '' || refused}
+                      disabled={busy !== '' || refused || downloading}
                       aria-label={`${confirm ? 'Confirm download of' : 'Download'} ${release.title}`}
                       onClick={() => void grab(release)}
                     >

@@ -672,7 +672,7 @@ func TestGrabRejectsOverlappingDownloads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
-	if release := tvReleaseByID(t, releases, "r-e01"); release.Decision.Allowed || !tvReasonContains(release, "already downloading") {
+	if release := tvReleaseByID(t, releases, "r-e01"); release.Decision.Allowed || release.Overridable || !tvReasonContains(release, "already downloading") {
 		t.Fatalf("active release decision = %+v, want an already downloading reason", release.Decision)
 	}
 	if _, err := env.service.Grab(ctx, series.ID, tv.GrabInput{Target: tv.Target{Season: 1, Episode: 1}, ReleaseID: "r-e01"}); !errors.Is(err, tv.ErrConflict) {
@@ -693,7 +693,7 @@ func TestGrabRejectsOverlappingDownloads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search after grabs: %v", err)
 	}
-	if release := tvReleaseByID(t, releases, "r-pack"); release.Decision.Allowed || !tvReasonContains(release, "already in progress") {
+	if release := tvReleaseByID(t, releases, "r-pack"); release.Decision.Allowed || release.Overridable || !tvReasonContains(release, "already in progress") {
 		t.Fatalf("pack decision = %+v, want an overlap reason", release.Decision)
 	}
 	// A failed acquisition retries only with an explicit override and is superseded by the retry.

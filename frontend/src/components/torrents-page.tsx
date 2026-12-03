@@ -189,7 +189,7 @@ export function TorrentsPage() {
       {canReadQueue && (
         // Stays mounted so the query and results survive a trip to Transfers and back.
         <div hidden={view !== 'search'}>
-          <TorrentSearch sources={sources.data} canAdd={canWriteQueue} canReadSources={canReadSettings} onAdded={replace} onConfigure={canReadSettings ? () => setView('settings') : undefined} />
+          <TorrentSearch sources={sources.data} canAdd={canWriteQueue} canReadSources={canReadSettings} onAdded={replace} onView={id => { setView('transfers'); openDetail(id) }} onConfigure={canReadSettings ? () => setView('settings') : undefined} />
         </div>
       )}
 

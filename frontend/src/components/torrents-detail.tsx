@@ -112,6 +112,7 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
   )
   const job = detail?.job
   const status = job ? displayStatus(job) : null
+  const files = detail?.extracted?.length ? detail.extracted : job?.files ?? []
   const live = status === 'downloading' || status === 'seeding'
 
   const changed = (next: TorrentJob) => {
@@ -233,12 +234,12 @@ export function TorrentDetailDialog({ id, open, canWrite, onClose, onChanged, on
             </section>
 
             <section>
-              <Heading>Files</Heading>
-              {job.files.length === 0 ? (
+              <Heading>{detail.extracted?.length ? 'Extracted files' : 'Files'}</Heading>
+              {files.length === 0 ? (
                 <p className="text-[13px] text-muted-foreground">The file list arrives with the metadata.</p>
               ) : (
                 <ul className="divide-y divide-border border-y border-border">
-                  {job.files.map((file) => (
+                  {files.map((file) => (
                     <li key={file.name} className="space-y-1.5 py-2.5">
                       <div className="flex items-start justify-between gap-3 text-[13px]">
                         {file.url ? (

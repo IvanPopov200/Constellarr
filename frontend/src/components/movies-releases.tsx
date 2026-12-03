@@ -10,7 +10,8 @@ import { toast } from '@/components/ui/toast'
 import { bestFile, formatDateTime, pluralize, rejectedSummary, strings, useLoad } from '@/components/movies-model'
 import { sentence } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
-import { formatAge, formatBytes } from '@/lib/format'
+import { formatAge, formatBytes, timestamp } from '@/lib/format'
+import { releaseProtocolOptions, releaseSourceFacts, useReleaseProtocol } from '@/lib/release-protocol'
 import { moviesApi, type Movie, type MovieRelease } from '@/lib/movies-api'
 
 // One release: the raw name, a line of facts, an optional note, and its action.
@@ -35,6 +36,7 @@ export function ReleaseRow({ title, facts, note, action }: { title: string; fact
 }
 
 export function ReleaseAge({ published }: { published: string }) {
+  if (timestamp(published) === null) return 'unknown age'
   return (
     <time dateTime={published} title={formatDateTime(published)}>
       {formatAge(published)}
@@ -64,16 +66,17 @@ type Order = 'best' | 'size' | 'newest'
 export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (id: string) => void }) {
   const { data: releases, error, loading: searching, reload } = useLoad((signal) => moviesApi.searchReleases(movie.id, signal), movie.id)
   const [order, setOrder] = useState<Order>('best')
+  const { filtered, mixed, protocol, setProtocol } = useReleaseProtocol(releases)
   const [showRejected, setShowRejected] = useState(false)
   const [grabbing, setGrabbing] = useState('')
   const [queued, setQueued] = useState<Set<string>>(new Set())
 
   const sorted = useMemo(() => {
-    const list = [...(releases ?? [])]
+    const list = [...filtered]
     if (order === 'size') list.sort((a, b) => b.size - a.size)
-    if (order === 'newest') list.sort((a, b) => Date.parse(b.published) - Date.parse(a.published))
+    if (order === 'newest') list.sort((a, b) => (timestamp(b.published) ?? -Infinity) - (timestamp(a.published) ?? -Infinity))
     return list
-  }, [releases, order])
+  }, [filtered, order])
   const allowed = sorted.filter((release) => release.decision.allowed)
   const rejected = sorted.filter((release) => !release.decision.allowed)
   const current = bestFile(movie)
@@ -108,8 +111,7 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
           decision.upgrade && <span className="text-info">Upgrade</span>,
           formatBytes(release.size),
           <ReleaseAge published={release.published} />,
-          release.source || (release.protocol === 'torrent' ? 'Torrent' : 'Usenet'),
-          release.protocol === 'torrent' && release.seeders !== undefined && pluralize(release.seeders, 'seeder'),
+          ...releaseSourceFacts(release),
           decision.score !== 0 && `Score ${decision.score}`,
         ]}
         note={reasons.length > 0 && reasons.map(sentence).join('. ')}
@@ -135,7 +137,7 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
     <div className="space-y-3" aria-busy={searching}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <p className="figures mr-auto text-[13px] text-muted-foreground">
-          {current ? <>Current file <span className="text-foreground/90">{current.quality || 'unknown quality'}</span> · {formatBytes(current.size)}</> : releases && !searching ? pluralize(releases.length, 'release') : 'Searching indexers…'}
+          {current ? <>Current file <span className="text-foreground/90">{current.quality || 'unknown quality'}</span> · {formatBytes(current.size)}</> : releases && !searching ? pluralize(sorted.length, 'release') : 'Searching indexers…'}
         </p>
         {releases && releases.length > 1 && (
           <Segmented size="sm" label="Order" value={order} onChange={setOrder} options={[{ value: 'best', label: 'Best' }, { value: 'size', label: 'Largest' }, { value: 'newest', label: 'Newest' }]} />
@@ -145,6 +147,10 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
           <span className="max-sm:hidden">Search again</span>
         </Button>
       </div>
+
+      {mixed && (
+        <Segmented size="sm" label="Release protocol" value={protocol} onChange={setProtocol} options={releaseProtocolOptions} />
+      )}
 
       {error && !searching ? (
         <ErrorNote onRetry={reload}>{error}</ErrorNote>

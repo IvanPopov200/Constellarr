@@ -135,12 +135,14 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	movie.Files = files
 	movie.Error = ""
 	movie.JobID = ""
+	movie.JobProtocol = ""
 	movie.Progress = nil
 	latest := latestAcquisition(acquisitions)
 	switch {
 	case latest != nil && latest.Status != "import-failed" && latest.Status != "imported":
 		movie.JobID = latest.JobID
 		job, err := s.Downloads.Get(ctx, latest.JobID)
+		movie.JobProtocol = job.Protocol
 		switch {
 		// A failed download stays failed until it is retried from the queue.
 		case latest.Status == "failed" && (err != nil || job.Status == "completed" || job.Status == "failed" || job.Status == "cancelled"):

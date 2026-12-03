@@ -60,7 +60,7 @@ export type TorrentPeer = {
   progress: number
 }
 
-export type TorrentDetail = { job: TorrentJob; peers: TorrentPeer[] }
+export type TorrentDetail = { job: TorrentJob; peers: TorrentPeer[]; extracted?: TorrentFile[] }
 
 export type TorrentSearchResult = {
   id: string
