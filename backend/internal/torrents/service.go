@@ -380,6 +380,11 @@ func (s *Service) liveJob(job Job) Job {
 	if job.Status == statusCompleted || job.Status == statusSeeding {
 		readyFiles(job.ID, job.Files)
 	}
+	if job.Status == statusCompleted {
+		// Older rows could retain the last periodic byte count even after every piece was verified.
+		job.BytesDone, job.PiecesDone = job.BytesTotal, job.PiecesTotal
+		return job
+	}
 	run := s.run(job.ID)
 	if run == nil {
 		return job

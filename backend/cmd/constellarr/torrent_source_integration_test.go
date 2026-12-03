@@ -433,6 +433,10 @@ func TestTorrentSourceImportsThroughManager(t *testing.T) {
 	if completed.BytesDone != completed.BytesTotal || completed.SegmentsDone != completed.SegmentsTotal {
 		t.Fatalf("incomplete download reported completed: %+v", completed)
 	}
+	var durableBytes int64
+	if err := pipeline.pool.QueryRow(ctx, "SELECT bytes_done FROM torrent_jobs WHERE id=$1", job.ID).Scan(&durableBytes); err != nil || durableBytes != int64(len(payload)) {
+		t.Fatalf("persisted completed bytes: %d, error %v", durableBytes, err)
+	}
 	if mode, err := pipeline.manager.ImportMode(ctx, job.ID, ""); err != nil || mode != "hardlink" {
 		t.Fatalf("torrent imports must not move seeding files: %q %v", mode, err)
 	}

@@ -636,13 +636,13 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 		}
 		return
 	}
-	switch {
-	case completed:
+	if completed {
 		return
-	case run.tor.Complete().Bool():
-		if err := s.finishDownload(ctx, run, time.Now(), uploaded); err != nil {
-			s.setEngineError(err.Error())
-		}
+	}
+	complete := run.tor.Complete().Bool()
+	switch {
+	case complete:
+		bytesDone = run.tor.Length()
 	case held || seeding:
 		// Seeding only uploads: holds keep it under the cap, and pieces lost from disk are not fetched again.
 		run.tor.DisallowDataDownload()
@@ -658,6 +658,12 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 		return
 	}
 	run.flushFailures = 0
+	if complete {
+		if err := s.finishDownload(ctx, run, time.Now(), uploaded); err != nil {
+			s.setEngineError(err.Error())
+		}
+		return
+	}
 	s.settleStatus(ctx, run)
 }
 
@@ -695,22 +701,26 @@ func (s *Service) finishDownload(ctx context.Context, run *jobRun, now time.Time
 		run.tor.AllowDataUpload()
 		run.mu.Lock()
 		starting := run.seedingAt.IsZero()
-		if starting {
-			run.seedingAt, run.job.Status = now, statusSeeding
-		}
 		run.mu.Unlock()
 		if starting {
-			return s.markSeeding(ctx, s.pool, run.job.ID, now)
+			_, bits := run.store.completed()
+			if err := s.markSeeding(ctx, s.pool, run.job.ID, now, uploaded, bits); err != nil {
+				return err
+			}
+			run.mu.Lock()
+			run.seedingAt, run.job.Status = now, statusSeeding
+			run.mu.Unlock()
 		}
 		return nil
 	}
 	run.tor.DisallowDataUpload()
+	_, bits := run.store.completed()
+	if err := s.markCompleted(ctx, s.pool, run.job.ID, elapsed, uploaded, bits); err != nil {
+		return err
+	}
 	run.mu.Lock()
 	run.completed = true
 	run.mu.Unlock()
-	if err := s.markCompleted(ctx, s.pool, run.job.ID, elapsed); err != nil {
-		return err
-	}
 	s.dropRun(run)
 	return nil
 }

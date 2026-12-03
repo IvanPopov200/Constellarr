@@ -203,7 +203,8 @@ func (s *Service) saveMetadata(ctx context.Context, q querier, id, name string, 
 
 func (s *Service) saveProgress(ctx context.Context, q querier, id string, done, uploaded int64, piecesDone int, bits []byte, seedingSeconds int64) error {
 	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET bytes_done = $2, uploaded = $3, pieces_done = $4,
-		piece_bits = $5, seeding_seconds = $6, updated_at = now() WHERE id = $1`, id, done, uploaded, piecesDone, bits, seedingSeconds)
+		piece_bits = $5, seeding_seconds = $6, updated_at = now() WHERE id = $1 AND status <> $7`,
+		id, done, uploaded, piecesDone, bits, seedingSeconds, statusCompleted)
 	if err != nil {
 		return storeError("save progress", err)
 	}
@@ -255,19 +256,21 @@ func (s *Service) setQueuedReason(ctx context.Context, q querier, id, reason str
 	return nil
 }
 
-func (s *Service) markSeeding(ctx context.Context, q querier, id string, started time.Time) error {
+func (s *Service) markSeeding(ctx context.Context, q querier, id string, started time.Time, uploaded int64, bits []byte) error {
 	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = $2, error = '', seeding_started_at = $3,
-		updated_at = now() WHERE id = $1 AND status <> $4`, id, statusSeeding, started, statusCancelled)
+		bytes_done = bytes_total, pieces_done = pieces_total, uploaded = $5, piece_bits = $6,
+		updated_at = now() WHERE id = $1 AND status <> $4`, id, statusSeeding, started, statusCancelled, uploaded, bits)
 	if err != nil {
 		return storeError("start seeding", err)
 	}
 	return nil
 }
 
-func (s *Service) markCompleted(ctx context.Context, q querier, id string, seedingSeconds int64) error {
+func (s *Service) markCompleted(ctx context.Context, q querier, id string, seedingSeconds, uploaded int64, bits []byte) error {
 	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = $2, error = '', seeding_started_at = NULL,
-		seeding_seconds = $3, completed_at = now(), updated_at = now() WHERE id = $1 AND status <> $4`,
-		id, statusCompleted, seedingSeconds, statusCancelled)
+		seeding_seconds = $3, bytes_done = bytes_total, pieces_done = pieces_total, uploaded = $5, piece_bits = $6,
+		completed_at = now(), updated_at = now() WHERE id = $1 AND status <> $4`,
+		id, statusCompleted, seedingSeconds, statusCancelled, uploaded, bits)
 	if err != nil {
 		return storeError("complete job", err)
 	}
