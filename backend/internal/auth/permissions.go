@@ -307,6 +307,7 @@ var routeRules = []routeRule{
 		"/api/v1/music/config",
 		"/api/v1/torrents/settings",
 		"/api/v1/torrent-sources",
+		"/api/v1/torrent-sources/catalog",
 		"/api/v1/ai/config",
 		"/api/v1/ai/models",
 		"/api/v1/subtitle-config",

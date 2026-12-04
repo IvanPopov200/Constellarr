@@ -80,8 +80,19 @@ export type TorrentSearchResponse = {
   errors?: { source: string; error: string }[]
 }
 
+export type PublicIndexer = {
+  id: string
+  name: string
+  description: string
+  language: string
+  website: string
+  categories: string[]
+  direct: boolean
+}
+
 export type TorrentSource = {
   id: string
+  definitionId?: string
   name: string
   url: string
   categories: number[]
@@ -103,6 +114,7 @@ export type SeedLimitOrigin = 'torrent' | 'source' | 'default'
 export type TorrentLimits = { seedRatioLimit?: number | null; seedTimeLimitMinutes?: number | null }
 
 export type TorrentSourceInput = {
+  definitionId?: string
   name: string
   url: string
   apiKey?: string
@@ -190,6 +202,8 @@ export const torrentsApi = {
     if (sourceId) params.set('source', sourceId)
     return request<TorrentSearchResponse>(`/torrents/search?${params.toString()}`, { signal })
   },
+  publicIndexers: (signal?: AbortSignal) =>
+    request<{ entries: PublicIndexer[]; stale: boolean }>('/torrent-sources/catalog', { signal }),
   listSources: (signal?: AbortSignal) =>
     request<{ sources: TorrentSource[] }>('/torrent-sources', { signal }).then((data) => data.sources),
   createSource: (input: TorrentSourceInput) => request<TorrentSource>('/torrent-sources', { method: 'POST', body: input }),

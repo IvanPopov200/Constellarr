@@ -30,7 +30,7 @@ const titles: Record<FreshStep, string> = {
 
 const descriptions: Record<FreshStep, string> = {
   methods: 'Select the methods you use. Constellarr downloads releases with its built-in clients.',
-  torrent: 'Add a Torznab feed from your tracker, Prowlarr or Jackett. Test the connection to check that Constellarr can search it.',
+  torrent: 'Browse public indexers or enter a custom Torznab feed. Test a saved source to check that Constellarr can search it.',
   indexer: 'Add the Newznab API URL and key from your indexer account. Constellarr searches it for NZB releases.',
   server: 'Enter the NNTP host and credentials from your Usenet provider. Constellarr uses this server to download articles.',
   folders: 'Choose where completed media belongs. In Docker, use the paths mounted inside the Constellarr container.',
@@ -174,7 +174,7 @@ function FreshSetup({ step, methods, save, busy, error }: { step: FreshStep; met
         {step === 'methods' && (
           <div className="grid gap-3 sm:grid-cols-2">
             {([
-              { method: 'torrent', label: 'Torrents', icon: MagnetIcon, detail: 'Find releases through a Torznab indexer and download them from peers.' },
+              { method: 'torrent', label: 'Torrents', icon: MagnetIcon, detail: 'Search torrent indexers and download releases from peers.' },
               { method: 'usenet', label: 'Usenet (NZBs)', icon: RadioTowerIcon, detail: 'Find NZBs through a Newznab indexer and download articles from a news server.' },
             ] as const).map(({ method, label, icon: Icon, detail }) => (
               <label key={method} className={cn('flex cursor-pointer flex-col gap-2 rounded-xl border bg-card p-4', methods.includes(method) ? 'border-foreground/55' : 'border-border')}>

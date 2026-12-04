@@ -41,8 +41,9 @@ type Service struct {
 	cfg          Settings
 	sourceLimits map[string]seedLimits
 
-	feedMu sync.Mutex
-	feed   cachedFeed
+	feedMu  sync.Mutex
+	feed    cachedFeed
+	catalog publicCatalogCache
 
 	engineMu      sync.Mutex
 	publicClient  *torrent.Client
@@ -105,6 +106,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, er
 		processCancels:  make(map[string]context.CancelFunc),
 		downloadLimiter: rate.NewLimiter(rate.Inf, 1<<20), uploadLimiter: rate.NewLimiter(rate.Inf, 1<<20),
 		httpClient: boundedHTTPClient(), results: newResultCache(),
+		catalog: publicCatalogCache{path: filepath.Join(directory, ".public-indexers.json")},
 	}
 	if usablePolicy(options.Policy) {
 		service.policy = options.Policy

@@ -124,6 +124,7 @@ type SearchError struct {
 }
 
 type Source struct {
+	DefinitionID     string   `json:"definitionId,omitempty"`
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
 	URL              string   `json:"url"`
@@ -142,6 +143,7 @@ type Source struct {
 
 // SourceInput carries a Torznab source; an empty APIKey keeps the stored key and a nil MinSeeders keeps the stored minimum.
 type SourceInput struct {
+	DefinitionID         string
 	Name                 string
 	URL                  string
 	APIKey               string

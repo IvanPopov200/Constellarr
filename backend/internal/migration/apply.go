@@ -1196,7 +1196,7 @@ func (s *Service) applyTorznab(ctx context.Context, plan *Plan, item PlanItem, i
 		return itemFailed, "the torrent sources could not be read"
 	}
 	for _, source := range sources {
-		if !strings.EqualFold(source.Name, name) {
+		if source.DefinitionID != "" || !strings.EqualFold(source.Name, name) {
 			continue
 		}
 		if source.URL == candidate.URL {

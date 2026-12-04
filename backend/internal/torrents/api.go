@@ -28,6 +28,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/torrents/settings", s.handleSettings)
 	mux.HandleFunc("PUT /api/v1/torrents/settings", s.handleUpdateSettings)
 	mux.HandleFunc("GET /api/v1/torrent-sources", s.handleListSources)
+	mux.HandleFunc("GET /api/v1/torrent-sources/catalog", s.handlePublicCatalog)
 	mux.HandleFunc("POST /api/v1/torrent-sources", s.handleCreateSource)
 	mux.HandleFunc("PUT /api/v1/torrent-sources/{id}", s.handleUpdateSource)
 	mux.HandleFunc("DELETE /api/v1/torrent-sources/{id}", s.handleDeleteSource)
@@ -209,6 +210,7 @@ func (s *Service) handleListSources(w http.ResponseWriter, r *http.Request) {
 }
 
 type sourceBody struct {
+	DefinitionID         string   `json:"definitionId"`
 	Name                 string   `json:"name"`
 	URL                  string   `json:"url"`
 	APIKey               string   `json:"apiKey"`
@@ -262,7 +264,7 @@ func (s *Service) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (body sourceBody) toInput() SourceInput {
-	return SourceInput{Name: body.Name, URL: body.URL, APIKey: body.APIKey, Categories: body.Categories, Enabled: body.Enabled,
+	return SourceInput{DefinitionID: body.DefinitionID, Name: body.Name, URL: body.URL, APIKey: body.APIKey, Categories: body.Categories, Enabled: body.Enabled,
 		SeedRatioLimit: body.SeedRatioLimit, SeedTimeLimitMinutes: body.SeedTimeLimitMinutes, MinSeeders: body.MinSeeders}
 }
 

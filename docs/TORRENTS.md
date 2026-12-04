@@ -5,6 +5,16 @@ Constellarr ships a built-in BitTorrent engine (`backend/internal/torrents`, bui
 required. Jobs, settings, resume state and indexer sources live in PostgreSQL; payloads stay
 on disk under the download directory.
 
+## Indexer catalog and tracker authentication
+
+In the Setup guide or **Settings → Connections**, choose **Browse public indexers**. Internet Archive, Nyaa.si, and The Pirate Bay can be added directly without an API key. The Pirate Bay adapter searches APIBay and uses public peer discovery to download magnet results. For other entries, use the per-indexer Torznab feed from your Prowlarr instance.
+
+The public indexer picker uses Prowlarr's versioned [Cardigann catalog](https://indexers.prowlarr.com/master/12). The list describes trackers and their capabilities. A built-in adapter or a configured Torznab feed performs the actual searches and retrieves the torrent. An existing Prowlarr installation can expose a feed for a tracker it already authenticates to.
+
+Prowlarr's full [definitions](https://github.com/Prowlarr/Indexers/tree/master/definitions) contain the tracker-specific login, search and download rules. Its [request generator](https://github.com/Prowlarr/Prowlarr/blob/a5cc0a70c5560b4ff1b5c4857dcab765fb8b27c2/src/NzbDrone.Core/Indexers/Definitions/Cardigann/CardigannRequestGenerator.cs) handles credentialed requests, user-supplied cookies and HTML forms. Its [HTTP client](https://github.com/Prowlarr/Prowlarr/blob/a5cc0a70c5560b4ff1b5c4857dcab765fb8b27c2/src/NzbDrone.Core/Indexers/HttpIndexerBase.cs) maintains cookies per indexer and checks responses to decide when to sign in again.
+
+For future native private-tracker support, a documented token API is the smallest useful first implementation. For example, the [0DayFiles API definition](https://github.com/Prowlarr/Indexers/blob/b835880378e90ea99c20fc4cc9e5fb1e8575e973/definitions/v11/0dayfiles-api.yml) searches a UNIT3D JSON endpoint with a bearer token. A native adapter would need to test the credential, parse the site's categories and release fields, and retrieve a torrent with the user's private download URL. Validation should cover expiry, redirects, and preserving private-tracker seeding rules. HTML forms additionally need a cookie jar scoped to the tracker, hidden form fields, session expiry detection and, on some sites, an interactive challenge. These native login workflows are outside the public catalog feature.
+
 ## Wiring contract
 
 ```go
@@ -38,10 +48,12 @@ metadata, piece bitmaps and indexer API keys) are never returned.
 - `DELETE /api/v1/torrents/{id}?files=true` – keeps files by default.
 - `GET /api/v1/torrents/{id}/file?name=` – payload file, or an extracted file once
   preparation finished.
-- `GET /api/v1/torrents/search?q=&source=` – Torznab search results, unfiltered.
+- `GET /api/v1/torrents/search?q=&source=` – search results from the selected torrent sources.
+- `GET /api/v1/torrent-sources/catalog` – public torrent indexer metadata, including categories and whether a built-in adapter is available.
 - `GET|POST /api/v1/torrent-sources`, `PUT|DELETE /api/v1/torrent-sources/{id}`,
   `POST /api/v1/torrent-sources/{id}/test` – Torznab source configuration:
   `{name, url, apiKey, categories, enabled, minSeeders, seedRatioLimit, seedTimeLimitMinutes}`.
+  For a built-in source, send `definitionId` (`internetarchive`, `nyaasi`, or `thepiratebay`) and omit the API key and URL.
   On update an empty `apiKey` and omitted `minSeeders` or seed limits keep the stored values;
   `null` clears a seed limit override. Sources report their RSS health as `rssCheckedAt`,
   `rssRetryAt` and `rssError`.

@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/anacrolix/generics v0.1.1-0.20251125230353-15d98d46693b
 	github.com/anacrolix/torrent v1.61.0
+	github.com/dustin/go-humanize v1.0.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/javi11/nntppool/v5 v5.0.0
 	github.com/mnightingale/rapidyenc v0.0.0-20251128204712-7aafef1eaf1c
@@ -38,7 +39,6 @@ require (
 	github.com/bradfitz/iter v0.0.0-20191230175014-e8f45d346db8 // indirect
 	github.com/cespare/xxhash v1.1.0 // indirect
 	github.com/davecgh/go-spew v1.1.1 // indirect
-	github.com/dustin/go-humanize v1.0.0 // indirect
 	github.com/edsrzf/mmap-go v1.1.0 // indirect
 	github.com/go-llsqlite/adapter v0.2.0 // indirect
 	github.com/go-llsqlite/crawshaw v0.5.6-0.20250312230104-194977a03421 // indirect

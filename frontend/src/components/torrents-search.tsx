@@ -109,7 +109,7 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onView
     return (
       <EmptyState
         title="No indexers to search"
-        description="Add a Torznab source, such as Prowlarr or Jackett, to search trackers."
+        description="Choose a public indexer or connect your own Torznab feed to search for torrents."
         action={
           onConfigure && (
             <Button size="sm" variant="outline" onClick={onConfigure}>

@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var torrentMigrations = []string{"011_torrents.sql", "015_torrent_processing.sql", "018_torrent_cancel.sql", "022_torrent_seeding_rules.sql"}
+var torrentMigrations = []string{"011_torrents.sql", "015_torrent_processing.sql", "018_torrent_cancel.sql", "022_torrent_seeding_rules.sql", "032_public_indexers.sql"}
 
 // testPool returns an isolated schema with the given migrations applied, all torrent migrations by default.
 func testPool(t *testing.T, migrations ...string) *pgxpool.Pool {

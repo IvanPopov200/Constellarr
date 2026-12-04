@@ -166,7 +166,7 @@ func TestSeedingRulesUpgradeDropsCopiedLimits(t *testing.T) {
 		('own', 'd', false, NULL, 5, 30)`); err != nil {
 		t.Fatal(err)
 	}
-	applyMigrations(t, pool, torrentMigrations[3])
+	applyMigrations(t, pool, torrentMigrations[3:]...)
 	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
 	if err != nil {
 		t.Fatal(err)

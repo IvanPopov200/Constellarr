@@ -180,7 +180,7 @@ func validateSourceInput(input SourceInput) error {
 }
 
 const sourceColumns = `id, name, url, api_key, categories, enabled, seed_ratio_limit, seed_time_limit_minutes,
-	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error`
+	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error, definition_id`
 
 func scanSource(row pgx.Row) (storedSource, error) {
 	var (
@@ -190,7 +190,7 @@ func scanSource(row pgx.Row) (storedSource, error) {
 	source := &stored.source
 	err := row.Scan(&source.ID, &source.Name, &source.URL, &stored.apiKey, &categories, &source.Enabled,
 		&source.SeedRatioLimit, &source.SeedTimeLimitMinutes, &source.MinSeeders, &source.RSSCheckedAt,
-		&source.RSSRetryAt, &stored.failures, &source.RSSError)
+		&source.RSSRetryAt, &stored.failures, &source.RSSError, &source.DefinitionID)
 	if err != nil {
 		return storedSource{}, err
 	}
@@ -275,7 +275,8 @@ func (s *Service) CreateSource(ctx context.Context, input SourceInput) (Source, 
 		input.MinSeeders = new(defaultMinSeeders)
 	}
 	return s.saveSource(ctx, `INSERT INTO torrent_sources (id, name, url, api_key, categories, enabled,
-		seed_ratio_limit, seed_time_limit_minutes, min_seeders) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)
+		seed_ratio_limit, seed_time_limit_minutes, min_seeders, definition_id) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)
+		ON CONFLICT (definition_id) WHERE definition_id <> '' DO UPDATE SET definition_id = EXCLUDED.definition_id
 		RETURNING `+sourceColumns, rand.Text(), input)
 }
 
@@ -284,6 +285,10 @@ func (s *Service) UpdateSource(ctx context.Context, id string, input SourceInput
 	if err != nil {
 		return Source{}, err
 	}
+	if input.DefinitionID != "" && input.DefinitionID != current.source.DefinitionID {
+		return Source{}, invalid("the source type cannot be changed")
+	}
+	input.DefinitionID = current.source.DefinitionID
 	if strings.TrimSpace(input.APIKey) == "" {
 		input.APIKey = current.apiKey
 	}
@@ -291,11 +296,21 @@ func (s *Service) UpdateSource(ctx context.Context, id string, input SourceInput
 		input.MinSeeders = &current.source.MinSeeders
 	}
 	return s.saveSource(ctx, `UPDATE torrent_sources SET name = $2, url = $3, api_key = $4, categories = $5::jsonb,
-		enabled = $6, seed_ratio_limit = $7, seed_time_limit_minutes = $8, min_seeders = $9, updated_at = now()
+		enabled = $6, seed_ratio_limit = $7, seed_time_limit_minutes = $8, min_seeders = $9, definition_id = $10, updated_at = now()
 		WHERE id = $1 RETURNING `+sourceColumns, id, input)
 }
 
 func (s *Service) saveSource(ctx context.Context, statement, id string, input SourceInput) (Source, error) {
+	if input.DefinitionID != "" {
+		base := publicIndexerURL(input.DefinitionID)
+		if base == "" {
+			return Source{}, invalid("this public indexer has no direct adapter")
+		}
+		if input.APIKey != "" || (input.URL != "" && strings.TrimRight(input.URL, "/") != base) || len(input.Categories) > 0 {
+			return Source{}, invalid("direct public indexers use a fixed address and accept no key or Torznab categories")
+		}
+		input.URL = base
+	}
 	if err := validateSourceInput(input); err != nil {
 		return Source{}, err
 	}
@@ -308,7 +323,7 @@ func (s *Service) saveSource(ctx context.Context, statement, id string, input So
 		return Source{}, ErrInvalid
 	}
 	saved, err := scanSource(s.pool.QueryRow(ctx, statement, id, strings.TrimSpace(input.Name), sourceURL,
-		input.APIKey, string(encoded), input.Enabled, input.SeedRatioLimit, input.SeedTimeLimitMinutes, *input.MinSeeders))
+		input.APIKey, string(encoded), input.Enabled, input.SeedRatioLimit, input.SeedTimeLimitMinutes, *input.MinSeeders, input.DefinitionID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Source{}, ErrNotFound
 	}
@@ -333,6 +348,12 @@ func (s *Service) TestSource(ctx context.Context, id string) (SourceTest, error)
 	source, err := s.sourceByID(ctx, id)
 	if err != nil {
 		return SourceTest{}, err
+	}
+	if source.source.DefinitionID != "" {
+		if _, err := s.publicItems(ctx, source, ""); err != nil {
+			return SourceTest{Error: err.Error()}, nil
+		}
+		return SourceTest{OK: true, Caps: []string{"search"}}, nil
 	}
 	body, err := s.torznabRequest(ctx, source, url.Values{"t": {"caps"}})
 	if err != nil {
@@ -489,6 +510,31 @@ func fanOut(sources []storedSource, query func(storedSource) ([]SearchResult, er
 }
 
 func (s *Service) searchSource(ctx context.Context, source storedSource, query string) ([]SearchResult, error) {
+	var items []torznabItem
+	var err error
+	if source.source.DefinitionID != "" {
+		items, err = s.publicItems(ctx, source, query)
+	} else {
+		items, err = s.torznabItems(ctx, source, query)
+	}
+	if err != nil {
+		return nil, err
+	}
+	results := make([]SearchResult, 0, len(items))
+	for _, item := range items {
+		if len(results) >= maxResultsPerSource {
+			break
+		}
+		result, err := s.resultFromItem(source, item)
+		if err != nil {
+			continue
+		}
+		results = append(results, result)
+	}
+	return results, nil
+}
+
+func (s *Service) torznabItems(ctx context.Context, source storedSource, query string) ([]torznabItem, error) {
 	params := url.Values{"t": {"search"}, "limit": {"100"}}
 	// An empty query asks the indexer for its recent releases, which is how Torznab serves RSS.
 	if query != "" {
@@ -509,18 +555,7 @@ func (s *Service) searchSource(ctx context.Context, source storedSource, query s
 	if err := xml.Unmarshal(body, &feed); err != nil {
 		return nil, torznabError(body, source.apiKey)
 	}
-	results := make([]SearchResult, 0, len(feed.Channel.Items))
-	for _, item := range feed.Channel.Items {
-		if len(results) >= maxResultsPerSource {
-			break
-		}
-		result, err := s.resultFromItem(source, item)
-		if err != nil {
-			continue
-		}
-		results = append(results, result)
-	}
-	return results, nil
+	return feed.Channel.Items, nil
 }
 
 func (s *Service) resultFromItem(source storedSource, item torznabItem) (SearchResult, error) {
@@ -627,9 +662,23 @@ func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string)
 	if err != nil {
 		return nil, errors.New("the source request could not be created")
 	}
-	request.Header.Set("Accept", "application/xml, text/xml, */*")
+	request.Header.Set("Accept", "application/json, application/xml, text/xml, */*")
 	request.Header.Set("User-Agent", "Constellarr")
-	response, err := s.httpClient.Do(request)
+	client := s.httpClient
+	if id := source.source.DefinitionID; id != "" {
+		if !publicDestination(id, parsed) || source.apiKey != "" {
+			return nil, errors.New("invalid public indexer address or credentials")
+		}
+		direct := *client
+		direct.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects || !publicDestination(id, next.URL) {
+				return errors.New("unsupported public indexer redirect")
+			}
+			return nil
+		}
+		client = &direct
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, redactError(errors.New("the source could not be reached"), source.apiKey)
 	}
