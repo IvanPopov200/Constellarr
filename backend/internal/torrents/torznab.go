@@ -45,6 +45,7 @@ type cachedFeed struct {
 }
 
 type storedSource struct {
+	workerID int
 	source   Source
 	apiKey   string
 	failures int
@@ -154,12 +155,12 @@ func invalidSource(message string) error {
 	return invalid(message)
 }
 
-func validateSourceInput(input SourceInput) error {
+func validateSourceInput(input SourceInput, managed bool) error {
 	name := strings.TrimSpace(input.Name)
 	if name == "" || utf8.RuneCountInString(name) > 100 {
 		return invalidSource("the source name must be between 1 and 100 characters")
 	}
-	if _, err := validateSourceURL(input.URL); err != nil {
+	if _, err := validateSourceURL(input.URL); !managed && err != nil {
 		return err
 	}
 	if len(input.APIKey) > maxAPIKeyBytes {
@@ -180,7 +181,7 @@ func validateSourceInput(input SourceInput) error {
 }
 
 const sourceColumns = `id, name, url, api_key, categories, enabled, seed_ratio_limit, seed_time_limit_minutes,
-	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error, definition_id`
+	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error, definition_id, worker_id`
 
 func scanSource(row pgx.Row) (storedSource, error) {
 	var (
@@ -190,11 +191,12 @@ func scanSource(row pgx.Row) (storedSource, error) {
 	source := &stored.source
 	err := row.Scan(&source.ID, &source.Name, &source.URL, &stored.apiKey, &categories, &source.Enabled,
 		&source.SeedRatioLimit, &source.SeedTimeLimitMinutes, &source.MinSeeders, &source.RSSCheckedAt,
-		&source.RSSRetryAt, &stored.failures, &source.RSSError, &source.DefinitionID)
+		&source.RSSRetryAt, &stored.failures, &source.RSSError, &source.DefinitionID, &stored.workerID)
 	if err != nil {
 		return storedSource{}, err
 	}
-	source.APIKeyConfigured = stored.apiKey != ""
+	source.Managed = stored.workerID > 0
+	source.APIKeyConfigured = source.Managed || stored.apiKey != ""
 	source.Categories = decodeCategories(categories)
 	return stored, nil
 }
@@ -274,7 +276,7 @@ func (s *Service) CreateSource(ctx context.Context, input SourceInput) (Source, 
 	if input.MinSeeders == nil {
 		input.MinSeeders = new(defaultMinSeeders)
 	}
-	return s.saveSource(ctx, `INSERT INTO torrent_sources (id, name, url, api_key, categories, enabled,
+	return s.saveSource(ctx, false, `INSERT INTO torrent_sources (id, name, url, api_key, categories, enabled,
 		seed_ratio_limit, seed_time_limit_minutes, min_seeders, definition_id) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)
 		ON CONFLICT (definition_id) WHERE definition_id <> '' DO UPDATE SET definition_id = EXCLUDED.definition_id
 		RETURNING `+sourceColumns, rand.Text(), input)
@@ -295,13 +297,17 @@ func (s *Service) UpdateSource(ctx context.Context, id string, input SourceInput
 	if input.MinSeeders == nil {
 		input.MinSeeders = &current.source.MinSeeders
 	}
-	return s.saveSource(ctx, `UPDATE torrent_sources SET name = $2, url = $3, api_key = $4, categories = $5::jsonb,
+	return s.saveSource(ctx, current.source.Managed, `UPDATE torrent_sources SET name = $2, url = $3, api_key = $4, categories = $5::jsonb,
 		enabled = $6, seed_ratio_limit = $7, seed_time_limit_minutes = $8, min_seeders = $9, definition_id = $10, updated_at = now()
 		WHERE id = $1 RETURNING `+sourceColumns, id, input)
 }
 
-func (s *Service) saveSource(ctx context.Context, statement, id string, input SourceInput) (Source, error) {
-	if input.DefinitionID != "" {
+func (s *Service) saveSource(ctx context.Context, managed bool, statement, id string, input SourceInput) (Source, error) {
+	if managed {
+		if input.URL != "" || input.APIKey != "" {
+			return Source{}, invalid("use the private tracker form to change credentials")
+		}
+	} else if input.DefinitionID != "" {
 		base := publicIndexerURL(input.DefinitionID)
 		if base == "" {
 			return Source{}, invalid("this public indexer has no direct adapter")
@@ -311,7 +317,7 @@ func (s *Service) saveSource(ctx context.Context, statement, id string, input So
 		}
 		input.URL = base
 	}
-	if err := validateSourceInput(input); err != nil {
+	if err := validateSourceInput(input, managed); err != nil {
 		return Source{}, err
 	}
 	sourceURL, _ := validateSourceURL(input.URL)
@@ -334,6 +340,13 @@ func (s *Service) saveSource(ctx context.Context, statement, id string, input So
 }
 
 func (s *Service) DeleteSource(ctx context.Context, id string) error {
+	current, err := s.sourceByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if current.source.Managed {
+		return s.deletePrivateSource(ctx, current)
+	}
 	tag, err := s.pool.Exec(ctx, `DELETE FROM torrent_sources WHERE id = $1`, id)
 	if err != nil {
 		return storeError("delete source", err)
@@ -348,6 +361,9 @@ func (s *Service) TestSource(ctx context.Context, id string) (SourceTest, error)
 	source, err := s.sourceByID(ctx, id)
 	if err != nil {
 		return SourceTest{}, err
+	}
+	if source.source.Managed {
+		return s.testPrivateSource(ctx, source)
 	}
 	if source.source.DefinitionID != "" {
 		if _, err := s.publicItems(ctx, source, ""); err != nil {
@@ -512,7 +528,7 @@ func fanOut(sources []storedSource, query func(storedSource) ([]SearchResult, er
 func (s *Service) searchSource(ctx context.Context, source storedSource, query string) ([]SearchResult, error) {
 	var items []torznabItem
 	var err error
-	if source.source.DefinitionID != "" {
+	if source.source.DefinitionID != "" && !source.source.Managed {
 		items, err = s.publicItems(ctx, source, query)
 	} else {
 		items, err = s.torznabItems(ctx, source, query)
@@ -553,6 +569,9 @@ func (s *Service) torznabItems(ctx context.Context, source storedSource, query s
 	}
 	var feed torznabFeed
 	if err := xml.Unmarshal(body, &feed); err != nil {
+		if source.source.Managed {
+			return nil, errors.New("the private tracker did not return a Torznab feed")
+		}
 		return nil, torznabError(body, source.apiKey)
 	}
 	return feed.Channel.Items, nil
@@ -583,7 +602,7 @@ func (s *Service) resultFromItem(source storedSource, item torznabItem) (SearchR
 	id := hex.EncodeToString(sum[:])[:20]
 	s.results.put(id, cachedResult{
 		// Trackers and passkeys stay in this server-side cache and are used when the result is added.
-		sourceID: source.source.ID, url: link, magnet: magnet, private: item.privateHint(), title: title,
+		sourceID: source.source.ID, url: link, magnet: magnet, private: source.source.Managed || item.privateHint(), title: title,
 		expires: time.Now().Add(resultTTL),
 	})
 	size := item.size()
@@ -594,7 +613,7 @@ func (s *Service) resultFromItem(source storedSource, item torznabItem) (SearchR
 		Size: size, Seeders: seeders, Leechers: leechers, Published: published,
 		Category: sanitizeDisplayName(item.category()),
 	}
-	if !item.privateHint() {
+	if !source.source.Managed && !item.privateHint() {
 		// Public results expose a tracker-free magnet; private trackers stay out of the browser JSON.
 		result.Magnet = magnetFromInfoHash(item.hash(), title)
 	}
@@ -640,6 +659,12 @@ func (s *Service) torznabRequest(ctx context.Context, source storedSource, param
 }
 
 func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string) ([]byte, error) {
+	if source.source.Managed {
+		if _, err := s.ownedPrivateTracker(ctx, source); err != nil {
+			return nil, err
+		}
+		source.source.URL, source.apiKey = s.privateTrackers.Torznab(source.workerID)
+	}
 	sourceURL, err := url.Parse(source.source.URL)
 	if err != nil {
 		return nil, errors.New("the indexer URL is invalid")
@@ -665,7 +690,15 @@ func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string)
 	request.Header.Set("Accept", "application/json, application/xml, text/xml, */*")
 	request.Header.Set("User-Agent", "Constellarr")
 	client := s.httpClient
-	if id := source.source.DefinitionID; id != "" {
+	if source.source.Managed {
+		if !managedFeedURL(sourceURL, parsed) {
+			return nil, errors.New("the private tracker returned an unexpected download address")
+		}
+		local := *s.privateTrackers.HTTPClient()
+		local.Timeout = searchTimeout
+		local.CheckRedirect = func(next *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+		client = &local
+	} else if id := source.source.DefinitionID; id != "" {
 		if !publicDestination(id, parsed) || source.apiKey != "" {
 			return nil, errors.New("invalid public indexer address or credentials")
 		}

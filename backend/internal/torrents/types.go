@@ -124,6 +124,7 @@ type SearchError struct {
 }
 
 type Source struct {
+	Managed          bool     `json:"managed,omitempty"`
 	DefinitionID     string   `json:"definitionId,omitempty"`
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`

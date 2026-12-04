@@ -1,8 +1,8 @@
 {
  "format": 1,
- "purpose": "Corresponding source for GPL/LGPL components redistributed in Constellarr runtime artifacts (Alpine 3.24 packages and Python packages from PyPI).",
- "selection_rule": "Alpine package origins whose declared license expression contains GPL or LGPL terms, plus the Python GPL package auditok. Origins whose expression offers a non-GPL/LGPL alternative are marked \"elective_alternative\": true and are not collected by default.",
- "checksums": "sha512/sha256 values copied from the shipped Alpine APKBUILDs (sha512sums/sha256sums) and from PyPI release metadata.",
+ "purpose": "Corresponding source for GPL/LGPL components redistributed in Constellarr runtime artifacts (Prowlarr, Alpine 3.24 packages and Python packages from PyPI).",
+ "selection_rule": "Alpine package origins whose declared license expression contains GPL or LGPL terms, plus Prowlarr and the Python GPL package auditok. Origins whose expression offers a non-GPL/LGPL alternative are marked \"elective_alternative\": true and are not collected by default.",
+ "checksums": "sha512/sha256 values copied from the shipped Alpine APKBUILDs (sha512sums/sha256sums) and from PyPI release metadata. Prowlarr source is pinned by commit and SHA-256.",
  "collector": "third_party/collect_sources.py",
  "notes": [
   "Alpine recipes (APKBUILD) are bundled in-repo under third_party/licenses/alpine/.",
@@ -10,6 +10,22 @@
   "Source files are downloaded to an external output directory; they are not stored in git."
  ],
  "entries": [
+  {
+   "origin": "prowlarr",
+   "ecosystem": "upstream",
+   "license": "GPL-3.0",
+   "packages": [
+    "Prowlarr 3.1.0.5799"
+   ],
+   "files": [
+    {
+     "name": "prowlarr-source.tar.gz",
+     "role": "source",
+     "url": "https://codeload.github.com/Prowlarr/Prowlarr/tar.gz/b0b5774bf3bd594d0fb2dcd151495b5d034920ef",
+     "sha256": "85807a55f7a618486e9e06403823b572ac50fb69d580bdc5e916ff1cee2b2e88"
+    }
+   ]
+  },
   {
    "origin": "ffmpeg",
    "ecosystem": "alpine",

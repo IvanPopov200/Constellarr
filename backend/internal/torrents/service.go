@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 	"github.com/anacrolix/torrent"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
@@ -23,11 +24,12 @@ import (
 const defaultListenPort = 51413
 
 type Options struct {
-	Directory     string
-	Testing       bool
-	ListenPort    int
-	Policy        Policy
-	OnImportReady func()
+	PrivateTrackerClient *trackerworker.Client
+	Directory            string
+	Testing              bool
+	ListenPort           int
+	Policy               Policy
+	OnImportReady        func()
 }
 
 type Service struct {
@@ -41,9 +43,11 @@ type Service struct {
 	cfg          Settings
 	sourceLimits map[string]seedLimits
 
-	feedMu  sync.Mutex
-	feed    cachedFeed
-	catalog publicCatalogCache
+	feedMu          sync.Mutex
+	feed            cachedFeed
+	catalog         publicCatalogCache
+	privateTrackers privateTrackerAPI
+	privateCatalog  privateCatalogCache
 
 	engineMu      sync.Mutex
 	publicClient  *torrent.Client
@@ -107,6 +111,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, er
 		downloadLimiter: rate.NewLimiter(rate.Inf, 1<<20), uploadLimiter: rate.NewLimiter(rate.Inf, 1<<20),
 		httpClient: boundedHTTPClient(), results: newResultCache(),
 		catalog: publicCatalogCache{path: filepath.Join(directory, ".public-indexers.json")},
+	}
+	if options.PrivateTrackerClient != nil {
+		service.privateTrackers = options.PrivateTrackerClient
 	}
 	if usablePolicy(options.Policy) {
 		service.policy = options.Policy

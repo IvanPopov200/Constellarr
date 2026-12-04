@@ -90,7 +90,17 @@ export type PublicIndexer = {
   direct: boolean
 }
 
+export type PrivateIndexer = Pick<PublicIndexer, 'id' | 'name' | 'description' | 'language'> & { privacy: string }
+export type TrackerOption = { value: string | number; name: string }
+export type TrackerField = { name: string; label: string; helpText?: string } & (
+  | { type: 'textbox' | 'password'; value?: string }
+  | { type: 'checkbox'; value?: boolean }
+  | { type: 'number'; value?: number }
+  | { type: 'select'; options?: TrackerOption[]; value?: string | number }
+)
+
 export type TorrentSource = {
+  managed?: boolean
   id: string
   definitionId?: string
   name: string
@@ -204,6 +214,12 @@ export const torrentsApi = {
   },
   publicIndexers: (signal?: AbortSignal) =>
     request<{ entries: PublicIndexer[]; stale: boolean }>('/torrent-sources/catalog', { signal }),
+  privateIndexers: (signal?: AbortSignal) =>
+    request<{ entries: PrivateIndexer[] }>('/torrent-sources/private-catalog', { signal }),
+  privateIndexer: (id: string, signal?: AbortSignal) =>
+    request<{ fields: TrackerField[] }>(`/torrent-sources/private-catalog/${encodeURIComponent(id)}`, { signal }),
+  connectPrivateIndexer: (id: string, fields: Record<string, string | boolean | number>) =>
+    request<TorrentSource>(`/torrent-sources/private-catalog/${encodeURIComponent(id)}/connect`, { method: 'POST', body: { fields } }),
   listSources: (signal?: AbortSignal) =>
     request<{ sources: TorrentSource[] }>('/torrent-sources', { signal }).then((data) => data.sources),
   createSource: (input: TorrentSourceInput) => request<TorrentSource>('/torrent-sources', { method: 'POST', body: input }),

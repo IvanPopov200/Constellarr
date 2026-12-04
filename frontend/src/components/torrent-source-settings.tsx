@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { ListFilterIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { KeyRoundIcon, ListFilterIcon, LockKeyholeIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { PrivateIndexerPicker, PrivateTrackerDialog } from '@/components/private-indexer-picker'
 import { PublicIndexerPicker } from '@/components/public-indexer-picker'
 import { isProwlarrFeed } from '@/lib/prowlarr-feed'
 import { Button } from '@/components/ui/button'
@@ -96,7 +97,7 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
         <Field label="Name" htmlFor="torznab-name" error={errors.name}>
           <Input id="torznab-name" autoFocus value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Prowlarr" />
         </Field>
-        {builtIn ? (
+        {source?.managed ? null : builtIn ? (
           <Field label="Built-in source">
             <Input readOnly value={source?.url ?? ''} />
           </Field>
@@ -132,7 +133,7 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
   )
 }
 
-function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSource; canWrite: boolean; onEdit: () => void; onChanged: () => void }) {
+function SourceRow({ source, canWrite, onEdit, onReconnect, onChanged }: { source: TorrentSource; canWrite: boolean; onEdit: () => void; onReconnect: () => void; onChanged: () => void }) {
   const [pending, run] = useRowAction()
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
   const caps = source.caps ?? []
@@ -153,13 +154,13 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
           {source.name}
           {!source.enabled && <span className="ml-2 text-[12.5px] font-normal text-faint-foreground">Off</span>}
         </p>
-        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>
+        {!source.managed && <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>}
         <p className="mt-1 text-[12.5px] text-muted-foreground">
           {[
-            source.definitionId ? 'Built in' : source.categories.length > 0 ? `Categories ${source.categories.join(', ')}` : 'All categories',
+            source.managed ? 'Private tracker' : source.definitionId ? 'Built in' : source.categories.length > 0 ? `Categories ${source.categories.join(', ')}` : 'All categories',
             `${source.minSeeders === 1 ? '1 seeder' : `${source.minSeeders} seeders`} minimum`,
             overrides.length > 0 && `Seeds to ${overrides.join(' and ')}`,
-            source.apiKeyConfigured && 'API key saved',
+            !source.managed && source.apiKeyConfigured && 'API key saved',
             !result && caps.length > 0 && caps.join(', '),
           ]
             .filter(Boolean)
@@ -183,11 +184,12 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
           <Button variant="ghost" size="sm" className="w-[62px]" disabled={pending !== null} onClick={test}>
             {pending === 'test' ? <Spinner className="text-current" /> : 'Test'}
           </Button>
+          {source.managed && <RowAction label={`Reconnect ${source.name}`} icon={KeyRoundIcon} onClick={onReconnect} />}
           <RowAction label={`Edit ${source.name}`} icon={PencilIcon} onClick={onEdit} />
           <ConfirmDialog
             trigger={<RowAction label={`Remove ${source.name}`} icon={Trash2Icon} tone="destructive" />}
             title={`Remove ${source.name}?`}
-            description="Its saved API key is deleted with it."
+            description={source.managed ? "Its saved tracker credentials will be removed." : "Its saved API key is deleted with it."}
             confirmLabel="Remove source"
             onConfirm={async () => {
               const restore = holdFocus(source.id, 'button')
@@ -204,7 +206,8 @@ function SourceRow({ source, canWrite, onEdit, onChanged }: { source: TorrentSou
 }
 
 export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourcesChanged, guided = false }: TorrentSourceSettingsProps & { guided?: boolean }) {
-  const [browsing, setBrowsing] = useState(false)
+  const [browsing, setBrowsing] = useState<'public' | 'private' | null>(null)
+  const [reconnecting, setReconnecting] = useState<{ id: string; name: string } | null>(null)
   const [editing, setEditing] = useState<{ source: TorrentSource | null; bridge?: PublicIndexer; open: boolean; key: number } | null>(null)
   // The dialog stays mounted while closing so it animates out.
   const edit = (source: TorrentSource | null, bridge?: PublicIndexer) => setEditing((current) => ({ source, bridge, open: true, key: (current?.key ?? 0) + 1 }))
@@ -214,18 +217,22 @@ export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourc
       {sources === null ? (
         sourcesError ? <ErrorNote onRetry={onSourcesChanged}>Could not load sources. {sourcesError}</ErrorNote> : <SkeletonRows rows={2} />
       ) : sources.length === 0 ? (
-        !guided && <EmptyState compact title="No torrent indexers yet" description="Choose a public indexer or connect your own Torznab feed." className="py-0" />
+        !guided && <EmptyState compact title="No torrent indexers yet" className="py-0" />
       ) : (
         <ul className="divide-y divide-border border-y border-border">
           {sources.map((source) => (
-            <SourceRow key={source.id} source={source} canWrite={canWrite} onEdit={() => edit(source)} onChanged={onSourcesChanged} />
+            <SourceRow key={source.id} source={source} canWrite={canWrite} onEdit={() => edit(source)}
+              onReconnect={() => { if (source.definitionId) setReconnecting({ id: source.definitionId, name: source.name }) }} onChanged={onSourcesChanged} />
           ))}
         </ul>
       )}
       {canWrite && (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setBrowsing(true)}>
+          <Button size="sm" variant="outline" onClick={() => setBrowsing('public')}>
             <ListFilterIcon data-icon="inline-start" aria-hidden="true" />Browse public indexers
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setBrowsing('private')}>
+            <LockKeyholeIcon data-icon="inline-start" aria-hidden="true" />Browse private trackers
           </Button>
           <Button size="sm" variant="ghost" onClick={() => edit(null)}>
             <PlusIcon data-icon="inline-start" aria-hidden="true" />Add custom Torznab feed
@@ -236,9 +243,11 @@ export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourc
   )
   return (
     <>
-      {guided ? <div className="space-y-4">{list}</div> : <SettingsSection title="Torrent indexers" description="Search public torrent sources directly or connect a Torznab feed from Prowlarr, Jackett or your tracker.">{list}</SettingsSection>}
-      {browsing && <PublicIndexerPicker sources={sources ?? []} onSaved={onSourcesChanged} onConnect={item => edit(null, item)} onClose={() => setBrowsing(false)} />}
-      {editing && <SourceDialog key={editing.key} source={editing.source} bridge={editing.bridge} open={editing.open} onClose={() => setEditing({ ...editing, open: false })} onSaved={() => { onSourcesChanged(); if (editing.bridge) setBrowsing(false) }} />}
+      {guided ? <div className="space-y-4">{list}</div> : <SettingsSection title="Torrent indexers" description="Choose a public indexer, sign in to a private tracker, or connect a Torznab feed.">{list}</SettingsSection>}
+      {browsing === 'public' && <PublicIndexerPicker sources={sources ?? []} onSaved={onSourcesChanged} onConnect={item => edit(null, item)} onClose={() => setBrowsing(null)} />}
+      {browsing === 'private' && <PrivateIndexerPicker sources={sources ?? []} onSaved={() => { onSourcesChanged(); setBrowsing(null) }} onClose={() => setBrowsing(null)} />}
+      {reconnecting && <PrivateTrackerDialog tracker={reconnecting} reconnect onSaved={() => { onSourcesChanged(); setReconnecting(null) }} onClose={() => setReconnecting(null)} />}
+      {editing && <SourceDialog key={editing.key} source={editing.source} bridge={editing.bridge} open={editing.open} onClose={() => setEditing({ ...editing, open: false })} onSaved={() => { onSourcesChanged(); if (editing.bridge) setBrowsing(null) }} />}
     </>
   )
 }

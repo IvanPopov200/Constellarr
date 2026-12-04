@@ -30,7 +30,7 @@ const titles: Record<FreshStep, string> = {
 
 const descriptions: Record<FreshStep, string> = {
   methods: 'Select the methods you use. Constellarr downloads releases with its built-in clients.',
-  torrent: 'Browse public indexers or enter a custom Torznab feed. Test a saved source to check that Constellarr can search it.',
+  torrent: 'Choose a public indexer, sign in to a private tracker, or connect your own Torznab feed.',
   indexer: 'Add the Newznab API URL and key from your indexer account. Constellarr searches it for NZB releases.',
   server: 'Enter the NNTP host and credentials from your Usenet provider. Constellarr uses this server to download articles.',
   folders: 'Choose where completed media belongs. In Docker, use the paths mounted inside the Constellarr container.',

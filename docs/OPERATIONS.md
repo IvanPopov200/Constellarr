@@ -145,6 +145,8 @@ Backups live under `<DataDir>/backups/<id>/` (independent of media roots) as
 (configuration files from the data directory; media, downloads, posters, and probes
 are excluded). All files are `0600` and directories `0700`.
 
+Private tracker accounts and sessions live in the worker’s SQLite database. To preserve them, stop the app and copy the `.tracker-worker` directory under the application data directory alongside the backup. On a new machine you can also reconnect the accounts from **Settings → Connections**.
+
 The manifest records the format version, the database schema version, the dump
 SHA-256, the creation time, the origin (`manual`, `scheduled`, `rollback`, `imported`),
 and the included and excluded data lists shown in the interface.

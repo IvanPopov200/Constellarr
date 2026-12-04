@@ -16,8 +16,7 @@ jobs:
           image="constellarr:$GITHUB_REF_NAME"
           docker build --build-arg OMDB_PROXY_URL --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
 
-      - name: Test the configured proxy from a fresh installation
-        if: vars.OMDB_PROXY_URL != ''
+      - name: Test the private tracker worker and configured proxy from a fresh installation
         env:
           EXPECTED_URL: ${{ vars.OMDB_PROXY_URL }}
         run: |
@@ -30,6 +29,11 @@ jobs:
           cookie="$RUNNER_TEMP/session"
           jq -n --arg password "$(openssl rand -hex 24)" '{name:"admin",password:$password}' |
             curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data-binary @- "$api/auth/setup" >/dev/null
+          catalog="$RUNNER_TEMP/private-catalog.json"
+          curl -fsS --retry 12 --retry-all-errors --retry-delay 3 --max-time 50 -b "$cookie" "$api/torrent-sources/private-catalog" -o "$catalog"
+          definition=$(jq -er '.entries[] | select(.name == "AnimeBytes") | .id' "$catalog")
+          curl -fsS -b "$cookie" "$api/torrent-sources/private-catalog/$definition" | jq -e 'any(.fields[]; .type == "password")'
+          if [ -z "$EXPECTED_URL" ]; then exit 0; fi
           curl -fsS -b "$cookie" "$api/movie-config" |
             jq -e --arg url "$EXPECTED_URL" '.metadataConfigured and .metadataURL == $url'
           curl -fsS -b "$cookie" "$api/movies/discover?q=The%20Matrix" | jq -e 'any(.[]; .imdbId == "tt0133093")'

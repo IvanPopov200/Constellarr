@@ -14,14 +14,30 @@ COPY backend/ ./
 COPY --from=frontend /app/frontend/dist ./internal/web/dist
 RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr ./cmd/constellarr
 
+FROM alpine:3.24 AS tracker-worker
+ARG TARGETARCH
+RUN apk add --no-cache ca-certificates curl && \
+    case "${TARGETARCH:-$(apk --print-arch)}" in \
+      amd64|x86_64) arch=x64; digest=7d00d1949deed6394d2aef6cb7f9e8f4a8fd4e78012b88a773e82917fd62387f ;; \
+      arm64|aarch64) arch=arm64; digest=39b4c106ea0540204954f1f61570635b17c151009de679ef76a4ee1e718d3aec ;; \
+      *) exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 3 "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.linux-musl-core-${arch}.tar.gz" -o /tmp/worker.tar.gz && \
+    echo "$digest  /tmp/worker.tar.gz" | sha256sum -c - && \
+    mkdir -p /worker && tar xzf /tmp/worker.tar.gz --strip-components=1 -C /worker && \
+    curl -fsSL --retry 3 https://codeload.github.com/Prowlarr/Prowlarr/tar.gz/b0b5774bf3bd594d0fb2dcd151495b5d034920ef -o /prowlarr-source.tar.gz && \
+    echo "85807a55f7a618486e9e06403823b572ac50fb69d580bdc5e916ff1cee2b2e88  /prowlarr-source.tar.gz" | sha256sum -c -
+
 FROM alpine:3.24 AS runtime
 COPY requirements-subtitles.txt /tmp/requirements-subtitles.txt
-RUN apk add --no-cache ca-certificates libstdc++ par2cmdline=1.1.1-r0 ffmpeg postgresql18-client python3 py3-numpy py3-pip && \
+RUN apk add --no-cache ca-certificates libstdc++ icu-libs openssl par2cmdline=1.1.1-r0 ffmpeg postgresql18-client python3 py3-numpy py3-pip && \
     apk add --no-cache --virtual .subtitle-build build-base python3-dev && \
     python3 -m venv --system-site-packages /opt/subtitle-tools && \
     /opt/subtitle-tools/bin/pip install --no-cache-dir -r /tmp/requirements-subtitles.txt && \
     apk del .subtitle-build py3-pip && \
     addgroup -g 1000 -S constellarr && adduser -u 1000 -S -G constellarr constellarr
+COPY --from=tracker-worker /worker /opt/tracker-worker
+COPY --from=tracker-worker /prowlarr-source.tar.gz /usr/share/constellarr/third_party/prowlarr-source.tar.gz
 COPY --from=backend /constellarr /usr/local/bin/constellarr
 COPY THIRD_PARTY_NOTICES.md /usr/share/constellarr/THIRD_PARTY_NOTICES.md
 COPY third_party/licenses /usr/share/constellarr/third_party/licenses

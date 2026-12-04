@@ -11,9 +11,9 @@ In the Setup guide or **Settings → Connections**, choose **Browse public index
 
 The public indexer picker uses Prowlarr's versioned [Cardigann catalog](https://indexers.prowlarr.com/master/12). The list describes trackers and their capabilities. A built-in adapter or a configured Torznab feed performs the actual searches and retrieves the torrent. An existing Prowlarr installation can expose a feed for a tracker it already authenticates to.
 
-Prowlarr's full [definitions](https://github.com/Prowlarr/Indexers/tree/master/definitions) contain the tracker-specific login, search and download rules. Its [request generator](https://github.com/Prowlarr/Prowlarr/blob/a5cc0a70c5560b4ff1b5c4857dcab765fb8b27c2/src/NzbDrone.Core/Indexers/Definitions/Cardigann/CardigannRequestGenerator.cs) handles credentialed requests, user-supplied cookies and HTML forms. Its [HTTP client](https://github.com/Prowlarr/Prowlarr/blob/a5cc0a70c5560b4ff1b5c4857dcab765fb8b27c2/src/NzbDrone.Core/Indexers/HttpIndexerBase.cs) maintains cookies per indexer and checks responses to decide when to sign in again.
+Choose **Browse private trackers** to connect an existing tracker account. Select the tracker, enter the credentials requested by its form, then choose **Test and save**. The Constellarr image includes the Prowlarr worker that interprets the tracker definition, submits credentials, and maintains its session. The account must already have access to the tracker. Use **Reconnect** on the saved source to replace expired credentials. Trackers requiring an interactive login challenge can still use a Torznab feed from a configured external indexer manager.
 
-For future native private-tracker support, a documented token API is the smallest useful first implementation. For example, the [0DayFiles API definition](https://github.com/Prowlarr/Indexers/blob/b835880378e90ea99c20fc4cc9e5fb1e8575e973/definitions/v11/0dayfiles-api.yml) searches a UNIT3D JSON endpoint with a bearer token. A native adapter would need to test the credential, parse the site's categories and release fields, and retrieve a torrent with the user's private download URL. Validation should cover expiry, redirects, and preserving private-tracker seeding rules. HTML forms additionally need a cookie jar scoped to the tracker, hidden form fields, session expiry detection and, on some sites, an interactive challenge. These native login workflows are outside the public catalog feature.
+The worker fetches tracker definitions on first use and keeps them under the application data directory. Native development builds can point `PROWLARR_BINARY` at the matching Prowlarr executable and require `openssl` on PATH. The worker runs on loopback. Private tracker credentials and sessions live in `.tracker-worker` under the application data directory. Keep this directory with the PostgreSQL data when moving servers. For a cold backup, stop the app before copying its data directory so the worker's SQLite files are consistent. A restore from the built-in PostgreSQL backup alone requires reconnecting private trackers on a fresh machine.
 
 ## Wiring contract
 
@@ -50,6 +50,8 @@ metadata, piece bitmaps and indexer API keys) are never returned.
   preparation finished.
 - `GET /api/v1/torrents/search?q=&source=` – search results from the selected torrent sources.
 - `GET /api/v1/torrent-sources/catalog` – public torrent indexer metadata, including categories and whether a built-in adapter is available.
+- `GET /api/v1/torrent-sources/private-catalog` lists the supported private and semi-private trackers.
+- `GET /api/v1/torrent-sources/private-catalog/{definition}` returns the configuration form. Send `POST` to `/api/v1/torrent-sources/private-catalog/{definition}/connect` with `{"fields": {...}}` to authenticate and save or reconnect a tracker.
 - `GET|POST /api/v1/torrent-sources`, `PUT|DELETE /api/v1/torrent-sources/{id}`,
   `POST /api/v1/torrent-sources/{id}/test` – Torznab source configuration:
   `{name, url, apiKey, categories, enabled, minSeeders, seedRatioLimit, seedTimeLimitMinutes}`.
