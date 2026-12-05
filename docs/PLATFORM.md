@@ -1,7 +1,7 @@
 # Platform boundaries
 
 Constellarr manages movies, television, music, subtitles, acquisition, requests,
-and access in one application. Jellyfin provides playback. PostgreSQL stores
+and access in one application. Jellyfin provides playback. SQLite stores
 catalogs, configuration, permissions, task progress, and audit history. The Go
 server owns automation independently of browser sessions.
 

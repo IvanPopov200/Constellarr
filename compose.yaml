@@ -7,9 +7,8 @@ services:
     restart: unless-stopped
     environment:
       HTTP_ADDR: :8080
-      DATABASE_URL: postgresql://postgres:5432/${POSTGRES_DB:-constellarr}?sslmode=disable
-      PGUSER: ${POSTGRES_USER:-constellarr}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Run make setup to create .env}
+      DATABASE_PATH: /config/constellarr.db
+      LEGACY_POSTGRES_CONFIG: ${POSTGRES_PASSWORD:+1}${DATABASE_URL:+1}
       NZBGEEK_URL: ${NZBGEEK_URL:-https://api.nzbgeek.info/api}
       NZBGEEK_API_KEY: ${NZBGEEK_API_KEY:-}
       USENET_HOST: ${USENET_HOST:-eunews.frugalusenet.com}
@@ -28,35 +27,15 @@ services:
       DOWNLOAD_DIR: ${APP_DATA_PATH:-/data}
     volumes:
       - ${DOWNLOAD_DIR:-./data}:/data
+      - ${CONFIG_DIR:-./config}:/config
     ports:
       - ${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:8080
       - ${TORRENT_PORT:-51413}:51413/tcp
       - ${TORRENT_PORT:-51413}:51413/udp
       - ${TORRENT_PRIVATE_PORT:-51414}:51414/tcp
       - ${TORRENT_PRIVATE_PORT:-51414}:51414/udp
-    depends_on:
-      postgres:
-        condition: service_healthy
     healthcheck:
       test: [CMD, wget, --spider, -q, http://127.0.0.1:8080/healthz]
       interval: 10s
       timeout: 3s
       retries: 3
-
-  postgres:
-    image: postgres:18.6-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-constellarr}
-      POSTGRES_USER: ${POSTGRES_USER:-constellarr}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run make setup to create .env}
-    volumes:
-      - postgres_data:/var/lib/postgresql
-    healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
-volumes:
-  postgres_data:

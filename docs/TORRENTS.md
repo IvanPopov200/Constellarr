@@ -2,7 +2,7 @@
 
 Constellarr ships a built-in BitTorrent engine (`backend/internal/torrents`, built on
 `github.com/anacrolix/torrent`). No qBittorrent, Transmission or rTorrent installation is
-required. Jobs, settings, resume state and indexer sources live in PostgreSQL; payloads stay
+required. Jobs, settings, resume state and indexer sources live in SQLite; payloads stay
 on disk under the download directory.
 
 ## Indexer catalog and tracker authentication
@@ -13,7 +13,7 @@ The public indexer picker uses Prowlarr's versioned [Cardigann catalog](https://
 
 Choose **Browse private trackers** to connect an existing tracker account. Select the tracker, enter the credentials requested by its form, then choose **Test and save**. The Constellarr image includes the Prowlarr worker that interprets the tracker definition, submits credentials, and maintains its session. The account must already have access to the tracker. Use **Reconnect** on the saved source to replace expired credentials. Trackers requiring an interactive login challenge can still use a Torznab feed from a configured external indexer manager.
 
-The worker fetches tracker definitions on first use and keeps them under the application data directory. Native development builds can point `PROWLARR_BINARY` at the matching Prowlarr executable and require `openssl` on PATH. The worker runs on loopback. Private tracker credentials and sessions live in `.tracker-worker` under the application data directory. Keep this directory with the PostgreSQL data when moving servers. For a cold backup, stop the app before copying its data directory so the worker's SQLite files are consistent. A restore from the built-in PostgreSQL backup alone requires reconnecting private trackers on a fresh machine.
+The worker fetches tracker definitions on first use and keeps them under the application data directory. Native development builds can point `PROWLARR_BINARY` at the matching Prowlarr executable and require `openssl` on PATH. The worker runs on loopback. Private tracker credentials and sessions live in `.tracker-worker` under the application data directory. Keep this directory with the Constellarr database when moving servers. For a cold backup, stop the app before copying its data directory so the worker's SQLite files are consistent. A restore from the built-in database backup alone requires reconnecting private trackers on a fresh machine.
 
 ## Wiring contract
 
@@ -24,10 +24,8 @@ defer service.Close()       // flushes resume state and drops torrents
 service.Register(mux)       // adds the routes below under /api/v1
 ```
 
-`New` requires the platform migrations to have run: the schema is owned by
-`backend/internal/downloads/migrations/011_torrents.sql`, `015_torrent_processing.sql`,
-`018_torrent_cancel.sql` and `022_torrent_seeding_rules.sql`, applied by the downloads migration runner, so
-construct the downloads manager before the torrent service.
+Construct the downloads manager first so the shared SQLite schema exists before
+the torrent service starts.
 `Options.Testing` binds the engine to loopback and disables DHT, trackers and PEX; tests and
 local fixtures use it, production does not.
 
@@ -191,8 +189,7 @@ Docker exposes the BitTorrent listening port (TCP and UDP, default 51413) in add
 HTTP port, and reuses the existing download volume. Archive extraction needs free space for
 the extracted media next to the seeding payload (the original archives are kept) and uses the
 bundled `par2` helper when a payload ships PAR2 data; payloads without PAR2 verify and
-extract without it. Integration tests need `TEST_DATABASE_URL` and point at an isolated
-schema; they create and drop their own schema and never touch existing data. Constellarr only
+extract without it. Integration tests use a fresh SQLite file for each installation. Constellarr only
 supports BitTorrent v1 magnets. Trackers on a user's own network are allowed for Torznab
 sources, so a LAN Prowlarr or indexer works without exposing the API. The engine depends on
 `github.com/anacrolix/torrent` and its DHT package, both MPL-2.0 (not AGPL); they are linked

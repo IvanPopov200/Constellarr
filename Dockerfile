@@ -12,7 +12,8 @@ COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
 COPY --from=frontend /app/frontend/dist ./internal/web/dist
-RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr ./cmd/constellarr
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr ./cmd/constellarr && \
+    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr-migrate ./cmd/constellarr-migrate
 
 FROM alpine:3.24 AS tracker-worker
 ARG TARGETARCH
@@ -30,21 +31,24 @@ RUN apk add --no-cache ca-certificates curl && \
 
 FROM alpine:3.24 AS runtime
 COPY requirements-subtitles.txt /tmp/requirements-subtitles.txt
-RUN apk add --no-cache ca-certificates libstdc++ icu-libs openssl par2cmdline=1.1.1-r0 ffmpeg postgresql18-client python3 py3-numpy py3-pip && \
+RUN apk add --no-cache ca-certificates libstdc++ icu-libs openssl par2cmdline=1.1.1-r0 ffmpeg python3 py3-numpy py3-pip && \
     apk add --no-cache --virtual .subtitle-build build-base python3-dev && \
     python3 -m venv --system-site-packages /opt/subtitle-tools && \
     /opt/subtitle-tools/bin/pip install --no-cache-dir -r /tmp/requirements-subtitles.txt && \
     apk del .subtitle-build py3-pip && \
-    addgroup -g 1000 -S constellarr && adduser -u 1000 -S -G constellarr constellarr
+    addgroup -g 1000 -S constellarr && adduser -u 1000 -S -G constellarr constellarr && \
+    mkdir -p /config /data && chown constellarr:constellarr /config /data && chmod 700 /config
 COPY --from=tracker-worker /worker /opt/tracker-worker
 COPY --from=tracker-worker /prowlarr-source.tar.gz /usr/share/constellarr/third_party/prowlarr-source.tar.gz
-COPY --from=backend /constellarr /usr/local/bin/constellarr
+COPY --from=backend /constellarr /constellarr-migrate /usr/local/bin/
 COPY THIRD_PARTY_NOTICES.md /usr/share/constellarr/THIRD_PARTY_NOTICES.md
 COPY third_party/licenses /usr/share/constellarr/third_party/licenses
 COPY third_party/source-manifest.json third_party/collect_sources.py /usr/share/constellarr/third_party/
 USER constellarr
 ARG OMDB_PROXY_URL
 ENV OMDB_PROXY_URL=${OMDB_PROXY_URL}
+ENV DOWNLOAD_DIR=/data
+ENV DATABASE_PATH=/config/constellarr.db
 ENV HTTP_ADDR=:8080
 ENV PATH="/opt/subtitle-tools/bin:${PATH}"
 EXPOSE 8080 51413/tcp 51413/udp 51414/tcp 51414/udp

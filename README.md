@@ -15,24 +15,21 @@ separate download clients are not required.
 
 ## Local development
 
-Install Node.js 22.23.1, Go 1.27+, Python 3, a C compiler, Make, and Docker with Compose.
+Install Node.js 22.23.1, Go 1.27+, Python 3, a C compiler, and Make.
 Native media processing also uses `par2`, `ffmpeg`/`ffprobe`, and `ffsubsync` 0.5.1.
-Database backup and restore use PostgreSQL 18 client tools (`pg_dump`, `pg_restore`).
 On macOS, Xcode Command Line Tools provide the compiler; `brew install par2`
 provides repair. On Debian/Ubuntu use `build-essential` and `par2`.
 `make setup` installs ffsubsync in the ignored `bin/subtitle-tools` virtual
 environment, which `make dev` adds to `PATH`. Use `make subtitle-tools` to install
 it separately and `make doctor` to check all native tools. The distributed image
 includes these helpers.
-Docker Desktop or Docker with Colima works on macOS. Start the Docker runtime
-before development (`colima start` when using Colima).
 
 ```sh
 make setup
 ```
 
-This installs dependencies and creates an ignored `.env` with a generated
-database password. Configure providers in Settings → Connections, or supply initial
+This installs dependencies and creates an ignored `.env`. Configure providers in
+Settings → Connections, or supply initial
 `NZBGEEK_API_KEY`, `USENET_USERNAME`, and `USENET_PASSWORD` values in that local file.
 Environment defaults include `NZBGEEK_URL`, `USENET_HOST`, TLS `USENET_PORT`,
 `USENET_CONNECTIONS`, and comma-separated `USENET_FALLBACK_HOSTS`, which become
@@ -45,17 +42,17 @@ includes access to it.
 make dev
 ```
 
-This starts PostgreSQL, the API at `http://127.0.0.1:8080`, and Vite at
+This starts the API at `http://127.0.0.1:8080`, and Vite at
 `http://127.0.0.1:5173`. Open Vite, create the first administrator account, test
 the source connections, search a movie,
 and choose a release to download. Frontend changes reload automatically;
 restart `make dev` after backend or `.env` changes. Ctrl+C stops the development
-processes and leaves PostgreSQL running.
+processes.
 
 Adjust `FRONTEND_PORT` or `APP_PORT` in `.env` if a port is occupied.
-`DATABASE_URL` can point to an existing PostgreSQL instance; use
-`node scripts/dev.mjs --no-db` to leave it under your own management.
-Keep `.env` and `data/` private. Provider credentials stay on the server.
+SQLite stores application state in `config/constellarr.db`. Set `CONFIG_DIR` to a
+directory on a local filesystem. Media and downloads can live on NAS shares.
+Keep `.env`, `config/`, and `data/` private. Provider credentials stay on the server.
 
 ## Server settings
 
@@ -96,7 +93,7 @@ server test gives up after 30 seconds; a server that never answers usually means
 the TLS switch does not match the port. Changes
 apply to new operations; active downloads keep the configuration they started with.
 
-Saved connection settings live in PostgreSQL and take precedence over environment
+Saved connection settings live in SQLite and take precedence over environment
 defaults on restart. Keys and passwords are never returned by the API.
 Changing a metadata or Jellyfin server requires supplying its key again.
 Connections also configures OMDb metadata and poster access, optional Jellyfin
@@ -247,7 +244,7 @@ named hosts) to reach it from phones and other devices on your network. Jobs use
 `data/downloads/<job-id>/input` for verified article caches and assembled files,
 and `data/downloads/<job-id>/output` for extracted media. That `downloads` folder
 belongs to Constellarr alone: never point another download client or library at it.
-PostgreSQL stores the NZB, queue, processing state, and output manifest. Versioned
+SQLite stores the NZB, queue, processing state, and output manifest. Versioned
 SQL migrations run at startup; every version not yet recorded is applied, even one
 numbered below the newest. One job runs at a time; duplicate release selections reuse its job.
 Pause, resume, or cancel jobs from the queue. Resuming or retrying a job reuses
@@ -308,9 +305,9 @@ rules. Private torrents seed until both a ratio and a minimum time are reached (
 keep the seeding payload in place, using hardlinks or copies. Public and private
 torrents use separate listeners; private transfers disable DHT and peer exchange.
 
-Keep both the PostgreSQL volume and download directory when moving installations
-or making backups. Imported library files and the `.recycle` directory also need to
-be included in backups.
+Use the application backup for a consistent SQLite snapshot. When moving the
+installation, stop the app before copying its entire config and download directories.
+Include imported library files and the `.recycle` directory in backups.
 Encrypted archives are currently unsupported.
 
 ## Verification
@@ -323,42 +320,45 @@ make test-integration
 Checks cover frontend lint/build, Go vet/tests, indexer and TLS NNTP contracts,
 local torrent peers, metadata, media imports, subtitle helpers and providers,
 AI response validation, permissions, migration, backup recovery, and webhooks.
-PostgreSQL tests run when `TEST_DATABASE_URL` is supplied; `make test-integration`
-uses that server when supplied, otherwise creates and removes a temporary database
-on the development PostgreSQL service. `make media-fixture` creates a synthetic
+Database tests create disposable SQLite files. `make media-fixture` creates a synthetic
 video for the real subtitle-helper tests; CI installs and exercises these helpers.
 This keeps recovery tests separate from the running application. Real-service checks use local
 credentials and are deliberately outside the automated suite.
-GitHub Actions runs the checks with PostgreSQL and builds the container.
+CI also exercises conversion from PostgreSQL and builds the container.
 
 Add UI components from `frontend/` with `npx shadcn@latest add <component>`.
 
 ## Production build
 
-Copy `.env.example` to `.env`, set a private `POSTGRES_PASSWORD`, and set
-`APP_UID`/`APP_GID` to the account that owns your media folders. Docker Compose is
-the only runtime needed for this deployment. Existing development setups can
-reuse their generated `.env`.
+For an existing PostgreSQL installation, follow the [SQLite migration guide](docs/sqlite-migration.md)
+before starting the new version. Keep the PostgreSQL volume until you have verified the conversion.
+
+For a new installation, copy `.env.example` to `.env`. Set `APP_UID` and `APP_GID` to
+the account that owns your media folders. Create the config and download directories
+as that account. The default paths are shown below.
 
 ```sh
+mkdir -p config data
+chmod 700 config
 docker compose up -d --build --wait
 ```
 
-Compose builds Constellarr and starts PostgreSQL with persistent storage. Open
+Compose runs one Constellarr container with persistent storage. Open
 `http://127.0.0.1:8080`. HTTP is bound to localhost; torrent listeners expose TCP
 and UDP ports 51413 and 51414, configurable with `TORRENT_PORT` and
-`TORRENT_PRIVATE_PORT`. PostgreSQL stays on the internal network. The development override exposes PostgreSQL to
-localhost. `make down` stops containers and preserves the database volume.
+`TORRENT_PRIVATE_PORT`. `make down` stops the app. Its database stays in the mounted
+config directory.
 Stop `make dev` before switching to `make up`; both use the same API port.
 
 The image includes the compiled React frontend, Go API, media and subtitle
-helpers, and PostgreSQL backup tools.
+helpers, and the PostgreSQL conversion utility.
 It runs unprivileged, using `APP_UID`/`APP_GID` for access to bind-mounted media.
 Local development setup chooses your current user; set those IDs explicitly
 when deploying onto a NAS with a different media owner.
 
 `make build` produces `bin/constellarr` for native deployment. Supply
-`DATABASE_URL`, provider settings, and `DOWNLOAD_DIR` when running it, with the
+provider settings and `DOWNLOAD_DIR`. Use `DATABASE_PATH` to override the default
+`config/constellarr.db` location. Run it with the
 native helpers on `PATH`. The fast yEnc decoder uses CGo; no Node runtime is required by the
 built application. Dependency notices are in `THIRD_PARTY_NOTICES.md`.
 
@@ -368,11 +368,10 @@ built application. Dependency notices are in `THIRD_PARTY_NOTICES.md`.
 frontend/         React, TypeScript, Vite, shadcn/ui, Tailwind
 backend/          Go API, queue, migrations, indexer, Usenet, media processing
 scripts/          Local environment setup and development runner
-compose.yaml      Constellarr and PostgreSQL distribution
-compose.dev.yaml  Local database port override
+compose.yaml      Single-container Constellarr distribution
 ```
 
-`GET /api/v1/health` reports PostgreSQL readiness; `GET /healthz` reports process
+`GET /api/v1/health` reports SQLite readiness; `GET /healthz` reports process
 liveness. `GET` and `PUT /api/v1/settings` read and save the indexer and news server lists;
 a `PUT` that sends back the `revision` it loaded gets HTTP 409, and saves nothing, when the lists
 changed since, so a stale tab cannot drop entries saved elsewhere;

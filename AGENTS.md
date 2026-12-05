@@ -23,16 +23,15 @@ restarts, and explain failures clearly. Preserve existing media during migration
 ## Decisions
 
 - Frontend: React and TypeScript with Vite, shadcn/ui, and Tailwind CSS.
-- Backend: Go with the standard HTTP server and pgx for PostgreSQL access.
-- Database: PostgreSQL is the recommended database for local development,
-  integration tests, and deployed installations. Use the same schema and migrations
-  across environments.
-- Distribution: Docker Compose ships Constellarr with a separate PostgreSQL service
-  and a persistent database volume.
+- Backend: Go with the standard HTTP server and embedded SQLite.
+- Database: use the same SQLite schema and migrations in development, tests,
+  and deployed installations. Keep the database on a local filesystem.
+- Distribution: Docker Compose ships one Constellarr service with persistent
+  configuration and media directories.
 - Downloads: built-in torrent and NZB/Usenet handling, including resumable transfers,
   torrent seeding controls, Usenet verification/repair, and archive extraction.
 - Production embeds the built frontend in the Go binary. Local development uses
-  Vite's API proxy and PostgreSQL from Compose.
+  Vite's API proxy and a local SQLite database.
 - Usenet uses nntppool with its fast yEnc decoder; RAR extraction uses rardecode.
   PAR2 repair runs through the bundled par2cmdline helper. Keep external download
   clients out of the required stack.
@@ -52,7 +51,7 @@ restarts, and explain failures clearly. Preserve existing media during migration
 - `frontend/` owns the web interface; `backend/` owns the API and embedded assets.
 - Run `make setup`, then `make dev` for local development. Native builds require
   a C compiler for the yEnc decoder and `par2` on PATH for verification/repair.
-- Run `make check` for lint, builds, and Go checks; `make test-integration` exercises PostgreSQL.
+- Run `make check` for lint, builds, and Go checks; `make test-integration` exercises SQLite.
 - Run `make build` for the native binary or `make up` for the distributed Compose setup.
 - Generated frontend assets, binaries, dependencies, and `.env` stay untracked.
 
@@ -66,7 +65,7 @@ built-in Usenet pipeline. These are the initial reference integrations.
 - Search movie releases, select one manually, and retrieve its NZB.
 - Download articles over authenticated NNTP with TLS, decode and assemble files,
   verify and repair where possible, and extract archives into a configured destination.
-- Persist progress in PostgreSQL and on disk so an interrupted download can resume.
+- Persist progress in SQLite and on disk so an interrupted download can resume.
 - Show transfer and processing stages accurately; finish only when the usable movie
   file is ready. Explain failures and support retry without duplicate work.
 - Keep credentials in runtime configuration and out of repository files and logs.
@@ -108,7 +107,7 @@ built-in Usenet pipeline. These are the initial reference integrations.
 - Run checks relevant to the change. Verify UI changes in the browser and report
   what was exercised and any remaining limitations.
 - After every batch of changes, run both onboarding paths end to end in a real
-  browser. Start each path with a newly created disposable PostgreSQL database
+  browser. Start each path with a newly created disposable SQLite database
   and empty application data. Create the administrator, complete the Setup guide
   on one installation and the *arr import wizard on the other, then select and
   download both a torrent and an NZB through the UI on each. Verify the queue

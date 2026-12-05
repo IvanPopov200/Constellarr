@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureMediaFixture, findTool, inspectTools, nativeReport, requirementsFile, subtitleBin, subtitleRequirement, subtitleVenv, toolVersion } from "./native.mjs";
@@ -25,11 +24,10 @@ function ensureEnvironmentFile() {
   if (existsSync(".env")) return;
   const template = readFileSync(".env.example", "utf8");
   const configured = template
-    .replace("POSTGRES_PASSWORD=", `POSTGRES_PASSWORD=${randomBytes(24).toString("hex")}`)
     .replace("APP_UID=1000", `APP_UID=${process.getuid?.() ?? 1000}`)
     .replace("APP_GID=1000", `APP_GID=${process.getgid?.() ?? 1000}`);
   writeFileSync(".env", configured, { mode: 0o600 });
-  console.log("Created .env with a generated database password.");
+  console.log("Created .env.");
 }
 
 function installSubtitleTools() {
@@ -70,6 +68,9 @@ if (args.has("--subtitle-tools")) {
   usage(2);
 } else {
   ensureEnvironmentFile();
+  process.loadEnvFile(".env");
+  mkdirSync(process.env.CONFIG_DIR || "config", { mode: 0o700, recursive: true });
+  mkdirSync(process.env.DOWNLOAD_DIR || "data", { recursive: true });
   installSubtitleTools();
   const report = nativeReport(inspectTools());
   console.log(report.text);

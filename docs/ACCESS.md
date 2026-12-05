@@ -12,7 +12,7 @@ must be created first. `auth.New` verifies the schema and fails with a clear
 error when the migration has not run:
 
 ```go
-manager, err := downloads.New(ctx, pool, settings)  // applies downloads/migrations/007_auth.sql
+manager, err := downloads.New(ctx, pool, settings)  // applies the shared SQLite migrations
 if err != nil { return err }
 access, err := auth.New(ctx, pool)                  // verifies tables, seeds built-in roles
 if err != nil { return err }
@@ -22,9 +22,8 @@ defer access.Close()
 handler := access.Middleware(mux)                   // protects /api/* and /metrics
 ```
 
-`downloads/migrations/007_auth.sql` is the single source of truth for the auth
-DDL; the auth package embeds no schema of its own, and built-in role grants are
-re-seeded from code at every start.
+The shared SQLite migrations define the auth tables. The auth package reapplies
+built-in role grants at every start.
 
 `Middleware` passes static assets and `/healthz` through, allows
 `/api/v1/auth/status`, `setup`, `login`, and `logout` without credentials, and
@@ -105,8 +104,7 @@ Built-in roles are immutable and re-seeded from code at every start:
 Custom roles hold any subset of the catalog, users may hold several roles, and
 permissions are the union of their roles. Disabling or deleting an account
 revokes its sessions and tokens. The last active administrator cannot be
-disabled, demoted, or deleted; concurrent account mutations are serialized by an
-advisory lock inside the mutation transaction. Built-in roles cannot be renamed,
+disabled, demoted, or deleted; concurrent account mutations are serialized by a SQLite write transaction. Built-in roles cannot be renamed,
 edited, or deleted, and a role still assigned to users cannot be deleted.
 
 ## Sessions and API tokens
@@ -134,8 +132,7 @@ edited, or deleted, and a role still assigned to users cannot be deleted.
 ## Setup
 
 `GET /api/v1/auth/status` reports `setupRequired` until the first account exists.
-`POST /api/v1/auth/setup` claims it inside one transaction under an advisory
-lock, so concurrent first-run requests cannot both succeed; later attempts return
+`POST /api/v1/auth/setup` claims it inside one write transaction, so concurrent first-run requests cannot both succeed; later attempts return
 409. The first account becomes an active administrator and is signed in. There is
 no default password and no authentication bypass. Deployments beyond a trusted
 network should complete setup immediately.
@@ -168,11 +165,10 @@ filtering its own records to the caller unless `requests.approve` is held.
 
 `backend/internal/auth/auth_test.go` covers the route map, the registered-route
 scan, built-in roles, password hashing, and the limiter including username-churn
-evasion. The integration suite creates an isolated PostgreSQL schema, applies
-`downloads/migrations/007_auth.sql`, and requires `TEST_DATABASE_URL`:
+evasion. The integration suite creates an isolated SQLite database for each test.
 
 ```sh
-TEST_DATABASE_URL=postgresql://... go test ./internal/auth/ -count=1
+go -C backend test ./internal/auth/ -count=1
 ```
 
 It covers setup racing, sign-in and session lifecycle, cookie security modes,

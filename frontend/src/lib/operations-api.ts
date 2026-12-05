@@ -49,7 +49,7 @@ export const ruleCopy: Record<string, { title: string; description: string; thre
   },
   db_health: {
     title: 'Database unreachable',
-    description: 'PostgreSQL stops answering health checks.',
+    description: 'The SQLite database fails its health check.',
     thresholds: [{ key: 'failures', label: 'Failed checks in a row', suffix: 'checks', min: 1, max: 60 }],
   },
 }

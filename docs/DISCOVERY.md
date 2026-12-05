@@ -182,9 +182,8 @@ and the accepted action.
 
 ## State and tests
 
-Migration `013_discovery.sql` adds `discovery_requests`, `discovery_request_events`,
+The shared SQLite schema stores `discovery_requests`, `discovery_request_events`,
 `discovery_request_comments`, `discovery_ai_config`, `discovery_recommendations`, and
-`discovery_automation`. Integration tests need `TEST_DATABASE_URL` and create a
-disposable schema per test; they cover request ownership, dedupe, approval races,
+`discovery_automation`. Integration tests use a disposable SQLite database per test; they cover request ownership, dedupe, approval races,
 failed-approval recovery, the calendar contract and ICS escaping, AI configuration
 redaction, malformed model output, and upstream timeouts.

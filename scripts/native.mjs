@@ -14,13 +14,10 @@ const cuePeriod = 5;
 const cueStart = 1.2;
 const cueLength = 1.8;
 const installFFmpeg = 'install ffmpeg (macOS: brew install ffmpeg; Debian/Ubuntu: sudo apt-get install ffmpeg)';
-const installBackup = 'install the PostgreSQL 18 client tools (macOS: brew install postgresql@18; Debian/Ubuntu: postgresql-client-18 from apt.postgresql.org)';
 const tools = [
   { name: "ffmpeg", hint: installFFmpeg },
   { name: "ffprobe", hint: installFFmpeg },
   { name: "par2", hint: "install par2cmdline (macOS: brew install par2; Debian/Ubuntu: sudo apt-get install par2)" },
-  { name: "pg_dump", major: 18, hint: installBackup },
-  { name: "pg_restore", major: 18, hint: installBackup },
   { name: "ffsubsync", pin: true, hint: 'run "make subtitle-tools" to install ffsubsync into bin/subtitle-tools' },
 ];
 
@@ -73,11 +70,8 @@ export function inspectTools() {
       return entry;
     }
     entry.version = toolVersion(entry.path);
-    const major = entry.version ? Number(entry.version.split(".")[0]) : NaN;
-    if (!Number.isFinite(major)) {
+    if (!entry.version) {
       entry.problem = `${tool.name} did not report a version`;
-    } else if (tool.major && major < tool.major) {
-      entry.problem = `${tool.name} ${entry.version} is older than PostgreSQL ${tool.major}`;
     } else if (tool.pin && requirement && entry.version !== requirement) {
       entry.problem = `${tool.name} ${entry.version} does not match the pinned ${requirement}`;
     }
@@ -87,7 +81,7 @@ export function inspectTools() {
 }
 
 export function nativeReport(entries = inspectTools()) {
-  const lines = ["Native subtitle, media, and backup tools:"];
+  const lines = ["Native subtitle and media tools:"];
   for (const entry of entries) {
     lines.push(entry.ok
       ? `  ok    ${entry.name} ${entry.version} (${entry.path})`

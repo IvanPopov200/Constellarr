@@ -17,3 +17,5 @@ coverage/
 PLAN.md
 CHECKLIST.md
 *.scratch.md
+
+/config/
