@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 )
 
 func (m *Manager) SearchMovie(ctx context.Context, imdbID, title string, year int) ([]indexer.Release, error) {
@@ -24,7 +25,7 @@ func (m *Manager) SearchMovie(ctx context.Context, imdbID, title string, year in
 
 func (m *Manager) openLibraryFile(ctx context.Context, id, name string) (*os.File, error) {
 	var directory, relative string
-	err := m.pool.QueryRow(ctx, `SELECT root_path,path FROM download_library_files WHERE job_id=$1 AND name=$2 AND ready=true`, id, name).Scan(&directory, &relative)
+	err := m.pool.QueryRow(ctx, `SELECT root_path,path FROM download_library_files WHERE job_id=?1 AND name=?2 AND ready=true`, id, name).Scan(&directory, &relative)
 	if err != nil || !filepath.IsAbs(directory) || !filepath.IsLocal(relative) {
 		return nil, ErrNotFound
 	}

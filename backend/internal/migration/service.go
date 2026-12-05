@@ -16,8 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -83,7 +82,7 @@ type Options struct {
 }
 
 type Service struct {
-	pool      *pgxpool.Pool
+	pool      *db.Pool
 	movies    *movies.Service
 	tv        *tv.Service
 	music     *music.Service
@@ -109,9 +108,9 @@ type Service struct {
 	wg     sync.WaitGroup
 }
 
-func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("migration: a PostgreSQL pool is required")
+		return nil, errors.New("migration: a database pool is required")
 	}
 	s := &Service{
 		pool: pool, movies: options.Movies, tv: options.TV, music: options.Music,
@@ -194,7 +193,7 @@ func (s *Service) Close() {
 
 func (s *Service) purge(ctx context.Context) {
 	s.secrets.purge(s.now())
-	_, _ = s.pool.Exec(ctx, `DELETE FROM migration_plans WHERE expires_at <= now() - interval '1 hour'`)
+	_, _ = s.pool.Exec(ctx, `DELETE FROM migration_plans WHERE expires_at <= ?1`, s.now().Add(-time.Hour))
 }
 
 // applyLock serializes apply calls for one plan inside this process; the database claim covers other processes.

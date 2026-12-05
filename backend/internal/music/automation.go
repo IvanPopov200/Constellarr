@@ -6,17 +6,15 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 )
 
 const (
-	// Advisory locks are database-wide, so the schema is part of the key to keep unrelated schemas independent.
-	musicAutomationLockName  = "music-automation"
-	musicAutomationLockSQL   = `SELECT pg_try_advisory_lock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
-	musicAutomationUnlockSQL = `SELECT pg_advisory_unlock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
-	automationTick           = 30 * time.Second
-	artistRefreshHours       = 24
-	albumRefreshHours        = 72
+	musicAutomationLockName = "music-automation"
+	automationTick          = 30 * time.Second
+	artistRefreshHours      = 24
+	albumRefreshHours       = 72
 )
 
 // Start runs the monitor loop; it keeps working without a browser session.
@@ -58,25 +56,14 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		return result, ErrConflict
 	}
 	defer s.syncMu.Unlock()
-	conn, err := s.Store.pool.Acquire(ctx)
+	release, held, err := db.TryLock(ctx, s.Store.pool, musicAutomationLockName)
 	if err != nil {
-		return result, errors.New("music: automation cannot reach the database")
-	}
-	defer conn.Release()
-	var held bool
-	if err := conn.QueryRow(ctx, musicAutomationLockSQL, musicAutomationLockName).Scan(&held); err != nil {
 		return result, errors.New("music: automation cannot acquire its lock")
 	}
 	if !held {
 		return result, ErrConflict
 	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(unlockCtx, musicAutomationUnlockSQL, musicAutomationLockName); err != nil {
-			_ = conn.Conn().Close(unlockCtx)
-		}
-	}()
+	defer release()
 
 	cfg, err := s.Store.Config(ctx)
 	if err != nil {

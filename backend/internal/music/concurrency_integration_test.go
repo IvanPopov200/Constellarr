@@ -307,6 +307,10 @@ func TestMusicPatchAlbumPreservesOtherFields(t *testing.T) {
 		map[string]any{"files": files, "error": "", "lastSearchAt": nil}, nil); err != nil {
 		t.Fatalf("patch files: %v", err)
 	}
+	var lastSearchType string
+	if err := env.pool.QueryRow(ctx, `SELECT json_type(data, '$.lastSearchAt') FROM music_albums WHERE id = ?1`, album.ID).Scan(&lastSearchType); err != nil || lastSearchType != "null" {
+		t.Fatalf("cleared last search has JSON type %q, want null: %v", lastSearchType, err)
+	}
 	if err := env.service.Store.PatchAlbumData(ctx, album.ID, map[string]any{"lastSearchAt": time.Now().UTC()}); err != nil {
 		t.Fatalf("patch search stamp: %v", err)
 	}

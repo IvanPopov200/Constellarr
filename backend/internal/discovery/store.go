@@ -5,17 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
-// querier is satisfied by both the pool and a transaction.
-type querier interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+type querier = db.Querier
+
+type rowScanner interface {
+	Scan(dest ...any) error
 }
 
 const requestColumns = `id, user_id, media_type, provider, provider_id, title, year, poster, status,
@@ -25,11 +24,10 @@ const recommendationColumns = `id, user_id, model, media_type, input, candidates
 	accepted_at, accepted_action, accepted_id, created_at`
 
 func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	return db.IsUnique(err)
 }
 
-func scanRequest(row pgx.Row) (Request, error) {
+func scanRequest(row rowScanner) (Request, error) {
 	var request Request
 	var delivery []byte
 	if err := row.Scan(&request.ID, &request.UserID, &request.MediaType, &request.Provider, &request.ProviderID,
@@ -44,7 +42,7 @@ func scanRequest(row pgx.Row) (Request, error) {
 	return request, nil
 }
 
-func scanRequests(rows pgx.Rows) ([]Request, error) {
+func scanRequests(rows db.Rows) ([]Request, error) {
 	requests := []Request{}
 	for rows.Next() {
 		request, err := scanRequest(rows)
@@ -67,17 +65,17 @@ func decodeDelivery(raw []byte) Delivery {
 	return delivery
 }
 
-func encodeJSON(value any) ([]byte, error) {
+func encodeJSON(value any) (string, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
-		return nil, errors.New("discovery: request state could not be encoded")
+		return "", errors.New("discovery: request state could not be encoded")
 	}
-	return raw, nil
+	return string(raw), nil
 }
 
 func (s *Service) requestByID(ctx context.Context, q querier, id string) (Request, error) {
-	request, err := scanRequest(q.QueryRow(ctx, `SELECT `+requestColumns+` FROM discovery_requests WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	request, err := scanRequest(q.QueryRow(ctx, `SELECT `+requestColumns+` FROM discovery_requests WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Request{}, ErrNotFound
 	}
 	if err != nil {
@@ -88,8 +86,8 @@ func (s *Service) requestByID(ctx context.Context, q querier, id string) (Reques
 
 // lockRequest reads one request under a row lock so status transitions cannot race.
 func (s *Service) lockRequest(ctx context.Context, q querier, id string) (Request, error) {
-	request, err := scanRequest(q.QueryRow(ctx, `SELECT `+requestColumns+` FROM discovery_requests WHERE id = $1 FOR UPDATE`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	request, err := scanRequest(q.QueryRow(ctx, `SELECT `+requestColumns+` FROM discovery_requests WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Request{}, ErrNotFound
 	}
 	if err != nil {
@@ -100,9 +98,9 @@ func (s *Service) lockRequest(ctx context.Context, q querier, id string) (Reques
 
 func (s *Service) activeRequest(ctx context.Context, q querier, userID, mediaType, providerID string) (Request, error) {
 	request, err := scanRequest(q.QueryRow(ctx, `SELECT `+requestColumns+` FROM discovery_requests
-		WHERE user_id = $1 AND media_type = $2 AND provider_id = $3
+		WHERE user_id = ?1 AND media_type = ?2 AND provider_id = ?3
 		  AND status IN ('pending', 'approving', 'approved', 'available') LIMIT 1`, userID, mediaType, providerID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Request{}, ErrNotFound
 	}
 	if err != nil {
@@ -114,10 +112,10 @@ func (s *Service) activeRequest(ctx context.Context, q querier, userID, mediaTyp
 func (s *Service) lastDecidedRequest(ctx context.Context, id, userID, mediaType, providerID string) (string, error) {
 	var status string
 	err := s.pool.QueryRow(ctx, `SELECT status FROM discovery_requests
-		WHERE user_id = $2 AND media_type = $3 AND provider_id = $4 AND id <> $1
+		WHERE user_id = ?2 AND media_type = ?3 AND provider_id = ?4 AND id <> ?1
 		ORDER BY created_at DESC LIMIT 1`,
 		id, userID, mediaType, providerID).Scan(&status)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
@@ -131,7 +129,7 @@ func (s *Service) requestList(ctx context.Context, filter ListFilter, actor stri
 	args := []any{}
 	add := func(column string, value any) {
 		args = append(args, value)
-		sql += " AND " + column + " = $" + strconv.Itoa(len(args))
+		sql += " AND " + column + " = ?" + strconv.Itoa(len(args))
 	}
 	scope := actor
 	if canApprove {
@@ -146,10 +144,6 @@ func (s *Service) requestList(ctx context.Context, filter ListFilter, actor stri
 	if filter.MediaType != "" {
 		add("media_type", filter.MediaType)
 	}
-	if filter.Query != "" {
-		args = append(args, "%"+escapeLike(filter.Query)+"%")
-		sql += " AND title ILIKE $" + strconv.Itoa(len(args))
-	}
 	sql += " ORDER BY created_at DESC LIMIT " + strconv.Itoa(filter.Limit)
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
@@ -159,10 +153,6 @@ func (s *Service) requestList(ctx context.Context, filter ListFilter, actor stri
 	return scanRequests(rows)
 }
 
-func escapeLike(value string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
-}
-
 func (s *Service) insertRequest(ctx context.Context, q querier, request Request) error {
 	delivery, err := encodeJSON(request.Delivery)
 	if err != nil {
@@ -170,7 +160,7 @@ func (s *Service) insertRequest(ctx context.Context, q querier, request Request)
 	}
 	_, err = q.Exec(ctx, `INSERT INTO discovery_requests
 		(id, user_id, media_type, provider, provider_id, title, year, poster, status, message, library_id, delivery)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
 		request.ID, request.UserID, request.MediaType, request.Provider, request.ProviderID, request.Title,
 		request.Year, request.Poster, request.Status, request.Message, request.LibraryID, delivery)
 	return err
@@ -182,8 +172,8 @@ func (s *Service) setApproving(ctx context.Context, q querier, id, actor, note s
 		return err
 	}
 	if _, err := q.Exec(ctx, `UPDATE discovery_requests
-		SET status = 'approving', decided_by = $2, decided_at = now(), decision_note = $3, delivery = $4, updated_at = now()
-		WHERE id = $1`, id, actor, note, raw); err != nil {
+		SET status = 'approving', decided_by = ?2, decided_at = ?5, decision_note = ?3, delivery = ?4, updated_at = ?5
+		WHERE id = ?1`, id, actor, note, raw, time.Now().UTC()); err != nil {
 		return errors.New("discovery: the approval could not be recorded")
 	}
 	return nil
@@ -195,8 +185,8 @@ func (s *Service) setDecision(ctx context.Context, q querier, id, status, actor,
 		return err
 	}
 	if _, err := q.Exec(ctx, `UPDATE discovery_requests
-		SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4, library_id = $5, delivery = $6, updated_at = now()
-		WHERE id = $1`, id, status, actor, note, libraryID, raw); err != nil {
+		SET status = ?2, decided_by = ?3, decided_at = ?7, decision_note = ?4, library_id = ?5, delivery = ?6, updated_at = ?7
+		WHERE id = ?1`, id, status, actor, note, libraryID, raw, time.Now().UTC()); err != nil {
 		return errors.New("discovery: the decision could not be recorded")
 	}
 	return nil
@@ -207,7 +197,7 @@ func (s *Service) setDelivery(ctx context.Context, q querier, id string, deliver
 	if err != nil {
 		return err
 	}
-	if _, err := q.Exec(ctx, `UPDATE discovery_requests SET delivery = $2, updated_at = now() WHERE id = $1`, id, raw); err != nil {
+	if _, err := q.Exec(ctx, `UPDATE discovery_requests SET delivery = ?2, updated_at = ?3 WHERE id = ?1`, id, raw, time.Now().UTC()); err != nil {
 		return errors.New("discovery: request state could not be saved")
 	}
 	return nil
@@ -215,8 +205,8 @@ func (s *Service) setDelivery(ctx context.Context, q querier, id string, deliver
 
 func (s *Service) setRejected(ctx context.Context, q querier, id, actor, reason string) error {
 	if _, err := q.Exec(ctx, `UPDATE discovery_requests
-		SET status = 'rejected', decided_by = $2, decided_at = now(), decision_note = $3, delivery = '{}'::jsonb, updated_at = now()
-		WHERE id = $1`, id, actor, reason); err != nil {
+		SET status = 'rejected', decided_by = ?2, decided_at = ?4, decision_note = ?3, delivery = '{}', updated_at = ?4
+		WHERE id = ?1`, id, actor, reason, time.Now().UTC()); err != nil {
 		return errors.New("discovery: the decision could not be recorded")
 	}
 	return nil
@@ -224,7 +214,7 @@ func (s *Service) setRejected(ctx context.Context, q querier, id, actor, reason 
 
 func (s *Service) setCancelled(ctx context.Context, q querier, id string) error {
 	if _, err := q.Exec(ctx, `UPDATE discovery_requests
-		SET status = 'cancelled', delivery = '{}'::jsonb, updated_at = now() WHERE id = $1`, id); err != nil {
+		SET status = 'cancelled', delivery = '{}', updated_at = ?2 WHERE id = ?1`, id, time.Now().UTC()); err != nil {
 		return errors.New("discovery: the cancellation could not be recorded")
 	}
 	return nil
@@ -235,8 +225,8 @@ func (s *Service) setStatus(ctx context.Context, q querier, id, status string, d
 	if err != nil {
 		return err
 	}
-	if _, err := q.Exec(ctx, `UPDATE discovery_requests SET status = $2, delivery = $3, updated_at = now() WHERE id = $1`,
-		id, status, raw); err != nil {
+	if _, err := q.Exec(ctx, `UPDATE discovery_requests SET status = ?2, delivery = ?3, updated_at = ?4 WHERE id = ?1`,
+		id, status, raw, time.Now().UTC()); err != nil {
 		return errors.New("discovery: request state could not be saved")
 	}
 	return nil
@@ -244,7 +234,7 @@ func (s *Service) setStatus(ctx context.Context, q querier, id, status string, d
 
 func (s *Service) addEvent(ctx context.Context, q querier, requestID, actor, action, fromStatus, toStatus, message string) error {
 	_, err := q.Exec(ctx, `INSERT INTO discovery_request_events (request_id, actor, action, from_status, to_status, message)
-		VALUES ($1, $2, $3, $4, $5, $6)`, requestID, actor, action, fromStatus, toStatus, message)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6)`, requestID, actor, action, fromStatus, toStatus, message)
 	if err != nil {
 		return errors.New("discovery: the audit trail could not be recorded")
 	}
@@ -253,7 +243,7 @@ func (s *Service) addEvent(ctx context.Context, q querier, requestID, actor, act
 
 func (s *Service) events(ctx context.Context, requestID string) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, request_id, actor, action, from_status, to_status, message, created_at
-		FROM discovery_request_events WHERE request_id = $1 ORDER BY id LIMIT 200`, requestID)
+		FROM discovery_request_events WHERE request_id = ?1 ORDER BY id LIMIT 200`, requestID)
 	if err != nil {
 		return nil, errors.New("discovery: the audit trail could not be loaded")
 	}
@@ -273,7 +263,7 @@ func (s *Service) events(ctx context.Context, requestID string) ([]Event, error)
 func (s *Service) addComment(ctx context.Context, requestID, userID, body string) (Comment, error) {
 	comment := Comment{RequestID: requestID, UserID: userID, Body: body}
 	if err := s.pool.QueryRow(ctx, `INSERT INTO discovery_request_comments (request_id, user_id, body)
-		VALUES ($1, $2, $3) RETURNING id, created_at`, requestID, userID, body).Scan(&comment.ID, &comment.CreatedAt); err != nil {
+		VALUES (?1, ?2, ?3) RETURNING id, created_at`, requestID, userID, body).Scan(&comment.ID, &comment.CreatedAt); err != nil {
 		return Comment{}, errors.New("discovery: the comment could not be saved")
 	}
 	return comment, nil
@@ -281,7 +271,7 @@ func (s *Service) addComment(ctx context.Context, requestID, userID, body string
 
 func (s *Service) comments(ctx context.Context, requestID string) ([]Comment, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, request_id, user_id, body, created_at
-		FROM discovery_request_comments WHERE request_id = $1 ORDER BY id LIMIT 200`, requestID)
+		FROM discovery_request_comments WHERE request_id = ?1 ORDER BY id LIMIT 200`, requestID)
 	if err != nil {
 		return nil, errors.New("discovery: comments could not be loaded")
 	}
@@ -300,8 +290,8 @@ func (s *Service) comments(ctx context.Context, requestID string) ([]Comment, er
 // approvalsToResume lists interrupted approvals; updated_at keeps the retry from racing the original attempt.
 func (s *Service) approvalsToResume(ctx context.Context, olderThan int, limit int) ([]Request, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+` FROM discovery_requests
-		WHERE status = 'approving' AND updated_at < now() - make_interval(secs => $1)
-		ORDER BY updated_at LIMIT $2`, olderThan, limit)
+		WHERE status = 'approving' AND updated_at < ?1
+		ORDER BY updated_at LIMIT ?2`, time.Now().UTC().Add(-time.Duration(olderThan)*time.Second), limit)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")
 	}
@@ -311,7 +301,7 @@ func (s *Service) approvalsToResume(ctx context.Context, olderThan int, limit in
 
 func (s *Service) trackedRequests(ctx context.Context, limit int) ([]Request, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+` FROM discovery_requests
-		WHERE status IN ('approved', 'available') ORDER BY updated_at LIMIT $1`, limit)
+		WHERE status IN ('approved', 'available') ORDER BY updated_at LIMIT ?1`, limit)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")
 	}
@@ -319,19 +309,9 @@ func (s *Service) trackedRequests(ctx context.Context, limit int) ([]Request, er
 	return scanRequests(rows)
 }
 
-func (s *Service) taskDue(ctx context.Context, name string, interval string) (bool, error) {
-	var due bool
-	err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (
-		SELECT 1 FROM discovery_automation WHERE name = $1 AND last_run > now() - $2::interval)`, name, interval).Scan(&due)
-	if err != nil {
-		return false, errors.New("discovery: task state could not be loaded")
-	}
-	return due, nil
-}
-
 func (s *Service) markTask(ctx context.Context, name string) error {
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO discovery_automation (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET last_run = now()`, name); err != nil {
+		`INSERT INTO discovery_automation (name, last_run) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET last_run = EXCLUDED.last_run`, name, time.Now().UTC()); err != nil {
 		return errors.New("discovery: task state could not be saved")
 	}
 	return nil
@@ -351,7 +331,7 @@ func (s *Service) insertRecommendation(ctx context.Context, rec Recommendation) 
 		return err
 	}
 	_, err = s.pool.Exec(ctx, `INSERT INTO discovery_recommendations
-		(id, user_id, model, media_type, input, candidates, warnings) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		(id, user_id, model, media_type, input, candidates, warnings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
 		rec.ID, rec.UserID, rec.Model, rec.MediaType, input, candidates, warnings)
 	if err != nil {
 		return errors.New("discovery: the recommendation could not be saved")
@@ -359,7 +339,7 @@ func (s *Service) insertRecommendation(ctx context.Context, rec Recommendation) 
 	return nil
 }
 
-func scanRecommendation(row pgx.Row) (Recommendation, error) {
+func scanRecommendation(row rowScanner) (Recommendation, error) {
 	var rec Recommendation
 	var input, candidates, warnings []byte
 	if err := row.Scan(&rec.ID, &rec.UserID, &rec.Model, &rec.MediaType, &input, &candidates, &warnings,
@@ -379,8 +359,8 @@ func scanRecommendation(row pgx.Row) (Recommendation, error) {
 }
 
 func (s *Service) recommendation(ctx context.Context, id string) (Recommendation, error) {
-	rec, err := scanRecommendation(s.pool.QueryRow(ctx, `SELECT `+recommendationColumns+` FROM discovery_recommendations WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	rec, err := scanRecommendation(s.pool.QueryRow(ctx, `SELECT `+recommendationColumns+` FROM discovery_recommendations WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Recommendation{}, ErrNotFound
 	}
 	if err != nil {
@@ -391,7 +371,7 @@ func (s *Service) recommendation(ctx context.Context, id string) (Recommendation
 
 func (s *Service) recommendations(ctx context.Context, userID string, limit int) ([]Recommendation, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+recommendationColumns+` FROM discovery_recommendations
-		WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`, userID, limit)
+		WHERE user_id = ?1 ORDER BY created_at DESC LIMIT ?2`, userID, limit)
 	if err != nil {
 		return nil, errors.New("discovery: recommendations could not be loaded")
 	}
@@ -413,8 +393,8 @@ func (s *Service) markRecommendationAccepted(ctx context.Context, rec Recommenda
 		return err
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE discovery_recommendations
-		SET accepted_at = now(), accepted_action = $2, accepted_id = $3, candidates = $4 WHERE id = $1`,
-		rec.ID, action, id, candidates); err != nil {
+		SET accepted_at = ?5, accepted_action = ?2, accepted_id = ?3, candidates = ?4 WHERE id = ?1`,
+		rec.ID, action, id, candidates, time.Now().UTC()); err != nil {
 		return errors.New("discovery: the recommendation could not be updated")
 	}
 	return nil

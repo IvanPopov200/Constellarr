@@ -11,9 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
@@ -116,20 +114,26 @@ func TestWorkspaceSweepRemovesOnlyUnneededData(t *testing.T) {
 	for _, name := range []string{jobID("orphan"), ".trash-foreign", "complete", "incomplete", "movies"} {
 		age(t, filepath.Join(root, name))
 	}
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET updated_at = now() - interval '25 hours' WHERE id = $1;
-		UPDATE downloads SET updated_at = now() - interval '8 days' WHERE id = $2;
-		UPDATE downloads SET updated_at = now() - interval '2 days' WHERE id = $3;
-		INSERT INTO movies (id, data) VALUES ('m1', '{}'), ('m2', '{}'), ('m3', '{}');
-		INSERT INTO movie_acquisitions (job_id, movie_id, status) VALUES
-		($4, 'm1', 'imported'), ($5, 'm2', 'import-failed'), ($6, 'm3', 'superseded');
-		INSERT INTO tv_series (id, data) VALUES ('s1', '{}');
-		INSERT INTO tv_acquisitions (job_id, series_id, status) VALUES ($7, 's1', 'imported'), ($8, 's1', 'import-failed');
-		INSERT INTO music_artists (id, name, data) VALUES ('a1', 'Artist', '{}');
-		INSERT INTO music_albums (id, artist_id, title, data) VALUES ('b1', 'a1', 'Album', '{}');
-		INSERT INTO music_acquisitions (job_id, album_id, status) VALUES ($9, 'b1', 'imported')`, pgx.QueryExecModeSimpleProtocol,
-		jobID("cancelold"), jobID("failedold"), jobID("failednew"), jobID("imported"), jobID("importfail"), jobID("superseded"),
-		jobID("tvimported"), jobID("tvfailed"), jobID("albumimported")); err != nil {
-		t.Fatalf("seed jobs: %v", err)
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE downloads SET updated_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-25 hours') WHERE id = ?1`, []any{jobID("cancelold")}},
+		{`UPDATE downloads SET updated_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-8 days') WHERE id = ?1`, []any{jobID("failedold")}},
+		{`UPDATE downloads SET updated_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-2 days') WHERE id = ?1`, []any{jobID("failednew")}},
+		{`INSERT INTO movies (id, data) VALUES ('m1', '{}'), ('m2', '{}'), ('m3', '{}')`, nil},
+		{`INSERT INTO movie_acquisitions (job_id, movie_id, status) VALUES (?1, 'm1', 'imported'), (?2, 'm2', 'import-failed'), (?3, 'm3', 'superseded')`,
+			[]any{jobID("imported"), jobID("importfail"), jobID("superseded")}},
+		{`INSERT INTO tv_series (id, data) VALUES ('s1', '{}')`, nil},
+		{`INSERT INTO tv_acquisitions (job_id, series_id, status) VALUES (?1, 's1', 'imported'), (?2, 's1', 'import-failed')`,
+			[]any{jobID("tvimported"), jobID("tvfailed")}},
+		{`INSERT INTO music_artists (id, name, data) VALUES ('a1', 'Artist', '{}')`, nil},
+		{`INSERT INTO music_albums (id, artist_id, title, data) VALUES ('b1', 'a1', 'Album', '{}')`, nil},
+		{`INSERT INTO music_acquisitions (job_id, album_id, status) VALUES (?1, 'b1', 'imported')`, []any{jobID("albumimported")}},
+	} {
+		if _, err := pool.Exec(ctx, statement.sql, statement.args...); err != nil {
+			t.Fatalf("seed jobs: %s: %v", statement.sql, err)
+		}
 	}
 	// Library files hardlinked from the output and folders reached through a link must survive.
 	library := t.TempDir()
@@ -192,17 +196,21 @@ func TestWorkspaceSweepRemovesOnlyUnneededData(t *testing.T) {
 	recent := jobID("recent")
 	insertJob(t, ctx, pool, recent, "recent-release", "completed", "[]")
 	writeWorkspace(t, root, recent)
-	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m4', '{}');
-		INSERT INTO movie_acquisitions (job_id, movie_id, status) VALUES ($1, 'm4', 'imported')`, pgx.QueryExecModeSimpleProtocol, recent); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m4', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO movie_acquisitions (job_id, movie_id, status) VALUES (?1, 'm4', 'imported')`, recent); err != nil {
 		t.Fatal(err)
 	}
 	sweepOnce(t, manager, root)
 	if !exists(filepath.Join(root, recent, "input")) || !exists(filepath.Join(root, recent, "output")) {
 		t.Fatal("a workspace inside the retention period was removed")
 	}
-	if _, err := pool.Exec(ctx, `UPDATE movie_acquisitions SET updated_at = now() - interval '2 hours' WHERE job_id = $1;
-		UPDATE downloads SET updated_at = now() - interval '2 hours' WHERE id = $1`, pgx.QueryExecModeSimpleProtocol, recent); err != nil {
-		t.Fatal(err)
+	for _, table := range []string{"movie_acquisitions WHERE job_id", "downloads WHERE id"} {
+		parts := strings.SplitN(table, " WHERE ", 2)
+		if _, err := pool.Exec(ctx, `UPDATE `+parts[0]+` SET updated_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-2 hours') WHERE `+parts[1]+` = ?1`, recent); err != nil {
+			t.Fatal(err)
+		}
 	}
 	sweepOnce(t, manager, root)
 	if exists(filepath.Join(root, recent)) {
@@ -211,7 +219,7 @@ func TestWorkspaceSweepRemovesOnlyUnneededData(t *testing.T) {
 }
 
 // heldQueue starts a manager whose only job cannot fit in the simulated free space and waits for the space hold.
-func heldQueue(t *testing.T, free func() int64) (context.Context, *pgxpool.Pool, *downloads.Manager, downloads.Job) {
+func heldQueue(t *testing.T, free func() int64) (context.Context, *db.Pool, *downloads.Manager, downloads.Job) {
 	t.Helper()
 	pool := testSchema(t)
 	ctx := context.Background()

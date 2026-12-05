@@ -17,57 +17,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/bencode"
-	"github.com/anacrolix/torrent/metainfo"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 const fixtureAPIKey = "fixture-indexer-key"
 
-func testPool(t *testing.T) *pgxpool.Pool {
+func testPool(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open test database: %v", err)
 	}
-	schema := "torrent_source_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
@@ -278,7 +247,7 @@ func writeArchive(t *testing.T, path string, entries map[string][]byte) []byte {
 
 // torrentPipeline wires the real adapter, download manager and movie library.
 type torrentPipeline struct {
-	pool      *pgxpool.Pool
+	pool      *db.Pool
 	directory string
 	manager   *downloads.Manager
 	library   *movies.Service
@@ -434,7 +403,7 @@ func TestTorrentSourceImportsThroughManager(t *testing.T) {
 		t.Fatalf("incomplete download reported completed: %+v", completed)
 	}
 	var durableBytes int64
-	if err := pipeline.pool.QueryRow(ctx, "SELECT bytes_done FROM torrent_jobs WHERE id=$1", job.ID).Scan(&durableBytes); err != nil || durableBytes != int64(len(payload)) {
+	if err := pipeline.pool.QueryRow(ctx, "SELECT bytes_done FROM torrent_jobs WHERE id=?1", job.ID).Scan(&durableBytes); err != nil || durableBytes != int64(len(payload)) {
 		t.Fatalf("persisted completed bytes: %d, error %v", durableBytes, err)
 	}
 	if mode, err := pipeline.manager.ImportMode(ctx, job.ID, ""); err != nil || mode != "hardlink" {

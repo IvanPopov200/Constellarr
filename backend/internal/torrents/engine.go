@@ -15,6 +15,8 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 var discardLogger = slog.New(slog.DiscardHandler)
@@ -520,11 +522,11 @@ func (s *Service) syncQueuedHoldReason(ctx context.Context, held bool) {
 	}
 	var err error
 	if held {
-		_, err = s.pool.Exec(ctx, `UPDATE torrent_jobs SET error = $1, updated_at = now()
-			WHERE status = $2 AND error NOT LIKE $3`, s.holdReason(), statusQueued, policyHoldPrefix+"%")
+		_, err = s.pool.Exec(ctx, `UPDATE torrent_jobs SET error = ?1, updated_at = `+db.Now+`
+			WHERE status = ?2 AND error NOT LIKE ?3`, s.holdReason(), statusQueued, policyHoldPrefix+"%")
 	} else {
-		_, err = s.pool.Exec(ctx, `UPDATE torrent_jobs SET error = '', updated_at = now()
-			WHERE status = $1 AND error LIKE $2`, statusQueued, policyHoldPrefix+"%")
+		_, err = s.pool.Exec(ctx, `UPDATE torrent_jobs SET error = '', updated_at = `+db.Now+`
+			WHERE status = ?1 AND error LIKE ?2`, statusQueued, policyHoldPrefix+"%")
 	}
 	if err != nil {
 		s.setEngineError(storeError("update queued jobs", err).Error())

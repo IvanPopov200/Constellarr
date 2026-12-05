@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 const (
@@ -28,7 +28,7 @@ const (
 )
 
 type Service struct {
-	pool          *pgxpool.Pool
+	pool          *db.Pool
 	limiter       *loginLimiter
 	secureCookies bool
 	dummyHash     string
@@ -46,9 +46,9 @@ func WithSecureCookies(secure bool) Option {
 }
 
 // New verifies the migrated auth schema, seeds built-in roles, and prepares the limiter.
-func New(ctx context.Context, pool *pgxpool.Pool, options ...Option) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, options ...Option) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("auth: a PostgreSQL pool is required")
+		return nil, errors.New("auth: a database pool is required")
 	}
 	service := &Service{pool: pool, limiter: newLoginLimiter(), secureCookies: envFlag("AUTH_SECURE_COOKIES")}
 	for _, option := range options {

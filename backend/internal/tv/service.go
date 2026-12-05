@@ -3,9 +3,9 @@ package tv
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io/fs"
 	"maps"
 	"os"
@@ -18,8 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -28,20 +27,19 @@ import (
 )
 
 const (
-	tvSeriesLockBase  int64 = 0x5456536572696573
-	tvBulkIDLimit           = 500
-	tvMetadataQuery   int   = 256
-	tvMetadataPage    int   = 100
-	tvSeasonsPerCall        = 5
-	tvSeasonRefresh         = 24 * time.Hour
-	tvSeasonMissRetry       = 24 * time.Hour
-	tvIdentityRefresh       = 7 * 24 * time.Hour
-	tvEpisodesLoading       = "Episode metadata is still loading"
+	tvBulkIDLimit         = 500
+	tvMetadataQuery   int = 256
+	tvMetadataPage    int = 100
+	tvSeasonsPerCall      = 5
+	tvSeasonRefresh       = 24 * time.Hour
+	tvSeasonMissRetry     = 24 * time.Hour
+	tvIdentityRefresh     = 7 * 24 * time.Hour
+	tvEpisodesLoading     = "Episode metadata is still loading"
 )
 
-func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager, shared *movies.Store) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, manager *downloads.Manager, shared *movies.Store) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("tv: a PostgreSQL pool is required")
+		return nil, errors.New("tv: a database pool is required")
 	}
 	if manager == nil {
 		return nil, errors.New("tv: the download manager is required")
@@ -65,7 +63,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager, sh
 	}
 	service := &Service{
 		Store: store, Shared: shared, Downloads: manager, pool: pool,
-		lockSlots: shared.OperationSlots(), tvmaze: tvmaze, wake: make(chan struct{}, 1),
+		tvmaze: tvmaze, wake: make(chan struct{}, 1),
 	}
 	manager.OnFinished(service.Wake)
 	return service, nil
@@ -118,10 +116,10 @@ func (s *Service) tvCheckRootOwnership(ctx context.Context, current, next Config
 		}
 		var used bool
 		if err := s.pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM tv_series WHERE data->>'rootId' = $1)
+			`SELECT EXISTS (SELECT 1 FROM tv_series WHERE data->>'rootId' = ?1)
 			     OR EXISTS (SELECT 1 FROM tv_episodes
-			                WHERE data->'files' @> jsonb_build_array(jsonb_build_object('rootId', $1::text)))
-			     OR EXISTS (SELECT 1 FROM download_library_files WHERE ready AND root_path = $2)`,
+			                WHERE EXISTS (SELECT 1 FROM json_each(tv_episodes.data, '$.files') WHERE value ->> 'rootId' = ?1))
+			     OR EXISTS (SELECT 1 FROM download_library_files WHERE ready AND root_path = ?2)`,
 			root.ID, root.Path).Scan(&used); err != nil {
 			return errors.New("tv: root folder usage could not be checked")
 		}
@@ -614,7 +612,7 @@ func (s *Service) refresh(ctx context.Context, id string, manual bool) (Series, 
 		// A lookup that failed for a passing reason, such as the daily limit, stays due for the next refresh.
 		var providerErr *metadata.Error
 		if !manual && errors.As(lookupErr, &providerErr) && providerErr.Retry {
-			_, _ = s.pool.Exec(ctx, `DELETE FROM tv_automation WHERE name = $1`, tvIdentityTaskName(id))
+			_, _ = s.pool.Exec(ctx, `DELETE FROM tv_automation WHERE name = ?1`, tvIdentityTaskName(id))
 		}
 		if refreshed, err = s.tvLoadEpisodes(ctx, client, series, false); err != nil {
 			return err
@@ -849,7 +847,11 @@ func (s *Service) tvSeasonMarks(ctx context.Context, seriesID string, total int)
 	for season := 1; season <= total; season++ {
 		names = append(names, tvSeasonTaskName(seriesID, season), tvSeasonMissTaskName(seriesID, season))
 	}
-	rows, err := s.pool.Query(ctx, `SELECT name, last_run FROM tv_automation WHERE name = ANY($1::text[])`, names)
+	encoded, err := json.Marshal(names)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT name, last_run FROM tv_automation WHERE name IN (SELECT value FROM json_each(?1))`, string(encoded))
 	if err != nil {
 		return nil, nil, errors.New("tv: season metadata state could not be loaded")
 	}
@@ -1357,7 +1359,7 @@ func tvOwnedSidecarPresent(root movies.RootFolder, rel string) bool {
 func (s *Service) tvForgetJournal(ctx context.Context, files []tvOwnedFile) error {
 	for _, file := range files {
 		if _, err := s.pool.Exec(ctx,
-			`DELETE FROM download_library_files WHERE root_path = $1 AND path = $2`, file.root.Path, file.path); err != nil {
+			`DELETE FROM download_library_files WHERE root_path = ?1 AND path = ?2`, file.root.Path, file.path); err != nil {
 			return errors.New("tv: archived file links could not be removed")
 		}
 	}
@@ -1781,7 +1783,7 @@ func tvDecisionReason(decision quality.Decision) string {
 }
 
 func (s *Service) tvBlockedReleases(ctx context.Context, seriesID string) (map[string]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT release_id FROM tv_blocklist WHERE series_id = $1`, seriesID)
+	rows, err := s.pool.Query(ctx, `SELECT release_id FROM tv_blocklist WHERE series_id = ?1`, seriesID)
 	if err != nil {
 		return nil, errors.New("tv: blocked releases could not be loaded")
 	}
@@ -1836,48 +1838,19 @@ func (s *Service) withSeriesLock(ctx context.Context, seriesID string, fn func(c
 }
 
 func (s *Service) withSeriesLocks(ctx context.Context, ids []string, fn func(context.Context) error) error {
-	select {
-	case s.lockSlots <- struct{}{}:
-		defer func() { <-s.lockSlots }()
-	default:
-		return fmt.Errorf("%w: TV series operations are busy; try again shortly", ErrConflict)
-	}
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return errors.New("tv: series operation cannot reach the database")
-	}
-	defer conn.Release()
-	var locked []int64
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		for _, key := range locked {
-			if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, key); err != nil {
-				_ = conn.Hijack().Close(unlockCtx)
-				return
-			}
-		}
-	}()
 	normalized := normalizeList(ids)
 	sort.Strings(normalized)
 	for _, id := range normalized {
-		var held bool
-		key := tvSeriesLockKey(id)
-		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&held); err != nil {
+		release, held, err := db.TryLock(ctx, s.pool, "tv-series:"+id)
+		if err != nil {
 			return errors.New("tv: series operation cannot acquire its lock")
 		}
 		if !held {
 			return fmt.Errorf("%w: another operation for this series is already running", ErrConflict)
 		}
-		locked = append(locked, key)
+		defer release()
 	}
 	return fn(ctx)
-}
-
-func tvSeriesLockKey(seriesID string) int64 {
-	digest := fnv.New64a()
-	_, _ = digest.Write([]byte(seriesID))
-	return tvSeriesLockBase ^ int64(digest.Sum64())
 }
 
 func tvSeriesLabel(series Series) string {

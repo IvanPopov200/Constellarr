@@ -111,7 +111,7 @@ func TestTorznabFeedFiltersSeedersAndBacksOffPerSource(t *testing.T) {
 	}
 
 	limited.Store(false)
-	if _, err := pool.Exec(ctx, `UPDATE torrent_sources SET rss_retry_at = now() - interval '1 second'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE torrent_sources SET rss_retry_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-1 seconds')`); err != nil {
 		t.Fatal(err)
 	}
 	expire()

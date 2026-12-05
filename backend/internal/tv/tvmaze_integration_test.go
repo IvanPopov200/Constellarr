@@ -169,14 +169,14 @@ func TestOMDbDailyLimitPausesLookupsWhileTVmazeKeepsEpisodesCurrent(t *testing.T
 		if _, err := env.service.Store.Patch(ctx, series.ID, map[string]any{"lastRefreshAt": time.Now().UTC().Add(-48 * time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := env.pool.Exec(ctx, `UPDATE tv_automation SET last_run = now() - interval '30 days' WHERE name IN ($1, $2)`, "omdb-"+series.ID, "metadata-"+series.ID); err != nil {
+		if _, err := env.pool.Exec(ctx, `UPDATE tv_automation SET last_run = ?3 WHERE name IN (?1, ?2)`, "omdb-"+series.ID, "metadata-"+series.ID, time.Now().AddDate(0, 0, -30)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	identityClaimed := func() bool {
 		t.Helper()
 		var claimed bool
-		if err := env.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_automation WHERE name = $1 AND last_run > now() - interval '1 day')`, "omdb-"+series.ID).Scan(&claimed); err != nil {
+		if err := env.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_automation WHERE name = ?1 AND last_run > ?2)`, "omdb-"+series.ID, time.Now().AddDate(0, 0, -1)).Scan(&claimed); err != nil {
 			t.Fatal(err)
 		}
 		return claimed

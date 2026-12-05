@@ -14,8 +14,8 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
-// TestAutomationLockStaysInItsSchema keeps another installation's blocked sync from stalling this schema's imports.
-func TestAutomationLockStaysInItsSchema(t *testing.T) {
+// TestAutomationLockStaysInItsDatabase keeps another installation's blocked sync from stalling this database's imports.
+func TestAutomationLockStaysInItsDatabase(t *testing.T) {
 	ctx := context.Background()
 	indexer := indexerServer(t, map[string][]releaseFixture{"": {{title: "Prompt Film 2018 1080p BluRay x264-GRP", guid: "rel-prompt", size: 2 << 30}}})
 	entered, released := make(chan struct{}), make(chan struct{})
@@ -27,7 +27,7 @@ func TestAutomationLockStaysInItsSchema(t *testing.T) {
 	}))
 	t.Cleanup(gated.Close)
 
-	// Two schemas in one database stand in for two installations: a sync held in one must not block the other.
+	// Two database files stand in for two installations: a sync held in one must not block the other.
 	busy := newTestEnv(t, gated.URL)
 	busy.manualMovie(t, "Busy Film", 2019, true)
 	env := newTestEnv(t, indexer.URL)
@@ -48,13 +48,13 @@ func TestAutomationLockStaysInItsSchema(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the busy sync never reached the indexer")
 	}
-	// A second instance on the same schema still waits its turn.
+	// A second instance on the same database still waits its turn.
 	rival, err := movies.New(ctx, busy.pool, busy.manager)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rival.Sync(ctx, true); !errors.Is(err, movies.ErrConflict) {
-		t.Fatalf("same-schema sync = %v, want ErrConflict while another instance holds automation", err)
+		t.Fatalf("same-database sync = %v, want ErrConflict while another instance holds automation", err)
 	}
 
 	importState := func(jobID string) string {

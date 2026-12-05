@@ -15,8 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -187,7 +186,7 @@ func syncAutomation(t *testing.T, service *movies.Service, force bool) movies.Sy
 	}
 }
 
-func automationCount(t *testing.T, pool *pgxpool.Pool, query string, args ...any) int {
+func automationCount(t *testing.T, pool *db.Pool, query string, args ...any) int {
 	t.Helper()
 	var count int
 	if err := pool.QueryRow(context.Background(), query, args...).Scan(&count); err != nil {
@@ -267,7 +266,7 @@ func TestMovieAutomationRSSGrabUsesProfileOrder(t *testing.T) {
 	var movieID, acquisitionStatus, acquisitionReleaseID, qualityID string
 	var rank int
 	if err := pool.QueryRow(ctx,
-		`SELECT movie_id, status, release->>'releaseId', release->'decision'->'details'->>'quality', (release->'decision'->>'rank')::int
+		`SELECT movie_id, status, release->>'$.releaseId', release->>'$.decision.details.quality', release->>'$.decision.rank'
 		 FROM movie_acquisitions`).
 		Scan(&movieID, &acquisitionStatus, &acquisitionReleaseID, &qualityID, &rank); err != nil {
 		t.Fatalf("read acquisition: %v", err)
@@ -390,7 +389,7 @@ func TestMovieAutomationLegacyImportAdoptedAcrossCatalogDeletion(t *testing.T) {
 	}
 	// A completed legacy download has no acquisition row yet, so the catalog must adopt it once.
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES ($1, $2, $3, $4, 'completed', $5::jsonb)`,
+		`INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES (?1, ?2, ?3, ?4, 'completed', ?5)`,
 		jobID, releaseID, "The Matrix 1999 1080p BluRay x264", []byte(automationNZB), string(files)); err != nil {
 		t.Fatalf("insert completed download: %v", err)
 	}
@@ -409,11 +408,11 @@ func TestMovieAutomationLegacyImportAdoptedAcrossCatalogDeletion(t *testing.T) {
 		t.Fatalf("imported video is missing: %v", err)
 	}
 	var adopted bool
-	if err := pool.QueryRow(ctx, `SELECT movie_adopted FROM downloads WHERE id = $1`, jobID).Scan(&adopted); err != nil || !adopted {
+	if err := pool.QueryRow(ctx, `SELECT movie_adopted FROM downloads WHERE id = ?1`, jobID).Scan(&adopted); err != nil || !adopted {
 		t.Fatalf("movie_adopted = %v, %v; want the adopted legacy download", adopted, err)
 	}
 	if count := automationCount(t, pool,
-		`SELECT count(*) FROM movie_acquisitions WHERE movie_id = $1 AND status = 'imported'`, movie.ID); count != 1 {
+		`SELECT count(*) FROM movie_acquisitions WHERE movie_id = ?1 AND status = 'imported'`, movie.ID); count != 1 {
 		t.Fatalf("imported acquisitions = %d, want one", count)
 	}
 	if again, err := service.SyncDownloads(ctx); err != nil || again != 0 {
@@ -439,7 +438,7 @@ func TestMovieAutomationLegacyImportAdoptedAcrossCatalogDeletion(t *testing.T) {
 	if count := automationCount(t, pool, `SELECT count(*) FROM downloads`); count != 1 {
 		t.Fatalf("downloads after catalog deletion = %d, want the original job", count)
 	}
-	if err := pool.QueryRow(ctx, `SELECT movie_adopted FROM downloads WHERE id = $1`, jobID).Scan(&adopted); err != nil || !adopted {
+	if err := pool.QueryRow(ctx, `SELECT movie_adopted FROM downloads WHERE id = ?1`, jobID).Scan(&adopted); err != nil || !adopted {
 		t.Fatalf("movie_adopted after catalog deletion = %v, %v; want true", adopted, err)
 	}
 }

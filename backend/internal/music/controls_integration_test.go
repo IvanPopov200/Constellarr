@@ -134,7 +134,7 @@ func TestMusicCancelledAcquisitionLosesToNewerImport(t *testing.T) {
 		t.Fatalf("Grab replacement: %v", err)
 	}
 	writeTrackFile(t, filepath.Join(env.dir, "downloads", replacement.ID, "output", "01 - Intro.flac"), 1)
-	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, replacement.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = ?1`, replacement.ID); err != nil {
 		t.Fatalf("complete replacement download: %v", err)
 	}
 	if imported, err := env.service.SyncDownloads(ctx); err != nil || imported != 1 {
@@ -191,14 +191,14 @@ func seedRecentAcquisitions(t *testing.T, env *env, count int) {
 	ctx := context.Background()
 	statements := []string{
 		`INSERT INTO downloads (id, release_id, title, nzb, status)
-		 SELECT 'pad-job-' || g, 'pad-release-' || g, 'Pad', '\x00'::bytea, 'queued' FROM generate_series(1, $1) g`,
+		 SELECT 'pad-job-' || g, 'pad-release-' || g, 'Pad', X'00', 'queued' FROM (WITH RECURSIVE s(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM s WHERE g < ?1) SELECT g FROM s)`,
 		`INSERT INTO music_artists (id, name, data)
-		 SELECT 'pad-artist-' || g, 'Pad', '{}'::jsonb FROM generate_series(1, $1) g`,
+		 SELECT 'pad-artist-' || g, 'Pad', '{}' FROM (WITH RECURSIVE s(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM s WHERE g < ?1) SELECT g FROM s)`,
 		`INSERT INTO music_albums (id, artist_id, title, data)
-		 SELECT 'pad-album-' || g, 'pad-artist-' || g, 'Pad', '{}'::jsonb FROM generate_series(1, $1) g`,
+		 SELECT 'pad-album-' || g, 'pad-artist-' || g, 'Pad', '{}' FROM (WITH RECURSIVE s(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM s WHERE g < ?1) SELECT g FROM s)`,
 		`INSERT INTO music_acquisitions (job_id, album_id, release, status, updated_at)
-		 SELECT 'pad-job-' || g, 'pad-album-' || g, '{}'::jsonb, 'queued', now() + (g * interval '1 second')
-		 FROM generate_series(1, $1) g`,
+		 SELECT 'pad-job-' || g, 'pad-album-' || g, '{}', 'queued', strftime('%Y-%m-%d %H:%M:%f000', 'now', '+' || g || ' seconds')
+		 FROM (WITH RECURSIVE s(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM s WHERE g < ?1) SELECT g FROM s)`,
 	}
 	for _, statement := range statements {
 		if _, err := env.pool.Exec(ctx, statement, count); err != nil {

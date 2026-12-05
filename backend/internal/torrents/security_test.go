@@ -210,7 +210,7 @@ func TestPrivateTorrentFileAttachesToNoDHTClient(t *testing.T) {
 	}
 
 	// Jobs written by an earlier version are repaired from their stored metainfo before attaching.
-	if _, err := pool.Exec(ctx, `UPDATE torrent_jobs SET private = false WHERE id = $1`, private.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE torrent_jobs SET private = false WHERE id = ?1`, private.ID); err != nil {
 		t.Fatal(err)
 	}
 	service.dropRun(run)
@@ -227,7 +227,7 @@ func TestPrivateTorrentFileAttachesToNoDHTClient(t *testing.T) {
 		t.Fatal("a stored private flag must be derived from metainfo before the first attach")
 	}
 	var storedFlag bool
-	if err := pool.QueryRow(ctx, `SELECT private FROM torrent_jobs WHERE id = $1`, private.ID).Scan(&storedFlag); err != nil || !storedFlag {
+	if err := pool.QueryRow(ctx, `SELECT private FROM torrent_jobs WHERE id = ?1`, private.ID).Scan(&storedFlag); err != nil || !storedFlag {
 		t.Fatalf("the repaired private flag was not saved: %v %v", storedFlag, err)
 	}
 

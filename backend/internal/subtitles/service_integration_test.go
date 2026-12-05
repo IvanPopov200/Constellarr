@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,9 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -40,47 +37,19 @@ func (f *fakeCatalog) Video(ctx context.Context, kind, id string) (Video, error)
 	return Video{}, ErrNotFound
 }
 
-func testPool(t *testing.T) *pgxpool.Pool {
+func testPool(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(ctx, filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("cannot open the test database: %v", err)
 	}
-	schema := "subtitle_test_" + strings.ToLower(fmt.Sprintf("%d_%d", time.Now().UnixNano(), os.Getpid()))
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
 // migrateTestSchema applies the shared migrations through the downloads manager.
-func migrateTestSchema(t *testing.T, pool *pgxpool.Pool) {
+func migrateTestSchema(t *testing.T, pool *db.Pool) {
 	t.Helper()
 	if _, err := downloads.New(context.Background(), pool, downloads.Config{Directory: t.TempDir()}); err != nil {
 		t.Fatalf("downloads.New (migrations): %v", err)
@@ -89,7 +58,7 @@ func migrateTestSchema(t *testing.T, pool *pgxpool.Pool) {
 
 type serviceFixture struct {
 	service   *Service
-	pool      *pgxpool.Pool
+	pool      *db.Pool
 	catalog   *fakeCatalog
 	root      string
 	video     Video
@@ -714,7 +683,7 @@ func TestLegacyZeroStreamIndexConfigStillExtracts(t *testing.T) {
 	ctx := context.Background()
 	// Reproduces a config row seeded before the default existed.
 	if _, err := fixture.pool.Exec(ctx,
-		`UPDATE subtitle_config SET data = jsonb_set(data, '{sync,maxEmbeddedStreamIndex}', '0'::jsonb)`); err != nil {
+		`UPDATE subtitle_config SET data = json_set(data, '$.sync.maxEmbeddedStreamIndex', 0)`); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := fixture.service.store.Config(ctx)
@@ -830,7 +799,7 @@ func buildSubtitleFixtureVideo(t *testing.T, target string) {
 }
 
 // catalogFixture creates a real movie catalog entry whose file carries embedded subtitle variants.
-func catalogFixture(t *testing.T, pool *pgxpool.Pool) (*movies.Service, movies.Movie, string) {
+func catalogFixture(t *testing.T, pool *db.Pool) (*movies.Service, movies.Movie, string) {
 	t.Helper()
 	ctx := context.Background()
 	t.Setenv("OMDB_API_KEY", "")

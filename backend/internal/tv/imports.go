@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -798,7 +799,7 @@ func (s *Service) importOptions(cfg Config, series Series, root movies.RootFolde
 
 func (s *Service) journalRows(ctx context.Context, jobID string) (map[string]journalFile, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT name, root_path, path, size, sha256, ready FROM download_library_files WHERE job_id = $1`, jobID)
+		`SELECT name, root_path, path, size, sha256, ready FROM download_library_files WHERE job_id = ?1`, jobID)
 	if err != nil {
 		return nil, errors.New("tv: the import journal could not be loaded")
 	}
@@ -828,7 +829,7 @@ func (s *Service) planJournal(ctx context.Context, jobID, sourceRoot, destRootPa
 		}
 		if _, err := s.pool.Exec(ctx,
 			`INSERT INTO download_library_files (job_id, name, root_path, path, size, sha256, ready)
-			 VALUES ($1, $2, $3, $4, $5, $6, false)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, false)
 			 ON CONFLICT (job_id, name) DO UPDATE SET root_path = EXCLUDED.root_path, path = EXCLUDED.path,
 			 size = EXCLUDED.size, sha256 = EXCLUDED.sha256, ready = false`,
 			jobID, source.Name, destRootPath, planned[i].Path, planned[i].Size, digest); err != nil {
@@ -842,8 +843,12 @@ func (s *Service) completeJournal(ctx context.Context, jobID string, names []str
 	if jobID == "" || len(names) == 0 {
 		return nil
 	}
+	encoded, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
 	if _, err := s.pool.Exec(ctx,
-		`UPDATE download_library_files SET ready = true WHERE job_id = $1 AND name = ANY($2)`, jobID, names); err != nil {
+		`UPDATE download_library_files SET ready = true WHERE job_id = ?1 AND name IN (SELECT value FROM json_each(?2))`, jobID, string(encoded)); err != nil {
 		return errors.New("tv: the import journal could not be completed")
 	}
 	return nil
@@ -1047,8 +1052,8 @@ func (s *Service) legacyCursor(ctx context.Context) (time.Time, string) {
 
 func (s *Service) advanceLegacyCursor(ctx context.Context, job downloads.Job) {
 	name := legacyCursorPrefix + job.ID
-	_, _ = s.pool.Exec(ctx, `DELETE FROM tv_automation WHERE name LIKE 'tv-legacy-%' AND name <> $1`, name)
-	_, _ = s.pool.Exec(ctx, `INSERT INTO tv_automation (name, last_run) VALUES ($1, $2)
+	_, _ = s.pool.Exec(ctx, `DELETE FROM tv_automation WHERE name LIKE 'tv-legacy-%' AND name <> ?1`, name)
+	_, _ = s.pool.Exec(ctx, `INSERT INTO tv_automation (name, last_run) VALUES (?1, ?2)
 	 ON CONFLICT (name) DO UPDATE SET last_run = EXCLUDED.last_run`, name, job.CreatedAt)
 }
 
@@ -1619,7 +1624,7 @@ func (s *Service) commitRename(ctx context.Context, episodes []Episode, planned 
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE tv_episodes SET data = data || jsonb_build_object('files', $2::jsonb) WHERE id = $1`, owner.ID, string(body))
+		tag, err := tx.Exec(ctx, `UPDATE tv_episodes SET data = json_set(data, '$.files', json(?2)) WHERE id = ?1`, owner.ID, string(body))
 		if err != nil {
 			return errors.New("tv: rename could not update episode files")
 		}
@@ -1629,7 +1634,7 @@ func (s *Service) commitRename(ctx context.Context, episodes []Episode, planned 
 	}
 	for _, plan := range planned {
 		if _, err := tx.Exec(ctx,
-			`UPDATE download_library_files SET path = $3 WHERE ready AND root_path = $1 AND path = $2`,
+			`UPDATE download_library_files SET path = ?3 WHERE ready AND root_path = ?1 AND path = ?2`,
 			plan.root.Path, plan.from, plan.to); err != nil {
 			return errors.New("tv: rename could not update the import journal")
 		}

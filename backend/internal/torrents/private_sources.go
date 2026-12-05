@@ -3,14 +3,16 @@ package torrents
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
-	"github.com/jackc/pgx/v5"
 )
 
 const workerIndexers = "/api/v1/indexer"
@@ -77,14 +79,11 @@ func (s *Service) connectPrivate(ctx context.Context, id string, values map[stri
 	if err != nil {
 		return Source{}, err
 	}
-	tx, err := s.pool.Begin(ctx)
+	release, err := s.lockTracker(ctx, id)
 	if err != nil {
-		return Source{}, storeError("connect private tracker", err)
+		return Source{}, err
 	}
-	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, workerName(id)); err != nil {
-		return Source{}, storeError("lock tracker", err)
-	}
+	defer release()
 
 	var remote []workerIndexer
 	if err = s.privateTrackers.Do(ctx, "GET", workerIndexers, nil, &remote); err != nil {
@@ -130,29 +129,23 @@ func (s *Service) connectPrivate(ctx context.Context, id string, values map[stri
 	} else if err = s.privateTrackers.Do(ctx, "PUT", workerPath(workerID), request, nil); err != nil {
 		return Source{}, err
 	}
-	stored, err := scanSource(tx.QueryRow(ctx, `INSERT INTO torrent_sources (id,name,url,definition_id,worker_id) VALUES ($1,$2,'',$3,$4)
-		ON CONFLICT (definition_id) WHERE definition_id <> '' DO UPDATE SET worker_id=EXCLUDED.worker_id, updated_at=now()
+	stored, err := scanSource(s.pool.QueryRow(ctx, `INSERT INTO torrent_sources (id,name,url,definition_id,worker_id) VALUES (?1,?2,'',?3,?4)
+		ON CONFLICT (definition_id) WHERE definition_id <> '' DO UPDATE SET worker_id=EXCLUDED.worker_id, updated_at=`+db.Now+`
 		WHERE torrent_sources.worker_id>0 RETURNING `+sourceColumns, rand.Text(), name, id, workerID))
 	if err != nil {
 		return Source{}, storeError("save private tracker", err)
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return Source{}, storeError("commit private tracker", err)
 	}
 	return stored.source, s.loadSourceLimits(ctx)
 }
 
 func (s *Service) deletePrivateSource(ctx context.Context, current storedSource) error {
-	tx, err := s.pool.Begin(ctx)
+	release, err := s.lockTracker(ctx, current.source.DefinitionID)
 	if err != nil {
-		return storeError("remove private tracker", err)
+		return err
 	}
-	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, workerName(current.source.DefinitionID)); err != nil {
-		return storeError("lock tracker", err)
-	}
-	current, err = scanSource(tx.QueryRow(ctx, `SELECT `+sourceColumns+` FROM torrent_sources WHERE id=$1 FOR UPDATE`, current.source.ID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	defer release()
+	current, err = scanSource(s.pool.QueryRow(ctx, `SELECT `+sourceColumns+` FROM torrent_sources WHERE id=?1`, current.source.ID))
+	if errors.Is(err, db.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
@@ -164,11 +157,26 @@ func (s *Service) deletePrivateSource(ctx context.Context, current storedSource)
 	if err != nil && !errors.Is(err, errReconnect) && !errors.Is(err, trackerworker.ErrNotFound) {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `DELETE FROM torrent_sources WHERE id=$1`, current.source.ID); err != nil {
+	if _, err = s.pool.Exec(ctx, `DELETE FROM torrent_sources WHERE id=?1`, current.source.ID); err != nil {
 		return storeError("remove private tracker", err)
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return storeError("commit tracker removal", err)
-	}
 	return s.loadSourceLimits(ctx)
+}
+
+// lockTracker waits for the per-tracker lock that keeps the worker's record and the stored source in step across services.
+func (s *Service) lockTracker(ctx context.Context, definitionID string) (func(), error) {
+	for {
+		release, held, err := db.TryLock(ctx, s.pool, "torrent-tracker-"+hex.EncodeToString([]byte(definitionID)))
+		if err != nil {
+			return nil, storeError("lock tracker", err)
+		}
+		if held {
+			return release, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }

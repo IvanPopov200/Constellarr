@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,14 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 )
 
 const (
-	albumLockBase        = 0x4D75736963416C62
 	discoverPageSize     = 20
 	maxDiscoverPage      = 50
 	maxQueryRunes        = 256
@@ -42,13 +39,12 @@ type Service struct {
 	startOnce sync.Once
 	cancel    context.CancelFunc
 	workers   sync.WaitGroup
-	lockSlots chan struct{}
 }
 
 // New builds the music service on the shared pool and download manager.
-func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, manager *downloads.Manager) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("music: a PostgreSQL pool is required")
+		return nil, errors.New("music: a database pool is required")
 	}
 	if manager == nil {
 		return nil, errors.New("music: the download manager is required")
@@ -61,7 +57,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager) (*
 	if err := ensureRoots(defaults.RootFolders); err != nil {
 		return nil, err
 	}
-	return &Service{Store: store, Downloads: manager, lockSlots: store.OperationSlots()}, nil
+	return &Service{Store: store, Downloads: manager}, nil
 }
 
 func defaultConfig(directory string) Config {
@@ -343,33 +339,15 @@ func (s *Service) brainz(cfg Config) (*brainzClient, error) {
 }
 
 func (s *Service) withAlbumLock(ctx context.Context, albumID string, fn func(context.Context) error) error {
-	conn, err := s.Store.pool.Acquire(ctx)
+	release, held, err := db.TryLock(ctx, s.Store.pool, "music-album:"+albumID)
 	if err != nil {
-		return errors.New("music: the operation cannot reach the database")
-	}
-	defer conn.Release()
-	var held bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, albumLockKey(albumID)).Scan(&held); err != nil {
 		return errors.New("music: the operation cannot acquire its lock")
 	}
 	if !held {
 		return errAlbumBusy
 	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, albumLockKey(albumID)); err != nil {
-			_ = conn.Conn().Close(unlockCtx)
-		}
-	}()
+	defer release()
 	return fn(ctx)
-}
-
-// albumLockKey derives a stable advisory lock slot from an album ID.
-func albumLockKey(id string) int64 {
-	hash := fnv.New64a()
-	_, _ = hash.Write([]byte(id))
-	return albumLockBase + int64(hash.Sum64()%1_000_000)
 }
 
 // Artists lists every artist with its albums decorated for the library view.

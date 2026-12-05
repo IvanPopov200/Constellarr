@@ -10,17 +10,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 var errDatabase = errors.New("music: database operation failed")
 
 const (
-	// Distinct cross-process advisory lock for music configuration writes.
-	musicConfigLock int64 = 0x4D75736963436F6E
-
 	maxIDBytes      = 64
 	maxNameRunes    = 512
 	maxTextRunes    = 1000
@@ -31,43 +26,33 @@ const (
 	historyLimit    = 200
 )
 
-type querier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
-	Begin(context.Context) (pgx.Tx, error)
-}
+type querier = db.Querier
 
 type rowScanner interface {
 	Scan(dest ...any) error
 }
 
 type Store struct {
-	pool           *pgxpool.Pool
-	operationSlots chan struct{}
+	pool *db.Pool
 }
 
-func NewStore(ctx context.Context, pool *pgxpool.Pool, defaults Config) (*Store, error) {
+func NewStore(ctx context.Context, pool *db.Pool, defaults Config) (*Store, error) {
 	if pool == nil {
-		return nil, errors.New("music: a PostgreSQL pool is required")
+		return nil, errors.New("music: a database pool is required")
 	}
 	if err := seed(ctx, pool, defaults); err != nil {
 		return nil, err
 	}
-	return &Store{pool: pool, operationSlots: make(chan struct{}, max(1, int(pool.Config().MaxConns-4)/2))}, nil
+	return &Store{pool: pool}, nil
 }
 
-func (s *Store) OperationSlots() chan struct{} {
-	return s.operationSlots
-}
-
-func seed(ctx context.Context, pool *pgxpool.Pool, defaults Config) error {
+func seed(ctx context.Context, pool *db.Pool, defaults Config) error {
 	encoded, err := encode(defaults)
 	if err != nil {
 		return err
 	}
 	_, err = pool.Exec(ctx,
-		`INSERT INTO music_config (id, data) VALUES (true, $1::jsonb) ON CONFLICT (id) DO NOTHING`, string(encoded))
+		`INSERT INTO music_config (id, data) VALUES (true, ?1) ON CONFLICT (id) DO NOTHING`, string(encoded))
 	if err != nil {
 		return dbError("initialize music", err)
 	}
@@ -83,21 +68,15 @@ func encode(value any) ([]byte, error) {
 }
 
 func dbError(op string, cause error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(cause, &pgErr) {
-		return fmt.Errorf("music: %s: database error %s: %w", op, pgErr.Code, errDatabase)
-	}
 	return fmt.Errorf("music: %s: %w", op, errDatabase)
 }
 
 func missingReference(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+	return db.IsForeignKey(err)
 }
 
 func uniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	return db.IsUnique(err)
 }
 
 func truncate(value string, limit int) string {
@@ -150,7 +129,7 @@ func scanArtist(row rowScanner) (Artist, error) {
 }
 
 func (s *Store) Artists(ctx context.Context) ([]Artist, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+artistColumns+` FROM music_artists ORDER BY lower(name), id`)
+	rows, err := s.pool.Query(ctx, `SELECT `+artistColumns+` FROM music_artists ORDER BY unicode_lower(name), id`)
 	if err != nil {
 		return nil, dbError("list artists", err)
 	}
@@ -167,8 +146,8 @@ func (s *Store) Artists(ctx context.Context) ([]Artist, error) {
 }
 
 func (s *Store) Artist(ctx context.Context, id string) (Artist, error) {
-	artist, err := scanArtist(s.pool.QueryRow(ctx, `SELECT `+artistColumns+` FROM music_artists WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	artist, err := scanArtist(s.pool.QueryRow(ctx, `SELECT `+artistColumns+` FROM music_artists WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Artist{}, ErrNotFound
 	}
 	if err != nil {
@@ -183,8 +162,8 @@ func (s *Store) Artist(ctx context.Context, id string) (Artist, error) {
 }
 
 func (s *Store) ArtistByMusicBrainz(ctx context.Context, mbid string) (Artist, error) {
-	artist, err := scanArtist(s.pool.QueryRow(ctx, `SELECT `+artistColumns+` FROM music_artists WHERE musicbrainz_id = $1`, mbid))
-	if errors.Is(err, pgx.ErrNoRows) {
+	artist, err := scanArtist(s.pool.QueryRow(ctx, `SELECT `+artistColumns+` FROM music_artists WHERE musicbrainz_id = ?1`, mbid))
+	if errors.Is(err, db.ErrNoRows) {
 		return Artist{}, ErrNotFound
 	}
 	if err != nil {
@@ -226,11 +205,11 @@ func (s *Store) saveArtist(ctx context.Context, q querier, artist Artist, albums
 	}
 	row := q.QueryRow(ctx,
 		`INSERT INTO music_artists (id, musicbrainz_id, name, data, updated_at)
-		 VALUES ($1, nullif($2, ''), $3, $4::jsonb, now())
+		 VALUES (?1, nullif(?2, ''), ?3, ?4, ?5)
 		 ON CONFLICT (id) DO UPDATE SET musicbrainz_id = EXCLUDED.musicbrainz_id, name = EXCLUDED.name,
-		 data = EXCLUDED.data, updated_at = now()
+		 data = EXCLUDED.data, updated_at = ?5
 		 RETURNING `+artistColumns,
-		artist.ID, artist.MusicBrainzID, artist.Name, string(encoded))
+		artist.ID, artist.MusicBrainzID, artist.Name, string(encoded), time.Now().UTC())
 	saved, err := scanArtist(row)
 	if uniqueViolation(err) {
 		return Artist{}, fmt.Errorf("%w: this artist is already in the library", ErrConflict)
@@ -247,17 +226,32 @@ func (s *Store) saveArtist(ctx context.Context, q querier, artist Artist, albums
 	return saved, nil
 }
 
-// DeleteArtist logs the removal in the same statement, so history never shows a removal that did not happen.
+// DeleteArtist logs the removal in the same transaction, so history never shows a removal that did not happen.
 func (s *Store) DeleteArtist(ctx context.Context, id, message string) error {
-	tag, err := s.pool.Exec(ctx,
-		`WITH gone AS (DELETE FROM music_artists WHERE id = $1 RETURNING id, name)
-		 INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
-		 SELECT '', id, '', name, 'removed', $2 FROM gone`, id, message)
+	return s.deleteLogged(ctx, "delete artist",
+		`INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
+		 SELECT '', id, '', name, 'removed', ?2 FROM music_artists WHERE id = ?1`,
+		`DELETE FROM music_artists WHERE id = ?1`, id, message)
+}
+
+func (s *Store) deleteLogged(ctx context.Context, op, logSQL, deleteSQL, id, message string) error {
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return dbError("delete artist", err)
+		return dbError(op, err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, logSQL, id, message); err != nil {
+		return dbError(op, err)
+	}
+	tag, err := tx.Exec(ctx, deleteSQL, id)
+	if err != nil {
+		return dbError(op, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError(op, err)
 	}
 	return nil
 }
@@ -287,7 +281,7 @@ func scanAlbum(row rowScanner) (Album, error) {
 }
 
 func (s *Store) Albums(ctx context.Context) ([]Album, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+albumColumns+` FROM music_albums ORDER BY lower(title), id`)
+	rows, err := s.pool.Query(ctx, `SELECT `+albumColumns+` FROM music_albums ORDER BY unicode_lower(title), id`)
 	if err != nil {
 		return nil, dbError("list albums", err)
 	}
@@ -304,7 +298,7 @@ func (s *Store) Albums(ctx context.Context) ([]Album, error) {
 }
 
 func (s *Store) AlbumsForArtist(ctx context.Context, artistID string) ([]Album, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+albumColumns+` FROM music_albums WHERE artist_id = $1 ORDER BY release_date, lower(title), id`, artistID)
+	rows, err := s.pool.Query(ctx, `SELECT `+albumColumns+` FROM music_albums WHERE artist_id = ?1 ORDER BY release_date, unicode_lower(title), id`, artistID)
 	if err != nil {
 		return nil, dbError("list artist albums", err)
 	}
@@ -321,8 +315,8 @@ func (s *Store) AlbumsForArtist(ctx context.Context, artistID string) ([]Album, 
 }
 
 func (s *Store) AlbumByMusicBrainz(ctx context.Context, mbid string) (Album, error) {
-	album, err := scanAlbum(s.pool.QueryRow(ctx, `SELECT `+albumColumns+` FROM music_albums WHERE musicbrainz_id = $1`, mbid))
-	if errors.Is(err, pgx.ErrNoRows) {
+	album, err := scanAlbum(s.pool.QueryRow(ctx, `SELECT `+albumColumns+` FROM music_albums WHERE musicbrainz_id = ?1`, mbid))
+	if errors.Is(err, db.ErrNoRows) {
 		return Album{}, ErrNotFound
 	}
 	if err != nil {
@@ -332,8 +326,8 @@ func (s *Store) AlbumByMusicBrainz(ctx context.Context, mbid string) (Album, err
 }
 
 func (s *Store) Album(ctx context.Context, id string) (Album, error) {
-	album, err := scanAlbum(s.pool.QueryRow(ctx, `SELECT `+albumColumns+` FROM music_albums WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	album, err := scanAlbum(s.pool.QueryRow(ctx, `SELECT `+albumColumns+` FROM music_albums WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Album{}, ErrNotFound
 	}
 	if err != nil {
@@ -379,12 +373,12 @@ func (s *Store) PatchAlbum(ctx context.Context, albumID string, fields map[strin
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx,
-		`UPDATE music_albums SET data = data || $2::jsonb,
-		 title = coalesce(nullif($2::jsonb->>'title', ''), title),
-		 release_date = coalesce(nullif($2::jsonb->>'releaseDate', ''), release_date),
-		 album_type = coalesce(nullif($2::jsonb->>'type', ''), album_type),
-		 updated_at = now()
-		 WHERE id = $1`, albumID, string(encoded))
+		`UPDATE music_albums SET data = json_overlay(data, ?2),
+		 title = coalesce(nullif(?2->>'title', ''), title),
+		 release_date = coalesce(nullif(?2->>'releaseDate', ''), release_date),
+		 album_type = coalesce(nullif(?2->>'type', ''), album_type),
+		 updated_at = ?3
+		 WHERE id = ?1`, albumID, string(encoded), time.Now().UTC())
 	if err != nil {
 		return dbError("update album", err)
 	}
@@ -417,10 +411,10 @@ func (s *Store) PatchArtistData(ctx context.Context, artistID string, fields map
 		return err
 	}
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE music_artists SET data = data || $2::jsonb,
-		 name = coalesce(nullif($2::jsonb->>'name', ''), name),
-		 updated_at = now()
-		 WHERE id = $1`, artistID, string(encoded))
+		`UPDATE music_artists SET data = json_overlay(data, ?2),
+		 name = coalesce(nullif(?2->>'name', ''), name),
+		 updated_at = ?3
+		 WHERE id = ?1`, artistID, string(encoded), time.Now().UTC())
 	if err != nil {
 		return dbError("update artist", err)
 	}
@@ -469,12 +463,12 @@ func (s *Store) saveAlbum(ctx context.Context, q querier, album Album, tracks []
 	}
 	row := q.QueryRow(ctx,
 		`INSERT INTO music_albums (id, artist_id, musicbrainz_id, title, release_date, album_type, data, updated_at)
-		 VALUES ($1, $2, nullif($3, ''), $4, $5, $6, $7::jsonb, now())
+		 VALUES (?1, ?2, nullif(?3, ''), ?4, ?5, ?6, ?7, ?8)
 		 ON CONFLICT (id) DO UPDATE SET artist_id = EXCLUDED.artist_id, musicbrainz_id = EXCLUDED.musicbrainz_id,
 		 title = EXCLUDED.title, release_date = EXCLUDED.release_date, album_type = EXCLUDED.album_type,
-		 data = EXCLUDED.data, updated_at = now()
+		 data = EXCLUDED.data, updated_at = ?8
 		 RETURNING `+albumColumns,
-		album.ID, album.ArtistID, album.MusicBrainzID, album.Title, album.ReleaseDate, album.Type, string(encoded))
+		album.ID, album.ArtistID, album.MusicBrainzID, album.Title, album.ReleaseDate, album.Type, string(encoded), time.Now().UTC())
 	saved, err := scanAlbum(row)
 	switch {
 	case uniqueViolation(err):
@@ -493,18 +487,11 @@ func (s *Store) saveAlbum(ctx context.Context, q querier, album Album, tracks []
 }
 
 func (s *Store) DeleteAlbum(ctx context.Context, id, message string) error {
-	tag, err := s.pool.Exec(ctx,
-		`WITH gone AS (DELETE FROM music_albums WHERE id = $1 RETURNING id, artist_id, title)
-		 INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
-		 SELECT gone.id, gone.artist_id, gone.title, coalesce(ar.name, ''), 'removed', $2
-		 FROM gone LEFT JOIN music_artists ar ON ar.id = gone.artist_id`, id, message)
-	if err != nil {
-		return dbError("delete album", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.deleteLogged(ctx, "delete album",
+		`INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
+		 SELECT al.id, al.artist_id, al.title, coalesce(ar.name, ''), 'removed', ?2
+		 FROM music_albums al LEFT JOIN music_artists ar ON ar.id = al.artist_id WHERE al.id = ?1`,
+		`DELETE FROM music_albums WHERE id = ?1`, id, message)
 }
 
 const trackColumns = `id, disc, number, title, data`
@@ -529,7 +516,7 @@ func scanTrack(row rowScanner) (Track, error) {
 
 func (s *Store) Tracks(ctx context.Context, albumID string) ([]Track, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT `+trackColumns+` FROM music_tracks WHERE album_id = $1 ORDER BY disc, number, id`, albumID)
+		`SELECT `+trackColumns+` FROM music_tracks WHERE album_id = ?1 ORDER BY disc, number, id`, albumID)
 	if err != nil {
 		return nil, dbError("list tracks", err)
 	}
@@ -569,14 +556,14 @@ func (s *Store) saveTracks(ctx context.Context, q querier, albumID string, track
 		storedID := track.ID
 		if track.Number == 0 {
 			_, err = q.Exec(ctx,
-				`INSERT INTO music_tracks (id, album_id, disc, number, title, data) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+				`INSERT INTO music_tracks (id, album_id, disc, number, title, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 				 ON CONFLICT (id) DO UPDATE SET disc = EXCLUDED.disc, number = EXCLUDED.number,
 				 title = EXCLUDED.title, data = EXCLUDED.data`,
 				track.ID, albumID, track.Disc, track.Number, track.Title, string(encoded))
 		} else {
 			// A conflicting disc/number keeps its canonical row and ID.
 			err = q.QueryRow(ctx,
-				`INSERT INTO music_tracks (id, album_id, disc, number, title, data) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+				`INSERT INTO music_tracks (id, album_id, disc, number, title, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 				 ON CONFLICT (album_id, disc, number) DO UPDATE SET title = EXCLUDED.title, data = EXCLUDED.data
 				 RETURNING id`,
 				track.ID, albumID, track.Disc, track.Number, track.Title, string(encoded)).Scan(&storedID)
@@ -587,10 +574,14 @@ func (s *Store) saveTracks(ctx context.Context, q querier, albumID string, track
 		kept = append(kept, storedID)
 	}
 	if len(kept) == 0 {
-		_, err := q.Exec(ctx, `DELETE FROM music_tracks WHERE album_id = $1`, albumID)
+		_, err := q.Exec(ctx, `DELETE FROM music_tracks WHERE album_id = ?1`, albumID)
 		return wrapDB("save tracks", err)
 	}
-	_, err := q.Exec(ctx, `DELETE FROM music_tracks WHERE album_id = $1 AND NOT (id = ANY($2::text[]))`, albumID, kept)
+	encodedKept, err := encode(kept)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `DELETE FROM music_tracks WHERE album_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))`, albumID, string(encodedKept))
 	return wrapDB("save tracks", err)
 }
 
@@ -607,7 +598,7 @@ func (s *Store) Config(ctx context.Context) (Config, error) {
 		raw []byte
 	)
 	err := s.pool.QueryRow(ctx, `SELECT data FROM music_config WHERE id = true`).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Config{}, ErrNotFound
 	}
 	if err != nil {
@@ -631,12 +622,9 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 		return Config{}, dbError("save music config", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, musicConfigLock); err != nil {
-		return Config{}, dbError("save music config", err)
-	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO music_config (id, data, updated_at) VALUES (true, $1::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, string(encoded)); err != nil {
+		`INSERT INTO music_config (id, data, updated_at) VALUES (true, ?1, ?2)
+		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?2`, string(encoded), time.Now().UTC()); err != nil {
 		return Config{}, dbError("save music config", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -674,7 +662,7 @@ func (s *Store) Acquisitions(ctx context.Context) ([]Acquisition, error) {
 	// The recent window plus every album's latest acquisition, so older paused or cancelled downloads stay visible.
 	rows, err := s.pool.Query(ctx, `SELECT `+acquisitionColumns+` FROM music_acquisitions a JOIN downloads d ON d.id=a.job_id
 		WHERE a.job_id IN (SELECT job_id FROM music_acquisitions ORDER BY updated_at DESC LIMIT 200)
-		   OR a.job_id IN (SELECT DISTINCT ON (album_id) job_id FROM music_acquisitions ORDER BY album_id, updated_at DESC, job_id)
+		   OR a.job_id IN (SELECT job_id FROM (SELECT job_id, row_number() OVER (PARTITION BY album_id ORDER BY updated_at DESC, job_id) AS n FROM music_acquisitions) WHERE n = 1)
 		ORDER BY a.updated_at DESC, a.job_id`)
 	if err != nil {
 		return nil, dbError("list acquisitions", err)
@@ -692,7 +680,7 @@ func (s *Store) Acquisitions(ctx context.Context) ([]Acquisition, error) {
 }
 
 func (s *Store) AcquisitionsFor(ctx context.Context, albumID string) ([]Acquisition, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+acquisitionColumns+` FROM music_acquisitions a JOIN downloads d ON d.id=a.job_id WHERE a.album_id = $1 ORDER BY a.updated_at DESC`, albumID)
+	rows, err := s.pool.Query(ctx, `SELECT `+acquisitionColumns+` FROM music_acquisitions a JOIN downloads d ON d.id=a.job_id WHERE a.album_id = ?1 ORDER BY a.updated_at DESC`, albumID)
 	if err != nil {
 		return nil, dbError("list album acquisitions", err)
 	}
@@ -714,7 +702,7 @@ func (s *Store) ArtistHistory(ctx context.Context, artistID string) ([]History, 
 		return nil, ErrNotFound
 	}
 	var exists bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM music_artists WHERE id = $1)`, artistID).Scan(&exists); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM music_artists WHERE id = ?1)`, artistID).Scan(&exists); err != nil {
 		return nil, dbError("load music history", err)
 	}
 	if !exists {
@@ -722,7 +710,7 @@ func (s *Store) ArtistHistory(ctx context.Context, artistID string) ([]History, 
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, album_id, artist_id, album_title, artist_name, type, message, created_at FROM music_history
-		 WHERE artist_id = $1 ORDER BY id DESC LIMIT $2`, artistID, historyLimit)
+		 WHERE artist_id = ?1 ORDER BY id DESC LIMIT ?2`, artistID, historyLimit)
 	if err != nil {
 		return nil, dbError("load music history", err)
 	}
@@ -763,15 +751,15 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	defer tx.Rollback(ctx)
 	var owned bool
 	if err := tx.QueryRow(ctx,
-		`SELECT media_type IN ('movie', 'tv') OR (movie_adopted AND media_type <> 'music') FROM downloads WHERE id = $1 FOR UPDATE`,
+		`SELECT media_type IN ('movie', 'tv') OR (movie_adopted AND media_type <> 'music') FROM downloads WHERE id = ?1`,
 		acquisition.JobID).Scan(&owned); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, db.ErrNoRows) {
 			return ErrNotFound
 		}
 		return dbError("claim music download", err)
 	}
 	var musicOwned bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM music_acquisitions WHERE job_id = $1)`, acquisition.JobID).Scan(&musicOwned); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM music_acquisitions WHERE job_id = ?1)`, acquisition.JobID).Scan(&musicOwned); err != nil {
 		return dbError("claim music download", err)
 	}
 	if owned && !musicOwned {
@@ -779,11 +767,11 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO music_acquisitions (job_id, album_id, release, status, error, updated_at)
-		 VALUES ($1, $2, $3::jsonb, $4, $5, now())
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 		 ON CONFLICT (job_id) DO UPDATE SET album_id = EXCLUDED.album_id, release = EXCLUDED.release,
-		 status = EXCLUDED.status, error = EXCLUDED.error, updated_at = now()
+		 status = EXCLUDED.status, error = EXCLUDED.error, updated_at = ?6
 		 WHERE music_acquisitions.album_id = EXCLUDED.album_id`,
-		acquisition.JobID, acquisition.AlbumID, string(release), acquisition.Status, acquisition.Error)
+		acquisition.JobID, acquisition.AlbumID, string(release), acquisition.Status, acquisition.Error, time.Now().UTC())
 	switch {
 	case missingReference(err):
 		return fmt.Errorf("%w: acquisition album or download does not exist", ErrNotFound)
@@ -800,21 +788,21 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 
 // History returns one album's events, or the newest events across all albums for a blank ID.
 func (s *Store) History(ctx context.Context, albumID string) ([]History, error) {
-	query := `SELECT id, album_id, artist_id, album_title, artist_name, type, message, created_at FROM music_history ORDER BY id DESC LIMIT $1`
+	query := `SELECT id, album_id, artist_id, album_title, artist_name, type, message, created_at FROM music_history ORDER BY id DESC LIMIT ?1`
 	args := []any{historyLimit}
 	if albumID != "" {
 		if !validID(albumID) {
 			return nil, ErrNotFound
 		}
 		var exists bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM music_albums WHERE id = $1)`, albumID).Scan(&exists); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM music_albums WHERE id = ?1)`, albumID).Scan(&exists); err != nil {
 			return nil, dbError("load music history", err)
 		}
 		if !exists {
 			return nil, ErrNotFound
 		}
 		query = `SELECT id, album_id, artist_id, album_title, artist_name, type, message, created_at FROM music_history
-		 WHERE album_id = $1 ORDER BY id DESC LIMIT $2`
+		 WHERE album_id = ?1 ORDER BY id DESC LIMIT ?2`
 		args = []any{albumID, historyLimit}
 	}
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -836,17 +824,17 @@ func (s *Store) History(ctx context.Context, albumID string) ([]History, error) 
 func (s *Store) Event(ctx context.Context, albumID, artistID, kind, message string) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO music_history (album_id, artist_id, album_title, artist_name, type, message)
-		 SELECT $1, $2, coalesce(al.title, ''), coalesce(ar.name, ''), $3, $4
+		 SELECT ?1, ?2, coalesce(al.title, ''), coalesce(ar.name, ''), ?3, ?4
 		 FROM (SELECT 1) one
-		 LEFT JOIN music_albums al ON al.id = $1
-		 LEFT JOIN music_artists ar ON ar.id = coalesce(nullif($2, ''), al.artist_id)`,
+		 LEFT JOIN music_albums al ON al.id = ?1
+		 LEFT JOIN music_artists ar ON ar.id = coalesce(nullif(?2, ''), al.artist_id)`,
 		truncate(albumID, maxIDBytes), truncate(artistID, maxIDBytes), truncate(kind, 64), truncate(message, maxTextRunes))
 	return wrapDB("save music event", err)
 }
 
 func (s *Store) Block(ctx context.Context, albumID, releaseID string) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO music_blocklist (album_id, release_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+		`INSERT INTO music_blocklist (album_id, release_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING`,
 		albumID, truncate(releaseID, maxReleaseBytes))
 	return wrapDB("block release", err)
 }
@@ -854,7 +842,7 @@ func (s *Store) Block(ctx context.Context, albumID, releaseID string) error {
 // TorrentJobIDs lists recent torrent downloads; the shared download list is usenet-only.
 func (s *Store) TorrentJobIDs(ctx context.Context, limit int) ([]string, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id FROM downloads WHERE protocol = 'torrent' ORDER BY updated_at DESC LIMIT $1`, limit)
+		`SELECT id FROM downloads WHERE protocol = 'torrent' ORDER BY updated_at DESC LIMIT ?1`, limit)
 	if err != nil {
 		return nil, dbError("list torrent downloads", err)
 	}
@@ -873,7 +861,7 @@ func (s *Store) TorrentJobIDs(ctx context.Context, limit int) ([]string, error) 
 func (s *Store) Blocked(ctx context.Context, albumID, releaseID string) (bool, error) {
 	var blocked bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM music_blocklist WHERE album_id = $1 AND release_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM music_blocklist WHERE album_id = ?1 AND release_id = ?2)`,
 		albumID, releaseID).Scan(&blocked)
 	if err != nil {
 		return false, dbError("load blocklist", err)
@@ -882,7 +870,7 @@ func (s *Store) Blocked(ctx context.Context, albumID, releaseID string) (bool, e
 }
 
 func (s *Store) Blocklist(ctx context.Context, albumID string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT release_id FROM music_blocklist WHERE album_id = $1 ORDER BY created_at DESC`, albumID)
+	rows, err := s.pool.Query(ctx, `SELECT release_id FROM music_blocklist WHERE album_id = ?1 ORDER BY created_at DESC`, albumID)
 	if err != nil {
 		return nil, dbError("load blocklist", err)
 	}
@@ -899,13 +887,13 @@ func (s *Store) Blocklist(ctx context.Context, albumID string) ([]string, error)
 }
 
 func (s *Store) Unblock(ctx context.Context, albumID, releaseID string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM music_blocklist WHERE album_id = $1 AND release_id = $2`, albumID, releaseID)
+	_, err := s.pool.Exec(ctx, `DELETE FROM music_blocklist WHERE album_id = ?1 AND release_id = ?2`, albumID, releaseID)
 	return wrapDB("unblock release", err)
 }
 
 func (s *Store) TaskDue(ctx context.Context, name string, interval time.Duration) bool {
 	var last time.Time
-	if err := s.pool.QueryRow(ctx, `SELECT last_run FROM music_automation WHERE name = $1`, name).Scan(&last); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT last_run FROM music_automation WHERE name = ?1`, name).Scan(&last); err != nil {
 		return true
 	}
 	return time.Since(last) >= interval
@@ -913,6 +901,6 @@ func (s *Store) TaskDue(ctx context.Context, name string, interval time.Duration
 
 func (s *Store) RecordTask(ctx context.Context, name string) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO music_automation (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET last_run = now()`, name)
+		`INSERT INTO music_automation (name, last_run) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET last_run = EXCLUDED.last_run`, name, time.Now().UTC())
 	return wrapDB("save music task", err)
 }

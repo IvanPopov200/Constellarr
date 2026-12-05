@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -17,12 +18,12 @@ func TestCancelledMovieAcquisitionLosesToNewerImport(t *testing.T) {
 	env := newTestEnv(t, "")
 	movie := env.manualMovie(t, "Newer Import Film", 2018, true)
 	if _, err := env.pool.Exec(ctx,
-		`INSERT INTO downloads (id, release_id, title, nzb, status) VALUES ('job-old', 'rel-old', 'Newer Import Film 2018 720p WEB-DL', '\x00'::bytea, 'cancelled')`); err != nil {
+		`INSERT INTO downloads (id, release_id, title, nzb, status) VALUES ('job-old', 'rel-old', 'Newer Import Film 2018 720p WEB-DL', X'00', 'cancelled')`); err != nil {
 		t.Fatalf("insert cancelled download: %v", err)
 	}
 	if _, err := env.pool.Exec(ctx,
 		`INSERT INTO movie_acquisitions (movie_id, job_id, release, status, updated_at)
-		 VALUES ($1, 'job-old', '{}'::jsonb, 'queued', now() - interval '1 hour')`, movie.ID); err != nil {
+		 VALUES (?1, 'job-old', '{}', 'queued', ?2)`, movie.ID, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatalf("insert cancelled acquisition: %v", err)
 	}
 	if got := statusOf(t, env, movie.ID); got.Status != "cancelled" {
@@ -100,7 +101,7 @@ func TestDownloadingMovieReportsProgress(t *testing.T) {
 	}{{"downloading", "42"}, {"queued", "none"}} {
 		movie := env.manualMovie(t, "Progress Film "+job.status, 2019, true)
 		if _, err := env.pool.Exec(ctx,
-			`INSERT INTO downloads (id, release_id, title, nzb, status, bytes_done, bytes_total) VALUES ($1, $1, 'Progress Film 2019 1080p WEB-DL', '\x00'::bytea, $2, 42, 100)`, "job-"+job.status, job.status); err != nil {
+			`INSERT INTO downloads (id, release_id, title, nzb, status, bytes_done, bytes_total) VALUES (?1, ?1, 'Progress Film 2019 1080p WEB-DL', X'00', ?2, 42, 100)`, "job-"+job.status, job.status); err != nil {
 			t.Fatalf("insert %s download: %v", job.status, err)
 		}
 		if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: "job-" + job.status, ReleaseID: "job-" + job.status, Status: "queued"}); err != nil {

@@ -5,22 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 func TestHealthReportsDatabaseAvailability(t *testing.T) {
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	pool, err := pgxpool.New(context.Background(), databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatal("cannot create a pool from TEST_DATABASE_URL")
+		t.Fatalf("open test database: %v", err)
 	}
 	defer pool.Close()
 	handler := api.New(pool)

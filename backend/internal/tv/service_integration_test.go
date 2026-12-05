@@ -2,7 +2,6 @@ package tv_test
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,9 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -30,43 +27,15 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
-// tvTestSchema creates an isolated schema so TV tests never touch real tables.
-func tvTestSchema(t *testing.T) *pgxpool.Pool {
+// tvTestSchema opens a disposable database so TV tests never touch real tables.
+func tvTestSchema(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(ctx, filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("cannot open the test database: %v", err)
 	}
-	schema := "tv_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
@@ -74,7 +43,7 @@ type tvTestEnv struct {
 	service     *tv.Service
 	movie       *movies.Service
 	manager     *downloads.Manager
-	pool        *pgxpool.Pool
+	pool        *db.Pool
 	directory   string
 	metadataURL string
 	metadataKey string
@@ -662,7 +631,7 @@ func TestGrabRejectsOverlappingDownloads(t *testing.T) {
 		t.Fatalf("Grab E01: %v", err)
 	}
 	var adopted bool
-	if err := env.pool.QueryRow(ctx, `SELECT movie_adopted FROM downloads WHERE id = $1`, firstJob.ID).Scan(&adopted); err != nil {
+	if err := env.pool.QueryRow(ctx, `SELECT movie_adopted FROM downloads WHERE id = ?1`, firstJob.ID).Scan(&adopted); err != nil {
 		t.Fatalf("read adoption: %v", err)
 	}
 	if !adopted {
@@ -697,7 +666,7 @@ func TestGrabRejectsOverlappingDownloads(t *testing.T) {
 		t.Fatalf("pack decision = %+v, want an overlap reason", release.Decision)
 	}
 	// A failed acquisition retries only with an explicit override and is superseded by the retry.
-	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed' WHERE id = $1`, firstJob.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed' WHERE id = ?1`, firstJob.ID); err != nil {
 		t.Fatalf("fail job: %v", err)
 	}
 	if err := env.service.Store.SaveAcquisition(ctx, tv.Acquisition{
@@ -1131,10 +1100,10 @@ func TestRefreshRetriesNotFoundSeason(t *testing.T) {
 	missName := "season-miss-" + series.ID + "-2"
 	loadedName := "season-" + series.ID + "-2"
 	var missCount, loadedCount int
-	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM tv_automation WHERE name = $1`, missName).Scan(&missCount); err != nil {
+	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM tv_automation WHERE name = ?1`, missName).Scan(&missCount); err != nil {
 		t.Fatalf("miss marker: %v", err)
 	}
-	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM tv_automation WHERE name = $1`, loadedName).Scan(&loadedCount); err != nil {
+	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM tv_automation WHERE name = ?1`, loadedName).Scan(&loadedCount); err != nil {
 		t.Fatalf("loaded marker: %v", err)
 	}
 	if missCount != 1 || loadedCount != 0 {
@@ -1160,7 +1129,7 @@ func TestRefreshRetriesNotFoundSeason(t *testing.T) {
 			1: {{number: 1, title: "Pilot", airDate: "2020-01-01", imdb: "tt5000001"}},
 			2: {{number: 1, title: "Return", airDate: "2021-01-01", imdb: "tt5000002"}},
 		}})
-	if _, err := env.pool.Exec(ctx, `UPDATE tv_automation SET last_run = now() - interval '25 hours' WHERE name = $1`, missName); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE tv_automation SET last_run = ?2 WHERE name = ?1`, missName, time.Now().Add(-25*time.Hour)); err != nil {
 		t.Fatalf("age retry marker: %v", err)
 	}
 	refreshed, err := env.service.Refresh(ctx, series.ID)
@@ -1267,11 +1236,11 @@ func tvTestJournal(t *testing.T, env *tvTestEnv, jobID, releaseID, path string, 
 	t.Helper()
 	ctx := context.Background()
 	if _, err := env.pool.Exec(ctx,
-		`INSERT INTO downloads (id, release_id, title, nzb) VALUES ($1, $2, 'Offline Show', ''::bytea)`, jobID, releaseID); err != nil {
+		`INSERT INTO downloads (id, release_id, title, nzb) VALUES (?1, ?2, 'Offline Show', X'')`, jobID, releaseID); err != nil {
 		t.Fatalf("insert download: %v", err)
 	}
 	if _, err := env.pool.Exec(ctx,
-		`INSERT INTO download_library_files (job_id, name, root_path, path, size, sha256, ready) VALUES ($1, 'source.mkv', $2, $3, $4, '', true)`,
+		`INSERT INTO download_library_files (job_id, name, root_path, path, size, sha256, ready) VALUES (?1, 'source.mkv', ?2, ?3, ?4, '', true)`,
 		jobID, env.rootPath(), path, size); err != nil {
 		t.Fatalf("insert journal row: %v", err)
 	}
@@ -1364,7 +1333,7 @@ func TestRefreshRevisitsOldSeasonsWithoutStarvation(t *testing.T) {
 	}
 	for season := 1; season <= 8; season++ {
 		fixture.seasons[season][0].title = "Updated title"
-		if _, err := env.pool.Exec(ctx, `UPDATE tv_automation SET last_run=now()-($2::int * interval '1 day') WHERE name=$1`, fmt.Sprintf("season-%s-%d", series.ID, season), season+1); err != nil {
+		if _, err := env.pool.Exec(ctx, `UPDATE tv_automation SET last_run=?2 WHERE name=?1`, fmt.Sprintf("season-%s-%d", series.ID, season), time.Now().AddDate(0, 0, -(season+1))); err != nil {
 			t.Fatal(err)
 		}
 	}

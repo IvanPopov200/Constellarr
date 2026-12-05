@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,8 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
@@ -28,16 +26,15 @@ import (
 var ErrNotConfigured = downloads.ErrNotConfigured
 
 const (
-	movieLockBase      int64 = 0x4D6F7669654F7073
-	releaseIDLimit           = 128
-	bulkIDLimit              = 500
-	metadataQueryLimit       = 256
-	metadataPageLimit        = 100
+	releaseIDLimit     = 128
+	bulkIDLimit        = 500
+	metadataQueryLimit = 256
+	metadataPageLimit  = 100
 )
 
-func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, manager *downloads.Manager) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("movies: a PostgreSQL pool is required")
+		return nil, errors.New("movies: a database pool is required")
 	}
 	if manager == nil {
 		return nil, errors.New("movies: the download manager is required")
@@ -50,7 +47,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, manager *downloads.Manager) (*
 	if err := os.MkdirAll(defaults.RootFolders[0].Path, 0o755); err != nil {
 		return nil, errors.New("movies: the default library root could not be created")
 	}
-	service := &Service{Store: store, Downloads: manager, lockSlots: store.OperationSlots(), wake: make(chan struct{}, 1)}
+	service := &Service{Store: store, Downloads: manager, wake: make(chan struct{}, 1)}
 	manager.OnFinished(service.Wake)
 	return service, nil
 }
@@ -544,7 +541,7 @@ func (s *Service) forgetJournalFiles(ctx context.Context, cfg Config, files []Fi
 			continue
 		}
 		_, _ = s.Store.pool.Exec(ctx,
-			`DELETE FROM download_library_files WHERE ready AND root_path = $1 AND path = $2`,
+			`DELETE FROM download_library_files WHERE ready AND root_path = ?1 AND path = ?2`,
 			root.Path, file.Path)
 	}
 }
@@ -753,7 +750,7 @@ func scanTitleKey(title string) string {
 }
 
 func (s *Service) blockedReleases(ctx context.Context, movieID string) (map[string]bool, error) {
-	rows, err := s.Store.pool.Query(ctx, `SELECT release_id FROM movie_blocklist WHERE movie_id = $1`, movieID)
+	rows, err := s.Store.pool.Query(ctx, `SELECT release_id FROM movie_blocklist WHERE movie_id = ?1`, movieID)
 	if err != nil {
 		return nil, errors.New("movies: blocked releases could not be loaded")
 	}
@@ -917,40 +914,15 @@ func (s *Service) Grab(ctx context.Context, id, releaseID string, override bool)
 }
 
 func (s *Service) withMovieLock(ctx context.Context, movieID string, fn func(context.Context) error) error {
-	// Keep pooled connections available for queries while operation locks hold their sessions.
-	select {
-	case s.lockSlots <- struct{}{}:
-		defer func() { <-s.lockSlots }()
-	default:
-		return fmt.Errorf("%w: movie operations are busy; try again shortly", ErrConflict)
-	}
-	conn, err := s.Store.pool.Acquire(ctx)
+	release, held, err := db.TryLock(ctx, s.Store.pool, "movie:"+movieID)
 	if err != nil {
-		return errors.New("movies: movie operation cannot reach the database")
-	}
-	defer conn.Release()
-	var held bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, movieLockKey(movieID)).Scan(&held); err != nil {
 		return errors.New("movies: movie operation cannot acquire its lock")
 	}
 	if !held {
 		return fmt.Errorf("%w: another operation for this movie is already running", ErrConflict)
 	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, movieLockKey(movieID)); err != nil {
-			raw := conn.Hijack()
-			_ = raw.Close(unlockCtx)
-		}
-	}()
+	defer release()
 	return fn(ctx)
-}
-
-func movieLockKey(movieID string) int64 {
-	digest := fnv.New64a()
-	_, _ = digest.Write([]byte(movieID))
-	return movieLockBase ^ int64(digest.Sum64())
 }
 
 func (s *Service) Refresh(ctx context.Context, id string) (Movie, error) {
@@ -1107,7 +1079,8 @@ func (s *Service) renameFiles(ctx context.Context, cfg Config, movie Movie, appl
 }
 
 func (s *Service) commitRename(ctx context.Context, id string, files []File, moved []movieRename) error {
-	body, err := encode(map[string]any{"files": files, "error": ""})
+	fields := map[string]any{"files": files, "error": ""}
+	body, err := encode(fields)
 	if err != nil {
 		return err
 	}
@@ -1116,7 +1089,7 @@ func (s *Service) commitRename(ctx context.Context, id string, files []File, mov
 		return dbError("begin rename", err)
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE movies SET data = data || $2::jsonb, updated_at = now() WHERE id = $1`, id, string(body))
+	tag, err := tx.Exec(ctx, `UPDATE movies SET data = json_overlay(data, ?2), updated_at = ?3 WHERE id = ?1`, id, string(body), time.Now().UTC())
 	if err != nil {
 		return dbError("save renamed files", err)
 	}
@@ -1125,7 +1098,7 @@ func (s *Service) commitRename(ctx context.Context, id string, files []File, mov
 	}
 	for _, item := range moved {
 		if _, err := tx.Exec(ctx,
-			`UPDATE download_library_files SET path = $3 WHERE ready AND root_path = $1 AND path = $2`,
+			`UPDATE download_library_files SET path = ?3 WHERE ready AND root_path = ?1 AND path = ?2`,
 			item.root, item.from, item.to); err != nil {
 			return dbError("update rename journal", err)
 		}
@@ -1472,7 +1445,7 @@ func (s *Service) checkRootChanges(ctx context.Context, current, next Config) er
 	for _, path := range changed {
 		var imported bool
 		if err := s.Store.pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM download_library_files WHERE ready AND root_path = $1)`, path).Scan(&imported); err != nil {
+			`SELECT EXISTS (SELECT 1 FROM download_library_files WHERE ready AND root_path = ?1)`, path).Scan(&imported); err != nil {
 			return errors.New("movies: root folder usage could not be checked")
 		}
 		if imported {

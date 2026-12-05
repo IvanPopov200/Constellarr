@@ -4,8 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
@@ -16,10 +14,16 @@ func FakeFreeSpace(t *testing.T, free func() int64) {
 	t.Cleanup(func() { diskSpace = real })
 }
 
-// ReportProgress feeds updates to a job's progress writer on conn, as a running transfer does.
-func ReportProgress(m *Manager, conn *pgxpool.Conn, id string, updates ...usenet.Progress) {
-	p := &progressWriter{manager: m, session: &lockSession{manager: m, conn: conn, ctx: context.Background()}, id: id}
+// ReportProgress feeds updates to a job's progress writer, as a running transfer does.
+func ReportProgress(m *Manager, id string, updates ...usenet.Progress) {
+	p := &progressWriter{manager: m, session: &lockSession{conn: m.pool, ctx: context.Background()}, id: id}
 	for _, update := range updates {
 		p.report(update)
 	}
+}
+
+// ClaimNext claims the next queued Usenet job as a coordinator would, returning its ID.
+func ClaimNext(ctx context.Context, m *Manager) (string, error) {
+	job, _, err := m.claimNext(ctx, m.pool)
+	return job.ID, err
 }

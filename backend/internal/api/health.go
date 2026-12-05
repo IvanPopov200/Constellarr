@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 const databasePingTimeout = 2 * time.Second
@@ -16,7 +16,7 @@ type healthResponse struct {
 }
 
 // Keep connection errors out of responses to avoid exposing credentials.
-func healthHandler(pool *pgxpool.Pool) http.HandlerFunc {
+func healthHandler(pool *db.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), databasePingTimeout)
 		defer cancel()

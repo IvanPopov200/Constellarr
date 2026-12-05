@@ -2,7 +2,6 @@ package torrents
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 )
@@ -29,7 +28,7 @@ func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
 		}
 		verifiedPayload(t, service, job.ID, hash, pieces, files)
 		// Upload and seed time from an earlier session must count toward the rule.
-		if _, err := pool.Exec(ctx, `UPDATE torrent_jobs SET uploaded = $2, seeding_seconds = $3 WHERE id = $1`,
+		if _, err := pool.Exec(ctx, `UPDATE torrent_jobs SET uploaded = ?2, seeding_seconds = ?3 WHERE id = ?1`,
 			job.ID, uploaded, seeded); err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +73,7 @@ func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
 
 	service.Close()
 	var uploaded, seconds int64
-	if err := pool.QueryRow(ctx, `SELECT uploaded, seeding_seconds FROM torrent_jobs WHERE id = $1`, private.ID).
+	if err := pool.QueryRow(ctx, `SELECT uploaded, seeding_seconds FROM torrent_jobs WHERE id = ?1`, private.ID).
 		Scan(&uploaded, &seconds); err != nil {
 		t.Fatal(err)
 	}
@@ -152,33 +151,4 @@ func TestSeedingNeverHoldsDownloadSlots(t *testing.T) {
 	waitUntil(t, 10*time.Second, "seeding and the download to both resume", func() bool {
 		return restarted.run(private.ID) != nil && restarted.run(next.ID) != nil && loadJob(t, restarted, private.ID).Status == statusSeeding
 	})
-}
-
-func TestSeedingRulesUpgradeDropsCopiedLimits(t *testing.T) {
-	pool := testPool(t, torrentMigrations[:3]...)
-	ctx := context.Background()
-	// The public defaults changed after the jobs were added, so their copied limits no longer match them.
-	if _, err := pool.Exec(ctx, `INSERT INTO torrent_settings (id, seed_ratio_limit, seed_time_limit_minutes) VALUES (true, 2, 0);
-		INSERT INTO torrent_jobs (id, info_hash, private, metainfo, seed_ratio_limit, seed_time_limit_minutes) VALUES
-		('private', 'a', true, NULL, 1, 0),
-		('unflagged', 'b', false, convert_to('d4:infod7:privatei1eee', 'UTF8'), 1, 0),
-		('copied', 'c', false, NULL, 2, 0),
-		('own', 'd', false, NULL, 5, 30)`); err != nil {
-		t.Fatal(err)
-	}
-	applyMigrations(t, pool, torrentMigrations[3:]...)
-	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
-		"private": "both 1 20160 default", "unflagged": "both 1 20160 default",
-		"copied": "either 2 0 default", "own": "either 5 30 torrent",
-	}
-	for id, rule := range want {
-		job := loadJob(t, service, id)
-		if got := fmt.Sprintf("%s %g %d %s", job.SeedRule, job.SeedRatioLimit, job.SeedTimeLimitMinutes, job.SeedRatioFrom); got != rule {
-			t.Fatalf("%s after the upgrade: %s, want %s", id, got, rule)
-		}
-	}
 }

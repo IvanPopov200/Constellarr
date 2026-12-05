@@ -571,12 +571,6 @@ func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) 
 	if err != nil {
 		return nil, err
 	}
-	select {
-	case s.lockSlots <- struct{}{}:
-		defer func() { <-s.lockSlots }()
-	default:
-		return nil, ErrConflict
-	}
 	return s.scanLibrary(ctx, cfg, root)
 }
 

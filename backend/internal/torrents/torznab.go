@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 const (
@@ -183,7 +183,7 @@ func validateSourceInput(input SourceInput, managed bool) error {
 const sourceColumns = `id, name, url, api_key, categories, enabled, seed_ratio_limit, seed_time_limit_minutes,
 	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error, definition_id, worker_id`
 
-func scanSource(row pgx.Row) (storedSource, error) {
+func scanSource(row interface{ Scan(...any) error }) (storedSource, error) {
 	var (
 		stored     storedSource
 		categories []byte
@@ -262,8 +262,8 @@ func decodeCategories(raw []byte) []int {
 }
 
 func (s *Service) sourceByID(ctx context.Context, id string) (storedSource, error) {
-	source, err := scanSource(s.pool.QueryRow(ctx, `SELECT `+sourceColumns+` FROM torrent_sources WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	source, err := scanSource(s.pool.QueryRow(ctx, `SELECT `+sourceColumns+` FROM torrent_sources WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return storedSource{}, ErrNotFound
 	}
 	if err != nil {
@@ -277,7 +277,7 @@ func (s *Service) CreateSource(ctx context.Context, input SourceInput) (Source, 
 		input.MinSeeders = new(defaultMinSeeders)
 	}
 	return s.saveSource(ctx, false, `INSERT INTO torrent_sources (id, name, url, api_key, categories, enabled,
-		seed_ratio_limit, seed_time_limit_minutes, min_seeders, definition_id) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)
+		seed_ratio_limit, seed_time_limit_minutes, min_seeders, definition_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 		ON CONFLICT (definition_id) WHERE definition_id <> '' DO UPDATE SET definition_id = EXCLUDED.definition_id
 		RETURNING `+sourceColumns, rand.Text(), input)
 }
@@ -297,9 +297,9 @@ func (s *Service) UpdateSource(ctx context.Context, id string, input SourceInput
 	if input.MinSeeders == nil {
 		input.MinSeeders = &current.source.MinSeeders
 	}
-	return s.saveSource(ctx, current.source.Managed, `UPDATE torrent_sources SET name = $2, url = $3, api_key = $4, categories = $5::jsonb,
-		enabled = $6, seed_ratio_limit = $7, seed_time_limit_minutes = $8, min_seeders = $9, definition_id = $10, updated_at = now()
-		WHERE id = $1 RETURNING `+sourceColumns, id, input)
+	return s.saveSource(ctx, current.source.Managed, `UPDATE torrent_sources SET name = ?2, url = ?3, api_key = ?4, categories = ?5,
+		enabled = ?6, seed_ratio_limit = ?7, seed_time_limit_minutes = ?8, min_seeders = ?9, definition_id = ?10, updated_at = `+db.Now+`
+		WHERE id = ?1 RETURNING `+sourceColumns, id, input)
 }
 
 func (s *Service) saveSource(ctx context.Context, managed bool, statement, id string, input SourceInput) (Source, error) {
@@ -330,7 +330,7 @@ func (s *Service) saveSource(ctx context.Context, managed bool, statement, id st
 	}
 	saved, err := scanSource(s.pool.QueryRow(ctx, statement, id, strings.TrimSpace(input.Name), sourceURL,
 		input.APIKey, string(encoded), input.Enabled, input.SeedRatioLimit, input.SeedTimeLimitMinutes, *input.MinSeeders, input.DefinitionID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Source{}, ErrNotFound
 	}
 	if err != nil {
@@ -347,7 +347,7 @@ func (s *Service) DeleteSource(ctx context.Context, id string) error {
 	if current.source.Managed {
 		return s.deletePrivateSource(ctx, current)
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM torrent_sources WHERE id = $1`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM torrent_sources WHERE id = ?1`, id)
 	if err != nil {
 		return storeError("delete source", err)
 	}
@@ -447,12 +447,12 @@ func (s *Service) Feed(ctx context.Context) ([]SearchResult, error) {
 func (s *Service) recordFeed(ctx context.Context, source storedSource, cause error) {
 	var err error
 	if cause == nil {
-		_, err = s.pool.Exec(ctx, `UPDATE torrent_sources SET rss_checked_at = now(), rss_retry_at = NULL,
-			rss_failures = 0, rss_error = '' WHERE id = $1`, source.source.ID)
+		_, err = s.pool.Exec(ctx, `UPDATE torrent_sources SET rss_checked_at = `+db.Now+`, rss_retry_at = NULL,
+			rss_failures = 0, rss_error = '' WHERE id = ?1`, source.source.ID)
 	} else {
 		failures := source.failures + 1
-		_, err = s.pool.Exec(ctx, `UPDATE torrent_sources SET rss_checked_at = now(),
-			rss_retry_at = now() + make_interval(secs => $2), rss_failures = $3, rss_error = $4 WHERE id = $1`,
+		_, err = s.pool.Exec(ctx, `UPDATE torrent_sources SET rss_checked_at = `+db.Now+`,
+			rss_retry_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '+' || ?2 || ' seconds'), rss_failures = ?3, rss_error = ?4 WHERE id = ?1`,
 			source.source.ID, feedDelay(failures, cause).Seconds(), failures, cause.Error())
 	}
 	if err != nil {

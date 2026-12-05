@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
@@ -101,14 +103,18 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	s.secrets.extend(planID, s.now().Add(s.ttl))
 	saved := input
 	saved.Connections, saved.RetryFailed = nil, false
-	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET data = jsonb_set(data, '{input}', $2::jsonb) WHERE id = $1`, planID, saved); err != nil {
+	encoded, err := json.Marshal(saved)
+	if err != nil {
+		return ApplyResult{}, errors.New("the import choices could not be saved")
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE migration_plans SET data = json_set(data, '$.input', json(?2)) WHERE id = ?1`, planID, string(encoded)); err != nil {
 		return ApplyResult{}, errors.New("the import choices could not be saved")
 	}
 	// Skips run again too: a file skipped because its album failed must follow the album once it imports, and other skips are idempotent.
 	if input.RetryFailed {
 		if _, err := s.pool.Exec(ctx,
-			`UPDATE migration_plan_items SET status = $2, message = '', updated_at = now()
-			 WHERE plan_id = $1 AND status IN ($3, $4)`, planID, itemPending, itemFailed, itemSkipped); err != nil {
+			`UPDATE migration_plan_items SET status = ?2, message = '', updated_at = ?5
+			 WHERE plan_id = ?1 AND status IN (?3, ?4)`, planID, itemPending, itemFailed, itemSkipped, s.now()); err != nil {
 			return ApplyResult{}, errors.New("migration: the failed items could not be reset")
 		}
 	}
@@ -183,11 +189,12 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 
 // claim prevents concurrent duplicate applies while letting a crashed apply be reclaimed.
 func (s *Service) claim(ctx context.Context, planID string) error {
+	now := s.now()
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE migration_plans SET status = $2, updated_at = now(), expires_at = greatest(expires_at, $3)
-		 WHERE id = $1 AND expires_at > now()
-		   AND status <> $4 AND (status <> $2 OR updated_at < now() - interval '2 minutes')`,
-		planID, statusApplying, s.now().Add(s.ttl), statusFinished)
+		`UPDATE migration_plans SET status = ?2, updated_at = ?5, expires_at = max(expires_at, ?3)
+		 WHERE id = ?1 AND expires_at > ?5
+		   AND status <> ?4 AND (status <> ?2 OR updated_at < ?6)`,
+		planID, statusApplying, now.Add(s.ttl), statusFinished, now, now.Add(-2*time.Minute))
 	if err != nil {
 		return errors.New("migration: the plan could not be claimed")
 	}
@@ -197,7 +204,7 @@ func (s *Service) claim(ctx context.Context, planID string) error {
 	var status string
 	var expired bool
 	if err := s.pool.QueryRow(ctx,
-		`SELECT status, expires_at <= now() FROM migration_plans WHERE id = $1`, planID).Scan(&status, &expired); err != nil {
+		`SELECT status, expires_at <= ?2 FROM migration_plans WHERE id = ?1`, planID, now).Scan(&status, &expired); err != nil {
 		return ErrNotFound
 	}
 	if expired {
@@ -214,8 +221,8 @@ func (s *Service) claim(ctx context.Context, planID string) error {
 
 func (s *Service) mark(ctx context.Context, planID string, position int, status, message string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE migration_plan_items SET status = $3, message = $4, updated_at = now()
-		 WHERE plan_id = $1 AND position = $2`, planID, position, status, message)
+		`UPDATE migration_plan_items SET status = ?3, message = ?4, updated_at = ?5
+		 WHERE plan_id = ?1 AND position = ?2`, planID, position, status, message, s.now())
 	if err != nil || tag.RowsAffected() != 1 {
 		return errors.New("migration: the plan progress could not be stored")
 	}
@@ -224,7 +231,7 @@ func (s *Service) mark(ctx context.Context, planID string, position int, status,
 
 func (s *Service) setStatus(ctx context.Context, planID, status string) error {
 	if _, err := s.pool.Exec(ctx,
-		`UPDATE migration_plans SET status = $2, updated_at = now() WHERE id = $1`, planID, status); err != nil {
+		`UPDATE migration_plans SET status = ?2, updated_at = ?3 WHERE id = ?1`, planID, status, s.now()); err != nil {
 		return errors.New("migration: the plan status could not be stored")
 	}
 	return nil

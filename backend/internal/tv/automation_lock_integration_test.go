@@ -15,8 +15,8 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
-// TestTVAutomationLockStaysInItsSchema keeps another installation's held sync from conflicting this schema's automation.
-func TestTVAutomationLockStaysInItsSchema(t *testing.T) {
+// TestTVAutomationLockStaysInItsDatabase keeps another installation's held sync from conflicting this database's automation.
+func TestTVAutomationLockStaysInItsDatabase(t *testing.T) {
 	ctx := context.Background()
 	entered, released := make(chan struct{}), make(chan struct{})
 	var enteredOnce, releaseOnce sync.Once
@@ -28,7 +28,7 @@ func TestTVAutomationLockStaysInItsSchema(t *testing.T) {
 	}))
 	t.Cleanup(gated.Close)
 
-	// Two schemas in one database stand in for two installations: a sync held in one must not conflict the other.
+	// Two database files stand in for two installations: a sync held in one must not conflict the other.
 	busy := newTVEnv(t, library.ModeLink, gated.URL)
 	series := busy.addSeries(t, "Busy Show", 2012, "tt1111111")
 	busy.addEpisode(t, series.ID, 1, 1)
@@ -47,7 +47,7 @@ func TestTVAutomationLockStaysInItsSchema(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the busy sync never reached the indexer")
 	}
-	// A second instance on the same schema still waits its turn.
+	// A second instance on the same database still waits its turn.
 	shared, err := movies.NewStore(ctx, busy.pool, movies.Config{})
 	if err != nil {
 		t.Fatalf("movies.NewStore: %v", err)
@@ -57,10 +57,10 @@ func TestTVAutomationLockStaysInItsSchema(t *testing.T) {
 		t.Fatalf("tv.New: %v", err)
 	}
 	if _, err := rival.Sync(ctx, true); !errors.Is(err, tv.ErrConflict) {
-		t.Fatalf("same-schema sync = %v, want ErrConflict while another instance holds automation", err)
+		t.Fatalf("same-database sync = %v, want ErrConflict while another instance holds automation", err)
 	}
 	if _, err := env.service.Sync(ctx, false); err != nil {
-		t.Fatalf("sync in an idle schema: %v", err)
+		t.Fatalf("sync in an idle database: %v", err)
 	}
 
 	releaseOnce.Do(func() { close(released) })

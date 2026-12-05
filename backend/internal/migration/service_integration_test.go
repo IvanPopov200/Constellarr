@@ -2,7 +2,6 @@ package migration
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -15,9 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
@@ -29,42 +26,13 @@ import (
 )
 
 // migrationSchema creates an isolated schema so migration tests never touch real tables.
-func migrationSchema(t *testing.T) *pgxpool.Pool {
+func migrationSchema(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open test database: %v", err)
 	}
-	schema := "migration_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
@@ -89,7 +57,7 @@ const (
 )
 
 type migrationEnv struct {
-	pool        *pgxpool.Pool
+	pool        *db.Pool
 	service     *Service
 	movies      *movies.Service
 	tv          *tv.Service
@@ -1078,7 +1046,7 @@ func TestMigrationProfileCollisionsKeepExistingProfiles(t *testing.T) {
 	if _, err := env.movies.Store.SaveProfile(ctx, edited); err != nil {
 		t.Fatalf("edit migrated profile: %v", err)
 	}
-	if _, err := env.pool.Exec(ctx, `UPDATE migration_plan_items SET status = $2, message = '' WHERE plan_id = $1`, view.ID, itemPending); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE migration_plan_items SET status = ?2, message = '' WHERE plan_id = ?1`, view.ID, itemPending); err != nil {
 		t.Fatal(err)
 	}
 	result = applyPlan(t, env.handler, view.ID, applyInput(env, nil))
@@ -1136,7 +1104,7 @@ func TestMigrationRejectsBadMappingsAndExpiredPlans(t *testing.T) {
 		t.Fatalf("unknown plan: %d", status)
 	}
 
-	if _, err := env.pool.Exec(context.Background(), `UPDATE migration_plans SET expires_at = now() - interval '1 minute' WHERE id = $1`, view.ID); err != nil {
+	if _, err := env.pool.Exec(context.Background(), `UPDATE migration_plans SET expires_at = ?2 WHERE id = ?1`, view.ID, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if status, raw := migrationCall(t, env.handler, http.MethodGet, "/api/v1/migration/plans/"+view.ID, ""); status != http.StatusGone {
@@ -1152,7 +1120,7 @@ func TestMigrationSerializesConcurrentApply(t *testing.T) {
 	view := previewPlan(t, env.handler, env)
 	ctx := context.Background()
 
-	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET status = $2, updated_at = now() WHERE id = $1`, view.ID, statusApplying); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET status = ?2, updated_at = ?3 WHERE id = ?1`, view.ID, statusApplying, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/plans/"+view.ID+"/apply", `{"movies":true}`)
@@ -1161,10 +1129,10 @@ func TestMigrationSerializesConcurrentApply(t *testing.T) {
 	}
 
 	// A crashed apply is reclaimable after the stale window and keeps its per-item markers.
-	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET updated_at = now() - interval '5 minutes' WHERE id = $1`, view.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET updated_at = ?2 WHERE id = ?1`, view.ID, time.Now().Add(-5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pool.Exec(ctx, `UPDATE migration_plan_items SET status = $2 WHERE plan_id = $1`, view.ID, itemDone); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE migration_plan_items SET status = ?2 WHERE plan_id = ?1`, view.ID, itemDone); err != nil {
 		t.Fatal(err)
 	}
 	result := applyPlan(t, env.handler, view.ID, applyInput(env, nil))

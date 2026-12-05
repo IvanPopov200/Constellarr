@@ -339,21 +339,6 @@ func TestLoginLimiterKeepsBlocksUnderUsernameChurn(t *testing.T) {
 	}
 }
 
-func TestCanonicalAuthMigrationDefinesTables(t *testing.T) {
-	body, err := os.ReadFile("../downloads/migrations/007_auth.sql")
-	if err != nil {
-		t.Fatalf("read 007_auth.sql: %v", err)
-	}
-	for _, table := range []string{
-		"auth_users", "auth_roles", "auth_role_permissions", "auth_user_roles",
-		"auth_sessions", "auth_tokens", "auth_audit",
-	} {
-		if !strings.Contains(string(body), "CREATE TABLE IF NOT EXISTS "+table+" (") {
-			t.Errorf("007_auth.sql does not create %s", table)
-		}
-	}
-}
-
 func TestPrincipalCan(t *testing.T) {
 	principal := Principal{Roles: []string{roleViewer}, SessionID: "session", Permissions: []string{PermLibraryRead}}
 	if !principal.Can(PermLibraryRead) || principal.Can(PermLibraryWrite) || principal.IsAdmin() {

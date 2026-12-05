@@ -27,7 +27,7 @@ CREATE TABLE downloads (
 
 CREATE INDEX downloads_queue_protocol_idx ON downloads (protocol, status, created_at);
 -- Every indexer's copy of a downloaded release resolves to that download by title.
-CREATE INDEX downloads_usenet_title_idx ON downloads (lower(title)) WHERE protocol = 'usenet';
+CREATE INDEX downloads_usenet_title_idx ON downloads (length(title)) WHERE protocol = 'usenet';
 CREATE INDEX downloads_finished_idx ON downloads (protocol, finished_at DESC, id DESC) WHERE finished_at IS NOT NULL;
 
 -- Every writer gets the finish time for free; a seeding torrent's later updates keep its original one.

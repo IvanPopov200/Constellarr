@@ -129,7 +129,7 @@ func TestPausedAndCancelledMovieDownloadsStayStopped(t *testing.T) {
 		t.Fatalf("explicitly retrying a cancelled release = %+v, %v", retried, err)
 	}
 	// A failed download retried from the movie sheet is pending again, not still failed.
-	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'broken' WHERE id = $1`, job.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'broken' WHERE id = ?1`, job.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.service.SyncDownloads(ctx); err != nil {

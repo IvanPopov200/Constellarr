@@ -12,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -887,18 +886,15 @@ func (s *Service) store(ctx context.Context, plan *Plan, connections []Connectio
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO migration_plans (id, data, status, expires_at, created_at, updated_at) VALUES ($1, $2::jsonb, $3, $4, $5, $5)`,
+		`INSERT INTO migration_plans (id, data, status, expires_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)`,
 		plan.ID, string(data), plan.Status, plan.ExpiresAt, plan.CreatedAt); err != nil {
 		return errors.New("migration: the plan could not be stored")
 	}
-	if len(items) > 0 {
-		rows := pgx.CopyFromSlice(len(items), func(i int) ([]any, error) {
-			item := items[i]
-			return []any{plan.ID, item.Position, item.Kind, item.Target, item.Label, item.Status, item.Message}, nil
-		})
-		if _, err := tx.CopyFrom(ctx,
-			pgx.Identifier{"migration_plan_items"},
-			[]string{"plan_id", "position", "kind", "target", "label", "status", "message"}, rows); err != nil {
+	for _, item := range items {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO migration_plan_items (plan_id, position, kind, target, label, status, message, updated_at)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+			plan.ID, item.Position, item.Kind, item.Target, item.Label, item.Status, item.Message, plan.CreatedAt); err != nil {
 			return errors.New("migration: the plan could not be stored")
 		}
 	}
@@ -916,8 +912,8 @@ func (s *Service) load(ctx context.Context, id string) (*Plan, error) {
 	var data []byte
 	var status string
 	var expires time.Time
-	if err := s.pool.QueryRow(ctx, `SELECT data, status, expires_at FROM migration_plans WHERE id = $1`, id).Scan(&data, &status, &expires); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	if err := s.pool.QueryRow(ctx, `SELECT data, status, expires_at FROM migration_plans WHERE id = ?1`, id).Scan(&data, &status, &expires); err != nil {
+		if errors.Is(err, db.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, errors.New("migration: the plan could not be read")
@@ -969,9 +965,9 @@ func (s *Service) view(ctx context.Context, plan *Plan) (PlanView, error) {
 func (s *Service) totals(ctx context.Context, planID string) (ItemTotals, error) {
 	var totals ItemTotals
 	err := s.pool.QueryRow(ctx,
-		`SELECT count(*), count(*) FILTER (WHERE status = $2), count(*) FILTER (WHERE status = $3),
-		        count(*) FILTER (WHERE status = $4), count(*) FILTER (WHERE status = $5)
-		 FROM migration_plan_items WHERE plan_id = $1`,
+		`SELECT count(*), count(*) FILTER (WHERE status = ?2), count(*) FILTER (WHERE status = ?3),
+		        count(*) FILTER (WHERE status = ?4), count(*) FILTER (WHERE status = ?5)
+		 FROM migration_plan_items WHERE plan_id = ?1`,
 		planID, itemPending, itemDone, itemFailed, itemSkipped).Scan(
 		&totals.Total, &totals.Pending, &totals.Done, &totals.Failed, &totals.Skipped)
 	if err != nil {
@@ -981,16 +977,16 @@ func (s *Service) totals(ctx context.Context, planID string) (ItemTotals, error)
 }
 
 func (s *Service) items(ctx context.Context, planID, status string, limit int) ([]PlanItem, error) {
-	var rows pgx.Rows
+	var rows db.Rows
 	var err error
 	if status == "" {
 		rows, err = s.pool.Query(ctx,
 			`SELECT position, kind, target, label, status, message FROM migration_plan_items
-			 WHERE plan_id = $1 ORDER BY position LIMIT $2`, planID, limit)
+			 WHERE plan_id = ?1 ORDER BY position LIMIT ?2`, planID, limit)
 	} else {
 		rows, err = s.pool.Query(ctx,
 			`SELECT position, kind, target, label, status, message FROM migration_plan_items
-			 WHERE plan_id = $1 AND status = $2 ORDER BY position LIMIT $3`, planID, status, limit)
+			 WHERE plan_id = ?1 AND status = ?2 ORDER BY position LIMIT ?3`, planID, status, limit)
 	}
 	if err != nil {
 		return nil, errors.New("migration: the plan items could not be read")

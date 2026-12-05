@@ -10,9 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 var errDatabase = errors.New("subtitles: database operation failed")
@@ -21,21 +19,16 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-type querier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
-	Begin(context.Context) (pgx.Tx, error)
-}
+type querier = db.Querier
 
 // Store persists subtitle configuration, inventory, wanted state, jobs, and history.
 type Store struct {
-	pool *pgxpool.Pool
+	pool *db.Pool
 }
 
-func NewStore(ctx context.Context, pool *pgxpool.Pool, defaults Config) (*Store, error) {
+func NewStore(ctx context.Context, pool *db.Pool, defaults Config) (*Store, error) {
 	if pool == nil {
-		return nil, errors.New("subtitles: a PostgreSQL pool is required")
+		return nil, errors.New("subtitles: a database pool is required")
 	}
 	store := &Store{pool: pool}
 	if err := store.seed(ctx, defaults); err != nil {
@@ -50,7 +43,7 @@ func (s *Store) seed(ctx context.Context, defaults Config) error {
 		return err
 	}
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO subtitle_config (id, data) VALUES (true, $1::jsonb) ON CONFLICT (id) DO NOTHING`, string(encoded)); err != nil {
+		`INSERT INTO subtitle_config (id, data) VALUES (true, ?1) ON CONFLICT (id) DO NOTHING`, string(encoded)); err != nil {
 		return dbError("initialize subtitles", err)
 	}
 	profile := Profile{
@@ -64,7 +57,7 @@ func (s *Store) seed(ctx context.Context, defaults Config) error {
 		return err
 	}
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO subtitle_profiles (id, data) VALUES ($1, $2::jsonb) ON CONFLICT (id) DO NOTHING`,
+		`INSERT INTO subtitle_profiles (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO NOTHING`,
 		profile.ID, string(encodedProfile)); err != nil {
 		return dbError("initialize subtitle profiles", err)
 	}
@@ -148,8 +141,8 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 		return Config{}, err
 	}
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO subtitle_config (id, data, updated_at) VALUES (true, $1::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, string(encoded)); err != nil {
+		`INSERT INTO subtitle_config (id, data, updated_at) VALUES (true, ?1, ?2)
+		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?2`, string(encoded), time.Now().UTC()); err != nil {
 		return Config{}, dbError("save subtitle config", err)
 	}
 	return cfg, nil
@@ -204,16 +197,16 @@ func (s *Store) SaveProfile(ctx context.Context, profile Profile) (Profile, erro
 		return Profile{}, err
 	}
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO subtitle_profiles (id, data, updated_at) VALUES ($1, $2::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
-		profile.ID, string(encoded)); err != nil {
+		`INSERT INTO subtitle_profiles (id, data, updated_at) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?3`,
+		profile.ID, string(encoded), time.Now().UTC()); err != nil {
 		return Profile{}, dbError("save subtitle profile", err)
 	}
 	return profile, nil
 }
 
 func (s *Store) DeleteProfile(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM subtitle_profiles WHERE id = $1`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM subtitle_profiles WHERE id = ?1`, id)
 	if err != nil {
 		return dbError("delete subtitle profile", err)
 	}
@@ -245,10 +238,10 @@ func (s *Store) Assignments(ctx context.Context) (map[string]Assignment, error) 
 func (s *Store) SetAssignment(ctx context.Context, item Assignment) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO subtitle_assignments (video_kind, video_id, profile_id, monitored, updated_at)
-		 VALUES ($1, $2, $3, $4, now())
+		 VALUES (?1, ?2, ?3, ?4, ?5)
 		 ON CONFLICT (video_kind, video_id) DO UPDATE
-		 SET profile_id = EXCLUDED.profile_id, monitored = EXCLUDED.monitored, updated_at = now()`,
-		item.Kind, item.VideoID, item.ProfileID, item.Monitored)
+		 SET profile_id = EXCLUDED.profile_id, monitored = EXCLUDED.monitored, updated_at = ?5`,
+		item.Kind, item.VideoID, item.ProfileID, item.Monitored, time.Now().UTC())
 	if err != nil {
 		return dbError("save subtitle assignment", err)
 	}
@@ -258,7 +251,7 @@ func (s *Store) SetAssignment(ctx context.Context, item Assignment) error {
 // DeleteAssignment reverts a video to the default profile and monitoring.
 func (s *Store) DeleteAssignment(ctx context.Context, kind, id string) error {
 	if _, err := s.pool.Exec(ctx,
-		`DELETE FROM subtitle_assignments WHERE video_kind = $1 AND video_id = $2`, kind, id); err != nil {
+		`DELETE FROM subtitle_assignments WHERE video_kind = ?1 AND video_id = ?2`, kind, id); err != nil {
 		return dbError("delete subtitle assignment", err)
 	}
 	return nil
@@ -297,19 +290,23 @@ func (s *Store) ReplaceSidecars(ctx context.Context, kind, id string, sidecars [
 	for _, sidecar := range sidecars {
 		paths = append(paths, sidecar.Path)
 	}
+	encodedPaths, err := encode(paths)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
-		`DELETE FROM subtitle_sidecars WHERE video_kind = $1 AND video_id = $2 AND NOT (rel_path = ANY($3::text[]))`,
-		kind, id, paths); err != nil {
+		`DELETE FROM subtitle_sidecars WHERE video_kind = ?1 AND video_id = ?2 AND rel_path NOT IN (SELECT value FROM json_each(?3))`,
+		kind, id, string(encodedPaths)); err != nil {
 		return dbError("save subtitle sidecars", err)
 	}
 	for _, sidecar := range sidecars {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, root_id, root_path, language, format, forced, hi, source, size, updated_at)
-			 VALUES ($1, $2, $3, '', '', $4, $5, $6, $7, $8, $9, now())
+			 VALUES (?1, ?2, ?3, '', '', ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 			 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
 			 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced,
-			     hi = EXCLUDED.hi, source = EXCLUDED.source, size = EXCLUDED.size, updated_at = now()`,
-			kind, id, sidecar.Path, sidecar.Language, sidecar.Format, sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size); err != nil {
+			     hi = EXCLUDED.hi, source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10`,
+			kind, id, sidecar.Path, sidecar.Language, sidecar.Format, sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC()); err != nil {
 			return dbError("save subtitle sidecars", err)
 		}
 	}
@@ -334,15 +331,15 @@ func (s *Store) UpsertSidecar(ctx context.Context, sidecar Sidecar) error {
 	return nil
 }
 
-func upsertSidecar(ctx context.Context, tx pgx.Tx, sidecar Sidecar) error {
+func upsertSidecar(ctx context.Context, tx db.Tx, sidecar Sidecar) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 		 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
 		 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced,
-		     hi = EXCLUDED.hi, source = EXCLUDED.source, size = EXCLUDED.size, updated_at = now()`,
+		     hi = EXCLUDED.hi, source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10`,
 		sidecar.Kind, sidecar.VideoID, sidecar.Path, sidecar.Language, sidecar.Format,
-		sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size); err != nil {
+		sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC()); err != nil {
 		return dbError("save subtitle sidecar", err)
 	}
 	return nil
@@ -350,7 +347,7 @@ func upsertSidecar(ctx context.Context, tx pgx.Tx, sidecar Sidecar) error {
 
 func (s *Store) DeleteSidecar(ctx context.Context, kind, id, rel string) error {
 	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM subtitle_sidecars WHERE video_kind = $1 AND video_id = $2 AND rel_path = $3`, kind, id, rel)
+		`DELETE FROM subtitle_sidecars WHERE video_kind = ?1 AND video_id = ?2 AND rel_path = ?3`, kind, id, rel)
 	if err != nil {
 		return dbError("delete subtitle sidecar", err)
 	}
@@ -389,42 +386,33 @@ func (s *Store) ReplaceWanted(ctx context.Context, kind, id string, rows []Wante
 		return dbError("save wanted subtitles", err)
 	}
 	defer tx.Rollback(ctx)
-	type key struct {
-		language string
-		forced   bool
-		hi       bool
-	}
-	keys := make([]key, 0, len(rows))
+	keys := make([][]any, 0, len(rows))
 	for _, row := range rows {
-		keys = append(keys, key{row.Language, row.Forced, row.HI})
+		keys = append(keys, []any{row.Language, row.Forced, row.HI})
 	}
 	if len(keys) == 0 {
-		if _, err := tx.Exec(ctx, `DELETE FROM subtitle_wanted WHERE video_kind = $1 AND video_id = $2`, kind, id); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2`, kind, id); err != nil {
 			return dbError("save wanted subtitles", err)
 		}
 	} else {
-		languages := make([]string, 0, len(keys))
-		forced := make([]bool, 0, len(keys))
-		hi := make([]bool, 0, len(keys))
-		for _, k := range keys {
-			languages = append(languages, k.language)
-			forced = append(forced, k.forced)
-			hi = append(hi, k.hi)
+		encodedKeys, err := encode(keys)
+		if err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx,
-			`DELETE FROM subtitle_wanted WHERE video_kind = $1 AND video_id = $2
-			 AND NOT ((language, forced, hi) IN (SELECT * FROM unnest($3::text[], $4::bool[], $5::bool[])))`,
-			kind, id, languages, forced, hi); err != nil {
+			`DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2
+			 AND (language, forced, hi) NOT IN (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?3))`,
+			kind, id, string(encodedKeys)); err != nil {
 			return dbError("save wanted subtitles", err)
 		}
 	}
 	for _, row := range rows {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO subtitle_wanted (video_kind, video_id, language, forced, hi, status, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, now())
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
 			 ON CONFLICT (video_kind, video_id, language, forced, hi) DO UPDATE
-			 SET status = EXCLUDED.status, updated_at = now()`,
-			kind, id, row.Language, row.Forced, row.HI, row.Status); err != nil {
+			 SET status = EXCLUDED.status, updated_at = ?7`,
+			kind, id, row.Language, row.Forced, row.HI, row.Status, time.Now().UTC()); err != nil {
 			return dbError("save wanted subtitles", err)
 		}
 	}
@@ -439,9 +427,9 @@ func (s *Store) DueWanted(ctx context.Context, limit int) ([]Wanted, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT video_kind, video_id, language, forced, hi, status, attempts, last_attempt_at, next_attempt_at, error
 		 FROM subtitle_wanted
-		 WHERE status = 'wanted' AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+		 WHERE status = 'wanted' AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
 		 ORDER BY next_attempt_at NULLS FIRST, updated_at
-		 LIMIT $1`, limit)
+		 LIMIT ?1`, limit, time.Now().UTC())
 	if err != nil {
 		return nil, dbError("list due subtitles", err)
 	}
@@ -461,10 +449,10 @@ func (s *Store) DueWanted(ctx context.Context, limit int) ([]Wanted, error) {
 // MarkWantedAttempt records one search attempt with its next retry time.
 func (s *Store) MarkWantedAttempt(ctx context.Context, item Wanted, status, message string, next time.Time) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_wanted SET attempts = attempts + 1, last_attempt_at = now(), next_attempt_at = $6,
-		 status = $5, error = $7, updated_at = now()
-		 WHERE video_kind = $1 AND video_id = $2 AND language = $3 AND forced = $4 AND hi = $8`,
-		item.Kind, item.VideoID, item.Language, item.Forced, status, next, truncate(message, maxTextRunes), item.HI)
+		`UPDATE subtitle_wanted SET attempts = attempts + 1, last_attempt_at = ?9, next_attempt_at = ?6,
+		 status = ?5, error = ?7, updated_at = ?9
+		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?8`,
+		item.Kind, item.VideoID, item.Language, item.Forced, status, next.UTC(), truncate(message, maxTextRunes), item.HI, time.Now().UTC())
 	if err != nil {
 		return dbError("update wanted subtitles", err)
 	}
@@ -474,9 +462,9 @@ func (s *Store) MarkWantedAttempt(ctx context.Context, item Wanted, status, mess
 // SetWantedStatus updates one variant's status, for example after a successful download.
 func (s *Store) SetWantedStatus(ctx context.Context, kind, id, language string, forced, hi bool, status string) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_wanted SET status = $6, error = '', updated_at = now()
-		 WHERE video_kind = $1 AND video_id = $2 AND language = $3 AND forced = $4 AND hi = $5`,
-		kind, id, language, forced, hi, status)
+		`UPDATE subtitle_wanted SET status = ?6, error = '', updated_at = ?7
+		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5`,
+		kind, id, language, forced, hi, status, time.Now().UTC())
 	if err != nil {
 		return dbError("update wanted subtitles", err)
 	}
@@ -485,7 +473,7 @@ func (s *Store) SetWantedStatus(ctx context.Context, kind, id, language string, 
 
 func (s *Store) Event(ctx context.Context, entry HistoryEntry) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO subtitle_history (video_kind, video_id, action, language, message) VALUES ($1, $2, $3, $4, $5)`,
+		`INSERT INTO subtitle_history (video_kind, video_id, action, language, message) VALUES (?1, ?2, ?3, ?4, ?5)`,
 		entry.Kind, entry.VideoID, entry.Action, entry.Language, truncate(entry.Message, maxTextRunes))
 	if err != nil {
 		return dbError("save subtitle history", err)
@@ -500,10 +488,10 @@ func (s *Store) History(ctx context.Context, kind, id string, limit int) ([]Hist
 	query := `SELECT id, video_kind, video_id, action, language, message, created_at FROM subtitle_history`
 	args := []any{}
 	if kind != "" && id != "" {
-		query += ` WHERE video_kind = $1 AND video_id = $2`
+		query += ` WHERE video_kind = ?1 AND video_id = ?2`
 		args = append(args, kind, id)
 	} else if kind != "" {
-		query += ` WHERE video_kind = $1`
+		query += ` WHERE video_kind = ?1`
 		args = append(args, kind)
 	}
 	query += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT %d`, limit)
@@ -525,7 +513,7 @@ func (s *Store) History(ctx context.Context, kind, id string, limit int) ([]Hist
 
 func (s *Store) RecordFailure(ctx context.Context, kind, id, language, provider, message string) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO subtitle_failures (video_kind, video_id, language, provider, message) VALUES ($1, $2, $3, $4, $5)`,
+		`INSERT INTO subtitle_failures (video_kind, video_id, language, provider, message) VALUES (?1, ?2, ?3, ?4, ?5)`,
 		kind, id, language, provider, truncate(message, maxTextRunes))
 	if err != nil {
 		return dbError("save subtitle failure", err)
@@ -546,7 +534,7 @@ func (s *Store) CreateJob(ctx context.Context, job Job, payload []byte) (Job, er
 	}
 	if err := s.pool.QueryRow(ctx,
 		`INSERT INTO subtitle_jobs (id, video_kind, video_id, kind, language, status, detail, payload)
-		 VALUES ($1, $2, $3, $4, $5, 'queued', $6, $7::jsonb)
+		 VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7)
 		 RETURNING created_at, updated_at`,
 		job.ID, job.VideoKind, job.VideoID, job.Kind, job.Language, job.Detail, string(payload)).
 		Scan(&job.CreatedAt, &job.UpdatedAt); err != nil {
@@ -560,10 +548,10 @@ func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 	var job Job
 	err := s.pool.QueryRow(ctx,
 		`SELECT id, kind, video_kind, video_id, language, status, progress, detail, error, created_at, updated_at
-		 FROM subtitle_jobs WHERE id = $1`, id).
+		 FROM subtitle_jobs WHERE id = ?1`, id).
 		Scan(&job.ID, &job.Kind, &job.VideoKind, &job.VideoID, &job.Language, &job.Status,
 			&job.Progress, &job.Detail, &job.Error, &job.CreatedAt, &job.UpdatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
 	if err != nil {
@@ -574,7 +562,7 @@ func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 
 func (s *Store) JobPayload(ctx context.Context, id string, dst any) error {
 	var raw []byte
-	if err := s.pool.QueryRow(ctx, `SELECT payload FROM subtitle_jobs WHERE id = $1`, id).Scan(&raw); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT payload FROM subtitle_jobs WHERE id = ?1`, id).Scan(&raw); err != nil {
 		return dbError("load subtitle job payload", err)
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
@@ -612,8 +600,8 @@ func (s *Store) Jobs(ctx context.Context, limit int, activeOnly bool) ([]Job, er
 // StartJob marks a queued job running; false means it was cancelled or already claimed.
 func (s *Store) StartJob(ctx context.Context, id string) (bool, error) {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_jobs SET status = 'running', progress = 5, detail = '', error = '', updated_at = now()
-		 WHERE id = $1 AND status = 'queued'`, id)
+		`UPDATE subtitle_jobs SET status = 'running', progress = 5, detail = '', error = '', updated_at = ?2
+		 WHERE id = ?1 AND status = 'queued'`, id, time.Now().UTC())
 	if err != nil {
 		return false, dbError("start subtitle job", err)
 	}
@@ -622,8 +610,8 @@ func (s *Store) StartJob(ctx context.Context, id string) (bool, error) {
 
 func (s *Store) UpdateJob(ctx context.Context, id, status string, progress int, detail, jobError string) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_jobs SET status = $2, progress = $3, detail = $4, error = $5, updated_at = now() WHERE id = $1`,
-		id, status, progress, truncate(detail, maxTextRunes), truncate(jobError, maxTextRunes))
+		`UPDATE subtitle_jobs SET status = ?2, progress = ?3, detail = ?4, error = ?5, updated_at = ?6 WHERE id = ?1`,
+		id, status, progress, truncate(detail, maxTextRunes), truncate(jobError, maxTextRunes), time.Now().UTC())
 	if err != nil {
 		return dbError("update subtitle job", err)
 	}
@@ -633,8 +621,8 @@ func (s *Store) UpdateJob(ctx context.Context, id, status string, progress int, 
 // CancelJob marks a pending job cancelled so a queued job is never executed later.
 func (s *Store) CancelJob(ctx context.Context, id string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_jobs SET status = 'cancelled', detail = 'cancelled', updated_at = now()
-		 WHERE id = $1 AND status IN ('queued', 'running')`, id)
+		`UPDATE subtitle_jobs SET status = 'cancelled', detail = 'cancelled', updated_at = ?2
+		 WHERE id = ?1 AND status IN ('queued', 'running')`, id, time.Now().UTC())
 	if err != nil {
 		return dbError("cancel subtitle job", err)
 	}
@@ -650,8 +638,8 @@ func (s *Store) CancelJob(ctx context.Context, id string) error {
 // RecoverJobs requeues jobs left running by a previous process.
 func (s *Store) RecoverJobs(ctx context.Context) (int, error) {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_jobs SET status = 'queued', progress = 0, detail = 'requeued after restart', updated_at = now()
-		 WHERE status = 'running'`)
+		`UPDATE subtitle_jobs SET status = 'queued', progress = 0, detail = 'requeued after restart', updated_at = ?1
+		 WHERE status = 'running'`, time.Now().UTC())
 	if err != nil {
 		return 0, dbError("recover subtitle jobs", err)
 	}
@@ -667,7 +655,7 @@ func (s *Store) SaveOutput(ctx context.Context, output Output) (Output, error) {
 	}
 	if err := s.pool.QueryRow(ctx,
 		`INSERT INTO subtitle_outputs (id, job_id, video_kind, video_id, language, forced, hi, format, origin_path, target_path, payload, status, detail)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', $12)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'pending', ?12)
 		 RETURNING created_at`,
 		output.ID, output.JobID, output.VideoKind, output.VideoID, output.Language, output.Forced, output.HI,
 		output.Format, output.OriginPath, output.TargetPath, output.Payload, truncate(output.Detail, maxTextRunes)).Scan(&output.CreatedAt); err != nil {
@@ -681,11 +669,11 @@ func (s *Store) Output(ctx context.Context, id string) (Output, error) {
 	var output Output
 	err := s.pool.QueryRow(ctx,
 		`SELECT id, job_id, video_kind, video_id, language, forced, hi, format, origin_path, target_path, payload, status, detail, created_at, applied_at
-		 FROM subtitle_outputs WHERE id = $1`, id).
+		 FROM subtitle_outputs WHERE id = ?1`, id).
 		Scan(&output.ID, &output.JobID, &output.VideoKind, &output.VideoID, &output.Language, &output.Forced,
 			&output.HI, &output.Format, &output.OriginPath, &output.TargetPath, &output.Payload, &output.Status,
 			&output.Detail, &output.CreatedAt, &output.AppliedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Output{}, ErrNotFound
 	}
 	if err != nil {
@@ -699,7 +687,7 @@ func (s *Store) Outputs(ctx context.Context, kind, id string) ([]Output, error) 
 		 FROM subtitle_outputs WHERE status = 'pending'`
 	args := []any{}
 	if kind != "" && id != "" {
-		query += ` AND video_kind = $1 AND video_id = $2`
+		query += ` AND video_kind = ?1 AND video_id = ?2`
 		args = append(args, kind, id)
 	}
 	query += ` ORDER BY created_at DESC LIMIT 20`
@@ -723,7 +711,7 @@ func (s *Store) Outputs(ctx context.Context, kind, id string) ([]Output, error) 
 
 func (s *Store) MarkOutputApplied(ctx context.Context, id string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_outputs SET status = 'applied', applied_at = now() WHERE id = $1 AND status = 'pending'`, id)
+		`UPDATE subtitle_outputs SET status = 'applied', applied_at = ?2 WHERE id = ?1 AND status = 'pending'`, id, time.Now().UTC())
 	if err != nil {
 		return dbError("apply subtitle output", err)
 	}
@@ -734,7 +722,7 @@ func (s *Store) MarkOutputApplied(ctx context.Context, id string) error {
 }
 
 func (s *Store) DeleteOutput(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM subtitle_outputs WHERE id = $1`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM subtitle_outputs WHERE id = ?1`, id)
 	if err != nil {
 		return dbError("discard subtitle output", err)
 	}

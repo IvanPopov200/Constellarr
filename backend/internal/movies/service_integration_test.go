@@ -2,7 +2,6 @@ package movies_test
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,9 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -30,50 +27,22 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
-// testSchema creates an isolated schema so tests never touch real tables.
-func testSchema(t *testing.T) *pgxpool.Pool {
+// testSchema opens a disposable database so tests never touch real tables.
+func testSchema(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(ctx, filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("cannot open the test database: %v", err)
 	}
-	schema := "movies_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
 type testEnv struct {
 	service   *movies.Service
 	manager   *downloads.Manager
-	pool      *pgxpool.Pool
+	pool      *db.Pool
 	directory string
 	rootID    string
 }
@@ -165,7 +134,7 @@ func (e *testEnv) completedJob(t *testing.T, jobID, releaseID, title string, fil
 		t.Fatalf("encode output files: %v", err)
 	}
 	_, err = e.pool.Exec(context.Background(),
-		`INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES ($1, $2, $3, $4, 'completed', $5::jsonb)`,
+		`INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES (?1, ?2, ?3, ?4, 'completed', ?5)`,
 		jobID, releaseID, title, []byte("<nzb/>"), string(encoded))
 	if err != nil {
 		t.Fatalf("insert completed download: %v", err)
@@ -672,7 +641,7 @@ func TestMoveRestartRecoveryUsesJournalHash(t *testing.T) {
 	})
 	if _, err := env.pool.Exec(ctx,
 		`INSERT INTO download_library_files (job_id, name, root_path, path, size, sha256, ready)
-		 VALUES ('job-move', 'Recovered.Film.2017.1080p.mkv', $1, $2, $3, $4, false)`,
+		 VALUES ('job-move', 'Recovered.Film.2017.1080p.mkv', ?1, ?2, ?3, ?4, false)`,
 		env.rootPath(), destination, published.Size, hex.EncodeToString(digest[:])); err != nil {
 		t.Fatalf("insert journal row: %v", err)
 	}
@@ -703,7 +672,7 @@ func TestMoveRestartRecoveryUsesJournalHash(t *testing.T) {
 	})
 	if _, err := env.pool.Exec(ctx,
 		`INSERT INTO download_library_files (job_id, name, root_path, path, size, sha256, ready)
-		 VALUES ('job-mismatch', 'Mismatched.Film.2016.1080p.mkv', $1, $2, 15, $3, false)`,
+		 VALUES ('job-mismatch', 'Mismatched.Film.2016.1080p.mkv', ?1, ?2, 15, ?3, false)`,
 		env.rootPath(), badDestination, hex.EncodeToString(digest[:])); err != nil {
 		t.Fatalf("insert mismatched journal row: %v", err)
 	}

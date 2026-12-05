@@ -14,14 +14,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 var ErrNotConfigured = errors.New("ai: the AI provider is not configured")
 
 const (
-	configLock       int64 = 0x4149436F6E666967
 	defaultMaxTokens       = 700
 	maxMaxTokens           = 4096
 	maxModelRunes          = 128
@@ -336,15 +334,15 @@ type TestResult struct {
 
 // Service stores one write-only provider configuration and hands out clients on demand.
 type Service struct {
-	pool *pgxpool.Pool
+	pool *db.Pool
 }
 
-func New(ctx context.Context, pool *pgxpool.Pool) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("ai: a PostgreSQL pool is required")
+		return nil, errors.New("ai: a database pool is required")
 	}
 	var exists bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('discovery_ai_config') IS NOT NULL`).Scan(&exists); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discovery_ai_config')`).Scan(&exists); err != nil {
 		return nil, errors.New("ai: the configuration store is unavailable")
 	}
 	if !exists {
@@ -356,10 +354,10 @@ func New(ctx context.Context, pool *pgxpool.Pool) (*Service, error) {
 // GetConfig returns the stored configuration with the API key omitted.
 func (s *Service) GetConfig(ctx context.Context) (Config, error) {
 	cfg, err := s.stored(ctx)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, db.ErrNoRows) {
 		return Config{}, err
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		cfg = Config{MaxTokens: defaultMaxTokens, Temperature: 0.7}
 	}
 	return redacted(cfg), nil
@@ -381,11 +379,8 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 		return Config{}, errors.New("ai: the configuration could not be saved")
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, configLock); err != nil {
-		return Config{}, errors.New("ai: the configuration could not be saved")
-	}
 	current, err := readConfig(ctx, tx)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, db.ErrNoRows) {
 		return Config{}, errors.New("ai: the configuration could not be saved")
 	}
 	// A blank key keeps the stored secret, matching write-only credential updates elsewhere.
@@ -398,8 +393,8 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 		return Config{}, errors.New("ai: the configuration could not be saved")
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO discovery_ai_config (id, data, updated_at) VALUES (true, $1, now())
-		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, data); err != nil {
+		`INSERT INTO discovery_ai_config (id, data, updated_at) VALUES (true, ?1, ?2)
+		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?2`, string(data), time.Now().UTC()); err != nil {
 		return Config{}, errors.New("ai: the configuration could not be saved")
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -413,7 +408,7 @@ func (s *Service) stored(ctx context.Context) (Config, error) {
 }
 
 type querier interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	QueryRow(ctx context.Context, sql string, args ...any) db.Row
 }
 
 func readConfig(ctx context.Context, q querier) (Config, error) {
@@ -437,7 +432,7 @@ func redacted(cfg Config) Config {
 func (s *Service) client(ctx context.Context) (*Client, bool, error) {
 	cfg, err := s.stored(ctx)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, db.ErrNoRows) {
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -473,7 +468,7 @@ func (s *Service) ConfiguredClient(ctx context.Context) (*Client, bool, error) {
 func (s *Service) Secret(ctx context.Context) (Config, bool, error) {
 	cfg, err := s.stored(ctx)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, db.ErrNoRows) {
 			return Config{}, false, nil
 		}
 		return Config{}, false, err

@@ -5,32 +5,31 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 )
 
-func newTimestampEnv(t *testing.T) (*pgxpool.Pool, *music.Store) {
+func newTimestampEnv(t *testing.T) (*db.Pool, *music.Store) {
 	t.Helper()
 	env := newEnv(t, nil, "Muse", "Absolution")
 	return env.pool, env.service.Store
 }
 
-func canonicalArtistTimes(t *testing.T, pool *pgxpool.Pool, id string) (time.Time, time.Time) {
+func canonicalArtistTimes(t *testing.T, pool *db.Pool, id string) (time.Time, time.Time) {
 	t.Helper()
 	var added, updated time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT added_at, updated_at FROM music_artists WHERE id = $1`, id).Scan(&added, &updated); err != nil {
+		`SELECT added_at, updated_at FROM music_artists WHERE id = ?1`, id).Scan(&added, &updated); err != nil {
 		t.Fatalf("read artist columns: %v", err)
 	}
 	return added, updated
 }
 
-func canonicalAlbumTimes(t *testing.T, pool *pgxpool.Pool, id string) (time.Time, time.Time) {
+func canonicalAlbumTimes(t *testing.T, pool *db.Pool, id string) (time.Time, time.Time) {
 	t.Helper()
 	var added, updated time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT added_at, updated_at FROM music_albums WHERE id = $1`, id).Scan(&added, &updated); err != nil {
+		`SELECT added_at, updated_at FROM music_albums WHERE id = ?1`, id).Scan(&added, &updated); err != nil {
 		t.Fatalf("read album columns: %v", err)
 	}
 	return added, updated
@@ -113,10 +112,10 @@ func TestMusicStoreTimestampsMatchCanonicalColumns(t *testing.T) {
 	}
 
 	// A stale snapshot, like the ones already stored before the fix, must not win over the row.
-	if _, err := pool.Exec(ctx, `UPDATE music_artists SET data = data || '{"id":"ghost-artist","name":"Ghost","addedAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z"}'::jsonb WHERE id = 'artist-1'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE music_artists SET data = json_patch(data, '{"id":"ghost-artist","name":"Ghost","addedAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z"}') WHERE id = 'artist-1'`); err != nil {
 		t.Fatalf("tamper artist snapshot: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE music_albums SET data = data || '{"id":"ghost-album","artistId":"ghost-artist","title":"Ghost","addedAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z"}'::jsonb WHERE id = 'album-1'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE music_albums SET data = json_patch(data, '{"id":"ghost-album","artistId":"ghost-artist","title":"Ghost","addedAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z"}') WHERE id = 'album-1'`); err != nil {
 		t.Fatalf("tamper album snapshot: %v", err)
 	}
 	stale, err := store.Album(ctx, "album-1")
@@ -185,7 +184,7 @@ func TestMusicStoreAcquisitionStatusUsesCanonicalRow(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO downloads (id, release_id, title, nzb, status, files, media_type)
-		 VALUES ('job-1', 'rel-1', 'Muse - Absolution', '\x00'::bytea, 'completed', '[]', 'music')`); err != nil {
+		 VALUES ('job-1', 'rel-1', 'Muse - Absolution', X'00', 'completed', '[]', 'music')`); err != nil {
 		t.Fatalf("seed download: %v", err)
 	}
 	if err := store.SaveAcquisition(ctx, music.Acquisition{AlbumID: "album-1", JobID: "job-1", ReleaseID: "rel-1", Status: "queued"}); err != nil {

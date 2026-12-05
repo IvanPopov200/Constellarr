@@ -13,10 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -24,9 +21,6 @@ import (
 var errDatabase = errors.New("movies: database operation failed")
 
 const (
-	// Distinct cross-process advisory lock for movie configuration writes.
-	movieConfigLock int64 = 0x4D6F76696573436F
-
 	maxIDBytes      = 64
 	maxTitleRunes   = 512
 	maxTextRunes    = 1000
@@ -44,33 +38,23 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-type querier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
-	Begin(context.Context) (pgx.Tx, error)
-}
+type querier = db.Querier
 
 type Store struct {
-	pool           *pgxpool.Pool
-	operationSlots chan struct{}
+	pool *db.Pool
 }
 
-func NewStore(ctx context.Context, pool *pgxpool.Pool, defaults Config) (*Store, error) {
+func NewStore(ctx context.Context, pool *db.Pool, defaults Config) (*Store, error) {
 	if pool == nil {
-		return nil, errors.New("movies: a PostgreSQL pool is required")
+		return nil, errors.New("movies: a database pool is required")
 	}
 	if err := seed(ctx, pool, defaults); err != nil {
 		return nil, err
 	}
-	return &Store{pool: pool, operationSlots: make(chan struct{}, max(1, int(pool.Config().MaxConns-4)/2))}, nil
+	return &Store{pool: pool}, nil
 }
 
-func (s *Store) OperationSlots() chan struct{} {
-	return s.operationSlots
-}
-
-func seed(ctx context.Context, pool *pgxpool.Pool, defaults Config) error {
+func seed(ctx context.Context, pool *db.Pool, defaults Config) error {
 	defaults.RootFolders = normalizeRoots(defaults.RootFolders)
 	encoded, err := encode(defaults)
 	if err != nil {
@@ -82,7 +66,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, defaults Config) error {
 	}
 	defer tx.Rollback(ctx)
 	initialized, err := tx.Exec(ctx,
-		`INSERT INTO movie_config (id, data) VALUES (true, $1::jsonb) ON CONFLICT (id) DO NOTHING`,
+		`INSERT INTO movie_config (id, data) VALUES (true, ?1) ON CONFLICT (id) DO NOTHING`,
 		string(encoded))
 	if err != nil {
 		return dbError("initialize movies", err)
@@ -105,7 +89,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, defaults Config) error {
 			return err
 		}
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO movie_profiles (id, name, data) VALUES ($1, $2, $3::jsonb) ON CONFLICT DO NOTHING`,
+			`INSERT INTO movie_profiles (id, name, data) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING`,
 			profile.ID, profile.Name, string(encoded)); err != nil {
 			return dbError("initialize movies", err)
 		}
@@ -125,21 +109,15 @@ func encode(value any) ([]byte, error) {
 }
 
 func dbError(op string, cause error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(cause, &pgErr) {
-		return fmt.Errorf("movies: %s: database error %s: %w", op, pgErr.Code, errDatabase)
-	}
 	return fmt.Errorf("movies: %s: %w", op, errDatabase)
 }
 
 func uniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	return db.IsUnique(err)
 }
 
 func missingReference(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+	return db.IsForeignKey(err)
 }
 
 func truncate(value string, limit int) string {
@@ -292,7 +270,7 @@ func validateMovie(movie Movie) error {
 func validateReferences(ctx context.Context, q querier, profileID string, rootIDsToCheck []string) error {
 	if profileID != "" {
 		var exists bool
-		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movie_profiles WHERE id = $1)`, profileID).Scan(&exists); err != nil {
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movie_profiles WHERE id = ?1)`, profileID).Scan(&exists); err != nil {
 			return dbError("validate references", err)
 		}
 		if !exists {
@@ -317,7 +295,7 @@ func validateReferences(ctx context.Context, q querier, profileID string, rootID
 func savedRootIDs(ctx context.Context, q querier) (map[string]bool, error) {
 	var raw []byte
 	err := q.QueryRow(ctx, `SELECT data FROM movie_config WHERE id`).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return map[string]bool{}, nil
 	}
 	if err != nil {
@@ -357,8 +335,8 @@ func scanMovie(row rowScanner) (Movie, error) {
 }
 
 func movieByID(ctx context.Context, q querier, id string) (Movie, error) {
-	movie, err := scanMovie(q.QueryRow(ctx, `SELECT `+movieColumns+` FROM movies WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	movie, err := scanMovie(q.QueryRow(ctx, `SELECT `+movieColumns+` FROM movies WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Movie{}, ErrNotFound
 	}
 	if err != nil {
@@ -368,8 +346,8 @@ func movieByID(ctx context.Context, q querier, id string) (Movie, error) {
 }
 
 func movieByIMDb(ctx context.Context, q querier, imdbID string) (Movie, error) {
-	movie, err := scanMovie(q.QueryRow(ctx, `SELECT `+movieColumns+` FROM movies WHERE imdb_id = $1`, imdbID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	movie, err := scanMovie(q.QueryRow(ctx, `SELECT `+movieColumns+` FROM movies WHERE imdb_id = ?1`, imdbID))
+	if errors.Is(err, db.ErrNoRows) {
 		return Movie{}, ErrNotFound
 	}
 	if err != nil {
@@ -425,9 +403,9 @@ func patchMovie(ctx context.Context, q querier, id string, fields map[string]any
 		return Movie{}, err
 	}
 	movie, err := scanMovie(q.QueryRow(ctx,
-		`UPDATE movies SET data = data || $2::jsonb, updated_at = now() WHERE id = $1 RETURNING `+movieColumns,
-		id, string(body)))
-	if errors.Is(err, pgx.ErrNoRows) {
+		`UPDATE movies SET data = json_overlay(data, ?2), updated_at = ?3 WHERE id = ?1 RETURNING `+movieColumns,
+		id, string(body), time.Now().UTC()))
+	if errors.Is(err, db.ErrNoRows) {
 		return Movie{}, ErrNotFound
 	}
 	if err != nil {
@@ -471,10 +449,10 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 	defer tx.Rollback(ctx)
 	if imdbID != "" {
 		var existingID string
-		switch err := tx.QueryRow(ctx, `SELECT id FROM movies WHERE imdb_id = $1`, imdbID).Scan(&existingID); {
+		switch err := tx.QueryRow(ctx, `SELECT id FROM movies WHERE imdb_id = ?1`, imdbID).Scan(&existingID); {
 		case err == nil && existingID != movie.ID:
 			return movieByID(ctx, tx, existingID)
-		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		case err != nil && !errors.Is(err, db.ErrNoRows):
 			return Movie{}, dbError("save movie", err)
 		}
 	}
@@ -495,14 +473,14 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 	}
 	var storedAdded time.Time
 	var storedIMDb string
-	switch err := tx.QueryRow(ctx, `SELECT added_at, coalesce(imdb_id, '') FROM movies WHERE id = $1`, movie.ID).Scan(&storedAdded, &storedIMDb); {
+	switch err := tx.QueryRow(ctx, `SELECT added_at, coalesce(imdb_id, '') FROM movies WHERE id = ?1`, movie.ID).Scan(&storedAdded, &storedIMDb); {
 	case err == nil:
 		movie.AddedAt = storedAdded
 		// An update without an identity keeps the stored IMDb ID.
 		if imdbID == "" && storedIMDb != "" {
 			imdbID, movie.Metadata.IMDbID = storedIMDb, storedIMDb
 		}
-	case !errors.Is(err, pgx.ErrNoRows):
+	case !errors.Is(err, db.ErrNoRows):
 		return Movie{}, dbError("save movie", err)
 	}
 	movie.UpdatedAt = now
@@ -512,7 +490,7 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 	}
 	stored, err := scanMovie(tx.QueryRow(ctx,
 		`INSERT INTO movies (id, imdb_id, data, added_at, updated_at)
-		 VALUES ($1, nullif($2, ''), $3::jsonb, $4, $5)
+		 VALUES (?1, nullif(?2, ''), ?3, ?4, ?5)
 		 ON CONFLICT (id) DO UPDATE SET imdb_id = EXCLUDED.imdb_id, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at RETURNING `+movieColumns,
 		movie.ID, imdbID, string(encoded), movie.AddedAt, movie.UpdatedAt))
 	if err != nil {
@@ -531,7 +509,7 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 }
 
 func (s *Store) Delete(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM movies WHERE id = $1`, strings.TrimSpace(id))
+	tag, err := s.pool.Exec(ctx, `DELETE FROM movies WHERE id = ?1`, strings.TrimSpace(id))
 	if err != nil {
 		return dbError("delete movie", err)
 	}
@@ -568,7 +546,7 @@ func scanProfile(row rowScanner) (quality.Profile, error) {
 }
 
 func (s *Store) Profiles(ctx context.Context) ([]quality.Profile, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+profileColumns+` FROM movie_profiles ORDER BY lower(name), id`)
+	rows, err := s.pool.Query(ctx, `SELECT `+profileColumns+` FROM movie_profiles ORDER BY unicode_lower(name), id`)
 	if err != nil {
 		return nil, dbError("list profiles", err)
 	}
@@ -588,8 +566,8 @@ func (s *Store) Profiles(ctx context.Context) ([]quality.Profile, error) {
 }
 
 func (s *Store) Profile(ctx context.Context, id string) (quality.Profile, error) {
-	profile, err := scanProfile(s.pool.QueryRow(ctx, `SELECT `+profileColumns+` FROM movie_profiles WHERE id = $1`, strings.TrimSpace(id)))
-	if errors.Is(err, pgx.ErrNoRows) {
+	profile, err := scanProfile(s.pool.QueryRow(ctx, `SELECT `+profileColumns+` FROM movie_profiles WHERE id = ?1`, strings.TrimSpace(id)))
+	if errors.Is(err, db.ErrNoRows) {
 		return quality.Profile{}, ErrNotFound
 	}
 	if err != nil {
@@ -620,16 +598,16 @@ func (s *Store) SaveProfile(ctx context.Context, profile quality.Profile) (quali
 	}
 	defer tx.Rollback(ctx)
 	var existingID string
-	switch err := tx.QueryRow(ctx, `SELECT id FROM movie_profiles WHERE name = $1`, profile.Name).Scan(&existingID); {
+	switch err := tx.QueryRow(ctx, `SELECT id FROM movie_profiles WHERE name = ?1`, profile.Name).Scan(&existingID); {
 	case err == nil && existingID != profile.ID:
 		return quality.Profile{}, ErrConflict
-	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+	case err != nil && !errors.Is(err, db.ErrNoRows):
 		return quality.Profile{}, dbError("save profile", err)
 	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO movie_profiles (id, name, data, updated_at) VALUES ($1, $2, $3::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, data = EXCLUDED.data, updated_at = now()`,
-		profile.ID, profile.Name, string(encoded))
+		`INSERT INTO movie_profiles (id, name, data, updated_at) VALUES (?1, ?2, ?3, ?4)
+		 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, data = EXCLUDED.data, updated_at = ?4`,
+		profile.ID, profile.Name, string(encoded), time.Now().UTC())
 	if err != nil {
 		if uniqueViolation(err) {
 			return quality.Profile{}, ErrConflict
@@ -651,10 +629,10 @@ func (s *Store) SaveProfile(ctx context.Context, profile quality.Profile) (quali
 func (s *Store) DeleteProfile(ctx context.Context, id string) error {
 	id = strings.TrimSpace(id)
 	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM movie_profiles WHERE id = $1
-		 AND NOT EXISTS (SELECT 1 FROM movies WHERE data->>'profileId' = $1)
-		 AND NOT EXISTS (SELECT 1 FROM tv_series WHERE profile_id = $1)
-		 AND NOT EXISTS (SELECT 1 FROM movie_watchlists WHERE data->>'profileId' = $1)`, id)
+		`DELETE FROM movie_profiles WHERE id = ?1
+		 AND NOT EXISTS (SELECT 1 FROM movies WHERE data->>'profileId' = ?1)
+		 AND NOT EXISTS (SELECT 1 FROM tv_series WHERE profile_id = ?1)
+		 AND NOT EXISTS (SELECT 1 FROM movie_watchlists WHERE data->>'profileId' = ?1)`, id)
 	if err != nil {
 		return dbError("delete profile", err)
 	}
@@ -662,7 +640,7 @@ func (s *Store) DeleteProfile(ctx context.Context, id string) error {
 		return nil
 	}
 	var exists bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movie_profiles WHERE id = $1)`, id).Scan(&exists); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movie_profiles WHERE id = ?1)`, id).Scan(&exists); err != nil {
 		return dbError("delete profile", err)
 	}
 	if exists {
@@ -674,7 +652,7 @@ func (s *Store) DeleteProfile(ctx context.Context, id string) error {
 func loadConfig(ctx context.Context, q querier) (Config, error) {
 	var raw []byte
 	err := q.QueryRow(ctx, `SELECT data FROM movie_config WHERE id`).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Config{}, ErrNotFound
 	}
 	if err != nil {
@@ -708,9 +686,6 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 		return Config{}, dbError("save movie config", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, movieConfigLock); err != nil {
-		return Config{}, dbError("save movie config", err)
-	}
 	current, err := loadConfig(ctx, tx)
 	if errors.Is(err, ErrNotFound) {
 		current = Config{}
@@ -745,8 +720,8 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 		return Config{}, err
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO movie_config (id, data, updated_at) VALUES (true, $1::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, string(encoded)); err != nil {
+		`INSERT INTO movie_config (id, data, updated_at) VALUES (true, ?1, ?2)
+		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?2`, string(encoded), time.Now().UTC()); err != nil {
 		return Config{}, dbError("save movie config", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -949,14 +924,14 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	}
 	defer tx.Rollback(ctx)
 	var mediaType string
-	if err := tx.QueryRow(ctx, `SELECT media_type FROM downloads WHERE id=$1 FOR UPDATE`, acquisition.JobID).Scan(&mediaType); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT media_type FROM downloads WHERE id=?1`, acquisition.JobID).Scan(&mediaType); err != nil {
+		if errors.Is(err, db.ErrNoRows) {
 			return ErrNotFound
 		}
 		return dbError("claim movie download", err)
 	}
 	var tvOwned bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tv_acquisitions WHERE job_id=$1)`, acquisition.JobID).Scan(&tvOwned); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tv_acquisitions WHERE job_id=?1)`, acquisition.JobID).Scan(&tvOwned); err != nil {
 		return dbError("claim movie download", err)
 	}
 	if tvOwned || mediaType == "tv" {
@@ -964,11 +939,11 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	}
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO movie_acquisitions (movie_id, job_id, release, status, error, updated_at)
-		 VALUES ($1, $2, $3::jsonb, $4, $5, now())
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 		 ON CONFLICT (job_id) DO UPDATE SET release = EXCLUDED.release, status = EXCLUDED.status,
-		 error = EXCLUDED.error, updated_at = now()
+		 error = EXCLUDED.error, updated_at = ?6
 		 WHERE movie_acquisitions.movie_id = EXCLUDED.movie_id`,
-		acquisition.MovieID, acquisition.JobID, string(release), acquisition.Status, acquisition.Error)
+		acquisition.MovieID, acquisition.JobID, string(release), acquisition.Status, acquisition.Error, time.Now().UTC())
 	if err != nil {
 		if missingReference(err) {
 			return fmt.Errorf("%w: acquisition movie or download does not exist", ErrNotFound)
@@ -987,21 +962,21 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 // History returns one movie's events, or the newest events across all movies for a blank ID.
 func (s *Store) History(ctx context.Context, movieID string) ([]History, error) {
 	movieID = strings.TrimSpace(movieID)
-	query := `SELECT id, movie_id, type, message, created_at FROM movie_history ORDER BY id DESC LIMIT $1`
+	query := `SELECT id, movie_id, type, message, created_at FROM movie_history ORDER BY id DESC LIMIT ?1`
 	args := []any{historyLimit}
 	if movieID != "" {
 		if !validID(movieID) {
 			return nil, ErrNotFound
 		}
 		var exists bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movies WHERE id = $1)`, movieID).Scan(&exists); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movies WHERE id = ?1)`, movieID).Scan(&exists); err != nil {
 			return nil, dbError("load movie history", err)
 		}
 		if !exists {
 			return nil, ErrNotFound
 		}
 		query = `SELECT id, movie_id, type, message, created_at FROM movie_history
-		 WHERE movie_id = $1 ORDER BY id DESC LIMIT $2`
+		 WHERE movie_id = ?1 ORDER BY id DESC LIMIT ?2`
 		args = []any{movieID, historyLimit}
 	}
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -1029,7 +1004,7 @@ func (s *Store) Event(ctx context.Context, movieID, kind, message string) error 
 	if !validID(movieID) || kind == "" || utf8.RuneCountInString(kind) > maxIDBytes {
 		return fmt.Errorf("%w: movie ID and event type are required", ErrInvalid)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO movie_history (movie_id, type, message) VALUES ($1, $2, $3)`,
+	_, err := s.pool.Exec(ctx, `INSERT INTO movie_history (movie_id, type, message) VALUES (?1, ?2, ?3)`,
 		movieID, kind, truncate(message, maxTextRunes))
 	if err != nil {
 		if missingReference(err) {
@@ -1047,7 +1022,7 @@ func (s *Store) Block(ctx context.Context, movieID, releaseID string) error {
 		return fmt.Errorf("%w: a movie and release are required", ErrInvalid)
 	}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO movie_blocklist (movie_id, release_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, movieID, releaseID)
+		`INSERT INTO movie_blocklist (movie_id, release_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING`, movieID, releaseID)
 	if err != nil {
 		if missingReference(err) {
 			return fmt.Errorf("%w: movie does not exist", ErrNotFound)
@@ -1065,7 +1040,7 @@ func (s *Store) Blocked(ctx context.Context, movieID, releaseID string) (bool, e
 	}
 	var blocked bool
 	if err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM movie_blocklist WHERE movie_id = $1 AND release_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM movie_blocklist WHERE movie_id = ?1 AND release_id = ?2)`,
 		movieID, releaseID).Scan(&blocked); err != nil {
 		return false, dbError("load blocked release", err)
 	}
@@ -1078,7 +1053,7 @@ func (s *Store) Unblock(ctx context.Context, movieID, releaseID string) error {
 	if !validID(movieID) || releaseID == "" || len(releaseID) > maxReleaseBytes {
 		return fmt.Errorf("%w: a movie and release are required", ErrInvalid)
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM movie_blocklist WHERE movie_id = $1 AND release_id = $2`, movieID, releaseID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM movie_blocklist WHERE movie_id = ?1 AND release_id = ?2`, movieID, releaseID)
 	if err != nil {
 		return dbError("unblock release", err)
 	}
@@ -1179,8 +1154,8 @@ func (s *Store) SaveWatchlist(ctx context.Context, list Watchlist) (Watchlist, e
 		return Watchlist{}, err
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO movie_watchlists (id, data, updated_at) VALUES ($1, $2::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, list.ID, string(encoded)); err != nil {
+		`INSERT INTO movie_watchlists (id, data, updated_at) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?3`, list.ID, string(encoded), time.Now().UTC()); err != nil {
 		return Watchlist{}, dbError("save watchlist", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1193,7 +1168,7 @@ func (s *Store) SaveWatchlist(ctx context.Context, list Watchlist) (Watchlist, e
 }
 
 func (s *Store) DeleteWatchlist(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM movie_watchlists WHERE id = $1`, strings.TrimSpace(id))
+	tag, err := s.pool.Exec(ctx, `DELETE FROM movie_watchlists WHERE id = ?1`, strings.TrimSpace(id))
 	if err != nil {
 		return dbError("delete watchlist", err)
 	}

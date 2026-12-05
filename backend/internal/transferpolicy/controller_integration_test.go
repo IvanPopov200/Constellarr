@@ -2,94 +2,38 @@ package transferpolicy_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
 )
 
-// testSchema creates an isolated schema so policy tests never touch real tables.
-func testSchema(t *testing.T) *pgxpool.Pool {
+// testSchema opens a fresh, migrated database file for one test.
+func testSchema(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open the test database: %v", err)
 	}
-	schema := "transferpolicy_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
+	t.Cleanup(pool.Close)
+	if _, err := downloads.Migrate(context.Background(), pool); err != nil {
+		t.Fatalf("migrate the test database: %v", err)
 	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	config.ConnConfig.RuntimeParams["application_name"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
 	return pool
 }
 
-// applyMigrations mirrors the shared downloads migration runner from the test side.
-func applyMigrations(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join("..", "downloads", "migrations", "*.sql"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("cannot find the shared migrations: %v", err)
-	}
-	sort.Strings(paths)
-	ctx := context.Background()
-	if _, err := pool.Exec(ctx,
-		`CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		t.Fatalf("cannot create schema_migrations: %v", err)
-	}
-	for _, path := range paths {
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("cannot read migration %s: %v", filepath.Base(path), err)
-		}
-		if _, err := pool.Exec(ctx, string(body)); err != nil {
-			t.Fatalf("cannot apply migration %s: %v", filepath.Base(path), err)
-		}
-	}
-}
-
 // testController applies the shared downloads migrations and returns a controller over them.
-func testController(t *testing.T) (*transferpolicy.Controller, *pgxpool.Pool) {
+func testController(t *testing.T) (*transferpolicy.Controller, *db.Pool) {
 	t.Helper()
 	pool := testSchema(t)
-	applyMigrations(t, pool)
 	controller, err := transferpolicy.New(context.Background(), pool)
 	if err != nil {
 		t.Fatalf("transferpolicy.New: %v", err)
@@ -365,7 +309,11 @@ func TestControllerRunBlocksUntilCancelled(t *testing.T) {
 }
 
 func TestNewRequiresMigrations(t *testing.T) {
-	pool := testSchema(t)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "empty.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
 	if _, err := transferpolicy.New(context.Background(), pool); err == nil {
 		t.Fatal("New without the policy table: want a clear error")
 	}
