@@ -34,12 +34,12 @@ const descriptions: Record<FreshStep, string> = {
   indexer: 'Add the Newznab address and API key from your indexer account so Constellarr can find NZBs.',
   server: 'Add the NNTP server from your Usenet provider. Constellarr downloads articles from it directly.',
   folders: 'Choose where completed movies, TV and music belong. Constellarr organizes accepted downloads into these folders.',
-  review: 'Check your sources, connection tests and folders. Everything stays editable in Settings once the guide is done.',
+  review: 'Check your sources and folders. Everything stays editable in Settings once the guide is done.',
 }
 
 const needs: Partial<Record<FreshStep, ReactNode>> = {
   torrent: 'Public indexers need no account. Private trackers ask for the username and password you sign in with. For Prowlarr or Jackett, copy the per-indexer Torznab URL and API key.',
-  indexer: 'From your indexer account: the Newznab API URL and API key. Add the row, then test it before continuing.',
+  indexer: 'From your indexer account: the Newznab API URL and API key. Add the row; testing it before continuing is recommended, not required.',
   server: 'From your Usenet provider: host, port, username, password and your plan’s connection limit. TLS uses port 563.',
   folders: 'Use paths as the Constellarr server or container sees them, such as /data/movies in Docker. Keep downloads and libraries on one mount so imports hard-link instead of copying.',
 }
@@ -83,6 +83,8 @@ function SetupGuide({ state, onSaved }: { state: Onboarding; onSaved: (state: On
     try {
       const updated = await saveOnboarding(step, methods)
       onSaved(updated)
+      // Only the fresh Review finish saves sources and folders; "Set up later" reaches complete without them.
+      if (step === 'complete' && state.step === 'review') toast('Setup complete. Your sources and folders are saved.', { tone: 'success' })
       const hash = step === 'complete' ? '#overview' : step === 'migration' ? '#migration' : '#setup'
       if (window.location.hash !== hash) window.location.assign(hash)
     } catch (cause) {
@@ -161,7 +163,7 @@ function Welcome({ complete, methods, busy, error, save }: { complete: boolean; 
             {[
               ['Download sources', 'Torrent, Usenet, or both'],
               ['Library folders', 'Where finished media is organized'],
-              ['Review', 'Check sources, tests and folders'],
+              ['Review', 'Check sources and folders'],
             ].map(([label, detail], index) => (
               <li key={label} className="flex gap-2.5 text-[13px] leading-relaxed">
                 <span className="figures mt-px w-3 shrink-0 text-faint-foreground">{index + 1}</span>
@@ -224,7 +226,6 @@ function FreshSetup({ step, methods, save, busy, error }: { step: FreshStep; met
         for (const { resource } of folders) await resource.commit(['rootFolders'])
       }
       await save(target)
-      if (step === 'review' && target === 'complete') toast('Setup complete. Your sources and folders are saved.', { tone: 'success' })
     } catch (cause) {
       setSaveError(errorMessage(cause))
     } finally {

@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from 'react'
-import { CheckIcon } from 'lucide-react'
+import { CheckIcon, ChevronLeftIcon } from 'lucide-react'
 import { BrandMark } from '@/components/brand-mark'
+import { Button } from '@/components/ui/button'
 import { cn } from 'cn'
 
 export type SetupStop = {
@@ -42,8 +43,10 @@ export function SetupHeading({ title, description, headingRef }: { title: ReactN
 }
 
 // Orientation for a setup path: named stops on desktop, a counted progress line on phones.
+// A compact phone rail loses the tappable stops, so it offers the previous reachable one as a way back.
 export function SetupRail({ stops, label = 'Setup steps', heading = 'Steps', note }: { stops: SetupStop[]; label?: string; heading?: string; note?: ReactNode }) {
   const current = Math.max(0, stops.findIndex(stop => stop.state === 'current'))
+  const previous = stops.slice(0, current).reverse().find(stop => stop.onSelect)
   return (
     <>
       <div className="lg:hidden">
@@ -54,6 +57,11 @@ export function SetupRail({ stops, label = 'Setup steps', heading = 'Steps', not
         <ol aria-hidden="true" className="mt-2 flex gap-1">
           {stops.map(stop => <li key={stop.key} className={cn('h-1 flex-1 rounded-full', stop.state === 'upcoming' ? 'bg-muted' : stop.state === 'current' ? 'bg-foreground' : 'bg-foreground/35')} />)}
         </ol>
+        {previous?.onSelect && (
+          <Button variant="ghost" size="sm" className="mt-2 -ml-3" onClick={previous.onSelect}>
+            <ChevronLeftIcon data-icon="inline-start" />Back to {previous.label}
+          </Button>
+        )}
         {note && <div className="mt-3 text-xs leading-relaxed text-faint-foreground">{note}</div>}
       </div>
       <nav aria-label={label} className="hidden lg:block">
