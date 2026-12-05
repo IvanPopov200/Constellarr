@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react'
+import { XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { DialogShell } from '@/components/ui/dialog'
 import { Poster } from '@/components/ui/poster'
@@ -41,4 +42,19 @@ export function Thumb({ movie, className }: { movie: Movie; className?: string }
 
 export function PosterThumb({ src, title, className }: { src?: string | null; title: string; className?: string }) {
   return <Poster src={src} title={title} kind="movie" width={36} className={cn('aspect-[2/3] w-9 shrink-0 rounded-[5px] ring-1 ring-foreground/[0.06]', className)} />
+}
+
+// One active filter, removed with a tap; movies and TV show what is filtered even while the filter panel is closed.
+export function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label={`Remove filter ${label}`}
+      className="inline-flex h-7 items-center gap-1 rounded-full bg-foreground/[0.07] pr-2 pl-3 text-foreground/90 transition-colors outline-none hover:bg-foreground/[0.12] focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-9"
+    >
+      {label}
+      <XIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+    </button>
+  )
 }

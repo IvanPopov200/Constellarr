@@ -186,10 +186,11 @@ export function seriesNeedsAttention(series: Series) {
 export type WantedGroup = { series: Series; episodes: Episode[] }
 
 // Wanted episodes grouped by series, newest air date first within a group and across groups.
+// A cached detail load must not outvote a summary that now says nothing is wanted.
 export function wantedGroups(series: Series[], details: Record<string, Series>, monitored: boolean): WantedGroup[] {
   const groups: WantedGroup[] = []
   for (const item of series) {
-    if (item.monitored !== monitored) continue
+    if (item.monitored !== monitored || (monitored && !seriesNeedsAttention(item))) continue
     const episodes = (details[item.id]?.episodes ?? []).filter(
       (episode) => isWanted(episode) && (!monitored || episode.monitored),
     )
