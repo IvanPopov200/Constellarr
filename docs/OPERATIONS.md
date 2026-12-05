@@ -172,8 +172,9 @@ the SQLite library version, and the included and excluded data lists shown in th
   expected tables, schema version) are validated before the archive is stored. The
   stored manifest is relabelled with origin `imported`, whatever origin the archive had.
 - `GET|PUT /api/v1/operations/backups/config` — schedule (enabled, interval hours) and
-  retention (backup count). Retention prunes the oldest automatic and manual backups;
-  rollback copies and imported archives are never pruned automatically.
+  retention (backup count). Retention prunes the oldest scheduled and manual SQLite
+  backups. PostgreSQL backups, rollback copies and imported archives stay available
+  until an administrator deletes them.
 
 Backups made by the PostgreSQL releases (format version 1, a custom-format `pg_dump`)
 still list and download, so nothing already on disk is lost, but they cannot be imported

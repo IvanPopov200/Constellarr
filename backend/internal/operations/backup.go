@@ -421,7 +421,6 @@ func (s *Service) lastBackupAt(origin string) (time.Time, error) {
 	return time.Time{}, nil
 }
 
-// pruneBackups keeps the newest automatic and manual backups; rollback copies are never pruned.
 func (s *Service) pruneBackups(ctx context.Context) {
 	config := s.backupConfigSnapshot()
 	backups, err := s.ListBackups(ctx)
@@ -430,7 +429,7 @@ func (s *Service) pruneBackups(ctx context.Context) {
 	}
 	kept := 0
 	for _, backup := range backups {
-		if backup.Origin != "manual" && backup.Origin != "scheduled" {
+		if backup.FormatVersion != backupFormatVersion || (backup.Origin != "manual" && backup.Origin != "scheduled") {
 			continue
 		}
 		kept++

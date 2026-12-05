@@ -278,7 +278,7 @@ func TestRestoreRefusesNewerSchemaVersion(t *testing.T) {
 	}
 }
 
-func TestRetentionPrunesManualBackupsButKeepsRollbackCopies(t *testing.T) {
+func TestRetentionPreservesPostgresAndRollbackBackups(t *testing.T) {
 	pool := testPool(t, true)
 	service := newTestService(t, pool, Options{DataDir: t.TempDir()})
 	ctx := context.Background()
@@ -298,6 +298,9 @@ func TestRetentionPrunesManualBackupsButKeepsRollbackCopies(t *testing.T) {
 		value, database, files := testManifest(entry.id, 12)
 		value.Origin = "manual"
 		value.CreatedAt = entry.created
+		if entry.id == manual[0].id {
+			value.FormatVersion = postgresFormatVersion
+		}
 		writeBackupDir(t, service.backupDir(entry.id), value, database, files)
 	}
 	rollback, rollbackDatabase, rollbackFiles := testManifest("20260101T000000Z-00000004", 12)
@@ -314,7 +317,7 @@ func TestRetentionPrunesManualBackupsButKeepsRollbackCopies(t *testing.T) {
 	for _, backup := range remaining {
 		kept[backup.ID] = true
 	}
-	if !kept["20260101T000000Z-00000003"] || !kept[rollback.ID] || len(remaining) != 2 {
+	if !kept[manual[0].id] || !kept[manual[2].id] || !kept[rollback.ID] || len(remaining) != 3 {
 		t.Fatalf("retention kept the wrong backups: %+v", remaining)
 	}
 }
