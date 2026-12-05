@@ -51,9 +51,15 @@ const (
 	persistTimeout    = 3 * time.Second
 )
 
+// Advisory locks are database-wide, so the schema is part of the key to keep unrelated schemas independent.
+const (
+	coordinatorLockSQL   = `SELECT pg_try_advisory_lock(hashtextextended(current_schema() || ':' || $1, 0) & 9223372036854775807)`
+	coordinatorUnlockSQL = `SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':' || $1, 0) & 9223372036854775807)`
+)
+
 const lockHeldSQL = `SELECT EXISTS (
 	SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = $1
-	AND ((classid::bigint << 32) | objid::bigint) = $2)`
+	AND ((classid::bigint << 32) | objid::bigint) = (hashtextextended(current_schema() || ':' || $2, 0) & 9223372036854775807))`
 
 type OutputFile struct {
 	Name string `json:"name"`
@@ -417,7 +423,7 @@ func (m *Manager) coordinationLock(ctx context.Context) (*pgxpool.Conn, error) {
 		if err == nil {
 			probeCtx, probeCancel := context.WithTimeout(ctx, probeTimeout)
 			var locked bool
-			err = conn.QueryRow(probeCtx, "SELECT pg_try_advisory_lock($1)", coordinatorLock).Scan(&locked)
+			err = conn.QueryRow(probeCtx, coordinatorLockSQL, coordinatorLockName).Scan(&locked)
 			probeCancel()
 			if err == nil && locked {
 				return conn, nil
@@ -463,7 +469,7 @@ func (s *lockSession) watch() {
 		case <-ticker.C:
 			probeCtx, cancel := context.WithTimeout(s.ctx, probeTimeout)
 			var held bool
-			err := s.manager.pool.QueryRow(probeCtx, lockHeldSQL, s.pid, coordinatorLock).Scan(&held)
+			err := s.manager.pool.QueryRow(probeCtx, lockHeldSQL, s.pid, coordinatorLockName).Scan(&held)
 			cancel()
 			if err != nil || !held {
 				s.fail()
@@ -489,7 +495,7 @@ func (s *lockSession) close() {
 		_ = raw.Close(ctx)
 		return
 	}
-	_, _ = s.conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", coordinatorLock)
+	_, _ = s.conn.Exec(ctx, coordinatorUnlockSQL, coordinatorLockName)
 	s.conn.Release()
 }
 

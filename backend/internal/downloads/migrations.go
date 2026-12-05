@@ -15,11 +15,13 @@ import (
 )
 
 const (
-	// Distinct advisory lock keys; the migration lock is transaction-scoped.
-	migrationLock   int64 = 0x436F6E7374656C6C
-	coordinatorLock int64 = migrationLock + 1
-	settingsLock    int64 = migrationLock + 2
+	// Distinct advisory lock keys; the migration and settings locks are transaction-scoped.
+	migrationLock int64 = 0x436F6E7374656C6C
+	settingsLock  int64 = migrationLock + 2
 )
+
+// The coordinator lock is schema-scoped because each worker holds it for its lifetime.
+const coordinatorLockName = "downloads-coordinator"
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
