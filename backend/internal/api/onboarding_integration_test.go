@@ -34,19 +34,27 @@ func TestOnboardingResumesAfterRestart(t *testing.T) {
 	}
 }
 
+// Converted installations arrive with completed setup; restarts and repeated migrations must keep it.
 func TestExistingAdministratorKeepsDashboardAfterUpgrade(t *testing.T) {
 	pool := testSchema(t)
 	cfg := downloads.Config{Directory: t.TempDir()}
 	settingsManager(t, pool, cfg)
-	_, err := pool.Exec(t.Context(), `DROP TABLE onboarding;
-		DELETE FROM schema_migrations WHERE version = 31;
-		INSERT INTO auth_users (id, name, name_key, password_hash) VALUES ('admin', 'Admin', 'admin', 'fixture')`)
+	var step string
+	if err := pool.QueryRow(t.Context(), "SELECT step FROM onboarding WHERE id").Scan(&step); err != nil || step != "" {
+		t.Fatalf("fresh setup step = %q, %v", step, err)
+	}
+	_, err := pool.Exec(t.Context(), `INSERT INTO auth_users (id, name, name_key, password_hash) VALUES ('admin', 'Admin', 'admin', 'fixture');
+		UPDATE onboarding SET step = 'complete', methods = '["usenet","torrent"]' WHERE id`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	settingsManager(t, pool, cfg)
-	var step string
-	if err := pool.QueryRow(t.Context(), "SELECT step FROM onboarding WHERE id").Scan(&step); err != nil || step != "complete" {
-		t.Fatalf("setup step after upgrade = %q, %v", step, err)
+	status, raw := request(t, api.New(pool), http.MethodGet, "/api/v1/onboarding", "", nil)
+	var resumed struct {
+		Step    string
+		Methods []string
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &resumed) != nil || resumed.Step != "complete" || !slices.Equal(resumed.Methods, []string{"usenet", "torrent"}) {
+		t.Fatalf("setup after restart = %d %s", status, raw)
 	}
 }

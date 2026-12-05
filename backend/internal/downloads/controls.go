@@ -163,22 +163,19 @@ func (m *Manager) holdActive() {
 	}
 }
 
-// watchPolicy stops running jobs as soon as the resolved policy pauses them.
+// watchPolicy stops running jobs whenever the resolved policy pauses them, including a pause that landed before it started.
 func (m *Manager) watchPolicy(ctx context.Context) {
 	ticker := time.NewTicker(policyPoll)
 	defer ticker.Stop()
-	allowed := m.policy.Allowed()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			m.recheckSpace(ctx)
-			current := m.policy.Allowed()
-			if allowed && !current {
+			if !m.policy.Allowed() {
 				m.holdActive()
 			}
-			allowed = current
 		}
 	}
 }

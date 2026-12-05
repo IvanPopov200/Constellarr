@@ -1,7 +1,6 @@
 package discovery
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -130,7 +129,7 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 	// A title removed and added again has a new library ID; follow it so delivery keeps being tracked.
 	if delivery.Phase == PhaseRemoved {
 		if libraryID, ok := s.libraryIdentity(ctx, request.MediaType, request.ProviderID); ok && libraryID != request.LibraryID {
-			if _, err := s.pool.Exec(ctx, `UPDATE discovery_requests SET library_id = $2 WHERE id = $1`, id, libraryID); err != nil {
+			if _, err := s.pool.Exec(ctx, `UPDATE discovery_requests SET library_id = ?2 WHERE id = ?1`, id, libraryID); err != nil {
 				return Request{}, errors.New("discovery: request state could not be saved")
 			}
 			request.LibraryID = libraryID
@@ -193,7 +192,7 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 func equalDelivery(a, b Delivery) bool {
 	left, errA := encodeJSON(a)
 	right, errB := encodeJSON(b)
-	return errA == nil && errB == nil && bytes.Equal(left, right)
+	return errA == nil && errB == nil && left == right
 }
 
 func (s *Service) deliveryState(ctx context.Context, request Request) (Delivery, bool, error) {

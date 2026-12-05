@@ -12,18 +12,14 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
-// Advisory locks are database-wide, so the schema is part of the key to keep unrelated schemas independent.
-const (
-	automationLockName  = "movies-automation"
-	automationLockSQL   = `SELECT pg_try_advisory_lock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
-	automationUnlockSQL = `SELECT pg_advisory_unlock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
-)
+const automationLockName = "movies-automation"
 
 func (s *Service) Start(ctx context.Context) {
 	s.startOnce.Do(func() {
@@ -69,25 +65,14 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		return result, ErrConflict
 	}
 	defer s.syncMu.Unlock()
-	conn, err := s.Store.pool.Acquire(ctx)
+	release, held, err := db.TryLock(ctx, s.Store.pool, automationLockName)
 	if err != nil {
-		return result, errors.New("movie automation cannot reach the database")
-	}
-	defer conn.Release()
-	var held bool
-	if err := conn.QueryRow(ctx, automationLockSQL, automationLockName).Scan(&held); err != nil {
 		return result, errors.New("movie automation cannot acquire its lock")
 	}
 	if !held {
 		return result, ErrConflict
 	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(unlockCtx, automationUnlockSQL, automationLockName); err != nil {
-			_ = conn.Conn().Close(unlockCtx)
-		}
-	}()
+	defer release()
 
 	cfg, err := s.Store.Config(ctx)
 	if err != nil {
@@ -113,7 +98,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		}
 		for _, acquisition := range after {
 			if acquisition.Status == "failed" && old[acquisition.JobID] != "failed" {
-				if _, err := s.Store.pool.Exec(ctx, `UPDATE movies SET data = jsonb_set(data, '{lastSearchAt}', 'null'::jsonb) WHERE id = $1`, acquisition.MovieID); err != nil {
+				if _, err := s.Store.pool.Exec(ctx, `UPDATE movies SET data = json_set(data, '$.lastSearchAt', json('null')) WHERE id = ?1`, acquisition.MovieID); err != nil {
 					return result, errors.New("movie retry scheduling failed")
 				}
 			}
@@ -215,7 +200,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 			continue
 		}
 		now := time.Now().UTC()
-		if _, err := s.Store.pool.Exec(ctx, `UPDATE movies SET data = jsonb_set(data, '{lastSearchAt}', to_jsonb($2::timestamptz)) WHERE id = $1`, movie.ID, now); err != nil {
+		if _, err := s.Store.pool.Exec(ctx, `UPDATE movies SET data = json_set(data, '$.lastSearchAt', ?2) WHERE id = ?1`, movie.ID, now.UTC().Format(time.RFC3339Nano)); err != nil {
 			return result, errors.New("movie search scheduling failed")
 		}
 		result.Searched++
@@ -269,12 +254,12 @@ func metadataInterval(movie Movie) time.Duration {
 
 func (s *Service) taskDue(ctx context.Context, name string, interval time.Duration) bool {
 	var last time.Time
-	err := s.Store.pool.QueryRow(ctx, `SELECT last_run FROM movie_automation WHERE name = $1`, name).Scan(&last)
+	err := s.Store.pool.QueryRow(ctx, `SELECT last_run FROM movie_automation WHERE name = ?1`, name).Scan(&last)
 	return err != nil || time.Since(last) >= interval
 }
 
 func (s *Service) recordTask(ctx context.Context, name string) error {
-	_, err := s.Store.pool.Exec(ctx, `INSERT INTO movie_automation(name) VALUES ($1) ON CONFLICT(name) DO UPDATE SET last_run = now()`, name)
+	_, err := s.Store.pool.Exec(ctx, `INSERT INTO movie_automation(name, last_run) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET last_run = EXCLUDED.last_run`, name, time.Now().UTC())
 	if err != nil {
 		return errors.New("movie task state could not be saved")
 	}

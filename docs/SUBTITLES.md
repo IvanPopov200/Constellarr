@@ -6,7 +6,7 @@ searches and downloads from subtitle providers, synchronizes timing with the bun
 state, jobs, history, and failures so automation works without a browser.
 
 Backend package: `backend/internal/subtitles`
-Migration: `backend/internal/downloads/migrations/009_subtitles.sql`
+Schema: `backend/internal/downloads/migrations/`
 Frontend: `frontend/src/lib/subtitles-api.ts`, `frontend/src/components/subtitles-*.tsx`
 
 ## Integration
@@ -220,9 +220,9 @@ provider, or profile endpoints. These permissions are enforced by
   plain/eng-SDH/forced tracks, then verifies stream flags, extraction, apply, and the wanted
   count dropping to zero; `TestLegacyZeroStreamIndexConfigStillExtracts` and the tracked-scan
   shutdown tests cover the configuration and lifecycle regressions.
-- `TEST_DATABASE_URL=... go test ./internal/subtitles/` adds isolated-schema integration
+- `go test ./internal/subtitles/` runs SQLite integration
   tests for the scan/wanted/download/sync/translate/apply/cancel flows and the HTTP handlers.
-  The integration tests create and drop their own schema; they never touch existing data.
+  Each integration test creates a temporary database.
 - Frontend: `npm --prefix frontend run lint && npm --prefix frontend run build`.
 
 ## Limitations

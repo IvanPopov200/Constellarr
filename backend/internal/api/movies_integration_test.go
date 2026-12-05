@@ -19,10 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -30,7 +28,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
-func movieEnvironment(t *testing.T, downloadConfig downloads.Config) (*pgxpool.Pool, *downloads.Manager, *movies.Service, http.Handler) {
+func movieEnvironment(t *testing.T, downloadConfig downloads.Config) (*db.Pool, *downloads.Manager, *movies.Service, http.Handler) {
 	t.Helper()
 	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
@@ -922,8 +920,17 @@ func TestProviderFailuresReachSystemHealth(t *testing.T) {
 		request(t, handler, http.MethodGet, "/api/v1/movies/discover?q=synthetic", "", nil)
 	}
 	request(t, handler, http.MethodGet, "/api/v1/releases?q=synthetic", "", nil)
-	rows, _ := pool.Query(context.Background(), `SELECT source || ': ' || message FROM operations_events WHERE kind = 'provider_failure' ORDER BY id`)
-	events, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	rows, err := pool.Query(context.Background(), `SELECT source || ': ' || message FROM operations_events WHERE kind = 'provider_failure' ORDER BY id`)
+	var events []string
+	for err == nil && rows.Next() {
+		var event string
+		err = rows.Scan(&event)
+		events = append(events, event)
+	}
+	if err == nil {
+		rows.Close()
+		err = rows.Err()
+	}
 	if err != nil || len(events) != 2 || !strings.HasPrefix(events[0], "OMDb: ") || !strings.Contains(events[1], "rejected the API key") {
 		t.Fatalf("provider failure events = %q, %v; want one OMDb and one indexer failure", events, err)
 	}

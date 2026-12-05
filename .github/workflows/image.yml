@@ -20,8 +20,8 @@ jobs:
         env:
           EXPECTED_URL: ${{ vars.OMDB_PROXY_URL }}
         run: |
-          export POSTGRES_PASSWORD="$(openssl rand -hex 24)" APP_UID="$(id -u)" APP_GID="$(id -g)"
-          mkdir -p data
+          export APP_UID="$(id -u)" APP_GID="$(id -g)"
+          mkdir -p data config
           sed "s|^    build: [.]$|    image: constellarr:$GITHUB_REF_NAME|" compose.yaml > smoke.yaml
           trap 'docker compose -f smoke.yaml down -v' EXIT
           docker compose -f smoke.yaml up -d --wait --wait-timeout 120

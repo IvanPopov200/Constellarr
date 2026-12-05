@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 const settingsColumns = `listen_port, dht_enabled, pex_enabled, max_active_jobs, download_limit_kbps,
@@ -17,7 +17,7 @@ func loadSettings(ctx context.Context, q querier) (Settings, bool, error) {
 	err := q.QueryRow(ctx, `SELECT `+settingsColumns+` FROM torrent_settings WHERE id`).Scan(
 		&cfg.ListenPort, &cfg.DHTEnabled, &cfg.PEXEnabled, &cfg.MaxActiveJobs, &cfg.DownloadLimitKBps,
 		&cfg.UploadLimitKBps, &cfg.SeedRatioLimit, &cfg.SeedTimeLimitMinutes, &cfg.PrivateSeedRatio, &cfg.PrivateSeedMinutes)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Settings{}, false, nil
 	}
 	if err != nil {
@@ -28,13 +28,13 @@ func loadSettings(ctx context.Context, q querier) (Settings, bool, error) {
 
 func saveSettings(ctx context.Context, q querier, cfg Settings) error {
 	_, err := q.Exec(ctx, `INSERT INTO torrent_settings (id, `+settingsColumns+`)
-		VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 		ON CONFLICT (id) DO UPDATE SET listen_port = EXCLUDED.listen_port, dht_enabled = EXCLUDED.dht_enabled,
 		pex_enabled = EXCLUDED.pex_enabled, max_active_jobs = EXCLUDED.max_active_jobs,
 		download_limit_kbps = EXCLUDED.download_limit_kbps, upload_limit_kbps = EXCLUDED.upload_limit_kbps,
 		seed_ratio_limit = EXCLUDED.seed_ratio_limit, seed_time_limit_minutes = EXCLUDED.seed_time_limit_minutes,
 		private_seed_ratio_limit = EXCLUDED.private_seed_ratio_limit,
-		private_seed_time_limit_minutes = EXCLUDED.private_seed_time_limit_minutes, updated_at = now()`,
+		private_seed_time_limit_minutes = EXCLUDED.private_seed_time_limit_minutes, updated_at = `+db.Now+``,
 		cfg.ListenPort, cfg.DHTEnabled, cfg.PEXEnabled, cfg.MaxActiveJobs, cfg.DownloadLimitKBps,
 		cfg.UploadLimitKBps, cfg.SeedRatioLimit, cfg.SeedTimeLimitMinutes, cfg.PrivateSeedRatio, cfg.PrivateSeedMinutes)
 	if err != nil {

@@ -105,7 +105,7 @@ func TestManagedTrackerCredentialsIdentityAndPrivateSearch(t *testing.T) {
 		t.Fatal("invalid source flags")
 	}
 	var savedURL, savedKey string
-	if err := s.pool.QueryRow(ctx, `SELECT url,api_key FROM torrent_sources WHERE id=$1`, src.ID).Scan(&savedURL, &savedKey); err != nil || savedURL != "" || savedKey != "" {
+	if err := s.pool.QueryRow(ctx, `SELECT url,api_key FROM torrent_sources WHERE id=?1`, src.ID).Scan(&savedURL, &savedKey); err != nil || savedURL != "" || savedKey != "" {
 		t.Fatal("stored worker URL/key or missing source", err)
 	}
 	if _, err = s.UpdateSource(ctx, src.ID, SourceInput{Name: "Renamed", Enabled: true}); err != nil {

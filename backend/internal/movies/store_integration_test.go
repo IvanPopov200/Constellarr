@@ -2,84 +2,36 @@ package movies_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
-func testStore(t *testing.T, defaults movies.Config) (*pgxpool.Pool, *movies.Store) {
+func testStore(t *testing.T, defaults movies.Config) (*db.Pool, *movies.Store) {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(ctx, filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("cannot open the test database: %v", err)
 	}
-	schema := "movies_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
-	for _, path := range migrationFiles(t) {
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("cannot read migration %s: %v", path, err)
-		}
-		if _, err := pool.Exec(ctx, string(body)); err != nil {
-			t.Fatalf("cannot apply migration %s: %v", filepath.Base(path), err)
-		}
+	t.Cleanup(pool.Close)
+	if _, err := downloads.Migrate(ctx, pool); err != nil {
+		t.Fatalf("cannot apply migrations: %v", err)
 	}
 	store, err := movies.NewStore(ctx, pool, defaults)
 	if err != nil {
 		t.Fatalf("movies.NewStore: %v", err)
 	}
 	return pool, store
-}
-
-func migrationFiles(t *testing.T) []string {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join("..", "downloads", "migrations", "*.sql"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("cannot find the shared migrations: %v", err)
-	}
-	sort.Strings(paths)
-	return paths
 }
 
 func testConfig(t *testing.T) movies.Config {
@@ -158,16 +110,16 @@ func saveTestMovie(t *testing.T, ctx context.Context, store *movies.Store, profi
 	return movie
 }
 
-func insertDownload(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string) {
+func insertDownload(t *testing.T, ctx context.Context, pool *db.Pool, id string) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO downloads (id, release_id, title, nzb) VALUES ($1, $2, $3, $4)`,
+		`INSERT INTO downloads (id, release_id, title, nzb) VALUES (?1, ?2, ?3, ?4)`,
 		id, "release-"+id, "Synthetic "+id, []byte("<nzb/>")); err != nil {
 		t.Fatalf("insert download %s: %v", id, err)
 	}
 }
 
-func countRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, query string, args ...any) int {
+func countRows(t *testing.T, ctx context.Context, pool *db.Pool, query string, args ...any) int {
 	t.Helper()
 	var count int
 	if err := pool.QueryRow(ctx, query, args...).Scan(&count); err != nil {
@@ -275,15 +227,16 @@ func TestStoreBootstrapAndDefaults(t *testing.T) {
 	}
 
 	// Storage failures never expose the connection string.
-	broken, err := pgxpool.New(ctx, "postgres://tester:supersecret@127.0.0.1:1/movies")
+	brokenPath := filepath.Join(t.TempDir(), "supersecret.db")
+	broken, err := db.Open(ctx, brokenPath)
 	if err != nil {
-		t.Fatalf("cannot build an unreachable pool: %v", err)
+		t.Fatalf("cannot open a database to break: %v", err)
 	}
-	defer broken.Close()
+	broken.Close()
 	if _, err := movies.NewStore(ctx, broken, movies.Config{}); err == nil {
-		t.Fatal("NewStore with an unreachable database succeeded")
+		t.Fatal("NewStore with an unusable database succeeded")
 	} else {
-		for _, leak := range []string{"supersecret", "127.0.0.1", "postgres://"} {
+		for _, leak := range []string{"supersecret", brokenPath} {
 			if strings.Contains(err.Error(), leak) {
 				t.Fatalf("database error leaks %q: %v", leak, err)
 			}
@@ -394,7 +347,7 @@ func TestStoreMovieLifecycle(t *testing.T) {
 		t.Fatalf("updated movie = %+v, want the replacement values", updated)
 	}
 	var storedAdded time.Time
-	if err := pool.QueryRow(ctx, `SELECT added_at FROM movies WHERE id = $1`, saved.ID).Scan(&storedAdded); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT added_at FROM movies WHERE id = ?1`, saved.ID).Scan(&storedAdded); err != nil {
 		t.Fatalf("read added_at: %v", err)
 	}
 	if !storedAdded.Equal(saved.AddedAt) {
@@ -516,7 +469,7 @@ func TestStoreProfiles(t *testing.T) {
 	if updated.ID != created.ID || updated.Name != "Worker HD Upgraded" {
 		t.Fatalf("updated profile = %+v, want the same ID", updated)
 	}
-	if count := countRows(t, ctx, pool, `SELECT count(*) FROM movie_profiles WHERE id = $1`, created.ID); count != 1 {
+	if count := countRows(t, ctx, pool, `SELECT count(*) FROM movie_profiles WHERE id = ?1`, created.ID); count != 1 {
 		t.Fatalf("profile updated into %d rows, want 1", count)
 	}
 
@@ -873,7 +826,7 @@ func TestStoreHistoryAndBlocklist(t *testing.T) {
 	// History keeps the newest 200 events.
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO movie_history (movie_id, type, message)
-		 SELECT $1, 'search', 'bulk ' || g FROM generate_series(1, 205) g`, movie.ID); err != nil {
+		 SELECT ?1, 'search', 'bulk ' || g FROM (WITH RECURSIVE s(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM s WHERE g < 205) SELECT g FROM s)`, movie.ID); err != nil {
 		t.Fatalf("insert bulk history: %v", err)
 	}
 	history, err = store.History(ctx, movie.ID)
@@ -948,10 +901,10 @@ func TestStoreHistoryAndBlocklist(t *testing.T) {
 	if err := store.Delete(ctx, movie.ID); err != nil {
 		t.Fatalf("Delete movie: %v", err)
 	}
-	if count := countRows(t, ctx, pool, `SELECT count(*) FROM movie_history WHERE movie_id = $1`, movie.ID); count != 0 {
+	if count := countRows(t, ctx, pool, `SELECT count(*) FROM movie_history WHERE movie_id = ?1`, movie.ID); count != 0 {
 		t.Fatalf("history rows after delete = %d, want 0", count)
 	}
-	if count := countRows(t, ctx, pool, `SELECT count(*) FROM movie_blocklist WHERE movie_id = $1`, movie.ID); count != 0 {
+	if count := countRows(t, ctx, pool, `SELECT count(*) FROM movie_blocklist WHERE movie_id = ?1`, movie.ID); count != 0 {
 		t.Fatalf("blocklist rows after delete = %d, want 0", count)
 	}
 }

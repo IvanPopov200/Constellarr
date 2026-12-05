@@ -2,7 +2,6 @@ package downloads_test
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,15 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
@@ -36,44 +32,14 @@ const testNZB = `<?xml version="1.0" encoding="UTF-8"?>
   </file>
 </nzb>`
 
-// testSchema creates an isolated schema and a pool scoped to it, leaving real tables untouched.
-func testSchema(t *testing.T) *pgxpool.Pool {
+// testSchema opens a fresh database file for one test; New applies the schema.
+func testSchema(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open the test database: %v", err)
 	}
-	schema := "downloads_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	config.ConnConfig.RuntimeParams["application_name"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
@@ -102,34 +68,6 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	}
 	if _, err := downloads.New(ctx, pool, downloads.Config{Directory: directory}); err != nil {
 		t.Fatalf("New after migrations (idempotence): %v", err)
-	}
-	var migrations, version int
-	if err := pool.QueryRow(ctx, `SELECT count(*), coalesce(max(version), 0) FROM schema_migrations`).Scan(&migrations, &version); err != nil {
-		t.Fatalf("read schema_migrations: %v", err)
-	}
-	files, err := filepath.Glob("migrations/*.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefix, _, _ := strings.Cut(filepath.Base(files[len(files)-1]), "_")
-	last, _ := strconv.Atoi(prefix)
-	if migrations != len(files) || version != last {
-		t.Fatalf("schema_migrations has %d rows and version %d, want each of the %d migrations applied once", migrations, version, len(files))
-	}
-	// A lower version merged after a higher one has run must still apply.
-	if _, err := pool.Exec(ctx, `DROP TABLE migration_holds; DELETE FROM schema_migrations WHERE version = 21`); err != nil {
-		t.Fatalf("simulate a late migration: %v", err)
-	}
-	// Startup logs this state so operators can confirm an upgrade.
-	upgraded, err := downloads.New(ctx, pool, downloads.Config{Directory: directory})
-	if err != nil {
-		t.Fatalf("New with a late migration: %v", err)
-	}
-	if upgraded.Schema.Version != last || !slices.Equal(upgraded.Schema.Applied, []int{21}) {
-		t.Fatalf("schema after a late migration = %+v, want version %d with [21] applied", upgraded.Schema, last)
-	}
-	if _, err := pool.Exec(ctx, `SELECT 1 FROM migration_holds LIMIT 0`); err != nil {
-		t.Fatalf("late migration was not applied: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM downloads LIMIT 1`); err != nil {
 		t.Fatalf("downloads table is missing: %v", err)
@@ -162,20 +100,17 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 		t.Fatalf("Get of a missing job: got %v, want ErrNotFound", err)
 	}
 
-	// Storage failures never expose the connection string.
-	broken, err := pgxpool.New(ctx, "postgres://tester:supersecret@127.0.0.1:1/downloads")
+	// Storage failures surface as a sanitized error without the database location.
+	brokenPath := filepath.Join(t.TempDir(), "supersecret-location.db")
+	broken, err := db.Open(ctx, brokenPath)
 	if err != nil {
-		t.Fatalf("cannot build an unreachable pool: %v", err)
+		t.Fatal(err)
 	}
-	defer broken.Close()
+	broken.Close()
 	if _, err := downloads.New(ctx, broken, downloads.Config{Directory: t.TempDir()}); err == nil {
-		t.Fatal("New with an unreachable database succeeded")
-	} else {
-		for _, leak := range []string{"supersecret", "127.0.0.1", "postgres://"} {
-			if strings.Contains(err.Error(), leak) {
-				t.Fatalf("database error leaks %q: %v", leak, err)
-			}
-		}
+		t.Fatal("New with a closed database succeeded")
+	} else if strings.Contains(err.Error(), "supersecret") || strings.Contains(err.Error(), brokenPath) {
+		t.Fatalf("database error leaks its location: %v", err)
 	}
 
 	var nzbRequests int
@@ -212,14 +147,14 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 		t.Fatalf("the NZB was fetched %d times, want 1 for a duplicate release", nzbRequests)
 	}
 	var rows int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_id = $1`, "duplicate-release_1").Scan(&rows); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_id = ?1`, "duplicate-release_1").Scan(&rows); err != nil {
 		t.Fatalf("count duplicate rows: %v", err)
 	}
 	if rows != 1 {
 		t.Fatalf("release stored %d times, want 1", rows)
 	}
 	var stored []byte
-	if err := pool.QueryRow(ctx, `SELECT nzb FROM downloads WHERE id = $1`, first.ID).Scan(&stored); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT nzb FROM downloads WHERE id = ?1`, first.ID).Scan(&stored); err != nil {
 		t.Fatalf("read stored NZB: %v", err)
 	}
 	if string(stored) != testNZB {
@@ -289,7 +224,7 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 		id := fmt.Sprintf("extra-job-%02d", i)
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO downloads (id, release_id, title, nzb, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, now() + ($5 * interval '1 second'), now())`,
+			 VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%d %H:%M:%f000', 'now', '+' || ?5 || ' seconds'), `+db.Now+`)`,
 			id, "release-"+id, "Extra "+id, []byte(testNZB), i); err != nil {
 			t.Fatalf("insert extra job: %v", err)
 		}
@@ -300,10 +235,10 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	}
 	// The extra jobs finished in creation order; the long-queued first job finishes last and must lead the first page.
 	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed',
-		finished_at = now() - ((55 - substr(id, 11)::int) * interval '1 second') WHERE id LIKE 'extra-job-%'`); err != nil {
+		finished_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-' || (55 - CAST(substr(id, 11) AS INTEGER)) || ' seconds') WHERE id LIKE 'extra-job-%'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'articles are missing' WHERE id = $1`, first.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'articles are missing' WHERE id = ?1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	listed, err = restarted.List(ctx, "usenet", 50, "")
@@ -315,15 +250,17 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 		t.Fatalf("next page = %+v, %v; want the 6 oldest finished jobs", older, err)
 	}
 	// A failure stays on the first page however many jobs finish after it, until it is retried.
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET finished_at = now() - interval '1 hour' WHERE id = $1`, first.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET finished_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-1 hours') WHERE id = ?1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 51 || listed[50].ID != first.ID {
 		t.Fatalf("first page = %d jobs, %v; want 50 finished jobs and the older failure", len(listed), err)
 	}
 	// A newer grab for the same movie replaces the failure, and dismissing it lets it age out too.
-	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m1', '{}');
-		INSERT INTO movie_acquisitions (job_id, movie_id) VALUES ($1, 'm1'), ('extra-job-00', 'm1')`, pgx.QueryExecModeSimpleProtocol, first.ID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('m1', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO movie_acquisitions (job_id, movie_id) VALUES (?1, 'm1'), ('extra-job-00', 'm1')`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if listed, err = restarted.List(ctx, "usenet", 50, ""); err != nil || len(listed) != 50 || slices.ContainsFunc(listed, func(job downloads.Job) bool { return job.ID == first.ID }) {
@@ -344,7 +281,7 @@ func TestManagerMigrationsAndDuplicateRelease(t *testing.T) {
 	if _, err := restarted.List(ctx, "usenet", 50, "missing-job"); !errors.Is(err, downloads.ErrInvalid) {
 		t.Fatalf("List before an unknown job = %v, want ErrInvalid", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'queued' WHERE id = $1`, first.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'queued' WHERE id = ?1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if listed, err = restarted.List(ctx, "usenet", 1, ""); err != nil || len(listed) != 2 || listed[0].ID != first.ID || listed[0].FinishedAt != nil {
@@ -389,14 +326,14 @@ func TestManagerRetryAndInterruptedRequeue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal output files: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed', files = $2::jsonb WHERE id = $1`,
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed', files = ?2 WHERE id = ?1`,
 		completed.ID, string(files)); err != nil {
 		t.Fatalf("mark completed: %v", err)
 	}
 	// Simulate a download interrupted mid-transfer with persisted progress.
 	if _, err := pool.Exec(ctx,
 		`UPDATE downloads SET status = 'downloading', bytes_done = 4096, bytes_total = 8192,
-		 segments_done = 3, segments_total = 10, missing_segments = 1 WHERE id = $1`, job.ID); err != nil {
+		 segments_done = 3, segments_total = 10, missing_segments = 1 WHERE id = ?1`, job.ID); err != nil {
 		t.Fatalf("simulate interruption: %v", err)
 	}
 
@@ -458,7 +395,7 @@ func TestManagerRetryAndInterruptedRequeue(t *testing.T) {
 		t.Fatalf("Retry of a missing job: got %v, want ErrNotFound", err)
 	}
 	var nzb []byte
-	if err := pool.QueryRow(ctx, `SELECT nzb FROM downloads WHERE id = $1`, job.ID).Scan(&nzb); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT nzb FROM downloads WHERE id = ?1`, job.ID).Scan(&nzb); err != nil {
 		t.Fatalf("read retried NZB: %v", err)
 	}
 	if string(nzb) != testNZB {
@@ -535,65 +472,48 @@ func TestManagerOpenFileGuards(t *testing.T) {
 	}
 }
 
-func TestManagerLockBackendLossRecovery(t *testing.T) {
+// One coordinator per database runs the queue; a second waits and takes over the interrupted work once the first stops.
+func TestCoordinatorLockHandsOverWithoutDuplicateWork(t *testing.T) {
 	pool := testSchema(t)
 	ctx := context.Background()
 	server := newNZBServer(t)
-	manager, err := downloads.New(ctx, pool, downloads.Config{
-		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: t.TempDir(),
-	})
+	cfg := downloads.Config{IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: t.TempDir()}
+	first, err := downloads.New(ctx, pool, cfg)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("New first: %v", err)
 	}
-	t.Cleanup(manager.Close)
-	first, err := manager.Add(ctx, "lock-loss-first", "First release")
+	job, err := first.Add(ctx, "handover-first", "First release")
 	if err != nil {
-		t.Fatalf("Add first: %v", err)
+		t.Fatalf("Add: %v", err)
 	}
-	manager.Start(context.Background())
-	waitForStatus(t, ctx, pool, first.ID, "failed")
-	firstPID := waitForLockBackend(t, ctx, pool, 0)
+	first.Start(context.Background())
+	waitForStatus(t, ctx, pool, job.ID, "failed")
 
-	interrupted, err := manager.Add(ctx, "lock-loss-interrupted", "Interrupted release")
+	// A second manager on its own pool shares the database file, as a second process would.
+	other, err := db.Open(ctx, pool.Path())
 	if err != nil {
-		t.Fatalf("Add interrupted: %v", err)
+		t.Fatal(err)
 	}
+	t.Cleanup(other.Close)
+	second, err := downloads.New(ctx, other, cfg)
+	if err != nil {
+		t.Fatalf("New second: %v", err)
+	}
+	t.Cleanup(second.Close)
+	second.Start(context.Background())
+	// The row looks claimed by the running coordinator, so the waiting one must not requeue it.
+	insertJob(t, ctx, pool, "handover-interrupted", "handover-interrupted-release", "downloading", "[]")
 	if _, err := pool.Exec(ctx,
-		`UPDATE downloads SET status = 'downloading', bytes_done = 2048, bytes_total = 4096,
-		 segments_done = 2, segments_total = 8 WHERE id = $1`, interrupted.ID); err != nil {
+		`UPDATE downloads SET bytes_done = 2048, bytes_total = 4096, segments_done = 2, segments_total = 8 WHERE id = ?1`,
+		"handover-interrupted"); err != nil {
 		t.Fatalf("simulate interruption: %v", err)
 	}
-
-	// Forcing the lock backend down must not strand the coordinator on a dead connection.
-	var terminated bool
-	if err := pool.QueryRow(ctx, `SELECT pg_terminate_backend($1)`, firstPID).Scan(&terminated); err != nil || !terminated {
-		t.Fatalf("terminate lock backend %d: %v (terminated %v)", firstPID, err, terminated)
-	}
-	secondPID := waitForLockBackend(t, ctx, pool, firstPID)
-	if secondPID == firstPID {
-		t.Fatalf("lock backend PID stayed %d", firstPID)
-	}
-	// A stuck active job can only fail here after the new session requeues it.
-	waitForStatus(t, ctx, pool, interrupted.ID, "failed")
-	job, err := manager.Get(ctx, interrupted.ID)
-	if err != nil {
-		t.Fatalf("Get interrupted: %v", err)
-	}
-	if job.BytesDone != 2048 || job.BytesTotal != 4096 || job.SegmentsDone != 2 || job.SegmentsTotal != 8 {
-		t.Fatalf("interrupted progress was not preserved after recovery: %+v", job)
-	}
-	reloaded, err := manager.Get(ctx, first.ID)
-	if err != nil || reloaded.Status != "failed" {
-		t.Fatalf("first job changed after recovery: %+v, %v", reloaded, err)
-	}
-	var rows int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads`).Scan(&rows); err != nil || rows != 2 {
-		t.Fatalf("job rows = %d, %v; want 2 without duplicates", rows, err)
-	}
+	time.Sleep(time.Second)
+	waitForStatus(t, ctx, pool, "handover-interrupted", "downloading")
 
 	closed := make(chan struct{})
 	go func() {
-		manager.Close()
+		first.Close()
 		close(closed)
 	}()
 	select {
@@ -601,43 +521,81 @@ func TestManagerLockBackendLossRecovery(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("Close did not stop the coordinator")
 	}
-	var locks int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE locktype = 'advisory'
-	 AND application_name = current_setting('application_name')
-	 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&locks); err != nil {
-		t.Fatalf("count advisory locks: %v", err)
+	// The new holder requeues the stranded job with its progress and runs it; without a Usenet source it fails.
+	waitForStatus(t, ctx, pool, "handover-interrupted", "failed")
+	reloaded, err := second.Get(ctx, "handover-interrupted")
+	if err != nil {
+		t.Fatalf("Get interrupted: %v", err)
 	}
-	if locks != 0 {
-		t.Fatalf("%d advisory locks remain after Close", locks)
+	if reloaded.BytesDone != 2048 || reloaded.BytesTotal != 4096 || reloaded.SegmentsDone != 2 || reloaded.SegmentsTotal != 8 {
+		t.Fatalf("interrupted progress was not preserved across the handover: %+v", reloaded)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads`).Scan(&rows); err != nil || rows != 2 {
+		t.Fatalf("job rows = %d, %v; want 2 without duplicates", rows, err)
 	}
 }
 
-func waitForLockBackend(t *testing.T, ctx context.Context, pool *pgxpool.Pool, exclude int) int {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		var pid int
-		err := pool.QueryRow(ctx,
-			`SELECT pid FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE locktype = 'advisory' AND pid <> $1
-			 AND application_name = current_setting('application_name')
-			 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			 ORDER BY pid LIMIT 1`, exclude).Scan(&pid)
-		if err == nil {
-			return pid
+// Concurrent claims from many managers and connections hand each queued job to exactly one of them.
+func TestConcurrentClaimsNeverShareAJob(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	const jobs, workers = 40, 8
+	managers := make([]*downloads.Manager, workers)
+	for i := range managers {
+		other, err := db.Open(ctx, pool.Path())
+		if err != nil {
+			t.Fatal(err)
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatalf("read the lock backend: %v", err)
+		t.Cleanup(other.Close)
+		if managers[i], err = downloads.New(ctx, other, downloads.Config{Directory: t.TempDir()}); err != nil {
+			t.Fatalf("New: %v", err)
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatal("the coordinator never held an advisory lock")
-	return 0
+	for i := 0; i < jobs; i++ {
+		insertJob(t, ctx, pool, fmt.Sprintf("claim-job-%02d", i), fmt.Sprintf("claim-release-%02d", i), "queued", "[]")
+	}
+	var mu sync.Mutex
+	claimed := map[string]int{}
+	var wg sync.WaitGroup
+	for _, manager := range managers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				id, err := downloads.ClaimNext(ctx, manager)
+				if errors.Is(err, downloads.ErrNotFound) {
+					return
+				}
+				if err != nil {
+					t.Errorf("ClaimNext: %v", err)
+					return
+				}
+				mu.Lock()
+				claimed[id]++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(claimed) != jobs {
+		t.Fatalf("claimed %d distinct jobs, want %d", len(claimed), jobs)
+	}
+	for id, count := range claimed {
+		if count != 1 {
+			t.Fatalf("job %s was claimed %d times", id, count)
+		}
+	}
+	var downloading int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE status = 'downloading'`).Scan(&downloading); err != nil || downloading != jobs {
+		t.Fatalf("downloading rows = %d, %v; want %d", downloading, err, jobs)
+	}
 }
 
-func insertJob(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, releaseID, status, files string) {
+func insertJob(t *testing.T, ctx context.Context, pool *db.Pool, id, releaseID, status, files string) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+		`INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
 		id, releaseID, "Synthetic "+id, []byte(testNZB), status, files); err != nil {
 		t.Fatalf("insert job %s: %v", id, err)
 	}
@@ -657,12 +615,12 @@ func newNZBServer(t *testing.T) *httptest.Server {
 	return server
 }
 
-func waitForStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, status string) {
+func waitForStatus(t *testing.T, ctx context.Context, pool *db.Pool, id, status string) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var current string
-		if err := pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id = $1`, id).Scan(&current); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id = ?1`, id).Scan(&current); err != nil {
 			t.Fatalf("read job status: %v", err)
 		}
 		if current == status {
@@ -671,27 +629,6 @@ func waitForStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, st
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("job %s never reached status %q", id, status)
-}
-
-// Workstreams merge migrations out of order, so a version below the newest applied one must still run.
-func TestMigrationsApplyMissingVersionsBelowTheNewest(t *testing.T) {
-	pool := testSchema(t)
-	ctx := context.Background()
-	directory := t.TempDir()
-	if _, err := downloads.New(ctx, pool, downloads.Config{Directory: directory}); err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := pool.Exec(ctx, `DROP TABLE download_storage; DELETE FROM schema_migrations WHERE version = 20;
-		INSERT INTO schema_migrations (version) VALUES (999)`); err != nil {
-		t.Fatal(err)
-	}
-	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: directory})
-	if err != nil {
-		t.Fatalf("New after a gap: %v", err)
-	}
-	if _, err := manager.Storage(ctx); err != nil {
-		t.Fatalf("Storage after the missing migration ran: %v", err)
-	}
 }
 
 // A transfer that stalls right after a burst of updates must still store the newest one, not the first of the burst.
@@ -703,12 +640,7 @@ func TestProgressSavesTheLastUpdateBeforeAStall(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	insertJob(t, ctx, pool, "stalled-job", "stalled-release", "downloading", "[]")
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Release()
-	downloads.ReportProgress(manager, conn, "stalled-job",
+	downloads.ReportProgress(manager, "stalled-job",
 		usenet.Progress{TotalSegments: 8, TotalBytes: 800},
 		usenet.Progress{TotalSegments: 8, TotalBytes: 800, CompletedSegments: 3, DownloadedBytes: 300})
 	deadline := time.Now().Add(3 * time.Second)

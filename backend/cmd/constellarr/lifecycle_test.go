@@ -192,12 +192,12 @@ func TestCleanupFailuresForbidInProcessRestart(t *testing.T) {
 	restart, err := runCleanup(true, nil,
 		cleanupStep{"operations service", func() error { panic("ops close panicked") }, time.Second},
 		cleanupStep{"automation workers", func() error { return errors.New("worker close failed") }, time.Second},
-		cleanupStep{"PostgreSQL pool", func() error { <-blocked; return nil }, 20 * time.Millisecond},
+		cleanupStep{"SQLite database", func() error { <-blocked; return nil }, 20 * time.Millisecond},
 	)
 	if restart {
 		t.Fatal("a cleanup failure must not allow an in-process restart")
 	}
-	for _, want := range []string{"ops close panicked", "worker close failed", "PostgreSQL pool did not stop in time"} {
+	for _, want := range []string{"ops close panicked", "worker close failed", "SQLite database did not stop in time"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("err = %v, want %q", err, want)
 		}
@@ -206,7 +206,7 @@ func TestCleanupFailuresForbidInProcessRestart(t *testing.T) {
 		t.Fatalf("cleanup took %v; every close must stay bounded", elapsed)
 	}
 	fatal := errors.New("automation workers did not stop: deadline exceeded")
-	restart, err = runCleanup(true, fatal, cleanupStep{"PostgreSQL pool", func() error { <-blocked; return nil }, 20 * time.Millisecond})
+	restart, err = runCleanup(true, fatal, cleanupStep{"SQLite database", func() error { <-blocked; return nil }, 20 * time.Millisecond})
 	if restart || !errors.Is(err, fatal) {
 		t.Fatalf("runCleanup = (%v, %v), want the original fatal error preserved without a restart", restart, err)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,10 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
-	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
@@ -339,7 +337,7 @@ func TestApprovalFailureIsNotReportedAsApproved(t *testing.T) {
 	}
 
 	// The background pass resumes the approval once the provider recovers.
-	backdate(t, env, request.ID, "5 minutes")
+	backdate(t, env, request.ID, 5*time.Minute)
 	metadataFixture.setHealthy(true)
 	result, err := env.service.Sync(context.Background())
 	if err != nil {
@@ -363,8 +361,8 @@ func TestApprovalFailureIsNotReportedAsApproved(t *testing.T) {
 		callOptions{user: testApprover, canApprove: true}); status != http.StatusBadGateway {
 		t.Fatalf("approve with a failing metadata provider: status %d, body %s", status, raw)
 	}
-	execSQL(t, env2, `UPDATE discovery_requests SET delivery = jsonb_set(delivery, '{attempts}', '5') WHERE id = $1`, request2.ID)
-	backdate(t, env2, request2.ID, "5 minutes")
+	execSQL(t, env2, `UPDATE discovery_requests SET delivery = json_set(delivery, '$.attempts', 5) WHERE id = ?1`, request2.ID)
+	backdate(t, env2, request2.ID, 5*time.Minute)
 	result, err = env2.service.Sync(context.Background())
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
@@ -402,9 +400,9 @@ func TestUnauthenticatedRoutesDenyAccess(t *testing.T) {
 	}
 }
 
-func backdate(t *testing.T, env *environment, id, interval string) {
+func backdate(t *testing.T, env *environment, id string, age time.Duration) {
 	t.Helper()
-	execSQL(t, env, `UPDATE discovery_requests SET updated_at = now() - $2::interval WHERE id = $1`, id, interval)
+	execSQL(t, env, `UPDATE discovery_requests SET updated_at = ?2 WHERE id = ?1`, id, time.Now().UTC().Add(-age))
 }
 
 func execSQL(t *testing.T, env *environment, sql string, args ...any) {
@@ -618,24 +616,26 @@ func TestDeliveryFailureNotifiesOnce(t *testing.T) {
 	}
 	approved := decode[discovery.Request](t, raw)
 	ctx := context.Background()
-	// A real grab gives the movie a download job, which is then failed on the downloads row.
-	if _, err := env.movies.Grab(ctx, approved.LibraryID, "matrix-release", false); err != nil {
+	// A real grab gives the movie a download job, which is then failed on the downloads row; the search approval queues may grab it first.
+	if _, err := env.movies.Grab(ctx, approved.LibraryID, "matrix-release", false); err != nil && !errors.Is(err, movies.ErrConflict) {
 		t.Fatalf("grab: %v", err)
 	}
-	acquisitions, err := env.movies.Store.Acquisitions(ctx)
-	if err != nil {
-		t.Fatalf("acquisitions: %v", err)
-	}
 	jobID := ""
-	for _, acquisition := range acquisitions {
-		if acquisition.MovieID == approved.LibraryID {
-			jobID = acquisition.JobID
+	for deadline := time.Now().Add(5 * time.Second); jobID == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		acquisitions, err := env.movies.Store.Acquisitions(ctx)
+		if err != nil {
+			t.Fatalf("acquisitions: %v", err)
+		}
+		for _, acquisition := range acquisitions {
+			if acquisition.MovieID == approved.LibraryID {
+				jobID = acquisition.JobID
+			}
 		}
 	}
 	if jobID == "" {
 		t.Fatal("the grab created no acquisition")
 	}
-	execSQL(t, env, `UPDATE downloads SET status = 'failed', error = $2 WHERE id = $1`, jobID, "download failed")
+	execSQL(t, env, `UPDATE downloads SET status = 'failed', error = ?2 WHERE id = ?1`, jobID, "download failed")
 	before := env.notified.count()
 	for pass := 0; pass < 3; pass++ {
 		if _, err := env.service.Sync(ctx); err != nil {
@@ -692,29 +692,6 @@ func TestRequestForCataloguedTitleWithoutFilesNeedsApproval(t *testing.T) {
 	series, err = env.tv.Get(context.Background(), series.ID)
 	if err != nil || !series.Monitored || series.MonitorMode != "first" || series.ProfileID != profileID || series.RootID != "tv-approved" {
 		t.Fatalf("series after approval = %+v, %v; want monitored first-season with the approver's profile and folder", series, err)
-	}
-}
-
-// Older builds marked a request available once its title was catalogued; the upgrade reopens those without files.
-func TestUpgradeReopensRequestsMarkedAvailableWithoutFiles(t *testing.T) {
-	env := newEnvironment(t, envOptions{})
-	ctx := context.Background()
-	if _, err := env.pool.Exec(ctx, `
-		INSERT INTO movies (id, data) VALUES ('empty', '{"files": null}'), ('gone', '{"files": [{"path": "/a.mkv", "missing": true}]}'), ('kept', '{"files": [{"path": "/b.mkv"}]}');
-		INSERT INTO discovery_requests (id, user_id, media_type, provider_id, title, status, library_id, decided_by) VALUES
-			('old-empty', 'u', 'movie', 'tt1', 'Empty', 'available', 'empty', ''), ('old-gone', 'u', 'movie', 'tt2', 'Gone', 'available', 'gone', ''),
-			('old-kept', 'u', 'movie', 'tt3', 'Kept', 'available', 'kept', ''), ('approved', 'u', 'movie', 'tt4', 'Approved', 'available', 'empty', 'approver');
-		DELETE FROM schema_migrations WHERE version = 26`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := downloads.New(ctx, env.pool, downloads.Config{Directory: t.TempDir()}); err != nil {
-		t.Fatal(err)
-	}
-	rows, _ := env.pool.Query(ctx, `SELECT r.id || '=' || r.status || ':' || count(e.id) FROM discovery_requests r
-		LEFT JOIN discovery_request_events e ON e.request_id = r.id AND e.action = 'reopened' GROUP BY r.id ORDER BY r.id`)
-	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if want := "[approved=available:0 old-empty=pending:1 old-gone=pending:1 old-kept=available:0]"; err != nil || fmt.Sprint(got) != want {
-		t.Fatalf("requests after upgrade = %v, %v; want %s", got, err, want)
 	}
 }
 

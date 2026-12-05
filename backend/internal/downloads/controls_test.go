@@ -2,17 +2,13 @@ package downloads
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
@@ -23,48 +19,18 @@ const controlTestNZB = `<?xml version="1.0" encoding="UTF-8"?>
   </file>
 </nzb>`
 
-// controlPool creates an isolated schema so controls tests never touch real tables.
-func controlPool(t *testing.T) *pgxpool.Pool {
+// controlPool opens a fresh database file for one test; New applies the schema.
+func controlPool(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open the test database: %v", err)
 	}
-	schema := "downloads_controls_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	config.ConnConfig.RuntimeParams["application_name"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
-func controlManager(t *testing.T, pool *pgxpool.Pool) *Manager {
+func controlManager(t *testing.T, pool *db.Pool) *Manager {
 	t.Helper()
 	manager, err := New(context.Background(), pool, Config{Directory: t.TempDir()})
 	if err != nil {
@@ -73,19 +39,19 @@ func controlManager(t *testing.T, pool *pgxpool.Pool) *Manager {
 	return manager
 }
 
-func controlJob(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, status, reason string, bytesDone int64) {
+func controlJob(t *testing.T, ctx context.Context, pool *db.Pool, id, status, reason string, bytesDone int64) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO downloads (id, release_id, title, nzb, status, pause_reason, bytes_done, bytes_total)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, 8192)`,
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 8192)`,
 		id, "release-"+id, "Synthetic "+id, []byte(controlTestNZB), status, reason, bytesDone); err != nil {
 		t.Fatalf("insert job %s: %v", id, err)
 	}
 }
 
-func controlStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string) (status, reason string) {
+func controlStatus(t *testing.T, ctx context.Context, pool *db.Pool, id string) (status, reason string) {
 	t.Helper()
-	if err := pool.QueryRow(ctx, `SELECT status, pause_reason FROM downloads WHERE id = $1`, id).Scan(&status, &reason); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT status, pause_reason FROM downloads WHERE id = ?1`, id).Scan(&status, &reason); err != nil {
 		t.Fatalf("read job %s: %v", id, err)
 	}
 	return status, reason
@@ -123,7 +89,7 @@ func TestGuardedWritesRespectControlStates(t *testing.T) {
 		{statusCancelled, func() error { return manager.failJob(ctx, pool, id, "late") }},
 		{statusCancelled, func() error { return manager.requeueHeld(ctx, pool, id) }},
 	} {
-		if _, err := pool.Exec(ctx, `UPDATE downloads SET status = $2, pause_reason = '' WHERE id = $1`, id, tc.state); err != nil {
+		if _, err := pool.Exec(ctx, `UPDATE downloads SET status = ?2, pause_reason = '' WHERE id = ?1`, id, tc.state); err != nil {
 			t.Fatalf("set %s: %v", tc.state, err)
 		}
 		if err := tc.write(); !errors.Is(err, ErrConflict) {
@@ -134,7 +100,7 @@ func TestGuardedWritesRespectControlStates(t *testing.T) {
 		}
 	}
 
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, id); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = ?1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.failJob(ctx, pool, id, "late"); !errors.Is(err, ErrConflict) {
@@ -142,7 +108,7 @@ func TestGuardedWritesRespectControlStates(t *testing.T) {
 	}
 
 	// A running job still completes normally.
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'downloading', bytes_done = 0 WHERE id = $1`, id); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'downloading', bytes_done = 0 WHERE id = ?1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.complete(ctx, pool, id, outputs); err != nil {
@@ -218,7 +184,7 @@ func TestGlobalHoldRequeuesAndGatesClaims(t *testing.T) {
 		t.Fatalf("held job status = %s, want %s", status, statusQueued)
 	}
 	var done int64
-	if err := pool.QueryRow(ctx, `SELECT bytes_done FROM downloads WHERE id = $1`, id).Scan(&done); err != nil || done != 4096 {
+	if err := pool.QueryRow(ctx, `SELECT bytes_done FROM downloads WHERE id = ?1`, id).Scan(&done); err != nil || done != 4096 {
 		t.Fatalf("held job lost progress: %d, %v", done, err)
 	}
 	if _, _, err := manager.claimNext(ctx, pool); !errors.Is(err, ErrNotFound) {

@@ -178,7 +178,7 @@ func (s *Service) deliver(ctx context.Context, event alertEvent) {
 		return
 	}
 	if event.id != 0 {
-		if _, err := s.pool.Exec(ctx, `UPDATE operations_alert_events SET notified_at = now() WHERE id = $1`, event.id); err != nil {
+		if _, err := s.pool.Exec(ctx, `UPDATE operations_alert_events SET notified_at = ?1 WHERE id = ?2`, time.Now().UTC(), event.id); err != nil {
 			s.logger.Debug("operations: alert notification could not be recorded")
 		}
 	}

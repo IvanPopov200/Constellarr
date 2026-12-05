@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery/ai"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -17,7 +17,7 @@ import (
 )
 
 type Service struct {
-	pool   *pgxpool.Pool
+	pool   *db.Pool
 	movies *movies.Service
 	tv     *tv.Service
 	music  MusicLibrary
@@ -70,9 +70,9 @@ func musicHook(hook MusicLibrary) MusicLibrary {
 }
 
 // New wires requests, calendar, and recommendations onto the movie, TV, and optional music services.
-func New(ctx context.Context, pool *pgxpool.Pool, movieService *movies.Service, tvService *tv.Service, opts Options) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, movieService *movies.Service, tvService *tv.Service, opts Options) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("discovery: a PostgreSQL pool is required")
+		return nil, errors.New("discovery: a database pool is required")
 	}
 	if movieService == nil {
 		return nil, errors.New("discovery: the movie service is required")
@@ -81,7 +81,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, movieService *movies.Service, 
 		return nil, errors.New("discovery: the TV service is required")
 	}
 	var exists bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('discovery_requests') IS NOT NULL`).Scan(&exists); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discovery_requests')`).Scan(&exists); err != nil {
 		return nil, errors.New("discovery: the request store is unavailable")
 	}
 	if !exists {

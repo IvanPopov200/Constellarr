@@ -17,9 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -59,7 +58,7 @@ type Options struct {
 
 // Service owns subtitle inventory, providers, jobs, and automation.
 type Service struct {
-	pool    *pgxpool.Pool
+	pool    *db.Pool
 	store   *Store
 	catalog Catalog
 	logger  *slog.Logger
@@ -88,9 +87,9 @@ type Service struct {
 }
 
 // New creates the subtitle service and seeds its configuration and default language profile.
-func New(ctx context.Context, pool *pgxpool.Pool, opts Options) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, opts Options) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("subtitles: a PostgreSQL pool is required")
+		return nil, errors.New("subtitles: a database pool is required")
 	}
 	store, err := NewStore(ctx, pool, defaultConfig())
 	if err != nil {

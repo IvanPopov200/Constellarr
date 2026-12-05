@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
 )
 
@@ -97,9 +97,9 @@ func (m *Manager) UpdateStorage(ctx context.Context, settings StorageSettings) (
 		return Storage{}, InvalidSettingError("free space to keep must be between 0 and 1 TB")
 	}
 	_, err := m.pool.Exec(ctx,
-		`INSERT INTO download_storage (id, retention_hours, reserve_bytes) VALUES (true, $1, $2)
+		`INSERT INTO download_storage (id, retention_hours, reserve_bytes) VALUES (true, ?1, ?2)
 		 ON CONFLICT (id) DO UPDATE SET retention_hours = EXCLUDED.retention_hours,
-		 reserve_bytes = EXCLUDED.reserve_bytes, updated_at = now()`,
+		 reserve_bytes = EXCLUDED.reserve_bytes, updated_at = `+db.Now+``,
 		settings.RetentionHours, settings.ReserveBytes)
 	if err != nil {
 		return Storage{}, dbError("save storage settings", err)
@@ -112,7 +112,7 @@ func (m *Manager) storageSettings(ctx context.Context) (StorageSettings, error) 
 	settings := StorageSettings{ReserveBytes: defaultReserveBytes}
 	err := m.pool.QueryRow(ctx, `SELECT retention_hours, reserve_bytes FROM download_storage WHERE id`).
 		Scan(&settings.RetentionHours, &settings.ReserveBytes)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, db.ErrNoRows) {
 		return settings, dbError("load storage settings", err)
 	}
 	return settings, nil
@@ -220,7 +220,7 @@ func (m *Manager) recheckSpace(ctx context.Context) {
 		return
 	}
 	var status string
-	if err := m.pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id = $1`, id).Scan(&status); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := m.pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id = ?1`, id).Scan(&status); err != nil && !errors.Is(err, db.ErrNoRows) {
 		return
 	}
 	reason := ""
@@ -296,7 +296,7 @@ func (m *Manager) sweep(ctx context.Context) {
 	m.spaceMu.Unlock()
 }
 
-// tidyWorkspace locks the job row so a retry cannot start while its workspace moves to the trash.
+// tidyWorkspace holds the write transaction so a retry cannot start while its workspace moves to the trash.
 func (m *Manager) tidyWorkspace(ctx context.Context, id string, retentionHours int) error {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
@@ -305,20 +305,20 @@ func (m *Manager) tidyWorkspace(ctx context.Context, id string, retentionHours i
 	defer tx.Rollback(ctx)
 	var scope string
 	err = tx.QueryRow(ctx, `SELECT CASE
-		WHEN status = 'cancelled' AND updated_at <= now() - make_interval(hours => greatest($2, 24)) THEN 'all'
-		WHEN status = 'failed' AND updated_at <= now() - make_interval(hours => greatest($2, 168)) THEN 'all'
+		WHEN status = 'cancelled' AND updated_at <= `+hoursAgo("max(?2, 24)")+` THEN 'all'
+		WHEN status = 'failed' AND updated_at <= `+hoursAgo("max(?2, 168)")+` THEN 'all'
 		WHEN status <> 'completed' THEN ''
 		WHEN EXISTS (SELECT 1 FROM (
 			SELECT updated_at, status FROM movie_acquisitions WHERE job_id = d.id
 			UNION ALL SELECT updated_at, status FROM tv_acquisitions WHERE job_id = d.id
 			UNION ALL SELECT updated_at, status FROM music_acquisitions WHERE job_id = d.id) a
-			WHERE a.status IN ('imported', 'superseded') AND a.updated_at <= now() - make_interval(hours => $2)) THEN 'all'
-		WHEN updated_at <= now() - make_interval(hours => $2) THEN 'input'
+			WHERE a.status IN ('imported', 'superseded') AND a.updated_at <= `+hoursAgo("?2")+`) THEN 'all'
+		WHEN updated_at <= `+hoursAgo("?2")+` THEN 'input'
 		ELSE '' END
-		FROM downloads d WHERE id = $1 FOR UPDATE`, id, retentionHours).Scan(&scope)
+		FROM downloads d WHERE id = ?1`, id, retentionHours).Scan(&scope)
 	target := filepath.Join(m.root, id)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, db.ErrNoRows):
 		if _, newest := usage(target); time.Since(newest) < orphanAge {
 			return nil
 		}

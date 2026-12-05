@@ -281,7 +281,7 @@ func TestMigrationPathCheckResumeAndFinishGuard(t *testing.T) {
 	_, handler := newTestService(t, env, Options{ApplyBatch: 4})
 	view := previewPlan(t, handler, env)
 	ctx := context.Background()
-	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET expires_at = now() + interval '1 minute' WHERE id = $1`, view.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE migration_plans SET expires_at = ?2 WHERE id = ?1`, view.ID, time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	input := applyInput(env, nil)
@@ -290,7 +290,7 @@ func TestMigrationPathCheckResumeAndFinishGuard(t *testing.T) {
 		t.Fatalf("apply: %d %s", status, raw)
 	}
 	var expires time.Time
-	if err := env.pool.QueryRow(ctx, `SELECT expires_at FROM migration_plans WHERE id = $1`, view.ID).Scan(&expires); err != nil {
+	if err := env.pool.QueryRow(ctx, `SELECT expires_at FROM migration_plans WHERE id = ?1`, view.ID).Scan(&expires); err != nil {
 		t.Fatal(err)
 	}
 	if time.Until(expires) < 20*time.Minute {

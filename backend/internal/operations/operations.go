@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 var (
@@ -42,18 +42,14 @@ const (
 	severityCritical = "critical"
 )
 
+// Version 1 archives hold PostgreSQL dumps; version 2 archives hold a SQLite database file.
 const (
-	// One exclusive lock serializes backup creation, import and restore across processes.
-	maintenanceLock     int64 = 0x4F50535F4D41494E
-	backupFormatVersion       = 1
+	postgresFormatVersion = 1
+	backupFormatVersion   = 2
 )
 
 type Options struct {
 	DataDir string
-	// DatabaseURL is used for pg_dump and pg_restore only; it is never sent to clients or logs.
-	DatabaseURL   string
-	PGDumpPath    string
-	PGRestorePath string
 	// Quiesce pauses every automation worker before a live restore; Resume makes them reconnect afterwards.
 	Quiesce func(context.Context) error
 	Resume  func(context.Context) error
@@ -61,7 +57,7 @@ type Options struct {
 	AllowLiveRestore bool
 	// AutoRestart reports that Resume restarts or reconnects every service, so clients wait instead of asking for a manual restart.
 	AutoRestart bool
-	// DisableRestoreVerification skips the isolated scratch-database trial restore used before a live restore.
+	// DisableRestoreVerification skips the full integrity check of the backup copy before a live restore.
 	DisableRestoreVerification bool
 	// DownloadSpace reports download-folder usage and why downloads wait for disk space, if they do.
 	DownloadSpace   func() (usedBytes int64, hold string)
@@ -73,17 +69,13 @@ type Options struct {
 }
 
 type Service struct {
-	pool        *pgxpool.Pool
-	dataDir     string
-	backupRoot  string
-	databaseURL string
-	logger      *slog.Logger
-	options     Options
-
-	// downloadsProtocol marks the migration-014 column that separates Usenet rows from torrent shadow rows.
-	downloadsProtocol bool
-
-	tools pgTools
+	pool       *db.Pool
+	dataDir    string
+	backupRoot string
+	// databasePath is the live SQLite file; restores replace its contents and the maintenance lock sits beside it.
+	databasePath string
+	logger       *slog.Logger
+	options      Options
 
 	configMu  sync.RWMutex
 	rules     []alertRule
@@ -120,9 +112,9 @@ type Service struct {
 	notify    chan alertEvent
 }
 
-func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("operations: a PostgreSQL pool is required")
+		return nil, errors.New("operations: a database pool is required")
 	}
 	dataDir := strings.TrimSpace(options.DataDir)
 	if dataDir == "" {
@@ -155,44 +147,32 @@ func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, er
 	if options.HTTPClient == nil {
 		options.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	}
-	databaseURL := strings.TrimSpace(options.DatabaseURL)
-	if databaseURL == "" {
-		databaseURL = pool.Config().ConnString()
+	if pool.Path() == "" {
+		return nil, errors.New("operations: backups need a file-backed database")
 	}
 	service := &Service{
-		pool: pool, dataDir: absolute, backupRoot: root, databaseURL: databaseURL,
+		pool: pool, dataDir: absolute, backupRoot: root, databasePath: pool.Path(),
 		logger: logger, options: options,
-		tools:  pgTools{explicitDump: options.PGDumpPath, explicitRestore: options.PGRestorePath},
 		notify: make(chan alertEvent, 64), notifiedAt: map[string]time.Time{}, reportedAt: map[string]time.Time{}, failing: map[string]ProviderState{}, metrics: newMetricsState(),
 	}
 	if err := service.requireSchema(ctx); err != nil {
 		return nil, err
 	}
-	service.downloadsProtocol = service.columnExists(ctx, "downloads", "protocol")
 	if err := service.loadConfig(ctx); err != nil {
 		return nil, err
 	}
 	return service, nil
 }
 
-func (s *Service) columnExists(ctx context.Context, table, column string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var exists bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
-		WHERE table_name = $1 AND column_name = $2)`, table, column).Scan(&exists)
-	return err == nil && exists
-}
-
 func (s *Service) requireSchema(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var ready bool
-	if err := s.pool.QueryRow(ctx, `SELECT to_regclass('operations_config') IS NOT NULL`).Scan(&ready); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'operations_config')`).Scan(&ready); err != nil {
 		return errors.New("operations: the database could not be checked for the operations schema")
 	}
 	if !ready {
-		return errors.New("operations: the operations schema is missing; apply migration 012_operations.sql")
+		return errors.New("operations: the operations schema is missing; start the server once so it applies the database migrations")
 	}
 	return nil
 }

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
 )
@@ -55,7 +55,7 @@ func (p *fakePolicy) setAllowed(allowed bool) {
 	p.allowed = allowed
 }
 
-func newPolicyService(t *testing.T, pool *pgxpool.Pool, directory string, policy torrents.Policy) *torrents.Service {
+func newPolicyService(t *testing.T, pool *db.Pool, directory string, policy torrents.Policy) *torrents.Service {
 	t.Helper()
 	service, err := torrents.New(context.Background(), pool,
 		torrents.Options{Directory: directory, Testing: true, Policy: policy})
@@ -67,16 +67,9 @@ func newPolicyService(t *testing.T, pool *pgxpool.Pool, directory string, policy
 	return service
 }
 
-// newRealController builds the shared policy controller over the test schema's policy table.
-func newRealController(t *testing.T, pool *pgxpool.Pool, ctx context.Context) *transferpolicy.Controller {
+// newRealController builds the shared policy controller over the test database's policy table.
+func newRealController(t *testing.T, pool *db.Pool, ctx context.Context) *transferpolicy.Controller {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("..", "downloads", "migrations", "016_download_policy.sql"))
-	if err != nil {
-		t.Fatalf("cannot read the policy migration: %v", err)
-	}
-	if _, err := pool.Exec(ctx, string(body)); err != nil {
-		t.Fatalf("cannot create the policy table: %v", err)
-	}
 	controller, err := transferpolicy.New(ctx, pool)
 	if err != nil {
 		t.Fatalf("cannot create the policy controller: %v", err)
@@ -141,7 +134,7 @@ func TestPolicyHoldQueuesAndReleases(t *testing.T) {
 		return current.Status == "queued" && strings.HasPrefix(current.Error, "paused by the transfer policy")
 	})
 	var heldBytes int64
-	if err := pool.QueryRow(ctx, `SELECT bytes_done FROM torrent_jobs WHERE id = $1`, job.ID).Scan(&heldBytes); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT bytes_done FROM torrent_jobs WHERE id = ?1`, job.ID).Scan(&heldBytes); err != nil {
 		t.Fatal(err)
 	}
 	if heldBytes == 0 {
@@ -302,7 +295,7 @@ func TestCancelStopsTransferAndSurvivesRestart(t *testing.T) {
 	}
 	var bytesDone int64
 	var storedStatus string
-	if err := pool.QueryRow(ctx, `SELECT bytes_done, status FROM torrent_jobs WHERE id = $1`, job.ID).
+	if err := pool.QueryRow(ctx, `SELECT bytes_done, status FROM torrent_jobs WHERE id = ?1`, job.ID).
 		Scan(&bytesDone, &storedStatus); err != nil {
 		t.Fatalf("cannot read the cancelled row: %v", err)
 	}
@@ -464,7 +457,7 @@ func TestMetadataDeadlineSurvivesHold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cannot add the magnet: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE torrent_jobs SET added_at = now() - interval '2 hours' WHERE id = $1`, job.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE torrent_jobs SET added_at = strftime('%Y-%m-%d %H:%M:%f000', 'now', '-2 hours') WHERE id = ?1`, job.ID); err != nil {
 		t.Fatalf("cannot age the job: %v", err)
 	}
 	if _, err := controller.SetPaused(ctx, false); err != nil {

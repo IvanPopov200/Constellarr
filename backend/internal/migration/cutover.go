@@ -2,6 +2,7 @@ package migration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,8 +14,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -119,9 +119,13 @@ func (s *Service) hold(ctx context.Context, kind, key string, owned []string) er
 	if owned == nil {
 		owned = []string{}
 	}
+	encoded, err := json.Marshal(owned)
+	if err != nil {
+		return errors.New("the item could not be held from automatic search")
+	}
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO migration_holds (kind, key, owned) VALUES ($1, $2, $3)
-		 ON CONFLICT (kind, key) DO UPDATE SET owned = EXCLUDED.owned`, kind, key, owned); err != nil {
+		`INSERT INTO migration_holds (kind, key, owned) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (kind, key) DO UPDATE SET owned = EXCLUDED.owned`, kind, key, string(encoded)); err != nil {
 		return errors.New("the item could not be held from automatic search")
 	}
 	return nil
@@ -129,16 +133,16 @@ func (s *Service) hold(ctx context.Context, kind, key string, owned []string) er
 
 // unhold drops the hold for an item that could not be created, so verify counts only real catalog items.
 func (s *Service) unhold(ctx context.Context, kind, key string) {
-	_, _ = s.pool.Exec(ctx, `DELETE FROM migration_holds WHERE kind = $1 AND key = $2`, kind, key)
+	_, _ = s.pool.Exec(ctx, `DELETE FROM migration_holds WHERE kind = ?1 AND key = ?2`, kind, key)
 }
 
 // importing reports a started plan that is still applying or has items left; an abandoned one stops counting when it expires.
 func (s *Service) importing(ctx context.Context) (bool, error) {
 	var busy bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM migration_plans p WHERE p.expires_at > now() AND p.data ? 'input'
-		   AND (p.status = $1 OR EXISTS (SELECT 1 FROM migration_plan_items i WHERE i.plan_id = p.id AND i.status = $2)))`,
-		statusApplying, itemPending).Scan(&busy)
+		`SELECT EXISTS (SELECT 1 FROM migration_plans p WHERE p.expires_at > ?3 AND json_type(p.data, '$.input') IS NOT NULL
+		   AND (p.status = ?1 OR EXISTS (SELECT 1 FROM migration_plan_items i WHERE i.plan_id = p.id AND i.status = ?2)))`,
+		statusApplying, itemPending, s.now()).Scan(&busy)
 	if err != nil {
 		return false, errors.New("the import progress could not be read")
 	}
@@ -158,8 +162,9 @@ func (s *Service) Active(ctx context.Context) (ActiveView, error) {
 	view.Importing = importing
 	var id string
 	err = s.pool.QueryRow(ctx,
-		`SELECT id FROM migration_plans WHERE expires_at > now() AND data ? 'input' AND status <> $1 ORDER BY updated_at DESC LIMIT 1`, statusFinished).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
+		`SELECT id FROM migration_plans WHERE expires_at > ?2 AND json_type(data, '$.input') IS NOT NULL AND status <> ?1
+		 ORDER BY updated_at DESC LIMIT 1`, statusFinished, s.now()).Scan(&id)
+	if errors.Is(err, db.ErrNoRows) {
 		return view, nil
 	}
 	if err != nil {
@@ -188,7 +193,7 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 	}
 	var open bool
 	if err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM migration_holds) OR EXISTS (SELECT 1 FROM migration_plans WHERE data ? 'input' AND status <> $1)`, statusFinished).Scan(&open); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM migration_holds) OR EXISTS (SELECT 1 FROM migration_plans WHERE json_type(data, '$.input') IS NOT NULL AND status <> ?1)`, statusFinished).Scan(&open); err != nil {
 		return FinishResult{}, errors.New("the migration hold could not be read")
 	}
 	if !open {
@@ -215,7 +220,8 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 		return FinishResult{}, errors.New("the migration hold could not be released")
 	}
 	result.Released = int(tag.RowsAffected())
-	if _, err := tx.Exec(ctx, `UPDATE migration_plans SET status = $1, updated_at = now() WHERE data ? 'input' AND status <> $1`, statusFinished); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE migration_plans SET status = ?1, updated_at = ?2 WHERE json_type(data, '$.input') IS NOT NULL AND status <> ?1`,
+		statusFinished, s.now()); err != nil {
 		return FinishResult{}, errors.New("the migration could not be marked finished")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE onboarding SET step = 'complete' WHERE id AND step = 'migration'`); err != nil {
@@ -236,7 +242,7 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 
 // ownedGaps compares what each held item's source owned with the files Constellarr registered for it.
 func (s *Service) ownedGaps(ctx context.Context) ([]ownedGap, error) {
-	rows, err := s.pool.Query(ctx, `SELECT kind, key, owned FROM migration_holds WHERE cardinality(owned) > 0 ORDER BY kind, key`)
+	rows, err := s.pool.Query(ctx, `SELECT kind, key, owned FROM migration_holds WHERE json_array_length(owned) > 0 ORDER BY kind, key`)
 	if err != nil {
 		return nil, errors.New("the migration hold could not be read")
 	}
@@ -244,8 +250,18 @@ func (s *Service) ownedGaps(ctx context.Context) ([]ownedGap, error) {
 		Kind, Key string
 		Owned     []string
 	}
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[held])
-	if err != nil {
+	var entries []held
+	for rows.Next() {
+		var entry held
+		var owned string
+		if err := rows.Scan(&entry.Kind, &entry.Key, &owned); err != nil || json.Unmarshal([]byte(owned), &entry.Owned) != nil {
+			rows.Close()
+			return nil, errors.New("the migration hold could not be read")
+		}
+		entries = append(entries, entry)
+	}
+	rows.Close()
+	if rows.Err() != nil {
 		return nil, errors.New("the migration hold could not be read")
 	}
 	var gaps []ownedGap

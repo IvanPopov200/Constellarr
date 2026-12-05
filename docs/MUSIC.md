@@ -124,14 +124,11 @@ when a provider is not configured.
 
 Unit contract tests (`internal/music/*_test.go`) use `httptest` for MusicBrainz and
 Newznab, plus real `ffprobe`/`ffmpeg` fixtures when the helpers are installed (skipped
-otherwise). Integration tests need an isolated PostgreSQL database:
+otherwise). Integration tests create isolated SQLite files.
 
 ```sh
-TEST_DATABASE_URL='postgresql://user:pass@127.0.0.1:5432/music_test?sslmode=disable' \
-  go -C backend test ./internal/music/ -count=1 -v
+go -C backend test ./internal/music/ -count=1 -v
 ```
-
-They create and drop their own schema, so no existing data is touched.
 
 ## Permissions
 

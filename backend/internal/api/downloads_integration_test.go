@@ -31,7 +31,7 @@ func TestDownloadQueueLinksJobsAndRecordsFailures(t *testing.T) {
 	handler := api.New(pool, api.Services{Downloads: manager, Movies: movieService, TV: tvService})
 
 	for _, id := range []string{"job-movie", "job-tv", "job-music", "job-plain"} {
-		if _, err := pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb) VALUES ($1, $1, $2, ''::bytea)`, id, "Release."+id); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb) VALUES (?1, ?1, ?2, x'')`, id, "Release."+id); err != nil {
 			t.Fatal(err)
 		}
 	}

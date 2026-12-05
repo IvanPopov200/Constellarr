@@ -14,8 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
@@ -45,21 +44,12 @@ const (
 	progressInterval  = time.Second
 	claimPoll         = 2 * time.Second
 	lockPoll          = 5 * time.Second
-	heartbeatInterval = 10 * time.Second
-	probeTimeout      = 5 * time.Second
 	reconnectDelay    = time.Second
 	persistTimeout    = 3 * time.Second
 )
 
-// Advisory locks are database-wide, so the schema is part of the key to keep unrelated schemas independent.
-const (
-	coordinatorLockSQL   = `SELECT pg_try_advisory_lock(hashtextextended(current_schema() || ':' || $1, 0) & 9223372036854775807)`
-	coordinatorUnlockSQL = `SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':' || $1, 0) & 9223372036854775807)`
-)
-
-const lockHeldSQL = `SELECT EXISTS (
-	SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = $1
-	AND ((classid::bigint << 32) | objid::bigint) = (hashtextextended(current_schema() || ':' || $2, 0) & 9223372036854775807))`
+// coordinatorLock names the per-database lock that lets one manager at a time run the Usenet queue.
+const coordinatorLock = "downloads-coordinator"
 
 type OutputFile struct {
 	Name string `json:"name"`
@@ -111,7 +101,7 @@ type Episode struct {
 
 type Manager struct {
 	Schema SchemaState
-	pool   *pgxpool.Pool
+	pool   *db.Pool
 	root   string
 	policy *transferpolicy.Controller
 
@@ -141,9 +131,9 @@ type Manager struct {
 	workers  sync.WaitGroup
 }
 
-func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) {
+func New(ctx context.Context, pool *db.Pool, cfg Config) (*Manager, error) {
 	if pool == nil {
-		return nil, errors.New("downloads: a PostgreSQL pool is required")
+		return nil, errors.New("downloads: a database pool is required")
 	}
 	directory := strings.TrimSpace(cfg.Directory)
 	if directory == "" {
@@ -157,7 +147,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Manager, error) 
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, errors.New("downloads: the download directory could not be created")
 	}
-	schema, err := migrate(ctx, pool)
+	schema, err := Migrate(ctx, pool)
 	if err != nil {
 		return nil, err
 	}
@@ -399,11 +389,11 @@ func (m *Manager) jobDir(id, part string) (string, bool) {
 
 func (m *Manager) coordinate(ctx context.Context) {
 	for {
-		conn, err := m.coordinationLock(ctx)
+		release, err := m.coordinationLock(ctx)
 		if err != nil {
 			return
 		}
-		session := m.holdLock(ctx, conn)
+		session := m.holdLock(ctx, release)
 		m.runQueue(session)
 		session.close()
 		if !sleep(ctx, reconnectDelay) {
@@ -412,23 +402,12 @@ func (m *Manager) coordinate(ctx context.Context) {
 	}
 }
 
-func (m *Manager) coordinationLock(ctx context.Context) (*pgxpool.Conn, error) {
+// coordinationLock waits until this manager is the only one running the queue for its database.
+func (m *Manager) coordinationLock(ctx context.Context) (func(), error) {
 	for {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		acquireCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-		conn, err := m.pool.Acquire(acquireCtx)
-		cancel()
-		if err == nil {
-			probeCtx, probeCancel := context.WithTimeout(ctx, probeTimeout)
-			var locked bool
-			err = conn.QueryRow(probeCtx, coordinatorLockSQL, coordinatorLockName).Scan(&locked)
-			probeCancel()
-			if err == nil && locked {
-				return conn, nil
-			}
-			conn.Release()
+		release, held, err := db.TryLock(ctx, m.pool, coordinatorLock)
+		if err == nil && held {
+			return release, nil
 		}
 		if !sleep(ctx, lockPoll) {
 			return nil, ctx.Err()
@@ -436,47 +415,18 @@ func (m *Manager) coordinationLock(ctx context.Context) (*pgxpool.Conn, error) {
 	}
 }
 
-func (m *Manager) holdLock(ctx context.Context, conn *pgxpool.Conn) *lockSession {
+func (m *Manager) holdLock(ctx context.Context, release func()) *lockSession {
 	runCtx, cancel := context.WithCancel(ctx)
-	session := &lockSession{
-		manager: m, conn: conn, ctx: runCtx, cancel: cancel, stop: make(chan struct{}),
-		pid: int64(conn.Conn().PgConn().PID()),
-	}
-	go session.watch()
-	return session
+	return &lockSession{conn: m.pool, ctx: runCtx, cancel: cancel, release: release}
 }
 
+// lockSession is one tenure of the coordinator lock; a storage failure ends it so the queue restarts from the database.
 type lockSession struct {
-	manager *Manager
-	conn    *pgxpool.Conn
+	conn    *db.Pool
 	ctx     context.Context
 	cancel  context.CancelFunc
-	stop    chan struct{}
-	pid     int64
+	release func()
 	lost    atomic.Bool
-}
-
-// watch probes from a pooled connection because the lock connection is not safe for concurrent use.
-func (s *lockSession) watch() {
-	ticker := time.NewTicker(heartbeatInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-s.stop:
-			return
-		case <-s.ctx.Done():
-			return
-		case <-ticker.C:
-			probeCtx, cancel := context.WithTimeout(s.ctx, probeTimeout)
-			var held bool
-			err := s.manager.pool.QueryRow(probeCtx, lockHeldSQL, s.pid, coordinatorLockName).Scan(&held)
-			cancel()
-			if err != nil || !held {
-				s.fail()
-				return
-			}
-		}
-	}
 }
 
 func (s *lockSession) fail() {
@@ -486,17 +436,8 @@ func (s *lockSession) fail() {
 }
 
 func (s *lockSession) close() {
-	close(s.stop)
 	s.cancel()
-	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
-	defer cancel()
-	if s.lost.Load() {
-		raw := s.conn.Hijack()
-		_ = raw.Close(ctx)
-		return
-	}
-	_, _ = s.conn.Exec(ctx, coordinatorUnlockSQL, coordinatorLockName)
-	s.conn.Release()
+	s.release()
 }
 
 func (m *Manager) runQueue(session *lockSession) {
@@ -706,7 +647,7 @@ type progressWriter struct {
 	session *lockSession
 	id      string
 
-	// mu serializes saves, because the lock connection is not safe for concurrent use.
+	// mu serializes saves so an older update never lands after a newer one.
 	mu      sync.Mutex
 	last    time.Time
 	latest  usenet.Progress
@@ -747,7 +688,7 @@ func (p *progressWriter) saveLocked(ctx context.Context) {
 	}
 }
 
-// finish saves the final counts and stops later flushes, which would race the next stage on the lock connection.
+// finish saves the final counts and stops later flushes, which would race the next stage.
 func (p *progressWriter) finish(missing int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

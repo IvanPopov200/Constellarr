@@ -83,7 +83,7 @@ func TestTorrentAcquisitionPersistsAndKeepsSeedingFiles(t *testing.T) {
 	if err != nil || job.Protocol != "torrent" {
 		t.Fatalf("Add = %v, %v", job, err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO downloads(id,release_id,title,nzb) VALUES ('usenet-job','usenet-release','Broken NZB',''::bytea)`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO downloads(id,release_id,title,nzb) VALUES ('usenet-job','usenet-release','Broken NZB',X'')`); err != nil {
 		t.Fatal(err)
 	}
 	manager.Start(ctx)
@@ -103,7 +103,7 @@ func TestTorrentAcquisitionPersistsAndKeepsSeedingFiles(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	var status string
-	if err := pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id=$1`, job.ID).Scan(&status); err != nil || status != "downloading" {
+	if err := pool.QueryRow(ctx, `SELECT status FROM downloads WHERE id=?1`, job.ID).Scan(&status); err != nil || status != "downloading" {
 		t.Fatalf("Usenet worker touched torrent: %s, %v", status, err)
 	}
 	list, err := manager.List(ctx, "usenet", 50, "")

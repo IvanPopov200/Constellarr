@@ -42,7 +42,7 @@ func TestScheduledMetadataRefreshSparesTheOMDbQuota(t *testing.T) {
 	}
 	age := func(days int) {
 		t.Helper()
-		if _, err := env.pool.Exec(ctx, `UPDATE movie_automation SET last_run = now() - make_interval(days => $1) WHERE name LIKE 'metadata:%'`, days); err != nil {
+		if _, err := env.pool.Exec(ctx, `UPDATE movie_automation SET last_run = ?1 WHERE name LIKE 'metadata:%'`, time.Now().AddDate(0, 0, -days)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := env.service.Sync(ctx, false); err != nil {

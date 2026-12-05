@@ -145,7 +145,7 @@ func TestRenameFailureRestoresVideoAndSubtitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer locked.Rollback(ctx)
-	if _, err := locked.Exec(ctx, `SELECT 1 FROM movies WHERE id = $1 FOR UPDATE`, movie.ID); err != nil {
+	if _, err := locked.Exec(ctx, `UPDATE movies SET updated_at = updated_at WHERE id = ?1`, movie.ID); err != nil {
 		t.Fatal(err)
 	}
 	limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -241,11 +241,13 @@ func TestRenamePreservesConcurrentEditableFields(t *testing.T) {
 		t.Fatalf("Save movie: %v", err)
 	}
 
-	stop := make(chan struct{})
+	stop, edited := make(chan struct{}), make(chan struct{})
 	var edits sync.WaitGroup
+	var editedOnce sync.Once
 	edits.Add(1)
 	go func() {
 		defer edits.Done()
+		defer editedOnce.Do(func() { close(edited) })
 		for {
 			select {
 			case <-stop:
@@ -256,10 +258,14 @@ func TestRenamePreservesConcurrentEditableFields(t *testing.T) {
 				Monitored: false, ProfileID: "hd", RootID: env.rootID,
 				Tags: []string{"keep"}, Collection: "Kept",
 			}}); err != nil {
+				t.Errorf("concurrent Update: %v", err)
 				return
 			}
+			editedOnce.Do(func() { close(edited) })
 		}
 	}()
+	// The rename starts after the first edit lands, so the edits always overlap it.
+	<-edited
 	result, err := env.service.Rename(ctx, movie.ID, false)
 	close(stop)
 	edits.Wait()

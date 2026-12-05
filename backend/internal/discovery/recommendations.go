@@ -174,8 +174,8 @@ func (s *Service) tasteSummary(ctx context.Context, actor string, input Recommen
 // requestHistory returns the caller's own request titles; no other user's data reaches the provider.
 func (s *Service) requestHistory(ctx context.Context, actor string, limit int) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT title FROM discovery_requests
-		WHERE user_id = $1 AND status IN ('pending', 'approving', 'approved', 'available')
-		ORDER BY created_at DESC LIMIT $2`, actor, limit)
+		WHERE user_id = ?1 AND status IN ('pending', 'approving', 'approved', 'available')
+		ORDER BY created_at DESC LIMIT ?2`, actor, limit)
 	if err != nil {
 		return nil, errors.New("discovery: request history could not be loaded")
 	}

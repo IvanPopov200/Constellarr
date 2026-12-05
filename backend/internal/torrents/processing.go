@@ -11,8 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
 )
 
@@ -150,9 +149,9 @@ func (s *Service) processedDir(infoHash string) (string, error) {
 func (s *Service) loadProcessing(ctx context.Context, q querier, jobID string) (processingRow, error) {
 	row := processingRow{jobID: jobID}
 	var files []byte
-	err := q.QueryRow(ctx, `SELECT state, error, input_root, files FROM torrent_processing WHERE job_id = $1`, jobID).
+	err := q.QueryRow(ctx, `SELECT state, error, input_root, files FROM torrent_processing WHERE job_id = ?1`, jobID).
 		Scan(&row.state, &row.error, &row.input, &files)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return processingRow{}, ErrNotFound
 	}
 	if err != nil {
@@ -200,9 +199,9 @@ func (s *Service) saveProcessing(ctx context.Context, q querier, row processingR
 		return errors.New("torrents: the extracted file list could not be encoded")
 	}
 	_, err = q.Exec(ctx, `INSERT INTO torrent_processing (job_id, state, error, input_root, files)
-		VALUES ($1, $2, $3, $4, $5::jsonb)
+		VALUES (?1, ?2, ?3, ?4, ?5)
 		ON CONFLICT (job_id) DO UPDATE SET state = EXCLUDED.state, error = EXCLUDED.error,
-		input_root = EXCLUDED.input_root, files = EXCLUDED.files, updated_at = now()`,
+		input_root = EXCLUDED.input_root, files = EXCLUDED.files, updated_at = `+db.Now+``,
 		row.jobID, row.state, row.error, row.input, string(files))
 	if err != nil {
 		return storeError("save processing state", err)
@@ -214,7 +213,7 @@ func (s *Service) saveProcessing(ctx context.Context, q querier, row processingR
 }
 
 func (s *Service) deleteProcessing(ctx context.Context, q querier, jobID string) error {
-	if _, err := q.Exec(ctx, `DELETE FROM torrent_processing WHERE job_id = $1`, jobID); err != nil {
+	if _, err := q.Exec(ctx, `DELETE FROM torrent_processing WHERE job_id = ?1`, jobID); err != nil {
 		return storeError("delete processing state", err)
 	}
 	return nil
@@ -222,7 +221,7 @@ func (s *Service) deleteProcessing(ctx context.Context, q querier, jobID string)
 
 // resumeProcessing returns interrupted extractions to the queue after a restart.
 func (s *Service) resumeProcessing(ctx context.Context, q querier) error {
-	_, err := q.Exec(ctx, `UPDATE torrent_processing SET state = $1, updated_at = now() WHERE state = $2`,
+	_, err := q.Exec(ctx, `UPDATE torrent_processing SET state = ?1, updated_at = `+db.Now+` WHERE state = ?2`,
 		processPending, processRunning)
 	if err != nil {
 		return storeError("resume processing", err)
@@ -234,7 +233,7 @@ func (s *Service) resumeProcessing(ctx context.Context, q querier) error {
 func (s *Service) discoverProcessing(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `SELECT j.id, j.files FROM torrent_jobs j
 		LEFT JOIN torrent_processing p ON p.job_id = j.id
-		WHERE p.job_id IS NULL AND j.status IN ($1, $2) ORDER BY j.added_at LIMIT $3`,
+		WHERE p.job_id IS NULL AND j.status IN (?1, ?2) ORDER BY j.added_at LIMIT ?3`,
 		statusSeeding, statusCompleted, processingBatch)
 	if err != nil {
 		return storeError("discover processing", err)
@@ -274,7 +273,7 @@ func (s *Service) discoverProcessing(ctx context.Context) error {
 func (s *Service) pendingProcessing(ctx context.Context) ([]processingRow, error) {
 	rows, err := s.pool.Query(ctx, `SELECT p.job_id, p.state, p.error, p.input_root FROM torrent_processing p
 		JOIN torrent_jobs j ON j.id = p.job_id
-		WHERE p.state = $1 AND j.status <> $2 ORDER BY p.updated_at LIMIT $3`,
+		WHERE p.state = ?1 AND j.status <> ?2 ORDER BY p.updated_at LIMIT ?3`,
 		processPending, statusCancelled, processingConcurrent)
 	if err != nil {
 		return nil, storeError("list pending processing", err)
@@ -296,7 +295,7 @@ func (s *Service) pendingProcessing(ctx context.Context) ([]processingRow, error
 
 func (s *Service) countProcessing(ctx context.Context) (int, error) {
 	var count int
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM torrent_processing WHERE state IN ($1, $2)`,
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM torrent_processing WHERE state IN (?1, ?2)`,
 		processPending, processRunning).Scan(&count)
 	if err != nil {
 		return 0, storeError("count processing", err)

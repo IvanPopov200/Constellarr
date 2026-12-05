@@ -84,25 +84,16 @@ func TestMetadataDeadlineTracksRunActiveTime(t *testing.T) {
 	}
 }
 
-// TestTorrentCancelMigration proves 018 extends the 011 status CHECK with cancelled while still refusing junk.
-func TestTorrentCancelMigration(t *testing.T) {
+// TestTorrentStatusConstraint accepts cancelled jobs while still refusing junk statuses.
+func TestTorrentStatusConstraint(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
-	var definition string
-	err := pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'torrent_jobs'::regclass
-		AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%status%'`).Scan(&definition)
-	if err != nil {
-		t.Fatalf("cannot read the job status constraint: %v", err)
-	}
-	if !strings.Contains(definition, "cancelled") {
-		t.Fatalf("the status constraint must accept cancelled: %s", definition)
-	}
 	hash := strings.Repeat("a", 40)
-	if _, err := pool.Exec(ctx, `INSERT INTO torrent_jobs (id, info_hash, status) VALUES ('status-check', $1, $2)`,
+	if _, err := pool.Exec(ctx, `INSERT INTO torrent_jobs (id, info_hash, status) VALUES ('status-check', ?1, ?2)`,
 		hash, statusCancelled); err != nil {
 		t.Fatalf("cancelled must be insertable: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO torrent_jobs (id, info_hash, status) VALUES ('status-bogus', $1, 'bogus')`,
+	if _, err := pool.Exec(ctx, `INSERT INTO torrent_jobs (id, info_hash, status) VALUES ('status-bogus', ?1, 'bogus')`,
 		strings.Repeat("b", 40)); err == nil {
 		t.Fatal("an unknown status must be refused by the constraint")
 	}

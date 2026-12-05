@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 )
 
@@ -108,12 +109,12 @@ func (m *Manager) saveTorrent(ctx context.Context, job Job, releaseID string) (J
 	}
 	_, err = m.pool.Exec(ctx, `INSERT INTO downloads
 		(id, release_id, title, nzb, protocol, status, bytes_done, bytes_total, segments_done, segments_total, files, error)
-		VALUES ($1,$2,$3,''::bytea,'torrent',$4,$5,$6,$7,$8,$9::jsonb,$10)
+		VALUES (?1,?2,?3,X'','torrent',?4,?5,?6,?7,?8,?9,?10)
 		ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, bytes_done=EXCLUDED.bytes_done,
 		bytes_total=EXCLUDED.bytes_total, segments_done=EXCLUDED.segments_done,
-		segments_total=EXCLUDED.segments_total, files=EXCLUDED.files, error=EXCLUDED.error, updated_at=now()
+		segments_total=EXCLUDED.segments_total, files=EXCLUDED.files, error=EXCLUDED.error, updated_at=`+db.Now+`
 		WHERE downloads.protocol='torrent'`, job.ID, releaseID, job.Title, job.Status, job.BytesDone,
-		job.BytesTotal, job.SegmentsDone, job.SegmentsTotal, files, job.Error)
+		job.BytesTotal, job.SegmentsDone, job.SegmentsTotal, string(files), job.Error)
 	if err != nil {
 		return Job{}, dbError("save torrent acquisition", err)
 	}

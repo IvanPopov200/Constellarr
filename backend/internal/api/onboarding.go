@@ -1,10 +1,11 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 type onboarding struct {
@@ -33,10 +34,16 @@ func (s onboarding) valid() bool {
 	return false
 }
 
-func registerOnboarding(mux *http.ServeMux, pool *pgxpool.Pool) {
+func registerOnboarding(mux *http.ServeMux, pool *db.Pool) {
 	mux.HandleFunc("GET /api/v1/onboarding", func(w http.ResponseWriter, r *http.Request) {
-		var state onboarding
-		err := pool.QueryRow(r.Context(), "SELECT step, methods FROM onboarding WHERE id").Scan(&state.Step, &state.Methods)
+		var (
+			state   onboarding
+			methods string
+		)
+		err := pool.QueryRow(r.Context(), "SELECT step, methods FROM onboarding WHERE id").Scan(&state.Step, &methods)
+		if err == nil {
+			err = json.Unmarshal([]byte(methods), &state.Methods)
+		}
 		respond(w, http.StatusOK, state, err)
 	})
 	mux.HandleFunc("PUT /api/v1/onboarding", func(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +55,8 @@ func registerOnboarding(mux *http.ServeMux, pool *pgxpool.Pool) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Choose a valid setup step and download method."})
 			return
 		}
-		_, err := pool.Exec(r.Context(), "UPDATE onboarding SET step = $1, methods = $2 WHERE id", state.Step, state.Methods)
+		methods, _ := json.Marshal(state.Methods)
+		_, err := pool.Exec(r.Context(), "UPDATE onboarding SET step = ?1, methods = ?2 WHERE id", state.Step, string(methods))
 		respond(w, http.StatusOK, state, err)
 	})
 }

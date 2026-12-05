@@ -12,12 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mnightingale/rapidyenc"
+
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
-	"github.com/mnightingale/rapidyenc"
 )
 
 func nestedOutputFile(t *testing.T, env *testEnv, jobID, name, content string) downloads.OutputFile {
@@ -301,7 +302,7 @@ func TestSyncDownloadsContinuesAfterFailedAcquisition(t *testing.T) {
 		t.Fatalf("SaveAcquisition good: %v", err)
 	}
 	if _, err := env.pool.Exec(ctx,
-		`INSERT INTO downloads (id, release_id, title, nzb, status, error) VALUES ('job-failed', 'rel-failed', 'Failing Film 2013 1080p BluRay', $1, 'failed', 'source error')`,
+		`INSERT INTO downloads (id, release_id, title, nzb, status, error) VALUES ('job-failed', 'rel-failed', 'Failing Film 2013 1080p BluRay', ?1, 'failed', 'source error')`,
 		[]byte("<nzb/>")); err != nil {
 		t.Fatalf("insert failed download: %v", err)
 	}
@@ -312,7 +313,7 @@ func TestSyncDownloadsContinuesAfterFailedAcquisition(t *testing.T) {
 	}
 	// Process the failing acquisition first so a failure could stop the loop.
 	if _, err := env.pool.Exec(ctx,
-		`UPDATE movie_acquisitions SET updated_at = now() + interval '1 second' WHERE job_id = 'job-failed'`); err != nil {
+		`UPDATE movie_acquisitions SET updated_at = ?1 WHERE job_id = 'job-failed'`, time.Now().Add(time.Second)); err != nil {
 		t.Fatalf("order acquisitions: %v", err)
 	}
 

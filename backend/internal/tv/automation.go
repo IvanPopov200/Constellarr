@@ -2,13 +2,16 @@ package tv
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
@@ -16,12 +19,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
-// Advisory locks are database-wide, so the schema is part of the key to keep unrelated schemas independent.
-const (
-	tvAutomationLockName  = "tv-automation"
-	tvAutomationLockSQL   = `SELECT pg_try_advisory_lock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
-	tvAutomationUnlockSQL = `SELECT pg_advisory_unlock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
-)
+const tvAutomationLockName = "tv-automation"
 
 const (
 	automationPoll          = 20 * time.Second
@@ -83,25 +81,14 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 		return result, ErrConflict
 	}
 	defer s.syncMu.Unlock()
-	conn, err := s.pool.Acquire(ctx)
+	release, held, err := db.TryLock(ctx, s.pool, tvAutomationLockName)
 	if err != nil {
-		return result, errors.New("tv: TV automation cannot reach the database")
-	}
-	defer conn.Release()
-	var held bool
-	if err := conn.QueryRow(ctx, tvAutomationLockSQL, tvAutomationLockName).Scan(&held); err != nil {
 		return result, errors.New("tv: TV automation cannot acquire its lock")
 	}
 	if !held {
 		return result, ErrConflict
 	}
-	defer func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(unlockCtx, tvAutomationUnlockSQL, tvAutomationLockName); err != nil {
-			_ = conn.Conn().Close(unlockCtx)
-		}
-	}()
+	defer release()
 
 	cfg, err := s.Store.Config(ctx)
 	if err != nil {
@@ -203,8 +190,8 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 			// Persist the search before the provider call so a restart cannot hammer the indexer.
 			now := time.Now().UTC()
 			if _, err := s.pool.Exec(ctx,
-				`UPDATE tv_episodes SET data = jsonb_set(data, '{lastSearchAt}', to_jsonb($2::timestamptz)) WHERE id = $1`,
-				episode.ID, now); err != nil {
+				`UPDATE tv_episodes SET data = json_set(data, '$.lastSearchAt', ?2) WHERE id = ?1`,
+				episode.ID, now.Format(time.RFC3339Nano)); err != nil {
 				return result, errors.New("tv: search scheduling failed")
 			}
 			searched++
@@ -412,11 +399,11 @@ func (s *Service) wantedEpisodes(cfg Config, profile quality.Profile, episodes [
 // restoreLastSearch keeps an episode due when the provider was never reached.
 func (s *Service) restoreLastSearch(ctx context.Context, episode Episode) {
 	if episode.LastSearchAt == nil {
-		_, _ = s.pool.Exec(ctx, `UPDATE tv_episodes SET data = data - 'lastSearchAt' WHERE id = $1`, episode.ID)
+		_, _ = s.pool.Exec(ctx, `UPDATE tv_episodes SET data = json_remove(data, '$.lastSearchAt') WHERE id = ?1`, episode.ID)
 		return
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE tv_episodes SET data = jsonb_set(data, '{lastSearchAt}', to_jsonb($2::timestamptz)) WHERE id = $1`,
-		episode.ID, *episode.LastSearchAt)
+	_, _ = s.pool.Exec(ctx, `UPDATE tv_episodes SET data = json_set(data, '$.lastSearchAt', ?2) WHERE id = ?1`,
+		episode.ID, episode.LastSearchAt.UTC().Format(time.RFC3339Nano))
 }
 
 func (s *Service) resetFailedSearches(ctx context.Context, before []Acquisition) error {
@@ -437,8 +424,12 @@ func (s *Service) resetFailedSearches(ctx context.Context, before []Acquisition)
 			continue
 		}
 		// Blocking the failed release frees the episodes for alternate searches.
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
 		if _, err := s.pool.Exec(ctx,
-			`UPDATE tv_episodes SET data = jsonb_set(data, '{lastSearchAt}', 'null'::jsonb) WHERE id = ANY($1)`, ids); err != nil {
+			`UPDATE tv_episodes SET data = json_set(data, '$.lastSearchAt', json('null')) WHERE id IN (SELECT value FROM json_each(?1))`, string(encoded)); err != nil {
 			return errors.New("tv: retry scheduling failed")
 		}
 	}

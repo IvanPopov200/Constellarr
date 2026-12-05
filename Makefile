@@ -1,4 +1,4 @@
-.PHONY: setup subtitle-tools doctor media-fixture dev db check test test-integration build up down help
+.PHONY: setup subtitle-tools doctor media-fixture dev check test test-integration build up down help
 
 setup:
 	node scripts/setup.mjs
@@ -16,9 +16,6 @@ media-fixture:
 
 dev:
 	node scripts/dev.mjs
-
-db:
-	docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres
 
 SUBTITLE_HELPER := $(abspath bin/subtitle-tools/bin/ffsubsync)
 MEDIA_VIDEO := $(abspath bin/test-media/real-helper-v1.mkv)
@@ -43,22 +40,22 @@ build:
 	cp -R frontend/dist/. backend/internal/web/dist/
 	mkdir -p bin
 	CGO_ENABLED=1 go -C backend build -trimpath -ldflags="-s -w" -o ../bin/constellarr ./cmd/constellarr
+	CGO_ENABLED=1 go -C backend build -trimpath -ldflags="-s -w" -o ../bin/constellarr-migrate ./cmd/constellarr-migrate
 
 up:
 	docker compose up -d --build --wait
 
 down:
-	docker compose -f compose.yaml -f compose.dev.yaml down
+	docker compose down
 
 help:
 	@echo "make setup             create .env, install frontend, Go, and subtitle dependencies"
 	@echo "make subtitle-tools    install ffsubsync into the ignored bin/subtitle-tools venv"
 	@echo "make doctor            report missing or outdated native tools with install hints"
 	@echo "make media-fixture     rebuild the synthetic video used by real-helper tests"
-	@echo "make dev               run PostgreSQL, the API, and Vite"
-	@echo "make db                start PostgreSQL only"
+	@echo "make dev               run the API with SQLite and Vite"
 	@echo "make check             lint, frontend build, Go vet and tests"
 	@echo "make test              Go tests only"
-	@echo "make test-integration  Go tests with a temporary PostgreSQL database"
+	@echo "make test-integration  Go tests with isolated SQLite databases"
 	@echo "make build             build bin/constellarr"
 	@echo "make up / make down    start or stop the Compose stack"

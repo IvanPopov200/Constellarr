@@ -2,6 +2,7 @@ package downloads
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -9,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
@@ -292,18 +291,31 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 
 // downloadedReleases maps lower-cased titles to their first download's ID, so blocklists and duplicate checks span indexers.
 func (m *Manager) downloadedReleases(ctx context.Context, titles []string) (map[string]string, error) {
-	rows, err := m.pool.Query(ctx, `SELECT DISTINCT ON (lower(title)) lower(title), release_id FROM downloads
-		WHERE protocol = 'usenet' AND lower(title) = ANY($1) ORDER BY lower(title), created_at`, titles)
+	encoded, err := json.Marshal(titles)
 	if err != nil {
 		return nil, dbError("match downloaded releases", err)
 	}
-	known := map[string]string{}
-	var title, id string
-	_, err = pgx.ForEachRow(rows, []any{&title, &id}, func() error {
-		known[title] = id
-		return nil
-	})
+	// Unicode lowercasing preserves the character count, so SQLite can narrow candidates with a portable index.
+	rows, err := m.pool.Query(ctx, `WITH wanted(title) AS (SELECT value FROM json_each(?1))
+		SELECT unicode_lower(title), release_id FROM downloads
+		WHERE protocol = 'usenet' AND length(title) IN (SELECT length(title) FROM wanted)
+		  AND unicode_lower(title) IN (SELECT title FROM wanted)
+		ORDER BY created_at, id`, string(encoded))
 	if err != nil {
+		return nil, dbError("match downloaded releases", err)
+	}
+	defer rows.Close()
+	known := map[string]string{}
+	for rows.Next() {
+		var title, id string
+		if err := rows.Scan(&title, &id); err != nil {
+			return nil, dbError("match downloaded releases", err)
+		}
+		if _, exists := known[title]; !exists {
+			known[title] = id
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return nil, dbError("match downloaded releases", err)
 	}
 	return known, nil

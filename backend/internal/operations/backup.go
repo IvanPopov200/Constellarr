@@ -100,21 +100,6 @@ func (s *Service) CreateBackup(ctx context.Context, origin string) (Backup, erro
 }
 
 func (s *Service) createBackupLocked(ctx context.Context, origin, rollbackFor string) (Backup, error) {
-	if err := s.requireCompatibleTools(ctx); err != nil {
-		return Backup{}, err
-	}
-	env, err := s.pgEnv("backup")
-	if err != nil {
-		return Backup{}, err
-	}
-	dumpPath, err := s.pgDumpPath()
-	if err != nil {
-		return Backup{}, err
-	}
-	restorePath, err := s.pgRestorePath()
-	if err != nil {
-		return Backup{}, err
-	}
 	schemaVersion, err := s.schemaVersion(ctx)
 	if err != nil {
 		return Backup{}, err
@@ -137,24 +122,8 @@ func (s *Service) createBackupLocked(ctx context.Context, origin, rollbackFor st
 		}
 	}()
 	dumpFile := filepath.Join(tempDir, backupDatabaseName)
-	output, err := runTool(runCtx, dumpPath, env,
-		"--format=custom", "--no-owner", "--no-privileges", "--no-password", "--file="+dumpFile)
-	if err != nil {
-		message := sanitizeToolError(output, s.databaseURL)
-		s.recordBackupFailure(ctx, "Database dump failed: "+message)
-		return Backup{}, errors.New("operations: the database dump failed: " + message)
-	}
-	if err := os.Chmod(dumpFile, 0o600); err != nil {
-		return Backup{}, errors.New("operations: the database dump could not be secured")
-	}
-	listOutput, err := runTool(runCtx, restorePath, env, "--list", dumpFile)
-	if err != nil {
-		message := sanitizeToolError(listOutput, s.databaseURL)
-		s.recordBackupFailure(ctx, "Database dump validation failed: "+message)
-		return Backup{}, errors.New("operations: the database dump could not be validated: " + message)
-	}
-	if err := validateTOC(parseTOC(listOutput)); err != nil {
-		s.recordBackupFailure(ctx, "Database dump validation failed.")
+	if err := s.snapshotDatabase(runCtx, dumpFile); err != nil {
+		s.recordBackupFailure(ctx, "Database snapshot failed: "+strings.TrimPrefix(err.Error(), "operations: "))
 		return Backup{}, err
 	}
 	databaseSum, databaseBytes, err := hashFile(dumpFile)
@@ -175,7 +144,7 @@ func (s *Service) createBackupLocked(ctx context.Context, origin, rollbackFor st
 		CreatedAt: time.Now().UTC(), Origin: origin, DatabaseSHA256: databaseSum, DatabaseBytes: databaseBytes,
 		FilesSHA256: filesSum, FilesBytes: filesBytes, ServerVersion: serverVersion,
 		Included: []string{
-			"PostgreSQL database: catalogs, configuration, permissions, task history and stored credentials",
+			"SQLite database: catalogs, configuration, permissions, task history and stored credentials",
 			"Configuration files from the data directory",
 		},
 		Excluded: []string{
@@ -299,9 +268,6 @@ func (s *Service) ImportBackup(ctx context.Context, source io.Reader, limit int6
 	if limit <= 0 || limit > maxArchiveBytes {
 		limit = maxArchiveBytes
 	}
-	if err := s.requireCompatibleTools(ctx); err != nil {
-		return Backup{}, err
-	}
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
 	release, err := s.acquireMaintenanceLock(ctx)
@@ -342,25 +308,20 @@ func (s *Service) ImportBackup(ctx context.Context, source io.Reader, limit int6
 	if value.SchemaVersion > schemaVersion {
 		return Backup{}, InvalidError("the backup was created by a newer schema version and cannot be imported")
 	}
+	if value.FormatVersion != backupFormatVersion {
+		return Backup{}, InvalidError(legacyBackupMessage)
+	}
 	if err := verifyBackup(tempDir, value); err != nil {
-		return Backup{}, err
-	}
-	restorePath, err := s.pgRestorePath()
-	if err != nil {
-		return Backup{}, err
-	}
-	env, err := s.pgEnv("verify")
-	if err != nil {
 		return Backup{}, err
 	}
 	verifyCtx, cancel := context.WithTimeout(ctx, s.options.BackupTimeout)
 	defer cancel()
-	output, err := runTool(verifyCtx, restorePath, env, "--list", filepath.Join(tempDir, backupDatabaseName))
+	stored, err := s.inspectDatabase(verifyCtx, filepath.Join(tempDir, backupDatabaseName), true)
 	if err != nil {
-		return Backup{}, InvalidError("the backup database dump is not readable: " + sanitizeToolError(output, s.databaseURL))
-	}
-	if err := validateTOC(parseTOC(output)); err != nil {
 		return Backup{}, err
+	}
+	if stored > schemaVersion {
+		return Backup{}, InvalidError("the backup was created by a newer schema version and cannot be imported")
 	}
 	// An outside archive is labelled imported and kept out of retention, whatever origin it had.
 	value.Origin, value.RollbackFor = "imported", ""
@@ -460,7 +421,6 @@ func (s *Service) lastBackupAt(origin string) (time.Time, error) {
 	return time.Time{}, nil
 }
 
-// pruneBackups keeps the newest automatic and manual backups; rollback copies are never pruned.
 func (s *Service) pruneBackups(ctx context.Context) {
 	config := s.backupConfigSnapshot()
 	backups, err := s.ListBackups(ctx)
@@ -469,7 +429,7 @@ func (s *Service) pruneBackups(ctx context.Context) {
 	}
 	kept := 0
 	for _, backup := range backups {
-		if backup.Origin != "manual" && backup.Origin != "scheduled" {
+		if backup.FormatVersion != backupFormatVersion || (backup.Origin != "manual" && backup.Origin != "scheduled") {
 			continue
 		}
 		kept++
@@ -485,39 +445,6 @@ func (s *Service) pruneBackups(ctx context.Context) {
 			Message: "Backup " + backup.ID + " removed by retention.", Ref: backup.ID,
 		}); err != nil {
 			s.logger.Debug("operations: backup event could not be recorded")
-		}
-	}
-}
-
-// acquireMaintenanceLock holds one cross-process advisory lock for the duration of a backup or restore.
-func (s *Service) acquireMaintenanceLock(ctx context.Context) (func(), error) {
-	waitCtx, cancel := context.WithTimeout(ctx, maintenanceWait)
-	defer cancel()
-	conn, err := s.pool.Acquire(waitCtx)
-	if err != nil {
-		return nil, errors.New("operations: the database is unavailable")
-	}
-	for {
-		var locked bool
-		if err := conn.QueryRow(waitCtx, `SELECT pg_try_advisory_lock($1)`, maintenanceLock).Scan(&locked); err != nil {
-			conn.Release()
-			return nil, errors.New("operations: the maintenance lock could not be acquired")
-		}
-		if locked {
-			return func() {
-				unlockCtx, unlockCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				defer unlockCancel()
-				if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, maintenanceLock); err != nil {
-					s.logger.Warn("operations: the maintenance lock could not be released")
-				}
-				conn.Release()
-			}, nil
-		}
-		select {
-		case <-waitCtx.Done():
-			conn.Release()
-			return nil, ConflictError("another backup or restore is still running")
-		case <-time.After(maintenanceRetry):
 		}
 	}
 }

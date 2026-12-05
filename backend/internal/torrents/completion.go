@@ -7,12 +7,13 @@ import (
 
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 // Persist verified pieces in batches so restarts can resume without rehashing completed data.
 type pieceStore struct {
-	pool  *pgxpool.Pool
+	pool  *db.Pool
 	jobID string
 
 	mu     sync.Mutex
@@ -22,7 +23,7 @@ type pieceStore struct {
 	closed bool
 }
 
-func newPieceStore(pool *pgxpool.Pool, jobID string, total int, bits []byte) *pieceStore {
+func newPieceStore(pool *db.Pool, jobID string, total int, bits []byte) *pieceStore {
 	store := &pieceStore{pool: pool, jobID: jobID, total: total, known: make(map[int]bool)}
 	if total > 0 && len(bits) == (total+7)/8 {
 		for index := 0; index < total; index++ {
@@ -84,8 +85,8 @@ func (p *pieceStore) flush(ctx context.Context) error {
 	}
 	done, bits := len(p.known), encodePieces(p.known, p.total)
 	p.mu.Unlock()
-	if _, err := p.pool.Exec(ctx, `UPDATE torrent_jobs SET pieces_done = $2, piece_bits = $3, updated_at = now()
-		WHERE id = $1`, p.jobID, done, bits); err != nil {
+	if _, err := p.pool.Exec(ctx, `UPDATE torrent_jobs SET pieces_done = ?2, piece_bits = ?3, updated_at = `+db.Now+`
+		WHERE id = ?1`, p.jobID, done, bits); err != nil {
 		return storeError("save resume state", err)
 	}
 	p.mu.Lock()

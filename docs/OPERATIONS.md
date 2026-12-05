@@ -3,15 +3,13 @@
 The operations service owns Prometheus metrics, structured events, alert rules with
 history, and managed database backups with a guarded restore path. It is implemented
 in `backend/internal/operations` and stores its state in the `operations_*` tables
-created by `backend/internal/downloads/migrations/012_operations.sql`.
+of the SQLite schema that `downloads.Migrate` applies.
 
 ## Wiring
 
 ```go
 ops, err := operations.New(ctx, pool, operations.Options{
     DataDir:     downloadDirectory,        // defaults to DOWNLOAD_DIR
-    DatabaseURL: os.Getenv("DATABASE_URL"), // defaults to the pool connection string
-    PGDumpPath:  "",                        // optional pg_dump / pg_restore overrides
     Quiesce:     workers.Pause,            // required for live restores
     Resume:      workers.Resume,           // must make services reconnect or restart
     AllowLiveRestore: true,                // explicit opt-in for replacing the live database
@@ -55,8 +53,13 @@ does.
 
 - Go runtime (`go_*`) and process metrics (`process_*`), including CPU, resident
   memory, and open file descriptors.
-- Pool statistics: `constellarr_db_pool_connections{state="total|idle|acquired|max|constructing"}`,
-  acquisition counters, `constellarr_db_up`.
+- Database pool and health: `constellarr_db_pool_connections{state="total|idle|acquired|max"}`
+  (from `database/sql` statistics; `max` is 0 when unlimited),
+  `constellarr_db_pool_acquire_empty_total` (acquisitions that waited),
+  `constellarr_db_pool_acquire_wait_seconds_total`, and `constellarr_db_up`. The pgx-only
+  series `state="constructing"`, `constellarr_db_pool_acquires_total`,
+  `constellarr_db_pool_new_connections_total`, and
+  `constellarr_db_pool_acquire_duration_seconds_total` were removed with PostgreSQL.
 - Transfers: `constellarr_downloads{state}` (Usenet rows only: queued, paused,
   downloading, verifying, repairing, extracting, completed, failed),
   `constellarr_download_bytes_done{state}`, `constellarr_download_bytes_total{state}`,
@@ -141,38 +144,44 @@ bodies.
 ## Backups
 
 Backups live under `<DataDir>/backups/<id>/` (independent of media roots) as
-`manifest.json`, `database.dump` (custom-format `pg_dump`), and `files.tar`
-(configuration files from the data directory; media, downloads, posters, and probes
-are excluded). All files are `0600` and directories `0700`.
+`manifest.json`, `database.dump`, and `files.tar` (configuration files from the data
+directory; media, downloads, posters, and probes are excluded). All files are `0600` and
+directories `0700`. Since format version 2, `database.dump` is a complete SQLite database
+file; the entry keeps its name so archive handling is unchanged.
 
 Private tracker accounts and sessions live in the worker’s SQLite database. To preserve them, stop the app and copy the `.tracker-worker` directory under the application data directory alongside the backup. On a new machine you can also reconnect the accounts from **Settings → Connections**.
 
-The manifest records the format version, the database schema version, the dump
-SHA-256, the creation time, the origin (`manual`, `scheduled`, `rollback`, `imported`),
-and the included and excluded data lists shown in the interface.
+The manifest records the format version, the database schema version, the database
+file SHA-256, the creation time, the origin (`manual`, `scheduled`, `rollback`, `imported`),
+the SQLite library version, and the included and excluded data lists shown in the interface.
 
 - `GET /api/v1/operations/backups` — list (manifest read only, so rows show origin and
   size; checksums are re-verified by the detail route and the restore preview).
-- `POST /api/v1/operations/backups` — create now; consistent custom-format dump with
-  `pg_dump`, validated with `pg_restore --list` before it is stored.
+- `POST /api/v1/operations/backups` — create now. `VACUUM INTO` writes a consistent,
+  compacted snapshot while the server keeps running; the copy is switched to rollback
+  journal mode (so later read-only checks never change its bytes), passes
+  `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, and the expected-table and
+  schema-version checks, and only then is hashed and stored.
 - `GET /api/v1/operations/backups/{id}` — detail with both checksums re-verified.
 - `GET /api/v1/operations/backups/{id}/download` — tar stream of the three entries.
 - `DELETE /api/v1/operations/backups/{id}` — remove one backup.
 - `POST /api/v1/operations/backups/import` — upload a tar, tar.gz, or zip archive as
   JSON base64 (up to 64 MB decoded) or a raw request stream. Entry names, duplicates,
   symlinks, path escapes, compression ratios, per-entry and total sizes, manifest
-  version, schema version, checksums, and dump readability are validated before the
-  archive is stored; no SQL from the upload is executed during import. The stored
-  manifest is relabelled with origin `imported`, whatever origin the archive had.
+  version, schema version, checksums, and the database file (integrity, references,
+  expected tables, schema version) are validated before the archive is stored. The
+  stored manifest is relabelled with origin `imported`, whatever origin the archive had.
 - `GET|PUT /api/v1/operations/backups/config` — schedule (enabled, interval hours) and
-  retention (backup count). Retention prunes the oldest automatic and manual backups;
-  rollback copies and imported archives are never pruned automatically.
+  retention (backup count). Retention prunes the oldest scheduled and manual SQLite
+  backups. PostgreSQL backups, rollback copies and imported archives stay available
+  until an administrator deletes them.
 
-`pg_dump` and `pg_restore` are resolved from `Options`, `PG_DUMP_PATH`/`PG_RESTORE_PATH`,
-or `PATH`. The client major version must be at least the server major version, matching
-PostgreSQL's documented requirement. Connection details are passed to the tools through
-`PG*` environment variables, never through process arguments, and tool output is
-sanitized before it reaches logs or API responses.
+Backups made by the PostgreSQL releases (format version 1, a custom-format `pg_dump`)
+still list and download, so nothing already on disk is lost, but they cannot be imported
+or restored: preview reports them as incompatible and restore refuses them. Convert one
+with `constellarr-migrate` as described in [sqlite-migration.md](sqlite-migration.md).
+
+No external client tools are needed, and no connection string exists to leak.
 
 List routes answer with one named envelope (`{"backups": []}`, `{"events": []}`), and the
 interface unwraps it strictly by name (`frontend/src/lib/operations-envelope.ts`), so a
@@ -188,13 +197,13 @@ mismatch is rejected.
 
 A restore is full administration: the API security layer requires `backups.manage` and
 `users.manage` in a cookie session (scoped API tokens are refused), because a restore
-replaces accounts, sessions, API tokens, and stored provider credentials and because a
-custom-format dump can contain SQL that runs during the restore. The interface mirrors
+replaces accounts, sessions, API tokens, and stored provider credentials, and because a
+database file carries its own schema, including triggers and views. The interface mirrors
 that gate with `useAuth().can('backups.manage') && can('users.manage')`, disables the
 restore actions without both permissions, and names the trusted-instance warning in the
 confirmation: a backup must come from an instance the operator trusts. The checksum,
-manifest, archive, and `pg_restore --list` checks are integrity and sanity checks, not a
-security boundary against a crafted archive.
+manifest, archive, and SQLite checks are integrity and sanity checks, not a security
+boundary against a crafted archive.
 
 A live restore refuses to run unless the server configured both a `Quiesce` callback and
 `AllowLiveRestore`. Admission happens before any blocking lock, so simultaneous restore
@@ -202,19 +211,22 @@ requests are refused with `409` immediately instead of queueing a second restore
 sequence is:
 
 1. Admit one restore (`maintenance` flag) and reject further requests.
-2. Acquire the exclusive cross-process advisory lock (`operations` maintenance key).
-3. Re-verify checksums, schema version, and `pg_restore --list` (rejecting
-   cluster-level `DATABASE`/`TABLESPACE` entries and dumps without known tables).
+2. Take the exclusive cross-process maintenance lock, a `flock` on
+   `<database>.maintenance.lock` beside the SQLite file.
+3. Refuse PostgreSQL-format backups, then re-verify checksums, the schema version, the
+   expected tables, and referential integrity of the backup file.
 4. Call `Quiesce` so every automation worker stops writing.
 5. Create a rollback backup of the current database (`origin=rollback`).
-6. Restore the dump into an isolated scratch database, confirm the expected tables
-   exist, and drop the scratch database (`DisableRestoreVerification` skips this).
-7. `pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error
-   --single-transaction` into the live database. A failure inside the transaction
-   leaves the previous state in place.
+6. Copy the backup file beside the live database and re-check the staged copy, including
+   `PRAGMA integrity_check` (`DisableRestoreVerification` skips only the integrity check).
+7. Replace the live database page by page with SQLite's online backup API from the staged
+   copy. The copy runs as one write transaction on the live file: other connections keep
+   reading the old data until it commits, and any failure leaves the previous state in
+   place. Identifier sequences, indexes, and triggers come from the backup unchanged.
 8. Reload operations configuration, record a `restore` event, call `Resume`, and
    respond with `restartRequired: true`, `autoRestart`, the rollback backup identifier,
-   and notes.
+   and notes. A backup with an older schema version is brought up to date by the
+   migrations when services restart.
 
 `Resume` must make services reconnect and reload caches, or
 trigger a process restart. Set `Options.AutoRestart` when `Resume` restarts or
@@ -223,18 +235,14 @@ reconnects services by itself; the restore preview and result then report
 session, and reloads data instead of telling an operator to restart manually. The
 response still reports `restartRequired: true` so no client keeps stale pool or schema
 assumptions. During the restore the operations collector pauses, and no request-supplied
-host, path, or SQL is ever used: the target comes from the configured `DATABASE_URL`
-only, and the backup directory is resolved from the managed backup root with strictly
-validated identifiers.
+path or SQL is ever used: the target is the open database file, and the backup directory
+is resolved from the managed backup root with strictly validated identifiers.
 
 Backup creation, import, and restore requests lift the server's global read and write
 deadlines through `http.ResponseController` for the duration of `BackupTimeout` or
-`RestoreTimeout`, and the interface uses matching request timeouts, so long dumps are
+`RestoreTimeout`, and the interface uses matching request timeouts, so long copies are
 not cut off by the default HTTP timeouts.
 
-Custom-format archives can contain SQL objects such as functions and views. Restore
-accepts trusted exports, runs as the configured database role with `--no-owner` and
-`--no-privileges`, and uses TOC checks to refuse cluster-level or obviously foreign dumps.
 All application settings live in the restored database. Extra configuration files in
 `files.tar` remain available in the downloaded archive for manual recovery; live restore
 does not overwrite files in the data directory.
@@ -266,7 +274,7 @@ does not overwrite files in the data directory.
 - `Options.AutoRestart` reports that `Resume` restarts services; the main server wires
   it together with `AllowLiveRestore` and the `Quiesce`/`Resume` pair.
 - `Options.MonitorInterval` defaults to 15 seconds, `BackupTimeout` and `RestoreTimeout`
-  to 30 minutes and bound both the client-tool runtime and the extended HTTP deadlines.
+  to 30 minutes and bound both the database copy and the extended HTTP deadlines.
 - Webhook URLs must be absolute HTTP(S) URLs without embedded credentials; the secret
   is write-only in API responses (`secretConfigured` only) and is stored in the
   `operations_config` table. Redirects are followed only within the configured origin,
@@ -284,10 +292,8 @@ does not overwrite files in the data directory.
   and label bounds, the list-route JSON envelopes, API validation, backup
   creation/import/deletion, retention, scheduled backups, media import failure events,
   Usenet/torrent metric separation, concurrent restore admission, canceled restore
-  requests, HTTP deadline extension, and a full PostgreSQL dump-and-restore round-trip
-  in an isolated database. Database tests need `TEST_DATABASE_URL`, PostgreSQL
-  client tools (18 or newer), and
-  permission to create databases for the restore tests; otherwise those tests skip.
+  requests, HTTP deadline extension, refusal of PostgreSQL-format backups, and a full
+  snapshot-and-restore round trip. Every test uses its own temporary SQLite file.
 - `frontend`: `npm run lint` and `npm run build` cover `OperationsPage`, `AlertsPanel`,
   and `BackupPanel`; `node --test src/lib/operations-envelope.test.ts` runs the list
   envelope regression against the shapes the Go handlers send.

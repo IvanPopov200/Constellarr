@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
-	"golang.org/x/time/rate"
 )
 
 func TestManagerPerJobControls(t *testing.T) {
@@ -97,14 +98,14 @@ func TestManagerPerJobControls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Add completed: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, completed.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = ?1`, completed.ID); err != nil {
 		t.Fatal(err)
 	}
 	failed, err := manager.Add(ctx, "controls-failed", "Failed release")
 	if err != nil {
 		t.Fatalf("Add failed: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'boom' WHERE id = $1`, failed.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'boom' WHERE id = ?1`, failed.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,9 +148,9 @@ func TestManagerRestartPreservesControlsAndCache(t *testing.T) {
 	const pausedID, cancelledID, queuedID = "restart-paused", "restart-cancelled", "restart-queued"
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO downloads (id, release_id, title, nzb, status, pause_reason, bytes_done, bytes_total, segments_done, segments_total)
-		 VALUES ($1, 'restart-paused-release', 'Paused', $2, 'paused', 'manual', 4096, 8192, 3, 8),
-		        ($3, 'restart-cancelled-release', 'Cancelled', $2, 'cancelled', '', 1024, 8192, 1, 8),
-		        ($4, 'restart-queued-release', 'Queued', $2, 'queued', '', 0, 0, 0, 0)`,
+		 VALUES (?1, 'restart-paused-release', 'Paused', ?2, 'paused', 'manual', 4096, 8192, 3, 8),
+		        (?3, 'restart-cancelled-release', 'Cancelled', ?2, 'cancelled', '', 1024, 8192, 1, 8),
+		        (?4, 'restart-queued-release', 'Queued', ?2, 'queued', '', 0, 0, 0, 0)`,
 		pausedID, []byte(testNZB), cancelledID, queuedID); err != nil {
 		t.Fatalf("insert restart jobs: %v", err)
 	}
@@ -467,7 +468,7 @@ func TestManagerControlRaceKeepsOneRunnableJob(t *testing.T) {
 	churn.Wait()
 
 	var rows int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE id = $1`, job.ID).Scan(&rows); err != nil || rows != 1 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE id = ?1`, job.ID).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("job rows = %d, %v; want exactly one", rows, err)
 	}
 	current, err := manager.Get(ctx, job.ID)

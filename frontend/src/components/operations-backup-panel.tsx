@@ -159,7 +159,7 @@ export function BackupPanel() {
               <ListRow
                 className="animate-in fade-in-0 duration-200 motion-reduce:animate-none"
                 title="Backing up…"
-                subtitle="Writing the database dump and checksums"
+                subtitle="Saving the database snapshot and checksums"
                 trailing={<Spinner />}
               />
             )}
@@ -412,7 +412,7 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
             <li>Accounts, sessions, API tokens and stored credentials are replaced with the ones in this backup.</li>
             {plan.willCreateRollbackBackup && <li>The current database is saved as a rollback copy first.</li>}
             <li>{plan.autoRestart ? 'The server restarts and this page reconnects on its own.' : 'Restart the server afterwards so every service picks up the restored data.'}</li>
-            <li>Only restore backups from a server you trust; the archive's database commands run as they are.</li>
+            <li>Only restore backups from a server you trust.</li>
           </ul>
           {(plan.warnings ?? []).length > 0 && <Callout tone="warning">{plan.warnings?.map((warning) => <p key={warning}>{warning}</p>)}</Callout>}
           <Disclosure title="What this backup contains" className="text-[13px]">

@@ -2,7 +2,6 @@ package tv_test
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,9 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -32,47 +29,19 @@ import (
 type tvEnv struct {
 	service   *tv.Service
 	manager   *downloads.Manager
-	pool      *pgxpool.Pool
+	pool      *db.Pool
 	directory string
 	rootPath  string
 }
 
-func tvTestPool(t *testing.T) *pgxpool.Pool {
+func tvTestPool(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(ctx, filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("cannot open the test database: %v", err)
 	}
-	schema := "tv_import_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
@@ -214,7 +183,7 @@ func (e *tvEnv) insertJobAt(t *testing.T, jobID, releaseID, title, status, messa
 		t.Fatalf("encode output files: %v", err)
 	}
 	if _, err := e.pool.Exec(context.Background(),
-		`INSERT INTO downloads (id, release_id, title, nzb, status, error, files, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+		`INSERT INTO downloads (id, release_id, title, nzb, status, error, files, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
 		jobID, releaseID, title, []byte("<nzb/>"), status, message, string(encoded), createdAt); err != nil {
 		t.Fatalf("insert download job: %v", err)
 	}
@@ -226,7 +195,7 @@ func (e *tvEnv) setJobFiles(t *testing.T, jobID string, files []downloads.Output
 	if err != nil {
 		t.Fatalf("encode output files: %v", err)
 	}
-	if _, err := e.pool.Exec(context.Background(), `UPDATE downloads SET files = $2::jsonb WHERE id = $1`, jobID, string(encoded)); err != nil {
+	if _, err := e.pool.Exec(context.Background(), `UPDATE downloads SET files = ?2 WHERE id = ?1`, jobID, string(encoded)); err != nil {
 		t.Fatalf("update output files: %v", err)
 	}
 }
@@ -872,7 +841,7 @@ func TestTVImportNotifiesJellyfinAndWebhook(t *testing.T) {
 	}))
 	t.Cleanup(jellyfin.Close)
 	if _, err := env.pool.Exec(context.Background(),
-		`UPDATE movie_config SET data = data || $1::jsonb`,
+		`UPDATE movie_config SET data = json_patch(data, ?1)`,
 		`{"webhookURL":"`+webhook.URL+`","jellyfinURL":"`+jellyfin.URL+`","jellyfinAPIKey":"test-token"}`); err != nil {
 		t.Fatalf("configure notifications: %v", err)
 	}
@@ -1104,7 +1073,7 @@ func TestTVRenameTransactionFailureRestoresDisk(t *testing.T) {
 		t.Fatalf("begin lock: %v", err)
 	}
 	defer locked.Rollback(ctx)
-	if _, err := locked.Exec(ctx, `SELECT 1 FROM tv_episodes WHERE id = $1 FOR UPDATE`, episode.ID); err != nil {
+	if _, err := locked.Exec(ctx, `UPDATE tv_episodes SET data = data WHERE id = ?1`, episode.ID); err != nil {
 		t.Fatalf("lock episode row: %v", err)
 	}
 

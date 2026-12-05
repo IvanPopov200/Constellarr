@@ -3,23 +3,20 @@ package api_test
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
@@ -144,7 +141,7 @@ func TestSettingsListsRoundtripAndKeepSecrets(t *testing.T) {
 	assertHidden(t, raw, indexerAPIKey, usenetPassword, "second-key", "block-pass")
 
 	var storedIndexers, storedServers string
-	if err := pool.QueryRow(ctx, `SELECT indexers::text, servers::text FROM settings`).Scan(&storedIndexers, &storedServers); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT indexers, servers FROM settings`).Scan(&storedIndexers, &storedServers); err != nil {
 		t.Fatalf("read settings row: %v", err)
 	}
 	if !strings.Contains(storedIndexers, indexerAPIKey) || !strings.Contains(storedIndexers, "second-key") ||
@@ -539,7 +536,7 @@ func TestSameReleaseFromAnotherIndexerKeepsItsDownload(t *testing.T) {
 			if r.URL.Query().Get("t") == "get" {
 				grabs.Add(1)
 			}
-			feed("Same.Movie.2008.1080p|"+guid)(w, r)
+			feed("Été.Movie.2008.1080p|"+guid)(w, r)
 		}
 	}
 	a, _ := fakeIndexer(t, "a-key", listing("ga"))
@@ -568,7 +565,7 @@ func TestSameReleaseFromAnotherIndexerKeepsItsDownload(t *testing.T) {
 	if err != nil || len(again) != 1 || again[0].ID != first[0].ID || again[0].Source != "B" {
 		t.Fatalf("after reordering, search = %+v, %v; want B's copy under ID %s", again, err, first[0].ID)
 	}
-	other, err := manager.Add(ctx, "nzb_"+saved[1].ID+"_gb", "same.movie.2008.1080p")
+	other, err := manager.Add(ctx, "nzb_"+saved[1].ID+"_gb", "été.movie.2008.1080p")
 	if err != nil || other.ID != job.ID || grabs.Load() != 1 {
 		t.Fatalf("B's copy queued %+v (%v) beside %s after %d NZB fetches", other, err, job.ID, grabs.Load())
 	}
@@ -738,7 +735,7 @@ func newIndexerServer(t *testing.T, id string) *syntheticIndexer {
 	return &syntheticIndexer{Server: server}
 }
 
-func settingsManager(t *testing.T, pool *pgxpool.Pool, cfg downloads.Config) *downloads.Manager {
+func settingsManager(t *testing.T, pool *db.Pool, cfg downloads.Config) *downloads.Manager {
 	t.Helper()
 	manager, err := downloads.New(context.Background(), pool, cfg)
 	if err != nil {
@@ -748,41 +745,12 @@ func settingsManager(t *testing.T, pool *pgxpool.Pool, cfg downloads.Config) *do
 }
 
 // testSchema creates an isolated schema and a pool scoped to it, leaving real tables untouched.
-func testSchema(t *testing.T) *pgxpool.Pool {
+func testSchema(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open test database: %v", err)
 	}
-	schema := "api_settings_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }

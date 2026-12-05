@@ -12,7 +12,7 @@ alone, and Jellyfin keeps watching the same folders.
 
 1. Back up what you have: the Radarr, Sonarr, Lidarr, Prowlarr, and Bazarr backup
    zips (System › Backup in each app) and, if Constellarr already has data, a
-   database dump (`docker compose exec postgres pg_dump -U constellarr constellarr > constellarr.sql`).
+   Constellarr backup from the Backups page.
 2. Let SABnzbd or NZBGet finish its queue and let Radarr and Sonarr import those
    downloads. Queue state is not migrated, and the preview lists anything still
    downloading.
@@ -37,20 +37,12 @@ In `.env` next to `compose.yaml`:
 
 ```sh
 DOWNLOAD_DIR=/mnt/media                # mounted at /data inside Constellarr
+CONFIG_DIR=/DATA/AppData/constellarr/config  # SQLite database on the local filesystem
 APP_DATA_PATH=/data/constellarr        # Constellarr's downloads: /mnt/media/constellarr on the host
 APP_BIND=0.0.0.0                       # reachable from phones and other devices on the LAN
 ALLOWED_HOSTS=casaos.local             # the names you open Constellarr by, if not an IP address
 APP_UID=1000                           # the owner of /mnt/media (the PUID/PGID the old apps use)
 APP_GID=1000
-```
-
-And `compose.override.yaml`, so the database sits with the other CasaOS app data:
-
-```yaml
-services:
-  postgres:
-    volumes:
-      - /DATA/AppData/constellarr/postgres:/var/lib/postgresql
 ```
 
 Inside Constellarr the library roots are then `/data/movies`, `/data/tv`, and
@@ -236,9 +228,8 @@ follow a cross-origin redirect or a scheme downgrade.
 ## Integration
 
 `migration.New(ctx, pool, migration.Options{Movies, TV, Music, Subtitles, Torrents, Downloads})`
-returns the service and `Register(mux)` adds the routes. Plans live in
-`downloads/migrations/008_migration.sql`; holds live in
-`021_migration_holds.sql` and are read through the `holds` package by the movie,
+returns the service and `Register(mux)` adds the routes. The shared database stores migration plans
+and holds. The `holds` package checks holds for the movie,
 TV, and music automation loops and the subtitle scheduler. Files are registered through `library.Adopt` via
 `movies.Service.Adopt`, `tv.Service.Adopt`, and `music.Service.Adopt`.
 
@@ -246,7 +237,7 @@ TV, and music automation loops and the subtitle scheduler. Files are registered 
 
 - `go -C backend test ./internal/migration/...` runs adapter contract tests with
   sanitized fixtures.
-- With `TEST_DATABASE_URL`, integration tests cover the full wizard, idempotency,
+- Integration tests cover the full wizard, idempotency,
   bad mappings, expired plans, concurrent applies, restarts, bounded batches, and
   torrent reuse. `TestMigrationAdoptsFilesInPlaceAndHoldsAutomationUntilFinished`
   compares the library folders before and after (every entry, inode, size, and

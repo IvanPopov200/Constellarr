@@ -3,6 +3,8 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,16 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-// Distinct transaction-scoped lock keys for setup, administrator guards, and role seeding.
-const (
-	schemaLock int64 = 0x436F6E7374656C6C + 7
-	setupLock  int64 = schemaLock + 1
-	adminGuard int64 = schemaLock + 2
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 // Sentinels mark expected outcomes; apiError adds the client status and message.
@@ -90,9 +83,30 @@ type AuditEntry struct {
 }
 
 type querier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
+	Exec(context.Context, string, ...any) (db.CommandTag, error)
+	Query(context.Context, string, ...any) (db.Rows, error)
+	QueryRow(context.Context, string, ...any) db.Row
+}
+
+// textList stores string sets as JSON arrays.
+type textList []string
+
+func (l *textList) Scan(value any) error {
+	switch raw := value.(type) {
+	case nil:
+		*l = nil
+		return nil
+	case string:
+		return json.Unmarshal([]byte(raw), (*[]string)(l))
+	case []byte:
+		return json.Unmarshal(raw, (*[]string)(l))
+	}
+	return fmt.Errorf("auth: cannot scan %T into a text list", value)
+}
+
+func (l textList) Value() (driver.Value, error) {
+	encoded, err := json.Marshal(nonNil(l))
+	return string(encoded), err
 }
 
 type rowScanner interface {
@@ -100,31 +114,24 @@ type rowScanner interface {
 }
 
 const (
-	userRolesSQL = `coalesce((SELECT array_agg(r.name ORDER BY r.name) FROM auth_user_roles ur
-		JOIN auth_roles r ON r.id = ur.role_id WHERE ur.user_id = u.id), '{}')`
-	userPermissionsSQL = `coalesce((SELECT array_agg(DISTINCT rp.permission ORDER BY rp.permission) FROM auth_user_roles ur
-		JOIN auth_role_permissions rp ON rp.role_id = ur.role_id WHERE ur.user_id = u.id), '{}')`
+	userRolesSQL = `(SELECT json_group_array(name) FROM (SELECT r.name FROM auth_user_roles ur
+		JOIN auth_roles r ON r.id = ur.role_id WHERE ur.user_id = u.id ORDER BY r.name))`
+	userPermissionsSQL = `(SELECT json_group_array(permission) FROM (SELECT DISTINCT rp.permission FROM auth_user_roles ur
+		JOIN auth_role_permissions rp ON rp.role_id = ur.role_id WHERE ur.user_id = u.id ORDER BY rp.permission))`
+	rolePermissionsSQL = `(SELECT json_group_array(permission) FROM (
+		SELECT rp.permission FROM auth_role_permissions rp WHERE rp.role_id = r.id ORDER BY rp.permission))`
 	userColumns = `u.id, u.name, u.active, u.created_at, u.last_login_at, ` + userRolesSQL + `, ` + userPermissionsSQL
 )
 
 // dbFailure keeps database details out of caller-visible errors.
 func dbFailure(op string, cause error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(cause, &pgErr) {
-		return fmt.Errorf("auth: %s: database error %s: %w", op, pgErr.Code, errDatabase)
-	}
 	return fmt.Errorf("auth: %s: %w", op, errDatabase)
-}
-
-func uniqueViolation(cause error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(cause, &pgErr) && pgErr.Code == "23505"
 }
 
 func scanUser(row rowScanner) (User, error) {
 	var user User
 	if err := row.Scan(&user.ID, &user.Name, &user.Active, &user.CreatedAt, &user.LastLoginAt,
-		&user.Roles, &user.Permissions); err != nil {
+		(*textList)(&user.Roles), (*textList)(&user.Permissions)); err != nil {
 		return User{}, err
 	}
 	user.Roles = nonNil(user.Roles)
@@ -142,13 +149,8 @@ func nonNil(values []string) []string {
 // verifySchema fails fast when the shared downloads migration chain has not created the auth tables.
 func (s *Service) verifySchema(ctx context.Context) error {
 	var missing bool
-	err := s.pool.QueryRow(ctx, `SELECT to_regclass('auth_users') IS NULL
-		OR to_regclass('auth_roles') IS NULL
-		OR to_regclass('auth_role_permissions') IS NULL
-		OR to_regclass('auth_user_roles') IS NULL
-		OR to_regclass('auth_sessions') IS NULL
-		OR to_regclass('auth_tokens') IS NULL
-		OR to_regclass('auth_audit') IS NULL`).Scan(&missing)
+	err := s.pool.QueryRow(ctx, `SELECT count(*) < 7 FROM sqlite_schema WHERE type = 'table' AND name IN
+		('auth_users', 'auth_roles', 'auth_role_permissions', 'auth_user_roles', 'auth_sessions', 'auth_tokens', 'auth_audit')`).Scan(&missing)
 	if err != nil {
 		return dbFailure("verify schema", err)
 	}
@@ -159,25 +161,22 @@ func (s *Service) verifySchema(ctx context.Context) error {
 }
 
 // seedBuiltinRoles recreates the fixed permission sets of built-in roles.
-func seedBuiltinRoles(ctx context.Context, pool *pgxpool.Pool) error {
+func seedBuiltinRoles(ctx context.Context, pool *db.Pool) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return dbFailure("seed roles", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaLock); err != nil {
-		return dbFailure("seed roles", err)
-	}
 	for _, role := range builtinRoles {
-		if _, err := tx.Exec(ctx, `INSERT INTO auth_roles (id, name, name_key, builtin) VALUES ($1, $1, $1, true)
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_roles (id, name, name_key, builtin) VALUES (?1, ?1, ?1, true)
 			ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, name_key = EXCLUDED.name_key, builtin = true`, role.id); err != nil {
 			return dbFailure("seed roles", err)
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM auth_role_permissions WHERE role_id = $1`, role.id); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_role_permissions WHERE role_id = ?1`, role.id); err != nil {
 			return dbFailure("seed roles", err)
 		}
 		for _, permission := range role.permissions {
-			if _, err := tx.Exec(ctx, `INSERT INTO auth_role_permissions (role_id, permission) VALUES ($1, $2)`, role.id, permission); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO auth_role_permissions (role_id, permission) VALUES (?1, ?2)`, role.id, permission); err != nil {
 				return dbFailure("seed roles", err)
 			}
 		}
@@ -209,10 +208,8 @@ func (s *Service) setup(ctx context.Context, name, password, clientIP, userAgent
 	if err != nil {
 		return User{}, "", time.Time{}, dbFailure("setup", err)
 	}
+	// Immediate write transactions serialize concurrent setup claims.
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, setupLock); err != nil {
-		return User{}, "", time.Time{}, dbFailure("setup", err)
-	}
 	var claimed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_users)`).Scan(&claimed); err != nil {
 		return User{}, "", time.Time{}, dbFailure("setup", err)
@@ -221,11 +218,11 @@ func (s *Service) setup(ctx context.Context, name, password, clientIP, userAgent
 		return User{}, "", time.Time{}, clientError(409, "setup has already been completed", ErrSetupComplete)
 	}
 	id := rand.Text()
-	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES ($1, $2, $3, $4, true)`,
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES (?1, ?2, ?3, ?4, true)`,
 		id, name, strings.ToLower(name), hash); err != nil {
 		return User{}, "", time.Time{}, dbFailure("setup", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO auth_user_roles (user_id, role_id) VALUES ($1, $2)`, id, roleAdmin); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_user_roles (user_id, role_id) VALUES (?1, ?2)`, id, roleAdmin); err != nil {
 		return User{}, "", time.Time{}, dbFailure("setup", err)
 	}
 	secret, expires, err := insertSession(ctx, tx, id, clientIP, userAgent)
@@ -247,15 +244,15 @@ func (s *Service) setup(ctx context.Context, name, password, clientIP, userAgent
 
 func (s *Service) DisplayName(ctx context.Context, id string) string {
 	var name string
-	if err := s.pool.QueryRow(ctx, `SELECT name FROM auth_users WHERE id = $1`, id).Scan(&name); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT name FROM auth_users WHERE id = ?1`, id).Scan(&name); err != nil {
 		return ""
 	}
 	return name
 }
 
 func (s *Service) userByID(ctx context.Context, q querier, id string) (User, error) {
-	user, err := scanUser(q.QueryRow(ctx, `SELECT `+userColumns+` FROM auth_users u WHERE u.id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	user, err := scanUser(q.QueryRow(ctx, `SELECT `+userColumns+` FROM auth_users u WHERE u.id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return User{}, clientError(404, "user not found", ErrNotFound)
 	}
 	if err != nil {
@@ -269,10 +266,10 @@ func (s *Service) accountByName(ctx context.Context, name string) (User, string,
 		user User
 		hash string
 	)
-	err := s.pool.QueryRow(ctx, `SELECT `+userColumns+`, u.password_hash FROM auth_users u WHERE u.name_key = $1`,
+	err := s.pool.QueryRow(ctx, `SELECT `+userColumns+`, u.password_hash FROM auth_users u WHERE u.name_key = ?1`,
 		strings.ToLower(name)).Scan(&user.ID, &user.Name, &user.Active, &user.CreatedAt, &user.LastLoginAt,
-		&user.Roles, &user.Permissions, &hash)
-	if errors.Is(err, pgx.ErrNoRows) {
+		(*textList)(&user.Roles), (*textList)(&user.Permissions), &hash)
+	if errors.Is(err, db.ErrNoRows) {
 		return User{}, "", clientError(404, "account not found", ErrNotFound)
 	}
 	if err != nil {
@@ -284,7 +281,7 @@ func (s *Service) accountByName(ctx context.Context, name string) (User, string,
 }
 
 func (s *Service) listUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+userColumns+` FROM auth_users u ORDER BY lower(u.name)`)
+	rows, err := s.pool.Query(ctx, `SELECT `+userColumns+` FROM auth_users u ORDER BY unicode_lower(u.name)`)
 	if err != nil {
 		return nil, dbFailure("list users", err)
 	}
@@ -324,9 +321,9 @@ func (s *Service) createUser(ctx context.Context, name, password string, active 
 		return User{}, err
 	}
 	id := rand.Text()
-	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES ($1, $2, $3, $4, $5)`,
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES (?1, ?2, ?3, ?4, ?5)`,
 		id, name, strings.ToLower(name), hash, active); err != nil {
-		if uniqueViolation(err) {
+		if db.IsUnique(err) {
 			return User{}, clientError(409, "a user with that name already exists", ErrConflict)
 		}
 		return User{}, dbFailure("create user", err)
@@ -381,9 +378,9 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 	if err := guardLastAdmin(ctx, tx, id, active && contains(roleIDs, roleAdmin)); err != nil {
 		return User{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE auth_users SET name = $2, name_key = $3, active = $4, updated_at = now() WHERE id = $1`,
-		id, name, strings.ToLower(name), active); err != nil {
-		if uniqueViolation(err) {
+	if _, err := tx.Exec(ctx, `UPDATE auth_users SET name = ?2, name_key = ?3, active = ?4, updated_at = ?5 WHERE id = ?1`,
+		id, name, strings.ToLower(name), active, time.Now()); err != nil {
+		if db.IsUnique(err) {
 			return User{}, clientError(409, "a user with that name already exists", ErrConflict)
 		}
 		return User{}, dbFailure("update user", err)
@@ -413,7 +410,7 @@ func (s *Service) deleteUser(ctx context.Context, id string) error {
 	if err := guardLastAdmin(ctx, tx, id, false); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM auth_users WHERE id = $1`, id)
+	tag, err := tx.Exec(ctx, `DELETE FROM auth_users WHERE id = ?1`, id)
 	if err != nil {
 		return dbFailure("delete user", err)
 	}
@@ -437,21 +434,21 @@ func (s *Service) setUserPassword(ctx context.Context, id, password string) erro
 		return dbFailure("set password", err)
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE auth_users SET password_hash = $2, updated_at = now() WHERE id = $1`, id, hash)
+	tag, err := tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, updated_at = ?3 WHERE id = ?1`, id, hash, time.Now())
 	if err != nil {
 		return dbFailure("set password", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return clientError(404, "user not found", ErrNotFound)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1`, id); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = ?1`, id); err != nil {
 		return dbFailure("set password", err)
 	}
 	return tx.Commit(ctx)
 }
 
 func userRoleIDs(ctx context.Context, q querier, userID string) ([]string, error) {
-	rows, err := q.Query(ctx, `SELECT role_id FROM auth_user_roles WHERE user_id = $1 ORDER BY role_id`, userID)
+	rows, err := q.Query(ctx, `SELECT role_id FROM auth_user_roles WHERE user_id = ?1 ORDER BY role_id`, userID)
 	if err != nil {
 		return nil, dbFailure("load user roles", err)
 	}
@@ -475,7 +472,7 @@ func ensureRoles(ctx context.Context, q querier, roleIDs []string) error {
 		return nil
 	}
 	var found int
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM auth_roles WHERE id = ANY($1)`, roleIDs).Scan(&found); err != nil {
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM auth_roles WHERE id IN (SELECT value FROM json_each(?1))`, textList(roleIDs)).Scan(&found); err != nil {
 		return dbFailure("load roles", err)
 	}
 	if found != len(roleIDs) {
@@ -484,29 +481,27 @@ func ensureRoles(ctx context.Context, q querier, roleIDs []string) error {
 	return nil
 }
 
-func replaceUserRoles(ctx context.Context, tx pgx.Tx, userID string, roleIDs []string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM auth_user_roles WHERE user_id = $1`, userID); err != nil {
+func replaceUserRoles(ctx context.Context, tx db.Tx, userID string, roleIDs []string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_user_roles WHERE user_id = ?1`, userID); err != nil {
 		return dbFailure("update user roles", err)
 	}
 	if len(roleIDs) == 0 {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO auth_user_roles (user_id, role_id) SELECT $1, unnest($2::text[])`, userID, roleIDs); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_user_roles (user_id, role_id) SELECT ?1, value FROM json_each(?2)`, userID, textList(roleIDs)); err != nil {
 		return dbFailure("update user roles", err)
 	}
 	return nil
 }
 
 // guardLastAdmin rejects changes that would leave no active administrator.
-func guardLastAdmin(ctx context.Context, tx pgx.Tx, userID string, nextIsActiveAdmin bool) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, adminGuard); err != nil {
-		return dbFailure("guard administrator", err)
-	}
+// Immediate write transactions serialize concurrent guards.
+func guardLastAdmin(ctx context.Context, tx db.Tx, userID string, nextIsActiveAdmin bool) error {
 	var targetIsActiveAdmin bool
 	err := tx.QueryRow(ctx, `SELECT u.active AND EXISTS (
-		SELECT 1 FROM auth_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = $2)
-		FROM auth_users u WHERE u.id = $1`, userID, roleAdmin).Scan(&targetIsActiveAdmin)
-	if errors.Is(err, pgx.ErrNoRows) {
+		SELECT 1 FROM auth_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ?2)
+		FROM auth_users u WHERE u.id = ?1`, userID, roleAdmin).Scan(&targetIsActiveAdmin)
+	if errors.Is(err, db.ErrNoRows) {
 		return clientError(404, "user not found", ErrNotFound)
 	}
 	if err != nil {
@@ -517,7 +512,7 @@ func guardLastAdmin(ctx context.Context, tx pgx.Tx, userID string, nextIsActiveA
 	}
 	var activeAdmins int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM auth_users u WHERE u.active AND EXISTS (
-		SELECT 1 FROM auth_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = $1)`, roleAdmin).Scan(&activeAdmins); err != nil {
+		SELECT 1 FROM auth_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ?1)`, roleAdmin).Scan(&activeAdmins); err != nil {
 		return dbFailure("guard administrator", err)
 	}
 	if activeAdmins <= 1 {
@@ -526,24 +521,24 @@ func guardLastAdmin(ctx context.Context, tx pgx.Tx, userID string, nextIsActiveA
 	return nil
 }
 
-func revokeUserCredentials(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1`, userID); err != nil {
+func revokeUserCredentials(ctx context.Context, tx db.Tx, userID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = ?1`, userID); err != nil {
 		return dbFailure("revoke sessions", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM auth_tokens WHERE user_id = $1`, userID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_tokens WHERE user_id = ?1`, userID); err != nil {
 		return dbFailure("revoke tokens", err)
 	}
 	return nil
 }
 
-func insertSession(ctx context.Context, tx pgx.Tx, userID, clientIP, userAgent string) (string, time.Time, error) {
+func insertSession(ctx context.Context, tx db.Tx, userID, clientIP, userAgent string) (string, time.Time, error) {
 	secret, err := newSecret("")
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	expires := time.Now().Add(sessionTTL)
 	if _, err := tx.Exec(ctx, `INSERT INTO auth_sessions (id, user_id, token_hash, expires_at, client_ip, user_agent)
-		VALUES ($1, $2, $3, $4, $5, $6)`, rand.Text(), userID, tokenHash(secret), expires,
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6)`, rand.Text(), userID, tokenHash(secret), expires,
 		truncateRunes(clientIP, 45), truncateRunes(userAgent, maxUserAgentRunes)); err != nil {
 		return "", time.Time{}, dbFailure("create session", err)
 	}
@@ -560,7 +555,7 @@ func (s *Service) createUserSession(ctx context.Context, userID, clientIP, userA
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE auth_users SET last_login_at = now() WHERE id = $1`, userID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE auth_users SET last_login_at = ?2 WHERE id = ?1`, userID, time.Now()); err != nil {
 		return "", time.Time{}, dbFailure("create session", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -573,12 +568,13 @@ func (s *Service) sessionPrincipal(ctx context.Context, secret string) (Principa
 	var (
 		principal Principal
 		active    bool
+		now       = time.Now()
 	)
 	err := s.pool.QueryRow(ctx, `SELECT s.id, u.id, u.name, u.active, `+userRolesSQL+`, `+userPermissionsSQL+`
 		FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now()`, tokenHash(secret)).Scan(
-		&principal.SessionID, &principal.UserID, &principal.Name, &active, &principal.Roles, &principal.Permissions)
-	if errors.Is(err, pgx.ErrNoRows) {
+		WHERE s.token_hash = ?1 AND s.expires_at > ?2`, tokenHash(secret), now).Scan(
+		&principal.SessionID, &principal.UserID, &principal.Name, &active, (*textList)(&principal.Roles), (*textList)(&principal.Permissions))
+	if errors.Is(err, db.ErrNoRows) {
 		return Principal{}, errNotAuthenticated
 	}
 	if err != nil {
@@ -589,20 +585,20 @@ func (s *Service) sessionPrincipal(ctx context.Context, secret string) (Principa
 	}
 	principal.Roles = nonNil(principal.Roles)
 	principal.Permissions = orderPermissions(nonNil(principal.Permissions))
-	_, _ = s.pool.Exec(ctx, `UPDATE auth_sessions SET last_seen_at = now() WHERE id = $1 AND last_seen_at < now() - interval '5 minutes'`,
-		principal.SessionID)
+	_, _ = s.pool.Exec(ctx, `UPDATE auth_sessions SET last_seen_at = ?2 WHERE id = ?1 AND last_seen_at < ?3`,
+		principal.SessionID, now, now.Add(-5*time.Minute))
 	return principal, nil
 }
 
 func (s *Service) deleteSession(ctx context.Context, id string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE id = $1`, id); err != nil {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE id = ?1`, id); err != nil {
 		return dbFailure("delete session", err)
 	}
 	return nil
 }
 
 func (s *Service) deleteSessionBySecret(ctx context.Context, secret string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE token_hash = $1`, tokenHash(secret)); err != nil {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE token_hash = ?1`, tokenHash(secret)); err != nil {
 		return dbFailure("delete session", err)
 	}
 	return nil
@@ -635,7 +631,7 @@ func (s *Service) createToken(ctx context.Context, userID, name string, permissi
 	}
 	id := rand.Text()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO auth_tokens (id, user_id, name, token_hash, permissions, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)`, id, userID, name, tokenHash(secret), normalized, expiresAt); err != nil {
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6)`, id, userID, name, tokenHash(secret), textList(normalized), expiresAt); err != nil {
 		return Token{}, "", dbFailure("create token", err)
 	}
 	token, err := s.tokenByID(ctx, s.pool, userID, id)
@@ -662,9 +658,9 @@ func withinPermissions(requested, held []string) error {
 func (s *Service) tokenByID(ctx context.Context, q querier, userID, id string) (Token, error) {
 	var token Token
 	err := q.QueryRow(ctx, `SELECT id, name, permissions, created_at, expires_at, last_used_at
-		FROM auth_tokens WHERE id = $1 AND user_id = $2`, id, userID).Scan(
-		&token.ID, &token.Name, &token.Permissions, &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+		FROM auth_tokens WHERE id = ?1 AND user_id = ?2`, id, userID).Scan(
+		&token.ID, &token.Name, (*textList)(&token.Permissions), &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt)
+	if errors.Is(err, db.ErrNoRows) {
 		return Token{}, clientError(404, "token not found", ErrNotFound)
 	}
 	if err != nil {
@@ -676,7 +672,7 @@ func (s *Service) tokenByID(ctx context.Context, q querier, userID, id string) (
 
 func (s *Service) listTokens(ctx context.Context, userID string) ([]Token, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id, name, permissions, created_at, expires_at, last_used_at
-		FROM auth_tokens WHERE user_id = $1 ORDER BY created_at DESC`, userID)
+		FROM auth_tokens WHERE user_id = ?1 ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, dbFailure("list tokens", err)
 	}
@@ -684,7 +680,7 @@ func (s *Service) listTokens(ctx context.Context, userID string) ([]Token, error
 	tokens := []Token{}
 	for rows.Next() {
 		var token Token
-		if err := rows.Scan(&token.ID, &token.Name, &token.Permissions, &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt); err != nil {
+		if err := rows.Scan(&token.ID, &token.Name, (*textList)(&token.Permissions), &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt); err != nil {
 			return nil, dbFailure("list tokens", err)
 		}
 		token.Permissions = orderPermissions(nonNil(token.Permissions))
@@ -721,15 +717,15 @@ func (s *Service) updateToken(ctx context.Context, userID, id string, name *stri
 		}
 		token.Permissions = normalized
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE auth_tokens SET name = $3, permissions = $4 WHERE id = $1 AND user_id = $2`,
-		id, userID, token.Name, token.Permissions); err != nil {
+	if _, err := s.pool.Exec(ctx, `UPDATE auth_tokens SET name = ?3, permissions = ?4 WHERE id = ?1 AND user_id = ?2`,
+		id, userID, token.Name, textList(token.Permissions)); err != nil {
 		return Token{}, dbFailure("update token", err)
 	}
 	return s.tokenByID(ctx, s.pool, userID, id)
 }
 
 func (s *Service) deleteToken(ctx context.Context, userID, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM auth_tokens WHERE id = $1 AND user_id = $2`, id, userID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM auth_tokens WHERE id = ?1 AND user_id = ?2`, id, userID)
 	if err != nil {
 		return dbFailure("delete token", err)
 	}
@@ -742,14 +738,15 @@ func (s *Service) deleteToken(ctx context.Context, userID, id string) error {
 func (s *Service) tokenPrincipal(ctx context.Context, secret string) (Principal, error) {
 	var (
 		principal Principal
-		scope     []string
+		scope     textList
 		active    bool
+		now       = time.Now()
 	)
 	err := s.pool.QueryRow(ctx, `SELECT t.id, u.id, u.name, u.active, t.permissions, `+userRolesSQL+`, `+userPermissionsSQL+`
 		FROM auth_tokens t JOIN auth_users u ON u.id = t.user_id
-		WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())`, tokenHash(secret)).Scan(
-		&principal.TokenID, &principal.UserID, &principal.Name, &active, &scope, &principal.Roles, &principal.Permissions)
-	if errors.Is(err, pgx.ErrNoRows) {
+		WHERE t.token_hash = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2)`, tokenHash(secret), now).Scan(
+		&principal.TokenID, &principal.UserID, &principal.Name, &active, &scope, (*textList)(&principal.Roles), (*textList)(&principal.Permissions))
+	if errors.Is(err, db.ErrNoRows) {
 		return Principal{}, errNotAuthenticated
 	}
 	if err != nil {
@@ -760,15 +757,14 @@ func (s *Service) tokenPrincipal(ctx context.Context, secret string) (Principal,
 	}
 	principal.Roles = nonNil(principal.Roles)
 	principal.Permissions = orderPermissions(intersectPermissions(nonNil(principal.Permissions), scope))
-	_, _ = s.pool.Exec(ctx, `UPDATE auth_tokens SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')`,
-		principal.TokenID)
+	_, _ = s.pool.Exec(ctx, `UPDATE auth_tokens SET last_used_at = ?2 WHERE id = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)`,
+		principal.TokenID, now, now.Add(-5*time.Minute))
 	return principal, nil
 }
 
 func (s *Service) listRoles(ctx context.Context) ([]Role, error) {
-	rows, err := s.pool.Query(ctx, `SELECT r.id, r.name, r.builtin, coalesce((
-		SELECT array_agg(rp.permission ORDER BY rp.permission) FROM auth_role_permissions rp WHERE rp.role_id = r.id), '{}')
-		FROM auth_roles r ORDER BY r.builtin DESC, lower(r.name)`)
+	rows, err := s.pool.Query(ctx, `SELECT r.id, r.name, r.builtin, `+rolePermissionsSQL+`
+		FROM auth_roles r ORDER BY r.builtin DESC, unicode_lower(r.name)`)
 	if err != nil {
 		return nil, dbFailure("list roles", err)
 	}
@@ -776,7 +772,7 @@ func (s *Service) listRoles(ctx context.Context) ([]Role, error) {
 	roles := []Role{}
 	for rows.Next() {
 		var role Role
-		if err := rows.Scan(&role.ID, &role.Name, &role.Builtin, &role.Permissions); err != nil {
+		if err := rows.Scan(&role.ID, &role.Name, &role.Builtin, (*textList)(&role.Permissions)); err != nil {
 			return nil, dbFailure("list roles", err)
 		}
 		role.Permissions = orderPermissions(nonNil(role.Permissions))
@@ -790,10 +786,9 @@ func (s *Service) listRoles(ctx context.Context) ([]Role, error) {
 
 func (s *Service) roleByID(ctx context.Context, q querier, id string) (Role, error) {
 	var role Role
-	err := q.QueryRow(ctx, `SELECT r.id, r.name, r.builtin, coalesce((
-		SELECT array_agg(rp.permission ORDER BY rp.permission) FROM auth_role_permissions rp WHERE rp.role_id = r.id), '{}')
-		FROM auth_roles r WHERE r.id = $1`, id).Scan(&role.ID, &role.Name, &role.Builtin, &role.Permissions)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := q.QueryRow(ctx, `SELECT r.id, r.name, r.builtin, `+rolePermissionsSQL+`
+		FROM auth_roles r WHERE r.id = ?1`, id).Scan(&role.ID, &role.Name, &role.Builtin, (*textList)(&role.Permissions))
+	if errors.Is(err, db.ErrNoRows) {
 		return Role{}, clientError(404, "role not found", ErrNotFound)
 	}
 	if err != nil {
@@ -817,15 +812,15 @@ func (s *Service) createRole(ctx context.Context, name string, permissions []str
 	}
 	defer tx.Rollback(ctx)
 	id := rand.Text()
-	if _, err := tx.Exec(ctx, `INSERT INTO auth_roles (id, name, name_key, builtin) VALUES ($1, $2, $3, false)`,
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_roles (id, name, name_key, builtin) VALUES (?1, ?2, ?3, false)`,
 		id, name, strings.ToLower(name)); err != nil {
-		if uniqueViolation(err) {
+		if db.IsUnique(err) {
 			return Role{}, clientError(409, "a role with that name already exists", ErrConflict)
 		}
 		return Role{}, dbFailure("create role", err)
 	}
 	for _, permission := range normalized {
-		if _, err := tx.Exec(ctx, `INSERT INTO auth_role_permissions (role_id, permission) VALUES ($1, $2)`, id, permission); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_role_permissions (role_id, permission) VALUES (?1, ?2)`, id, permission); err != nil {
 			return Role{}, dbFailure("create role", err)
 		}
 	}
@@ -861,19 +856,19 @@ func (s *Service) updateRole(ctx context.Context, id string, name *string, permi
 			return Role{}, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE auth_roles SET name = $2, name_key = $3, updated_at = now() WHERE id = $1`,
-		id, nextName, strings.ToLower(nextName)); err != nil {
-		if uniqueViolation(err) {
+	if _, err := tx.Exec(ctx, `UPDATE auth_roles SET name = ?2, name_key = ?3, updated_at = ?4 WHERE id = ?1`,
+		id, nextName, strings.ToLower(nextName), time.Now()); err != nil {
+		if db.IsUnique(err) {
 			return Role{}, clientError(409, "a role with that name already exists", ErrConflict)
 		}
 		return Role{}, dbFailure("update role", err)
 	}
 	if permissions != nil {
-		if _, err := tx.Exec(ctx, `DELETE FROM auth_role_permissions WHERE role_id = $1`, id); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_role_permissions WHERE role_id = ?1`, id); err != nil {
 			return Role{}, dbFailure("update role", err)
 		}
 		for _, permission := range nextPermissions {
-			if _, err := tx.Exec(ctx, `INSERT INTO auth_role_permissions (role_id, permission) VALUES ($1, $2)`, id, permission); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO auth_role_permissions (role_id, permission) VALUES (?1, ?2)`, id, permission); err != nil {
 				return Role{}, dbFailure("update role", err)
 			}
 		}
@@ -898,20 +893,20 @@ func (s *Service) deleteRole(ctx context.Context, id string) error {
 		return clientError(403, "built-in roles cannot be deleted", ErrForbidden)
 	}
 	var assigned bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_user_roles WHERE role_id = $1)`, id).Scan(&assigned); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_user_roles WHERE role_id = ?1)`, id).Scan(&assigned); err != nil {
 		return dbFailure("delete role", err)
 	}
 	if assigned {
 		return clientError(409, "the role is assigned to users", ErrConflict)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM auth_roles WHERE id = $1`, id); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_roles WHERE id = ?1`, id); err != nil {
 		return dbFailure("delete role", err)
 	}
 	return tx.Commit(ctx)
 }
 
 func insertAudit(ctx context.Context, q querier, actorID, actorName, action, target, outcome string) error {
-	_, err := q.Exec(ctx, `INSERT INTO auth_audit (actor_id, actor_name, action, target, outcome) VALUES ($1, $2, $3, $4, $5)`,
+	_, err := q.Exec(ctx, `INSERT INTO auth_audit (actor_id, actor_name, action, target, outcome) VALUES (?1, ?2, ?3, ?4, ?5)`,
 		truncateRunes(actorID, 64), truncateRunes(actorName, 64), truncateRunes(action, 64), truncateRunes(target, 128), truncateRunes(outcome, 32))
 	return err
 }
@@ -930,7 +925,7 @@ func (s *Service) listAudit(ctx context.Context, limit int) ([]AuditEntry, error
 		limit = defaultAuditLimit
 	}
 	rows, err := s.pool.Query(ctx, `SELECT at, actor_id, actor_name, action, target, outcome
-		FROM auth_audit ORDER BY id DESC LIMIT $1`, limit)
+		FROM auth_audit ORDER BY id DESC LIMIT ?1`, limit)
 	if err != nil {
 		return nil, dbFailure("list audit", err)
 	}
@@ -953,10 +948,11 @@ func (s *Service) listAudit(ctx context.Context, limit int) ([]AuditEntry, error
 func (s *Service) cleanup(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at < now()`); err != nil && ctx.Err() == nil {
+	now := time.Now()
+	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at < ?1`, now); err != nil && ctx.Err() == nil {
 		slog.Warn("auth: session cleanup failed", "error", dbFailure("cleanup sessions", err))
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_tokens WHERE expires_at IS NOT NULL AND expires_at < now() - interval '30 days'`); err != nil && ctx.Err() == nil {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_tokens WHERE expires_at IS NOT NULL AND expires_at < ?1`, now.AddDate(0, 0, -30)); err != nil && ctx.Err() == nil {
 		slog.Warn("auth: token cleanup failed", "error", dbFailure("cleanup tokens", err))
 	}
 	s.limiter.purge()

@@ -3,7 +3,6 @@ package music_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -18,9 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 )
@@ -41,7 +38,7 @@ type fakeRelease struct {
 }
 
 type env struct {
-	pool       *pgxpool.Pool
+	pool       *db.Pool
 	manager    *downloads.Manager
 	service    *music.Service
 	dir        string
@@ -81,43 +78,15 @@ func (g *searchGate) letGo() {
 	g.released.Do(func() { close(g.release) })
 }
 
-// newEnv builds an isolated schema, manager, and service; a gate can hold one album search.
+// newEnv builds an isolated database, manager, and service; a gate can hold one album search.
 func newEnv(t *testing.T, releases []fakeRelease, artist, album string, gates ...*searchGate) *env {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(ctx, filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("cannot open the test database: %v", err)
 	}
-	schema := "music_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 
 	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
@@ -238,7 +207,7 @@ func (e *env) downloadRow(t *testing.T, jobID string) (bool, string) {
 	var adopted bool
 	var mediaType string
 	if err := e.pool.QueryRow(context.Background(),
-		`SELECT movie_adopted, media_type FROM downloads WHERE id = $1`, jobID).Scan(&adopted, &mediaType); err != nil {
+		`SELECT movie_adopted, media_type FROM downloads WHERE id = ?1`, jobID).Scan(&adopted, &mediaType); err != nil {
 		t.Fatalf("read download: %v", err)
 	}
 	return adopted, mediaType
@@ -274,23 +243,23 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	}
 
 	// Movie and TV adoption must not claim a music download.
-	if _, err := env.pool.Exec(ctx, `INSERT INTO movies (id, imdb_id, data) VALUES ('m1', 'tt1234567', '{}'::jsonb)`); err != nil {
+	if _, err := env.pool.Exec(ctx, `INSERT INTO movies (id, imdb_id, data) VALUES ('m1', 'tt1234567', '{}')`); err != nil {
 		t.Fatalf("seed movie: %v", err)
 	}
-	if _, err := env.pool.Exec(ctx, `INSERT INTO movie_acquisitions (movie_id, job_id) VALUES ('m1', $1)`, job.ID); err == nil {
+	if _, err := env.pool.Exec(ctx, `INSERT INTO movie_acquisitions (movie_id, job_id) VALUES ('m1', ?1)`, job.ID); err == nil {
 		t.Fatal("a movie claimed a music download")
 	}
-	if _, err := env.pool.Exec(ctx, `INSERT INTO tv_series (id, data) VALUES ('s1', '{}'::jsonb)`); err != nil {
+	if _, err := env.pool.Exec(ctx, `INSERT INTO tv_series (id, data) VALUES ('s1', '{}')`); err != nil {
 		t.Fatalf("seed series: %v", err)
 	}
-	if _, err := env.pool.Exec(ctx, `INSERT INTO tv_acquisitions (job_id, series_id) VALUES ($1, 's1')`, job.ID); err == nil {
+	if _, err := env.pool.Exec(ctx, `INSERT INTO tv_acquisitions (job_id, series_id) VALUES (?1, 's1')`, job.ID); err == nil {
 		t.Fatal("a series claimed a music download")
 	}
 
 	// Music must never take over a download another library already owns.
 	if _, err := env.pool.Exec(ctx,
 		`INSERT INTO downloads (id, release_id, title, nzb, status, files, media_type, movie_adopted)
-		 VALUES ('movie-job', 'movie-release', 'A Movie', '\x00'::bytea, 'completed', '[]', 'movie', true)`); err != nil {
+		 VALUES ('movie-job', 'movie-release', 'A Movie', X'00', 'completed', '[]', 'movie', true)`); err != nil {
 		t.Fatalf("seed movie download: %v", err)
 	}
 	other := env.addAlbum(t, "Muse", "Origin of Symmetry", true)
@@ -305,7 +274,7 @@ func TestMusicGrabClaimsDownloadOwnership(t *testing.T) {
 	// After an import and the workspace sweep, the album removed and added again must download and import the same release once more.
 	completeWithTracks := func() {
 		writeTrackFile(t, filepath.Join(env.dir, "downloads", job.ID, "output", "01 - Intro.flac"), 1)
-		if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, job.ID); err != nil {
+		if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = ?1`, job.ID); err != nil {
 			t.Fatalf("complete download: %v", err)
 		}
 		if _, err := env.service.SyncDownloads(ctx); err != nil {
@@ -387,10 +356,10 @@ func TestMusicImportReconcileSurvivesRestart(t *testing.T) {
 	}
 	writeTrackFile(t, filepath.Join(env.dir, "downloads", job.ID, "output", "01 - Intro.flac"), 1)
 	writeTrackFile(t, filepath.Join(env.dir, "downloads", job.ID, "output", "02 - Apocalypse Please.flac"), 2)
-	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, job.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = ?1`, job.ID); err != nil {
 		t.Fatalf("complete download: %v", err)
 	}
-	if _, err := env.pool.Exec(ctx, `UPDATE music_acquisitions SET status = 'importing' WHERE job_id = $1`, job.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE music_acquisitions SET status = 'importing' WHERE job_id = ?1`, job.ID); err != nil {
 		t.Fatalf("simulate interrupted import: %v", err)
 	}
 
@@ -457,7 +426,7 @@ func TestMusicImportRejectsMixedAlbums(t *testing.T) {
 	output := filepath.Join(env.dir, "downloads", job.ID, "output")
 	writeTrackFile(t, filepath.Join(output, "Muse - Absolution (2003)", "01 - Intro.flac"), 1)
 	writeTrackFile(t, filepath.Join(output, "Other Band - Another Album (2011)", "01 - Song.flac"), 2)
-	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, job.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = ?1`, job.ID); err != nil {
 		t.Fatalf("complete download: %v", err)
 	}
 	if _, err := env.service.SyncDownloads(ctx); err == nil {
@@ -512,7 +481,7 @@ func TestMusicImportFailureStopsAfterBoundedRetries(t *testing.T) {
 	output := filepath.Join(env.dir, "downloads", job.ID, "output")
 	writeTrackFile(t, filepath.Join(output, "Muse - Absolution (2003)", "01 - Intro.flac"), 1)
 	writeTrackFile(t, filepath.Join(output, "Other Band - Another Album (2011)", "01 - Song.flac"), 2)
-	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = $1`, job.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE id = ?1`, job.ID); err != nil {
 		t.Fatalf("complete download: %v", err)
 	}
 	for attempt := 0; attempt < 3; attempt++ {
@@ -604,7 +573,7 @@ func TestMusicFailedDownloadIsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Grab: %v", err)
 	}
-	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'verification failed' WHERE id = $1`, job.ID); err != nil {
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'verification failed' WHERE id = ?1`, job.ID); err != nil {
 		t.Fatalf("fail download: %v", err)
 	}
 	if _, err := env.service.SyncDownloads(ctx); err != nil {

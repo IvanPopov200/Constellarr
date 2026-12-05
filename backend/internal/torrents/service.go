@@ -15,13 +15,17 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 	"github.com/anacrolix/torrent"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 )
 
-const defaultListenPort = 51413
+const (
+	defaultListenPort = 51413
+	engineLockPoll    = 2 * time.Second
+)
 
 type Options struct {
 	PrivateTrackerClient *trackerworker.Client
@@ -33,7 +37,7 @@ type Options struct {
 }
 
 type Service struct {
-	pool          *pgxpool.Pool
+	pool          *db.Pool
 	directory     string
 	root          string
 	testing       bool
@@ -75,6 +79,7 @@ type Service struct {
 	started  atomic.Bool
 	cancelMu sync.Mutex
 	cancel   context.CancelFunc
+	release  func()
 	workers  sync.WaitGroup
 	wake     chan struct{}
 
@@ -88,9 +93,9 @@ type jobIntent struct {
 }
 
 // New creates the torrent service; downloads migrations must have created the torrent tables.
-func New(ctx context.Context, pool *pgxpool.Pool, options Options) (*Service, error) {
+func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) {
 	if pool == nil {
-		return nil, errors.New("torrents: a PostgreSQL pool is required")
+		return nil, errors.New("torrents: a database pool is required")
 	}
 	directory := strings.TrimSpace(options.Directory)
 	if directory == "" {
@@ -158,18 +163,42 @@ func (s *Service) Start(ctx context.Context) {
 	s.cancelMu.Lock()
 	s.cancel = cancel
 	s.cancelMu.Unlock()
-	// Transfers and seeding interrupted by the previous exit start again instead of staying idle.
-	if err := s.requeueRunning(runCtx, s.pool); err != nil {
-		s.setEngineError(err.Error())
-	}
-	if err := s.resumeProcessing(runCtx, s.pool); err != nil {
-		s.setEngineError(err.Error())
-	}
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
+		if !s.engineLock(runCtx) {
+			return
+		}
+		// Transfers and seeding interrupted by the previous exit start again instead of staying idle.
+		if err := s.requeueRunning(runCtx, s.pool); err != nil {
+			s.setEngineError(err.Error())
+		}
+		if err := s.resumeProcessing(runCtx, s.pool); err != nil {
+			s.setEngineError(err.Error())
+		}
 		s.coordinate(runCtx)
 	}()
+}
+
+// engineLock waits until this service is the only torrent engine for its database; Close releases it.
+func (s *Service) engineLock(ctx context.Context) bool {
+	for {
+		release, held, err := db.TryLock(ctx, s.pool, "torrent-engine")
+		if err == nil && held {
+			s.cancelMu.Lock()
+			s.release = release
+			s.cancelMu.Unlock()
+			return true
+		}
+		if err != nil {
+			s.setEngineError(storeError("lock torrent engine", err).Error())
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(engineLockPoll):
+		}
+	}
 }
 
 func (s *Service) Close() {
@@ -180,6 +209,14 @@ func (s *Service) Close() {
 		cancel()
 	}
 	s.workers.Wait()
+	s.cancelMu.Lock()
+	release := s.release
+	s.release = nil
+	s.cancelMu.Unlock()
+	// Another engine may take over only once this one has saved and dropped every run.
+	if release != nil {
+		defer release()
+	}
 	ctx, cancelTimeout := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelTimeout()
 	for _, run := range s.runList() {
@@ -639,7 +676,7 @@ func (s *Service) Resume(ctx context.Context, id string) (Job, error) {
 	}
 	s.markPauseIntent(id, false)
 	if job.Status == statusFailed {
-		if _, err := s.pool.Exec(ctx, `UPDATE torrent_jobs SET error = '' WHERE id = $1`, id); err != nil {
+		if _, err := s.pool.Exec(ctx, `UPDATE torrent_jobs SET error = '' WHERE id = ?1`, id); err != nil {
 			return Job{}, storeError("resume job", err)
 		}
 		job.Error = ""
@@ -711,8 +748,8 @@ func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
 		s.dropRun(run)
 	}
 	// A cancel that lands mid-recheck must win over the requeue below.
-	tag, err := s.pool.Exec(ctx, `UPDATE torrent_jobs SET pieces_done = 0, piece_bits = '', status = $2,
-		error = '', seeding_started_at = NULL, updated_at = now() WHERE id = $1 AND status <> $3`,
+	tag, err := s.pool.Exec(ctx, `UPDATE torrent_jobs SET pieces_done = 0, piece_bits = X'', status = ?2,
+		error = '', seeding_started_at = NULL, updated_at = `+db.Now+` WHERE id = ?1 AND status <> ?3`,
 		id, statusQueued, statusCancelled)
 	if err != nil {
 		return Job{}, storeError("recheck job", err)

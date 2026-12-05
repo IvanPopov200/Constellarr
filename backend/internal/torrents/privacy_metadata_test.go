@@ -11,11 +11,12 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 // productionService builds a service with DHT and PEX enabled and an ephemeral listen port.
-func productionService(t *testing.T, pool *pgxpool.Pool, directory string) *Service {
+func productionService(t *testing.T, pool *db.Pool, directory string) *Service {
 	t.Helper()
 	ctx := context.Background()
 	service, err := New(ctx, pool, Options{Directory: directory})
@@ -82,7 +83,7 @@ func seedTorrent(t *testing.T, payload []byte) ([]byte, string, int) {
 }
 
 // driveMetadata exchanges metadata with the fixture seeder without running the coordinator.
-func driveMetadata(t *testing.T, service *Service, pool *pgxpool.Pool, id string, run *jobRun, port int) {
+func driveMetadata(t *testing.T, service *Service, pool *db.Pool, id string, run *jobRun, port int) {
 	t.Helper()
 	ctx := context.Background()
 	deadline := time.Now().Add(30 * time.Second)

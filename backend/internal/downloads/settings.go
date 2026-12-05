@@ -12,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
@@ -94,7 +93,7 @@ func (m *Manager) AddServer(ctx context.Context, server usenet.Server) (added bo
 	return added, err
 }
 
-// editSettings serializes load-merge-save across instances so blank secrets cannot roll back rotations.
+// editSettings serializes load-merge-save across instances in one write transaction so blank secrets cannot roll back rotations.
 func (m *Manager) editSettings(ctx context.Context, edit func(Config) SettingsUpdate) error {
 	m.updateMu.Lock()
 	defer m.updateMu.Unlock()
@@ -103,9 +102,6 @@ func (m *Manager) editSettings(ctx context.Context, edit func(Config) SettingsUp
 		return dbError("save settings", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, settingsLock); err != nil {
-		return dbError("save settings", err)
-	}
 	current := m.Config()
 	if err := loadSettings(ctx, tx, &current); err != nil {
 		return err
@@ -272,7 +268,7 @@ func loadSettings(ctx context.Context, q querier, cfg *Config) error {
 	var indexers, servers []byte
 	var saved time.Time
 	err := q.QueryRow(ctx, `SELECT indexers, servers, updated_at FROM settings WHERE id`).Scan(&indexers, &servers, &saved)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
@@ -285,7 +281,7 @@ func loadSettings(ctx context.Context, q querier, cfg *Config) error {
 	return nil
 }
 
-// saveSettings returns the new revision; clock_timestamp runs under the settings lock, so each save gets its own.
+// saveSettings returns the new revision; the write transaction orders saves, and each one moves the revision forward.
 func saveSettings(ctx context.Context, q querier, cfg Config) (string, error) {
 	indexers, err := json.Marshal(cfg.Indexers)
 	if err != nil {
@@ -295,10 +291,13 @@ func saveSettings(ctx context.Context, q querier, cfg Config) (string, error) {
 	if err != nil {
 		return "", errors.New("downloads: settings could not be encoded")
 	}
-	var saved time.Time
-	err = q.QueryRow(ctx, `INSERT INTO settings (id, indexers, servers, updated_at) VALUES (true, $1::jsonb, $2::jsonb, clock_timestamp())
-		 ON CONFLICT (id) DO UPDATE SET indexers = EXCLUDED.indexers, servers = EXCLUDED.servers, updated_at = EXCLUDED.updated_at
-		 RETURNING updated_at`, string(indexers), string(servers)).Scan(&saved)
+	saved := time.Now().UTC().Truncate(time.Microsecond)
+	if previous, err := strconv.ParseInt(cfg.Revision, 36, 64); err == nil && !saved.After(time.UnixMicro(previous)) {
+		saved = time.UnixMicro(previous + 1).UTC()
+	}
+	_, err = q.Exec(ctx, `INSERT INTO settings (id, indexers, servers, updated_at) VALUES (1, ?1, ?2, ?3)
+		 ON CONFLICT (id) DO UPDATE SET indexers = EXCLUDED.indexers, servers = EXCLUDED.servers, updated_at = EXCLUDED.updated_at`,
+		string(indexers), string(servers), saved)
 	if err != nil {
 		return "", dbError("save settings", err)
 	}

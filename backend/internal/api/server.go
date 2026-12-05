@@ -10,8 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -30,7 +29,7 @@ type Module interface {
 	Register(*http.ServeMux)
 }
 
-func New(pool *pgxpool.Pool, services ...Services) http.Handler {
+func New(pool *db.Pool, services ...Services) http.Handler {
 	mux := http.NewServeMux()
 	if pool != nil {
 		registerOnboarding(mux, pool)

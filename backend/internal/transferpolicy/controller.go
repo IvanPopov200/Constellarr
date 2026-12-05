@@ -8,22 +8,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/time/rate"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 var errDatabase = errors.New("transferpolicy: database operation failed")
-
-// policyLock serializes policy writes across processes, continuing the downloads lock family.
-const policyLock int64 = 0x436F6E7374656C + 3
 
 // burstBytes is the shared limiter burst; 1 MiB matches torrent read chunks and keeps limit changes responsive.
 const burstBytes = 1 << 20
 
 type Controller struct {
-	pool    *pgxpool.Pool
+	pool    *db.Pool
 	limiter *rate.Limiter
 
 	// writeMu serializes persistence so SetPaused cannot overwrite a concurrent Update.
@@ -42,14 +38,14 @@ type Controller struct {
 }
 
 type querier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
+	Exec(context.Context, string, ...any) (db.CommandTag, error)
+	QueryRow(context.Context, string, ...any) db.Row
 }
 
 // New loads the saved policy; downloads migrations must have created the policy table.
-func New(ctx context.Context, pool *pgxpool.Pool) (*Controller, error) {
+func New(ctx context.Context, pool *db.Pool) (*Controller, error) {
 	if pool == nil {
-		return nil, errors.New("transferpolicy: a PostgreSQL pool is required")
+		return nil, errors.New("transferpolicy: a database pool is required")
 	}
 	cfg, err := loadConfig(ctx, pool)
 	if err != nil {
@@ -205,10 +201,8 @@ func (c *Controller) updateStored(ctx context.Context, mutate func(*Config)) (Co
 	if err != nil {
 		return Config{}, dbError("save policy", err)
 	}
+	// The write transaction serializes policy edits across processes.
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, policyLock); err != nil {
-		return Config{}, dbError("save policy", err)
-	}
 	cfg, err := loadConfig(ctx, tx)
 	if err != nil {
 		return Config{}, err
@@ -227,7 +221,7 @@ func (c *Controller) updateStored(ctx context.Context, mutate func(*Config)) (Co
 func loadConfig(ctx context.Context, q querier) (Config, error) {
 	var raw []byte
 	err := q.QueryRow(ctx, `SELECT config FROM download_policy WHERE id`).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Default(), nil
 	}
 	if err != nil {
@@ -246,19 +240,15 @@ func saveConfig(ctx context.Context, q querier, cfg Config) error {
 		return errors.New("transferpolicy: policy could not be encoded")
 	}
 	_, err = q.Exec(ctx,
-		`INSERT INTO download_policy (id, config, updated_at) VALUES (true, $1::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET config = EXCLUDED.config, updated_at = now()`, string(raw))
+		`INSERT INTO download_policy (id, config, updated_at) VALUES (1, ?1, `+db.Now+`)
+		 ON CONFLICT (id) DO UPDATE SET config = EXCLUDED.config, updated_at = EXCLUDED.updated_at`, string(raw))
 	if err != nil {
 		return dbError("save policy", err)
 	}
 	return nil
 }
 
-func dbError(op string, cause error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(cause, &pgErr) {
-		return fmt.Errorf("transferpolicy: %s: database error %s: %w", op, pgErr.Code, errDatabase)
-	}
+func dbError(op string, _ error) error {
 	return fmt.Errorf("transferpolicy: %s: %w", op, errDatabase)
 }
 

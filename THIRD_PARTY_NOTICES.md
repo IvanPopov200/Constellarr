@@ -1,10 +1,10 @@
 # Third-Party Notices
 
 Constellarr redistributes the third-party components listed below in its runtime
-artifacts: the `constellarr` server binary (Go, built with `CGO_ENABLED=1` for
+artifacts: the `constellarr` server and `constellarr-migrate` conversion utility (Go, built with `CGO_ENABLED=1` for
 linux/arm64 and linux/amd64), the frontend assets embedded in that binary, and
 the Alpine 3.24 runtime image contents — the `par2cmdline`, `ffmpeg`,
-PostgreSQL 18 client, Python 3.14, NumPy, and `ca-certificates` packages with
+Python 3.14, NumPy, and `ca-certificates` packages with
 their shared-library dependencies, plus the pip-installed `ffsubsync` subtitle
 tooling and its Python dependencies.
 
@@ -56,18 +56,12 @@ The source of the embedded MPL-2.0 IPAddressRange 6.3.0 component is also
 - `third_party/licenses/par2cmdline/` — GPL v2 text, the Alpine 3.24 build
   recipe, and the upstream source archive for `par2cmdline`.
 
-## Backend — Go modules linked into the server binary
+## Backend — Go modules linked into the distributed binaries
 
-Build configuration (see `Dockerfile`): `CGO_ENABLED=1`, `GOOS=linux`. The table
-is the complete set of third-party modules providing packages in the binary's
-build list (`go list -deps ./cmd/constellarr` from the `backend` module); the
-set is identical for `linux/arm64` and `linux/amd64` and includes the
-`github.com/anacrolix/torrent` dependency tree. Re-verify with
-`go list -deps ./cmd/constellarr` after any `go.mod`/`go.sum` change.
-
-License identifiers are derived from the license texts shipped by the pinned
-module sources (79 of the 80 modules ship one or more license files; the
-exceptions are noted below).
+The server and the PostgreSQL conversion utility ship together. To inspect the
+module set, run `go list -deps ./cmd/constellarr ./cmd/constellarr-migrate` in
+`backend/` with CGO enabled. License identifiers below come from the pinned
+module sources.
 
 | Module | Version | License | Source |
 | --- | --- | --- | --- |
@@ -93,7 +87,7 @@ exceptions are noted below).
 | `github.com/bradfitz/iter` | v0.0.0-20191230175014-e8f45d346db8 | BSD-3-Clause | https://pkg.go.dev/github.com/bradfitz/iter@v0.0.0-20191230175014-e8f45d346db8 |
 | `github.com/cespare/xxhash` | v1.1.0 | MIT | https://pkg.go.dev/github.com/cespare/xxhash@v1.1.0 |
 | `github.com/davecgh/go-spew` | v1.1.1 | ISC | https://pkg.go.dev/github.com/davecgh/go-spew@v1.1.1 |
-| `github.com/dustin/go-humanize` | v1.0.0 | MIT | https://pkg.go.dev/github.com/dustin/go-humanize@v1.0.0 |
+| `github.com/dustin/go-humanize` | v1.1.0 | MIT | https://pkg.go.dev/github.com/dustin/go-humanize@v1.1.0 |
 | `github.com/edsrzf/mmap-go` | v1.1.0 | BSD-3-Clause | https://pkg.go.dev/github.com/edsrzf/mmap-go@v1.1.0 |
 | `github.com/go-llsqlite/adapter` | v0.2.0 | MPL-2.0 | https://pkg.go.dev/github.com/go-llsqlite/adapter@v0.2.0 |
 | `github.com/go-llsqlite/crawshaw` | v0.5.6-0.20250312230104-194977a03421 | ISC | https://pkg.go.dev/github.com/go-llsqlite/crawshaw@v0.5.6-0.20250312230104-194977a03421 |
@@ -107,7 +101,6 @@ exceptions are noted below).
 | `github.com/jackc/pgpassfile` | v1.0.0 | MIT | https://pkg.go.dev/github.com/jackc/pgpassfile@v1.0.0 |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | MIT | https://pkg.go.dev/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761 |
 | `github.com/jackc/pgx/v5` | v5.11.0 | MIT | https://pkg.go.dev/github.com/jackc/pgx/v5@v5.11.0 |
-| `github.com/jackc/puddle/v2` | v2.2.2 | MIT | https://pkg.go.dev/github.com/jackc/puddle/v2@v2.2.2 |
 | `github.com/javi11/nntppool/v5` | v5.0.0 | MIT | https://pkg.go.dev/github.com/javi11/nntppool/v5@v5.0.0 |
 | `github.com/klauspost/cpuid/v2` | v2.2.3 | MIT | https://pkg.go.dev/github.com/klauspost/cpuid/v2@v2.2.3 |
 | `github.com/mnightingale/rapidyenc` | v0.0.0-20251128204712-7aafef1eaf1c | MIT (Go wrapper); bundled C components as noted below | https://pkg.go.dev/github.com/mnightingale/rapidyenc@v0.0.0-20251128204712-7aafef1eaf1c |
@@ -133,6 +126,7 @@ exceptions are noted below).
 | `github.com/pion/webrtc/v4` | v4.0.0 | MIT | https://pkg.go.dev/github.com/pion/webrtc/v4@v4.0.0 |
 | `github.com/pkg/errors` | v0.9.1 | BSD-2-Clause | https://pkg.go.dev/github.com/pkg/errors@v0.9.1 |
 | `github.com/protolambda/ctxlock` | v0.1.0 | MIT | https://pkg.go.dev/github.com/protolambda/ctxlock@v0.1.0 |
+| `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | https://pkg.go.dev/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec |
 | `github.com/RoaringBitmap/roaring` | v1.2.3 | Apache-2.0 | https://pkg.go.dev/github.com/RoaringBitmap/roaring@v1.2.3 |
 | `github.com/rs/dnscache` | v0.0.0-20211102005908-e0241e321417 | MIT | https://pkg.go.dev/github.com/rs/dnscache@v0.0.0-20211102005908-e0241e321417 |
 | `github.com/spaolacci/murmur3` | v1.1.0 | BSD-3-Clause | https://pkg.go.dev/github.com/spaolacci/murmur3@v1.1.0 |
@@ -146,11 +140,15 @@ exceptions are noted below).
 | `golang.org/x/crypto` | v0.44.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/crypto@v0.44.0 |
 | `golang.org/x/exp` | v0.0.0-20251113190631-e25ba8c21ef6 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/exp@v0.0.0-20251113190631-e25ba8c21ef6 |
 | `golang.org/x/net` | v0.47.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/net@v0.47.0 |
-| `golang.org/x/sync` | v0.19.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sync@v0.19.0 |
-| `golang.org/x/sys` | v0.39.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sys@v0.39.0 |
+| `golang.org/x/sync` | v0.24.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sync@v0.24.0 |
+| `golang.org/x/sys` | v0.49.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sys@v0.49.0 |
 | `golang.org/x/text` | v0.31.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/text@v0.31.0 |
 | `golang.org/x/time` | v0.14.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/time@v0.14.0 |
 | `lukechampine.com/blake3` | v1.1.6 | MIT | https://pkg.go.dev/lukechampine.com/blake3@v1.1.6 |
+| `modernc.org/libc` | v1.80.1 | BSD-3-Clause | https://pkg.go.dev/modernc.org/libc@v1.80.1 |
+| `modernc.org/mathutil` | v1.7.1 | BSD-3-Clause | https://pkg.go.dev/modernc.org/mathutil@v1.7.1 |
+| `modernc.org/memory` | v1.12.1 | BSD-3-Clause | https://pkg.go.dev/modernc.org/memory@v1.12.1 |
+| `modernc.org/sqlite` | v1.64.0 | BSD-3-Clause | https://pkg.go.dev/modernc.org/sqlite@v1.64.0 |
 
 Notes on the Go module table:
 
@@ -204,9 +202,7 @@ to the `./cmd/constellarr` build on linux (they are module-graph requirements,
 for example alternative storage backends); they are not redistributed in the
 binary: `github.com/anacrolix/utp`, `github.com/bits-and-blooms/bitset`,
 `github.com/mattn/go-isatty`, `github.com/minio/sha256-simd`,
-`github.com/mschoch/smat`, `github.com/remyoudompheng/bigfft`,
-`modernc.org/libc`, `modernc.org/mathutil`, `modernc.org/memory`,
-`modernc.org/sqlite`, `zombiezen.com/go/sqlite` (v0.13.1).
+`github.com/mschoch/smat`, and `zombiezen.com/go/sqlite`.
 
 ## Frontend — npm packages in the production build
 
@@ -320,11 +316,9 @@ text was taken from the package's upstream repository
 ## Container image — Alpine 3.24 runtime packages
 
 The runtime stage installs `ca-certificates libstdc++ par2cmdline=1.1.1-r0
-ffmpeg postgresql18-client python3 py3-numpy py3-pip` from Alpine 3.24 and then
-creates the subtitle-tooling virtualenv, for a runtime filesystem of
-145 Alpine packages. License identifiers below are those declared by the Alpine
-3.24 APKINDEX for the installed versions. For every package origin (117
-origins) the verbatim APKBUILD and the upstream license text(s) are preserved
+ffmpeg python3 py3-numpy py3-pip` from Alpine 3.24 and then
+creates the subtitle-tooling virtualenv. License identifiers below are those declared by the Alpine
+3.24 APKINDEX for the installed versions. For each listed package origin the verbatim APKBUILD and the upstream license text(s) are preserved
 under `third_party/licenses/alpine/<repo>/<origin>/`; where upstream publishes
 no license file, a `README.md` there records where the grant appears. The
 identifiers are distro metadata declarations and may not enumerate every
@@ -344,9 +338,6 @@ Package-specific notes:
   15.2.0-r5: `GPL-2.0-or-later AND LGPL-2.1-or-later` with the GCC Runtime
   Library Exception; `COPYING3` and `COPYING.RUNTIME` are preserved under
   `third_party/licenses/alpine/main/gcc/`.
-- **PostgreSQL 18 client** `postgresql18-client` 18.6-r0 and `libpq` 18.6-r0:
-  PostgreSQL License; the upstream `COPYRIGHT` is preserved under
-  `third_party/licenses/alpine/main/postgresql18/`.
 - **Python 3.14.8** (`python3` and its bytecode packages): PSF-2.0; the upstream
   `LICENSE` is preserved under `third_party/licenses/alpine/main/python3/`.
 - **NumPy 2.4.6** (`py3-numpy`): BSD-3-Clause with bundled components
@@ -448,7 +439,6 @@ patches; the GPL v2 `COPYING` from that source tree is in the same directory.
 | `libpciaccess` | 0.19-r0 | X11 | main |
 | `libplacebo` | 7.360.1-r0 | LGPL-2.1-or-later | community |
 | `libpng` | 1.6.59-r0 | Libpng | main |
-| `libpq` | 18.6-r0 | PostgreSQL | main |
 | `libpulse` | 17.0-r7 | LGPL-2.1-or-later | community |
 | `librist` | 0.2.15-r0 | BSD-2-Clause | community |
 | `libsharpyuv` | 1.6.0-r0 | BSD-3-Clause | main |
@@ -490,8 +480,6 @@ patches; the GPL v2 `COPYING` from that source tree is in the same directory.
 | `orc` | 0.4.41-r0 | BSD-2-Clause | main |
 | `par2cmdline` | 1.1.1-r0 | GPL-2.0-or-later | community |
 | `pcre2` | 10.49-r0 | BSD-3-Clause | main |
-| `postgresql-common` | 1.3-r0 | MIT | main |
-| `postgresql18-client` | 18.6-r0 | PostgreSQL | main |
 | `py3-numpy` | 2.4.6-r0 | BSD-3-Clause | community |
 | `py3-numpy-pyc` | 2.4.6-r0 | BSD-3-Clause | community |
 | `py3-numpy-tests` | 2.4.6-r0 | BSD-3-Clause | community |

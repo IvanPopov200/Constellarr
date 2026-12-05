@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -355,7 +356,7 @@ func (s *Service) syncLegacy(ctx context.Context, cfg Config) (int, error) {
 	var problems []error
 	for _, job := range jobs {
 		if _, episodic := library.ParseEpisode(job.Title); episodic {
-			if _, err := s.Store.pool.Exec(ctx, `UPDATE downloads SET media_type='tv' WHERE id=$1 AND movie_adopted=false`, job.ID); err != nil {
+			if _, err := s.Store.pool.Exec(ctx, `UPDATE downloads SET media_type='tv' WHERE id=?1 AND movie_adopted=false`, job.ID); err != nil {
 				return imported, err
 			}
 			continue
@@ -368,7 +369,7 @@ func (s *Service) syncLegacy(ctx context.Context, cfg Config) (int, error) {
 			}
 		}
 		if containsTV {
-			if _, err := s.Store.pool.Exec(ctx, `UPDATE downloads SET media_type='tv' WHERE id=$1 AND movie_adopted=false`, job.ID); err != nil {
+			if _, err := s.Store.pool.Exec(ctx, `UPDATE downloads SET media_type='tv' WHERE id=?1 AND movie_adopted=false`, job.ID); err != nil {
 				return imported, err
 			}
 			continue
@@ -797,7 +798,7 @@ func mergePublishedFiles(root RootFolder, existing []File, published []evaluated
 
 func (s *Service) journalRows(ctx context.Context, jobID string) (map[string]journalFile, error) {
 	rows, err := s.Store.pool.Query(ctx,
-		`SELECT name, root_path, path, size, sha256, ready FROM download_library_files WHERE job_id = $1`, jobID)
+		`SELECT name, root_path, path, size, sha256, ready FROM download_library_files WHERE job_id = ?1`, jobID)
 	if err != nil {
 		return nil, errors.New("movies: the import journal could not be loaded")
 	}
@@ -827,7 +828,7 @@ func (s *Service) planJournal(ctx context.Context, jobID, sourceRoot, destRootPa
 		}
 		if _, err := s.Store.pool.Exec(ctx,
 			`INSERT INTO download_library_files (job_id, name, root_path, path, size, sha256, ready)
-			 VALUES ($1, $2, $3, $4, $5, $6, false)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, false)
 			 ON CONFLICT (job_id, name) DO UPDATE SET root_path = EXCLUDED.root_path, path = EXCLUDED.path,
 			 size = EXCLUDED.size, sha256 = EXCLUDED.sha256, ready = false`,
 			jobID, source.Name, destRootPath, planned[i].Path, planned[i].Size, digest); err != nil {
@@ -841,8 +842,12 @@ func (s *Service) completeJournal(ctx context.Context, jobID string, names []str
 	if jobID == "" || len(names) == 0 {
 		return nil
 	}
+	encoded, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
 	if _, err := s.Store.pool.Exec(ctx,
-		`UPDATE download_library_files SET ready = true WHERE job_id = $1 AND name = ANY($2)`, jobID, names); err != nil {
+		`UPDATE download_library_files SET ready = true WHERE job_id = ?1 AND name IN (SELECT value FROM json_each(?2))`, jobID, string(encoded)); err != nil {
 		return errors.New("movies: the import journal could not be completed")
 	}
 	return nil

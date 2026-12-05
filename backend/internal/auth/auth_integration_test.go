@@ -3,24 +3,21 @@ package auth_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 )
 
@@ -31,60 +28,27 @@ const (
 )
 
 // authSchemaPool creates an isolated schema so auth tests never touch real tables.
-func authSchemaPool(t *testing.T) *pgxpool.Pool {
+func authSchemaPool(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open test database: %v", err)
 	}
-	schema := "auth_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
 
 type env struct {
 	service *auth.Service
 	handler http.Handler
-	pool    *pgxpool.Pool
+	pool    *db.Pool
 }
 
-// applyAuthMigration runs the canonical DDL that the downloads migration chain carries.
-func applyAuthMigration(t *testing.T, pool *pgxpool.Pool) {
+// applyAuthMigration runs the shared migration chain that owns the auth tables.
+func applyAuthMigration(t *testing.T, pool *db.Pool) {
 	t.Helper()
-	body, err := os.ReadFile("../downloads/migrations/007_auth.sql")
-	if err != nil {
-		t.Fatalf("read 007_auth.sql: %v", err)
-	}
-	if _, err := pool.Exec(context.Background(), string(body)); err != nil {
-		t.Fatalf("apply 007_auth.sql: %v", err)
+	if _, err := downloads.Migrate(context.Background(), pool); err != nil {
+		t.Fatalf("apply migrations: %v", err)
 	}
 }
 
@@ -316,7 +280,7 @@ func TestSetupSessionLifecycle(t *testing.T) {
 
 	// Expired sessions are rejected.
 	admin, _ = env.setupAdminThroughLogin(t)
-	env.pool.Exec(context.Background(), `UPDATE auth_sessions SET expires_at = now() - interval '1 minute'`)
+	env.pool.Exec(context.Background(), `UPDATE auth_sessions SET expires_at = ?1`, time.Now().Add(-time.Minute))
 	env.check(t, admin, http.MethodGet, "/api/v1/auth/me", http.StatusUnauthorized)
 }
 
@@ -378,6 +342,19 @@ func TestLoginRateLimit(t *testing.T) {
 
 func TestSetupIsSingleAtomicClaimant(t *testing.T) {
 	env := newEnv(t)
+	// A second handle on the same file stands in for another process racing for setup.
+	other, err := db.Open(context.Background(), env.pool.Path())
+	if err != nil {
+		t.Fatalf("open second database handle: %v", err)
+	}
+	t.Cleanup(other.Close)
+	otherService, err := auth.New(context.Background(), other)
+	if err != nil {
+		t.Fatalf("auth.New on second handle: %v", err)
+	}
+	otherMux := http.NewServeMux()
+	otherService.Register(otherMux)
+	handlers := []http.Handler{env.handler, otherService.Middleware(otherMux)}
 	const attempts = 6
 	statuses := make([]int, attempts)
 	var claimants sync.WaitGroup
@@ -386,7 +363,7 @@ func TestSetupIsSingleAtomicClaimant(t *testing.T) {
 		go func(index int) {
 			defer claimants.Done()
 			body := []byte(`{"name":"admin` + string(rune('a'+index)) + `","password":"atomic-claim-42"}`)
-			recorder := rawRequest(env.handler, http.MethodPost, "/api/v1/auth/setup", body, credentials{}, "")
+			recorder := rawRequest(handlers[index%2], http.MethodPost, "/api/v1/auth/setup", body, credentials{}, "")
 			statuses[index] = recorder.Code
 		}(index)
 	}
@@ -449,7 +426,7 @@ func TestRolesTokensAndScopedAccess(t *testing.T) {
 	env.check(t, fullCreds, http.MethodGet, "/api/v1/users", http.StatusForbidden)
 
 	var stored []byte
-	if err := env.pool.QueryRow(context.Background(), `SELECT token_hash FROM auth_tokens WHERE id = $1`, full.ID).Scan(&stored); err != nil {
+	if err := env.pool.QueryRow(context.Background(), `SELECT token_hash FROM auth_tokens WHERE id = ?1`, full.ID).Scan(&stored); err != nil {
 		t.Fatalf("load token hash: %v", err)
 	}
 	sum := sha256.Sum256([]byte(full.Secret))
@@ -500,7 +477,7 @@ func TestRolesTokensAndScopedAccess(t *testing.T) {
 
 	// Expiry and deletion revoke access.
 	expiring := env.createToken(t, viewer, map[string]any{"name": "expiring", "permissions": []string{"library.read"}, "expiresAt": time.Now().Add(time.Hour).UTC()})
-	if _, err := env.pool.Exec(context.Background(), `UPDATE auth_tokens SET expires_at = now() - interval '1 minute' WHERE id = $1`, expiring.ID); err != nil {
+	if _, err := env.pool.Exec(context.Background(), `UPDATE auth_tokens SET expires_at = ?2 WHERE id = ?1`, expiring.ID, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatalf("expire token: %v", err)
 	}
 	env.check(t, credentials{bearer: expiring.Secret}, http.MethodGet, "/api/v1/movies", http.StatusUnauthorized)
@@ -542,7 +519,7 @@ func TestDisabledAccountsAndPasswordResetRevokeCredentials(t *testing.T) {
 	env.check(t, operatorCreds, http.MethodGet, "/api/v1/movies", http.StatusUnauthorized)
 	env.check(t, credentials{bearer: token.Secret}, http.MethodGet, "/api/v1/movies", http.StatusUnauthorized)
 	var tokens int
-	if err := env.pool.QueryRow(context.Background(), `SELECT count(*) FROM auth_tokens WHERE user_id = $1`, operator.ID).Scan(&tokens); err != nil {
+	if err := env.pool.QueryRow(context.Background(), `SELECT count(*) FROM auth_tokens WHERE user_id = ?1`, operator.ID).Scan(&tokens); err != nil {
 		t.Fatalf("count tokens: %v", err)
 	}
 	if tokens != 0 {

@@ -33,7 +33,6 @@ type storageStats struct {
 type metricsSnapshot struct {
 	At           time.Time
 	DBUp         bool
-	Pool         poolStats
 	Downloads    []downloadStat
 	Torrents     []downloadStat
 	JobsQueued   int64
@@ -44,12 +43,6 @@ type metricsSnapshot struct {
 	AlertsFiring int
 	BackupAt     time.Time
 	Collecting   bool
-}
-
-type poolStats struct {
-	Total, Idle, Acquired, Max, Constructing int32
-	Acquires, EmptyAcquires, NewConns        uint64
-	AcquireDuration                          time.Duration
 }
 
 type reqKey struct{ method, code string }
@@ -135,12 +128,12 @@ func boundedMethod(method string) string {
 func (s *Service) writeMetrics(w io.Writer) {
 	memory := readMemStats()
 	snapshot := s.metrics.current()
-	pool := s.pool.Stat()
+	pool := s.pool.Stats()
 	m := &s.metrics
 
 	printMetric(w, "constellarr_up", "gauge", "Whether the operations collector is running.",
 		[]series{{labels: nil, value: boolValue(snapshot.Collecting)}})
-	printMetric(w, "constellarr_db_up", "gauge", "Whether the PostgreSQL pool accepted the last health check.",
+	printMetric(w, "constellarr_db_up", "gauge", "Whether the database accepted the last health check.",
 		[]series{{labels: nil, value: boolValue(snapshot.DBUp)}})
 	printMetric(w, "constellarr_collector_last_run_timestamp_seconds", "gauge", "Unix time of the last metrics collection.",
 		[]series{{labels: nil, value: float64(snapshot.At.Unix())}})
@@ -186,22 +179,17 @@ func (s *Service) writeMetrics(w io.Writer) {
 	printMetric(w, "process_max_fds", "gauge", "Maximum number of open file descriptors.",
 		[]series{{labels: nil, value: float64(process.maxFDs)}})
 
-	printMetric(w, "constellarr_db_pool_connections", "gauge", "PostgreSQL pool connections by state.",
+	printMetric(w, "constellarr_db_pool_connections", "gauge", "Database pool connections by state.",
 		[]series{
-			{labels: []label{{"state", "total"}}, value: float64(pool.TotalConns())},
-			{labels: []label{{"state", "idle"}}, value: float64(pool.IdleConns())},
-			{labels: []label{{"state", "acquired"}}, value: float64(pool.AcquiredConns())},
-			{labels: []label{{"state", "max"}}, value: float64(pool.MaxConns())},
-			{labels: []label{{"state", "constructing"}}, value: float64(pool.ConstructingConns())},
+			{labels: []label{{"state", "total"}}, value: float64(pool.OpenConnections)},
+			{labels: []label{{"state", "idle"}}, value: float64(pool.Idle)},
+			{labels: []label{{"state", "acquired"}}, value: float64(pool.InUse)},
+			{labels: []label{{"state", "max"}}, value: float64(pool.MaxOpenConnections)},
 		})
-	printMetric(w, "constellarr_db_pool_acquires_total", "counter", "Successful pool acquisitions.",
-		[]series{{labels: nil, value: float64(pool.AcquireCount())}})
 	printMetric(w, "constellarr_db_pool_acquire_empty_total", "counter", "Acquisitions that waited for a connection.",
-		[]series{{labels: nil, value: float64(pool.EmptyAcquireCount())}})
-	printMetric(w, "constellarr_db_pool_new_connections_total", "counter", "Connections opened by the pool.",
-		[]series{{labels: nil, value: float64(pool.NewConnsCount())}})
-	printMetric(w, "constellarr_db_pool_acquire_duration_seconds_total", "counter", "Cumulative time spent acquiring connections.",
-		[]series{{labels: nil, value: pool.AcquireDuration().Seconds()}})
+		[]series{{labels: nil, value: float64(pool.WaitCount)}})
+	printMetric(w, "constellarr_db_pool_acquire_wait_seconds_total", "counter", "Cumulative time spent waiting for a connection.",
+		[]series{{labels: nil, value: pool.WaitDuration.Seconds()}})
 
 	states := map[string]downloadStat{}
 	for _, stat := range snapshot.Downloads {

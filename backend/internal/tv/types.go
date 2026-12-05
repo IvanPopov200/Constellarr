@@ -6,12 +6,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var (
@@ -168,8 +168,7 @@ type Service struct {
 	Store     *Store
 	Shared    *movies.Store
 	Downloads *downloads.Manager
-	pool      *pgxpool.Pool
-	lockSlots chan struct{}
+	pool      *db.Pool
 	tvmaze    *metadata.TVmaze
 	syncMu    sync.Mutex
 	startOnce sync.Once

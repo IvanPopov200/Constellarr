@@ -338,48 +338,6 @@ func TestVerifyBackupDetectsTampering(t *testing.T) {
 	}
 }
 
-func TestParseTOCAndValidation(t *testing.T) {
-	listing := `;
-; Archive created at 2026-10-05 21:28:18 EEST
-;     dbname: constellarr
-;     TOC Entries: 4
-;     Dumped from database version: 18.6
-;
-219; 1259 16385 TABLE public settings constellarr
-3469; 0 16385 TABLE DATA public settings constellarr
-`
-	info := parseTOC(listing)
-	if info.entries != 2 || info.serverVersion != "18.6" {
-		t.Fatalf("unexpected TOC parse: %+v", info)
-	}
-	if !info.hasTable("settings") {
-		t.Fatalf("expected the settings table in the TOC: %+v", info)
-	}
-	if err := validateTOC(info); err != nil {
-		t.Fatalf("a Constellarr dump should validate: %v", err)
-	}
-	cluster := parseTOC("1; 1262 16384 DATABASE constellarr constellarr")
-	if err := validateTOC(cluster); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("expected a cluster-level dump to be refused, got %v", err)
-	}
-	foreign := parseTOC("219; 1259 16385 TABLE public some_other_table constellarr")
-	if err := validateTOC(foreign); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("expected an unrelated dump to be refused, got %v", err)
-	}
-}
-
-func TestSanitizeToolErrorHidesConnectionDetails(t *testing.T) {
-	databaseURL := "postgresql://user:sup3rsecret@db.internal:5432/constellarr?sslmode=disable"
-	output := "pg_dump: error: connection to server at \"db.internal\" failed\npostgresql://user:sup3rsecret@db.internal:5432/constellarr?sslmode=disable\nmore detail"
-	message := sanitizeToolError(output, databaseURL)
-	if strings.Contains(message, "sup3rsecret") || strings.Contains(message, "5432") {
-		t.Fatalf("sanitized message leaks connection details: %q", message)
-	}
-	if !strings.Contains(message, "[connection]") {
-		t.Fatalf("expected the connection string to be replaced: %q", message)
-	}
-}
-
 func TestValidBackupID(t *testing.T) {
 	for _, valid := range []string{"20260101T000000Z-abcdef01", "manual-backup_1", "a"} {
 		if !validBackupID(valid) {

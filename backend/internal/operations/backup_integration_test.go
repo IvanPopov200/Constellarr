@@ -14,9 +14,8 @@ import (
 )
 
 func TestBackupLifecycleImportAndTamperDetection(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
-	service := newTestService(t, pool, Options{DataDir: t.TempDir(), DatabaseURL: databaseURL})
-	requireBackupTools(t, service)
+	pool := testPool(t, true)
+	service := newTestService(t, pool, Options{DataDir: t.TempDir()})
 	ctx := context.Background()
 	if err := service.RecordProviderFailure(ctx, "indexer", "search request failed"); err != nil {
 		t.Fatalf("record provider failure: %v", err)
@@ -154,9 +153,8 @@ func zipFromTar(t *testing.T, body []byte) []byte {
 }
 
 func TestScheduledBackupRunsOncePerInterval(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
-	service := newTestService(t, pool, Options{DataDir: t.TempDir(), DatabaseURL: databaseURL})
-	requireBackupTools(t, service)
+	pool := testPool(t, true)
+	service := newTestService(t, pool, Options{DataDir: t.TempDir()})
 	ctx := context.Background()
 	if _, err := service.UpdateBackupConfig(ctx, backupConfig{ScheduleEnabled: true, IntervalHours: 1, RetentionCount: 5}); err != nil {
 		t.Fatalf("update backup config: %v", err)
@@ -175,20 +173,19 @@ func TestScheduledBackupRunsOncePerInterval(t *testing.T) {
 }
 
 func TestRestoreReplacesDatabaseAndKeepsRollbackCopy(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
+	pool := testPool(t, true)
 	ctx := context.Background()
 	var (
 		quiesced = false
 		resumed  = false
 	)
 	options := Options{
-		DataDir: t.TempDir(), DatabaseURL: databaseURL, AllowLiveRestore: true, AutoRestart: true,
+		DataDir: t.TempDir(), AllowLiveRestore: true, AutoRestart: true,
 		Quiesce: func(context.Context) error { quiesced = true; return nil },
 		Resume:  func(context.Context) error { resumed = true; return nil },
 	}
 	service := newTestService(t, pool, options)
-	requireBackupTools(t, service)
-	if _, err := pool.Exec(ctx, `CREATE TABLE restore_probe (id text PRIMARY KEY)`); err != nil {
+	if _, err := pool.Exec(ctx, `CREATE TABLE restore_probe (id TEXT PRIMARY KEY)`); err != nil {
 		t.Fatalf("create probe table: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO restore_probe (id) VALUES ('kept')`); err != nil {
@@ -244,11 +241,10 @@ func TestRestoreReplacesDatabaseAndKeepsRollbackCopy(t *testing.T) {
 }
 
 func TestRestoreRequiresExplicitLiveRestoreOptIn(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
+	pool := testPool(t, true)
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	service := newTestService(t, pool, Options{DataDir: dataDir, DatabaseURL: databaseURL})
-	requireBackupTools(t, service)
+	service := newTestService(t, pool, Options{DataDir: dataDir})
 	backup, err := service.CreateBackup(ctx, "manual")
 	if err != nil {
 		t.Fatalf("create backup: %v", err)
@@ -256,7 +252,7 @@ func TestRestoreRequiresExplicitLiveRestoreOptIn(t *testing.T) {
 	if _, err := service.Restore(ctx, backup.ID, backup.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("restores must be refused without an opt-in, got %v", err)
 	}
-	withQuiesce := Options{DataDir: dataDir, DatabaseURL: databaseURL, AllowLiveRestore: true}
+	withQuiesce := Options{DataDir: dataDir, AllowLiveRestore: true}
 	other := newTestService(t, pool, withQuiesce)
 	if _, err := other.Restore(ctx, backup.ID, backup.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("restores must be refused without a quiesce hook, got %v", err)
@@ -264,13 +260,12 @@ func TestRestoreRequiresExplicitLiveRestoreOptIn(t *testing.T) {
 }
 
 func TestRestoreRefusesNewerSchemaVersion(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
+	pool := testPool(t, true)
 	ctx := context.Background()
 	service := newTestService(t, pool, Options{
-		DataDir: t.TempDir(), DatabaseURL: databaseURL, AllowLiveRestore: true,
+		DataDir: t.TempDir(), AllowLiveRestore: true,
 		Quiesce: func(context.Context) error { return nil }, Resume: func(context.Context) error { return nil },
 	})
-	requireBackupTools(t, service)
 	id := "20990101T000000Z-abcdef99"
 	value, database, files := testManifest(id, 999)
 	writeBackupDir(t, service.backupDir(id), value, database, files)
@@ -283,8 +278,8 @@ func TestRestoreRefusesNewerSchemaVersion(t *testing.T) {
 	}
 }
 
-func TestRetentionPrunesManualBackupsButKeepsRollbackCopies(t *testing.T) {
-	pool, _ := testDatabase(t)
+func TestRetentionPreservesPostgresAndRollbackBackups(t *testing.T) {
+	pool := testPool(t, true)
 	service := newTestService(t, pool, Options{DataDir: t.TempDir()})
 	ctx := context.Background()
 	if _, err := service.UpdateBackupConfig(ctx, backupConfig{IntervalHours: 24, RetentionCount: 1}); err != nil {
@@ -303,6 +298,9 @@ func TestRetentionPrunesManualBackupsButKeepsRollbackCopies(t *testing.T) {
 		value, database, files := testManifest(entry.id, 12)
 		value.Origin = "manual"
 		value.CreatedAt = entry.created
+		if entry.id == manual[0].id {
+			value.FormatVersion = postgresFormatVersion
+		}
 		writeBackupDir(t, service.backupDir(entry.id), value, database, files)
 	}
 	rollback, rollbackDatabase, rollbackFiles := testManifest("20260101T000000Z-00000004", 12)
@@ -319,7 +317,101 @@ func TestRetentionPrunesManualBackupsButKeepsRollbackCopies(t *testing.T) {
 	for _, backup := range remaining {
 		kept[backup.ID] = true
 	}
-	if !kept["20260101T000000Z-00000003"] || !kept[rollback.ID] || len(remaining) != 2 {
+	if !kept[manual[0].id] || !kept[manual[2].id] || !kept[rollback.ID] || len(remaining) != 3 {
 		t.Fatalf("retention kept the wrong backups: %+v", remaining)
+	}
+}
+
+func TestPostgresFormatBackupsListButNeverRestore(t *testing.T) {
+	pool := testPool(t, true)
+	ctx := context.Background()
+	quiesced := false
+	service := newTestService(t, pool, Options{
+		AllowLiveRestore: true,
+		Quiesce:          func(context.Context) error { quiesced = true; return nil },
+		Resume:           func(context.Context) error { return nil },
+	})
+	id := "20250101T000000Z-0000aaaa"
+	value, database, files := testManifest(id, 30)
+	value.FormatVersion = postgresFormatVersion
+	writeBackupDir(t, service.backupDir(id), value, database, files)
+	if listed, err := service.ListBackups(ctx); err != nil || len(listed) != 1 {
+		t.Fatalf("a PostgreSQL-format backup must stay listed: %+v (%v)", listed, err)
+	}
+	plan, err := service.PreviewRestore(ctx, id)
+	if err != nil || plan.SchemaCompatible || len(plan.Warnings) == 0 {
+		t.Fatalf("a PostgreSQL-format backup must preview as incompatible: %+v (%v)", plan, err)
+	}
+	if _, err := service.Restore(ctx, id, id); !errors.Is(err, ErrInvalid) || quiesced {
+		t.Fatalf("a PostgreSQL-format backup must be refused before automation pauses, got %v (quiesced=%v)", err, quiesced)
+	}
+	var archive bytes.Buffer
+	if err := service.DownloadBackup(ctx, id, &archive); err != nil {
+		t.Fatalf("a PostgreSQL-format backup must stay downloadable: %v", err)
+	}
+	if err := service.DeleteBackup(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ImportBackup(ctx, bytes.NewReader(archive.Bytes()), 0); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "constellarr-migrate") {
+		t.Fatalf("importing a PostgreSQL-format backup must point at the converter, got %v", err)
+	}
+}
+
+func TestDamagedDatabaseFileIsRefusedAndLiveDataKept(t *testing.T) {
+	pool := testPool(t, true)
+	ctx := context.Background()
+	quiesced := false
+	service := newTestService(t, pool, Options{
+		AllowLiveRestore: true,
+		Quiesce:          func(context.Context) error { quiesced = true; return nil },
+		Resume:           func(context.Context) error { return nil },
+	})
+	if err := service.RecordProviderFailure(ctx, "indexer", "kept"); err != nil {
+		t.Fatal(err)
+	}
+	id := "20260101T000000Z-0000bbbb"
+	value, _, files := testManifest(id, 1)
+	database := bytes.Repeat([]byte("not a database "), 512)
+	value.DatabaseSHA256, value.DatabaseBytes = sha256Hex(database), int64(len(database))
+	writeBackupDir(t, service.backupDir(id), value, database, files)
+	if _, err := service.Restore(ctx, id, id); !errors.Is(err, ErrInvalid) || quiesced {
+		t.Fatalf("a damaged database file must be refused before automation pauses, got %v (quiesced=%v)", err, quiesced)
+	}
+	events, err := service.listEvents(ctx, eventFilter{})
+	if err != nil || len(events) != 1 || events[0].Message != "kept" {
+		t.Fatalf("the live database must be unchanged: %+v (%v)", events, err)
+	}
+}
+
+func TestRestoreKeepsIdentifierSequences(t *testing.T) {
+	pool := testPool(t, true)
+	ctx := context.Background()
+	service := newTestService(t, pool, Options{
+		AllowLiveRestore: true,
+		Quiesce:          func(context.Context) error { return nil },
+		Resume:           func(context.Context) error { return nil },
+	})
+	for range 3 {
+		if err := service.RecordProviderFailure(ctx, "indexer", "failure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM operations_events WHERE id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := service.CreateBackup(ctx, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Restore(ctx, backup.ID, backup.ID); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	var next int64
+	if err := pool.QueryRow(ctx, `INSERT INTO operations_events (kind, severity) VALUES ('alert', 'info') RETURNING id`).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	// The snapshot holds rows 1 and 2 with a sequence of 3; the restore event takes id 4, so reusing id 3 would show up as 4 here.
+	if next != 5 {
+		t.Fatalf("a restore must not reuse identifiers already issued in the backup, got %d", next)
 	}
 }

@@ -9,8 +9,8 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 )
 
-// TestMusicAutomationLockStaysInItsSchema keeps another installation's held sync from conflicting this schema's automation.
-func TestMusicAutomationLockStaysInItsSchema(t *testing.T) {
+// TestMusicAutomationLockStaysInItsDatabase keeps another installation's held sync from conflicting this database's automation.
+func TestMusicAutomationLockStaysInItsDatabase(t *testing.T) {
 	ctx := context.Background()
 	gate := newSearchGate()
 	busy := newEnv(t, nil, "Muse", "Absolution", gate)
@@ -30,18 +30,18 @@ func TestMusicAutomationLockStaysInItsSchema(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the busy sync never reached the provider")
 	}
-	// A second instance on the same schema still waits its turn.
+	// A second instance on the same database still waits its turn.
 	rival, err := music.New(ctx, busy.pool, busy.manager)
 	if err != nil {
 		t.Fatalf("music.New: %v", err)
 	}
 	if _, err := rival.Sync(ctx, true); !errors.Is(err, music.ErrConflict) {
-		t.Fatalf("same-schema sync = %v, want ErrConflict while another instance holds automation", err)
+		t.Fatalf("same-database sync = %v, want ErrConflict while another instance holds automation", err)
 	}
 	idle := newEnv(t, nil, "Muse", "Absolution")
 	idle.libraryConfig(t)
 	if result, err := idle.service.Sync(ctx, true); err != nil || result.Searched != 0 || result.Queued != 0 {
-		t.Fatalf("sync in an idle schema = %+v, %v", result, err)
+		t.Fatalf("sync in an idle database = %+v, %v", result, err)
 	}
 
 	gate.letGo()

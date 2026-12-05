@@ -9,14 +9,12 @@ import (
 	"math"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -28,9 +26,6 @@ var (
 )
 
 const (
-	// Distinct cross-process advisory lock for TV configuration writes.
-	tvConfigLock int64 = 0x5456436F6E666967
-
 	maxIDBytes       = 64
 	maxTitleRunes    = 512
 	maxTextRunes     = 1000
@@ -51,20 +46,15 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-type querier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
-	Begin(context.Context) (pgx.Tx, error)
-}
+type querier = db.Querier
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool *db.Pool
 }
 
-func NewStore(ctx context.Context, pool *pgxpool.Pool, defaults Config) (*Store, error) {
+func NewStore(ctx context.Context, pool *db.Pool, defaults Config) (*Store, error) {
 	if pool == nil {
-		return nil, errors.New("tv: a PostgreSQL pool is required")
+		return nil, errors.New("tv: a database pool is required")
 	}
 	if err := seedConfig(ctx, pool, defaults); err != nil {
 		return nil, err
@@ -72,7 +62,7 @@ func NewStore(ctx context.Context, pool *pgxpool.Pool, defaults Config) (*Store,
 	return &Store{pool: pool}, nil
 }
 
-func seedConfig(ctx context.Context, pool *pgxpool.Pool, defaults Config) error {
+func seedConfig(ctx context.Context, pool *db.Pool, defaults Config) error {
 	defaults = normalizeConfig(defaults)
 	encoded, err := encode(defaults)
 	if err != nil {
@@ -84,7 +74,7 @@ func seedConfig(ctx context.Context, pool *pgxpool.Pool, defaults Config) error 
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO tv_config (id, data) VALUES (true, $1::jsonb) ON CONFLICT (id) DO NOTHING`,
+		`INSERT INTO tv_config (id, data) VALUES (true, ?1) ON CONFLICT (id) DO NOTHING`,
 		string(encoded)); err != nil {
 		return dbError("initialize TV settings", err)
 	}
@@ -103,21 +93,15 @@ func encode(value any) ([]byte, error) {
 }
 
 func dbError(op string, cause error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(cause, &pgErr) {
-		return fmt.Errorf("tv: %s: database error %s: %w", op, pgErr.Code, errDatabase)
-	}
 	return fmt.Errorf("tv: %s: %w", op, errDatabase)
 }
 
 func uniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	return db.IsUnique(err)
 }
 
 func missingReference(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+	return db.IsForeignKey(err)
 }
 
 func truncate(value string, limit int) string {
@@ -255,7 +239,7 @@ func normalizeConfig(cfg Config) Config {
 func loadConfig(ctx context.Context, q querier) (Config, error) {
 	var raw []byte
 	err := q.QueryRow(ctx, `SELECT data FROM tv_config WHERE id`).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return Config{}, ErrNotFound
 	}
 	if err != nil {
@@ -284,9 +268,6 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 		return Config{}, dbError("save TV settings", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, tvConfigLock); err != nil {
-		return Config{}, dbError("save TV settings", err)
-	}
 	current, err := loadConfig(ctx, tx)
 	if errors.Is(err, ErrNotFound) {
 		current = Config{}
@@ -301,8 +282,8 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 		return Config{}, err
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO tv_config (id, data, updated_at) VALUES (true, $1::jsonb, now())
-		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, string(encoded)); err != nil {
+		`INSERT INTO tv_config (id, data, updated_at) VALUES (true, ?1, ?2)
+		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?2`, string(encoded), time.Now().UTC()); err != nil {
 		return Config{}, dbError("save TV settings", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -420,10 +401,10 @@ func validateRootChanges(ctx context.Context, q querier, current, next Config) e
 func rootReferenced(ctx context.Context, q querier, root movies.RootFolder) (bool, error) {
 	var used bool
 	err := q.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM tv_series WHERE data->>'rootId' = $1)
+		`SELECT EXISTS (SELECT 1 FROM tv_series WHERE data->>'rootId' = ?1)
 		     OR EXISTS (SELECT 1 FROM tv_episodes
-		                WHERE data->'files' @> jsonb_build_array(jsonb_build_object('rootId', $1::text)))
-		     OR EXISTS (SELECT 1 FROM download_library_files WHERE root_path = $2)`,
+		                WHERE EXISTS (SELECT 1 FROM json_each(tv_episodes.data, '$.files') WHERE value ->> 'rootId' = ?1))
+		     OR EXISTS (SELECT 1 FROM download_library_files WHERE root_path = ?2)`,
 		root.ID, root.Path).Scan(&used)
 	if err != nil {
 		return false, dbError("validate root folder", err)
@@ -432,13 +413,9 @@ func rootReferenced(ctx context.Context, q querier, root movies.RootFolder) (boo
 }
 
 func validateReferences(ctx context.Context, q querier, profileID string, rootIDs []string) error {
-	// The shared lock keeps a concurrent config save from dropping a root this write references.
-	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, tvConfigLock); err != nil {
-		return dbError("validate references", err)
-	}
 	if profileID != "" {
 		var exists bool
-		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movie_profiles WHERE id = $1)`, profileID).Scan(&exists); err != nil {
+		if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM movie_profiles WHERE id = ?1)`, profileID).Scan(&exists); err != nil {
 			return dbError("validate references", err)
 		}
 		if !exists {
@@ -598,8 +575,8 @@ func scanSeries(row rowScanner) (Series, error) {
 }
 
 func seriesByID(ctx context.Context, q querier, id string) (Series, error) {
-	series, err := scanSeries(q.QueryRow(ctx, `SELECT `+seriesColumns+` FROM tv_series WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	series, err := scanSeries(q.QueryRow(ctx, `SELECT `+seriesColumns+` FROM tv_series WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Series{}, ErrNotFound
 	}
 	if err != nil {
@@ -637,8 +614,8 @@ func (s *Store) FindIMDb(ctx context.Context, imdbID string) (Series, error) {
 	if !ok || imdbID == "" {
 		return Series{}, ErrNotFound
 	}
-	series, err := scanSeries(s.pool.QueryRow(ctx, `SELECT `+seriesColumns+` FROM tv_series WHERE imdb_id = $1`, imdbID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	series, err := scanSeries(s.pool.QueryRow(ctx, `SELECT `+seriesColumns+` FROM tv_series WHERE imdb_id = ?1`, imdbID))
+	if errors.Is(err, db.ErrNoRows) {
 		return Series{}, ErrNotFound
 	}
 	if err != nil {
@@ -678,8 +655,8 @@ func (s *Store) Create(ctx context.Context, series Series) (Series, error) {
 	}
 	created, err := scanSeries(tx.QueryRow(ctx,
 		`INSERT INTO tv_series (id, imdb_id, profile_id, data, added_at, updated_at)
-		 VALUES ($1, nullif($2, ''), nullif($3, ''), $4::jsonb, now(), now()) RETURNING `+seriesColumns,
-		series.ID, imdbID, series.ProfileID, string(encoded)))
+		 VALUES (?1, nullif(?2, ''), nullif(?3, ''), ?4, ?5, ?5) RETURNING `+seriesColumns,
+		series.ID, imdbID, series.ProfileID, string(encoded), time.Now().UTC()))
 	if err != nil {
 		if uniqueViolation(err) {
 			return Series{}, ErrConflict
@@ -731,15 +708,15 @@ func patchSeries(ctx context.Context, q querier, id string, fields map[string]an
 		return Series{}, err
 	}
 	series, err := scanSeries(q.QueryRow(ctx,
-		`UPDATE tv_series SET data = data || $2::jsonb,
-		     imdb_id = CASE WHEN ($2::jsonb -> 'metadata') ? 'imdbId'
-		                    THEN nullif(lower((data || $2::jsonb) #>> '{metadata,imdbId}'), '') ELSE imdb_id END,
-		     profile_id = CASE WHEN $2::jsonb ? 'profileId'
-		                       THEN nullif((data || $2::jsonb) ->> 'profileId', '') ELSE profile_id END,
-		     updated_at = now()
-		 WHERE id = $1 RETURNING `+seriesColumns, id, string(body)))
+		`UPDATE tv_series SET data = json_overlay(data, ?2),
+		     imdb_id = CASE WHEN json_type(?2, '$.metadata.imdbId') IS NOT NULL
+		                    THEN nullif(lower(?2 ->> '$.metadata.imdbId'), '') ELSE imdb_id END,
+		     profile_id = CASE WHEN json_type(?2, '$.profileId') IS NOT NULL
+		                       THEN nullif(?2 ->> '$.profileId', '') ELSE profile_id END,
+		     updated_at = ?3
+		 WHERE id = ?1 RETURNING `+seriesColumns, id, string(body), time.Now().UTC()))
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, db.ErrNoRows):
 		return Series{}, ErrNotFound
 	case errors.Is(err, errCorrupt):
 		return Series{}, fmt.Errorf("%w: series patch has an invalid field type", ErrInvalid)
@@ -766,7 +743,7 @@ func patchSeries(ctx context.Context, q querier, id string, fields map[string]an
 	if err != nil {
 		return Series{}, err
 	}
-	if _, err := q.Exec(ctx, `UPDATE tv_series SET data = $2::jsonb WHERE id = $1`, series.ID, string(encoded)); err != nil {
+	if _, err := q.Exec(ctx, `UPDATE tv_series SET data = ?2 WHERE id = ?1`, series.ID, string(encoded)); err != nil {
 		return Series{}, dbError("update series", err)
 	}
 	return series, nil
@@ -821,8 +798,8 @@ func (s *Store) Edit(ctx context.Context, changes map[string]map[string]any, mon
 	defer tx.Rollback(ctx)
 	for _, id := range seriesIDs {
 		var locked string
-		switch err := tx.QueryRow(ctx, `SELECT id FROM tv_series WHERE id = $1 FOR UPDATE`, id).Scan(&locked); {
-		case errors.Is(err, pgx.ErrNoRows):
+		switch err := tx.QueryRow(ctx, `SELECT id FROM tv_series WHERE id = ?1`, id).Scan(&locked); {
+		case errors.Is(err, db.ErrNoRows):
 			return nil, fmt.Errorf("%w: series does not exist", ErrNotFound)
 		case err != nil:
 			return nil, dbError("edit series", err)
@@ -834,7 +811,11 @@ func (s *Store) Edit(ctx context.Context, changes map[string]map[string]any, mon
 			owned[id] = true
 		}
 		found := 0
-		rows, err := tx.Query(ctx, `SELECT id, series_id FROM tv_episodes WHERE id = ANY($1) ORDER BY id FOR UPDATE`, episodeIDs)
+		encodedIDs, err := encode(episodeIDs)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := tx.Query(ctx, `SELECT id, series_id FROM tv_episodes WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id`, string(encodedIDs))
 		if err != nil {
 			return nil, dbError("edit episodes", err)
 		}
@@ -858,15 +839,11 @@ func (s *Store) Edit(ctx context.Context, changes map[string]map[string]any, mon
 		if found != len(episodeIDs) {
 			return nil, fmt.Errorf("%w: episode does not exist", ErrNotFound)
 		}
-		values := make([]bool, len(episodeIDs))
-		for i, id := range episodeIDs {
-			values[i] = flags[id]
-		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE tv_episodes SET data = data || jsonb_build_object('monitored', flags.monitored)
-			 FROM unnest($1::text[], $2::boolean[]) AS flags(id, monitored)
-			 WHERE tv_episodes.id = flags.id`, episodeIDs, values); err != nil {
-			return nil, dbError("edit episodes", err)
+		for _, id := range episodeIDs {
+			if _, err := tx.Exec(ctx, `UPDATE tv_episodes SET data = json_set(data, '$.monitored', json(?2)) WHERE id = ?1`,
+				id, strconv.FormatBool(flags[id])); err != nil {
+				return nil, dbError("edit episodes", err)
+			}
 		}
 	}
 	edited := make([]Series, 0, len(seriesIDs))
@@ -884,7 +861,7 @@ func (s *Store) Edit(ctx context.Context, changes map[string]map[string]any, mon
 }
 
 func (s *Store) Delete(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_series WHERE id = $1`, strings.TrimSpace(id))
+	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_series WHERE id = ?1`, strings.TrimSpace(id))
 	if err != nil {
 		return dbError("delete series", err)
 	}
@@ -1006,13 +983,13 @@ func (s *Store) Episodes(ctx context.Context, seriesID string) ([]Episode, error
 			return nil, ErrNotFound
 		}
 		var exists bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = $1)`, seriesID).Scan(&exists); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = ?1)`, seriesID).Scan(&exists); err != nil {
 			return nil, dbError("list episodes", err)
 		}
 		if !exists {
 			return nil, ErrNotFound
 		}
-		query += ` WHERE series_id = $1 ORDER BY season, number, id`
+		query += ` WHERE series_id = ?1 ORDER BY season, number, id`
 		args = append(args, seriesID)
 	} else {
 		query += ` ORDER BY series_id, season, number, id`
@@ -1041,8 +1018,8 @@ func (s *Store) Episode(ctx context.Context, id string) (Episode, error) {
 	if !validID(id) {
 		return Episode{}, ErrNotFound
 	}
-	episode, err := scanEpisode(s.pool.QueryRow(ctx, `SELECT `+episodeColumns+` FROM tv_episodes WHERE id = $1`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
+	episode, err := scanEpisode(s.pool.QueryRow(ctx, `SELECT `+episodeColumns+` FROM tv_episodes WHERE id = ?1`, id))
+	if errors.Is(err, db.ErrNoRows) {
 		return Episode{}, ErrNotFound
 	}
 	if err != nil {
@@ -1070,7 +1047,7 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 	}
 	defer tx.Rollback(ctx)
 	var seriesExists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = $1)`, episode.SeriesID).Scan(&seriesExists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = ?1)`, episode.SeriesID).Scan(&seriesExists); err != nil {
 		return Episode{}, dbError("save episode", err)
 	}
 	if !seriesExists {
@@ -1085,18 +1062,24 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 	}
 	// A season/number conflict refreshes only metadata; user state stays untouched, and an IMDb ID, rating, or TVmaze ID the source lacks is kept.
 	// An episode stays manual only while every write is manual, so one metadata lists stops being removable.
-	stored, err := scanEpisode(tx.QueryRow(ctx,
-		`INSERT INTO tv_episodes (id, series_id, season, number, data)
-		 VALUES ($1, $2, $3, $4, $5::jsonb)
-		 ON CONFLICT (series_id, season, number) DO UPDATE SET data = tv_episodes.data || jsonb_build_object(
-		     'title', EXCLUDED.data->'title',
-		     'airDate', EXCLUDED.data->'airDate',
-		     'manual', coalesce((tv_episodes.data->>'manual')::boolean AND (EXCLUDED.data->>'manual')::boolean, false)) || jsonb_strip_nulls(jsonb_build_object(
-		     'imdbId', NULLIF(EXCLUDED.data->>'imdbId', ''),
-		     'rating', EXCLUDED.data->'rating',
-		     'tvmazeId', EXCLUDED.data->'tvmazeId'))
-		 RETURNING `+episodeColumns,
-		episode.ID, episode.SeriesID, episode.Season, episode.Number, string(encoded)))
+	var existingID string
+	var existing []byte
+	err = tx.QueryRow(ctx, `SELECT id, data FROM tv_episodes WHERE series_id = ?1 AND season = ?2 AND number = ?3`,
+		episode.SeriesID, episode.Season, episode.Number).Scan(&existingID, &existing)
+	var stored Episode
+	switch {
+	case errors.Is(err, db.ErrNoRows):
+		stored, err = scanEpisode(tx.QueryRow(ctx,
+			`INSERT INTO tv_episodes (id, series_id, season, number, data) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING `+episodeColumns,
+			episode.ID, episode.SeriesID, episode.Season, episode.Number, string(encoded)))
+	case err == nil:
+		merged, mergeErr := mergeEpisodeMetadata(existing, encoded)
+		if mergeErr != nil {
+			return Episode{}, mergeErr
+		}
+		stored, err = scanEpisode(tx.QueryRow(ctx,
+			`UPDATE tv_episodes SET data = ?2 WHERE id = ?1 RETURNING `+episodeColumns, existingID, string(merged)))
+	}
 	switch {
 	case err == nil:
 	case uniqueViolation(err):
@@ -1112,12 +1095,32 @@ func (s *Store) UpsertEpisode(ctx context.Context, episode Episode) (Episode, er
 	return stored, nil
 }
 
+// mergeEpisodeMetadata refreshes title and air date, keeps known IDs and ratings the source lacks, and stays manual only while both writes are.
+func mergeEpisodeMetadata(current, incoming []byte) ([]byte, error) {
+	var stored, fresh map[string]json.RawMessage
+	if json.Unmarshal(current, &stored) != nil || json.Unmarshal(incoming, &fresh) != nil {
+		return nil, errCorrupt
+	}
+	if stored == nil {
+		stored = map[string]json.RawMessage{}
+	}
+	stored["title"], stored["airDate"] = fresh["title"], fresh["airDate"]
+	stored["manual"] = json.RawMessage(strconv.FormatBool(string(stored["manual"]) == "true" && string(fresh["manual"]) == "true"))
+	for _, key := range []string{"imdbId", "rating", "tvmazeId"} {
+		if value := string(fresh[key]); value != "" && value != "null" && value != `""` {
+			stored[key] = fresh[key]
+		}
+	}
+	return json.Marshal(stored)
+}
+
 var episodePatchFields = map[string]bool{"monitored": true, "files": true, "lastSearchAt": true, "error": true}
 
 // DeleteEpisode refuses an episode that a download still names, unless that download was imported or superseded.
 func (s *Store) DeleteEpisode(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_episodes e WHERE id = $1 AND NOT EXISTS (
-		SELECT 1 FROM tv_acquisitions a WHERE a.release->'episodeIds' ? e.id AND a.status NOT IN ('imported', 'superseded'))`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_episodes WHERE id = ?1 AND NOT EXISTS (
+		SELECT 1 FROM tv_acquisitions a, json_each(a.release, '$.episodeIds') claimed
+		WHERE claimed.value = tv_episodes.id AND a.status NOT IN ('imported', 'superseded'))`, id)
 	if err != nil {
 		return dbError("delete episode", err)
 	}
@@ -1147,9 +1150,9 @@ func (s *Store) PatchEpisode(ctx context.Context, id string, fields map[string]a
 	}
 	defer tx.Rollback(ctx)
 	episode, err := scanEpisode(tx.QueryRow(ctx,
-		`UPDATE tv_episodes SET data = data || $2::jsonb WHERE id = $1 RETURNING `+episodeColumns, id, string(body)))
+		`UPDATE tv_episodes SET data = json_overlay(data, ?2) WHERE id = ?1 RETURNING `+episodeColumns, id, string(body)))
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, db.ErrNoRows):
 		return Episode{}, ErrNotFound
 	case errors.Is(err, errCorrupt):
 		return Episode{}, fmt.Errorf("%w: episode patch has an invalid field type", ErrInvalid)
@@ -1166,7 +1169,7 @@ func (s *Store) PatchEpisode(ctx context.Context, id string, fields map[string]a
 	if err != nil {
 		return Episode{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE tv_episodes SET data = $2::jsonb WHERE id = $1`, episode.ID, string(encoded)); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE tv_episodes SET data = ?2 WHERE id = ?1`, episode.ID, string(encoded)); err != nil {
 		return Episode{}, dbError("update episode", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1198,23 +1201,27 @@ func (s *Store) Monitor(ctx context.Context, seriesID string, input MonitorInput
 	}
 	defer tx.Rollback(ctx)
 	var seriesExists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = $1)`, seriesID).Scan(&seriesExists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = ?1)`, seriesID).Scan(&seriesExists); err != nil {
 		return nil, dbError("monitor episodes", err)
 	}
 	if !seriesExists {
 		return nil, ErrNotFound
 	}
-	targetQuery := `SELECT id FROM tv_episodes WHERE series_id = $1`
+	targetQuery := `SELECT id FROM tv_episodes WHERE series_id = ?1`
 	args := []any{seriesID}
 	switch {
 	case len(ids) > 0:
-		targetQuery += ` AND id = ANY($2)`
-		args = append(args, ids)
+		encodedIDs, err := encode(ids)
+		if err != nil {
+			return nil, err
+		}
+		targetQuery += ` AND id IN (SELECT value FROM json_each(?2))`
+		args = append(args, string(encodedIDs))
 	case input.Season != nil:
-		targetQuery += ` AND season = $2`
+		targetQuery += ` AND season = ?2`
 		args = append(args, *input.Season)
 	}
-	targetQuery += ` ORDER BY season, number, id FOR UPDATE`
+	targetQuery += ` ORDER BY season, number, id`
 	rows, err := tx.Query(ctx, targetQuery, args...)
 	if err != nil {
 		return nil, dbError("monitor episodes", err)
@@ -1242,9 +1249,14 @@ func (s *Store) Monitor(ctx context.Context, seriesID string, input MonitorInput
 		}
 		return []Episode{}, nil
 	}
+	encodedTargets, err := encode(targets)
+	if err != nil {
+		return nil, err
+	}
 	updated, err := tx.Query(ctx,
-		`UPDATE tv_episodes SET data = jsonb_set(data, '{monitored}', to_jsonb($3::boolean))
-		 WHERE series_id = $1 AND id = ANY($2) RETURNING `+episodeColumns, seriesID, targets, input.Monitored)
+		`UPDATE tv_episodes SET data = json_set(data, '$.monitored', json(?3))
+		 WHERE series_id = ?1 AND id IN (SELECT value FROM json_each(?2)) RETURNING `+episodeColumns,
+		seriesID, string(encodedTargets), strconv.FormatBool(input.Monitored))
 	if err != nil {
 		return nil, dbError("monitor episodes", err)
 	}
@@ -1366,22 +1378,26 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	if err != nil {
 		return err
 	}
+	encodedEpisodeIDs, err := encode(episodeIDs)
+	if err != nil {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return dbError("save acquisition", err)
 	}
 	defer tx.Rollback(ctx)
 	var mediaType string
-	if err := tx.QueryRow(ctx, `SELECT media_type FROM downloads WHERE id = $1 FOR UPDATE`, acquisition.JobID).Scan(&mediaType); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT media_type FROM downloads WHERE id = ?1`, acquisition.JobID).Scan(&mediaType); err != nil {
+		if errors.Is(err, db.ErrNoRows) {
 			return fmt.Errorf("%w: download does not exist", ErrNotFound)
 		}
 		return dbError("claim TV download", err)
 	}
 	var seriesExists, movieOwned bool
 	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = $1),
-		        EXISTS (SELECT 1 FROM movie_acquisitions WHERE job_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = ?1),
+		        EXISTS (SELECT 1 FROM movie_acquisitions WHERE job_id = ?2)`,
 		acquisition.SeriesID, acquisition.JobID).Scan(&seriesExists, &movieOwned); err != nil {
 		return dbError("save acquisition", err)
 	}
@@ -1393,16 +1409,16 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 		return fmt.Errorf("%w: download already belongs to a movie", ErrConflict)
 	}
 	var owner string
-	switch err := tx.QueryRow(ctx, `SELECT series_id FROM tv_acquisitions WHERE job_id = $1`, acquisition.JobID).Scan(&owner); {
+	switch err := tx.QueryRow(ctx, `SELECT series_id FROM tv_acquisitions WHERE job_id = ?1`, acquisition.JobID).Scan(&owner); {
 	case err == nil && owner != acquisition.SeriesID:
 		return fmt.Errorf("%w: download already belongs to another series", ErrConflict)
-	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+	case err != nil && !errors.Is(err, db.ErrNoRows):
 		return dbError("save acquisition", err)
 	}
 	var matched int
 	if err := tx.QueryRow(ctx,
-		`SELECT count(*) FROM tv_episodes WHERE series_id = $1 AND id = ANY($2)`,
-		acquisition.SeriesID, episodeIDs).Scan(&matched); err != nil {
+		`SELECT count(*) FROM tv_episodes WHERE series_id = ?1 AND id IN (SELECT value FROM json_each(?2))`,
+		acquisition.SeriesID, string(encodedEpisodeIDs)).Scan(&matched); err != nil {
 		return dbError("save acquisition", err)
 	}
 	if matched != len(episodeIDs) {
@@ -1410,11 +1426,11 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	}
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO tv_acquisitions (job_id, series_id, release, status, error, updated_at)
-		 VALUES ($1, $2, $3::jsonb, $4, $5, now())
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 		 ON CONFLICT (job_id) DO UPDATE SET release = EXCLUDED.release, status = EXCLUDED.status,
-		 error = EXCLUDED.error, updated_at = now()
+		 error = EXCLUDED.error, updated_at = ?6
 		 WHERE tv_acquisitions.series_id = EXCLUDED.series_id`,
-		acquisition.JobID, acquisition.SeriesID, string(release), acquisition.Status, acquisition.Error)
+		acquisition.JobID, acquisition.SeriesID, string(release), acquisition.Status, acquisition.Error, time.Now().UTC())
 	if err != nil {
 		if missingReference(err) {
 			return fmt.Errorf("%w: series, download, or episode does not exist", ErrNotFound)
@@ -1442,8 +1458,8 @@ func (s *Store) Event(ctx context.Context, seriesID, episodeID, kind, message st
 	}
 	var seriesExists, episodeExists bool
 	if err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = $1),
-		        $2 = '' OR EXISTS (SELECT 1 FROM tv_episodes WHERE id = $2 AND series_id = $1)`,
+		`SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = ?1),
+		        ?2 = '' OR EXISTS (SELECT 1 FROM tv_episodes WHERE id = ?2 AND series_id = ?1)`,
 		seriesID, episodeID).Scan(&seriesExists, &episodeExists); err != nil {
 		return dbError("record series event", err)
 	}
@@ -1454,7 +1470,7 @@ func (s *Store) Event(ctx context.Context, seriesID, episodeID, kind, message st
 		return fmt.Errorf("%w: episode does not belong to the series", ErrInvalid)
 	}
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO tv_history (series_id, episode_id, type, message) VALUES ($1, $2, $3, $4)`,
+		`INSERT INTO tv_history (series_id, episode_id, type, message) VALUES (?1, ?2, ?3, ?4)`,
 		seriesID, episodeID, kind, truncate(message, maxTextRunes)); err != nil {
 		if missingReference(err) {
 			return fmt.Errorf("%w: series does not exist", ErrNotFound)
@@ -1466,21 +1482,21 @@ func (s *Store) Event(ctx context.Context, seriesID, episodeID, kind, message st
 
 func (s *Store) History(ctx context.Context, seriesID string) ([]History, error) {
 	seriesID = strings.TrimSpace(seriesID)
-	query := `SELECT id, series_id, episode_id, type, message, created_at FROM tv_history ORDER BY id DESC LIMIT $1`
+	query := `SELECT id, series_id, episode_id, type, message, created_at FROM tv_history ORDER BY id DESC LIMIT ?1`
 	args := []any{historyLimit}
 	if seriesID != "" {
 		if !validID(seriesID) {
 			return nil, ErrNotFound
 		}
 		var exists bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = $1)`, seriesID).Scan(&exists); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tv_series WHERE id = ?1)`, seriesID).Scan(&exists); err != nil {
 			return nil, dbError("load series history", err)
 		}
 		if !exists {
 			return nil, ErrNotFound
 		}
 		query = `SELECT id, series_id, episode_id, type, message, created_at FROM tv_history
-		 WHERE series_id = $1 ORDER BY id DESC LIMIT $2`
+		 WHERE series_id = ?1 ORDER BY id DESC LIMIT ?2`
 		args = []any{seriesID, historyLimit}
 	}
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -1509,7 +1525,7 @@ func (s *Store) Block(ctx context.Context, seriesID, releaseID string) error {
 		return fmt.Errorf("%w: a series and release are required", ErrInvalid)
 	}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO tv_blocklist (series_id, release_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, seriesID, releaseID)
+		`INSERT INTO tv_blocklist (series_id, release_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING`, seriesID, releaseID)
 	if err != nil {
 		if missingReference(err) {
 			return fmt.Errorf("%w: series does not exist", ErrNotFound)
@@ -1527,7 +1543,7 @@ func (s *Store) Blocked(ctx context.Context, seriesID, releaseID string) (bool, 
 	}
 	var blocked bool
 	if err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM tv_blocklist WHERE series_id = $1 AND release_id = $2)`,
+		`SELECT EXISTS (SELECT 1 FROM tv_blocklist WHERE series_id = ?1 AND release_id = ?2)`,
 		seriesID, releaseID).Scan(&blocked); err != nil {
 		return false, dbError("load blocked release", err)
 	}
@@ -1540,7 +1556,7 @@ func (s *Store) Unblock(ctx context.Context, seriesID, releaseID string) error {
 	if !validID(seriesID) || releaseID == "" || len(releaseID) > maxReleaseBytes {
 		return fmt.Errorf("%w: a series and release are required", ErrInvalid)
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_blocklist WHERE series_id = $1 AND release_id = $2`, seriesID, releaseID)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM tv_blocklist WHERE series_id = ?1 AND release_id = ?2`, seriesID, releaseID)
 	if err != nil {
 		return dbError("unblock release", err)
 	}
@@ -1557,12 +1573,13 @@ func (s *Store) TaskDue(ctx context.Context, name string, interval time.Duration
 		return false, fmt.Errorf("%w: a task name and positive interval are required", ErrInvalid)
 	}
 	var claimed bool
+	now := time.Now().UTC()
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO tv_automation (name, last_run) VALUES ($1, now())
-		 ON CONFLICT (name) DO UPDATE SET last_run = now()
-		 WHERE tv_automation.last_run <= now() - make_interval(secs => $2)
-		 RETURNING true`, name, interval.Seconds()).Scan(&claimed)
-	if errors.Is(err, pgx.ErrNoRows) {
+		`INSERT INTO tv_automation (name, last_run) VALUES (?1, ?2)
+		 ON CONFLICT (name) DO UPDATE SET last_run = EXCLUDED.last_run
+		 WHERE tv_automation.last_run <= ?3
+		 RETURNING true`, name, now, now.Add(-interval)).Scan(&claimed)
+	if errors.Is(err, db.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
@@ -1577,8 +1594,8 @@ func (s *Store) MarkTask(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: a task name is required", ErrInvalid)
 	}
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO tv_automation (name, last_run) VALUES ($1, now())
-		 ON CONFLICT (name) DO UPDATE SET last_run = now()`, name); err != nil {
+		`INSERT INTO tv_automation (name, last_run) VALUES (?1, ?2)
+		 ON CONFLICT (name) DO UPDATE SET last_run = ?2`, name, time.Now().UTC()); err != nil {
 		return dbError("record TV task", err)
 	}
 	return nil

@@ -15,67 +15,26 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
 )
 
-func testSchema(t *testing.T) *pgxpool.Pool {
+func testSchema(t *testing.T) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open the test database: %v", err)
 	}
-	schema := "torrents_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
+	t.Cleanup(pool.Close)
+	if _, err := downloads.Migrate(context.Background(), pool); err != nil {
+		t.Fatalf("migrate the test database: %v", err)
 	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
-	applySchema(t, ctx, pool)
 	return pool
 }
 
-// applySchema runs the platform migrations that own the torrent tables.
-func applySchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
-	t.Helper()
-	for _, name := range []string{"011_torrents.sql", "015_torrent_processing.sql", "018_torrent_cancel.sql", "022_torrent_seeding_rules.sql", "032_public_indexers.sql", "033_private_trackers.sql"} {
-		body, err := os.ReadFile(filepath.Join("..", "downloads", "migrations", name))
-		if err != nil {
-			t.Fatalf("cannot read %s: %v", name, err)
-		}
-		if _, err := pool.Exec(ctx, string(body)); err != nil {
-			t.Fatalf("cannot apply %s: %v", name, err)
-		}
-	}
-}
-
-func newService(t *testing.T, pool *pgxpool.Pool, directory string) *torrents.Service {
+func newService(t *testing.T, pool *db.Pool, directory string) *torrents.Service {
 	t.Helper()
 	ctx := context.Background()
 	service, err := torrents.New(ctx, pool, torrents.Options{Directory: directory, Testing: true})
@@ -448,6 +407,8 @@ func TestSettingsValidationAndHealth(t *testing.T) {
 	if settings.MaxActiveJobs != 2 || settings.DownloadLimitKBps != 128 || settings.SeedRatioLimit != 0.5 {
 		t.Fatalf("settings were not saved: %+v", settings)
 	}
+	// The engine binds its port once it holds the database's engine lock.
+	waitFor(t, 5*time.Second, "the engine to listen", func() bool { return service.Health(ctx).ListenPort > 0 })
 	health := service.Health(ctx)
 	if !health.OK || health.ListenPort <= 0 {
 		t.Fatalf("unexpected health: %+v", health)

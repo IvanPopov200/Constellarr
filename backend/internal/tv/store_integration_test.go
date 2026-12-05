@@ -2,87 +2,39 @@ package tv_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
-func testStore(t *testing.T, defaults tv.Config) (*pgxpool.Pool, *tv.Store) {
+func testStore(t *testing.T, defaults tv.Config) (*db.Pool, *tv.Store) {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(ctx, filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("cannot open the test database: %v", err)
 	}
-	schema := "tv_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
-	for _, path := range migrationFiles(t) {
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("cannot read migration %s: %v", path, err)
-		}
-		if _, err := pool.Exec(ctx, string(body)); err != nil {
-			t.Fatalf("cannot apply migration %s: %v", filepath.Base(path), err)
-		}
+	t.Cleanup(pool.Close)
+	if _, err := downloads.Migrate(ctx, pool); err != nil {
+		t.Fatalf("cannot apply migrations: %v", err)
 	}
 	store, err := tv.NewStore(ctx, pool, defaults)
 	if err != nil {
 		t.Fatalf("tv.NewStore: %v", err)
 	}
 	return pool, store
-}
-
-func migrationFiles(t *testing.T) []string {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join("..", "downloads", "migrations", "*.sql"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("cannot find the shared migrations: %v", err)
-	}
-	sort.Strings(paths)
-	return paths
 }
 
 func testConfig(t *testing.T) tv.Config {
@@ -114,9 +66,9 @@ func saveConfig(t *testing.T, ctx context.Context, store *tv.Store, cfg tv.Confi
 	}
 }
 
-func seedProfile(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string) {
+func seedProfile(t *testing.T, ctx context.Context, pool *db.Pool, id string) {
 	t.Helper()
-	if _, err := pool.Exec(ctx, `INSERT INTO movie_profiles (id, name, data) VALUES ($1, $2, '{}'::jsonb)`, id, id); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO movie_profiles (id, name, data) VALUES (?1, ?2, '{}')`, id, id); err != nil {
 		t.Fatalf("seed quality profile: %v", err)
 	}
 }
@@ -170,10 +122,10 @@ func upsertEpisode(t *testing.T, ctx context.Context, store *tv.Store, episode t
 	return stored
 }
 
-func insertDownload(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id, releaseID string) {
+func insertDownload(t *testing.T, ctx context.Context, pool *db.Pool, id, releaseID string) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO downloads (id, release_id, title, nzb) VALUES ($1, $2, $3, ''::bytea)`,
+		`INSERT INTO downloads (id, release_id, title, nzb) VALUES (?1, ?2, ?3, X'')`,
 		id, releaseID, "Release "+id); err != nil {
 		t.Fatalf("seed download: %v", err)
 	}
@@ -269,7 +221,7 @@ func TestStoreConfigRoundTripAndRootProtection(t *testing.T) {
 	saveConfig(t, ctx, store, journalCfg)
 	insertDownload(t, ctx, pool, "job-journal", "release-journal")
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO download_library_files (job_id, name, root_path, ready) VALUES ('job-journal', 'Show/S01E01.mkv', $1, true)`,
+		`INSERT INTO download_library_files (job_id, name, root_path, ready) VALUES ('job-journal', 'Show/S01E01.mkv', ?1, true)`,
 		journalRoot.Path); err != nil {
 		t.Fatalf("seed import journal: %v", err)
 	}
@@ -295,7 +247,7 @@ func TestStoreSeriesLifecycle(t *testing.T) {
 		t.Fatalf("Create timestamps = %v, %v; want persisted values", created.AddedAt, created.UpdatedAt)
 	}
 	var added, updated time.Time
-	if err := pool.QueryRow(ctx, `SELECT added_at, updated_at FROM tv_series WHERE id = $1`, "series-a").Scan(&added, &updated); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT added_at, updated_at FROM tv_series WHERE id = ?1`, "series-a").Scan(&added, &updated); err != nil {
 		t.Fatalf("load stored timestamps: %v", err)
 	}
 	if !created.AddedAt.Equal(added) || !created.UpdatedAt.Equal(updated) {
@@ -306,8 +258,8 @@ func TestStoreSeriesLifecycle(t *testing.T) {
 	}
 	var derived bool
 	if err := pool.QueryRow(ctx,
-		`SELECT data ? 'episodes' OR data ? 'status' OR data ? 'downloaded' OR data ? 'total' OR data ? 'wanted'
-		 FROM tv_series WHERE id = $1`, "series-a").Scan(&derived); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM json_each(data) WHERE key IN ('episodes', 'status', 'downloaded', 'total', 'wanted'))
+		 FROM tv_series WHERE id = ?1`, "series-a").Scan(&derived); err != nil {
 		t.Fatalf("inspect stored series: %v", err)
 	}
 	if derived {
@@ -660,7 +612,7 @@ func TestStoreAcquisitionsOwnershipAndAdoption(t *testing.T) {
 	}
 	var adopted bool
 	var mediaType string
-	if err := pool.QueryRow(ctx, `SELECT movie_adopted, media_type FROM downloads WHERE id = $1`, "job-1").Scan(&adopted, &mediaType); err != nil || !adopted {
+	if err := pool.QueryRow(ctx, `SELECT movie_adopted, media_type FROM downloads WHERE id = ?1`, "job-1").Scan(&adopted, &mediaType); err != nil || !adopted {
 		t.Fatalf("movie_adopted after SaveAcquisition = %v, %v; want true", adopted, err)
 	}
 	if mediaType != "tv" {
@@ -705,11 +657,11 @@ func TestStoreAcquisitionsOwnershipAndAdoption(t *testing.T) {
 	if err := store.SaveAcquisition(ctx, unknown); !errors.Is(err, tv.ErrNotFound) {
 		t.Fatalf("SaveAcquisition unknown job error = %v, want ErrNotFound", err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('movie-1', '{"title":"Movie"}'::jsonb)`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('movie-1', '{"title":"Movie"}')`); err != nil {
 		t.Fatalf("seed movie: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO movie_acquisitions (job_id, movie_id, release, status) VALUES ('job-2', 'movie-1', '{}'::jsonb, 'grabbed')`); err != nil {
+		`INSERT INTO movie_acquisitions (job_id, movie_id, release, status) VALUES ('job-2', 'movie-1', '{}', 'grabbed')`); err != nil {
 		t.Fatalf("seed movie acquisition: %v", err)
 	}
 	movieOwned := acquisition
@@ -731,7 +683,7 @@ func TestStoreAcquisitionsOwnershipAndAdoption(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tv_acquisitions`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("tv_acquisitions after delete = %d, %v; want 0", count, err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT movie_adopted, media_type FROM downloads WHERE id = $1`, "job-1").Scan(&adopted, &mediaType); err != nil || !adopted || mediaType != "tv" {
+	if err := pool.QueryRow(ctx, `SELECT movie_adopted, media_type FROM downloads WHERE id = ?1`, "job-1").Scan(&adopted, &mediaType); err != nil || !adopted || mediaType != "tv" {
 		t.Fatalf("download after series delete = adopted %v, media_type %q, %v; want true/tv", adopted, mediaType, err)
 	}
 }
@@ -760,7 +712,7 @@ func TestStoreHistoryAndBlocklist(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO tv_history (series_id, episode_id, type, message)
-		 SELECT 'series-a', '', 'probe', g::text FROM generate_series(1, 205) g`); err != nil {
+		 SELECT 'series-a', '', 'probe', g FROM (WITH RECURSIVE s(g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM s WHERE g < 205) SELECT g FROM s)`); err != nil {
 		t.Fatalf("seed history: %v", err)
 	}
 	if capped, err := store.History(ctx, "series-a"); err != nil || len(capped) != 200 {
@@ -847,7 +799,7 @@ func TestStoreAcquisitionMediaClaimRace(t *testing.T) {
 	createSeries(t, ctx, store, newSeries("series-a"))
 	upsertEpisode(t, ctx, store, tv.Episode{ID: "ep-a1", SeriesID: "series-a", Title: "One", Season: 1, Number: 1})
 	insertDownload(t, ctx, pool, "job-race", "release-race")
-	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('movie-race', '{"title":"Movie"}'::jsonb)`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO movies (id, data) VALUES ('movie-race', '{"title":"Movie"}')`); err != nil {
 		t.Fatalf("seed movie: %v", err)
 	}
 	movieStore, err := movies.NewStore(ctx, pool, movies.Config{})

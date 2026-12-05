@@ -9,14 +9,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/migration"
@@ -37,9 +37,12 @@ func main() {
 }
 
 func run() error {
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		return errors.New("DATABASE_URL is required")
+	if os.Getenv("DATABASE_URL") != "" || os.Getenv("POSTGRES_PASSWORD") != "" || os.Getenv("LEGACY_POSTGRES_CONFIG") != "" {
+		return errors.New("PostgreSQL configuration detected: convert the existing installation using docs/sqlite-migration.md, then remove the legacy PostgreSQL settings before starting")
+	}
+	databasePath := os.Getenv("DATABASE_PATH")
+	if databasePath == "" {
+		databasePath = filepath.Join("config", "constellarr.db")
 	}
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
@@ -48,7 +51,7 @@ func run() error {
 	shutdown, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	for {
-		restart, err := runServer(shutdown, addr, databaseURL)
+		restart, err := runServer(shutdown, addr, databasePath)
 		if err != nil || !restart || shutdown.Err() != nil {
 			return err
 		}
@@ -56,20 +59,17 @@ func run() error {
 	}
 }
 
-func runServer(shutdown context.Context, addr, databaseURL string) (restart bool, err error) {
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		return false, errors.New("DATABASE_URL is not a valid PostgreSQL connection string")
-	}
-	config.MaxConns = 20
-	config.ConnConfig.ConnectTimeout = 5 * time.Second
-	pool, err := pgxpool.NewWithConfig(shutdown, config)
-	if err != nil {
-		return false, errors.New("cannot create the PostgreSQL connection pool")
-	}
+func runServer(shutdown context.Context, addr, databasePath string) (restart bool, err error) {
 	settings, err := downloads.FromEnv()
 	if err != nil {
 		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(databasePath), 0700); err != nil {
+		return false, fmt.Errorf("create database directory: %w", err)
+	}
+	pool, err := db.Open(shutdown, databasePath)
+	if err != nil {
+		return false, fmt.Errorf("open SQLite database: %w", err)
 	}
 	workersCtx, cancelWorkers := context.WithCancel(shutdown)
 	automation := newAutomation(cancelWorkers)
@@ -89,7 +89,7 @@ func runServer(shutdown context.Context, addr, databaseURL string) (restart bool
 		restart, err = runCleanup(restart, err,
 			cleanupStep{"operations service", opsStop, opsCloseTimeout},
 			cleanupStep{"automation workers", automation.stop, workerDrainTimeout},
-			cleanupStep{"PostgreSQL pool", poolStop, poolCloseTimeout},
+			cleanupStep{"SQLite database", poolStop, poolCloseTimeout},
 		)
 	}()
 	manager, err := downloads.New(workersCtx, pool, settings)
@@ -172,7 +172,7 @@ func runServer(shutdown context.Context, addr, databaseURL string) (restart bool
 	gate := automation.gate
 	reload := make(chan struct{}, 1)
 	ops, err = operations.New(shutdown, pool, operations.Options{
-		DataDir: settings.Directory, DatabaseURL: databaseURL, AllowLiveRestore: true,
+		DataDir: settings.Directory, AllowLiveRestore: true,
 		AutoRestart: true, DownloadSpace: manager.SpaceStatus,
 		Quiesce: automation.quiesce,
 		Resume: func(context.Context) error {
