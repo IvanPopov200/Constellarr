@@ -10,10 +10,13 @@ import (
 )
 
 const (
-	musicAutomationLock int64 = 0x4D75736963417574
-	automationTick            = 30 * time.Second
-	artistRefreshHours        = 24
-	albumRefreshHours         = 72
+	// Advisory locks are database-wide, so the schema is part of the key to keep unrelated schemas independent.
+	musicAutomationLockName  = "music-automation"
+	musicAutomationLockSQL   = `SELECT pg_try_advisory_lock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
+	musicAutomationUnlockSQL = `SELECT pg_advisory_unlock((hashtextextended(current_schema() || ':' || $1, 0)) & 9223372036854775807)`
+	automationTick           = 30 * time.Second
+	artistRefreshHours       = 24
+	albumRefreshHours        = 72
 )
 
 // Start runs the monitor loop; it keeps working without a browser session.
@@ -61,7 +64,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	}
 	defer conn.Release()
 	var held bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, musicAutomationLock).Scan(&held); err != nil {
+	if err := conn.QueryRow(ctx, musicAutomationLockSQL, musicAutomationLockName).Scan(&held); err != nil {
 		return result, errors.New("music: automation cannot acquire its lock")
 	}
 	if !held {
@@ -70,7 +73,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, musicAutomationLock); err != nil {
+		if _, err := conn.Exec(unlockCtx, musicAutomationUnlockSQL, musicAutomationLockName); err != nil {
 			_ = conn.Conn().Close(unlockCtx)
 		}
 	}()

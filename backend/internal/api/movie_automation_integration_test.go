@@ -179,7 +179,7 @@ func syncAutomation(t *testing.T, service *movies.Service, force bool) movies.Sy
 		if err == nil {
 			return result
 		}
-		// The automation advisory lock is database-wide, so a parallel suite can hold it briefly.
+		// Another service instance on this schema can hold automation briefly, so wait it out.
 		if !errors.Is(err, movies.ErrConflict) || attempt >= 20 {
 			t.Fatalf("movies.Sync: %v", err)
 		}
