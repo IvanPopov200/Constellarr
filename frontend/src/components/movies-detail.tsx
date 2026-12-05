@@ -165,9 +165,19 @@ export function MovieDetail({
   // Unsaved settings own the switch, so the shortcut is offered only while the form is clean.
   const toggleMonitored = async () => {
     setSaving(true)
+    const starting = form
     try {
-      const saved = await onSave({ ...movie, monitored: !movie.monitored })
-      setForm(formOf(saved))
+      const [saved] = await moviesApi.bulkEdit({ ids: [movie.id], monitored: !movie.monitored })
+      onMerge(saved)
+      // Edits made during the request win only for the fields they touched; the rest follows the server.
+      const fresh = formOf(saved)
+      setForm((draft) => {
+        const merged = { ...fresh }
+        for (const key of Object.keys(fresh) as (keyof typeof fresh)[]) {
+          if (draft[key] !== starting[key]) Object.assign(merged, { [key]: draft[key] })
+        }
+        return merged
+      })
       toast(saved.monitored ? `Monitoring ${title}` : `Stopped monitoring ${title}`, { tone: 'success' })
     } catch (cause) {
       toast(`Could not change monitoring. ${errorMessage(cause)}`, { tone: 'error' })
