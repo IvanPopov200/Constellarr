@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { CalendarIcon, LayoutGridIcon, ListFilterIcon, ListIcon, PlusIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
+import { CalendarIcon, FolderSearchIcon, LayoutGridIcon, ListFilterIcon, ListIcon, PlusIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
@@ -29,6 +29,8 @@ import { useAuth } from '@/lib/auth-context'
 import { moviesApi, type MovieProfile } from '@/lib/movies-api'
 import { useItemLink } from '@/lib/item-link'
 import { QualityProfilesTab } from '@/components/movies-page'
+import { readStored, writeStored } from '@/components/movies-model'
+import { FilterChip } from '@/components/movies-shared'
 import {
   activeStatuses,
   airDateValue,
@@ -80,6 +82,9 @@ function matchesSearch(series: Series, term: string) {
     .toLowerCase()
     .includes(term)
 }
+
+const prefsKey = 'constellarr.tv.library'
+const defaultPrefs = { status: 'all' as SeriesStateKey | 'all', genre: 'all', profile: 'all', minRating: 0, sort: 'added' as Sort, view: 'grid' as 'grid' | 'table' }
 
 const keepBulk = { monitor: 'keep', profileId: 'keep', rootId: 'keep', tags: '', clearTags: false }
 
@@ -185,6 +190,8 @@ function LibraryView({
   canWrite,
   onOpen,
   onBulk,
+  onAdd,
+  onScan,
 }: {
   series: Series[]
   profiles: MovieProfile[]
@@ -193,14 +200,20 @@ function LibraryView({
   canWrite: boolean
   onOpen: (id: string) => void
   onBulk: (input: BulkSeriesInput) => Promise<void>
+  onAdd: () => void
+  onScan?: () => void
 }) {
   const [query, setQuery] = useState('')
-  const [status, setStatus] = useState<SeriesStateKey | 'all'>('all')
-  const [genre, setGenre] = useState('all')
-  const [profile, setProfile] = useState('all')
-  const [minRating, setMinRating] = useState(0)
-  const [sort, setSort] = useState<Sort>('added')
-  const [view, setView] = useState<'grid' | 'table'>('grid')
+  const [prefs, setPrefs] = useState(() => readStored(prefsKey, defaultPrefs))
+  // Remembered values from an older build fall back instead of breaking the page.
+  const status = prefs.status === 'all' || prefs.status in seriesStates ? prefs.status : 'all'
+  const sort = prefs.sort in sorts ? prefs.sort : 'added'
+  const { genre, profile, minRating, view } = prefs
+  const update = (patch: Partial<typeof defaultPrefs>) => {
+    const next = { ...prefs, ...patch }
+    setPrefs(next)
+    writeStored(prefsKey, next)
+  }
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -209,11 +222,15 @@ function LibraryView({
   const genreOptions = useMemo(() => [...new Set(series.flatMap((item) => strings(item.metadata.genres)))].sort((a, b) => a.localeCompare(b)), [series])
   const filterCount = (genre !== 'all' ? 1 : 0) + (profile !== 'all' ? 1 : 0) + (minRating > 0 ? 1 : 0)
   const clearFilters = () => {
-    setStatus('all')
-    setGenre('all')
-    setProfile('all')
-    setMinRating(0)
+    setQuery('')
+    update({ status: 'all', genre: 'all', profile: 'all', minRating: 0 })
   }
+  const chips = [
+    status !== 'all' && { label: seriesStates[status].label, clear: { status: 'all' as const } },
+    genre !== 'all' && { label: genre, clear: { genre: 'all' } },
+    profile !== 'all' && { label: profiles.find((item) => item.id === profile)?.name ?? 'Profile', clear: { profile: 'all' } },
+    minRating > 0 && { label: `Rated ${minRating}+`, clear: { minRating: 0 } },
+  ].filter((chip) => chip !== false)
 
   const visible = useMemo(() => {
     const term = query.trim().toLowerCase()
@@ -265,26 +282,34 @@ function LibraryView({
       <EmptyState
         title="No series yet"
         description={canWrite ? 'Add a show to start tracking its episodes, or scan a folder of files you already have.' : 'Someone with library access can add series.'}
+        action={
+          canWrite && (
+            <>
+              <Button onClick={onAdd}>Add series</Button>
+              {onScan && <Button variant="outline" onClick={onScan}>Scan folder</Button>}
+            </>
+          )
+        }
       />
     )
   }
 
-  const filtered = filterCount > 0 || status !== 'all'
+  const filtered = chips.length > 0 || query.trim() !== ''
   return (
     <div className="flex flex-col gap-4">
       <Toolbar>
         <SearchInput enterKeyHint="search" value={query} onValueChange={setQuery} placeholder="Search" aria-label="Search series" className="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-56" />
-        <Select aria-label="Status" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={status} onChange={(event) => setStatus(event.target.value as SeriesStateKey | 'all')}>
+        <Select aria-label="Status" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={status} onChange={(event) => update({ status: event.target.value as SeriesStateKey | 'all' })}>
           <option value="all">All series</option>
           {(Object.keys(seriesStates) as SeriesStateKey[])
-            .filter((key) => statusOptions.includes(key))
+            .filter((key) => statusOptions.includes(key) || key === status)
             .map((key) => (
               <option key={key} value={key}>
                 {seriesStates[key].label}
               </option>
             ))}
         </Select>
-        <Select aria-label="Sort by" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+        <Select aria-label="Sort by" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={sort} onChange={(event) => update({ sort: event.target.value as Sort })}>
           {(Object.keys(sorts) as Sort[]).map((key) => (
             <option key={key} value={key}>
               {sorts[key].label}
@@ -299,8 +324,8 @@ function LibraryView({
         <Segmented
           label="Layout"
           value={view}
-          onChange={setView}
-          className="ml-auto max-sm:hidden"
+          onChange={(next) => update({ view: next })}
+          className="ml-auto"
           options={[
             { value: 'grid', label: 'Posters', icon: LayoutGridIcon, iconOnly: true },
             { value: 'table', label: 'Table', icon: ListIcon, iconOnly: true },
@@ -310,7 +335,7 @@ function LibraryView({
 
       {filtersOpen && (
         <div id="tv-library-filters" className="flex flex-wrap items-center gap-2 animate-in fade-in-0 slide-in-from-top-1 motion-reduce:animate-none">
-          <Select aria-label="Genre" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={genre} onChange={(event) => setGenre(event.target.value)}>
+          <Select aria-label="Genre" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={genre} onChange={(event) => update({ genre: event.target.value })}>
             <option value="all">Genre</option>
             {genreOptions.map((value) => (
               <option key={value} value={value}>
@@ -319,7 +344,7 @@ function LibraryView({
             ))}
           </Select>
           {profiles.length > 0 && (
-            <Select aria-label="Quality profile" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={profile} onChange={(event) => setProfile(event.target.value)}>
+            <Select aria-label="Quality profile" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={profile} onChange={(event) => update({ profile: event.target.value })}>
               <option value="all">Profile</option>
               {profiles.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -328,7 +353,7 @@ function LibraryView({
               ))}
             </Select>
           )}
-          <Select aria-label="Minimum rating" className="min-w-0 flex-1 sm:w-36 sm:flex-none" value={minRating} onChange={(event) => setMinRating(Number(event.target.value))}>
+          <Select aria-label="Minimum rating" className="min-w-0 flex-1 sm:w-36 sm:flex-none" value={minRating} onChange={(event) => update({ minRating: Number(event.target.value) })}>
             <option value={0}>Rating</option>
             {[6, 7, 8, 9].map((value) => (
               <option key={value} value={value}>
@@ -336,20 +361,25 @@ function LibraryView({
               </option>
             ))}
           </Select>
-          {filtered && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              Clear filters
-            </Button>
-          )}
         </div>
       )}
 
       <div className="flex min-h-9 items-center justify-between gap-2">
-        <p role="status" className="figures text-[13px] text-muted-foreground">
-          {selecting ? `${selected.size} selected` : visible.length === series.length ? `${series.length} series` : `${visible.length} of ${series.length} series`}
-        </p>
+        <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
+          <p role="status" className="figures mr-1 text-muted-foreground">
+            {selecting ? `${selected.size} selected` : visible.length === series.length ? `${series.length} series` : `${visible.length} of ${series.length} series`}
+          </p>
+          {chips.map((chip) => (
+            <FilterChip key={chip.label} label={chip.label} onRemove={() => update(chip.clear)} />
+          ))}
+          {chips.length > 0 && (
+            <Button variant="link" size="sm" className="ml-1 text-muted-foreground" onClick={clearFilters}>
+              Clear all
+            </Button>
+          )}
+        </div>
         {canWrite && (
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 self-start">
             {selecting && visible.length > 0 && (
               <Button variant="ghost" size="sm" onClick={toggleVisible}>
                 {allVisibleSelected ? 'Deselect all' : 'Select all'}
@@ -367,7 +397,7 @@ function LibraryView({
           compact
           title="No series match"
           description="Try another search or fewer filters."
-          action={filtered && <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>}
+          action={filtered && <Button variant="outline" size="sm" onClick={clearFilters}>Clear search and filters</Button>}
         />
       ) : view === 'grid' ? (
         <PosterGrid>
@@ -410,11 +440,11 @@ function LibraryView({
                 </TableHeader>
               )}
               <TableHeader>Title</TableHeader>
-              <TableHeader>Status</TableHeader>
+              <TableHeader className="max-sm:hidden">Status</TableHeader>
               <TableHeader className="text-right">Episodes</TableHeader>
-              <TableHeader>Next episode</TableHeader>
-              <TableHeader className="text-right">Rating</TableHeader>
-              <TableHeader>Profile</TableHeader>
+              <TableHeader className="max-md:hidden">Next episode</TableHeader>
+              <TableHeader className="text-right max-lg:hidden">Rating</TableHeader>
+              {profiles.length > 0 && <TableHeader className="max-lg:hidden">Profile</TableHeader>}
             </tr>
           </TableHead>
           <tbody>
@@ -440,19 +470,25 @@ function LibraryView({
                       <Poster title={item.metadata.title} src={item.metadata.poster} kind="tv" width={32} className="h-12 w-8 shrink-0 rounded" />
                       <span className="min-w-0">
                         <span className="block font-medium">{item.metadata.title || 'Untitled'}</span>
-                        <span className="figures block text-xs text-muted-foreground">{item.metadata.year > 0 ? item.metadata.year : ''}</span>
+                        <span className="figures block text-xs text-muted-foreground">
+                          {item.metadata.year > 0 ? item.metadata.year : ''}
+                          <span className="sm:hidden">
+                            {item.metadata.year > 0 && ' · '}
+                            <StatusLabel state={seriesStates[seriesStateKey(item)]} />
+                          </span>
+                        </span>
                       </span>
                     </button>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="max-sm:hidden">
                     <StatusLabel state={seriesStates[seriesStateKey(item)]} className="text-xs font-medium" />
                   </TableCell>
                   <TableCell className="figures text-right text-muted-foreground">{item.total > 0 ? `${item.downloaded} / ${item.total}` : '–'}</TableCell>
-                  <TableCell className="figures text-muted-foreground">{next !== undefined ? formatDate(next) : '–'}</TableCell>
-                  <TableCell className="text-right text-muted-foreground">
+                  <TableCell className="figures text-muted-foreground max-md:hidden">{next !== undefined ? formatDate(next) : '–'}</TableCell>
+                  <TableCell className="text-right text-muted-foreground max-lg:hidden">
                     <Rating value={item.metadata.rating} />
                   </TableCell>
-                  <TableCell className="text-muted-foreground">{profiles.find((entry) => entry.id === item.profileId)?.name ?? 'Default'}</TableCell>
+                  {profiles.length > 0 && <TableCell className="text-muted-foreground max-lg:hidden">{profiles.find((entry) => entry.id === item.profileId)?.name ?? 'Default'}</TableCell>}
                 </TableRow>
               )
             })}
@@ -485,6 +521,7 @@ function WantedTab({
   onGrabbed,
   onLoadDetails,
   onMonitor,
+  onSearched,
 }: {
   active: boolean
   series: Series[]
@@ -494,6 +531,7 @@ function WantedTab({
   onGrabbed: (id: string) => void
   onLoadDetails: (ids: string[]) => Promise<string[]>
   onMonitor: (series: Series) => Promise<void>
+  onSearched: () => void
 }) {
   const [view, setView] = useState<'monitored' | 'unmonitored'>('monitored')
   const [syncing, setSyncing] = useState(false)
@@ -528,6 +566,7 @@ function WantedTab({
     try {
       const summary = await tvApi.sync()
       toast(`Searched ${summary.searched} episodes, queued ${summary.queued}`, { tone: 'success' })
+      onSearched()
     } catch (cause) {
       toast(`Couldn’t search missing episodes: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
@@ -1144,10 +1183,10 @@ export function TVPage({ active }: { active: boolean }) {
       <>
         {!empty && <Tabs label="TV sections" idBase="tv" items={tabs} value={activeTab} onChange={setTab} />}
         <div {...panel('library')}>
-          <LibraryView series={series} profiles={profiles} roots={roots} nextAirdates={nextAirdates} canWrite={canWrite} onOpen={openSeries} onBulk={bulkEdit} />
+          <LibraryView series={series} profiles={profiles} roots={roots} nextAirdates={nextAirdates} canWrite={canWrite} onOpen={openSeries} onBulk={bulkEdit} onAdd={() => showDialog('add')} onScan={canReadSettings ? () => showDialog('scan') : undefined} />
         </div>
         <div {...panel('wanted')}>
-          {activeTab === 'wanted' && <WantedTab active={active} series={series} details={details} canWrite={canWrite} onOpenSeries={openSeries} onGrabbed={watchSeries} onLoadDetails={loadDetails} onMonitor={monitorMissing} />}
+          {activeTab === 'wanted' && <WantedTab active={active} series={series} details={details} canWrite={canWrite} onOpenSeries={openSeries} onGrabbed={watchSeries} onLoadDetails={loadDetails} onMonitor={monitorMissing} onSearched={() => void reload()} />}
         </div>
         <div {...panel('calendar')}>
           {activeTab === 'calendar' && <CalendarTab entries={calendar} error={calendarError} onRetry={() => void loadSetup()} onOpenSeries={openSeries} />}
@@ -1169,13 +1208,14 @@ export function TVPage({ active }: { active: boolean }) {
           canWrite && (
             <>
               {canReadSettings && (
-                <Button variant="ghost" onClick={() => showDialog('scan')}>
-                  Scan folder
+                <Button variant="ghost" onClick={() => showDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
+                  <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
+                  <span className="max-sm:hidden">Scan folder</span>
                 </Button>
               )}
-              <Button onClick={() => showDialog('add')}>
+              <Button onClick={() => showDialog('add')} aria-label="Add series" className="max-sm:px-2.5">
                 <PlusIcon data-icon="inline-start" />
-                Add series
+                <span className="max-sm:hidden">Add series</span>
               </Button>
             </>
           )
