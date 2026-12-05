@@ -3,6 +3,8 @@
 `backend/internal/discovery` owns media requests, the combined release calendar, and
 optional AI recommendations. `backend/internal/discovery/ai` owns the shared
 OpenAI-compatible provider used by recommendations and subtitle translation.
+For a comparison with HolyArrs's Explore rows, ranking and data provenance, see
+[HolyArrs research](HOLYARRS.md); that is reference material, not a dependency.
 
 ## Wiring
 
