@@ -964,17 +964,17 @@ export function TVPage({ active }: { active: boolean }) {
     const request = new AbortController()
     controller.current = request
     const id = ++requestId.current
+    // Capture visible episodes before the new summary can remove them from Wanted.
+    const ids = [detailIdRef.current, ...wantedIdsRef.current].filter((value): value is string => Boolean(value))
     try {
       const list = await tvApi.list(request.signal)
-      if (requestId.current !== id) return
+      if (request.signal.aborted || requestId.current !== id) return
       setSeries(list)
       setLoadError('')
+      if (ids.length > 0) await loadDetails(ids, request.signal)
     } catch (cause) {
       if (requestId.current === id && !request.signal.aborted) setLoadError(errorMessage(cause))
-      return
     }
-    const ids = [detailIdRef.current, ...wantedIdsRef.current].filter((value): value is string => Boolean(value))
-    if (ids.length > 0) await loadDetails(ids, request.signal)
   }, [loadDetails])
 
   const loadSetup = useCallback(async () => {
