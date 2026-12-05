@@ -12,7 +12,7 @@ import { toast } from '@/components/ui/toast'
 import { api, errorMessage, isActiveJob, needsAttention, type Job } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, isoDay, requestState } from '@/lib/discovery-api'
-import { formatBytes } from '@/lib/format'
+import { formatAge, formatBytes } from '@/lib/format'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 import { itemLink, jobLinkHref } from '@/lib/navigation'
@@ -91,6 +91,16 @@ type Transfer = { id: string; release: string; status: string; done: number; tot
 
 const stages: Record<string, string> = { queued: 'Queued', metadata: 'Finding peers', checking: 'Checking', verifying: 'Verifying', repairing: 'Repairing', extracting: 'Extracting' }
 
+// Moving work leads the queue; anything not downloading, queued or paused is processing.
+const stepOf = (status: string) => (status === 'downloading' ? 0 : status === 'queued' ? 2 : status === 'paused' ? 3 : 1)
+const stepWords = ['downloading', 'processing', 'queued', 'paused']
+
+function queueSummary(transfers: Transfer[], held: string) {
+  const counts = stepWords.map((word, step) => ({ word, count: transfers.filter((transfer) => stepOf(transfer.status) === step).length }))
+  const rate = transfers.reduce((total, transfer) => total + (transfer.status === 'downloading' && !held ? transfer.rate ?? 0 : 0), 0)
+  return [held, ...counts.filter((step) => step.count).map((step) => `${step.count} ${step.word}`), rate > 0 && `${formatBytes(rate)}/s`].filter(Boolean).join(' · ')
+}
+
 // held names a global pause or disk-space hold, which keeps queued and downloading work waiting.
 function transferState(transfer: Transfer, held: string) {
   if (held && (transfer.status === 'queued' || transfer.status === 'downloading')) return { text: held, progress: undefined }
@@ -103,9 +113,10 @@ function transferState(transfer: Transfer, held: string) {
 
 function Downloading({ transfers, held, movies, series }: { transfers: Transfer[]; held: string; movies: Movie[]; series: Series[] }) {
   if (transfers.length === 0) return null
+  const ordered = [...transfers].sort((left, right) => stepOf(left.status) - stepOf(right.status))
   return (
-    <Rail title="Queue" count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
-      {transfers.map((transfer) => {
+    <Rail title="Queue" description={<span className="figures">{queueSummary(transfers, held)}</span>} count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
+      {ordered.map((transfer) => {
         const match = matchRelease(transfer.release, movies, series)
         const state = transferState(transfer, held)
         const meta = [match.detail, state.text].filter(Boolean).join(' · ')
@@ -123,6 +134,24 @@ function Downloading({ transfers, held, movies, series }: { transfers: Transfer[
         )
       })}
     </Rail>
+  )
+}
+
+type Finished = { release: string; at: string; fallback: string; href?: string }
+
+// With nothing in the queue, one line still answers whether downloads are working by naming the last one that finished.
+function QueueIdle({ last, movies, series }: { last: Finished; movies: Movie[]; series: Series[] }) {
+  const match = matchRelease(last.release, movies, series)
+  const title = [match.title, match.detail].filter(Boolean).join(' · ')
+  return (
+    <section aria-label="Queue" className="flex flex-col gap-2">
+      <SectionHeader title="Queue" className="items-center" action={<SeeAll href={last.fallback}>All downloads</SeeAll>} />
+      <p className="text-[13.5px] text-muted-foreground">
+        Nothing downloading. Last finished{' '}
+        <a href={last.href ?? match.href ?? last.fallback} className="rounded-sm text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{title}</a>
+        <span className="figures"> · {formatAge(last.at)}</span>
+      </p>
+    </section>
   )
 }
 
@@ -190,9 +219,12 @@ function HomeSkeleton() {
   )
 }
 
+const closedRequest = new Set(['available', 'rejected', 'cancelled'])
+
 function RequesterHome() {
   const requests = useLive(discoveryApi.listRequests, true)
-  const mine = requests.data?.requests ?? []
+  // Open requests lead; finished and declined ones follow, each group keeping the server's order.
+  const mine = [...(requests.data?.requests ?? [])].sort((left, right) => Number(closedRequest.has(left.status)) - Number(closedRequest.has(right.status)))
   return (
     <div className="flex flex-col gap-8">
       <PageHeader title="Home" actions={<Button asChild><a href="#requests">Request something</a></Button>} />
@@ -277,6 +309,13 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const pending = requests.data?.canApprove ? (requests.data.requests ?? []).filter((request) => request.status === 'pending').length : 0
   if (pending) attention.push({ id: 'requests', title: `${plural(pending, 'request')} waiting for review`, detail: (requests.data?.requests ?? []).filter((request) => request.status === 'pending').slice(0, 3).map((request) => request.title).join(', '), leading: mark(InboxIcon, 'text-signal'), href: '#requests' })
 
+  const finished: Finished[] = [
+    ...(canDownloads ? jobs ?? [] : []).filter((job) => job.status === 'completed' && job.finishedAt).map((job) => ({ release: job.title, at: job.finishedAt ?? '', fallback: '#usenet', href: job.link && jobLinkHref(job.link) })),
+    ...(torrents ?? []).filter((torrent) => torrent.completedAt && (torrent.status === 'seeding' || torrent.status === 'completed')).map((torrent) => ({ release: torrent.title || torrent.name, at: torrent.completedAt ?? '', fallback: '#torrents' })),
+  ]
+  const lastFinished = finished.reduce<Finished | null>((latest, item) => (!latest || Date.parse(item.at) > Date.parse(latest.at) ? item : latest), null)
+  const emptyLibrary = canLibrary && transfers.length === 0 && !lastFinished && [movies, series, artists].every((live) => live.data?.length === 0)
+
   const counts = [
     { href: '#movies', count: movies.data?.length, word: 'movie', many: 'movies' },
     { href: '#tv-shows', count: series.data?.length, word: 'series', many: 'series' },
@@ -300,7 +339,22 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-12">
         <div className="flex min-w-0 flex-col gap-10">
           <Downloading transfers={transfers} held={!effective?.paused ? '' : effective.held ? 'Waiting for disk space' : 'Downloads paused'} movies={movieList} series={seriesList} />
-          {canLibrary && <RecentlyAdded movies={movies} series={series} />}
+          {transfers.length === 0 && lastFinished && <QueueIdle last={lastFinished} movies={movieList} series={seriesList} />}
+          {emptyLibrary ? (
+            <EmptyState
+              className="py-0 sm:py-0"
+              title="Your library is empty"
+              description="Add a movie or series and Constellarr searches your sources, downloads it, and keeps it here."
+              action={can('library.write') && (
+                <>
+                  <Button asChild><a href="#movies">Add a movie</a></Button>
+                  <Button asChild variant="ghost"><a href="#tv-shows">Add a series</a></Button>
+                </>
+              )}
+            />
+          ) : (
+            canLibrary && <RecentlyAdded movies={movies} series={series} />
+          )}
         </div>
         {canLibrary && <ComingUp live={upcoming} />}
       </div>
