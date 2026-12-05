@@ -3,6 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, EyeOffIcon, LoaderCircleIco
 import { MigrationFinish, MigrationPreview, MigrationVerify } from '@/components/migration-cutover'
 import { MigrationImport } from '@/components/migration-import'
 import { MigrationReview } from '@/components/migration-review'
+import { SetupContext, SetupHeading, SetupRail, SetupWorkspace, type SetupStop } from '@/components/setup-layout'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
@@ -15,7 +16,7 @@ import { errorMessage } from '@/lib/api'
 import { migrationPorts, sharedAddress } from '@/lib/migration-address'
 import { saveOnboarding } from '@/lib/onboarding'
 import { migrationAppCredentials, migrationAppLabels, migrationApps, type MigrationApp } from '@/lib/migration-api'
-import { changeDraft, draftErrors, hydrate, preview, setSharedHost, setStep, steps, testAll, testApp, useWizard } from '@/lib/migration-wizard'
+import { changeDraft, draftErrors, hydrate, preview, setSharedHost, setStep, steps, testAll, testApp, useWizard, type Step } from '@/lib/migration-wizard'
 
 const appDetails: Record<MigrationApp, string> = {
   radarr: 'Movies, quality profiles, folders and naming',
@@ -31,17 +32,56 @@ const appDetails: Record<MigrationApp, string> = {
 
 const stepViews = { preview: MigrationPreview, mappings: MigrationReview, apply: MigrationImport, verify: MigrationVerify, finish: MigrationFinish }
 
+const stepNotes: Partial<Record<Step, string>> = {
+  connect: 'Your apps are only read. Credentials stay in server memory for this migration and are never saved in the plan.',
+  preview: 'A preview changes nothing. It lists what would come across and what cannot, before you choose anything.',
+  mappings: 'Map each source folder to the same folder on this server. Files are registered where they are; nothing is renamed, copied or moved.',
+  apply: 'The import can be stopped and continued. Imported items are held from automatic search until you finish.',
+  verify: 'Check the import report and any folders that need a look. Nothing is released to automatic search yet.',
+  finish: 'Pause the old apps first. Finishing releases imported items to automatic search and starts subtitle searches.',
+}
+
 export function MigrationPage({ onboarding = false }: { onboarding?: boolean }) {
   const wizard = useWizard()
-  const current = steps.findIndex(([id]) => id === wizard.step)
   const { held, importing } = wizard
   // The hold outlives the plan, so verify and finish stay reachable after a preview expires.
   const step = wizard.step === 'connect' || (!wizard.plan && wizard.step !== 'verify' && wizard.step !== 'finish') ? 'connect' : wizard.step
+  const current = Math.max(0, steps.findIndex(([id]) => id === step))
   const StepView = step === 'connect' ? ConnectStep : stepViews[step]
+  const pending = wizard.running || wizard.previewing || wizard.finishing
 
   useEffect(() => {
     void hydrate()
   }, [])
+
+  const banners = importing && step !== 'apply' && wizard.plan ? (
+    <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('apply')}>Continue import</Button>}>
+      An import still has items left. Continue it before you finish the migration.
+    </Callout>
+  ) : held > 0 && !importing && step !== 'verify' && step !== 'finish' ? (
+    <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('verify')}>Verify and finish</Button>}>
+      {held} migrated {held === 1 ? 'item is' : 'items are'} held from automatic search, and subtitle searches are paused, until you finish the migration.
+    </Callout>
+  ) : null
+  const content = <>{banners}<StepView onboarding={onboarding} /></>
+
+  if (onboarding) {
+    const stops: SetupStop[] = steps.map(([id, label], index) => ({
+      key: id,
+      label,
+      state: index < current ? 'done' : index === current ? 'current' : 'upcoming',
+      onSelect: id !== step && !pending && (id === 'connect' || wizard.plan !== null || ((id === 'verify' || id === 'finish') && held > 0)) ? () => setStep(id) : undefined,
+    }))
+    return (
+      <SetupWorkspace rail={<SetupRail stops={stops} heading="Migration" label="Migration steps" note="Your progress is kept after each step. Leaving the page does not cancel a running import." />}>
+        <div className="flex min-w-0 flex-col gap-6">
+          <SetupHeading title="Import from existing apps" description="Move from Radarr, Sonarr and the rest of your stack. Your current apps are only read, and existing files stay exactly where they are." />
+          <SetupContext title="Before this step">{stepNotes[step]}</SetupContext>
+          {content}
+        </div>
+      </SetupWorkspace>
+    )
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -50,7 +90,7 @@ export function MigrationPage({ onboarding = false }: { onboarding?: boolean }) 
         <ol className="flex items-center gap-5 border-b border-border">
           {steps.map(([id, label], index) => {
             const active = index === current
-            const reachable = !wizard.running && (id === 'connect' || wizard.plan !== null || ((id === 'verify' || id === 'finish') && held > 0))
+            const reachable = !pending && (id === 'connect' || wizard.plan !== null || ((id === 'verify' || id === 'finish') && held > 0))
             return (
               <li key={id}>
                 <button
@@ -72,16 +112,7 @@ export function MigrationPage({ onboarding = false }: { onboarding?: boolean }) 
           })}
         </ol>
       </nav>
-      {importing && step !== 'apply' && wizard.plan ? (
-        <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('apply')}>Continue import</Button>}>
-          An import still has items left. Continue it before you finish the migration.
-        </Callout>
-      ) : held > 0 && !importing && step !== 'verify' && step !== 'finish' && (
-        <Callout tone="warning" action={<Button size="sm" variant="outline" onClick={() => setStep('verify')}>Verify and finish</Button>}>
-          {held} migrated {held === 1 ? 'item is' : 'items are'} held from automatic search, and subtitle searches are paused, until you finish the migration.
-        </Callout>
-      )}
-      <StepView onboarding={onboarding} />
+      {content}
     </div>
   )
 }

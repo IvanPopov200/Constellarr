@@ -48,7 +48,7 @@ export function AuthSetup() {
   }
 
   return (
-    <AuthCard title="Welcome to Constellarr" description="Create the administrator account. It manages users, roles, and server settings.">
+    <AuthCard title="Welcome to Constellarr" description="Create the administrator account. It manages users and server settings; a short setup guide comes next.">
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
         <Field label="Name" htmlFor="setup-name" error={errors.name}>
           <Input id="setup-name" value={name} onChange={(event) => setName(event.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus className="h-10" />
