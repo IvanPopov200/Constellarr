@@ -2,7 +2,6 @@ package operations
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,55 +14,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
-func testPool(t *testing.T, migrate bool) *pgxpool.Pool {
+// testPool opens an isolated SQLite file; migrate applies the schema the way downloads.Migrate does, which this package cannot import.
+func testPool(t *testing.T, migrate bool) *db.Pool {
 	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
+	pool, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "constellarr.db"))
 	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
+		t.Fatalf("open test database: %v", err)
 	}
-	schema := "operations_test_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgIdent(schema)); err != nil {
-		admin.Close()
-		t.Fatalf("cannot create an isolated test schema: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test schema: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP SCHEMA IF EXISTS "+pgIdent(schema)+" CASCADE"); err != nil {
-			t.Errorf("cannot drop the test schema: %v", err)
-		}
-		admin.Close()
-	})
+	t.Cleanup(pool.Close)
 	if migrate {
 		applyMigrations(t, pool)
 	}
 	return pool
 }
 
-func pgIdent(name string) string { return `"` + strings.ReplaceAll(name, `"`, `""`) + `"` }
-
-// applyMigrations mirrors the downloads migration runner, including its schema_migrations bookkeeping.
-func applyMigrations(t *testing.T, pool *pgxpool.Pool) {
+func applyMigrations(t *testing.T, pool *db.Pool) {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join("..", "downloads", "migrations", "*.sql"))
 	if err != nil || len(paths) == 0 {
@@ -71,7 +39,7 @@ func applyMigrations(t *testing.T, pool *pgxpool.Pool) {
 	}
 	sort.Strings(paths)
 	if _, err := pool.Exec(context.Background(),
-		`CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMP NOT NULL DEFAULT (`+db.Now+`))`); err != nil {
 		t.Fatalf("cannot create schema_migrations: %v", err)
 	}
 	for _, path := range paths {
@@ -87,57 +55,13 @@ func applyMigrations(t *testing.T, pool *pgxpool.Pool) {
 		if !ok || convErr != nil {
 			t.Fatalf("migration %s has no version prefix", filepath.Base(path))
 		}
-		if _, err := pool.Exec(context.Background(), `INSERT INTO schema_migrations (version) VALUES ($1)`, version); err != nil {
+		if _, err := pool.Exec(context.Background(), `INSERT OR IGNORE INTO schema_migrations (version) VALUES (?1)`, version); err != nil {
 			t.Fatalf("cannot record migration %s: %v", filepath.Base(path), err)
 		}
 	}
 }
 
-func testDatabase(t *testing.T) (*pgxpool.Pool, string) {
-	t.Helper()
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to a reachable PostgreSQL server to run this test")
-	}
-	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatalf("cannot create a pool from TEST_DATABASE_URL: %v", err)
-	}
-	name := "constellarr_ops_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgIdent(name)); err != nil {
-		admin.Close()
-		t.Skipf("cannot create an isolated test database: %v", err)
-	}
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("TEST_DATABASE_URL is invalid: %v", err)
-	}
-	config.ConnConfig.Database = name
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		admin.Close()
-		t.Fatalf("cannot create a pool for the test database: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(dropCtx, "DROP DATABASE IF EXISTS "+pgIdent(name)+" WITH (FORCE)"); err != nil {
-			t.Errorf("cannot drop the test database: %v", err)
-		}
-		admin.Close()
-	})
-	applyMigrations(t, pool)
-	target, err := databaseDSN(databaseURL, name)
-	if err != nil {
-		t.Skip("TEST_DATABASE_URL cannot be reused for PostgreSQL client tools")
-	}
-	return pool, target
-}
-
-func newTestService(t *testing.T, pool *pgxpool.Pool, options Options) *Service {
+func newTestService(t *testing.T, pool *db.Pool, options Options) *Service {
 	t.Helper()
 	if options.DataDir == "" {
 		options.DataDir = t.TempDir()
@@ -148,13 +72,6 @@ func newTestService(t *testing.T, pool *pgxpool.Pool, options Options) *Service 
 	}
 	t.Cleanup(service.Close)
 	return service
-}
-
-func requireBackupTools(t *testing.T, service *Service) {
-	t.Helper()
-	if err := service.requireCompatibleTools(context.Background()); err != nil {
-		t.Skipf("PostgreSQL client tools are unavailable: %v", err)
-	}
 }
 
 func TestNewRequiresMigratedSchema(t *testing.T) {
@@ -299,7 +216,7 @@ func TestDownloadFailureEventsAreIdempotent(t *testing.T) {
 	service := newTestService(t, pool, Options{MonitorInterval: time.Hour})
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb, status, error)
-		VALUES ('job-1', 'release-1', 'A Private Release Title', '\x00'::bytea, 'failed', 'verification failed')`); err != nil {
+		VALUES ('job-1', 'release-1', 'A Private Release Title', x'00', 'failed', 'verification failed')`); err != nil {
 		t.Fatalf("insert failed download: %v", err)
 	}
 	service.collect(ctx)
@@ -322,8 +239,8 @@ func TestMetricsExpositionKeepsLabelsBounded(t *testing.T) {
 	service := newTestService(t, pool, Options{MonitorInterval: time.Hour})
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb, status, error)
-		VALUES ('job-2', 'release-2', 'Private Movie Title 42', '\x00'::bytea, 'failed', 'boom'),
-		('job-3', 'release-3', 'Paused Title', '\x00'::bytea, 'paused', '')`); err != nil {
+		VALUES ('job-2', 'release-2', 'Private Movie Title 42', x'00', 'failed', 'boom'),
+		('job-3', 'release-3', 'Paused Title', x'00', 'paused', '')`); err != nil {
 		t.Fatalf("insert downloads: %v", err)
 	}
 	service.collect(ctx)
@@ -346,6 +263,7 @@ func TestMetricsExpositionKeepsLabelsBounded(t *testing.T) {
 		"constellarr_download_failures_total 1",
 		`constellarr_storage_free_bytes{volume="data"}`,
 		`constellarr_db_pool_connections{state="max"}`,
+		"constellarr_db_pool_acquire_wait_seconds_total",
 		"go_goroutines",
 		"process_resident_memory_bytes",
 		"process_cpu_seconds_total",

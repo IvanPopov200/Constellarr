@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 const quiesceTimeout = 60 * time.Second
@@ -61,12 +59,11 @@ func (s *Service) PreviewRestore(ctx context.Context, id string) (RestorePlan, e
 		return RestorePlan{}, err
 	}
 	plan.CurrentSchemaVersion = current
-	plan.SchemaCompatible = value.SchemaVersion <= current
-	if !plan.SchemaCompatible {
+	plan.SchemaCompatible = value.FormatVersion == backupFormatVersion && value.SchemaVersion <= current
+	if value.FormatVersion != backupFormatVersion {
+		plan.Warnings = append(plan.Warnings, "This backup holds a PostgreSQL dump from an earlier release and cannot be restored directly; see docs/sqlite-migration.md.")
+	} else if !plan.SchemaCompatible {
 		plan.Warnings = append(plan.Warnings, "The backup was created by a newer schema version.")
-	}
-	if _, err := s.pgRestorePath(); err != nil {
-		plan.Warnings = append(plan.Warnings, "pg_restore is not available, so the archive cannot be validated.")
 	}
 	if !plan.LiveRestoreEnabled {
 		plan.Warnings = append(plan.Warnings, "Live restores are disabled; the database is never replaced automatically.")
@@ -110,8 +107,8 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 		return RestoreResult{}, err
 	}
 	defer release()
-	if err := s.requireCompatibleTools(ctx); err != nil {
-		return RestoreResult{}, err
+	if value.FormatVersion != backupFormatVersion {
+		return RestoreResult{}, InvalidError(legacyBackupMessage)
 	}
 	dumpFile := filepath.Join(s.backupDir(id), backupDatabaseName)
 	if err := verifyBackup(s.backupDir(id), value); err != nil {
@@ -124,20 +121,12 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 	if value.SchemaVersion > current {
 		return RestoreResult{}, InvalidError("the backup was created by a newer schema version and cannot be restored")
 	}
-	restorePath, err := s.pgRestorePath()
+	stored, err := s.inspectDatabase(ctx, dumpFile, false)
 	if err != nil {
 		return RestoreResult{}, err
 	}
-	liveEnv, err := s.pgEnv("restore")
-	if err != nil {
-		return RestoreResult{}, err
-	}
-	listOutput, err := runTool(ctx, restorePath, liveEnv, "--list", dumpFile)
-	if err != nil {
-		return RestoreResult{}, InvalidError("the backup database dump is not readable: " + sanitizeToolError(listOutput, s.databaseURL))
-	}
-	if err := validateTOC(parseTOC(listOutput)); err != nil {
-		return RestoreResult{}, err
+	if stored > current {
+		return RestoreResult{}, InvalidError("the backup was created by a newer schema version and cannot be restored")
 	}
 	quiesceCtx, cancelQuiesce := context.WithTimeout(ctx, quiesceTimeout)
 	pauseErr := s.options.Quiesce(quiesceCtx)
@@ -158,23 +147,10 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 		return RestoreResult{}, errors.New("operations: the rollback copy could not be created; the database was not changed")
 	}
 	notes = append(notes, "Rollback copy "+rollback.ID+" holds the database state from before this restore.")
-	if !s.options.DisableRestoreVerification {
-		if err := s.verifyInScratch(ctx, restorePath, dumpFile); err != nil {
-			notes = append(notes, "The backup was not restored because verification failed.")
-			return RestoreResult{}, err
-		}
-	}
-	connection, err := parseConnection(s.databaseURL)
-	if err != nil {
-		return RestoreResult{}, ErrNotConfigured
-	}
 	restoreCtx, cancelRestore := context.WithTimeout(ctx, s.options.RestoreTimeout)
 	defer cancelRestore()
-	output, err := runTool(restoreCtx, restorePath, liveEnv,
-		"--dbname="+connection.database, "--clean", "--if-exists", "--no-owner", "--no-privileges",
-		"--exit-on-error", "--single-transaction", dumpFile)
-	if err != nil {
-		message := sanitizeToolError(output, s.databaseURL)
+	if err := s.replaceDatabase(restoreCtx, dumpFile, !s.options.DisableRestoreVerification); err != nil {
+		message := strings.TrimPrefix(err.Error(), "operations: ")
 		notes = append(notes, "The restore failed inside a single transaction; the previous database state remains in place.")
 		s.recordRestoreFailure(ctx, id, message)
 		return RestoreResult{BackupID: id, RollbackBackupID: rollback.ID, Notes: notes}, errors.New("operations: the database restore failed: " + message)
@@ -201,104 +177,6 @@ func (s *Service) restartNote() string {
 		return "The server restarts and reconnects automatically after this restore."
 	}
 	return "Restart the server so every service reconnects to the restored database."
-}
-
-func (s *Service) verifyInScratch(ctx context.Context, restorePath, dumpFile string) error {
-	scratch := "constellarr_verify_" + randomHex(6)
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return errors.New("operations: the verification database could not be created")
-	}
-	defer conn.Release()
-	identifier := pgx.Identifier{scratch}.Sanitize()
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+identifier); err != nil {
-		return errors.New("operations: the restore was refused because a verification database could not be created")
-	}
-	dropScratch := func() {
-		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(dropCtx, "DROP DATABASE IF EXISTS "+identifier+" WITH (FORCE)"); err != nil {
-			s.logger.Warn("operations: the verification database could not be removed")
-		}
-	}
-	env, err := s.pgEnv("verify")
-	if err != nil {
-		dropScratch()
-		return err
-	}
-	scratchEnv := replaceDatabase(env, scratch)
-	verifyCtx, cancel := context.WithTimeout(ctx, s.options.RestoreTimeout)
-	defer cancel()
-	output, err := runTool(verifyCtx, restorePath, scratchEnv,
-		"--dbname="+scratch, "--no-owner", "--no-privileges", "--exit-on-error", "--single-transaction", dumpFile)
-	if err != nil {
-		dropScratch()
-		return InvalidError("the backup could not be restored into a verification database: " + sanitizeToolError(output, s.databaseURL))
-	}
-	if err := verifyScratchTables(ctx, s.databaseURL, scratch); err != nil {
-		dropScratch()
-		return err
-	}
-	dropScratch()
-	return nil
-}
-
-func verifyScratchTables(ctx context.Context, databaseURL, database string) error {
-	target, err := databaseDSN(databaseURL, database)
-	if err != nil {
-		return errors.New("operations: the verification database could not be checked")
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	conn, err := pgx.Connect(checkCtx, target)
-	if err != nil {
-		return errors.New("operations: the verification database could not be checked")
-	}
-	defer conn.Close(checkCtx)
-	var present int
-	if err := conn.QueryRow(checkCtx,
-		`SELECT count(*) FROM pg_class WHERE relname = ANY($1)`, expectedTables).Scan(&present); err != nil {
-		return errors.New("operations: the verification database could not be checked")
-	}
-	if present == 0 {
-		return InvalidError("the backup was refused because the restored database has none of the expected tables")
-	}
-	return nil
-}
-
-// databaseDSN rebuilds the connection with another database name for verification only.
-func databaseDSN(databaseURL, database string) (string, error) {
-	config, err := parseConnection(databaseURL)
-	if err != nil {
-		return "", err
-	}
-	parts := []string{
-		"host=" + quoteDSN(config.host), "port=" + quoteDSN(config.port),
-		"user=" + quoteDSN(config.user), "dbname=" + quoteDSN(database),
-	}
-	if config.password != "" {
-		parts = append(parts, "password="+quoteDSN(config.password))
-	}
-	if config.sslmode != "" {
-		parts = append(parts, "sslmode="+quoteDSN(config.sslmode))
-	}
-	return strings.Join(parts, " "), nil
-}
-
-func quoteDSN(value string) string {
-	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
-}
-
-func replaceDatabase(env []string, database string) []string {
-	updated := make([]string, 0, len(env))
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "PGDATABASE=") {
-			updated = append(updated, "PGDATABASE="+database)
-			continue
-		}
-		updated = append(updated, entry)
-	}
-	return updated
 }
 
 func randomHex(bytes int) string {

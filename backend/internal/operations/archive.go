@@ -18,13 +18,14 @@ import (
 )
 
 const (
-	maxArchiveBytes       = 1 << 30
-	maxEntryBytes         = 512 << 20
-	maxTotalUncompressed  = 2 << 30
-	maxArchiveEntries     = 16
-	maxManifestBytes      = 1 << 20
-	maxCompressionRatio   = 200
-	backupManifestName    = "manifest.json"
+	maxArchiveBytes      = 1 << 30
+	maxEntryBytes        = 512 << 20
+	maxTotalUncompressed = 2 << 30
+	maxArchiveEntries    = 16
+	maxManifestBytes     = 1 << 20
+	maxCompressionRatio  = 200
+	backupManifestName   = "manifest.json"
+	// The entry keeps its original name across formats; version 2 stores a SQLite database file in it.
 	backupDatabaseName    = "database.dump"
 	backupFilesName       = "files.tar"
 	maxConfigEntryBytes   = 64 << 20
@@ -54,7 +55,7 @@ func (m manifest) validate() error {
 	if m.Format != backupFormatName {
 		return InvalidError("the archive is not a Constellarr backup")
 	}
-	if m.FormatVersion != backupFormatVersion {
+	if m.FormatVersion != backupFormatVersion && m.FormatVersion != postgresFormatVersion {
 		return InvalidError("the backup format version is not supported")
 	}
 	if m.SchemaVersion < 1 {
@@ -317,10 +318,10 @@ func verifyBackup(dir string, value manifest) error {
 	database := filepath.Join(dir, backupDatabaseName)
 	sum, size, err := hashFile(database)
 	if err != nil {
-		return InvalidError("the backup database dump is missing")
+		return InvalidError("the backup database file is missing")
 	}
 	if size != value.DatabaseBytes || sum != value.DatabaseSHA256 {
-		return InvalidError("the backup database dump does not match its checksum")
+		return InvalidError("the backup database file does not match its checksum")
 	}
 	files := filepath.Join(dir, backupFilesName)
 	filesSum, filesSize, err := hashFile(files)

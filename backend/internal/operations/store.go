@@ -8,24 +8,22 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 var errDatabase = errors.New("operations: database operation failed")
 
-type querier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
+func dbError(op string, _ error) error {
+	return fmt.Errorf("operations: %s: %w", op, errDatabase)
 }
 
-func dbError(op string, cause error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(cause, &pgErr) {
-		return fmt.Errorf("operations: %s: database error %s: %w", op, pgErr.Code, errDatabase)
+// jsonList binds a string list as a JSON array for json_each; nil binds as an empty list.
+func jsonList(values []string) string {
+	if len(values) == 0 {
+		return "[]"
 	}
-	return fmt.Errorf("operations: %s: %w", op, errDatabase)
+	body, _ := json.Marshal(values)
+	return string(body)
 }
 
 type EventRecord struct {
@@ -40,8 +38,8 @@ type EventRecord struct {
 
 func (s *Service) insertEvent(ctx context.Context, event Event) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO operations_events (kind, severity, source, message, ref) VALUES ($1, $2, $3, $4, $5)`,
-		event.Kind, event.Severity, event.Source, event.Message, event.Ref)
+		`INSERT INTO operations_events (at, kind, severity, source, message, ref) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+		time.Now().UTC(), event.Kind, event.Severity, event.Source, event.Message, event.Ref)
 	if err != nil {
 		return dbError("record event", err)
 	}
@@ -60,9 +58,9 @@ func (s *Service) listEvents(ctx context.Context, filter eventFilter) ([]EventRe
 		limit = defaultEventLimit
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id, at, kind, severity, source, message, ref FROM operations_events
-		WHERE (coalesce(cardinality($1::text[]), 0) = 0 OR kind = ANY($1))
-		AND (coalesce(cardinality($2::text[]), 0) = 0 OR severity = ANY($2))
-		ORDER BY id DESC LIMIT $3`, filter.kinds, filter.severities, limit)
+		WHERE (?1 = '[]' OR kind IN (SELECT value FROM json_each(?1)))
+		AND (?2 = '[]' OR severity IN (SELECT value FROM json_each(?2)))
+		ORDER BY id DESC LIMIT ?3`, jsonList(filter.kinds), jsonList(filter.severities), limit)
 	if err != nil {
 		return nil, dbError("list events", err)
 	}
@@ -83,7 +81,7 @@ func (s *Service) listEvents(ctx context.Context, filter eventFilter) ([]EventRe
 
 func (s *Service) countEventsByKind(ctx context.Context) (map[string]int64, error) {
 	rows, err := s.pool.Query(ctx, `SELECT kind, count(*) FROM operations_events
-		WHERE kind IN ($1, $2, $3) GROUP BY kind`,
+		WHERE kind IN (?1, ?2, ?3) GROUP BY kind`,
 		KindDownloadFailed, KindImportError, KindProviderFailure)
 	if err != nil {
 		return nil, dbError("count events", err)
@@ -104,7 +102,8 @@ func (s *Service) countEventsByKind(ctx context.Context) (map[string]int64, erro
 func (s *Service) countEventsSince(ctx context.Context, kinds []string, since time.Time) (int, error) {
 	var count int
 	err := s.pool.QueryRow(ctx,
-		`SELECT count(*) FROM operations_events WHERE kind = ANY($1) AND at >= $2`, kinds, since).Scan(&count)
+		`SELECT count(*) FROM operations_events WHERE kind IN (SELECT value FROM json_each(?1)) AND julianday(at) >= julianday(?2)`,
+		jsonList(kinds), since.UTC()).Scan(&count)
 	if err != nil {
 		return 0, dbError("count events", err)
 	}
@@ -113,10 +112,10 @@ func (s *Service) countEventsSince(ctx context.Context, kinds []string, since ti
 
 // failedDownloads returns failed jobs that have no failure event yet; torrent shadow rows count once.
 func (s *Service) failedDownloads(ctx context.Context, limit int) ([]struct{ ID, Title, Error, Protocol string }, error) {
-	rows, err := s.pool.Query(ctx, `SELECT d.id, d.title, d.error`+s.protocolExpr()+` FROM downloads d
+	rows, err := s.pool.Query(ctx, `SELECT d.id, d.title, d.error, d.protocol FROM downloads d
 		WHERE d.status = 'failed'
-		AND NOT EXISTS (SELECT 1 FROM operations_events e WHERE e.kind = $1 AND e.ref = d.id)
-		ORDER BY d.updated_at DESC LIMIT $2`, KindDownloadFailed, limit)
+		AND NOT EXISTS (SELECT 1 FROM operations_events e WHERE e.kind = ?1 AND e.ref = d.id)
+		ORDER BY julianday(d.updated_at) DESC LIMIT ?2`, KindDownloadFailed, limit)
 	if err != nil {
 		return nil, dbError("list failed downloads", err)
 	}
@@ -132,13 +131,6 @@ func (s *Service) failedDownloads(ctx context.Context, limit int) ([]struct{ ID,
 	return failed, rows.Err()
 }
 
-func (s *Service) protocolExpr() string {
-	if s.downloadsProtocol {
-		return ", d.protocol"
-	}
-	return ", 'usenet'"
-}
-
 type downloadStat struct {
 	State      string
 	Count      int64
@@ -146,24 +138,9 @@ type downloadStat struct {
 	BytesTotal int64
 }
 
-// usenetFilter keeps torrent shadow rows out of the download gauges.
-func (s *Service) usenetFilter() string {
-	if s.downloadsProtocol {
-		return " WHERE protocol = 'usenet'"
-	}
-	return ""
-}
-
-func (s *Service) usenetCondition() string {
-	if s.downloadsProtocol {
-		return " AND protocol = 'usenet'"
-	}
-	return ""
-}
-
 func (s *Service) downloadStats(ctx context.Context) ([]downloadStat, error) {
 	rows, err := s.pool.Query(ctx, `SELECT status, count(*), coalesce(sum(bytes_done), 0), coalesce(sum(bytes_total), 0)
-		FROM downloads`+s.usenetFilter()+` GROUP BY status`)
+		FROM downloads WHERE protocol = 'usenet' GROUP BY status`)
 	if err != nil {
 		return nil, dbError("download statistics", err)
 	}
@@ -198,36 +175,26 @@ func (s *Service) torrentStats(ctx context.Context) ([]downloadStat, error) {
 }
 
 func (s *Service) countStuckJobs(ctx context.Context, stuckMinutes int) (int, error) {
+	// Usenet rows only, so torrent shadow rows in downloads are not counted twice.
 	var count int
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM downloads
-		WHERE status IN ('queued', 'downloading', 'verifying', 'repairing', 'extracting')
-		AND updated_at < now() - make_interval(mins => $1)`+s.usenetCondition(), stuckMinutes).Scan(&count)
+	err := s.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM downloads WHERE protocol = 'usenet'
+			AND status IN ('queued', 'downloading', 'verifying', 'repairing', 'extracting') AND julianday(updated_at) < julianday(?1))
+		+ (SELECT count(*) FROM torrent_jobs
+			WHERE status IN ('metadata', 'checking', 'downloading') AND julianday(updated_at) < julianday(?1))`,
+		time.Now().UTC().Add(-time.Duration(stuckMinutes)*time.Minute)).Scan(&count)
 	if err != nil {
 		return 0, dbError("stuck job count", err)
 	}
-	var torrents int
-	err = s.pool.QueryRow(ctx, `SELECT count(*) FROM torrent_jobs
-		WHERE status IN ('metadata', 'checking', 'downloading')
-		AND updated_at < now() - make_interval(mins => $1)`, stuckMinutes).Scan(&torrents)
-	var pgErr *pgconn.PgError
-	if err != nil && !(errors.As(err, &pgErr) && pgErr.Code == "42P01") {
-		return 0, dbError("stuck torrent count", err)
-	}
-	return count + torrents, nil
+	return count, nil
 }
 
-// countTable tolerates a missing domain table so partial deployments keep reporting metrics.
 func (s *Service) countTable(ctx context.Context, table string) (int64, error) {
 	if !validTableName(table) {
 		return 0, InvalidError("unknown table")
 	}
 	var count int64
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&count)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-		return 0, nil
-	}
-	if err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&count); err != nil {
 		return 0, dbError("count "+table, err)
 	}
 	return count, nil
@@ -253,13 +220,9 @@ func (s *Service) pendingImportFailures(ctx context.Context, limit int) ([]struc
 	for _, source := range importFailureSources {
 		rows, err := s.pool.Query(ctx, `SELECT h.id, h.message FROM `+source.table+` h
 			WHERE `+source.condition+`
-			AND NOT EXISTS (SELECT 1 FROM operations_events e WHERE e.kind = $1 AND e.ref = $2 || h.id)
-			ORDER BY h.id DESC LIMIT $3`, KindImportError, source.name+":", limit)
-		var pgErr *pgconn.PgError
+			AND NOT EXISTS (SELECT 1 FROM operations_events e WHERE e.kind = ?1 AND e.ref = ?2 || h.id)
+			ORDER BY h.id DESC LIMIT ?3`, KindImportError, source.name+":", limit)
 		if err != nil {
-			if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-				continue
-			}
 			return nil, dbError("list import failures", err)
 		}
 		for rows.Next() {
@@ -292,7 +255,7 @@ func (s *Service) schemaVersion(ctx context.Context) (int, error) {
 
 func (s *Service) serverVersion(ctx context.Context) (string, error) {
 	var version string
-	if err := s.pool.QueryRow(ctx, `SHOW server_version`).Scan(&version); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT 'SQLite ' || sqlite_version()`).Scan(&version); err != nil {
 		return "", dbError("server version", err)
 	}
 	return version, nil
@@ -332,8 +295,8 @@ func (s *Service) ensureRules(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, err := s.pool.Exec(ctx, `INSERT INTO operations_alert_rules (name, severity, config)
-			VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING`, name, defaultSeverity(name), body); err != nil {
+		if _, err := s.pool.Exec(ctx, `INSERT INTO operations_alert_rules (name, severity, config, updated_at)
+			VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO NOTHING`, name, defaultSeverity(name), string(body), time.Now().UTC()); err != nil {
 			return dbError("seed alert rules", err)
 		}
 	}
@@ -380,8 +343,8 @@ func (s *Service) saveRules(ctx context.Context, updates []alertRule) error {
 		if err != nil {
 			return InvalidError("alert thresholds could not be encoded")
 		}
-		tag, err := tx.Exec(ctx, `UPDATE operations_alert_rules SET enabled = $2, severity = $3, config = $4, updated_at = now()
-			WHERE name = $1`, rule.name, rule.enabled, rule.severity, body)
+		tag, err := tx.Exec(ctx, `UPDATE operations_alert_rules SET enabled = ?2, severity = ?3, config = ?4, updated_at = ?5
+			WHERE name = ?1`, rule.name, rule.enabled, rule.severity, string(body), time.Now().UTC())
 		if err != nil {
 			return dbError("save alert rules", err)
 		}
@@ -427,8 +390,8 @@ func (s *Service) loadBackupConfig(ctx context.Context) (backupConfig, error) {
 
 func (s *Service) configData(ctx context.Context, name string) ([]byte, error) {
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT data FROM operations_config WHERE name = $1`, name).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.pool.QueryRow(ctx, `SELECT data FROM operations_config WHERE name = ?1`, name).Scan(&raw)
+	if errors.Is(err, db.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -438,8 +401,8 @@ func (s *Service) configData(ctx context.Context, name string) ([]byte, error) {
 }
 
 func (s *Service) saveConfigData(ctx context.Context, name string, body []byte) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO operations_config (name, data) VALUES ($1, $2)
-		ON CONFLICT (name) DO UPDATE SET data = excluded.data, updated_at = now()`, name, body)
+	_, err := s.pool.Exec(ctx, `INSERT INTO operations_config (name, data, updated_at) VALUES (?1, ?2, ?3)
+		ON CONFLICT (name) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`, name, string(body), time.Now().UTC())
 	if err != nil {
 		return dbError("save configuration", err)
 	}
@@ -475,13 +438,11 @@ func (s *Service) loadAlertStates(ctx context.Context) ([]alertState, error) {
 }
 
 func (s *Service) saveAlertState(ctx context.Context, rule alertRule, evaluation evaluation) error {
-	var since time.Time
-	err := s.pool.QueryRow(ctx, `INSERT INTO operations_alert_state (name, firing, severity, message, value, since, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now(), now())
+	_, err := s.pool.Exec(ctx, `INSERT INTO operations_alert_state (name, firing, severity, message, value, since, updated_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
 		ON CONFLICT (name) DO UPDATE SET firing = excluded.firing, severity = excluded.severity, message = excluded.message,
-			value = excluded.value, since = CASE WHEN operations_alert_state.firing IS DISTINCT FROM excluded.firing THEN now() ELSE operations_alert_state.since END,
-			updated_at = now()
-		RETURNING since`, rule.name, evaluation.firing, rule.severity, evaluation.message, evaluation.value).Scan(&since)
+			value = excluded.value, since = CASE WHEN operations_alert_state.firing IS NOT excluded.firing THEN excluded.since ELSE operations_alert_state.since END,
+			updated_at = excluded.updated_at`, rule.name, evaluation.firing, rule.severity, evaluation.message, evaluation.value, time.Now().UTC())
 	if err != nil {
 		return dbError("save alert state", err)
 	}
@@ -490,9 +451,9 @@ func (s *Service) saveAlertState(ctx context.Context, rule alertRule, evaluation
 
 func (s *Service) recordAlertEvent(ctx context.Context, rule alertRule, evaluation evaluation) (int64, error) {
 	var id int64
-	err := s.pool.QueryRow(ctx, `INSERT INTO operations_alert_events (name, firing, severity, message, value)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		rule.name, evaluation.firing, rule.severity, evaluation.message, evaluation.value).Scan(&id)
+	err := s.pool.QueryRow(ctx, `INSERT INTO operations_alert_events (name, firing, severity, message, value, at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id`,
+		rule.name, evaluation.firing, rule.severity, evaluation.message, evaluation.value, time.Now().UTC()).Scan(&id)
 	if err != nil {
 		return 0, dbError("record alert event", err)
 	}
@@ -504,7 +465,7 @@ func (s *Service) listAlertEvents(ctx context.Context, limit int, name string) (
 		limit = defaultEventLimit
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id, name, firing, severity, message, value, at FROM operations_alert_events
-		WHERE ($1 = '' OR name = $1) ORDER BY id DESC LIMIT $2`, name, limit)
+		WHERE (?1 = '' OR name = ?1) ORDER BY id DESC LIMIT ?2`, name, limit)
 	if err != nil {
 		return nil, dbError("list alert history", err)
 	}
@@ -531,9 +492,9 @@ type AlertEventRecord struct {
 }
 
 func (s *Service) lastEventAt(ctx context.Context, kind string) (time.Time, error) {
-	var at time.Time
-	err := s.pool.QueryRow(ctx, `SELECT coalesce(max(at), to_timestamp(0)) FROM operations_events WHERE kind = $1`, kind).Scan(&at)
-	if err != nil {
+	at := time.Unix(0, 0).UTC()
+	err := s.pool.QueryRow(ctx, `SELECT at FROM operations_events WHERE kind = ?1 ORDER BY id DESC LIMIT 1`, kind).Scan(&at)
+	if err != nil && !errors.Is(err, db.ErrNoRows) {
 		return time.Time{}, dbError("last event time", err)
 	}
 	return at, nil

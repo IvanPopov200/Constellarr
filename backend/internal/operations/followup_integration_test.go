@@ -31,13 +31,13 @@ func (d *deadlineWriter) SetReadDeadline(deadline time.Time) error {
 }
 
 func TestConcurrentRestoresAreRejected(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
+	pool := testPool(t, true)
 	ctx := context.Background()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
 	service := newTestService(t, pool, Options{
-		DataDir: t.TempDir(), DatabaseURL: databaseURL, AllowLiveRestore: true,
+		DataDir: t.TempDir(), AllowLiveRestore: true,
 		Quiesce: func(quiesceCtx context.Context) error {
 			once.Do(func() { close(started) })
 			select {
@@ -49,7 +49,6 @@ func TestConcurrentRestoresAreRejected(t *testing.T) {
 		},
 		Resume: func(context.Context) error { return nil },
 	})
-	requireBackupTools(t, service)
 	backup, err := service.CreateBackup(ctx, "manual")
 	if err != nil {
 		t.Fatalf("create backup: %v", err)
@@ -90,16 +89,15 @@ func TestConcurrentRestoresAreRejected(t *testing.T) {
 }
 
 func TestCanceledRestoreRequestReleasesAdmission(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
+	pool := testPool(t, true)
 	service := newTestService(t, pool, Options{
-		DataDir: t.TempDir(), DatabaseURL: databaseURL, AllowLiveRestore: true,
+		DataDir: t.TempDir(), AllowLiveRestore: true,
 		Quiesce: func(ctx context.Context) error {
 			<-ctx.Done()
 			return ctx.Err()
 		},
 		Resume: func(context.Context) error { return nil },
 	})
-	requireBackupTools(t, service)
 	backup, err := service.CreateBackup(context.Background(), "manual")
 	if err != nil {
 		t.Fatalf("create backup: %v", err)
@@ -118,12 +116,11 @@ func TestCanceledRestoreRequestReleasesAdmission(t *testing.T) {
 }
 
 func TestLongOperationHandlersExtendDeadlines(t *testing.T) {
-	pool, databaseURL := testDatabase(t)
+	pool := testPool(t, true)
 	service := newTestService(t, pool, Options{
-		DataDir: t.TempDir(), DatabaseURL: databaseURL,
+		DataDir:       t.TempDir(),
 		BackupTimeout: 20 * time.Minute, RestoreTimeout: 25 * time.Minute,
 	})
-	requireBackupTools(t, service)
 	backup, err := service.CreateBackup(context.Background(), "manual")
 	if err != nil {
 		t.Fatalf("create backup: %v", err)
@@ -189,8 +186,8 @@ func TestTorrentAndMusicStateAvoidDoubleCounting(t *testing.T) {
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO downloads (id, release_id, title, nzb, protocol, status, bytes_done, bytes_total)
-		VALUES ('usenet-1', 'release-1', 'Usenet job', '\x00'::bytea, 'usenet', 'downloading', 1024, 4096),
-		       ('torrent-shadow', 'release-2', 'Torrent job', '\x00'::bytea, 'torrent', 'downloading', 500, 1000);
+		VALUES ('usenet-1', 'release-1', 'Usenet job', x'00', 'usenet', 'downloading', 1024, 4096),
+		       ('torrent-shadow', 'release-2', 'Torrent job', x'00', 'torrent', 'downloading', 500, 1000);
 		INSERT INTO torrent_jobs (id, info_hash, title, status, bytes_done, bytes_total)
 		VALUES ('torrent-1', 'hash-1', 'Torrent job', 'downloading', 500, 1000),
 		       ('torrent-2', 'hash-2', 'Seeding job', 'seeding', 2000, 2000);
