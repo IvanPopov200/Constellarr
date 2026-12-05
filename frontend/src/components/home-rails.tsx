@@ -33,7 +33,7 @@ export function SeeAll({ href, children }: { href: string; children: ReactNode }
 }
 
 // Horizontally scrolling row of posters with snap points and paging arrows on wide screens.
-export function Rail({ title, action, count, children }: { title: string; action?: ReactNode; count: number; children: ReactNode }) {
+export function Rail({ title, description, action, count, children }: { title: string; description?: ReactNode; action?: ReactNode; count: number; children: ReactNode }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ start: false, end: false })
 
@@ -62,6 +62,7 @@ export function Rail({ title, action, count, children }: { title: string; action
     <section aria-label={title} className="flex flex-col gap-3">
       <SectionHeader
         title={title}
+        description={description}
         className="items-center"
         action={
           <>
@@ -207,7 +208,7 @@ export function RecentlyAdded({ movies, series, limit = 16 }: { movies: Live<Mov
   }
   if (loaded && recent.length === 0) return null
   return (
-    <Rail title="Recently added" count={recent.length} action={<SeeAll href="#movies">Library</SeeAll>}>
+    <Rail title="Recently added" count={recent.length} action={<SeeAll href={recent.length > 0 && recent.every((item) => item.kind === 'tv') ? '#tv-shows' : '#movies'}>Library</SeeAll>}>
       {!loaded && <RailSkeleton />}
       {loaded && recent.map((item) => (
         <PosterCard

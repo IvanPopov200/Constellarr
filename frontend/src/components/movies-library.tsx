@@ -33,7 +33,7 @@ import {
   writeStored,
   type MovieState,
 } from '@/components/movies-model'
-import { MovieDialog, Thumb } from '@/components/movies-shared'
+import { FilterChip, MovieDialog, Thumb } from '@/components/movies-shared'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import type { BulkEditInput, Movie, MovieProfile, RootFolder } from '@/lib/movies-api'
@@ -237,6 +237,8 @@ export function LibraryView({
   }
 
   if (movies.length === 0) return null
+  // A remembered status stays listed even when no movie has it, so the control never misstates the filter.
+  const statusOptions = stateOrder.filter((state) => statusCounts.has(state) || state === status)
 
   const sortHeader = (field: SortField, label: string, className?: string) => (
     <TableHeader className={className} aria-sort={sort === field ? (ascending ? 'ascending' : 'descending') : undefined}>
@@ -270,8 +272,8 @@ export function LibraryView({
         <SearchInput value={query} onValueChange={setQuery} placeholder="Search" aria-label="Search movies by title, cast, genre, or tag" className="w-full sm:w-64" />
         <Select aria-label="Status" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={status} onChange={(event) => update({ status: event.target.value })}>
           <option value="all">All movies</option>
-          {stateOrder.filter((state) => statusCounts.has(state)).map((state) => (
-            <option key={state} value={state}>{`${statusFilterLabels[state] ?? stateLabels[state]} (${statusCounts.get(state)})`}</option>
+          {statusOptions.map((state) => (
+            <option key={state} value={state}>{`${statusFilterLabels[state] ?? stateLabels[state]} (${statusCounts.get(state) ?? 0})`}</option>
           ))}
         </Select>
         <Button variant="ghost" aria-label={activeFilters.length ? `Filters, ${activeFilters.length} active` : 'Filters'} onClick={() => setFiltersOpen(true)} className="px-2.5 sm:px-3">
@@ -302,18 +304,7 @@ export function LibraryView({
           {activeFilters.map(([key, value]) => {
             const facet = facets.find((item) => item.key === key)
             const label = facet ? `${facet.label}: ${key === 'profile' ? profileName(profiles, value) : value}` : key === 'ratingMin' ? `Rating ≥ ${value}` : `${key === 'releasedFrom' ? 'Released after' : 'Released before'} ${formatDate(Date.parse(`${value}T00:00`))}`
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFilter(key, '')}
-                aria-label={`Remove filter ${label}`}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-foreground/[0.07] pr-2 pl-3 text-foreground/90 transition-colors outline-none hover:bg-foreground/[0.12] focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-9"
-              >
-                {label}
-                <XIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
-              </button>
-            )
+            return <FilterChip key={key} label={label} onRemove={() => setFilter(key, '')} />
           })}
           <Button variant="link" size="sm" className="ml-1 text-muted-foreground" onClick={resetAll}>
             Clear all
