@@ -48,6 +48,8 @@ type jobRun struct {
 	seedBase  int64
 	// uploadBase is the upload total from earlier sessions; engine counters restart with each attach.
 	uploadBase int64
+	// step serializes engine work on the run with API calls that drop it, so no stale write follows a drop.
+	step sync.Mutex
 
 	metadataDeadline time.Time
 
@@ -265,6 +267,8 @@ func (s *Service) startRun(ctx context.Context, job storedJob) {
 		job: job, dir: dir, private: initialPrivate, store: newPieceStore(s.pool, job.ID, job.PiecesTotal, job.bits),
 		seedBase: job.SeedingElapsed, uploadBase: job.Uploaded, lastHashChange: started, metadataDeadline: started.Add(metadataTimeout),
 	}
+	run.step.Lock()
+	defer run.step.Unlock()
 	spec, err := s.torrentSpec(run)
 	if err != nil {
 		s.failRun(ctx, job.ID, err.Error())
@@ -391,6 +395,13 @@ func (s *Service) persistCancelled(ctx context.Context, id string) {
 	if err := s.setStatus(writeCtx, s.pool, id, statusCancelled, ""); err != nil {
 		s.setEngineError(err.Error())
 	}
+}
+
+// detachRun drops a run from outside the engine once its in-flight engine step has finished.
+func (s *Service) detachRun(run *jobRun) {
+	run.step.Lock()
+	defer run.step.Unlock()
+	s.dropRun(run)
 }
 
 // dropRun detaches a job from the client and persists its resume state.
@@ -592,6 +603,12 @@ func (s *Service) activeRunCount() int {
 }
 
 func (s *Service) advance(ctx context.Context, run *jobRun) {
+	run.step.Lock()
+	defer run.step.Unlock()
+	// An API call may have dropped the run after this tick listed it.
+	if s.run(run.job.ID) != run {
+		return
+	}
 	bytesDone := run.tor.BytesCompleted()
 	uploaded := run.uploaded(run.tor)
 	updateRates(run, bytesDone, uploaded)

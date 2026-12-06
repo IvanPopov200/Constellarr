@@ -724,7 +724,7 @@ func (s *Service) Cancel(ctx context.Context, id string) (Job, error) {
 			tor.DisallowDataUpload()
 		}
 		s.persistRunNow(run)
-		s.dropRun(run)
+		s.detachRun(run)
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
@@ -745,7 +745,7 @@ func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
 		return Job{}, ErrConflict
 	}
 	if run := s.run(id); run != nil {
-		s.dropRun(run)
+		s.detachRun(run)
 	}
 	// A cancel that lands mid-recheck must win over the requeue below.
 	tag, err := s.pool.Exec(ctx, `UPDATE torrent_jobs SET pieces_done = 0, piece_bits = X'', status = ?2,
@@ -787,7 +787,7 @@ func (s *Service) Delete(ctx context.Context, id string, removeFiles bool) (bool
 		return false, err
 	}
 	if run := s.run(id); run != nil {
-		s.dropRun(run)
+		s.detachRun(run)
 	}
 	s.markPauseIntent(id, false)
 	s.markCancelIntent(id, false)
