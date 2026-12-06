@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -350,6 +351,112 @@ func (s *Service) linkJellyfin(ctx context.Context, id string) (User, error) {
 		return s.userByID(ctx, s.pool, id)
 	}
 	return User{}, clientError(404, fmt.Sprintf("Jellyfin has no user named %q", user.Name), ErrNotFound)
+}
+
+// jellyfinAccount returns the account linked to a signed-in Jellyfin user, creating it on first sign-in.
+func (s *Service) jellyfinAccount(ctx context.Context, remote jellyfinUser) (User, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, dbFailure("load Jellyfin account", err)
+	}
+	defer tx.Rollback(ctx)
+	var (
+		id                   string
+		active, disabledHere bool
+	)
+	err = tx.QueryRow(ctx, `SELECT id, active, jellyfin_disabled FROM auth_users WHERE jellyfin_id = ?1`, remote.ID).Scan(&id, &active, &disabledHere)
+	switch {
+	case errors.Is(err, db.ErrNoRows):
+		if id, err = insertJellyfinUser(ctx, tx, remote); errors.Is(err, ErrConflict) {
+			return User{}, clientError(409, "a Constellarr account with this name already exists; ask an administrator to link it to Jellyfin", ErrConflict)
+		} else if errors.Is(err, ErrInvalid) {
+			return User{}, clientError(400, "Jellyfin names must be 2 to 64 characters to sign in here", ErrInvalid)
+		} else if err != nil {
+			return User{}, err
+		}
+	case err != nil:
+		return User{}, dbFailure("load Jellyfin account", err)
+	case !active && disabledHere:
+		if _, err := tx.Exec(ctx, `UPDATE auth_users SET active = true, jellyfin_disabled = false, updated_at = ?2 WHERE id = ?1`, id, time.Now()); err != nil {
+			return User{}, dbFailure("load Jellyfin account", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, dbFailure("load Jellyfin account", err)
+	}
+	return s.userByID(ctx, s.pool, id)
+}
+
+func (s *Service) handleJellyfinLogin(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	ctx := r.Context()
+	name, ip := strings.TrimSpace(input.Name), clientIP(r)
+	if wait := s.limiter.blocked(name, ip); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, "too many attempts; try again later")
+		return
+	}
+	required, err := s.setupRequired(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	server, connected := s.jellyfin(ctx)
+	if !connected || required || name == "" || len(input.Password) > passwordMaxBytes {
+		writeError(w, http.StatusBadRequest, "Jellyfin sign-in is not available")
+		return
+	}
+	var result struct {
+		User        jellyfinUser `json:"User"`
+		AccessToken string       `json:"AccessToken"`
+	}
+	err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": name, "Pw": input.Password}, &result)
+	if result.AccessToken != "" {
+		// Constellarr keeps its own session, so the Jellyfin session ends at once.
+		defer server.call(context.WithoutCancel(ctx), http.MethodPost, "/Sessions/Logout", result.AccessToken, nil, nil)
+	}
+	if err == nil && (result.User.ID == "" || result.User.Policy.IsDisabled) {
+		err = errJellyfinForbidden
+	}
+	switch {
+	case errors.Is(err, errJellyfinRejected), errors.Is(err, errJellyfinForbidden):
+		s.limiter.fail(name, ip)
+		s.recordAudit(ctx, "", name, "login.jellyfin", name, "failure")
+		if errors.Is(err, errJellyfinForbidden) {
+			writeError(w, http.StatusForbidden, "this Jellyfin account is disabled")
+		} else {
+			writeError(w, http.StatusBadRequest, "the Jellyfin name or password is incorrect")
+		}
+		return
+	case err != nil:
+		writeError(w, http.StatusBadGateway, "Jellyfin could not be reached; try again later or sign in with a Constellarr account")
+		return
+	}
+	user, err := s.jellyfinAccount(ctx, result.User)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !user.Active {
+		s.recordAudit(ctx, user.ID, user.Name, "login.jellyfin", user.Name, "failure")
+		writeError(w, http.StatusForbidden, "your Constellarr account is disabled; ask an administrator to enable it")
+		return
+	}
+	s.limiter.reset(name, ip)
+	secret, expires, err := s.createUserSession(ctx, user.ID, ip, r.UserAgent())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.setSessionCookie(w, r, secret, expires)
+	s.recordAudit(ctx, user.ID, user.Name, "login.jellyfin", user.Name, "success")
+	writeJSON(w, http.StatusOK, user)
 }
 
 func (s *Service) handleJellyfinStatus(w http.ResponseWriter, r *http.Request) {

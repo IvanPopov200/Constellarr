@@ -20,9 +20,10 @@ const jellyfinKey = "fixture-api-key"
 // fakeJellyfin serves the sanitized /Users fixture and checks the request contract of Jellyfin 10.10.
 type fakeJellyfin struct {
 	*httptest.Server
-	mu    sync.Mutex
-	key   string
-	users []map[string]any
+	mu      sync.Mutex
+	key     string
+	users   []map[string]any
+	logouts int
 }
 
 func newFakeJellyfin(t *testing.T) *fakeJellyfin {
@@ -44,6 +45,37 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(fake.users)
+	})
+	mux.HandleFunc("POST /Users/AuthenticateByName", func(w http.ResponseWriter, r *http.Request) {
+		var input struct{ Username, Pw string }
+		if !strings.Contains(r.Header.Get("Authorization"), `DeviceId="`) || json.NewDecoder(r.Body).Decode(&input) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		for _, user := range fake.users {
+			if !strings.EqualFold(user["Name"].(string), input.Username) {
+				continue
+			}
+			if user["Policy"].(map[string]any)["IsDisabled"] == true {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			if input.Pw == "jf-"+strings.ToLower(input.Username) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"User": user, "AccessToken": "session-token", "ServerId": user["ServerId"]})
+				return
+			}
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	mux.HandleFunc("POST /Sessions/Logout", func(w http.ResponseWriter, r *http.Request) {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if strings.Contains(r.Header.Get("Authorization"), `Token="session-token"`) {
+			fake.logouts++
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	fake.Server = httptest.NewServer(mux)
 	t.Cleanup(fake.Close)
@@ -88,6 +120,11 @@ func (e *env) usersByName(t *testing.T, admin credentials) map[string]auth.User 
 		users[user.Name] = user
 	}
 	return users
+}
+
+func (e *env) jellyfinLogin(t *testing.T, name, password string) *httptest.ResponseRecorder {
+	t.Helper()
+	return e.do(t, http.MethodPost, "/api/v1/auth/jellyfin", map[string]string{"name": name, "password": password}, credentials{})
 }
 
 func TestJellyfinSyncMirrorsUsersWithoutTouchingLocalAccounts(t *testing.T) {
@@ -143,6 +180,8 @@ func TestJellyfinSyncMirrorsUsersWithoutTouchingLocalAccounts(t *testing.T) {
 		t.Fatalf("a linked account must stop producing a note: %v", status.Notes)
 	}
 
+	aliceSession := credentials{cookie: sessionCookie(t, e.jellyfinLogin(t, "alice", "jf-alice"))}
+	e.check(t, aliceSession, http.MethodGet, "/api/v1/auth/me", http.StatusOK)
 	fake.setDisabled("Alice", true)
 	fake.edit(func(users []map[string]any) []map[string]any {
 		return slices.DeleteFunc(users, func(user map[string]any) bool { return user["Name"] == "Bob" })
@@ -152,6 +191,7 @@ func TestJellyfinSyncMirrorsUsersWithoutTouchingLocalAccounts(t *testing.T) {
 	if users["Alice"].Active || users["Bob"].Active || users["Bob"].ID == "" {
 		t.Fatalf("disabled and deleted Jellyfin users must be disabled, not removed: %+v %+v", users["Alice"], users["Bob"])
 	}
+	e.check(t, aliceSession, http.MethodGet, "/api/v1/auth/me", http.StatusUnauthorized)
 
 	fake.setDisabled("Alice", false)
 	e.syncJellyfin(t, admin)
@@ -176,5 +216,64 @@ func TestJellyfinSyncMirrorsUsersWithoutTouchingLocalAccounts(t *testing.T) {
 	failed := e.syncJellyfin(t, admin)
 	if !strings.Contains(failed.Error, "rejected the API key") || failed.SyncedAt == nil || len(e.usersByName(t, admin)) != 4 {
 		t.Fatalf("a failed sync must explain itself and change nothing: %+v", failed)
+	}
+}
+
+func TestJellyfinSignIn(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	e := newEnv(t, fake.option())
+	if status := decode[map[string]any](t, e.do(t, http.MethodGet, "/api/v1/auth/status", nil, credentials{})); status["jellyfin"] != false {
+		t.Fatalf("Jellyfin sign-in must wait for the first local administrator: %v", status)
+	}
+	if recorder := e.jellyfinLogin(t, "alice", "jf-alice"); recorder.Code != http.StatusBadRequest {
+		t.Fatalf("sign-in before setup: %d", recorder.Code)
+	}
+	admin, _ := e.setupAdmin(t)
+	if status := decode[map[string]any](t, e.do(t, http.MethodGet, "/api/v1/auth/status", nil, credentials{})); status["jellyfin"] != true {
+		t.Fatalf("status = %v", status)
+	}
+
+	for name, want := range map[string]int{"wrong": http.StatusBadRequest, "carol": http.StatusForbidden} {
+		recorder := e.jellyfinLogin(t, name, "jf-"+name)
+		if recorder.Code != want || sessionCookie(t, recorder) != "" {
+			t.Fatalf("%s: %d %s", name, recorder.Code, recorder.Body.String())
+		}
+	}
+	recorder := e.jellyfinLogin(t, "alice", "jf-alice")
+	user := decode[auth.User](t, recorder)
+	if recorder.Code != http.StatusOK || sessionCookie(t, recorder) == "" || user.Name != "Alice" || user.HasPassword || !slices.Equal(user.Roles, []string{"viewer"}) {
+		t.Fatalf("sign-in: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if fake.logouts != 1 {
+		t.Fatalf("the Jellyfin session must end after sign-in, logouts = %d", fake.logouts)
+	}
+	if again := decode[auth.User](t, e.jellyfinLogin(t, "Alice", "jf-alice")); again.ID != user.ID {
+		t.Fatal("a second sign-in must reuse the linked account")
+	}
+	var stored string
+	if err := e.pool.QueryRow(context.Background(), `SELECT password_hash FROM auth_users WHERE id = ?1`, user.ID).Scan(&stored); err != nil || stored != "" {
+		t.Fatalf("the Jellyfin password must never be stored: %q %v", stored, err)
+	}
+	if recorder := e.login(t, "Alice", "jf-alice"); recorder.Code != http.StatusBadRequest {
+		t.Fatalf("local sign-in must not accept the Jellyfin password: %d", recorder.Code)
+	}
+
+	e.createUser(t, admin, "dave", "dave-lantern-42", []string{"viewer"})
+	if recorder := e.jellyfinLogin(t, "dave", "jf-dave"); recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "link") {
+		t.Fatalf("an unlinked local name must not be taken over: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if recorder := e.do(t, http.MethodPut, "/api/v1/users/"+user.ID, map[string]bool{"active": false}, admin); recorder.Code != http.StatusOK {
+		t.Fatalf("disable: %d", recorder.Code)
+	}
+	if recorder := e.jellyfinLogin(t, "alice", "jf-alice"); recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "Constellarr account is disabled") {
+		t.Fatalf("a disabled account must be refused clearly: %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	fake.Close()
+	if recorder := e.jellyfinLogin(t, "bob", "jf-bob"); recorder.Code != http.StatusBadGateway || !strings.Contains(recorder.Body.String(), "could not be reached") {
+		t.Fatalf("unreachable Jellyfin: %d %s", recorder.Code, recorder.Body.String())
+	}
+	if recorder := e.login(t, "admin", adminPassword); recorder.Code != http.StatusOK {
+		t.Fatalf("local sign-in must keep working while Jellyfin is down: %d", recorder.Code)
 	}
 }

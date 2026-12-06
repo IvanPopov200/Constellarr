@@ -260,7 +260,7 @@ func publicRoute(method, path string) bool {
 	case http.MethodGet:
 		return path == "/api/v1/auth/status"
 	case http.MethodPost:
-		return path == "/api/v1/auth/setup" || path == "/api/v1/auth/login" || path == "/api/v1/auth/logout"
+		return path == "/api/v1/auth/setup" || path == "/api/v1/auth/login" || path == "/api/v1/auth/jellyfin" || path == "/api/v1/auth/logout"
 	}
 	return false
 }

@@ -32,6 +32,7 @@ export type Session = { user: AuthUser; permissions: string[] }
 export type AuthStatusResponse = {
   setupRequired: boolean
   authenticated: boolean
+  jellyfin: boolean
   session: Session | null
 }
 
@@ -220,6 +221,7 @@ export function decodeStatus(value: unknown): AuthStatusResponse {
   return {
     setupRequired,
     authenticated: flag(raw.authenticated) || hasUser,
+    jellyfin: flag(raw.jellyfin),
     session: hasUser ? sessionFromUser(raw.user) : null,
   }
 }
@@ -323,6 +325,7 @@ export const authApi = {
   status: (signal?: AbortSignal) => http('/auth/status', { signal }).then(decodeStatus),
   setup: (body: SetupInput) => http('/auth/setup', { method: 'POST', body }).then(decodeSession),
   login: (body: LoginInput) => http('/auth/login', { method: 'POST', body }).then(decodeSession),
+  jellyfinLogin: (body: LoginInput) => http('/auth/jellyfin', { method: 'POST', body }).then(decodeSession),
   logout: () => http('/auth/logout', { method: 'POST' }),
   me: (signal?: AbortSignal) => http('/auth/me', { signal }).then(decodeSession),
   changePassword: (body: PasswordChangeInput) => http('/auth/password', { method: 'PUT', body }),

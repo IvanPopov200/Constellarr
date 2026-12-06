@@ -26,8 +26,9 @@ export type AuthContextValue = {
   user: AuthUser | null
   permissions: string[]
   error: string
+  jellyfin: boolean
   can: (permission: string | string[], mode?: 'all' | 'any') => boolean
-  login: (input: LoginInput) => Promise<void>
+  login: (input: LoginInput, jellyfin?: boolean) => Promise<void>
   logout: (message?: string) => Promise<void>
   refresh: () => Promise<void>
   retry: () => void
@@ -49,6 +50,7 @@ function readable(cause: unknown) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ ...signedOut, status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const [jellyfin, setJellyfin] = useState(false)
 
   const clearSession = useCallback((error: string) => {
     clearAuthCache()
@@ -62,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .status(controller.signal)
       .then(result => {
         if (!active) return
+        setJellyfin(result.jellyfin)
         if (result.session) setState(sessionState(result.session))
         else if (result.setupRequired) setState({ ...signedOut, status: 'setup' })
         else setState(signedOut)
@@ -87,8 +90,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('constellarr:unauthorized', onUnauthorized)
   }, [clearSession])
 
-  const login = useCallback(async (input: LoginInput) => {
-    setState(sessionState(await authApi.login(input)))
+  const login = useCallback(async (input: LoginInput, viaJellyfin = false) => {
+    setState(sessionState(await (viaJellyfin ? authApi.jellyfinLogin(input) : authApi.login(input))))
   }, [])
 
   const completeSetup = useCallback(async (input: SetupInput) => {
@@ -131,6 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: state.user,
       permissions: state.permissions,
       error: state.error,
+      jellyfin,
       can,
       login,
       logout,
@@ -138,7 +142,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       retry,
       completeSetup,
     }),
-    [state.status, state.user, state.permissions, state.error, can, login, logout, refresh, retry, completeSetup],
+    [state.status, state.user, state.permissions, state.error, jellyfin, can, login, logout, refresh, retry, completeSetup],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

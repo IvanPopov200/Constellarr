@@ -17,6 +17,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/auth/status", s.handleStatus)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/jellyfin", s.handleJellyfinLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
 	mux.HandleFunc("PUT /api/v1/auth/password", s.handlePasswordChange)
@@ -49,11 +50,14 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// The first administrator is always a local account, so Jellyfin sign-in waits for setup.
+	_, jellyfin := s.jellyfin(r.Context())
 	response := struct {
 		SetupRequired bool  `json:"setupRequired"`
 		Authenticated bool  `json:"authenticated"`
+		Jellyfin      bool  `json:"jellyfin"`
 		User          *User `json:"user"`
-	}{SetupRequired: required}
+	}{SetupRequired: required, Jellyfin: jellyfin && !required}
 	if principal, ok := FromContext(r.Context()); ok {
 		response.Authenticated = true
 		user, err := s.userByID(r.Context(), s.pool, principal.UserID)
