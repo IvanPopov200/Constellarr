@@ -6,7 +6,7 @@ import { ensureMediaFixture, findTool, subtitleBin } from "./native.mjs";
 
 if (process.argv.includes("--test")) {
   const testEnvironment = { ...process.env };
-  for (const name of ['OMDB_URL', 'OMDB_API_KEY', 'OMDB_POSTER_URL', 'JELLYFIN_URL', 'JELLYFIN_API_KEY', 'IMPORT_WEBHOOK_URL']) {
+  for (const name of ['OMDB_URL', 'OMDB_API_KEY', 'OMDB_POSTER_URL', 'JELLYFIN_URL', 'JELLYFIN_API_KEY', 'JELLYFIN_PUBLIC_URL', 'IMPORT_WEBHOOK_URL']) {
     testEnvironment[name] = '';
   }
   const helper = testEnvironment.TEST_FFSUBSYNC_PATH || findTool("ffsubsync");

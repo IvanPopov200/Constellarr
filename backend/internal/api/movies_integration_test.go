@@ -30,7 +30,7 @@ import (
 
 func movieEnvironment(t *testing.T, downloadConfig downloads.Config) (*db.Pool, *downloads.Manager, *movies.Service, http.Handler) {
 	t.Helper()
-	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "IMPORT_WEBHOOK_URL"} {
+	for _, name := range []string{"OMDB_URL", "OMDB_API_KEY", "JELLYFIN_URL", "JELLYFIN_API_KEY", "JELLYFIN_PUBLIC_URL", "IMPORT_WEBHOOK_URL"} {
 		t.Setenv(name, "")
 	}
 	// TVmaze stays off so these fixtures exercise OMDb seasons without network access.

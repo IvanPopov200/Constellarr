@@ -72,6 +72,7 @@ func defaultConfig(directory string) Config {
 		MetadataAPIKey:      metadataKey,
 		JellyfinURL:         strings.TrimSpace(os.Getenv("JELLYFIN_URL")),
 		JellyfinAPIKey:      strings.TrimSpace(os.Getenv("JELLYFIN_API_KEY")),
+		JellyfinPublicURL:   strings.TrimSpace(os.Getenv("JELLYFIN_PUBLIC_URL")),
 		WebhookURL:          strings.TrimSpace(os.Getenv("IMPORT_WEBHOOK_URL")),
 	}
 }
@@ -1411,6 +1412,7 @@ func normalizeConfigInput(cfg Config) Config {
 	cfg.MinimumAvailability = strings.TrimSpace(cfg.MinimumAvailability)
 	cfg.MetadataURL = strings.TrimSpace(cfg.MetadataURL)
 	cfg.JellyfinURL = strings.TrimSpace(cfg.JellyfinURL)
+	cfg.JellyfinPublicURL = strings.TrimSpace(cfg.JellyfinPublicURL)
 	cfg.WebhookURL = strings.TrimSpace(cfg.WebhookURL)
 	cfg.MetadataPausedUntil = nil
 	return cfg

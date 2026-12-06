@@ -159,6 +159,15 @@ func (s *Service) Get(ctx context.Context, id string) (Series, error) {
 	return s.tvDecorateOne(ctx, series)
 }
 
+// JellyfinLink returns the series' page in the Jellyfin web client, or "" when Jellyfin does not have it.
+func (s *Service) JellyfinLink(ctx context.Context, id string) (string, error) {
+	series, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return s.Shared.JellyfinLink(ctx, "Series", map[string]string{"Imdb": series.Metadata.IMDbID})
+}
+
 func (s *Service) tvDecorateList(ctx context.Context, series []Series) ([]Series, error) {
 	cfg, profiles, acquisitions, err := s.tvDecorationInputs(ctx)
 	if err != nil {

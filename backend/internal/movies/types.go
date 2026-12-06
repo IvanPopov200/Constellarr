@@ -35,6 +35,7 @@ type Config struct {
 	JellyfinURL         string       `json:"jellyfinURL"`
 	JellyfinAPIKey      string       `json:"jellyfinAPIKey,omitempty"`
 	JellyfinConfigured  bool         `json:"jellyfinConfigured"`
+	JellyfinPublicURL   string       `json:"jellyfinPublicURL"`
 	WebhookURL          string       `json:"webhookURL"`
 }
 

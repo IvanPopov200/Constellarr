@@ -97,7 +97,7 @@ Saved connection settings live in SQLite and take precedence over environment
 defaults on restart. Keys and passwords are never returned by the API.
 Changing a metadata or Jellyfin server requires supplying its key again.
 Connections also configures OMDb metadata and poster access, optional Jellyfin
-refresh, and an import webhook. Storage & Paths manages movie, TV, and music root folders,
+refresh and Open in Jellyfin links, and an import webhook. Storage & Paths manages movie, TV, and music root folders,
 naming templates, and copy, move, or hardlink imports. Root paths refer to the
 server filesystem; mount NAS media folders into the app container before adding
 their paths. Music → Settings also provides its catalog and automation settings.

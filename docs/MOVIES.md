@@ -30,6 +30,8 @@ The implementation scope is:
   their "Download automatically". Watchlists saved before the split keep downloading, and
   a client that omits `autoDownload` gets the old meaning, where `monitor` also downloads.
 - Jellyfin library refresh, NFO sidecars, and webhook notifications after imports.
+- An Open in Jellyfin link on movie and series details, matched to Jellyfin items by
+  provider ID and built from the Jellyfin address users reach when it differs.
 
 Metadata and quality parsing are shared backend packages so TV, music, and subtitles
 can reuse their contracts. Importing and safe path handling belong to the shared

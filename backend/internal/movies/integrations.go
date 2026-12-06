@@ -2,6 +2,7 @@ package movies
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ const (
 	providerTimeout   = 10 * time.Second
 	webhookTimeout    = 5 * time.Second
 	maxWatchlistBytes = 1 << 20
+	maxJellyfinBytes  = 64 << 20
 )
 
 var watchlistIMDbPattern = regexp.MustCompile(`\btt\d{7,12}\b`)
@@ -35,6 +37,15 @@ func (s *Service) notifyImport(ctx context.Context, cfg Config, movie Movie, pat
 			_ = s.Store.Event(ctx, movie.ID, "webhook", sanitizeMessage(cfg, "Webhook failed: "+err.Error()))
 		}
 	}
+}
+
+// JellyfinLink returns the movie's page in the Jellyfin web client, or "" when Jellyfin does not have it.
+func (s *Service) JellyfinLink(ctx context.Context, id string) (string, error) {
+	movie, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return s.Store.JellyfinLink(ctx, "Movie", map[string]string{"Imdb": movie.Metadata.IMDbID})
 }
 
 // RefreshJellyfin asks Jellyfin for one library scan; it reports false when Jellyfin is not configured.
@@ -53,17 +64,55 @@ func (s *Service) RefreshJellyfin(ctx context.Context) (bool, error) {
 }
 
 func jellyfinRefresh(ctx context.Context, cfg Config) error {
-	return jellyfinRequest(ctx, cfg, http.MethodPost, "/Library/Refresh")
+	return jellyfinRequest(ctx, cfg, http.MethodPost, "/Library/Refresh", nil, nil)
 }
 
 func jellyfinCheck(ctx context.Context, cfg Config) error {
-	return jellyfinRequest(ctx, cfg, http.MethodGet, "/System/Info")
+	return jellyfinRequest(ctx, cfg, http.MethodGet, "/System/Info", nil, nil)
 }
 
-func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string) error {
+// JellyfinLink returns the Jellyfin web page of the item ("Movie" or "Series") sharing a provider ID, or "" when Jellyfin is not connected or lacks it.
+func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs map[string]string) (string, error) {
+	cfg, err := s.Config(ctx)
+	if errors.Is(err, ErrNotFound) || (err == nil && (cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "")) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	var page struct {
+		Items []struct {
+			ID          string            `json:"Id"`
+			ProviderIDs map[string]string `json:"ProviderIds"`
+		}
+	}
+	// Jellyfin ignores provider ID filters, so items are listed with their IDs and matched here.
+	query := url.Values{"Recursive": {"true"}, "IncludeItemTypes": {itemType}, "Fields": {"ProviderIds"}, "EnableImages": {"false"}, "EnableUserData": {"false"}}
+	if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Items", query, &page); err != nil {
+		return "", errors.New(sanitizeMessage(cfg, err.Error()))
+	}
+	for _, item := range page.Items {
+		for provider, id := range providerIDs {
+			if id != "" && item.ID != "" && strings.EqualFold(strings.TrimSpace(item.ProviderIDs[provider]), id) {
+				return joinURLPath(cmp.Or(cfg.JellyfinPublicURL, cfg.JellyfinURL), "/web/") + "#/details?id=" + url.QueryEscape(item.ID), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string, query url.Values, out any) error {
 	requestCtx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(requestCtx, method, joinURLPath(cfg.JellyfinURL, endpoint), nil)
+	target, err := url.Parse(joinURLPath(cfg.JellyfinURL, endpoint))
+	if err != nil {
+		return errors.New("Jellyfin URL is not usable")
+	}
+	values := target.Query()
+	for key, value := range query {
+		values[key] = value
+	}
+	target.RawQuery = values.Encode()
+	req, err := http.NewRequestWithContext(requestCtx, method, target.String(), nil)
 	if err != nil {
 		return errors.New("Jellyfin URL is not usable")
 	}
@@ -77,9 +126,11 @@ func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string) e
 		return errors.New("Jellyfin could not be reached")
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	switch {
 	case resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices:
+		if out != nil && json.NewDecoder(io.LimitReader(resp.Body, maxJellyfinBytes)).Decode(out) != nil {
+			return errors.New("Jellyfin returned an unreadable response")
+		}
 		return nil
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return errors.New("Jellyfin rejected the API key")

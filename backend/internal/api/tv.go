@@ -45,6 +45,14 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 		series, err := service.Get(r.Context(), id)
 		respond(w, http.StatusOK, series, err)
 	})
+	mux.HandleFunc("GET /api/v1/tv/{id}/jellyfin", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "series")
+		if !ok {
+			return
+		}
+		link, err := service.JellyfinLink(r.Context(), id)
+		respond(w, http.StatusOK, map[string]string{"url": link}, err)
+	})
 	mux.HandleFunc("POST /api/v1/tv", tvBody(http.StatusCreated, true, func(ctx context.Context, _ string, input tv.AddInput) (any, error) {
 		return service.Add(ctx, input)
 	}))

@@ -680,6 +680,7 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 	cfg.MinimumAvailability = strings.TrimSpace(cfg.MinimumAvailability)
 	cfg.MetadataURL = strings.TrimSpace(cfg.MetadataURL)
 	cfg.JellyfinURL = strings.TrimSpace(cfg.JellyfinURL)
+	cfg.JellyfinPublicURL = strings.TrimSpace(cfg.JellyfinPublicURL)
 	cfg.WebhookURL = strings.TrimSpace(cfg.WebhookURL)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -768,6 +769,9 @@ func validateConfig(cfg Config) error {
 		return err
 	}
 	if err := validateHTTPURL("Jellyfin", cfg.JellyfinURL, true); err != nil {
+		return err
+	}
+	if err := validateHTTPURL("Jellyfin public", cfg.JellyfinPublicURL, false); err != nil {
 		return err
 	}
 	if err := validateHTTPURL("webhook", cfg.WebhookURL, true); err != nil {

@@ -30,6 +30,14 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		movie, err := service.Get(r.Context(), id)
 		respond(w, http.StatusOK, movie, err)
 	})
+	mux.HandleFunc("GET /api/v1/movies/{id}/jellyfin", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "movie")
+		if !ok {
+			return
+		}
+		link, err := service.JellyfinLink(r.Context(), id)
+		respond(w, http.StatusOK, map[string]string{"url": link}, err)
+	})
 	mux.HandleFunc("GET /api/v1/movies", func(w http.ResponseWriter, r *http.Request) {
 		list, err := service.List(r.Context())
 		respond(w, http.StatusOK, list, err)
