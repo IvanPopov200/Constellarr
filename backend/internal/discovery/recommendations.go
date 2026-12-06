@@ -452,6 +452,27 @@ func (s *Service) Accept(ctx context.Context, actor string, perms Permissions, i
 	if !candidate.Verified || candidate.ProviderID == "" {
 		return AcceptResult{}, fmt.Errorf("%w: this candidate is not confirmed by a metadata provider", ErrInvalid)
 	}
+	result, err := s.acquire(ctx, actor, perms, CreateInput{
+		MediaType: candidate.MediaType, Provider: candidate.Provider, ProviderID: candidate.ProviderID,
+		Title: candidate.Title, Year: candidate.Year, Poster: candidate.Poster, Message: input.Message,
+	}, input)
+	if err != nil {
+		return AcceptResult{}, err
+	}
+	rec.Candidates[index].Accepted = true
+	if err := s.markRecommendationAccepted(ctx, rec, result.Action, acceptedID(result)); err != nil {
+		return AcceptResult{}, err
+	}
+	updated, err := s.Recommendation(ctx, actor, id)
+	if err != nil {
+		return AcceptResult{}, err
+	}
+	result.Recommendation = updated
+	return result, nil
+}
+
+// acquire requests an item or, for library writers, adds it directly; input carries the action and approver choices.
+func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, item CreateInput, input AcceptInput) (AcceptResult, error) {
 	action := strings.ToLower(strings.TrimSpace(input.Action))
 	if action == "" {
 		action = "request"
@@ -462,10 +483,7 @@ func (s *Service) Accept(ctx context.Context, actor string, perms Permissions, i
 		if !perms.RequestsWrite {
 			return AcceptResult{}, fmt.Errorf("%w: requesting media needs the requests.write permission", ErrForbidden)
 		}
-		request, _, err := s.Create(ctx, actor, CreateInput{
-			MediaType: candidate.MediaType, Provider: candidate.Provider, ProviderID: candidate.ProviderID,
-			Title: candidate.Title, Year: candidate.Year, Poster: candidate.Poster, Message: input.Message,
-		})
+		request, _, err := s.Create(ctx, actor, item)
 		if err != nil {
 			return AcceptResult{}, err
 		}
@@ -475,8 +493,8 @@ func (s *Service) Accept(ctx context.Context, actor string, perms Permissions, i
 		if !perms.LibraryWrite {
 			return AcceptResult{}, fmt.Errorf("%w: adding to the library needs the library.write permission", ErrForbidden)
 		}
-		if !s.typeAvailable(candidate.MediaType) {
-			return AcceptResult{}, fmt.Errorf("%w: %s is not configured on this server", ErrNotConfigured, candidate.MediaType)
+		if !s.typeAvailable(item.MediaType) {
+			return AcceptResult{}, fmt.Errorf("%w: %s is not configured on this server", ErrNotConfigured, item.MediaType)
 		}
 		state, err := s.approvalState(ApproveInput{
 			ProfileID: input.ProfileID, RootID: input.RootID, Monitored: input.Monitored, MonitorMode: input.MonitorMode,
@@ -484,30 +502,20 @@ func (s *Service) Accept(ctx context.Context, actor string, perms Permissions, i
 		if err != nil {
 			return AcceptResult{}, err
 		}
-		if err := s.validateEdits(ctx, candidate.MediaType, state); err != nil {
+		if err := s.validateEdits(ctx, item.MediaType, state); err != nil {
 			return AcceptResult{}, err
 		}
 		libraryID, err := s.addToLibrary(ctx, Request{
-			MediaType: candidate.MediaType, ProviderID: candidate.ProviderID, Title: candidate.Title,
-			Year: candidate.Year, Poster: candidate.Poster,
+			MediaType: item.MediaType, ProviderID: item.ProviderID, Title: item.Title, Year: item.Year, Poster: item.Poster,
 		}, state)
 		if err != nil {
 			return AcceptResult{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
 		}
 		result.LibraryID = libraryID
-		s.queueDomainSync(candidate.MediaType)
+		s.queueDomainSync(item.MediaType)
 	default:
 		return AcceptResult{}, fmt.Errorf("%w: action must be request or add", ErrInvalid)
 	}
-	rec.Candidates[index].Accepted = true
-	if err := s.markRecommendationAccepted(ctx, rec, action, acceptedID(result)); err != nil {
-		return AcceptResult{}, err
-	}
-	updated, err := s.Recommendation(ctx, actor, id)
-	if err != nil {
-		return AcceptResult{}, err
-	}
-	result.Recommendation = updated
 	return result, nil
 }
 

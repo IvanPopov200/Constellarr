@@ -165,6 +165,8 @@ var routeRules = []routeRule{
 		"/api/v1/movies/{id}/history",
 		"/api/v1/movies/{id}/jellyfin",
 		"/api/v1/movie-poster",
+		"/api/v1/tmdb-image/{size}/{file}",
+		"/api/v1/explore",
 		"/api/v1/tv",
 		"/api/v1/tv/discover",
 		"/api/v1/tv/history",
@@ -192,6 +194,7 @@ var routeRules = []routeRule{
 		"/api/v1/recommendations/{id}",
 	}},
 	{permission: PermLibraryRead, methods: []string{http.MethodPost}, patterns: []string{
+		"/api/v1/explore",
 		"/api/v1/recommendations",
 		"/api/v1/recommendations/{id}/accept",
 	}},

@@ -316,6 +316,8 @@ type omdbFixture struct {
 	healthy bool
 	hang    bool
 	keys    []string
+	// tmdb answers /tmdb/3/ like the metadata proxy when set.
+	tmdb http.HandlerFunc
 }
 
 type omdbEntry struct {
@@ -338,7 +340,7 @@ func newOMDbFixture(t *testing.T) *omdbFixture {
 	fixture := &omdbFixture{healthy: true}
 	fixture.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fixture.mu.Lock()
-		healthy, hang := fixture.healthy, fixture.hang
+		healthy, hang, tmdb := fixture.healthy, fixture.hang, fixture.tmdb
 		if key := r.URL.Query().Get("apikey"); key != "" {
 			fixture.keys = append(fixture.keys, key)
 		}
@@ -352,6 +354,10 @@ func newOMDbFixture(t *testing.T) *omdbFixture {
 		}
 		if !healthy {
 			http.Error(w, "metadata unavailable", http.StatusInternalServerError)
+			return
+		}
+		if tmdb != nil && strings.HasPrefix(r.URL.Path, "/tmdb/3/") {
+			tmdb(w, r)
 			return
 		}
 		query := r.URL.Query()

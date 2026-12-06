@@ -23,6 +23,7 @@ func (s *Service) Start(ctx context.Context) {
 		s.cancel = cancel
 		s.runCtx = runCtx
 		s.cancelMu.Unlock()
+		s.workers.Go(func() { s.runExplore(runCtx) })
 		s.workers.Go(func() {
 			ticker := time.NewTicker(syncInterval)
 			defer ticker.Stop()

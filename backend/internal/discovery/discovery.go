@@ -30,6 +30,7 @@ type Service struct {
 	userNameFn UserName
 	now        func() time.Time
 
+	explore exploreRegions
 	syncMu  sync.Mutex
 	queueMu sync.Mutex
 
@@ -106,5 +107,6 @@ func New(ctx context.Context, pool *db.Pool, movieService *movies.Service, tvSer
 		notifyFn:   opts.Notify,
 		userNameFn: opts.UserName,
 		now:        now,
+		explore:    exploreRegions{wake: make(chan struct{}, 1)},
 	}, nil
 }

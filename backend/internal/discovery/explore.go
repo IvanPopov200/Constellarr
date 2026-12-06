@@ -1,0 +1,357 @@
+package discovery
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
+)
+
+const exploreRefreshInterval = 2 * time.Hour
+
+var regionPattern = regexp.MustCompile(`^[A-Z]{2}$`)
+
+type ExploreCard struct {
+	MediaType     string  `json:"mediaType"`
+	TMDBID        int     `json:"tmdbId"`
+	IMDbID        string  `json:"imdbId,omitempty"`
+	Title         string  `json:"title"`
+	Year          int     `json:"year,omitempty"`
+	Overview      string  `json:"overview"`
+	Poster        string  `json:"poster"`
+	Backdrop      string  `json:"backdrop"`
+	Rating        float64 `json:"rating"`
+	LibraryID     string  `json:"libraryId,omitempty"`
+	LibraryStatus string  `json:"libraryStatus,omitempty"`
+	Progress      *int    `json:"progress,omitempty"`
+	RequestID     string  `json:"requestId,omitempty"`
+	RequestStatus string  `json:"requestStatus,omitempty"`
+}
+
+type ExploreRow struct {
+	ID    string        `json:"id"`
+	Title string        `json:"title"`
+	Cards []ExploreCard `json:"cards"`
+}
+
+type Explore struct {
+	Rows        []ExploreRow `json:"rows"`
+	Region      string       `json:"region"`
+	Permissions Permissions  `json:"permissions"`
+}
+
+type ExploreInput struct {
+	MediaType string `json:"mediaType"`
+	TMDBID    int    `json:"tmdbId"`
+	Action    string `json:"action"`
+}
+
+type exploreList struct {
+	path  string
+	query url.Values
+}
+
+type exploreRow struct {
+	id, title string
+	lists     []exploreList
+}
+
+// streamingServices lists TMDB watch-provider IDs per service; a service has several IDs across plans and regions.
+var streamingServices = []struct{ slug, name, ids string }{
+	{"netflix", "Netflix", "8"}, {"prime-video", "Prime Video", "9|119"}, {"disney-plus", "Disney+", "337"},
+	{"max", "HBO Max", "1899|384"}, {"apple-tv", "Apple TV+", "350"}, {"hulu", "Hulu", "15"},
+	{"paramount-plus", "Paramount+", "531|2303|2616"}, {"peacock", "Peacock", "386|387"},
+}
+
+func exploreRows(region string) []exploreRow {
+	regional := url.Values{"region": {region}}
+	rows := []exploreRow{
+		{"trending-week", "Trending this week", []exploreList{{"trending/all/week", nil}}},
+		{"trending-day", "Trending today", []exploreList{{"trending/all/day", nil}}},
+		{"popular-movies", "Popular movies", []exploreList{{"movie/popular", regional}}},
+		{"popular-tv", "Popular TV", []exploreList{{"tv/popular", nil}}},
+	}
+	for _, service := range streamingServices {
+		query := url.Values{"with_watch_providers": {service.ids}, "watch_region": {region}, "sort_by": {"popularity.desc"}}
+		rows = append(rows, exploreRow{service.slug, "Top on " + service.name, []exploreList{{"discover/movie", query}, {"discover/tv", query}}})
+	}
+	return append(rows, exploreRow{"upcoming", "Upcoming movies", []exploreList{{"movie/upcoming", regional}}})
+}
+
+func listMedia(path string) string {
+	if strings.HasPrefix(path, "tv/") || strings.HasSuffix(path, "/tv") {
+		return MediaTV
+	}
+	if strings.HasPrefix(path, "trending/") {
+		return ""
+	}
+	return MediaMovie
+}
+
+type exploreRegions struct {
+	mu      sync.Mutex
+	regions map[string]bool
+	wake    chan struct{}
+}
+
+func (s *Service) exploreRegion(region string) string {
+	region = strings.ToUpper(strings.TrimSpace(region))
+	if !regionPattern.MatchString(region) {
+		region = "US"
+	}
+	s.explore.mu.Lock()
+	known := s.explore.regions[region]
+	if s.explore.regions == nil {
+		s.explore.regions = map[string]bool{}
+	}
+	s.explore.regions[region] = true
+	s.explore.mu.Unlock()
+	if !known {
+		s.wakeExplore()
+	}
+	return region
+}
+
+func (s *Service) wakeExplore() {
+	select {
+	case s.explore.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Explore answers from cached TMDB lists so the page never waits on TMDB; only a list never fetched is read live.
+func (s *Service) Explore(ctx context.Context, actor string, perms Permissions, region string) (Explore, error) {
+	client, err := s.movies.TMDB(ctx)
+	if err != nil {
+		return Explore{}, err
+	}
+	region = s.exploreRegion(region)
+	definitions := exploreRows(region)
+	rows := make([]ExploreRow, len(definitions))
+	failures := make([]error, len(definitions))
+	var wg sync.WaitGroup
+	for i, definition := range definitions {
+		wg.Go(func() { rows[i], failures[i] = s.exploreRow(ctx, client, definition) })
+	}
+	wg.Wait()
+	view := Explore{Rows: []ExploreRow{}, Region: region, Permissions: perms}
+	for _, row := range rows {
+		if len(row.Cards) > 0 {
+			view.Rows = append(view.Rows, row)
+		}
+	}
+	if len(view.Rows) == 0 {
+		if err := errors.Join(failures...); err != nil {
+			return Explore{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
+		}
+	}
+	missing := false
+	mark := s.exploreState(ctx, actor)
+	for i := range view.Rows {
+		for j := range view.Rows[i].Cards {
+			card := &view.Rows[i].Cards[j]
+			if details, err := client.Offline().Lookup(ctx, card.MediaType, card.TMDBID); err == nil {
+				card.IMDbID = details.IMDbID
+			} else {
+				missing = true
+			}
+			mark(card)
+		}
+	}
+	if missing {
+		s.wakeExplore()
+	}
+	return view, nil
+}
+
+func (s *Service) exploreRow(ctx context.Context, client *metadata.TMDB, definition exploreRow) (ExploreRow, error) {
+	lists := make([][]metadata.TMDBTitle, len(definition.lists))
+	var failure error
+	for i, list := range definition.lists {
+		titles, err := client.Offline().List(ctx, list.path, list.query)
+		if err != nil {
+			titles, err = client.List(ctx, list.path, list.query)
+		}
+		if err != nil {
+			failure = err
+		}
+		for j := range titles {
+			titles[j].MediaType = cmp.Or(titles[j].MediaType, listMedia(list.path))
+		}
+		lists[i] = titles
+	}
+	row := ExploreRow{ID: definition.id, Title: definition.title, Cards: []ExploreCard{}}
+	seen := map[string]bool{}
+	for i := 0; i < 20 && len(row.Cards) < 20; i++ {
+		for _, titles := range lists {
+			if i >= len(titles) || (titles[i].MediaType != MediaMovie && titles[i].MediaType != MediaTV) {
+				continue
+			}
+			card := exploreCard(titles[i])
+			if key := card.MediaType + strconv.Itoa(card.TMDBID); !seen[key] {
+				seen[key] = true
+				row.Cards = append(row.Cards, card)
+			}
+		}
+	}
+	return row, failure
+}
+
+func exploreCard(title metadata.TMDBTitle) ExploreCard {
+	date := cmp.Or(title.ReleaseDate, title.FirstAirDate)
+	year := 0
+	if len(date) >= 4 {
+		year, _ = strconv.Atoi(date[:4])
+	}
+	return ExploreCard{
+		MediaType: title.MediaType, TMDBID: title.ID, Title: cmp.Or(title.Title, title.Name), Year: year,
+		Overview: title.Overview, Rating: title.VoteAverage,
+		Poster: metadata.TMDBImageLink("w342", title.PosterPath), Backdrop: metadata.TMDBImageLink("w780", title.BackdropPath),
+	}
+}
+
+// exploreState returns a marker for cards already in the library, downloading, or requested by this user.
+func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreCard) {
+	type entry struct {
+		id, status string
+		progress   *int
+	}
+	library := map[string]entry{}
+	if list, err := s.movies.List(ctx); err == nil {
+		for _, movie := range list {
+			library[MediaMovie+movie.Metadata.IMDbID] = entry{movie.ID, movie.Status, movie.Progress}
+		}
+	}
+	if list, err := s.tv.List(ctx); err == nil {
+		for _, series := range list {
+			library[MediaTV+series.Metadata.IMDbID] = entry{series.ID, series.Status, nil}
+		}
+	}
+	requests := map[string][2]string{}
+	rows, err := s.pool.Query(ctx, `SELECT id, media_type, provider_id, status FROM discovery_requests
+		WHERE user_id = ?1 AND status IN ('pending', 'approving', 'approved')`, actor)
+	if err == nil {
+		for rows.Next() {
+			var id, mediaType, providerID, status string
+			if rows.Scan(&id, &mediaType, &providerID, &status) == nil {
+				requests[mediaType+providerID] = [2]string{id, status}
+			}
+		}
+		rows.Close()
+	}
+	return func(card *ExploreCard) {
+		key := card.MediaType + card.IMDbID
+		if item, ok := library[key]; ok && card.IMDbID != "" {
+			card.LibraryID, card.LibraryStatus, card.Progress = item.id, item.status, item.progress
+		}
+		if request, ok := requests[key]; ok && card.IMDbID != "" {
+			card.RequestID, card.RequestStatus = request[0], request[1]
+		}
+	}
+}
+
+// ExploreAcquire requests or adds one Explore title, resolving its IMDb ID through TMDB first.
+func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permissions, input ExploreInput) (ExploreCard, error) {
+	if input.MediaType != MediaMovie && input.MediaType != MediaTV || input.TMDBID <= 0 {
+		return ExploreCard{}, fmt.Errorf("%w: choose a movie or TV title from Explore", ErrInvalid)
+	}
+	client, err := s.movies.TMDB(ctx)
+	if err != nil {
+		return ExploreCard{}, err
+	}
+	details, err := client.Lookup(ctx, input.MediaType, input.TMDBID)
+	if err != nil {
+		return ExploreCard{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
+	}
+	if details.IMDbID == "" {
+		return ExploreCard{}, fmt.Errorf("%w: TMDB does not list an IMDb ID for this title yet, so it cannot be added", ErrInvalid)
+	}
+	card := exploreCard(details.TMDBTitle)
+	card.IMDbID = details.IMDbID
+	_, err = s.acquire(ctx, actor, perms, CreateInput{
+		MediaType: card.MediaType, Provider: "omdb", ProviderID: card.IMDbID, Title: card.Title, Year: card.Year, Poster: card.Poster,
+	}, AcceptInput{Action: input.Action})
+	if err != nil {
+		return ExploreCard{}, err
+	}
+	s.exploreState(ctx, actor)(&card)
+	return card, nil
+}
+
+// refreshExplore renews cached lists for every region viewed since startup, resolves IMDb IDs, and prunes old TMDB data.
+func (s *Service) refreshExplore(ctx context.Context, fresh bool) {
+	client, err := s.movies.TMDB(ctx)
+	if err == nil {
+		s.explore.mu.Lock()
+		regions := make([]string, 0, len(s.explore.regions))
+		for region := range s.explore.regions {
+			regions = append(regions, region)
+		}
+		s.explore.mu.Unlock()
+		lists := client
+		if fresh {
+			lists = client.Fresh()
+		}
+		for _, region := range regions {
+			for _, definition := range exploreRows(region) {
+				row, _ := s.exploreRow(ctx, lists, definition)
+				for _, card := range row.Cards {
+					if _, err := client.Lookup(ctx, card.MediaType, card.TMDBID); err != nil && ctx.Err() != nil {
+						return
+					}
+				}
+			}
+		}
+	}
+	if err := metadata.PruneTMDB(ctx, s.pool, filepath.Join(s.movies.Downloads.Config().Directory, "posters")); err != nil && ctx.Err() == nil {
+		slog.Warn("old TMDB data could not be pruned", "error", err)
+	}
+}
+
+func (s *Service) runExplore(ctx context.Context) {
+	ticker := time.NewTicker(exploreRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.refreshExplore(ctx, true)
+		case <-s.explore.wake:
+			s.refreshExplore(ctx, false)
+		}
+	}
+}
+
+func (s *Service) handleExplore(w http.ResponseWriter, r *http.Request) {
+	actor, canApprove, ok := s.caller(w, r)
+	if !ok {
+		return
+	}
+	view, err := s.Explore(r.Context(), actor, s.permissions(r, canApprove), r.URL.Query().Get("region"))
+	s.respond(w, http.StatusOK, view, err)
+}
+
+func (s *Service) handleExploreAcquire(w http.ResponseWriter, r *http.Request) {
+	actor, canApprove, ok := s.caller(w, r)
+	if !ok {
+		return
+	}
+	var input ExploreInput
+	if !decodeBody(w, r, &input, true, "Explore") {
+		return
+	}
+	card, err := s.ExploreAcquire(r.Context(), actor, s.permissions(r, canApprove), input)
+	s.respond(w, http.StatusOK, card, err)
+}
