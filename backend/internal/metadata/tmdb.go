@@ -55,6 +55,7 @@ type TMDBTitle struct {
 	PosterPath   string  `json:"poster_path"`
 	BackdropPath string  `json:"backdrop_path"`
 	VoteAverage  float64 `json:"vote_average"`
+	VoteCount    int     `json:"vote_count"`
 	Character    string  `json:"character,omitempty"`
 	Job          string  `json:"job,omitempty"`
 }

@@ -167,6 +167,7 @@ var routeRules = []routeRule{
 		"/api/v1/movie-poster",
 		"/api/v1/tmdb-image/{size}/{file}",
 		"/api/v1/explore",
+		"/api/v1/explore/title",
 		"/api/v1/tv",
 		"/api/v1/tv/discover",
 		"/api/v1/tv/history",
