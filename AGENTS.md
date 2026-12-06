@@ -45,6 +45,11 @@ restarts, and explain failures clearly. Preserve existing media during migration
   durable progress is available on the remote.
 - When the work is complete and relevant checks pass, merge the branch into the
   latest `main` and push `main` to the remote.
+- Tasks live as issues in the private `IvanPopov200/Constellarr-backlog` repository.
+  When asked to work the backlog, take the oldest open `ready` issue unless one is named.
+  If a decision is needed that the issue and this file do not settle, comment the question,
+  swap `ready` for `needs-input`, and move to the next issue. After merging, close the
+  issue with a comment linking the change.
 - Keep temporary plans, checklists, scratch notes, and status logs untracked. Never
   merge `PLAN.md`, `CHECKLIST.md`, or similar throwaway files into `main`; keep only
   lasting project documentation in the repository.
