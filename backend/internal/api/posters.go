@@ -70,6 +70,39 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 	})
 }
 
+// registerTMDBImages serves TMDB artwork from the local poster cache, downloading it from TMDB's CDN on first use.
+func registerTMDBImages(mux *http.ServeMux, service *movies.Service) {
+	mux.HandleFunc("GET /api/v1/tmdb-image/{size}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		source, name, ok := metadata.TMDBImageSource(r.PathValue("size"), r.PathValue("file"))
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid TMDB image"})
+			return
+		}
+		cache := filepath.Join(service.Downloads.Config().Directory, "posters")
+		if err := os.MkdirAll(cache, 0o700); err != nil {
+			posterError(w)
+			return
+		}
+		root, err := os.OpenRoot(cache)
+		if err != nil {
+			posterError(w)
+			return
+		}
+		defer root.Close()
+		if _, err := root.Stat(name); err != nil && !cachePoster(r, root, name, source) {
+			posterError(w)
+			return
+		}
+		file, err := root.Open(name)
+		if err != nil {
+			posterError(w)
+			return
+		}
+		defer file.Close()
+		servePoster(w, r, root, file, name)
+	})
+}
+
 func officialMetadataOrigin(raw string) bool {
 	if raw == "" {
 		return true

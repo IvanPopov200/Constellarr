@@ -259,6 +259,13 @@ func (s *Service) TestConnections(ctx context.Context) (ConnectionTests, error) 
 			tests.Metadata.OK = true
 		}
 	}
+	if client, err := s.TMDB(ctx); err != nil {
+		tests.TMDB.Error = sanitizeMessage(cfg, err.Error())
+	} else if err := client.Test(ctx); err != nil {
+		tests.TMDB.Error = sanitizeMessage(cfg, err.Error())
+	} else {
+		tests.TMDB.OK = true
+	}
 	if cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "" {
 		tests.Jellyfin.Error = "Jellyfin URL and API key are not configured"
 	} else if err := jellyfinCheck(ctx, cfg); err != nil {
@@ -397,7 +404,7 @@ func parseWatchlistIDs(body []byte) ([]string, error) {
 
 func sanitizeMessage(cfg Config, message string) string {
 	message = strings.TrimSpace(message)
-	for _, secret := range []string{cfg.MetadataAPIKey, cfg.JellyfinAPIKey} {
+	for _, secret := range []string{cfg.MetadataAPIKey, cfg.TMDBAPIKey, cfg.JellyfinAPIKey} {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[redacted]")
 		}

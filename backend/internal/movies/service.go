@@ -70,6 +70,7 @@ func defaultConfig(directory string) Config {
 		RetryFailed:         true,
 		MetadataURL:         envValue("OMDB_URL", metadataURL),
 		MetadataAPIKey:      metadataKey,
+		TMDBAPIKey:          strings.TrimSpace(os.Getenv("TMDB_API_KEY")),
 		JellyfinURL:         strings.TrimSpace(os.Getenv("JELLYFIN_URL")),
 		JellyfinAPIKey:      strings.TrimSpace(os.Getenv("JELLYFIN_API_KEY")),
 		JellyfinPublicURL:   strings.TrimSpace(os.Getenv("JELLYFIN_PUBLIC_URL")),
@@ -338,6 +339,19 @@ func (s *Service) requireProfile(ctx context.Context, movie Movie) (quality.Prof
 		return s.chooseProfile(ctx, "")
 	}
 	return s.requireProfileByID(ctx, movie.ProfileID)
+}
+
+// TMDB returns a client for the saved settings: a personal key calls TMDB directly, otherwise requests go through the metadata proxy.
+func (s *Service) TMDB(ctx context.Context) (*metadata.TMDB, error) {
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	base, ok := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	if !ok {
+		return nil, fmt.Errorf("%w: TMDB needs the Constellarr metadata proxy or a personal TMDB key in Settings › Connections", ErrNotConfigured)
+	}
+	return metadata.NewTMDB(s.Store.pool, base, cfg.TMDBAPIKey)
 }
 
 func (s *Service) metadataConfigured(cfg Config) bool {
@@ -1375,7 +1389,10 @@ func configView(cfg Config) Config {
 	if until := metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey); metadataConfigured && !until.IsZero() {
 		cfg.MetadataPausedUntil = &until
 	}
+	_, cfg.TMDBConfigured = metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	cfg.TMDBKeyConfigured = cfg.TMDBAPIKey != ""
 	cfg.MetadataAPIKey = ""
+	cfg.TMDBAPIKey = ""
 	cfg.JellyfinAPIKey = ""
 	cfg.MetadataConfigured = metadataConfigured
 	cfg.JellyfinConfigured = jellyfinConfigured

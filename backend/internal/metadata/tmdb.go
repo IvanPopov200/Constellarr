@@ -1,0 +1,391 @@
+package metadata
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+)
+
+const (
+	TMDBAPIURL   = "https://api.themoviedb.org/3"
+	TMDBImageURL = "https://image.tmdb.org/t/p/"
+	// TMDBMaxAge bounds how long any TMDB answer or image may be kept, per TMDB's API terms.
+	TMDBMaxAge      = 180 * 24 * time.Hour
+	TMDBListTTL     = 3 * time.Hour
+	tmdbDetailTTL   = 2 * 24 * time.Hour
+	tmdbIdentityTTL = 30 * 24 * time.Hour
+	tmdbImagePrefix = "tmdb-"
+	tmdbAppends     = "videos,credits,images,recommendations,similar,keywords,external_ids"
+)
+
+var (
+	tmdbImageFile  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}\.(jpg|png)$`)
+	tmdbImageSizes = map[string]bool{"w92": true, "w154": true, "w185": true, "w300": true, "w342": true, "w500": true, "w780": true, "w1280": true, "original": true}
+)
+
+// TMDB reads TMDB through the metadata proxy or with a personal key, keeping answers in SQLite so pages survive outages.
+type TMDB struct {
+	base    *url.URL
+	key     string
+	pool    *db.Pool
+	http    *http.Client
+	fresh   bool
+	offline bool
+}
+
+type TMDBTitle struct {
+	ID           int     `json:"id"`
+	MediaType    string  `json:"media_type,omitempty"`
+	Title        string  `json:"title,omitempty"`
+	Name         string  `json:"name,omitempty"`
+	ReleaseDate  string  `json:"release_date,omitempty"`
+	FirstAirDate string  `json:"first_air_date,omitempty"`
+	Overview     string  `json:"overview"`
+	PosterPath   string  `json:"poster_path"`
+	BackdropPath string  `json:"backdrop_path"`
+	VoteAverage  float64 `json:"vote_average"`
+	Character    string  `json:"character,omitempty"`
+	Job          string  `json:"job,omitempty"`
+}
+
+type TMDBPage struct {
+	Results []TMDBTitle `json:"results"`
+}
+
+type TMDBNamed struct {
+	ID           int    `json:"id"`
+	Name         string `json:"name"`
+	PosterPath   string `json:"poster_path,omitempty"`
+	BackdropPath string `json:"backdrop_path,omitempty"`
+}
+
+type TMDBVideo struct {
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Site     string `json:"site"`
+	Type     string `json:"type"`
+	Official bool   `json:"official"`
+}
+
+type TMDBCredit struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Character   string `json:"character,omitempty"`
+	Job         string `json:"job,omitempty"`
+	Department  string `json:"department,omitempty"`
+	ProfilePath string `json:"profile_path"`
+}
+
+type TMDBImage struct {
+	FilePath string `json:"file_path"`
+	Language string `json:"iso_639_1"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+}
+
+// TMDBDetails is a movie or series with the appended trailers, credits, artwork, and related titles.
+type TMDBDetails struct {
+	TMDBTitle
+	IMDbID         string      `json:"imdb_id"`
+	Tagline        string      `json:"tagline"`
+	Runtime        int         `json:"runtime"`
+	EpisodeRunTime []int       `json:"episode_run_time"`
+	Genres         []TMDBNamed `json:"genres"`
+	Companies      []TMDBNamed `json:"production_companies"`
+	Networks       []TMDBNamed `json:"networks"`
+	Collection     *TMDBNamed  `json:"belongs_to_collection"`
+	ExternalIDs    struct {
+		IMDbID string `json:"imdb_id"`
+	} `json:"external_ids"`
+	Videos  struct{ Results []TMDBVideo } `json:"videos"`
+	Credits struct {
+		Cast []TMDBCredit `json:"cast"`
+		Crew []TMDBCredit `json:"crew"`
+	} `json:"credits"`
+	Images struct {
+		Logos     []TMDBImage `json:"logos"`
+		Backdrops []TMDBImage `json:"backdrops"`
+		Posters   []TMDBImage `json:"posters"`
+	} `json:"images"`
+	Recommendations TMDBPage `json:"recommendations"`
+	Similar         TMDBPage `json:"similar"`
+	// Movies list keywords under keywords, series under results.
+	Keywords struct {
+		Keywords []TMDBNamed `json:"keywords"`
+		Results  []TMDBNamed `json:"results"`
+	} `json:"keywords"`
+}
+
+type TMDBCollection struct {
+	TMDBNamed
+	Overview string      `json:"overview"`
+	Parts    []TMDBTitle `json:"parts"`
+}
+
+type TMDBPerson struct {
+	ID          int    `json:"id"`
+	Name        string `json:"name"`
+	Biography   string `json:"biography"`
+	ProfilePath string `json:"profile_path"`
+	Department  string `json:"known_for_department"`
+	Credits     struct {
+		Cast []TMDBTitle `json:"cast"`
+		Crew []TMDBTitle `json:"crew"`
+	} `json:"combined_credits"`
+}
+
+// TMDBSource picks the API base: TMDB itself with a personal key, otherwise the metadata proxy that serves OMDb.
+func TMDBSource(omdbURL, personalKey string) (string, bool) {
+	if strings.TrimSpace(personalKey) != "" {
+		return TMDBAPIURL, true
+	}
+	proxy := strings.TrimSpace(omdbURL)
+	if officialOMDb(proxy) {
+		proxy = strings.TrimSpace(os.Getenv("OMDB_PROXY_URL"))
+	}
+	if proxy == "" || officialOMDb(proxy) {
+		return "", false
+	}
+	return strings.TrimSuffix(proxy, "/") + "/tmdb/3", true
+}
+
+func officialOMDb(raw string) bool {
+	parsed, err := url.Parse(raw)
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	return raw == "" || err != nil || host == "omdbapi.com" || strings.HasSuffix(host, ".omdbapi.com")
+}
+
+func NewTMDB(pool *db.Pool, baseURL, key string) (*TMDB, error) {
+	base, err := parseBaseURL(baseURL, TMDBAPIURL)
+	if err != nil {
+		return nil, err
+	}
+	if pool == nil {
+		return nil, errors.New("metadata: the TMDB cache needs a database")
+	}
+	base.Path = strings.TrimSuffix(base.Path, "/") + "/"
+	client := &http.Client{Timeout: requestTimeout, CheckRedirect: sameOrigin(base)}
+	key = strings.TrimSpace(key)
+	// Read access tokens are JWTs and go in a header; v3 keys go in the query.
+	if strings.Count(key, ".") == 2 {
+		client.Transport = bearer(key)
+		key = ""
+	}
+	return &TMDB{base: base, key: key, pool: pool, http: client}, nil
+}
+
+type bearer string
+
+func (token bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(token))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Fresh returns a client that asks TMDB again even when a cached answer is still current.
+func (c *TMDB) Fresh() *TMDB {
+	fresh := *c
+	fresh.fresh, fresh.offline = true, false
+	return &fresh
+}
+
+// Offline returns a client that answers only from the cache, so page loads never wait on TMDB.
+func (c *TMDB) Offline() *TMDB {
+	offline := *c
+	offline.fresh, offline.offline = false, true
+	return &offline
+}
+
+// List reads the first page of a TMDB list such as trending/all/week, movie/popular, or discover/tv.
+func (c *TMDB) List(ctx context.Context, path string, query url.Values) ([]TMDBTitle, error) {
+	var page TMDBPage
+	err := c.get(ctx, "list", path, query, TMDBListTTL, &page)
+	return page.Results, err
+}
+
+// Details reads a movie or series ("movie" or "tv") with trailers, credits, images, keywords, and related titles.
+func (c *TMDB) Details(ctx context.Context, mediaType string, id int) (TMDBDetails, error) {
+	query := url.Values{"append_to_response": {tmdbAppends}, "include_image_language": {"en,null"}}
+	return c.details(ctx, "details", mediaType, id, query, tmdbDetailTTL)
+}
+
+// Lookup reads a movie or series without extras, mainly to resolve the IMDb ID the library and requests use.
+func (c *TMDB) Lookup(ctx context.Context, mediaType string, id int) (TMDBDetails, error) {
+	query := url.Values{}
+	if tmdbKind(mediaType) == "tv" {
+		query.Set("append_to_response", "external_ids")
+	}
+	return c.details(ctx, "lookup", mediaType, id, query, tmdbIdentityTTL)
+}
+
+func (c *TMDB) details(ctx context.Context, op, mediaType string, id int, query url.Values, ttl time.Duration) (TMDBDetails, error) {
+	var details TMDBDetails
+	if err := c.get(ctx, op, tmdbKind(mediaType)+"/"+strconv.Itoa(id), query, ttl, &details); err != nil {
+		return TMDBDetails{}, err
+	}
+	details.MediaType = tmdbKind(mediaType)
+	details.IMDbID = strings.ToLower(cmp.Or(details.IMDbID, details.ExternalIDs.IMDbID))
+	if !ValidIMDbID(details.IMDbID) {
+		details.IMDbID = ""
+	}
+	return details, nil
+}
+
+// Find maps an IMDb ID to its TMDB movie or series.
+func (c *TMDB) Find(ctx context.Context, imdbID string) (TMDBTitle, error) {
+	var found struct {
+		Movies []TMDBTitle `json:"movie_results"`
+		Series []TMDBTitle `json:"tv_results"`
+	}
+	if err := c.get(ctx, "find", "find/"+url.PathEscape(imdbID), url.Values{"external_source": {"imdb_id"}}, tmdbIdentityTTL, &found); err != nil {
+		return TMDBTitle{}, err
+	}
+	for _, title := range found.Movies {
+		title.MediaType = "movie"
+		return title, nil
+	}
+	for _, title := range found.Series {
+		title.MediaType = "tv"
+		return title, nil
+	}
+	return TMDBTitle{}, &Error{Op: "find", Kind: "not found", Source: "TMDB"}
+}
+
+func (c *TMDB) Collection(ctx context.Context, id int) (TMDBCollection, error) {
+	var collection TMDBCollection
+	err := c.get(ctx, "collection", "collection/"+strconv.Itoa(id), nil, 7*24*time.Hour, &collection)
+	return collection, err
+}
+
+// Person reads a person with every movie and series they appear in or worked on.
+func (c *TMDB) Person(ctx context.Context, id int) (TMDBPerson, error) {
+	var person TMDBPerson
+	path := "person/" + strconv.Itoa(id)
+	if err := c.get(ctx, "person", path, nil, 7*24*time.Hour, &person); err != nil {
+		return TMDBPerson{}, err
+	}
+	err := c.get(ctx, "person", path+"/combined_credits", nil, 7*24*time.Hour, &person.Credits)
+	return person, err
+}
+
+// Test reaches TMDB without the cache.
+func (c *TMDB) Test(ctx context.Context) error {
+	_, err := c.fetch(ctx, "test", "movie/603", url.Values{})
+	return err
+}
+
+func tmdbKind(mediaType string) string {
+	if mediaType == "tv" || mediaType == "series" {
+		return "tv"
+	}
+	return "movie"
+}
+
+// get answers from a cached copy younger than ttl, then from TMDB, then from any copy younger than TMDBMaxAge.
+func (c *TMDB) get(ctx context.Context, op, path string, query url.Values, ttl time.Duration, out any) (err error) {
+	key := path + "?" + query.Encode()
+	var body string
+	var fetched time.Time
+	cacheErr := c.pool.QueryRow(ctx, `SELECT body, fetched_at FROM tmdb_cache WHERE key = ?1`, key).Scan(&body, &fetched)
+	cached := cacheErr == nil && time.Since(fetched) < TMDBMaxAge
+	if cached && (c.offline || (!c.fresh && time.Since(fetched) < ttl)) {
+		return json.Unmarshal([]byte(body), out)
+	}
+	if c.offline {
+		return &Error{Op: op, Kind: "unavailable", Retry: true, Source: "TMDB"}
+	}
+	fresh, err := c.fetch(ctx, op, path, query)
+	if err == nil {
+		if err = json.Unmarshal(fresh, out); err != nil {
+			return &Error{Op: op, Kind: "invalid response", Source: "TMDB"}
+		}
+		_, _ = c.pool.Exec(ctx, `INSERT INTO tmdb_cache (key, body, fetched_at) VALUES (?1, ?2, ?3)
+			ON CONFLICT (key) DO UPDATE SET body = EXCLUDED.body, fetched_at = EXCLUDED.fetched_at`, key, string(fresh), time.Now())
+		return nil
+	}
+	if providerErr, ok := errors.AsType[*Error](err); cached && ok && providerErr.Kind != "not found" {
+		return json.Unmarshal([]byte(body), out)
+	}
+	return err
+}
+
+func (c *TMDB) fetch(ctx context.Context, op, path string, query url.Values) (body []byte, err error) {
+	defer func() { report("TMDB", err) }()
+	target := *c.base.JoinPath(path)
+	params := url.Values{}
+	for name, values := range query {
+		params[name] = values
+	}
+	if c.key != "" {
+		params.Set("api_key", c.key)
+	}
+	target.RawQuery = params.Encode()
+	resp, body, err := fetch(ctx, c.http, op, target, maxResponseBytes)
+	if err != nil {
+		if providerErr, ok := errors.AsType[*Error](err); ok {
+			providerErr.Source = "TMDB"
+		}
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, &Error{Op: op, Kind: "not found", Status: resp.StatusCode, Source: "TMDB"}
+	}
+	if err := statusError(op, resp.StatusCode); err != nil {
+		err.(*Error).Source = "TMDB"
+		return nil, err
+	}
+	if !json.Valid(body) {
+		return nil, &Error{Op: op, Kind: "invalid response", Source: "TMDB"}
+	}
+	return body, nil
+}
+
+// TMDBImageLink links TMDB artwork through Constellarr's local image cache; size is a TMDB size such as w342.
+func TMDBImageLink(size, path string) string {
+	file := strings.TrimPrefix(path, "/")
+	if !tmdbImageSizes[size] || !tmdbImageFile.MatchString(file) {
+		return ""
+	}
+	return "/api/v1/tmdb-image/" + size + "/" + file
+}
+
+// TMDBImageSource returns the CDN address and cache file name for an image route, or false for anything else.
+func TMDBImageSource(size, file string) (url.URL, string, bool) {
+	if !tmdbImageSizes[size] || !tmdbImageFile.MatchString(file) {
+		return url.URL{}, "", false
+	}
+	source, err := url.Parse(strings.TrimSuffix(cmp.Or(os.Getenv("TMDB_IMAGE_URL"), TMDBImageURL), "/") + "/" + size + "/" + file)
+	if err != nil {
+		return url.URL{}, "", false
+	}
+	return *source, tmdbImagePrefix + size + "-" + file, true
+}
+
+// PruneTMDB drops cached TMDB answers and images older than TMDBMaxAge.
+func PruneTMDB(ctx context.Context, pool *db.Pool, imageDir string) error {
+	cutoff := time.Now().Add(-TMDBMaxAge)
+	if _, err := pool.Exec(ctx, `DELETE FROM tmdb_cache WHERE fetched_at < ?1`, cutoff); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(imageDir)
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && strings.HasPrefix(entry.Name(), tmdbImagePrefix) && info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(imageDir, entry.Name()))
+		}
+	}
+	return nil
+}

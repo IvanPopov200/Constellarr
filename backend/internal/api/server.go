@@ -40,6 +40,7 @@ func New(pool *db.Pool, services ...Services) http.Handler {
 	if len(services) != 0 && services[0].Movies != nil {
 		registerMovies(mux, services[0].Movies)
 		registerMoviePosters(mux, services[0].Movies)
+		registerTMDBImages(mux, services[0].Movies)
 	}
 	if len(services) != 0 && services[0].TV != nil {
 		registerTV(mux, services[0].TV)

@@ -32,6 +32,10 @@ type Config struct {
 	MetadataAPIKey      string       `json:"metadataAPIKey,omitempty"`
 	MetadataConfigured  bool         `json:"metadataConfigured"`
 	MetadataPausedUntil *time.Time   `json:"metadataPausedUntil,omitempty"`
+	TMDBAPIKey          string       `json:"tmdbAPIKey,omitempty"`
+	ClearTMDBKey        bool         `json:"clearTMDBKey,omitempty"`
+	TMDBKeyConfigured   bool         `json:"tmdbKeyConfigured"`
+	TMDBConfigured      bool         `json:"tmdbConfigured"`
 	JellyfinURL         string       `json:"jellyfinURL"`
 	JellyfinAPIKey      string       `json:"jellyfinAPIKey,omitempty"`
 	JellyfinConfigured  bool         `json:"jellyfinConfigured"`
@@ -173,5 +177,6 @@ type TestResult struct {
 }
 type ConnectionTests struct {
 	Metadata TestResult `json:"metadata"`
+	TMDB     TestResult `json:"tmdb"`
 	Jellyfin TestResult `json:"jellyfin"`
 }

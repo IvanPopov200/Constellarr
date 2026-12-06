@@ -706,6 +706,14 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 	} else if len(cfg.MetadataAPIKey) > maxSecretBytes {
 		return Config{}, fmt.Errorf("%w: metadata API key is too long", ErrInvalid)
 	}
+	if cfg.TMDBAPIKey = strings.TrimSpace(cfg.TMDBAPIKey); cfg.ClearTMDBKey {
+		cfg.TMDBAPIKey = ""
+	} else if cfg.TMDBAPIKey == "" {
+		cfg.TMDBAPIKey = current.TMDBAPIKey
+	} else if len(cfg.TMDBAPIKey) > maxSecretBytes {
+		return Config{}, fmt.Errorf("%w: TMDB API key is too long", ErrInvalid)
+	}
+	cfg.ClearTMDBKey = false
 	if key := strings.TrimSpace(cfg.JellyfinAPIKey); key == "" || key == current.JellyfinAPIKey {
 		cfg.JellyfinAPIKey = current.JellyfinAPIKey
 	} else if len(cfg.JellyfinAPIKey) > maxSecretBytes {
