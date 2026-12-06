@@ -149,7 +149,7 @@ function App() {
     page = (
       <div className="flex flex-col gap-8">
         <MoviesPage />
-        {can('downloads.write') && (
+        {can('downloads.write') && !new URLSearchParams(hash.split('?')[1]).has('open') && (
           <Disclosure title="Search releases directly" description="Find torrents and NZBs by name without adding a movie to the library.">
             <ReleaseSearch jobs={jobs ?? []} torrents={torrents ?? []} onDownload={download} />
           </Disclosure>

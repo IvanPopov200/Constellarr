@@ -272,8 +272,8 @@ export function LibraryView({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <SearchInput value={query} onValueChange={setQuery} placeholder={`Search ${pluralize(movies.length, 'movie')}`} aria-label="Search movies by title, cast, genre, or tag" className="w-full sm:w-64" />
-        <Select aria-label="Status" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={status} onChange={(event) => update({ status: event.target.value })}>
+        <SearchInput value={query} onValueChange={setQuery} placeholder={`Search ${pluralize(movies.length, 'movie')}`} aria-label="Search movies by title, cast, genre, or tag" className="min-w-0 flex-1 basis-44 sm:w-64 sm:flex-none sm:basis-auto" />
+        <Select aria-label="Status" className="w-36 sm:w-44" value={status} onChange={(event) => update({ status: event.target.value })}>
           <option value="all">All movies</option>
           {statusOptions.map((state) => (
             <option key={state} value={state}>{`${statusFilterLabels[state] ?? stateLabels[state]} (${statusCounts.get(state) ?? 0})`}</option>

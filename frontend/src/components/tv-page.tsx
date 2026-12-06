@@ -291,8 +291,8 @@ function LibraryView({
   return (
     <div className="flex flex-col gap-4">
       <Toolbar>
-        <SearchInput enterKeyHint="search" value={query} onValueChange={setQuery} placeholder={`Search ${series.length} series`} aria-label="Search series" className="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-56" />
-        <Select aria-label="Status" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={status} onChange={(event) => update({ status: event.target.value as SeriesStateKey | 'all' })}>
+        <SearchInput enterKeyHint="search" value={query} onValueChange={setQuery} placeholder={`Search ${series.length} series`} aria-label="Search series" className="min-w-0 flex-1 basis-44 sm:max-w-xs sm:basis-56" />
+        <Select aria-label="Status" className="w-36 sm:w-40" value={status} onChange={(event) => update({ status: event.target.value as SeriesStateKey | 'all' })}>
           <option value="all">All series</option>
           {(Object.keys(seriesStates) as SeriesStateKey[])
             .filter((key) => statusOptions.includes(key) || key === status)
@@ -302,7 +302,7 @@ function LibraryView({
               </option>
             ))}
         </Select>
-        <Select aria-label="Sort by" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={sort} onChange={(event) => update({ sort: event.target.value as Sort })}>
+        <Select aria-label="Sort by" className="min-w-0 flex-1 basis-28 sm:w-40 sm:flex-none sm:basis-auto" value={sort} onChange={(event) => update({ sort: event.target.value as Sort })}>
           {(Object.keys(sorts) as Sort[]).map((key) => (
             <option key={key} value={key}>
               {sorts[key].label}
