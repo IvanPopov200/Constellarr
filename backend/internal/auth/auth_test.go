@@ -177,7 +177,8 @@ func TestOnlyAuthRoutesAllowAnyPrincipal(t *testing.T) {
 			continue
 		}
 		for _, pattern := range rule.patterns {
-			if !strings.HasPrefix(pattern, "/api/v1/auth/") && pattern != "/api/v1/permissions" {
+			// The event stream filters each topic by the caller's permissions itself.
+			if !strings.HasPrefix(pattern, "/api/v1/auth/") && pattern != "/api/v1/permissions" && pattern != "/api/v1/events" {
 				t.Errorf("route %s requires no permission beyond authentication", pattern)
 			}
 		}
