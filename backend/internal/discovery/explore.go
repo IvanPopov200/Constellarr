@@ -16,9 +16,12 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
-const exploreRefreshInterval = 2 * time.Hour
+// ExploreRefreshInterval is how often Explore lists are renewed and old TMDB data is pruned.
+const ExploreRefreshInterval = 2 * time.Hour
 
 var regionPattern = regexp.MustCompile(`^[A-Z]{2}$`)
 
@@ -289,47 +292,57 @@ func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permis
 	return card, nil
 }
 
-// refreshExplore renews cached lists for every region viewed since startup, resolves IMDb IDs, and prunes old TMDB data.
-func (s *Service) refreshExplore(ctx context.Context, fresh bool) {
+// RefreshExplore renews cached lists for every region viewed since startup and resolves their IMDb IDs.
+func (s *Service) RefreshExplore(ctx context.Context, fresh bool) error {
 	client, err := s.movies.TMDB(ctx)
-	if err == nil {
-		s.explore.mu.Lock()
-		regions := make([]string, 0, len(s.explore.regions))
-		for region := range s.explore.regions {
-			regions = append(regions, region)
-		}
-		s.explore.mu.Unlock()
-		lists := client
-		if fresh {
-			lists = client.Fresh()
-		}
-		for _, region := range regions {
-			for _, definition := range exploreRows(region) {
-				row, _ := s.exploreRow(ctx, lists, definition)
-				for _, card := range row.Cards {
-					if _, err := client.Lookup(ctx, card.MediaType, card.TMDBID); err != nil && ctx.Err() != nil {
-						return
-					}
+	if errors.Is(err, movies.ErrNotConfigured) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.explore.mu.Lock()
+	regions := make([]string, 0, len(s.explore.regions))
+	for region := range s.explore.regions {
+		regions = append(regions, region)
+	}
+	s.explore.mu.Unlock()
+	lists := client
+	if fresh {
+		lists = client.Fresh()
+	}
+	for _, region := range regions {
+		for _, definition := range exploreRows(region) {
+			row, _ := s.exploreRow(ctx, lists, definition)
+			for _, card := range row.Cards {
+				if _, err := client.Lookup(ctx, card.MediaType, card.TMDBID); err != nil && ctx.Err() != nil {
+					return ctx.Err()
 				}
 			}
 		}
 	}
-	if err := metadata.PruneTMDB(ctx, s.pool, filepath.Join(s.movies.Downloads.Config().Directory, "posters")); err != nil && ctx.Err() == nil {
-		slog.Warn("old TMDB data could not be pruned", "error", err)
-	}
+	return nil
+}
+
+// PruneTMDB drops cached TMDB answers and posters older than metadata.TMDBMaxAge.
+func (s *Service) PruneTMDB(ctx context.Context) error {
+	return metadata.PruneTMDB(ctx, s.pool, filepath.Join(s.movies.Downloads.Config().Directory, "posters"))
 }
 
 func (s *Service) runExplore(ctx context.Context) {
-	ticker := time.NewTicker(exploreRefreshInterval)
+	ticker := time.NewTicker(ExploreRefreshInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.refreshExplore(ctx, true)
+			_ = operations.TrackJob("explore", func() error { return s.RefreshExplore(ctx, true) })
+			if err := operations.TrackJob("tmdb-prune", func() error { return s.PruneTMDB(ctx) }); err != nil && ctx.Err() == nil {
+				slog.Warn("old TMDB data could not be pruned", "error", err)
+			}
 		case <-s.explore.wake:
-			s.refreshExplore(ctx, false)
+			_ = s.RefreshExplore(ctx, false)
 		}
 	}
 }
