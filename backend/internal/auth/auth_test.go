@@ -95,6 +95,8 @@ func TestRoutePermissions(t *testing.T) {
 		{"POST", "/api/v1/auth/tokens", "", true, true},
 		{"GET", "/api/v1/auth/tokens", "", true, true},
 		{"DELETE", "/api/v1/auth/tokens/abc", "", true, true},
+		{"POST", "/api/v1/auth/devices/pair/start", "", true, true},
+		{"DELETE", "/api/v1/auth/devices/current", "", false, true},
 		{"HEAD", "/api/v1/movies", PermLibraryRead, false, false},
 	}
 	for _, test := range cases {
@@ -183,7 +185,7 @@ func TestOnlyAuthRoutesAllowAnyPrincipal(t *testing.T) {
 }
 
 func TestAccountCredentialsRequireASession(t *testing.T) {
-	for _, route := range []string{"/api/v1/auth/password", "/api/v1/auth/tokens", "/api/v1/auth/tokens/abc"} {
+	for _, route := range []string{"/api/v1/auth/password", "/api/v1/auth/tokens", "/api/v1/auth/tokens/abc", "/api/v1/auth/devices/pair/start"} {
 		for _, method := range []string{"POST", "PUT", "DELETE", "GET"} {
 			match, pathKnown, methodKnown := routePermission(method, route)
 			if !pathKnown || !methodKnown {

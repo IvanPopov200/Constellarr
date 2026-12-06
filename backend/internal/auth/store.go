@@ -73,6 +73,7 @@ type Token struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	ExpiresAt   *time.Time `json:"expiresAt"`
 	LastUsedAt  *time.Time `json:"lastUsedAt"`
+	Device      bool       `json:"device"`
 }
 
 type AuditEntry struct {
@@ -425,7 +426,7 @@ func (s *Service) deleteUser(ctx context.Context, id string) error {
 	return tx.Commit(ctx)
 }
 
-// setUserPassword replaces the password hash and revokes the account's sessions.
+// setUserPassword replaces the password hash and revokes the account's sessions and devices.
 func (s *Service) setUserPassword(ctx context.Context, id, password string) error {
 	if err := validPassword(password); err != nil {
 		return err
@@ -447,6 +448,9 @@ func (s *Service) setUserPassword(ctx context.Context, id, password string) erro
 		return clientError(404, "user not found", ErrNotFound)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = ?1`, id); err != nil {
+		return dbFailure("set password", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_tokens WHERE user_id = ?1 AND device`, id); err != nil {
 		return dbFailure("set password", err)
 	}
 	return tx.Commit(ctx)
@@ -609,7 +613,7 @@ func (s *Service) deleteSessionBySecret(ctx context.Context, secret string) erro
 	return nil
 }
 
-func (s *Service) createToken(ctx context.Context, userID, name string, permissions []string, expiresAt *time.Time) (Token, string, error) {
+func (s *Service) createToken(ctx context.Context, userID, name string, permissions []string, expiresAt *time.Time, device bool) (Token, string, error) {
 	if err := validTokenName(name); err != nil {
 		return Token{}, "", err
 	}
@@ -635,8 +639,8 @@ func (s *Service) createToken(ctx context.Context, userID, name string, permissi
 		return Token{}, "", err
 	}
 	id := rand.Text()
-	if _, err := s.pool.Exec(ctx, `INSERT INTO auth_tokens (id, user_id, name, token_hash, permissions, expires_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6)`, id, userID, name, tokenHash(secret), textList(normalized), expiresAt); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO auth_tokens (id, user_id, name, token_hash, permissions, expires_at, device)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`, id, userID, name, tokenHash(secret), textList(normalized), expiresAt, device); err != nil {
 		return Token{}, "", dbFailure("create token", err)
 	}
 	token, err := s.tokenByID(ctx, s.pool, userID, id)
@@ -662,9 +666,9 @@ func withinPermissions(requested, held []string) error {
 
 func (s *Service) tokenByID(ctx context.Context, q querier, userID, id string) (Token, error) {
 	var token Token
-	err := q.QueryRow(ctx, `SELECT id, name, permissions, created_at, expires_at, last_used_at
+	err := q.QueryRow(ctx, `SELECT id, name, permissions, created_at, expires_at, last_used_at, device
 		FROM auth_tokens WHERE id = ?1 AND user_id = ?2`, id, userID).Scan(
-		&token.ID, &token.Name, (*textList)(&token.Permissions), &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt)
+		&token.ID, &token.Name, (*textList)(&token.Permissions), &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt, &token.Device)
 	if errors.Is(err, db.ErrNoRows) {
 		return Token{}, clientError(404, "token not found", ErrNotFound)
 	}
@@ -676,7 +680,7 @@ func (s *Service) tokenByID(ctx context.Context, q querier, userID, id string) (
 }
 
 func (s *Service) listTokens(ctx context.Context, userID string) ([]Token, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, name, permissions, created_at, expires_at, last_used_at
+	rows, err := s.pool.Query(ctx, `SELECT id, name, permissions, created_at, expires_at, last_used_at, device
 		FROM auth_tokens WHERE user_id = ?1 ORDER BY created_at DESC`, userID)
 	if err != nil {
 		return nil, dbFailure("list tokens", err)
@@ -685,7 +689,7 @@ func (s *Service) listTokens(ctx context.Context, userID string) ([]Token, error
 	tokens := []Token{}
 	for rows.Next() {
 		var token Token
-		if err := rows.Scan(&token.ID, &token.Name, (*textList)(&token.Permissions), &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt); err != nil {
+		if err := rows.Scan(&token.ID, &token.Name, (*textList)(&token.Permissions), &token.CreatedAt, &token.ExpiresAt, &token.LastUsedAt, &token.Device); err != nil {
 			return nil, dbFailure("list tokens", err)
 		}
 		token.Permissions = orderPermissions(nonNil(token.Permissions))
@@ -742,15 +746,15 @@ func (s *Service) deleteToken(ctx context.Context, userID, id string) error {
 
 func (s *Service) tokenPrincipal(ctx context.Context, secret string) (Principal, error) {
 	var (
-		principal Principal
-		scope     textList
-		active    bool
-		now       = time.Now()
+		principal      Principal
+		scope          textList
+		active, device bool
+		now            = time.Now()
 	)
-	err := s.pool.QueryRow(ctx, `SELECT t.id, u.id, u.name, u.active, t.permissions, `+userRolesSQL+`, `+userPermissionsSQL+`
+	err := s.pool.QueryRow(ctx, `SELECT t.id, u.id, u.name, u.active, t.permissions, t.device, `+userRolesSQL+`, `+userPermissionsSQL+`
 		FROM auth_tokens t JOIN auth_users u ON u.id = t.user_id
 		WHERE t.token_hash = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2)`, tokenHash(secret), now).Scan(
-		&principal.TokenID, &principal.UserID, &principal.Name, &active, &scope, (*textList)(&principal.Roles), (*textList)(&principal.Permissions))
+		&principal.TokenID, &principal.UserID, &principal.Name, &active, &scope, &device, (*textList)(&principal.Roles), (*textList)(&principal.Permissions))
 	if errors.Is(err, db.ErrNoRows) {
 		return Principal{}, errNotAuthenticated
 	}
@@ -761,7 +765,11 @@ func (s *Service) tokenPrincipal(ctx context.Context, secret string) (Principal,
 		return Principal{}, errNotAuthenticated
 	}
 	principal.Roles = nonNil(principal.Roles)
-	principal.Permissions = orderPermissions(intersectPermissions(nonNil(principal.Permissions), scope))
+	// Device tokens carry whatever the account currently holds; other tokens keep their scope.
+	if !device {
+		principal.Permissions = intersectPermissions(nonNil(principal.Permissions), scope)
+	}
+	principal.Permissions = orderPermissions(nonNil(principal.Permissions))
 	_, _ = s.pool.Exec(ctx, `UPDATE auth_tokens SET last_used_at = ?2 WHERE id = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)`,
 		principal.TokenID, now, now.Add(-5*time.Minute))
 	return principal, nil

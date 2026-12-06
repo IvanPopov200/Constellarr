@@ -21,6 +21,10 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
 	mux.HandleFunc("PUT /api/v1/auth/password", s.handlePasswordChange)
+	mux.HandleFunc("POST /api/v1/auth/devices", s.handleDeviceSignIn)
+	mux.HandleFunc("POST /api/v1/auth/devices/pair/start", s.handlePairStart)
+	mux.HandleFunc("POST /api/v1/auth/devices/pair", s.handlePair)
+	mux.HandleFunc("DELETE /api/v1/auth/devices/current", s.handleDeviceRevoke)
 	mux.HandleFunc("GET /api/v1/auth/tokens", s.handleTokenList)
 	mux.HandleFunc("POST /api/v1/auth/tokens", s.handleTokenCreate)
 	mux.HandleFunc("PUT /api/v1/auth/tokens/{id}", s.handleTokenUpdate)
@@ -96,14 +100,18 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	name := strings.TrimSpace(input.Name)
-	ip := clientIP(r)
-	if wait := s.limiter.blocked(name, ip); wait > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeError(w, http.StatusTooManyRequests, "too many attempts; try again later")
-		return
+	if user, ok := s.checkPassword(w, r, input.Name, input.Password); ok {
+		s.startSession(w, r, user)
 	}
-	password := input.Password
+}
+
+// checkPassword verifies a local account and writes the error response when sign-in fails.
+func (s *Service) checkPassword(w http.ResponseWriter, r *http.Request, name, password string) (User, bool) {
+	name = strings.TrimSpace(name)
+	ip := clientIP(r)
+	if s.limited(w, name, ip) {
+		return User{}, false
+	}
 	if len(password) > passwordMaxBytes {
 		password = ""
 	}
@@ -117,16 +125,29 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.limiter.fail(name, ip)
 		s.recordAudit(r.Context(), "", name, "login", name, "failure")
 		writeError(w, http.StatusBadRequest, "the name or password is incorrect")
-		return
+		return User{}, false
 	}
 	s.limiter.reset(name, ip)
-	secret, expires, err := s.createUserSession(r.Context(), user.ID, ip, r.UserAgent())
+	s.recordAudit(r.Context(), user.ID, user.Name, "login", user.Name, "success")
+	return user, true
+}
+
+func (s *Service) limited(w http.ResponseWriter, name, ip string) bool {
+	wait := s.limiter.blocked(name, ip)
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, "too many attempts; try again later")
+	}
+	return wait > 0
+}
+
+func (s *Service) startSession(w http.ResponseWriter, r *http.Request, user User) {
+	secret, expires, err := s.createUserSession(r.Context(), user.ID, clientIP(r), r.UserAgent())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.setSessionCookie(w, r, secret, expires)
-	s.recordAudit(r.Context(), user.ID, user.Name, "login", user.Name, "success")
 	writeJSON(w, http.StatusOK, user)
 }
 
@@ -178,9 +199,7 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	}
 	limitName := "password:" + principal.UserID
 	limitIP := clientIP(r)
-	if wait := s.limiter.blocked(limitName, limitIP); wait > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeError(w, http.StatusTooManyRequests, "too many attempts; try again later")
+	if s.limited(w, limitName, limitIP) {
 		return
 	}
 	_, hash, err := s.accountByName(r.Context(), principal.Name)
@@ -226,7 +245,7 @@ func (s *Service) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	token, secret, err := s.createToken(r.Context(), actorID(r), strings.TrimSpace(input.Name), input.Permissions, input.ExpiresAt)
+	token, secret, err := s.createToken(r.Context(), actorID(r), strings.TrimSpace(input.Name), input.Permissions, input.ExpiresAt, false)
 	if err != nil {
 		s.fail(w, err)
 		return

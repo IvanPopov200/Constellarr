@@ -411,6 +411,12 @@ var routeRules = []routeRule{
 		"/api/v1/auth/tokens",
 		"/api/v1/auth/tokens/{id}",
 	}, sessionOnly: true, selfAudited: true},
+	{permission: "", methods: []string{http.MethodPost}, patterns: []string{
+		"/api/v1/auth/devices/pair/start",
+	}, sessionOnly: true, selfAudited: true},
+	{permission: "", methods: []string{http.MethodDelete}, patterns: []string{
+		"/api/v1/auth/devices/current",
+	}, selfAudited: true},
 }
 
 type routeMatch struct {

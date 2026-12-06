@@ -37,6 +37,9 @@ type Service struct {
 	jellyfinServer JellyfinServer
 	syncMu         sync.Mutex
 
+	pairMu   sync.Mutex
+	pairings map[string]pairing
+
 	backgroundMu     sync.Mutex
 	backgroundCancel context.CancelFunc
 	backgroundDone   chan struct{}
@@ -54,7 +57,7 @@ func New(ctx context.Context, pool *db.Pool, options ...Option) (*Service, error
 	if pool == nil {
 		return nil, errors.New("auth: a database pool is required")
 	}
-	service := &Service{pool: pool, limiter: newLoginLimiter(), secureCookies: envFlag("AUTH_SECURE_COOKIES")}
+	service := &Service{pool: pool, limiter: newLoginLimiter(), pairings: map[string]pairing{}, secureCookies: envFlag("AUTH_SECURE_COOKIES")}
 	for _, option := range options {
 		option(service)
 	}
@@ -262,7 +265,10 @@ func publicRoute(method, path string) bool {
 	case http.MethodGet:
 		return path == "/api/v1/auth/status"
 	case http.MethodPost:
-		return path == "/api/v1/auth/setup" || path == "/api/v1/auth/login" || path == "/api/v1/auth/jellyfin" || path == "/api/v1/auth/logout"
+		switch path {
+		case "/api/v1/auth/setup", "/api/v1/auth/login", "/api/v1/auth/jellyfin", "/api/v1/auth/logout", "/api/v1/auth/devices", "/api/v1/auth/devices/pair":
+			return true
+		}
 	}
 	return false
 }

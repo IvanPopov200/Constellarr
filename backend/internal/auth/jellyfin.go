@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -398,28 +397,33 @@ func (s *Service) handleJellyfinLogin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
+	if user, ok := s.checkJellyfin(w, r, input.Name, input.Password); ok {
+		s.startSession(w, r, user)
+	}
+}
+
+// checkJellyfin verifies Jellyfin credentials and writes the error response when sign-in fails.
+func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, password string) (User, bool) {
 	ctx := r.Context()
-	name, ip := strings.TrimSpace(input.Name), clientIP(r)
-	if wait := s.limiter.blocked(name, ip); wait > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writeError(w, http.StatusTooManyRequests, "too many attempts; try again later")
-		return
+	name, ip := strings.TrimSpace(name), clientIP(r)
+	if s.limited(w, name, ip) {
+		return User{}, false
 	}
 	required, err := s.setupRequired(ctx)
 	if err != nil {
 		s.fail(w, err)
-		return
+		return User{}, false
 	}
 	server, connected := s.jellyfin(ctx)
-	if !connected || required || name == "" || len(input.Password) > passwordMaxBytes {
+	if !connected || required || name == "" || len(password) > passwordMaxBytes {
 		writeError(w, http.StatusBadRequest, "Jellyfin sign-in is not available")
-		return
+		return User{}, false
 	}
 	var result struct {
 		User        jellyfinUser `json:"User"`
 		AccessToken string       `json:"AccessToken"`
 	}
-	err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": name, "Pw": input.Password}, &result)
+	err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": name, "Pw": password}, &result)
 	if result.AccessToken != "" {
 		// Constellarr keeps its own session, so the Jellyfin session ends at once.
 		defer server.call(context.WithoutCancel(ctx), http.MethodPost, "/Sessions/Logout", result.AccessToken, nil, nil)
@@ -436,30 +440,24 @@ func (s *Service) handleJellyfinLogin(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeError(w, http.StatusBadRequest, "the Jellyfin name or password is incorrect")
 		}
-		return
+		return User{}, false
 	case err != nil:
 		writeError(w, http.StatusBadGateway, "Jellyfin could not be reached; try again later or sign in with a Constellarr account")
-		return
+		return User{}, false
 	}
 	user, err := s.jellyfinAccount(ctx, result.User)
 	if err != nil {
 		s.fail(w, err)
-		return
+		return User{}, false
 	}
 	if !user.Active {
 		s.recordAudit(ctx, user.ID, user.Name, "login.jellyfin", user.Name, "failure")
 		writeError(w, http.StatusForbidden, "your Constellarr account is disabled; ask an administrator to enable it")
-		return
+		return User{}, false
 	}
 	s.limiter.reset(name, ip)
-	secret, expires, err := s.createUserSession(ctx, user.ID, ip, r.UserAgent())
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.setSessionCookie(w, r, secret, expires)
 	s.recordAudit(ctx, user.ID, user.Name, "login.jellyfin", user.Name, "success")
-	writeJSON(w, http.StatusOK, user)
+	return user, true
 }
 
 func (s *Service) handleJellyfinStatus(w http.ResponseWriter, r *http.Request) {
