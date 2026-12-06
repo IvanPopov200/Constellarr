@@ -42,6 +42,19 @@ var PermissionCatalog = []string{
 	PermMonitoringRead,
 }
 
+// EventPermissions names the permission a stream needs to receive each event topic; unlisted topics are never sent.
+var EventPermissions = map[string]string{
+	"downloads": PermDownloadsRead,
+	"torrents":  PermDownloadsRead,
+	"progress":  PermDownloadsRead,
+	"movies":    PermLibraryRead,
+	"tv":        PermLibraryRead,
+	"music":     PermLibraryRead,
+	"subtitles": PermSubtitlesRead,
+	"requests":  PermRequestsRead,
+	"alerts":    PermMonitoringRead,
+}
+
 // Built-in roles are immutable and re-seeded from these identifiers.
 const (
 	roleAdmin     = "admin"
@@ -402,6 +415,7 @@ var routeRules = []routeRule{
 	}, selfAudited: true},
 	{permission: "", methods: getOnly, patterns: []string{
 		"/api/v1/auth/me",
+		"/api/v1/events",
 		"/api/v1/permissions",
 	}, selfAudited: true},
 	{permission: "", methods: writeOnly, patterns: []string{

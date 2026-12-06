@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -1443,6 +1444,7 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	if err := tx.Commit(ctx); err != nil {
 		return dbError("save acquisition", err)
 	}
+	events.Publish(events.TV, acquisition.SeriesID)
 	return nil
 }
 
@@ -1477,6 +1479,7 @@ func (s *Store) Event(ctx context.Context, seriesID, episodeID, kind, message st
 		}
 		return dbError("record series event", err)
 	}
+	events.Publish(events.TV, seriesID)
 	return nil
 }
 

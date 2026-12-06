@@ -19,6 +19,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/migration"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
@@ -233,12 +234,13 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	handler := api.New(pool, api.Services{
 		Downloads: manager, Movies: movieLibrary, TV: tvLibrary,
 		Modules: []api.Module{access, musicLibrary, transfers, requests, captions, migrator, ops},
-		Guard:   access.Middleware,
+		Guard:   access.Middleware, Authenticate: access.Authenticate,
 	})
 	server := &http.Server{
 		Handler: ops.WrapHTTP(gate.wrap(handler)), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
+	server.RegisterOnShutdown(events.Disconnect)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return false, fmt.Errorf("listen on %s: %w", addr, err)

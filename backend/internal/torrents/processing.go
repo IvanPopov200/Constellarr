@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
 )
 
@@ -209,6 +210,7 @@ func (s *Service) saveProcessing(ctx context.Context, q querier, row processingR
 	if s.onImportReady != nil && (row.state == processCompleted || row.state == processSkipped) {
 		s.onImportReady()
 	}
+	events.Publish(events.Torrents, row.jobID)
 	return nil
 }
 
@@ -216,6 +218,7 @@ func (s *Service) deleteProcessing(ctx context.Context, q querier, jobID string)
 	if _, err := q.Exec(ctx, `DELETE FROM torrent_processing WHERE job_id = ?1`, jobID); err != nil {
 		return storeError("delete processing state", err)
 	}
+	events.Publish(events.Torrents, jobID)
 	return nil
 }
 
@@ -226,6 +229,7 @@ func (s *Service) resumeProcessing(ctx context.Context, q querier) error {
 	if err != nil {
 		return storeError("resume processing", err)
 	}
+	events.Publish(events.Torrents, "")
 	return nil
 }
 

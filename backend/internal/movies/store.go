@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -968,6 +969,7 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	if err := tx.Commit(ctx); err != nil {
 		return dbError("claim movie download", err)
 	}
+	events.Publish(events.Movies, acquisition.MovieID)
 	return nil
 }
 
@@ -1024,6 +1026,7 @@ func (s *Store) Event(ctx context.Context, movieID, kind, message string) error 
 		}
 		return dbError("record movie event", err)
 	}
+	events.Publish(events.Movies, movieID)
 	return nil
 }
 

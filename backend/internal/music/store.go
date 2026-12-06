@@ -1,6 +1,7 @@
 package music
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 var errDatabase = errors.New("music: database operation failed")
@@ -783,6 +785,7 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	if err := tx.Commit(ctx); err != nil {
 		return dbError("claim music download", err)
 	}
+	events.Publish(events.Music, acquisition.AlbumID)
 	return nil
 }
 
@@ -829,6 +832,9 @@ func (s *Store) Event(ctx context.Context, albumID, artistID, kind, message stri
 		 LEFT JOIN music_albums al ON al.id = ?1
 		 LEFT JOIN music_artists ar ON ar.id = coalesce(nullif(?2, ''), al.artist_id)`,
 		truncate(albumID, maxIDBytes), truncate(artistID, maxIDBytes), truncate(kind, 64), truncate(message, maxTextRunes))
+	if err == nil {
+		events.Publish(events.Music, cmp.Or(albumID, artistID))
+	}
 	return wrapDB("save music event", err)
 }
 

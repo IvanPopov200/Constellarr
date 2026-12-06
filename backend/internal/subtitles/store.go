@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 var errDatabase = errors.New("subtitles: database operation failed")
@@ -478,6 +479,7 @@ func (s *Store) Event(ctx context.Context, entry HistoryEntry) error {
 	if err != nil {
 		return dbError("save subtitle history", err)
 	}
+	events.Publish(events.Subtitles, entry.VideoID)
 	return nil
 }
 
@@ -541,6 +543,7 @@ func (s *Store) CreateJob(ctx context.Context, job Job, payload []byte) (Job, er
 		return Job{}, dbError("create subtitle job", err)
 	}
 	job.Status = "queued"
+	events.Publish(events.Subtitles, job.ID)
 	return job, nil
 }
 
@@ -615,6 +618,7 @@ func (s *Store) UpdateJob(ctx context.Context, id, status string, progress int, 
 	if err != nil {
 		return dbError("update subtitle job", err)
 	}
+	events.Publish(events.Subtitles, id)
 	return nil
 }
 

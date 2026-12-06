@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 const (
@@ -40,7 +42,8 @@ func (g *requestGate) wrap(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(`{"error":"A database restore is in progress. Try again shortly."}`))
 			return
 		}
-		if isRestore {
+		// Event streams stay open indefinitely, so they never hold up a restore; pause closes them instead.
+		if isRestore || r.URL.Path == "/api/v1/events" {
 			g.mu.Unlock()
 			next.ServeHTTP(w, r)
 			return
@@ -67,6 +70,7 @@ func (g *requestGate) pause(ctx context.Context) error {
 	g.paused = true
 	idle, active := g.idle, g.active
 	g.mu.Unlock()
+	events.Disconnect()
 	if active == 0 {
 		return nil
 	}

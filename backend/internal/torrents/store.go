@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 const jobColumns = `id, info_hash, name, title, release_id, source_id, source, status, magnet_uri, metainfo,
@@ -171,6 +172,7 @@ func (s *Service) insertJob(ctx context.Context, q querier, job storedJob) (Job,
 	if err != nil {
 		return Job{}, storeError("create job", err)
 	}
+	events.Publish(events.Torrents, inserted.ID)
 	return inserted, nil
 }
 
@@ -194,6 +196,7 @@ func (s *Service) saveMetadata(ctx context.Context, q querier, id, name string, 
 	if err != nil {
 		return storeError("save metadata", err)
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -213,6 +216,7 @@ func (s *Service) setStatus(ctx context.Context, q querier, id, status, message 
 	if err != nil {
 		return storeError("update job", err)
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -222,6 +226,7 @@ func (s *Service) setStatusWhen(ctx context.Context, q querier, id, status, mess
 	if err != nil {
 		return storeError("update job", err)
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -240,6 +245,7 @@ func (s *Service) queueUnlessCancelled(ctx context.Context, q querier, id string
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -249,6 +255,7 @@ func (s *Service) setQueuedReason(ctx context.Context, q querier, id, reason str
 	if err != nil {
 		return storeError("update job", err)
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -259,6 +266,7 @@ func (s *Service) markSeeding(ctx context.Context, q querier, id string, started
 	if err != nil {
 		return storeError("start seeding", err)
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -270,6 +278,7 @@ func (s *Service) markCompleted(ctx context.Context, q querier, id string, seedi
 	if err != nil {
 		return storeError("complete job", err)
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -279,6 +288,7 @@ func (s *Service) markFailed(ctx context.Context, q querier, id, message string)
 	if err != nil {
 		return storeError("fail job", err)
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 
@@ -292,6 +302,7 @@ func (s *Service) saveSeedLimits(ctx context.Context, q querier, id string, rati
 	if err != nil {
 		return Job{}, storeError("save seed limits", err)
 	}
+	events.Publish(events.Torrents, id)
 	return job, nil
 }
 
@@ -302,6 +313,7 @@ func (s *Service) requeueRunning(ctx context.Context, q querier) error {
 	if err != nil {
 		return storeError("resume jobs", err)
 	}
+	events.Publish(events.Torrents, "")
 	return nil
 }
 
@@ -313,6 +325,7 @@ func (s *Service) deleteJob(ctx context.Context, q querier, id string) error {
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	events.Publish(events.Torrents, id)
 	return nil
 }
 

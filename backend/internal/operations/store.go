@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 var errDatabase = errors.New("operations: database operation failed")
@@ -457,6 +458,7 @@ func (s *Service) recordAlertEvent(ctx context.Context, rule alertRule, evaluati
 	if err != nil {
 		return 0, dbError("record alert event", err)
 	}
+	events.Publish(events.Alerts, strconv.FormatInt(id, 10))
 	return id, nil
 }
 

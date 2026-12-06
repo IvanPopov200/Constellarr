@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -23,6 +24,8 @@ type Services struct {
 	TV        *tv.Service
 	Modules   []Module
 	Guard     func(http.Handler) http.Handler
+	// Authenticate re-checks a request's credential so an open event stream ends once it is revoked.
+	Authenticate func(*http.Request) (auth.Principal, bool)
 }
 
 type Module interface {
@@ -50,10 +53,13 @@ func New(pool *db.Pool, services ...Services) http.Handler {
 	mux.HandleFunc("/api", notFound)
 	mux.HandleFunc("/healthz", liveness)
 	mux.Handle("/", newSPA(web.Dist()))
-	var handler http.Handler = mux
+	handler := publishChanges(mux)
 	if len(services) != 0 {
 		for _, module := range services[0].Modules {
 			module.Register(mux)
+		}
+		if services[0].Authenticate != nil {
+			registerEvents(mux, services[0].Authenticate)
 		}
 		if services[0].Guard != nil {
 			handler = services[0].Guard(handler)

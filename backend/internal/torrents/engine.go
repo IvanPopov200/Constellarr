@@ -612,6 +612,7 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 	bytesDone := run.tor.BytesCompleted()
 	uploaded := run.uploaded(run.tor)
 	updateRates(run, bytesDone, uploaded)
+	s.reportProgress(run, bytesDone)
 	run.mu.Lock()
 	paused, completed, saved, cancelled := run.paused, run.completed, run.saved, run.cancelled
 	seeding := run.job.Status == statusSeeding

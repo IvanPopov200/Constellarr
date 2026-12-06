@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
@@ -185,6 +186,7 @@ func (m *Manager) insertJob(ctx context.Context, q querier, id, releaseID, title
 	if err != nil {
 		return Job{}, dbError("create download", err)
 	}
+	events.Publish(events.Downloads, job.ID)
 	return job, nil
 }
 
@@ -206,6 +208,7 @@ func (m *Manager) claimNext(ctx context.Context, q querier) (Job, []byte, error)
 	if err != nil {
 		return Job{}, nil, dbError("claim download", err)
 	}
+	events.Publish(events.Downloads, job.ID)
 	return job, nzb, nil
 }
 
@@ -216,6 +219,7 @@ func (m *Manager) requeueInterrupted(ctx context.Context, q querier) error {
 	if err != nil {
 		return dbError("requeue downloads", err)
 	}
+	events.Publish(events.Downloads, "")
 	return nil
 }
 
@@ -233,6 +237,14 @@ func (m *Manager) saveProgress(ctx context.Context, q querier, id string, progre
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
 	}
+	transfer := events.Transfer{Topic: events.Downloads, ID: id, State: statusDownloading, BytesPerSecond: progress.BytesPerSecond}
+	if progress.TotalBytes > 0 {
+		transfer.Percent = float64(progress.DownloadedBytes) * 100 / float64(progress.TotalBytes)
+	}
+	if progress.BytesPerSecond > 0 {
+		transfer.RemainingSeconds = (progress.TotalBytes - progress.DownloadedBytes) / progress.BytesPerSecond
+	}
+	events.Report(transfer)
 	return nil
 }
 
@@ -246,6 +258,7 @@ func (m *Manager) setStatus(ctx context.Context, q querier, id, status string) e
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
 	}
+	events.Publish(events.Downloads, id)
 	return nil
 }
 
@@ -264,6 +277,7 @@ func (m *Manager) complete(ctx context.Context, q querier, id string, files []Ou
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
 	}
+	events.Publish(events.Downloads, id)
 	return nil
 }
 
@@ -278,6 +292,7 @@ func (m *Manager) failJob(ctx context.Context, q querier, id, message string) er
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
 	}
+	events.Publish(events.Downloads, id)
 	return nil
 }
 
@@ -292,6 +307,7 @@ func (m *Manager) requeueJob(ctx context.Context, q querier, id string) (Job, er
 	if err != nil {
 		return Job{}, dbError("retry download", err)
 	}
+	events.Publish(events.Downloads, job.ID)
 	return job, nil
 }
 
@@ -315,6 +331,7 @@ func (m *Manager) pauseJob(ctx context.Context, q querier, id string) (Job, erro
 	if err != nil {
 		return Job{}, dbError("pause download", err)
 	}
+	events.Publish(events.Downloads, job.ID)
 	return job, nil
 }
 
@@ -338,6 +355,7 @@ func (m *Manager) resumeJob(ctx context.Context, q querier, id string) (Job, err
 	if err != nil {
 		return Job{}, dbError("resume download", err)
 	}
+	events.Publish(events.Downloads, job.ID)
 	return job, nil
 }
 
@@ -361,6 +379,7 @@ func (m *Manager) cancelJob(ctx context.Context, q querier, id string) (Job, err
 	if err != nil {
 		return Job{}, dbError("cancel download", err)
 	}
+	events.Publish(events.Downloads, job.ID)
 	return job, nil
 }
 
@@ -375,5 +394,6 @@ func (m *Manager) requeueHeld(ctx context.Context, q querier, id string) error {
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
 	}
+	events.Publish(events.Downloads, id)
 	return nil
 }

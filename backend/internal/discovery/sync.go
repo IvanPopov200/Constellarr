@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -365,6 +366,7 @@ func sanitize(value string) string {
 }
 
 func (s *Service) notify(ctx context.Context, request Request) {
+	events.Publish(events.Requests, request.ID)
 	if s.notifyFn == nil {
 		return
 	}

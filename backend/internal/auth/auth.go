@@ -304,6 +304,11 @@ func (s *Service) authenticate(ctx context.Context, r *http.Request) (Principal,
 	return principal, true
 }
 
+// Authenticate re-checks the request's session or token and returns its current permissions.
+func (s *Service) Authenticate(r *http.Request) (Principal, bool) {
+	return s.authenticate(r.Context(), r)
+}
+
 func bearerToken(header string) (string, bool) {
 	scheme, value, ok := strings.Cut(strings.TrimSpace(header), " ")
 	if !ok || !strings.EqualFold(scheme, "bearer") {
