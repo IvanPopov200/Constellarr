@@ -59,7 +59,10 @@ export type ApiToken = {
   createdAt: string
   expiresAt: string | null
   lastUsedAt: string | null
+  device: boolean
 }
+
+export type Pairing = { code: string; expiresAt: string }
 
 // A null permission list grants the token every permission the account holds.
 export type TokenInput = { name: string; permissions: string[] | null; expiresAt: string | null }
@@ -262,6 +265,7 @@ function decodeToken(value: unknown): ApiToken {
     createdAt: optionalText(raw.createdAt),
     expiresAt: nullableText(raw.expiresAt),
     lastUsedAt: nullableText(raw.lastUsedAt),
+    device: flag(raw.device),
   }
 }
 
@@ -359,6 +363,11 @@ export const authApi = {
   createToken: (body: TokenInput) =>
     http('/auth/tokens', { method: 'POST', body }).then(decodeTokenSecret),
   revokeToken: (id: string) => http(`/auth/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  startPairing: () =>
+    http('/auth/devices/pair/start', { method: 'POST' }).then((value): Pairing => {
+      const raw = record(value, 'pairing')
+      return { code: text(raw.code, 'code'), expiresAt: text(raw.expiresAt, 'expiresAt') }
+    }),
 
   listAudit: (limit = 200, signal?: AbortSignal) =>
     http(`/audit?limit=${limit}`, { signal }).then(decodeAudit),

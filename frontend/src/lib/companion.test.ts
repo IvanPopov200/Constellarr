@@ -1,19 +1,6 @@
-import {
-  capabilityLabel,
-  companionDeepLink,
-  companionDeviceLabel,
-  companionScopes,
-  companionSetup,
-  defaultServerURL,
-  deviceTokenName,
-  expiryDateISO,
-  expiryLabel,
-  isCompanionToken,
-  isLoopbackServerURL,
-  normalizeServerURL,
-} from './companion.ts'
+import { defaultServerURL, expiryLabel, isLoopbackServerURL, normalizeServerURL, pairingLink } from './companion.ts'
 
-// Runs with `node --test src/lib/companion.test.ts`; covers the pure helpers behind the iOS companion setup page.
+// Runs with `node --test src/lib/companion.test.ts`; covers the pure helpers behind the Connect a phone page.
 
 function expectURL(value: string, expected: string) {
   const result = normalizeServerURL(value)
@@ -70,56 +57,11 @@ if (isLoopbackServerURL('http://192.168.1.10:8080')) throw new Error('a LAN addr
 if (isLoopbackServerURL('http://localhost.example.com')) throw new Error('a host that starts with localhost is not loopback')
 if (isLoopbackServerURL('not a url')) throw new Error('an unparsable address is not loopback')
 
-const viewer = ['library.read', 'downloads.read', 'requests.read']
-expectEqual(companionScopes(viewer, true), viewer, 'the three readable scopes are granted in order')
-expectEqual(companionScopes([], true), [], 'an account with no permissions gets no scopes')
-expectEqual(companionScopes(['users.manage', 'settings.write'], true), [], 'unrelated permissions are never delegated')
 expectEqual(
-  companionScopes([...viewer, 'downloads.write'], true),
-  ['library.read', 'downloads.read', 'downloads.write', 'requests.read'],
-  'download controls add downloads.write between the read scopes',
+  pairingLink('https://media.example.com/constellarr', 'ABC234'),
+  'constellarr://connect?server=https%3A%2F%2Fmedia.example.com%2Fconstellarr&code=ABC234',
+  'the pairing link carries the encoded address and the code',
 )
-expectEqual(
-  companionScopes([...viewer, 'downloads.write'], false),
-  viewer,
-  'unchecking download controls removes downloads.write',
-)
-expectEqual(
-  companionScopes(['downloads.write'], true),
-  [],
-  'download controls require permission to read the queue',
-)
-
-expectEqual(capabilityLabel('downloads.write'), 'Pause and resume downloads', 'known scopes get plain wording')
-expectEqual(capabilityLabel('users.manage'), 'users.manage', 'unknown scopes fall back to their key')
-
-expectEqual(deviceTokenName(' iPhone '), 'iOS · iPhone', 'device names are trimmed')
-if (!isCompanionToken('iOS · iPhone')) throw new Error('device tokens remain recognizable after an account rename')
-if (isCompanionToken('API script')) throw new Error('an ordinary token must not match')
-expectEqual(companionDeviceLabel('iOS · iPhone'), 'iPhone', 'the device name is shown without its prefix')
-expectEqual(companionDeviceLabel('API script'), 'API script', 'other token names are unchanged')
-expectEqual([...deviceTokenName('a'.repeat(58))].length, 64, 'the longest device name fits the API token name limit')
-
-const setup = companionSetup('http://192.168.1.10:8080', 'test-device-token')
-expectEqual(
-  JSON.parse(setup),
-  { version: 1, serverURL: 'http://192.168.1.10:8080', token: 'test-device-token' },
-  'the setup payload is the agreed JSON shape',
-)
-if (!setup.startsWith('{"version":1,')) throw new Error('the setup payload must lead with its version')
-
-const link = companionDeepLink('http://192.168.1.10:8080')
-expectEqual(link, 'constellarr://connect?server=http%3A%2F%2F192.168.1.10%3A8080', 'the deep link carries the encoded address')
-if (link.includes('secret') || link.toLowerCase().includes('token')) {
-  throw new Error('the deep link must never carry a token')
-}
-expectEqual(
-  companionDeepLink('https://media.example.com/constellarr'),
-  'constellarr://connect?server=https%3A%2F%2Fmedia.example.com%2Fconstellarr',
-  'a base path survives deep-link encoding',
-)
-
-expectEqual(expiryDateISO(30, Date.UTC(2026, 0, 1)), '2026-01-31T00:00:00.000Z', 'expiry is counted from now')
 
 expectEqual(expiryLabel(null), 'Never expires', 'a token without expiry never expires')
 expectEqual(

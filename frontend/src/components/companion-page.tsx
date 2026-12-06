@@ -1,45 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { CheckIcon, CopyIcon, EyeIcon, EyeOffIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { CheckIcon, CopyIcon } from 'lucide-react'
+import { encode } from 'uqr'
 import { FormError } from '@/components/auth-gate'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/checkbox'
-import { ConfirmDialog } from '@/components/ui/confirm'
-import { Disclosure } from '@/components/ui/disclosure'
-import { Callout, EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
+import { Callout } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { List, ListRow } from '@/components/ui/list'
 import { PageHeader } from '@/components/ui/page'
-import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
-import { useLoad, useRowFocus } from '@/components/users-data'
-import { Expiry } from '@/components/users-shared'
+import { loadTokens, useLoad } from '@/components/users-data'
+import { Devices } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
-import { authApi } from '@/lib/auth-api'
-import { useAuth } from '@/lib/auth-context'
-import {
-  capabilityLabel,
-  companionCapabilities,
-  companionDeepLink,
-  companionDeviceLabel,
-  companionScopes,
-  companionSetup,
-  defaultServerURL,
-  deviceTokenName,
-  expiryDateISO,
-  isCompanionToken,
-  isLoopbackServerURL,
-  normalizeServerURL,
-} from '@/lib/companion'
-import { formatAge } from '@/lib/format'
-
-type DeviceSetup = { id: string; name: string; token: string; serverURL: string }
-
-const loadTokens = (signal: AbortSignal) => authApi.listTokens(signal)
+import { authApi, type Pairing } from '@/lib/auth-api'
+import { defaultServerURL, isLoopbackServerURL, normalizeServerURL, pairingLink } from '@/lib/companion'
 
 // Copy with a brief "Copied" state; the fixed width keeps the button from jumping.
-function CopyButton({ value, label, variant = 'outline', autoFocus }: { value: string; label: string; variant?: 'default' | 'outline'; autoFocus?: boolean }) {
+function CopyButton({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -49,9 +26,8 @@ function CopyButton({ value, label, variant = 'outline', autoFocus }: { value: s
   return (
     <Button
       type="button"
-      variant={variant}
-      autoFocus={autoFocus}
-      className="min-w-32"
+      variant="outline"
+      className="min-w-28"
       onClick={() =>
         navigator.clipboard
           .writeText(value)
@@ -66,95 +42,58 @@ function CopyButton({ value, label, variant = 'outline', autoFocus }: { value: s
   )
 }
 
-function Setup({ setup, serverURL, onDone }: { setup: DeviceSetup; serverURL: string; onDone: () => void }) {
-  const [visible, setVisible] = useState(false)
+// Dark modules on a white tile so phone cameras read it in either theme.
+function QrCode({ value }: { value: string }) {
+  const { size, data } = encode(value, { ecc: 'M', border: 2 })
+  const path = data.flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : ''))).join('')
   return (
-    <div className="space-y-4">
-      <p className="text-[13.5px] leading-relaxed">
-        <span className="font-medium">{setup.name}</span> is ready. In the iOS app, choose <span className="font-medium">Connect to your server › Paste connection</span> and paste the setup.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <CopyButton value={companionSetup(serverURL, setup.token)} label="Copy setup" variant="default" autoFocus />
-        <Button asChild variant="outline">
-          <a href={companionDeepLink(serverURL)}>Open the iOS app</a>
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">The token is shown only now. If you lose it, revoke the device and create another.</p>
-      <Disclosure title="Enter the details by hand">
-        <div className="space-y-4">
-          <Field label="Server address" htmlFor="companion-setup-address">
-            <div className="flex gap-2">
-              <Input id="companion-setup-address" readOnly value={serverURL} className="font-mono text-[12.5px]" onFocus={event => event.currentTarget.select()} />
-              <CopyButton value={serverURL} label="Copy" />
-            </div>
-          </Field>
-          <Field label="Token" htmlFor="companion-setup-token">
-            <div className="flex gap-2">
-              <div className="relative min-w-0 flex-1">
-                <Input id="companion-setup-token" readOnly type={visible ? 'text' : 'password'} value={setup.token} className="pr-10 font-mono text-[12.5px]" onFocus={event => event.currentTarget.select()} />
-                <button
-                  type="button"
-                  aria-label={visible ? 'Hide token' : 'Show token'}
-                  aria-pressed={visible}
-                  onClick={() => setVisible(value => !value)}
-                  className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-r-lg text-faint-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                >
-                  {visible ? <EyeOffIcon aria-hidden="true" className="size-4" /> : <EyeIcon aria-hidden="true" className="size-4" />}
-                </button>
-              </div>
-              <CopyButton value={setup.token} label="Copy" />
-            </div>
-          </Field>
-        </div>
-      </Disclosure>
-      <Button type="button" variant="outline" onClick={onDone}>Done</Button>
-    </div>
+    <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code for the pairing link" className="size-56 shrink-0 rounded-lg bg-white" shapeRendering="crispEdges">
+      <path d={path} fill="#000" />
+    </svg>
   )
 }
 
 export function CompanionPage() {
-  const { user, permissions, can } = useAuth()
-  const { data: tokens, setData: setTokens, error: listError, retry } = useLoad(loadTokens)
+  const tokens = useLoad(loadTokens)
   const [address, setAddress] = useState(() => defaultServerURL(window.location.origin, import.meta.env.BASE_URL))
-  const [deviceName, setDeviceName] = useState('iPhone')
-  const [expiryDays, setExpiryDays] = useState('90')
-  const [allowDownloads, setAllowDownloads] = useState(() => can('downloads.write'))
+  const [pairing, setPairing] = useState<Pairing | null>(null)
   const [busy, setBusy] = useState(false)
-  const [createError, setCreateError] = useState('')
-  const [setup, setSetup] = useState<DeviceSetup | null>(null)
+  const [error, setError] = useState('')
 
   const addressResult = normalizeServerURL(address)
   const addressURL = 'url' in addressResult ? addressResult.url : ''
   const loopback = Boolean(addressURL) && isLoopbackServerURL(addressURL)
-  const usable = Boolean(addressURL) && !loopback
-  const scopes = companionScopes(permissions, allowDownloads)
-  const devices = tokens?.filter(token => isCompanionToken(token.name))
-  const { list: listRef, fallback: fallbackRef, removing } = useRowFocus<HTMLInputElement>(devices)
+  const link = pairing && addressURL ? pairingLink(addressURL, pairing.code) : ''
 
-  async function createDevice(event: FormEvent) {
-    event.preventDefault()
-    if (!user || busy) return
-    if (!usable) return setCreateError('error' in addressResult ? addressResult.error : 'Use an address your phone can reach.')
-    if (!deviceName.trim()) return setCreateError('Name this device so you can recognise it later.')
+  // Hide the code once it expires so nobody scans a dead link.
+  useEffect(() => {
+    if (!pairing) return
+    const timer = window.setTimeout(() => setPairing(null), Math.max(0, Date.parse(pairing.expiresAt) - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [pairing])
+
+  async function start() {
     setBusy(true)
-    setCreateError('')
+    setError('')
     try {
-      // Device tokens always carry explicit permissions, never the account's full set.
-      const created = await authApi.createToken({ name: deviceTokenName(deviceName), permissions: scopes, expiresAt: expiryDateISO(Number(expiryDays)) })
-      setSetup({ id: created.token.id, name: deviceName.trim(), token: created.secret, serverURL: addressURL })
-      setTokens(list => [created.token, ...(list ?? [])])
+      setPairing(await authApi.startPairing())
     } catch (cause) {
-      setCreateError(errorMessage(cause))
+      setError(errorMessage(cause))
     } finally {
       setBusy(false)
     }
   }
 
+  function done() {
+    setPairing(null)
+    tokens.retry()
+  }
+
   return (
     <div className="max-w-4xl space-y-6">
-      <PageHeader title="Connect iOS" />
+      <PageHeader title="Connect a phone" />
       <div>
-        <SettingsSection title="Server address" description="How your iPhone reaches this server, as you would type it in Safari.">
+        <SettingsSection title="Server address" description="How your phone reaches this server, as you would type it in its browser.">
           <Field label="Address" htmlFor="companion-address" error={address.trim() && 'error' in addressResult ? addressResult.error : undefined}>
             <Input
               id="companion-address"
@@ -174,85 +113,37 @@ export function CompanionPage() {
           )}
         </SettingsSection>
 
-        <SettingsSection title="New device" description={setup ? undefined : 'Creates a token that only this device uses.'}>
-          {setup ? (
-            <Setup setup={setup} serverURL={usable ? addressURL : setup.serverURL} onDone={() => setSetup(null)} />
-          ) : scopes.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">Your role has none of the permissions the iOS app uses, so it cannot be connected.</p>
+        <SettingsSection
+          title="Pair a phone"
+          description="Scan the code with the Constellarr app on Android or iOS. You can also sign in from the app with your name and password, or paste an API token from My account."
+        >
+          {pairing && link ? (
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+              <QrCode value={link} />
+              <div className="min-w-0 flex-1 space-y-4">
+                <p className="text-[13.5px] leading-relaxed">
+                  Open the camera or the app and scan the code. It works once and expires at {new Date(pairing.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.
+                </p>
+                <Field label="Pairing link" htmlFor="companion-link">
+                  <div className="flex gap-2">
+                    <Input id="companion-link" readOnly value={link} className="font-mono text-[12.5px]" onFocus={event => event.currentTarget.select()} />
+                    <CopyButton value={link} label="Copy" />
+                  </div>
+                </Field>
+                <Button type="button" variant="outline" onClick={done}>Done</Button>
+              </div>
+            </div>
           ) : (
-            <form onSubmit={createDevice} className="space-y-5">
-              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
-                <Field label="Device name" htmlFor="companion-device">
-                  <Input ref={fallbackRef} id="companion-device" value={deviceName} onChange={event => setDeviceName(event.target.value)} maxLength={58} autoComplete="off" />
-                </Field>
-                <Field label="Expires" htmlFor="companion-expiry">
-                  <Select id="companion-expiry" className="w-full" value={expiryDays} onChange={event => setExpiryDays(event.target.value)}>
-                    <option value="30">In 30 days</option>
-                    <option value="90">In 90 days</option>
-                    <option value="365">In a year</option>
-                  </Select>
-                </Field>
-              </div>
-              {can('downloads.write') && can('downloads.read') && (
-                <Switch id="companion-downloads" label="Allow download controls" checked={allowDownloads} onChange={setAllowDownloads} />
-              )}
-              <div>
-                <p className="eyebrow">This device can</p>
-                <ul className="mt-2 grid gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-2">
-                  {companionCapabilities.filter(capability => scopes.includes(capability.permission)).map(capability => (
-                    <li key={capability.permission} className="flex items-start gap-2">
-                      <CheckIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                      {capability.label}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <FormError message={createError} />
-              <Button type="submit" disabled={busy || !usable || !deviceName.trim()} busy={busy}>
-                Create device access
+            <div className="space-y-3">
+              <FormError message={error} />
+              <Button type="button" onClick={() => void start()} disabled={busy || !addressURL} busy={busy}>
+                Show pairing code
               </Button>
-            </form>
+            </div>
           )}
         </SettingsSection>
 
-        <SettingsSection title="Devices">
-          {listError && <ErrorNote onRetry={retry}>{listError}</ErrorNote>}
-          {!tokens && !listError && <SkeletonRows rows={2} label="Loading devices" />}
-          {devices?.length === 0 && <EmptyState compact className="pt-0" title="No devices yet" description="Phones you connect appear here." />}
-          {devices && devices.length > 0 && (
-            <List ref={listRef}>
-              {devices.map((token, index) => {
-                const label = companionDeviceLabel(token.name)
-                return (
-                  <ListRow
-                    key={token.id}
-                    title={label}
-                    subtitle={
-                      <span title={token.permissions.map(capabilityLabel).join(', ')}>
-                        <Expiry expiresAt={token.expiresAt} /> · {token.lastUsedAt ? `Used ${formatAge(token.lastUsedAt)}` : 'Never used'}
-                      </span>
-                    }
-                    trailing={
-                      <ConfirmDialog
-                        trigger={<Button variant="ghost" size="sm" aria-label={`Revoke ${label}`}>Revoke</Button>}
-                        title={`Revoke ${label}?`}
-                        description="The app on that device loses access immediately."
-                        confirmLabel="Revoke"
-                        onConfirm={async () => {
-                          await authApi.revokeToken(token.id)
-                          removing(index)
-                          setTokens(list => list?.filter(item => item.id !== token.id) ?? null)
-                          if (setup?.id === token.id) setSetup(null)
-                          toast(`${label} revoked`)
-                        }}
-                      />
-                    }
-                  />
-                )
-              })}
-            </List>
-          )}
-        </SettingsSection>
+        <Devices tokens={tokens} />
       </div>
     </div>
   )

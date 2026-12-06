@@ -1,8 +1,6 @@
-// Pure helpers for the iOS companion setup: server addresses, device token names, scopes, and the paste setup payload.
+// Pure helpers for connecting the phone app: server addresses, the pairing link, and token expiry wording.
 
 export type ServerURLResult = { url: string } | { error: string }
-
-export type CompanionSetup = { version: 1; serverURL: string; token: string }
 
 // The web app can be served under a base path, and the phone must use that same address.
 export function defaultServerURL(origin: string, basePath = '/') {
@@ -54,56 +52,12 @@ export function isLoopbackServerURL(value: string) {
   }
 }
 
-export const companionCapabilities = [
-  { permission: 'library.read', label: 'Browse movies, TV, and the calendar' },
-  { permission: 'downloads.read', label: 'Follow the Usenet and torrent queues' },
-  { permission: 'downloads.write', label: 'Pause and resume downloads' },
-  { permission: 'requests.read', label: 'View requests' },
-] as const
-
-const permissionOrder = companionCapabilities.map(capability => capability.permission)
-
-// Only permissions the account already holds can be granted, and never a null (all-permissions) scope.
-export function companionScopes(permissions: string[], allowDownloadControls: boolean) {
-  return permissionOrder.filter(permission =>
-    permissions.includes(permission) && (permission !== 'downloads.write' || (allowDownloadControls && permissions.includes('downloads.read'))),
-  )
+// The phone app opens this link from the QR code; the single-use code stands in for a password.
+export function pairingLink(serverURL: string, code: string) {
+  return `constellarr://connect?server=${encodeURIComponent(serverURL)}&code=${encodeURIComponent(code)}`
 }
 
-export function capabilityLabel(permission: string) {
-  return companionCapabilities.find(capability => capability.permission === permission)?.label ?? permission
-}
-
-// Token listing is already scoped to the signed-in account; a stable prefix survives account renames.
-const devicePrefix = 'iOS · '
-
-export function deviceTokenName(deviceName: string) {
-  return `${devicePrefix}${deviceName.trim()}`
-}
-
-export function isCompanionToken(name: string) {
-  return name.startsWith(devicePrefix)
-}
-
-export function companionDeviceLabel(name: string) {
-  return isCompanionToken(name) ? name.slice(devicePrefix.length) : name
-}
-
-// The setup text the iOS app accepts through Paste connection.
-export function companionSetup(serverURL: string, token: string) {
-  return JSON.stringify({ version: 1, serverURL, token } satisfies CompanionSetup)
-}
-
-// Deep links fill in the address only; the token is never part of a URL.
-export function companionDeepLink(serverURL: string) {
-  return `constellarr://connect?server=${encodeURIComponent(serverURL)}`
-}
-
-export function expiryDateISO(days: number, now = Date.now()) {
-  return new Date(now + days * 86_400_000).toISOString()
-}
-
-// Shared token expiry wording for the API tokens and companion device lists.
+// Shared token expiry wording for the API token list.
 export function expiryLabel(value: string | null, now = Date.now()) {
   if (!value) return 'Never expires'
   const days = Math.ceil((Date.parse(value) - now) / 86_400_000)

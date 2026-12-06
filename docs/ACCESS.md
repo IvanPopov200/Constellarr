@@ -26,7 +26,8 @@ The shared SQLite migrations define the auth tables. The auth package reapplies
 built-in role grants at every start.
 
 `Middleware` passes static assets and `/healthz` through, allows
-`/api/v1/auth/status`, `setup`, `login`, and `logout` without credentials, and
+`/api/v1/auth/status`, `setup`, `login`, `jellyfin`, `logout`, `devices`, and
+`devices/pair` without credentials, and
 requires a valid session or API token for every other `/api` route and for
 `/metrics`. Unknown API routes are refused with 404 before any handler runs
 (signed-out callers still get 401 first); a mapped route without a handler
@@ -41,6 +42,7 @@ Only a cookie session may manage account credentials:
 
 - `GET/POST /api/v1/auth/tokens`, `PUT/DELETE /api/v1/auth/tokens/{id}`
 - `PUT /api/v1/auth/password`
+- `POST /api/v1/auth/devices/pair/start`
 
 A bearer token calling any of these receives 403, whatever its scope. Without
 that rule a limited token could mint a new token with broader permissions than
@@ -58,6 +60,10 @@ tokens can still call any other route their scopes and roles allow, including
 | `POST /api/v1/auth/setup` | public until the first account exists |
 | `POST /api/v1/auth/login` | public; 400 `the name or password is incorrect`, 429 when rate limited |
 | `POST /api/v1/auth/logout` | public; clears the session cookie |
+| `POST /api/v1/auth/devices` | public; `{name, password, method, device}` with `method` `local` or `jellyfin`; same checks, errors, limiter, and audit events as the sign-in routes; returns `{user, token, id}` and sets no cookie |
+| `POST /api/v1/auth/devices/pair/start` | authenticated cookie session; returns `{code, expiresAt}`, single-use for ten minutes |
+| `POST /api/v1/auth/devices/pair` | public; `{code, device}` returns `{user, token, id}` for the account that started pairing; 400 for a used, expired, or unknown code, 429 when rate limited |
+| `DELETE /api/v1/auth/devices/current` | bearer token; revokes that token only |
 | `GET /api/v1/auth/me`, `GET /api/v1/permissions` | authenticated |
 | `PUT /api/v1/auth/password` | authenticated cookie session; revokes all sessions |
 | `GET/POST/PUT/DELETE /api/v1/auth/tokens*` | authenticated cookie session, self-scoped |
@@ -121,13 +127,33 @@ edited, or deleted, and a role still assigned to users cannot be deleted.
   entry, so rotating usernames or addresses cannot flush an existing block or
   grow memory without limit.
 - Password changes and administrator password resets update the hash and revoke
-  every session of that account. Sign-out deletes the session row.
+  every session and device token of that account. Sign-out deletes the session row.
 - API tokens are named, carry an expiry or none, and their plaintext value
   (`ctlr_…`) is returned once at creation. A token's effective permissions are
   the intersection of its stored scope and the owner's current role grants, so
   removing a role immediately narrows every token of that account. A token
   cannot be created or updated with permissions the owner does not hold;
   omitting `permissions` defaults to the owner's full set.
+
+## Phone devices
+
+The phone app gets its own token in one of two ways. Signing in on the phone
+calls `POST /api/v1/auth/devices` with the account name, password, sign-in
+method, and the name the phone gives itself. Pairing starts in the browser on
+**Settings → Connect a phone**, which shows a QR code and the same link as text,
+`constellarr://connect?server=<address>&code=<code>`; the app sends the code to
+`POST /api/v1/auth/devices/pair`. Pairing codes live in memory, so a restart
+discards them, and starting again replaces the account's earlier code. Failed
+codes count against the client address in the sign-in limiter.
+
+A device token is named for the device, never expires, and carries whatever the
+account currently holds, so role changes apply to it at once. Device tokens are
+listed with `device: true` by `GET /api/v1/auth/tokens` and appear as devices
+on Connect a phone and in Users & Access, with their last use and a revoke
+action. Signing out on the phone calls `DELETE /api/v1/auth/devices/current`
+with the bearer token. Changing or resetting the password revokes every device
+token, as disabling or deleting the account revokes every token. A manually
+created API token still works in the app's token field.
 
 ## Setup
 
@@ -147,7 +173,8 @@ bodies, and secrets are never recorded.
 
 `GET /api/v1/audit?limit=200` returns the newest `{at, actorId, actorName,
 action, target, outcome}` entries: setup, sign-in success and failure, sign-out,
-password changes, account, role, and token mutations. Routes in the auth,
+password changes, account, role, and token mutations, and device sign-in,
+pairing, and revocation. Routes in the auth,
 users, and roles groups record their specific events and are not double-audited.
 Other services record their own administrative writes with the exported hook,
 which takes the actor from the request context:
@@ -173,7 +200,8 @@ go -C backend test ./internal/auth/ -count=1
 
 It covers setup racing, sign-in and session lifecycle, cookie security modes,
 scoped, expired, and cross-account tokens, bearer-token credential escalation
-attempts, disabled accounts, password rotation, the concurrent
+attempts, phone sign-in with local and Jellyfin accounts, pairing codes, device
+self-revocation, disabled accounts, password rotation, the concurrent
 last-administrator guard, custom roles, mutation auditing, and unauthenticated
 access attempts. It also runs the real startup path with `downloads.New` before
 `auth.New`.

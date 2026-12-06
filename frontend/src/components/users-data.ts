@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage } from '@/lib/api'
-import { permissionGroup, permissionLabel } from '@/lib/auth-api'
+import { authApi, permissionGroup, permissionLabel } from '@/lib/auth-api'
 
 // Fetch once per mount (and on retry). Pass a module-level loader so the request does not repeat on every render.
 export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>) {
@@ -55,3 +55,5 @@ export function useRowFocus<F extends HTMLElement = HTMLButtonElement>(rows: unk
   }, [rows])
   return { list, fallback, removing: (index: number) => void (pending.current = index) }
 }
+
+export const loadTokens = (signal: AbortSignal) => authApi.listTokens(signal)

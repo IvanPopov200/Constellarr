@@ -53,7 +53,7 @@ func TestMigrateConcurrentlyOnceWithSeeds(t *testing.T) {
 		}
 		applied += len(state.Applied)
 	}
-	if applied != 4 {
+	if applied != 5 {
 		t.Fatalf("migrations applied %d times, want each once", applied)
 	}
 	var rules, configs, policies, storage int

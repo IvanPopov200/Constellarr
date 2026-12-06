@@ -14,15 +14,12 @@ import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { permissionSummary, roleName, useLoad, useRowFocus } from '@/components/users-data'
-import { Expiry, FormDialog } from '@/components/users-shared'
+import { loadTokens, permissionSummary, roleName, useLoad, useRowFocus } from '@/components/users-data'
+import { Devices, Expiry, FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions, authApi, permissionGroup, permissionLabel, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
-import { isCompanionToken } from '@/lib/companion'
 import { formatAge } from '@/lib/format'
-
-const loadTokens = (signal: AbortSignal) => authApi.listTokens(signal)
 
 function ChangePassword() {
   const { logout } = useAuth()
@@ -189,13 +186,12 @@ function TokenSecretDialog({ secret, onClose }: { secret: string; onClose: () =>
   )
 }
 
-function Tokens() {
+function Tokens({ load }: { load: ReturnType<typeof useLoad<ApiToken[]>> }) {
   const { permissions } = useAuth()
-  const { data, setData, error, retry } = useLoad(loadTokens)
+  const { data, setData, error, retry } = load
   const [creating, setCreating] = useState(false)
   const [secret, setSecret] = useState('')
-  const tokens = data?.filter(token => !isCompanionToken(token.name))
-  const devices = (data?.length ?? 0) - (tokens?.length ?? 0)
+  const tokens = data?.filter(token => !token.device)
   const { list: listRef, fallback: fallbackRef, removing } = useRowFocus(tokens)
   const scope = (token: ApiToken) =>
     token.permissions.length === 0 ? 'No permissions' : token.permissions.length === permissions.length && token.permissions.every(key => permissions.includes(key)) ? 'Everything you can do' : permissionSummary(token.permissions)
@@ -242,12 +238,6 @@ function Tokens() {
           ))}
         </List>
       )}
-      {devices > 0 && (
-        <p className="text-[13px] text-muted-foreground">
-          {devices} iOS {devices === 1 ? 'device' : 'devices'} also {devices === 1 ? 'has' : 'have'} access.{' '}
-          <a href="#companion" className="text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground">Manage devices</a>
-        </p>
-      )}
 
       {creating && (
         <CreateTokenDialog
@@ -275,6 +265,7 @@ function Tokens() {
 
 export function UsersSecurity() {
   const { user, logout, can } = useAuth()
+  const tokens = useLoad(loadTokens)
   return (
     <div>
       <SettingsSection title="Profile" description={can(accessPermissions.usersManage) ? undefined : 'An administrator manages your name and roles.'}>
@@ -292,7 +283,8 @@ export function UsersSecurity() {
       <SettingsSection title="Password" description={user?.hasPassword === false ? 'Managed by Jellyfin.' : 'Changing it signs you out everywhere.'}>
         {user?.hasPassword === false ? <p className="text-[13px] text-muted-foreground">You sign in with your Jellyfin password. Change it in Jellyfin.</p> : <ChangePassword />}
       </SettingsSection>
-      <Tokens />
+      <Devices tokens={tokens} aside={<Button asChild size="sm" variant="outline"><a href="#companion">Connect a phone</a></Button>} />
+      <Tokens load={tokens} />
     </div>
   )
 }

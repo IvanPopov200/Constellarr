@@ -61,7 +61,7 @@ export const routes: Record<Route, RouteInfo> = {
   connections: { label: 'Connections', icon: CableIcon, permission: 'settings.read', keywords: 'settings indexer nzbgeek usenet metadata omdb jellyfin musicbrainz ai provider' },
   storage: { label: 'Storage & paths', icon: HardDriveIcon, permission: 'settings.read', keywords: 'settings folders root naming' },
   users: { label: 'Users & access', icon: UsersIcon, keywords: 'settings accounts roles tokens audit password' },
-  companion: { label: 'Connect iOS', icon: SmartphoneIcon, keywords: 'settings iphone phone app token' },
+  companion: { label: 'Connect a phone', icon: SmartphoneIcon, keywords: 'settings iphone android phone app device pair qr token' },
   system: { label: 'System health', icon: ActivityIcon, permission: 'monitoring.read', keywords: 'settings alerts events metrics logs' },
   backups: { label: 'Backups & imports', icon: ShieldCheckIcon, permission: 'backups.manage', keywords: 'settings restore database export' },
   migration: { label: 'Migration', icon: ImportIcon, permission: 'migration.manage', keywords: 'settings import sonarr radarr lidarr bazarr' },
