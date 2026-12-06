@@ -211,6 +211,8 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 		operations.Job{Name: "sessions", Title: "Session cleanup", Interval: auth.CleanupInterval,
 			Detail: "Removes expired sign-in sessions and API tokens.",
 			Run:    func(ctx context.Context) error { access.Cleanup(ctx); return nil }},
+		operations.Job{Name: "jellyfin-users", Title: "Jellyfin user sync", Interval: auth.JellyfinSyncInterval,
+			Detail: "Mirrors Jellyfin accounts into Constellarr users while Jellyfin is connected.", Run: access.SyncJellyfin},
 		operations.Job{Name: "import-plans", Title: "Import plan cleanup", Interval: migration.PurgeInterval,
 			Detail: "Removes expired import plans and the credentials they held.",
 			Run:    func(ctx context.Context) error { migrator.Purge(ctx); return nil }},

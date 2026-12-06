@@ -252,7 +252,7 @@ function StatusPanel({ snapshot: { events, errors }, status, onRetry }: { snapsh
       <section aria-labelledby="system-connections" className="space-y-3">
         <SectionHeader title={<span id="system-connections">Connections</span>} description="The last result of each service Constellarr has called since it started." />
         {connections.length === 0 ? (
-          <p className="border-t border-border py-4 text-[13px] text-muted-foreground">Indexers, Usenet servers, torrent sources and metadata providers appear here after their first use.</p>
+          <p className="border-t border-border py-4 text-[13px] text-muted-foreground">Indexers, Usenet servers, torrent sources, metadata providers and Jellyfin appear here after their first use.</p>
         ) : (
           <List aria-label="Connections">
             {connections.map((connection) => (

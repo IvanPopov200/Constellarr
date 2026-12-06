@@ -218,9 +218,10 @@ func (s *Service) Start(ctx context.Context) {
 		defer close(done)
 		cleanup := time.NewTicker(CleanupInterval)
 		defer cleanup.Stop()
-		jellyfinSync := time.NewTicker(jellyfinSyncInterval)
+		jellyfinSync := time.NewTicker(JellyfinSyncInterval)
 		defer jellyfinSync.Stop()
-		s.syncJellyfin(ctx)
+		syncUsers := func() { _ = operations.TrackJob("jellyfin-users", func() error { return s.SyncJellyfin(ctx) }) }
+		syncUsers()
 		for {
 			select {
 			case <-ctx.Done():
@@ -228,7 +229,7 @@ func (s *Service) Start(ctx context.Context) {
 			case <-cleanup.C:
 				_ = operations.TrackJob("sessions", func() error { s.Cleanup(ctx); return nil })
 			case <-jellyfinSync.C:
-				s.syncJellyfin(ctx)
+				syncUsers()
 			}
 		}
 	}()

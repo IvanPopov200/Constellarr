@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
-	jellyfinSyncInterval = 15 * time.Minute
+	JellyfinSyncInterval = 15 * time.Minute
 	jellyfinTimeout      = 10 * time.Second
 	jellyfinDevice       = `MediaBrowser Client="Constellarr", Device="Constellarr", DeviceId="constellarr-server", Version="1.0"`
 )
@@ -147,27 +148,29 @@ func (s *Service) setJellyfinDefaultRole(ctx context.Context, role string) (Jell
 	return s.jellyfinStatus(ctx)
 }
 
-// syncJellyfin mirrors Jellyfin users and records the outcome; it waits for Jellyfin and for the first local administrator.
-func (s *Service) syncJellyfin(ctx context.Context) {
+// SyncJellyfin mirrors Jellyfin users and records the outcome; it waits for Jellyfin and for the first local administrator.
+func (s *Service) SyncJellyfin(ctx context.Context) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	server, connected := s.jellyfin(ctx)
 	if required, err := s.setupRequired(ctx); !connected || required || err != nil {
-		return
+		return err
 	}
 	users, err := server.users(ctx)
+	operations.ReportProvider("jellyfin", "Jellyfin", err)
 	var notes []string
 	if err == nil {
 		notes, err = s.applyJellyfinUsers(ctx, users)
 	}
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	if err != nil {
 		s.pool.Exec(ctx, `UPDATE auth_jellyfin SET error = ?1`, jellyfinProblem(err))
-		return
+		return errors.New(jellyfinProblem(err))
 	}
 	s.pool.Exec(ctx, `UPDATE auth_jellyfin SET synced_at = ?1, error = '', notes = ?2`, time.Now(), textList(notes))
+	return nil
 }
 
 func jellyfinProblem(err error) string {
@@ -489,7 +492,7 @@ func (s *Service) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "connect Jellyfin in Settings first")
 		return
 	}
-	s.syncJellyfin(r.Context())
+	_ = s.SyncJellyfin(r.Context())
 	status, err := s.jellyfinStatus(r.Context())
 	if err != nil {
 		s.fail(w, err)
