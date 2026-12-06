@@ -1,4 +1,4 @@
-.PHONY: setup subtitle-tools doctor media-fixture dev check test test-integration build up down help
+.PHONY: setup subtitle-tools doctor media-fixture dev check test test-integration test-e2e build up down help
 
 setup:
 	node scripts/setup.mjs
@@ -34,6 +34,9 @@ test:
 test-integration:
 	node scripts/dev.mjs --test
 
+test-e2e:
+	./tests/e2e/run.sh
+
 build:
 	npm --prefix frontend run build
 	find backend/internal/web/dist -mindepth 1 ! -name .gitkeep -delete
@@ -57,5 +60,6 @@ help:
 	@echo "make check             lint, frontend build, Go vet and tests"
 	@echo "make test              Go tests only"
 	@echo "make test-integration  Go tests with isolated SQLite databases"
+	@echo "make test-e2e          verify onboarding, downloads and restarts in Chromium with Docker"
 	@echo "make build             build bin/constellarr"
 	@echo "make up / make down    start or stop the Compose stack"

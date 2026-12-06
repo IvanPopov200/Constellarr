@@ -1,0 +1,38 @@
+services:
+  fixture:
+    build:
+      context: ../..
+      dockerfile: tests/e2e/fixture/Dockerfile
+    user: "${E2E_UID:?}:${E2E_GID:?}"
+    volumes:
+      - ${E2E_DIR:?}/fixtures:/fixtures
+    ports:
+      - "127.0.0.1::8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:41900/healthz"]
+      interval: 1s
+      timeout: 2s
+      retries: 45
+  app:
+    build: ../..
+    user: "${E2E_UID:?}:${E2E_GID:?}"
+    network_mode: service:fixture
+    depends_on:
+      fixture:
+        condition: service_healthy
+    volumes:
+      - ${E2E_DIR:?}/config:/config
+      - ${E2E_DIR:?}/data:/data
+    environment:
+      OMDB_URL: http://127.0.0.1:41900/omdb/
+      OMDB_API_KEY: proof-api-key-2026
+      TVMAZE_URL: http://127.0.0.1:41900/tvmaze
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 1s
+      timeout: 2s
+      retries: 45
+networks:
+  default:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

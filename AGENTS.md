@@ -95,6 +95,9 @@ built-in Usenet pipeline. These are the initial reference integrations.
 
 ## Verification
 
+- Run `make test-e2e` for the two browser onboarding and download paths described below.
+  Use `E2E_KEEP=1 make test-e2e` to inspect a failed installation.
+
 - Prioritize integration tests for indexers, metadata providers, transfer engines,
   subtitle providers, Jellyfin, and the public API.
 - Add focused regression tests for corner cases found during implementation or
