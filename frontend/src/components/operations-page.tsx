@@ -3,6 +3,7 @@ import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import { AboutPanel } from '@/components/operations-about-panel'
 import { AlertsPanel } from '@/components/operations-alerts-panel'
 import { JobsPanel } from '@/components/operations-jobs-panel'
+import { UpdatesPanel } from '@/components/operations-updates-panel'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorNote, Skeleton } from '@/components/ui/feedback'
@@ -74,7 +75,8 @@ const failure = (result: PromiseSettledResult<unknown>) => (result.status === 'r
 
 export function OperationsPage() {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'status' | 'jobs' | 'about' | 'alerts'>('status')
+  // A link such as #system?tab=updates opens one tab directly.
+  const [requested, setTab] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]).get('tab') ?? 'status')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -110,9 +112,11 @@ export function OperationsPage() {
   const tabs = [
     { id: 'status' as const, label: 'Status' },
     { id: 'jobs' as const, label: 'Jobs' },
+    { id: 'updates' as const, label: 'Updates' },
     { id: 'about' as const, label: 'About' },
     ...(can('settings.read') ? [{ id: 'alerts' as const, label: 'Alert rules' }] : []),
   ]
+  const tab = tabs.some((item) => item.id === requested) ? requested : 'status'
   const statusError = snapshot?.errors.status
 
   return (
@@ -148,6 +152,7 @@ export function OperationsPage() {
         )}
       </div>
       <div {...tabPanelProps('system', 'jobs', tab === 'jobs')}>{tab === 'jobs' && <JobsPanel />}</div>
+      <div {...tabPanelProps('system', 'updates', tab === 'updates')}>{tab === 'updates' && <UpdatesPanel />}</div>
       <div {...tabPanelProps('system', 'about', tab === 'about')}>{tab === 'about' && <AboutPanel />}</div>
       {can('settings.read') && (
         <div {...tabPanelProps('system', 'alerts', tab === 'alerts')}>

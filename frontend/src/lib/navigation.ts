@@ -92,9 +92,10 @@ export const navGroups: { label: string; items: NavItem[] }[] = [
   { label: 'Settings', items: [settingsItem] },
 ]
 
-export type NavBadge = { active: number; failed: number }
+// note marks something to look at, such as an available update, without a count.
+export type NavBadge = { active: number; failed: number; note?: string }
 
-export const badgeLabel = (badge: NavBadge) => [badge.active && `${badge.active} active`, badge.failed && `${badge.failed} failed`].filter(Boolean).join(', ')
+export const badgeLabel = (badge: NavBadge) => [badge.active && `${badge.active} active`, badge.failed && `${badge.failed} failed`, badge.note].filter(Boolean).join(', ')
 
 export function canAccess(route: Route, can: (permission: string) => boolean) {
   const permission = routes[route].permission

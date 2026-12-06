@@ -35,7 +35,7 @@ function NavLink({ item, href, route, collapsed, badge, onHint }: { item: NavIte
     const box = event.currentTarget.getBoundingClientRect()
     if (collapsed) onHint({ label: item.label, top: box.top + box.height / 2 })
   }
-  const shown = badge && (badge.active > 0 || badge.failed > 0)
+  const shown = badge && (badge.active > 0 || badge.failed > 0 || badge.note)
   return (
     <a
       href={href}
@@ -55,7 +55,7 @@ function NavLink({ item, href, route, collapsed, badge, onHint }: { item: NavIte
       {shown && (
         <>
           {collapsed ? (
-            <span aria-hidden="true" className={cn('absolute top-1.5 right-2 size-1.5 rounded-full', badge.failed ? 'bg-destructive' : 'bg-signal')} />
+            <span aria-hidden="true" className={cn('absolute top-1.5 right-2 size-1.5 rounded-full', badge.failed ? 'bg-destructive' : badge.active ? 'bg-signal' : 'bg-info')} />
           ) : (
             <span aria-hidden="true" className="figures ml-auto flex items-center gap-2 text-xs">
               {badge.active > 0 && <span className="text-signal">{badge.active}</span>}
@@ -65,6 +65,7 @@ function NavLink({ item, href, route, collapsed, badge, onHint }: { item: NavIte
                   {badge.failed}
                 </span>
               )}
+              {badge.note && !badge.active && !badge.failed && <span className="size-1.5 rounded-full bg-info" />}
             </span>
           )}
           <span className="sr-only">{`, ${badgeLabel(badge)}`}</span>
@@ -202,7 +203,7 @@ export function DownloadsFrame({ route, children }: { route: Route; children: Re
 }
 
 // Settings pages share a grouped side navigation on desktop and a scrolling tab row on phones.
-export function SettingsFrame({ route, children }: { route: Route; children: ReactNode }) {
+export function SettingsFrame({ route, notes, children }: { route: Route; notes?: Partial<Record<Route, string>>; children: ReactNode }) {
   const { can } = useAuth()
   const navRef = useRef<HTMLElement>(null)
   const groups = settingsGroups.map((group) => ({ ...group, routes: group.routes.filter((item) => canAccess(item, can)) })).filter((group) => group.routes.length > 0)
@@ -221,7 +222,7 @@ export function SettingsFrame({ route, children }: { route: Route; children: Rea
                 return (
                   <li key={item} className="shrink-0">
                     <a
-                      href={`#${item}`}
+                      href={item === 'system' && notes?.system ? '#system?tab=updates' : `#${item}`}
                       aria-current={active ? 'page' : undefined}
                       className={cn(
                         'relative flex h-11 items-center text-[13.5px] font-medium whitespace-nowrap outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring lg:h-8 lg:rounded-md lg:px-2.5',
@@ -229,6 +230,12 @@ export function SettingsFrame({ route, children }: { route: Route; children: Rea
                       )}
                     >
                       {routes[item].label}
+                      {notes?.[item] && (
+                        <>
+                          <span aria-hidden="true" className="ml-1.5 size-1.5 rounded-full bg-info" />
+                          <span className="sr-only">{`, ${notes[item]}`}</span>
+                        </>
+                      )}
                       <span aria-hidden="true" className={cn('absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground lg:hidden', !active && 'hidden')} />
                     </a>
                   </li>

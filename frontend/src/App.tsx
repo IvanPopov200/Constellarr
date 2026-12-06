@@ -9,6 +9,7 @@ import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { isRunningJob, needsAttention } from '@/lib/api'
+import { operationsApi, updatesChanged } from '@/lib/operations-api'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { useDownloads } from '@/lib/use-downloads'
 
@@ -90,6 +91,26 @@ function useTorrents(enabled: boolean, fast: boolean) {
   return torrents
 }
 
+// Whether the server has found a newer release, so navigation can point to System health.
+function useUpdateAvailable(enabled: boolean) {
+  const [available, setAvailable] = useState(false)
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    const load = () => void operationsApi.updates(controller.signal).then((updates) => setAvailable(updates.updateAvailable), () => {})
+    const changed = (event: Event) => setAvailable((event as CustomEvent<boolean>).detail)
+    load()
+    const timer = window.setInterval(load, 30 * 60_000)
+    window.addEventListener(updatesChanged, changed)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener(updatesChanged, changed)
+    }
+  }, [enabled])
+  return enabled && available
+}
+
 function App() {
   const { can } = useAuth()
   const { jobs, error, refresh, download, retry, pause, resume, cancel } = useDownloads(can('downloads.read'))
@@ -100,6 +121,7 @@ function App() {
   const route = (alias ?? (known ? path : 'overview')) as Route
   const allowed = canAccess(route, can)
   const torrents = useTorrents(can('downloads.read'), route === 'overview')
+  const updateAvailable = useUpdateAvailable(can('monitoring.read'))
 
   useEffect(() => {
     if (alias && alias !== 'overview') window.history.replaceState(null, '', `#${alias}`)
@@ -109,8 +131,8 @@ function App() {
     const all = [...(jobs ?? []), ...(torrents ?? [])]
     // Counts running work the way System health does, so the badge and that page agree.
     const active = (jobs ?? []).filter(isRunningJob).length + (torrents ?? []).filter((torrent) => torrent.status === 'checking' || torrent.status === 'downloading').length
-    return { downloads: { active, failed: all.filter(needsAttention).length } }
-  }, [jobs, torrents])
+    return { downloads: { active, failed: all.filter(needsAttention).length }, ...(updateAvailable && { settings: { active: 0, failed: 0, note: 'Update available' } }) }
+  }, [jobs, torrents, updateAvailable])
 
   const subtitleTarget = useMemo(() => {
     const params = new URLSearchParams(hash.split('?')[1])
@@ -160,7 +182,7 @@ function App() {
     )
   } else if (settingsItem.routes.includes(route)) {
     page = (
-      <SettingsFrame route={route}>
+      <SettingsFrame route={route} notes={updateAvailable ? { system: 'Update available' } : undefined}>
         {route === 'users' && <UsersPage />}
         {route === 'companion' && <CompanionPage />}
         {route === 'migration' && <MigrationPage />}

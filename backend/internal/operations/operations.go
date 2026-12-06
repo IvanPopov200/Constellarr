@@ -66,7 +66,9 @@ type Options struct {
 	BackupTimeout   time.Duration
 	RestoreTimeout  time.Duration
 	HTTPClient      *http.Client
-	Logger          *slog.Logger
+	// ReleasesURL is where update checks list releases; it defaults to GitHubReleasesURL.
+	ReleasesURL string
+	Logger      *slog.Logger
 }
 
 type Service struct {
@@ -105,6 +107,8 @@ type Service struct {
 	reportMu    sync.Mutex
 	reportedAt  map[string]time.Time
 	connections map[string]Connection
+
+	updates updateState
 
 	jobsMu  sync.Mutex
 	jobs    []Job
@@ -151,6 +155,9 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	if options.RestoreTimeout <= 0 {
 		options.RestoreTimeout = 30 * time.Minute
 	}
+	if options.ReleasesURL == "" {
+		options.ReleasesURL = GitHubReleasesURL
+	}
 	if options.HTTPClient == nil {
 		options.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -168,6 +175,8 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 			Run: func(ctx context.Context) error { service.collect(ctx); return nil }},
 		{Name: "backups", Title: "Scheduled backup", Detail: "Backs up the database and configuration, keeping the configured number.",
 			Run: func(ctx context.Context) error { _, err := service.CreateBackup(ctx, "manual"); return err }},
+		{Name: "updates", Title: "Update check", Detail: "Looks for newer Constellarr releases on GitHub.", Interval: updateCheckInterval,
+			Run: service.checkUpdates},
 	}
 	if err := service.requireSchema(ctx); err != nil {
 		return nil, err
@@ -199,6 +208,7 @@ func (s *Service) Start(ctx context.Context) {
 		runCtx, cancel := context.WithCancel(ctx)
 		s.cancel, s.runCtx = cancel, runCtx
 		reporter.Store(s)
+		s.workers.Go(func() { s.watchUpdates(runCtx) })
 		s.workers.Add(2)
 		go func() {
 			defer s.workers.Done()

@@ -351,6 +351,8 @@ var routeRules = []routeRule{
 		"/api/v1/subtitles/providers/test",
 		"/api/v1/operations/alerts/config",
 		"/api/v1/operations/jobs/{name}/run",
+		"/api/v1/operations/updates/check",
+		"/api/v1/operations/updates/config",
 	}},
 	{permission: PermMigrationManage, methods: []string{http.MethodGet, http.MethodPut}, patterns: []string{"/api/v1/onboarding"}},
 	{permission: PermMigrationManage, methods: readWrite, patterns: []string{
@@ -383,6 +385,7 @@ var routeRules = []routeRule{
 		"/api/v1/operations/alerts/history",
 		"/api/v1/operations/jobs",
 		"/api/v1/operations/about",
+		"/api/v1/operations/updates",
 	}},
 	{permission: PermUsersManage, methods: readWrite, patterns: []string{
 		"/api/v1/users",

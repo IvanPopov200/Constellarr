@@ -1,0 +1,88 @@
+package operations
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// Update checks follow the channel, reuse GitHub's ETag, and explain rate limits and outages without losing the last answer.
+func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/github_releases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	var mode atomic.Value
+	mode.Store("ok")
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch {
+		case mode.Load() == "limited":
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "4102444800")
+			w.WriteHeader(http.StatusForbidden)
+		case r.Header.Get("If-None-Match") == `"releases-1"`:
+			w.WriteHeader(http.StatusNotModified)
+		default:
+			w.Header().Set("ETag", `"releases-1"`)
+			_, _ = w.Write(fixture)
+		}
+	}))
+	defer github.Close()
+	defer func(version string) { Version = version }(Version)
+	Version = "v0.1.0-alpha.10"
+
+	service := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: github.URL})
+	mux := http.NewServeMux()
+	service.Register(mux)
+	call := func(method, path, body string) updatesView {
+		t.Helper()
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(method, path, strings.NewReader(body)))
+		var view updatesView
+		if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d: %s", method, path, response.Code, response.Body.String())
+		}
+		return view
+	}
+
+	if view := call(http.MethodGet, "/api/v1/operations/updates", ""); view.Channel != "nightly" || view.Latest != nil || view.CheckedAt != nil {
+		t.Fatalf("before any check = %+v", view)
+	}
+	view := call(http.MethodPost, "/api/v1/operations/updates/check", "")
+	if !view.UpdateAvailable || view.Latest.Version != "v0.2.0-alpha.1" || !strings.Contains(view.Latest.Notes, "Nightly feature") || view.Latest.PublishedAt.IsZero() || view.Message != "" {
+		t.Fatalf("nightly check = %+v", view)
+	}
+	view = call(http.MethodPut, "/api/v1/operations/updates/config", `{"channel":"stable"}`)
+	if view.Channel != "stable" || !view.UpdateAvailable || view.Latest.Version != "v0.1.0" || view.Latest.URL == "" {
+		t.Fatalf("stable channel = %+v", view)
+	}
+	if view = call(http.MethodPost, "/api/v1/operations/updates/check", ""); view.Latest.Version != "v0.1.0" || view.Message != "" || requests.Load() != 2 {
+		t.Fatalf("conditional recheck = %+v after %d requests", view, requests.Load())
+	}
+
+	mode.Store("limited")
+	view = call(http.MethodPost, "/api/v1/operations/updates/check", "")
+	if !strings.Contains(view.Message, "rate limit") || view.Latest == nil || view.Latest.Version != "v0.1.0" {
+		t.Fatalf("rate-limited check = %+v", view)
+	}
+	call(http.MethodPost, "/api/v1/operations/updates/check", "")
+	if requests.Load() != 3 {
+		t.Fatalf("checks while rate limited reached GitHub %d times, want 3", requests.Load())
+	}
+
+	offline := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: "http://127.0.0.1:1/releases"})
+	if err := offline.checkUpdates(t.Context()); err == nil || !strings.Contains(offline.updatesView(t.Context()).Message, "could not be reached") {
+		t.Fatalf("offline check = %v, %+v", err, offline.updatesView(t.Context()))
+	}
+	Version = "v1.0.0"
+	if view := offline.updatesView(t.Context()); view.Channel != "stable" || view.UpdateAvailable {
+		t.Fatalf("stable build default = %+v", view)
+	}
+}

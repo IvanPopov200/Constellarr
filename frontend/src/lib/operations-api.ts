@@ -185,6 +185,16 @@ export type About = {
   configDir: string
 }
 
+export type UpdateChannel = 'stable' | 'nightly'
+
+export type Release = { version: string; name: string; publishedAt: string; notes: string; url: string; prerelease: boolean }
+
+// message explains a failed check; the last good answer stays in latest.
+export type Updates = { channel: UpdateChannel; currentVersion: string; latest?: Release; updateAvailable: boolean; checkedAt?: string; message?: string }
+
+// Fired with the new updateAvailable value whenever the Updates tab learns of a change.
+export const updatesChanged = 'constellarr:updates'
+
 export const repositoryUrl = 'https://github.com/IvanPopov200/Constellarr'
 
 // Uploads stay inside the bound the API accepts for base64 JSON; larger archives belong on the server.
@@ -237,6 +247,10 @@ export const operationsApi = {
   runJob: (name: string) =>
     request<{ ok: boolean }>(`/operations/jobs/${encodeURIComponent(name)}/run`, { method: 'POST', signal: withTimeout(undefined, readTimeout) }),
   about: (signal?: AbortSignal) => request<About>('/operations/about', { signal: withTimeout(signal, readTimeout) }),
+  updates: (signal?: AbortSignal) => request<Updates>('/operations/updates', { signal: withTimeout(signal, readTimeout) }),
+  checkUpdates: () => request<Updates>('/operations/updates/check', { method: 'POST', signal: withTimeout(undefined, readTimeout) }),
+  saveUpdateChannel: (channel: UpdateChannel) =>
+    request<Updates>('/operations/updates/config', { method: 'PUT', body: { channel }, signal: withTimeout(undefined, readTimeout) }),
   alertsConfig: (signal?: AbortSignal) =>
     request<AlertsConfig>('/operations/alerts/config', { signal: withTimeout(signal, readTimeout) }),
   saveAlertsConfig: (body: { rules: AlertRuleConfig[]; webhook: WebhookUpdate }) =>

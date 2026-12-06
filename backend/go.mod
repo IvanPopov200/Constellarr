@@ -10,6 +10,7 @@ require (
 	github.com/javi11/nntppool/v5 v5.0.0
 	github.com/mnightingale/rapidyenc v0.0.0-20251128204712-7aafef1eaf1c
 	github.com/nwaples/rardecode/v2 v2.4.1
+	golang.org/x/mod v0.42.0
 	golang.org/x/sys v0.49.0
 	golang.org/x/text v0.31.0
 	golang.org/x/time v0.14.0

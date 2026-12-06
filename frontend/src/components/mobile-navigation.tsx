@@ -55,6 +55,12 @@ export function MobileNavigation({ route, badges, libraryRoute }: { route: Route
         <button type="button" aria-haspopup="dialog" onClick={() => setMoreOpen(true)} className={cn(itemClass, rest.some(current) ? 'text-foreground' : 'text-muted-foreground')}>
           <EllipsisIcon aria-hidden="true" className="size-[22px]" />
           More
+          {rest.some((item) => badges[item.id]?.note) && (
+            <>
+              <span aria-hidden="true" className="absolute top-2.5 left-[calc(50%+8px)] size-2 rounded-full bg-info" />
+              <span className="sr-only">, {rest.map((item) => badges[item.id]?.note).filter(Boolean).join(', ')}</span>
+            </>
+          )}
         </button>
       </nav>
       <DialogShell open={moreOpen} onClose={() => setMoreOpen(false)} title="More" size="sm">
@@ -64,7 +70,8 @@ export function MobileNavigation({ route, badges, libraryRoute }: { route: Route
             <List>
               {rest.map((item) => {
                 const Icon = item.icon
-                return <ListRow key={item.id} href={item.href} title={item.label} leading={<Icon aria-hidden="true" className={cn('size-[18px]', current(item) ? 'text-foreground' : 'text-muted-foreground')} />} chevron />
+                const note = badges[item.id]?.note
+                return <ListRow key={item.id} href={note && item.id === 'settings' ? '#system?tab=updates' : item.href} title={item.label} trailing={note && <span className="text-xs text-info">{note}</span>} leading={<Icon aria-hidden="true" className={cn('size-[18px]', current(item) ? 'text-foreground' : 'text-muted-foreground')} />} chevron />
               })}
             </List>
           )}
