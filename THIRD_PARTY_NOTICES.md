@@ -310,6 +310,7 @@ text was taken from the package's upstream repository
 | `scheduler@0.28.0` | MIT | https://registry.npmjs.org/scheduler/-/scheduler-0.28.0.tgz |
 | `tslib@2.8.1` | 0BSD | https://registry.npmjs.org/tslib/-/tslib-2.8.1.tgz |
 | `tw-animate-css@1.4.0` | MIT | https://registry.npmjs.org/tw-animate-css/-/tw-animate-css-1.4.0.tgz |
+| `uqr@0.1.3` | MIT | https://registry.npmjs.org/uqr/-/uqr-0.1.3.tgz |
 | `use-callback-ref@1.3.3` | MIT | https://registry.npmjs.org/use-callback-ref/-/use-callback-ref-1.3.3.tgz |
 | `use-sidecar@1.1.3` | MIT | https://registry.npmjs.org/use-sidecar/-/use-sidecar-1.1.3.tgz |
 
