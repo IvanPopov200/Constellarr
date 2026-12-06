@@ -364,7 +364,7 @@ export const authApi = {
     http('/auth/tokens', { method: 'POST', body }).then(decodeTokenSecret),
   revokeToken: (id: string) => http(`/auth/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   startPairing: () =>
-    http('/auth/devices/pair/start', { method: 'POST' }).then((value): Pairing => {
+    http('/auth/devices/pair/start', { method: 'POST', body: {} }).then((value): Pairing => {
       const raw = record(value, 'pairing')
       return { code: text(raw.code, 'code'), expiresAt: text(raw.expiresAt, 'expiresAt') }
     }),

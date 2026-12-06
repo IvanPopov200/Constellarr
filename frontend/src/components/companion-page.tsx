@@ -118,20 +118,18 @@ export function CompanionPage() {
           description="Scan the code with the Constellarr app on Android or iOS. You can also sign in from the app with your name and password, or paste an API token from My account."
         >
           {pairing && link ? (
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+            <div className="space-y-4">
               <QrCode value={link} />
-              <div className="min-w-0 flex-1 space-y-4">
-                <p className="text-[13.5px] leading-relaxed">
-                  Open the camera or the app and scan the code. It works once and expires at {new Date(pairing.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.
-                </p>
-                <Field label="Pairing link" htmlFor="companion-link">
-                  <div className="flex gap-2">
-                    <Input id="companion-link" readOnly value={link} className="font-mono text-[12.5px]" onFocus={event => event.currentTarget.select()} />
-                    <CopyButton value={link} label="Copy" />
-                  </div>
-                </Field>
-                <Button type="button" variant="outline" onClick={done}>Done</Button>
-              </div>
+              <p className="text-[13.5px] leading-relaxed">
+                Open the camera or the app and scan the code. It works once and expires at {new Date(pairing.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}.
+              </p>
+              <Field label="Pairing link" htmlFor="companion-link">
+                <div className="flex gap-2">
+                  <Input id="companion-link" readOnly value={link} className="font-mono text-[12.5px]" onFocus={event => event.currentTarget.select()} />
+                  <CopyButton value={link} label="Copy" />
+                </div>
+              </Field>
+              <Button type="button" variant="outline" onClick={done}>Done</Button>
             </div>
           ) : (
             <div className="space-y-3">
