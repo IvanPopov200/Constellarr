@@ -334,10 +334,10 @@ export const authApi = {
   deleteUser: (id: string) => http(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   resetUserPassword: (id: string, password: string) =>
     http(`/users/${encodeURIComponent(id)}/password`, { method: 'PUT', body: { password } }),
-  linkJellyfin: (id: string) => http(`/users/${encodeURIComponent(id)}/jellyfin`, { method: 'POST' }).then(decodeUser),
+  linkJellyfin: (id: string) => http(`/users/${encodeURIComponent(id)}/jellyfin`, { method: 'POST', body: {} }).then(decodeUser),
   jellyfin: (signal?: AbortSignal) => http('/users/jellyfin', { signal }).then(decodeJellyfin),
   setJellyfinRole: (defaultRole: string) => http('/users/jellyfin', { method: 'PUT', body: { defaultRole } }).then(decodeJellyfin),
-  syncJellyfin: () => http('/users/jellyfin/sync', { method: 'POST' }).then(decodeJellyfin),
+  syncJellyfin: () => http('/users/jellyfin/sync', { method: 'POST', body: {} }).then(decodeJellyfin),
 
   listRoles: (signal?: AbortSignal) => http('/roles', { signal }).then(decodeRoles),
   createRole: (body: RoleInput) => http('/roles', { method: 'POST', body }).then(decodeRole),
