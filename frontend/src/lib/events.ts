@@ -1,0 +1,62 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+
+export type StreamData = { id?: string; topic?: string; state?: string; percent?: number; bytesPerSecond?: number; remainingSeconds?: number }
+type Listener = (topic: string, data: StreamData) => void
+
+const topics = ['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'progress', 'resync']
+const listeners = new Set<Listener>()
+const liveListeners = new Set<() => void>()
+let source: EventSource | null = null
+let live = false
+let retry: ReturnType<typeof setTimeout> | undefined
+
+function setLive(next: boolean) {
+  if (live === next) return
+  live = next
+  for (const listener of liveListeners) listener()
+}
+
+function connect() {
+  const stream = new EventSource('/api/v1/events')
+  source = stream
+  stream.onopen = () => setLive(true)
+  stream.onerror = () => {
+    setLive(false)
+    // A refused stream is not retried by the browser; polling covers for it until the next attempt.
+    if (stream.readyState === EventSource.CLOSED && source === stream) retry = setTimeout(connect, 30_000)
+  }
+  for (const topic of topics) {
+    stream.addEventListener(topic, (event) => {
+      const data = JSON.parse((event as MessageEvent<string>).data) as StreamData
+      for (const listener of listeners) listener(topic, data)
+    })
+  }
+}
+
+function subscribeLive(listener: () => void) {
+  liveListeners.add(listener)
+  return () => liveListeners.delete(listener)
+}
+
+// Delivers server events to listener while enabled and reports whether the stream is open; one stream serves every caller.
+export function useEvents(listener: Listener, enabled = true) {
+  const latest = useRef(listener)
+  useEffect(() => {
+    latest.current = listener
+  })
+  useEffect(() => {
+    if (!enabled) return
+    const forward: Listener = (topic, data) => latest.current(topic, data)
+    listeners.add(forward)
+    if (listeners.size === 1) connect()
+    return () => {
+      listeners.delete(forward)
+      if (listeners.size > 0) return
+      source?.close()
+      source = null
+      clearTimeout(retry)
+      setLive(false)
+    }
+  }, [enabled])
+  return useSyncExternalStore(subscribeLive, () => live) && enabled
+}

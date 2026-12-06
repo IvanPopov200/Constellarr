@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from '@/components/ui/toast'
 import { api, changedEvent, errorMessage, isActiveJob, type DownloadPolicySnapshot, type Job, type Release } from '@/lib/api'
+import { useEvents, type StreamData } from '@/lib/events'
 
 // Polls load() on the delay interval() picks from the latest data; refresh() restarts it and drops any response in flight.
-export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, interval: (data: T) => number, enabled = true) {
+// With topics, an open event stream replaces the timer: an event for one of them, or a resync, loads again instead.
+export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, interval: (data: T) => number, enabled = true, topics: string[] = []) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
-  const latest = useRef({ load, interval })
+  const latest = useRef({ load, interval, topics })
   useEffect(() => {
-    latest.current = { load, interval }
+    latest.current = { load, interval, topics }
   })
+  const refresh = useCallback(() => setVersion((current) => current + 1), [])
+  const live = useEvents((topic) => {
+    if (topic === 'resync' || latest.current.topics.includes(topic)) refresh()
+  }, enabled && topics.length > 0)
 
   useEffect(() => {
     if (!enabled) return
@@ -28,17 +34,34 @@ export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, interval: 
         if (controller.signal.aborted) return
         setError(errorMessage(cause))
       }
-      timer = setTimeout(poll, document.hidden ? Math.max(delay, 15_000) : delay)
+      if (!live) timer = setTimeout(poll, document.hidden ? Math.max(delay, 15_000) : delay)
     }
     void poll()
     return () => {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [enabled, version])
+  }, [enabled, version, live])
 
-  const refresh = useCallback(() => setVersion((current) => current + 1), [])
   return { data, setData, error, refresh }
+}
+
+// Applies a transfer's streamed progress to its row; a row the list does not know yet loads the list again.
+export function useProgress<T extends { id: string }>(
+  topic: string,
+  rows: T[] | null,
+  patch: (row: T, data: StreamData) => T | null,
+  setRows: (update: (current: T[] | null) => T[] | null) => void,
+  refresh: () => void,
+  enabled = true,
+) {
+  useEvents((name, data) => {
+    if (name !== 'progress' || data.topic !== topic) return
+    const row = rows?.find((item) => item.id === data.id)
+    const next = row && patch(row, data)
+    if (!next) return refresh()
+    setRows((current) => current && current.map((item) => (item.id === next.id ? next : item)))
+  }, enabled)
 }
 
 // Radix returns focus to whatever was focused when a dialog opened; when that is gone (or was the dialog's own autofocused input), focus drops to <body>.
@@ -102,12 +125,19 @@ const sortJobs = (jobs: Job[]) =>
     .sort(queueOrder)
     .map((entry) => entry.job)
 
+const queueTopics = ['downloads']
+
+const patchJob = (job: Job, data: StreamData): Job | null =>
+  job.bytesTotal > 0 ? { ...job, bytesDone: Math.round((job.bytesTotal * (data.percent ?? 0)) / 100), bytesPerSecond: data.bytesPerSecond ?? 0 } : null
+
 export function useDownloads(enabled = true) {
   const { data: jobs, setData, error, refresh } = usePoll(
     async (signal) => sortJobs(await api.listDownloads(signal)),
     (jobs) => (jobs.some(isActiveJob) ? 1500 : 5000),
     enabled,
+    queueTopics,
   )
+  useProgress('downloads', jobs, patchJob, setData, refresh, enabled)
 
   // A grab from a movie, series or album page changes the queue without going through this hook.
   useEffect(() => {

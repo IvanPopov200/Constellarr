@@ -1,4 +1,5 @@
 import { request } from '@/lib/api'
+import type { StreamData } from '@/lib/events'
 
 export type TorrentStatus =
   | 'queued'
@@ -16,6 +17,14 @@ export type TorrentProcessingState = 'pending' | 'running' | 'completed' | 'fail
 export type TorrentProcessing = { state: TorrentProcessingState; error?: string }
 
 export type TorrentFile = { name: string; size: number; done: number; url?: string }
+
+export const torrentTopics = ['torrents']
+
+// A streamed progress event moves a row's figures without loading the list again.
+export const patchTorrent = (job: TorrentJob, data: StreamData): TorrentJob | null =>
+  job.bytesTotal > 0
+    ? { ...job, bytesDone: Math.round((job.bytesTotal * (data.percent ?? 0)) / 100), downloadRate: data.bytesPerSecond ?? 0, etaSeconds: data.remainingSeconds ?? 0 }
+    : null
 
 export type TorrentJob = {
   id: string

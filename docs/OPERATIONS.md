@@ -141,6 +141,42 @@ suppressed for the configured interval, and recovery messages follow the switch.
 Delivery failures are logged and recorded without the URL, the secret, or response
 bodies.
 
+## Client event stream
+
+`GET /api/v1/events` answers `text/event-stream` to any signed-in cookie session or
+bearer token and stays open, so the web app and phone app refetch only what changed
+instead of polling. A comment line arrives at least every 20 seconds to keep proxies
+from closing an idle stream; a reverse proxy must not buffer the response (the stream
+sends `X-Accel-Buffering: no` for nginx).
+
+Each event names a topic and carries only ids, never titles, paths, or secrets:
+
+| Event | Data | Needs |
+| --- | --- | --- |
+| `downloads`, `torrents` | `{"id"}` of the changed job, or `{}` for the whole queue | `downloads.read` |
+| `movies`, `tv`, `music` | `{"id"}` of the movie, series, or album or artist | `library.read` |
+| `subtitles` | `{"id"}` of the subtitle job or video | `subtitles.read` |
+| `requests` | `{"id"}` of the request | `requests.read` |
+| `alerts` | `{"id"}` of the alert transition | `monitoring.read` |
+| `progress` | `{"topic", "id", "state", "percent", "bytesPerSecond", "remainingSeconds"}` | `downloads.read` |
+| `resync` | `{}` | — |
+
+An event is a hint to refetch that list or item. Services publish one after every state
+change they store, and any successful API write publishes its own topic and item, so a
+change made from one client reaches the others. Active Usenet and torrent transfers send
+`progress` at most once a second per transfer; the newest update is held until the
+second ends and is dropped once the transfer changes state.
+
+A connection receives only the topics its account or token may read. It rechecks its
+credential every 5 seconds, picking up permission changes and closing once the session or
+token is revoked, deactivated, or expired. Each connection has a 64-event buffer; a client
+that falls behind gets a single `resync` and should refetch everything it shows. Streams
+close when the server shuts down or a restore begins, and clients reconnect.
+
+The web app keeps one stream for all pages. The download and torrent queues refetch on
+their topic and on `resync`, apply `progress` in place, and fall back to their previous
+polling whenever the stream is not open.
+
 ## Backups
 
 Backups live under `<DataDir>/backups/<id>/` (independent of media roots) as

@@ -10,8 +10,8 @@ import { EmptyState, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { isRunningJob, needsAttention } from '@/lib/api'
 import { operationsApi, updatesChanged } from '@/lib/operations-api'
-import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
-import { useDownloads } from '@/lib/use-downloads'
+import { patchTorrent, torrentsApi, torrentTopics } from '@/lib/torrents-api'
+import { useDownloads, usePoll, useProgress } from '@/lib/use-downloads'
 
 // Pages other than Home load on first visit so the first paint does not wait for every area.
 const UsersPage = lazy(() => import('@/components/users-page').then((module) => ({ default: module.UsersPage })))
@@ -72,23 +72,11 @@ function Unavailable({ title, description }: { title: string; description: strin
   )
 }
 
-// Torrents feed the Downloads badge everywhere and Home's live rail, which polls faster.
+// Torrents feed the Downloads badge everywhere and Home's live rail, which polls faster when the stream is closed.
 function useTorrents(enabled: boolean, fast: boolean) {
-  const [torrents, setTorrents] = useState<TorrentJob[] | null>(null)
-  useEffect(() => {
-    if (!enabled) return
-    const controller = new AbortController()
-    const load = () => {
-      if (document.visibilityState === 'visible') void torrentsApi.list(controller.signal).then(setTorrents, () => setTorrents((current) => current ?? []))
-    }
-    load()
-    const timer = window.setInterval(load, fast ? 3_000 : 10_000)
-    return () => {
-      controller.abort()
-      window.clearInterval(timer)
-    }
-  }, [enabled, fast])
-  return torrents
+  const { data, setData, error, refresh } = usePoll(torrentsApi.list, () => (fast ? 3_000 : 10_000), enabled, torrentTopics)
+  useProgress('torrents', data, patchTorrent, setData, refresh, enabled)
+  return data ?? (error ? [] : null)
 }
 
 // Whether the server has found a newer release, so navigation can point to System health.

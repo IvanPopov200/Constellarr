@@ -7,8 +7,8 @@ import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
-import { isActiveTorrent, torrentsApi, type TorrentJob } from '@/lib/torrents-api'
-import { holdFocus, queueOrder, usePoll } from '@/lib/use-downloads'
+import { isActiveTorrent, patchTorrent, torrentsApi, torrentTopics, type TorrentJob } from '@/lib/torrents-api'
+import { holdFocus, queueOrder, usePoll, useProgress } from '@/lib/use-downloads'
 import { QueueSection, QueueSkeletonRows } from '@/components/download-row'
 import { DownloadActions } from '@/components/download-controls'
 import { formatRate, isFinishedTorrent } from '@/components/torrents-shared'
@@ -49,10 +49,11 @@ export function TorrentsPage() {
   const [detailId, setDetailId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
 
-  const queue = usePoll(async (signal) => sortTorrents(await torrentsApi.list(signal)), (jobs) => (jobs.some(isActiveTorrent) ? 1500 : 5000), canReadQueue)
+  const queue = usePoll(async (signal) => sortTorrents(await torrentsApi.list(signal)), (jobs) => (jobs.some(isActiveTorrent) ? 1500 : 5000), canReadQueue, torrentTopics)
   const health = usePoll(torrentsApi.health, () => 30_000, canReadQueue)
   const sources = usePoll(torrentsApi.listSources, () => 60_000, canReadSettings)
   const { setData: setJobs, refresh } = queue
+  useProgress('torrents', queue.data, patchTorrent, setJobs, refresh, canReadQueue)
 
   const replace = useCallback(
     (job: TorrentJob) => {
