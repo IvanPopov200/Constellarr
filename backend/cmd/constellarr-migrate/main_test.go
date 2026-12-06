@@ -119,6 +119,10 @@ func TestConvertCopiesLegacyRowsAndKeepsIdentifiersMonotonic(t *testing.T) {
 	if !active || !userCreated.Equal(created) || permissions != `["library.read","downloads.manage"]` || string(tokenHash) != "\xde\xad\xbe\xef" {
 		t.Fatalf("auth rows changed: active=%v created=%v permissions=%s hash=%x", active, userCreated, permissions, tokenHash)
 	}
+	var defaultRole string
+	if err := pool.QueryRow(ctx, `SELECT default_role FROM auth_jellyfin`).Scan(&defaultRole); err != nil || defaultRole != "viewer" {
+		t.Fatalf("migrations after the baseline must run on converted data: role %q, %v", defaultRole, err)
+	}
 	if err := pool.QueryRow(ctx, `SELECT nzb, files, media_type FROM downloads WHERE id = 'job-1'`).Scan(&nzb, &files, &mediaType); err != nil {
 		t.Fatal(err)
 	}

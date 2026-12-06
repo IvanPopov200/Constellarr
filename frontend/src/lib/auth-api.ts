@@ -15,6 +15,16 @@ export type AuthUser = {
   permissions: string[]
   createdAt: string
   lastLoginAt: string | null
+  jellyfinId: string
+  hasPassword: boolean
+}
+
+export type JellyfinSync = {
+  connected: boolean
+  defaultRole: string
+  syncedAt: string | null
+  error: string
+  notes: string[]
 }
 
 export type Session = { user: AuthUser; permissions: string[] }
@@ -182,6 +192,19 @@ function decodeUser(value: unknown): AuthUser {
     permissions: stringList(raw.permissions, 'permissions'),
     createdAt: optionalText(raw.createdAt),
     lastLoginAt: nullableText(raw.lastLoginAt),
+    jellyfinId: optionalText(raw.jellyfinId),
+    hasPassword: raw.hasPassword !== false,
+  }
+}
+
+function decodeJellyfin(value: unknown): JellyfinSync {
+  const raw = record(value, 'Jellyfin')
+  return {
+    connected: flag(raw.connected),
+    defaultRole: optionalText(raw.defaultRole),
+    syncedAt: nullableText(raw.syncedAt),
+    error: optionalText(raw.error),
+    notes: stringList(raw.notes, 'notes'),
   }
 }
 
@@ -311,6 +334,10 @@ export const authApi = {
   deleteUser: (id: string) => http(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   resetUserPassword: (id: string, password: string) =>
     http(`/users/${encodeURIComponent(id)}/password`, { method: 'PUT', body: { password } }),
+  linkJellyfin: (id: string) => http(`/users/${encodeURIComponent(id)}/jellyfin`, { method: 'POST' }).then(decodeUser),
+  jellyfin: (signal?: AbortSignal) => http('/users/jellyfin', { signal }).then(decodeJellyfin),
+  setJellyfinRole: (defaultRole: string) => http('/users/jellyfin', { method: 'PUT', body: { defaultRole } }).then(decodeJellyfin),
+  syncJellyfin: () => http('/users/jellyfin/sync', { method: 'POST' }).then(decodeJellyfin),
 
   listRoles: (signal?: AbortSignal) => http('/roles', { signal }).then(decodeRoles),
   createRole: (body: RoleInput) => http('/roles', { method: 'POST', body }).then(decodeRole),

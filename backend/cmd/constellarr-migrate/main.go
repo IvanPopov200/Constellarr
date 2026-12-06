@@ -130,7 +130,7 @@ func build(ctx context.Context, snapshot pgx.Tx, path string, log io.Writer) (ma
 		return nil, fmt.Errorf("cannot create the SQLite file: %w", err)
 	}
 	defer pool.Close()
-	state, err := downloads.Migrate(ctx, pool)
+	state, err := downloads.MigrateThrough(ctx, pool, legacySchemaVersion)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create the SQLite schema: %w", err)
 	}
@@ -151,6 +151,10 @@ func build(ctx context.Context, snapshot pgx.Tx, path string, log io.Writer) (ma
 	}
 	if _, err := conn.Exec(ctx, `PRAGMA foreign_keys = ON`); err != nil {
 		return nil, err
+	}
+	// Newer migrations run on the copied rows exactly as they would on an upgraded installation.
+	if _, err := downloads.Migrate(ctx, pool); err != nil {
+		return nil, fmt.Errorf("cannot apply newer SQLite migrations: %w", err)
 	}
 	var integrity string
 	if err := conn.QueryRow(ctx, `PRAGMA integrity_check(1)`).Scan(&integrity); err != nil || integrity != "ok" {

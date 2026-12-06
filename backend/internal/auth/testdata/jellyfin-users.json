@@ -1,0 +1,48 @@
+[
+  {
+    "Name": "Alice",
+    "ServerId": "00000000000000000000000000000001",
+    "Id": "a1000000000000000000000000000001",
+    "HasPassword": true,
+    "HasConfiguredPassword": true,
+    "EnableAutoLogin": false,
+    "LastLoginDate": "2026-11-30T19:00:00.0000000Z",
+    "Policy": {"IsAdministrator": false, "IsHidden": true, "IsDisabled": false, "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider"}
+  },
+  {
+    "Name": "Bob",
+    "ServerId": "00000000000000000000000000000001",
+    "Id": "b2000000000000000000000000000002",
+    "HasPassword": true,
+    "HasConfiguredPassword": true,
+    "EnableAutoLogin": false,
+    "Policy": {"IsAdministrator": true, "IsHidden": false, "IsDisabled": false, "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider"}
+  },
+  {
+    "Name": "Carol",
+    "ServerId": "00000000000000000000000000000001",
+    "Id": "c3000000000000000000000000000003",
+    "HasPassword": true,
+    "HasConfiguredPassword": true,
+    "EnableAutoLogin": false,
+    "Policy": {"IsAdministrator": false, "IsHidden": true, "IsDisabled": true, "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider"}
+  },
+  {
+    "Name": "Dave",
+    "ServerId": "00000000000000000000000000000001",
+    "Id": "d4000000000000000000000000000004",
+    "HasPassword": true,
+    "HasConfiguredPassword": true,
+    "EnableAutoLogin": false,
+    "Policy": {"IsAdministrator": false, "IsHidden": true, "IsDisabled": false, "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider"}
+  },
+  {
+    "Name": "x",
+    "ServerId": "00000000000000000000000000000001",
+    "Id": "e5000000000000000000000000000005",
+    "HasPassword": false,
+    "HasConfiguredPassword": false,
+    "EnableAutoLogin": false,
+    "Policy": {"IsAdministrator": false, "IsHidden": true, "IsDisabled": false, "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider"}
+  }
+]

@@ -11,13 +11,14 @@ import { List, ListRow } from '@/components/ui/list'
 import { Toolbar } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
 import { roleName, useLoad, useRowFocus } from '@/components/users-data'
+import { JellyfinUsers } from '@/components/users-jellyfin'
 import { FormDialog } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, permissionGroup, type AuthUser, type Role } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge } from '@/lib/format'
 
-const loadPeople = (signal: AbortSignal) => Promise.all([authApi.listUsers(signal), authApi.listRoles(signal)])
+const loadPeople = (signal: AbortSignal) => Promise.all([authApi.listUsers(signal), authApi.listRoles(signal), authApi.jellyfin(signal)])
 
 function roleIdsFor(person: AuthUser, roles: Role[]) {
   const byName = new Map(roles.map(role => [role.name.toLowerCase(), role.id]))
@@ -51,10 +52,11 @@ function RolePicker({ roles, selected, onChange }: { roles: Role[]; selected: st
   )
 }
 
-function AccountDialog({ person, roles, self, onClose, onChange, onSaved, onDeleted, onReset }: {
+function AccountDialog({ person, roles, self, jellyfin, onClose, onChange, onSaved, onDeleted, onReset }: {
   person: AuthUser | null
   roles: Role[]
   self: boolean
+  jellyfin: boolean
   onClose: () => void
   onChange: (user: AuthUser) => void
   onSaved: (user: AuthUser, created: boolean) => void
@@ -67,6 +69,7 @@ function AccountDialog({ person, roles, self, onClose, onChange, onSaved, onDele
   const [selected, setSelected] = useState(() => (person ? roleIdsFor(person, roles) : viewer ? [viewer.id] : []))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const fromJellyfin = Boolean(person?.jellyfinId && !person.hasPassword)
   const changed = !person || name.trim() !== person.name || selected.join() !== roleIdsFor(person, roles).join()
 
   async function submit(event: FormEvent) {
@@ -81,6 +84,16 @@ function AccountDialog({ person, roles, self, onClose, onChange, onSaved, onDele
     } catch (cause) {
       setError(errorMessage(cause))
       setBusy(false)
+    }
+  }
+
+  async function link() {
+    if (!person) return
+    try {
+      onChange(await authApi.linkJellyfin(person.id))
+      toast(`${person.name} is linked to Jellyfin`, { tone: 'success' })
+    } catch (cause) {
+      toast(errorMessage(cause), { tone: 'error' })
     }
   }
 
@@ -102,8 +115,8 @@ function AccountDialog({ person, roles, self, onClose, onChange, onSaved, onDele
       onClose={onClose}
     >
       <div className={person ? undefined : 'grid gap-4 sm:grid-cols-2'}>
-        <Field label="Name" htmlFor="account-name" hint={person ? undefined : 'Used to sign in.'}>
-          <Input id="account-name" value={name} autoFocus autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
+        <Field label="Name" htmlFor="account-name" hint={person ? (fromJellyfin ? 'Follows the Jellyfin name.' : undefined) : 'Used to sign in.'}>
+          <Input id="account-name" value={name} autoFocus autoComplete="off" spellCheck={false} disabled={fromJellyfin} onChange={event => setName(event.target.value)} />
         </Field>
         {!person && (
           <Field label="Password" htmlFor="account-password" hint="At least 8 characters.">
@@ -114,11 +127,24 @@ function AccountDialog({ person, roles, self, onClose, onChange, onSaved, onDele
       <RolePicker roles={roles} selected={selected} onChange={setSelected} />
       {person && !self && (
         <List>
-          <ListRow
-            title="Password"
-            subtitle="Set a new one and sign them out."
-            trailing={<Button type="button" variant="outline" size="sm" onClick={() => onReset(person)}>Reset</Button>}
-          />
+          {fromJellyfin ? (
+            <ListRow title="Password" subtitle="Managed by Jellyfin." />
+          ) : (
+            <ListRow
+              title="Password"
+              subtitle="Set a new one and sign them out."
+              trailing={<Button type="button" variant="outline" size="sm" onClick={() => onReset(person)}>Reset</Button>}
+            />
+          )}
+          {person.jellyfinId ? (
+            <ListRow title="Jellyfin" subtitle="Linked. Jellyfin disables this account when it disables or deletes the user." />
+          ) : jellyfin && (
+            <ListRow
+              title="Jellyfin"
+              subtitle="Link to the Jellyfin user with the same name."
+              trailing={<Button type="button" variant="outline" size="sm" onClick={() => void link()}>Link</Button>}
+            />
+          )}
           <ListRow
             title={person.active ? 'Sign-in allowed' : 'Disabled'}
             subtitle={person.active ? `Last signed in ${person.lastLoginAt ? formatAge(person.lastLoginAt) : 'never'}.` : 'This account cannot sign in.'}
@@ -205,11 +231,11 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
   const { data, setData, error, retry } = useLoad(loadPeople)
   const [editing, setEditing] = useState<AuthUser | 'new' | null>(null)
   const [resetting, setResetting] = useState<AuthUser | null>(null)
-  const [users, roles] = data ?? [null, []]
+  const [users, roles, jellyfin] = data ?? [null, [], null]
   const { list: listRef, fallback: fallbackRef, removing } = useRowFocus(users)
 
   function apply(next: (list: AuthUser[]) => AuthUser[]) {
-    setData(current => (current ? [next(current[0]), current[1]] : current))
+    setData(current => (current ? [next(current[0]), current[1], current[2]] : current))
   }
 
   function replace(user: AuthUser) {
@@ -227,6 +253,10 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
         </Button>
       </Toolbar>
 
+      {jellyfin?.connected && (
+        <JellyfinUsers status={jellyfin} roles={roles} onChange={next => setData(current => (current ? [current[0], current[1], next] : current))} onSynced={retry} />
+      )}
+
       {error && <ErrorNote onRetry={retry}>{error}</ErrorNote>}
       {!users && !error && <SkeletonRows rows={4} label="Loading accounts" />}
       {users?.length === 0 && <EmptyState compact title="No accounts yet" description="Create one to give someone access to this server." />}
@@ -238,7 +268,7 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
               key={person.id}
               leading={<Avatar name={person.name} className={person.active ? undefined : 'opacity-50'} />}
               title={person.name}
-              subtitle={[person.id === currentUserId && 'You', person.roles.map(roleName).join(', ') || 'No role', person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in'].filter(Boolean).join(' · ')}
+              subtitle={[person.id === currentUserId && 'You', person.jellyfinId && 'Jellyfin', person.roles.map(roleName).join(', ') || 'No role', person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in'].filter(Boolean).join(' · ')}
               trailing={!person.active && <span className="text-faint-foreground">Disabled</span>}
               chevron
               onClick={() => setEditing(person)}
@@ -253,6 +283,7 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
           person={editing === 'new' ? null : editing}
           roles={roles}
           self={editing !== 'new' && editing.id === currentUserId}
+          jellyfin={Boolean(jellyfin?.connected)}
           onClose={() => setEditing(null)}
           onChange={changed => {
             replace(changed)

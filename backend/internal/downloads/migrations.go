@@ -26,9 +26,17 @@ type SchemaState struct {
 
 // Migrate applies every missing schema version in one immediate transaction, which also serializes concurrent starts.
 func Migrate(ctx context.Context, pool *db.Pool) (SchemaState, error) {
+	return MigrateThrough(ctx, pool, 0)
+}
+
+// MigrateThrough stops after version last; zero applies every version.
+func MigrateThrough(ctx context.Context, pool *db.Pool, last int) (SchemaState, error) {
 	migrations, err := migrationFiles()
 	if err != nil {
 		return SchemaState{}, err
+	}
+	if last > 0 {
+		migrations = slices.DeleteFunc(migrations, func(migration migrationFile) bool { return migration.version > last })
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {

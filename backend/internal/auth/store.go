@@ -54,6 +54,8 @@ type User struct {
 	Permissions []string   `json:"permissions"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`
+	JellyfinID  string     `json:"jellyfinId"`
+	HasPassword bool       `json:"hasPassword"`
 }
 
 type Role struct {
@@ -120,7 +122,8 @@ const (
 		JOIN auth_role_permissions rp ON rp.role_id = ur.role_id WHERE ur.user_id = u.id ORDER BY rp.permission))`
 	rolePermissionsSQL = `(SELECT json_group_array(permission) FROM (
 		SELECT rp.permission FROM auth_role_permissions rp WHERE rp.role_id = r.id ORDER BY rp.permission))`
-	userColumns = `u.id, u.name, u.active, u.created_at, u.last_login_at, ` + userRolesSQL + `, ` + userPermissionsSQL
+	userColumns = `u.id, u.name, u.active, u.created_at, u.last_login_at, ` + userRolesSQL + `, ` + userPermissionsSQL +
+		`, coalesce(u.jellyfin_id, ''), u.password_hash <> ''`
 )
 
 // dbFailure keeps database details out of caller-visible errors.
@@ -131,7 +134,7 @@ func dbFailure(op string, cause error) error {
 func scanUser(row rowScanner) (User, error) {
 	var user User
 	if err := row.Scan(&user.ID, &user.Name, &user.Active, &user.CreatedAt, &user.LastLoginAt,
-		(*textList)(&user.Roles), (*textList)(&user.Permissions)); err != nil {
+		(*textList)(&user.Roles), (*textList)(&user.Permissions), &user.JellyfinID, &user.HasPassword); err != nil {
 		return User{}, err
 	}
 	user.Roles = nonNil(user.Roles)
@@ -268,7 +271,7 @@ func (s *Service) accountByName(ctx context.Context, name string) (User, string,
 	)
 	err := s.pool.QueryRow(ctx, `SELECT `+userColumns+`, u.password_hash FROM auth_users u WHERE u.name_key = ?1`,
 		strings.ToLower(name)).Scan(&user.ID, &user.Name, &user.Active, &user.CreatedAt, &user.LastLoginAt,
-		(*textList)(&user.Roles), (*textList)(&user.Permissions), &hash)
+		(*textList)(&user.Roles), (*textList)(&user.Permissions), &user.JellyfinID, &user.HasPassword, &hash)
 	if errors.Is(err, db.ErrNoRows) {
 		return User{}, "", clientError(404, "account not found", ErrNotFound)
 	}
@@ -378,8 +381,10 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 	if err := guardLastAdmin(ctx, tx, id, active && contains(roleIDs, roleAdmin)); err != nil {
 		return User{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE auth_users SET name = ?2, name_key = ?3, active = ?4, updated_at = ?5 WHERE id = ?1`,
-		id, name, strings.ToLower(name), active, time.Now()); err != nil {
+	// An administrator's choice replaces any state the Jellyfin sync set.
+	if _, err := tx.Exec(ctx, `UPDATE auth_users SET name = ?2, name_key = ?3, active = ?4, updated_at = ?5,
+		jellyfin_disabled = jellyfin_disabled AND ?6 WHERE id = ?1`,
+		id, name, strings.ToLower(name), active, time.Now(), update.Active == nil); err != nil {
 		if db.IsUnique(err) {
 			return User{}, clientError(409, "a user with that name already exists", ErrConflict)
 		}
@@ -898,6 +903,12 @@ func (s *Service) deleteRole(ctx context.Context, id string) error {
 	}
 	if assigned {
 		return clientError(409, "the role is assigned to users", ErrConflict)
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_jellyfin WHERE default_role = ?1)`, id).Scan(&assigned); err != nil {
+		return dbFailure("delete role", err)
+	}
+	if assigned {
+		return clientError(409, "the role is the default for Jellyfin users", ErrConflict)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM auth_roles WHERE id = ?1`, id); err != nil {
 		return dbFailure("delete role", err)

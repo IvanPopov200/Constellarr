@@ -33,6 +33,9 @@ type Service struct {
 	secureCookies bool
 	dummyHash     string
 
+	jellyfinServer JellyfinServer
+	syncMu         sync.Mutex
+
 	backgroundMu     sync.Mutex
 	backgroundCancel context.CancelFunc
 	backgroundDone   chan struct{}
@@ -212,14 +215,19 @@ func (s *Service) Start(ctx context.Context) {
 	s.backgroundDone = done
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(cleanupInterval)
-		defer ticker.Stop()
+		cleanup := time.NewTicker(cleanupInterval)
+		defer cleanup.Stop()
+		jellyfinSync := time.NewTicker(jellyfinSyncInterval)
+		defer jellyfinSync.Stop()
+		s.syncJellyfin(ctx)
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-cleanup.C:
 				s.cleanup(ctx)
+			case <-jellyfinSync.C:
+				s.syncJellyfin(ctx)
 			}
 		}
 	}()

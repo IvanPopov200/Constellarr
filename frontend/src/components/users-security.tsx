@@ -289,8 +289,8 @@ export function UsersSecurity() {
           <Button variant="outline" size="sm" onClick={() => void logout()}>Sign out</Button>
         </div>
       </SettingsSection>
-      <SettingsSection title="Password" description="Changing it signs you out everywhere.">
-        <ChangePassword />
+      <SettingsSection title="Password" description={user?.hasPassword === false ? 'Managed by Jellyfin.' : 'Changing it signs you out everywhere.'}>
+        {user?.hasPassword === false ? <p className="text-[13px] text-muted-foreground">You sign in with your Jellyfin password. Change it in Jellyfin.</p> : <ChangePassword />}
       </SettingsSection>
       <Tokens />
     </div>

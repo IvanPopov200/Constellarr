@@ -30,6 +30,10 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/users/{id}", s.handleUserUpdate)
 	mux.HandleFunc("DELETE /api/v1/users/{id}", s.handleUserDelete)
 	mux.HandleFunc("PUT /api/v1/users/{id}/password", s.handleUserPassword)
+	mux.HandleFunc("POST /api/v1/users/{id}/jellyfin", s.handleJellyfinLink)
+	mux.HandleFunc("GET /api/v1/users/jellyfin", s.handleJellyfinStatus)
+	mux.HandleFunc("PUT /api/v1/users/jellyfin", s.handleJellyfinSettings)
+	mux.HandleFunc("POST /api/v1/users/jellyfin/sync", s.handleJellyfinSync)
 	mux.HandleFunc("GET /api/v1/roles", s.handleRoleList)
 	mux.HandleFunc("POST /api/v1/roles", s.handleRoleCreate)
 	mux.HandleFunc("PUT /api/v1/roles/{id}", s.handleRoleUpdate)
@@ -101,7 +105,7 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	user, hash, err := s.accountByName(r.Context(), name)
 	valid := err == nil && verifyPassword(password, hash)
-	if err != nil {
+	if err != nil || hash == "" {
 		// Unknown accounts are verified against a dummy hash so login timing stays uniform.
 		verifyPassword(password, s.dummyHash)
 	}
@@ -178,6 +182,10 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	_, hash, err := s.accountByName(r.Context(), principal.Name)
 	if err != nil {
 		s.fail(w, err)
+		return
+	}
+	if hash == "" {
+		writeError(w, http.StatusBadRequest, "your password is managed by Jellyfin")
 		return
 	}
 	if !verifyPassword(input.CurrentPassword, hash) {
