@@ -18,6 +18,13 @@ type Title struct {
 	Certification string   `json:"certification"`
 	Poster        string   `json:"poster"`
 	Plot          string   `json:"plot"`
+	// Ratings lists OMDb's critic scores, such as Rotten Tomatoes and Metacritic, as the source prints them.
+	Ratings []Rating `json:"ratings,omitempty"`
+}
+
+type Rating struct {
+	Source string `json:"source"`
+	Value  string `json:"value"`
 }
 
 type Episode struct {

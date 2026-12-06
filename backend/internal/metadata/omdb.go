@@ -35,25 +35,26 @@ type searchItem struct {
 }
 
 type titleResponse struct {
-	Title        string `json:"Title"`
-	Year         string `json:"Year"`
-	Released     string `json:"Released"`
-	Runtime      string `json:"Runtime"`
-	Genre        string `json:"Genre"`
-	Director     string `json:"Director"`
-	Actors       string `json:"Actors"`
-	Language     string `json:"Language"`
-	Country      string `json:"Country"`
-	Rated        string `json:"Rated"`
-	Poster       string `json:"Poster"`
-	Plot         string `json:"Plot"`
-	IMDbRating   string `json:"imdbRating"`
-	IMDbVotes    string `json:"imdbVotes"`
-	IMDbID       string `json:"imdbID"`
-	Type         string `json:"Type"`
-	TotalSeasons string `json:"totalSeasons"`
-	Response     string `json:"Response"`
-	Error        string `json:"Error"`
+	Title        string   `json:"Title"`
+	Year         string   `json:"Year"`
+	Released     string   `json:"Released"`
+	Runtime      string   `json:"Runtime"`
+	Genre        string   `json:"Genre"`
+	Director     string   `json:"Director"`
+	Actors       string   `json:"Actors"`
+	Language     string   `json:"Language"`
+	Country      string   `json:"Country"`
+	Rated        string   `json:"Rated"`
+	Poster       string   `json:"Poster"`
+	Plot         string   `json:"Plot"`
+	IMDbRating   string   `json:"imdbRating"`
+	IMDbVotes    string   `json:"imdbVotes"`
+	IMDbID       string   `json:"imdbID"`
+	Type         string   `json:"Type"`
+	TotalSeasons string   `json:"totalSeasons"`
+	Ratings      []Rating `json:"Ratings"`
+	Response     string   `json:"Response"`
+	Error        string   `json:"Error"`
 }
 
 // decodeSearch maps search results, keeping only entries of the wanted type.
@@ -173,7 +174,20 @@ func mapTitle(payload titleResponse) Title {
 		Certification: clean(payload.Rated),
 		Poster:        clean(payload.Poster),
 		Plot:          clean(payload.Plot),
+		Ratings:       ratings(payload.Ratings),
 	}
+}
+
+// ratings keeps critic scores; the IMDb score already arrives as Rating.
+func ratings(raw []Rating) []Rating {
+	var kept []Rating
+	for _, rating := range raw {
+		value := clean(rating.Value)
+		if rating.Source != "Internet Movie Database" && rating.Source != "" && value != "" {
+			kept = append(kept, Rating{Source: rating.Source, Value: value})
+		}
+	}
+	return kept
 }
 
 var releaseLayouts = []string{"2006-01-02", "02 Jan 2006", "2 Jan 2006"}

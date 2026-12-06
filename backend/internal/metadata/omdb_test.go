@@ -120,6 +120,7 @@ const detailDocument = `{
   "Language": "English, Japanese, French",
   "Country": "United States, United Kingdom",
   "Poster": "https://example.com/inception.jpg",
+  "Ratings": [{"Source": "Internet Movie Database", "Value": "8.8/10"}, {"Source": "Rotten Tomatoes", "Value": "87%"}, {"Source": "Metacritic", "Value": "N/A"}],
   "imdbRating": "8.8",
   "imdbVotes": "2,500,123",
   "imdbID": "tt1375666",
@@ -156,6 +157,9 @@ func TestLookupMapsFullDetails(t *testing.T) {
 	}
 	if title.Votes != 2500123 || title.Runtime != 148 {
 		t.Fatalf("Votes = %d, Runtime = %d", title.Votes, title.Runtime)
+	}
+	if len(title.Ratings) != 1 || title.Ratings[0] != (metadata.Rating{Source: "Rotten Tomatoes", Value: "87%"}) {
+		t.Fatalf("Ratings = %+v, want only the known Rotten Tomatoes score", title.Ratings)
 	}
 	if title.Certification != "PG-13" || title.Poster != "https://example.com/inception.jpg" || title.Plot == "" {
 		t.Fatalf("certification, poster, or plot missing: %+v", title)
