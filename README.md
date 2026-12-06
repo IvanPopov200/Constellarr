@@ -326,6 +326,32 @@ This keeps recovery tests separate from the running application. Real-service ch
 credentials and are deliberately outside the automated suite.
 CI also exercises conversion from PostgreSQL and builds the container.
 
+### Browser onboarding and downloads
+
+Run `make test-e2e` with Docker Compose, Bash and the project's Node.js version.
+The first run builds the production image and downloads Chromium. On a minimal
+Linux host, install Chromium's system libraries with
+`cd tests/e2e && npm ci && npx playwright install-deps chromium`.
+
+The test opens Chromium against two fresh SQLite installations. It completes the
+Setup guide on one and imports a library from mock Radarr, Prowlarr, SABnzbd and
+Jellyfin on the other. On each installation it selects a torrent and an NZB in
+the UI, checks the imported files against their SHA-256 hashes, restarts the
+application, and checks the session, active torrent and queue again. The fixture
+generates short videos and serves them through a BitTorrent peer and an NNTP
+server. Each run uses its own Compose project, loopback port and temporary
+directories, independent of the development installation.
+
+Use `E2E_KEEP=1 make test-e2e` to leave a failed installation running. Open the
+printed URL and use the generated login in that installation's `admin.txt`. Its
+directory contains the SQLite database under `config/`, the media under `data/`,
+and `compose.log`. Browser failures also save a screenshot, an accessibility
+snapshot and a Playwright trace. Open the trace with
+`tests/e2e/node_modules/.bin/playwright show-trace /path/to/trace.zip`.
+Use the printed `compose down --rmi local` command to stop the retained containers.
+Successful runs clean up automatically. CI runs the same command and attaches
+browser failure diagnostics to the workflow run.
+
 Add UI components from `frontend/` with `npx shadcn@latest add <component>`.
 
 ## Production build

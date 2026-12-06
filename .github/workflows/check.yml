@@ -61,3 +61,20 @@ jobs:
           docker compose up -d --wait --wait-timeout 120
           curl -fsS -b "$cookie" "$api/auth/status" | jq -e '.authenticated and (.setupRequired == false)'
           test -s "$CONFIG_DIR/constellarr.db"
+      - name: Exercise both browser onboarding and download paths
+        id: browser
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: make test-e2e
+      - name: Save browser failure diagnostics
+        if: failure() && steps.browser.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-diagnostics
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ${{ runner.temp }}/constellarr-e2e.*/*/compose.log
+            ${{ runner.temp }}/constellarr-e2e.*/*/failure.png
+            ${{ runner.temp }}/constellarr-e2e.*/*/page.txt
+            ${{ runner.temp }}/constellarr-e2e.*/*/trace.zip
