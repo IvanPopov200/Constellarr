@@ -104,7 +104,10 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 	if details.Collection != nil {
 		wg.Go(func() {
 			if collection, err := client.Collection(ctx, details.Collection.ID); err == nil {
-				slices.SortStableFunc(collection.Parts, func(a, b metadata.TMDBTitle) int { return strings.Compare(a.ReleaseDate, b.ReleaseDate) })
+				// Announced titles without a date go last.
+				slices.SortStableFunc(collection.Parts, func(a, b metadata.TMDBTitle) int {
+					return strings.Compare(cmp.Or(a.ReleaseDate, "9999"), cmp.Or(b.ReleaseDate, "9999"))
+				})
 				rows[0] = titleRow("collection", collection.Name, collection.Parts, MediaMovie, 0)
 			}
 		})
@@ -147,14 +150,14 @@ func popular(titles []metadata.TMDBTitle, keep func(metadata.TMDBTitle) bool) []
 	return titles
 }
 
-// titleRow turns TMDB titles into cards, dropping people, repeats, and the title the page shows.
+// titleRow turns TMDB titles into cards, dropping people, repeats, and the title the page shows; only collections are shown whole.
 func titleRow(id, title string, titles []metadata.TMDBTitle, mediaType string, current int) ExploreRow {
 	row := ExploreRow{ID: id, Title: title, Cards: []ExploreCard{}}
 	seen := map[string]bool{}
 	for _, item := range titles {
 		item.MediaType = cmp.Or(item.MediaType, mediaType)
 		key := item.MediaType + fmt.Sprint(item.ID)
-		if (item.MediaType != MediaMovie && item.MediaType != MediaTV) || seen[key] || item.ID == current || len(row.Cards) == 20 {
+		if (item.MediaType != MediaMovie && item.MediaType != MediaTV) || seen[key] || item.ID == current || (len(row.Cards) == 20 && id != "collection") {
 			continue
 		}
 		seen[key] = true
