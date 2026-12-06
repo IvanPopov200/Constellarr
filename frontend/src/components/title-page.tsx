@@ -116,7 +116,7 @@ export function TitlePage({
 
   return (
     <article className="flex flex-col gap-6">
-      <header className="relative isolate -mx-4 overflow-hidden bg-black [container-type:size] max-sm:h-[min(78svh,560px)] sm:mx-0 sm:aspect-[16/8] sm:rounded-2xl lg:aspect-[21/9]">
+      <header className="relative isolate -mx-4 overflow-hidden bg-black [container-type:size] max-sm:h-[min(78svh,560px)] sm:mx-0 sm:aspect-[16/8] sm:max-h-[75svh] sm:rounded-2xl lg:aspect-[21/9]">
         {view?.backdrop ? (
           <img src={view.backdrop} alt="" className="absolute inset-0 -z-10 size-full object-cover object-top" />
         ) : (

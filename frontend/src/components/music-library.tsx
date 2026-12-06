@@ -124,13 +124,13 @@ export function MusicLibrary({
           ))}
         </PosterGrid>
       ) : (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-x-4 gap-y-7 sm:grid-cols-[repeat(auto-fill,minmax(148px,1fr))] sm:gap-x-6">
+        <PosterGrid>
           {visibleArtists.map((artist) => {
             const list = albumsByArtist.get(artist.id) ?? []
             const owned = list.filter((album) => album.size > 0).length
             const active = list.find(isActive)
             return (
-              <li key={artist.id} className="min-w-0">
+              <div key={artist.id} className="min-w-0">
                 <button
                   type="button"
                   onClick={() => onOpenArtist(artist)}
@@ -153,10 +153,10 @@ export function MusicLibrary({
                     </span>
                   </span>
                 </button>
-              </li>
+              </div>
             )
           })}
-        </ul>
+        </PosterGrid>
       )}
     </div>
   )

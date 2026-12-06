@@ -238,6 +238,20 @@ export function MoviesPage() {
   const activeTab = tabs.some((item) => item.id === tab) ? tab : 'library'
   const panel = (id: Tab, content: ReactNode) => activeTab === id && <div {...tabPanelProps('movies', id, true)}>{content}</div>
   const scanAvailable = canWrite && canReadSettings
+  const addActions = canWrite && (
+    <>
+      {scanAvailable && (
+        <Button variant="ghost" onClick={() => setDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
+          <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
+          <span className="max-sm:hidden">Scan folder</span>
+        </Button>
+      )}
+      <Button onClick={() => setDialog('add')} aria-label="Add movie" className="max-sm:px-2.5">
+        <PlusIcon data-icon="inline-start" />
+        <span className="max-sm:hidden">Add</span>
+      </Button>
+    </>
+  )
 
   return (
     <div ref={rootRef}>
@@ -262,22 +276,6 @@ export function MoviesPage() {
         <PageHeader
           title="Movies"
           count={movies && movies.length > 0 ? movies.length.toLocaleString() : undefined}
-          actions={
-            canWrite && (
-              <>
-                {scanAvailable && (
-                  <Button variant="ghost" onClick={() => setDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
-                    <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
-                    <span className="max-sm:hidden">Scan folder</span>
-                  </Button>
-                )}
-                <Button onClick={() => setDialog('add')} aria-label="Add movie" className="max-sm:px-2.5">
-                  <PlusIcon data-icon="inline-start" />
-                  <span className="max-sm:hidden">Add movie</span>
-                </Button>
-              </>
-            )
-          }
         />
 
         {loadError && <ErrorNote onRetry={() => void loadCatalog()}>{movies ? 'Could not refresh the catalog.' : 'Could not load the catalog.'} {loadError}</ErrorNote>}
@@ -310,7 +308,7 @@ export function MoviesPage() {
                     }
                   />
                 ) : (
-                  <LibraryView movies={movies} profiles={profiles} roots={roots} canWrite={canWrite} canReadSettings={canReadSettings} onOpenMovie={openMovie} onBulkEdit={bulkEdit} />
+                  <LibraryView movies={movies} profiles={profiles} roots={roots} canWrite={canWrite} canReadSettings={canReadSettings} onOpenMovie={openMovie} onBulkEdit={bulkEdit} actions={addActions} />
                 )}
               </div>
               {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}

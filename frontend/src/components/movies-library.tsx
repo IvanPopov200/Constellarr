@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
 import { ArrowDownIcon, ArrowUpIcon, LayoutGridIcon, ListIcon, ListFilterIcon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
@@ -7,7 +8,7 @@ import { Callout, EmptyState } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { SearchInput } from '@/components/ui/search-input'
-import { PosterCard, PosterGrid, Rating } from '@/components/ui/media'
+import { PosterCard, PosterGrid } from '@/components/ui/media'
 import { NumberInput } from '@/components/ui/number-input'
 import { Select } from '@/components/ui/select'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -126,6 +127,7 @@ export function LibraryView({
   canReadSettings,
   onOpenMovie,
   onBulkEdit,
+  actions,
 }: {
   movies: Movie[]
   profiles: MovieProfile[]
@@ -134,6 +136,7 @@ export function LibraryView({
   canReadSettings: boolean
   onOpenMovie: (id: string) => void
   onBulkEdit: (input: BulkEditInput) => Promise<void>
+  actions?: ReactNode
 }) {
   const [prefs, setPrefs] = useState(() => readStored(prefsKey, defaultPrefs))
   const [query, setQuery] = useState('')
@@ -269,7 +272,7 @@ export function LibraryView({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <SearchInput value={query} onValueChange={setQuery} placeholder="Search" aria-label="Search movies by title, cast, genre, or tag" className="w-full sm:w-64" />
+        <SearchInput value={query} onValueChange={setQuery} placeholder={`Search ${pluralize(movies.length, 'movie')}`} aria-label="Search movies by title, cast, genre, or tag" className="w-full sm:w-64" />
         <Select aria-label="Status" className="min-w-0 flex-1 sm:w-44 sm:flex-none" value={status} onChange={(event) => update({ status: event.target.value })}>
           <option value="all">All movies</option>
           {statusOptions.map((state) => (
@@ -291,11 +294,12 @@ export function LibraryView({
             { value: 'table', label: 'List', icon: ListIcon, iconOnly: true },
           ]}
         />
-        {canWrite && !hoverSelect && view === 'grid' && (
+        {canWrite && view === 'grid' && (
           <Button variant="ghost" aria-pressed={selecting} onClick={() => (selecting ? clearSelection() : setSelecting(true))}>
             {selecting ? 'Done' : 'Select'}
           </Button>
         )}
+        {actions}
       </div>
 
       {(activeFilters.length > 0 || visible.length !== movies.length) && (
@@ -326,15 +330,11 @@ export function LibraryView({
                 title={title}
                 poster={movie.metadata.poster}
                 kind="movie"
-                meta={
-                  <>
-                    {movie.metadata.year > 0 && <span className={cn('figures', state !== 'downloaded' && 'max-sm:hidden')}>{movie.metadata.year}</span>}
-                    {movie.metadata.year > 0 && (state !== 'downloaded' || ratingValue(movie) !== null) && <span aria-hidden="true" className={cn('text-faint-foreground', state !== 'downloaded' && 'max-sm:hidden')}>·</span>}
-                    {state === 'downloaded' ? <Rating value={ratingValue(movie)} /> : <StatusLabel state={movieStatus(movie)} />}
-                  </>
-                }
+                meta={movie.metadata.year > 0 && <span className="figures">{movie.metadata.year}</span>}
+                status={movieStatus(movie)}
+                owned={bestFile(movie) !== null}
                 progress={activeStates.has(state) ? { value: movie.progress ?? null, label: `${stateLabels[state]} ${title}` } : undefined}
-                onOpen={() => (selectable && !hoverSelect ? toggle(movie.id) : onOpenMovie(movie.id))}
+                onOpen={() => (selecting || (selectable && !hoverSelect) ? toggle(movie.id) : onOpenMovie(movie.id))}
                 selectable={selectable}
                 selected={selected.has(movie.id)}
                 selectionActive={selected.size > 0}

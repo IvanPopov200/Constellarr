@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CalendarIcon, FolderSearchIcon, LayoutGridIcon, ListFilterIcon, ListIcon, PlusIcon, RefreshCwIcon, SearchIcon } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { EmptyState, ErrorNote, Skeleton, SkeletonPosters, SkeletonRows, Spinner } from '@/components/ui/feedback'
@@ -13,7 +12,7 @@ import { PageHeader, Toolbar } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
 import { Table, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { StatusLabel, type Status } from '@/components/ui/status'
+import { StatusLabel } from '@/components/ui/status'
 import { Segmented, Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { AddSeriesDialog } from '@/components/tv-add-dialog'
@@ -68,12 +67,6 @@ const sorts = {
   next: { label: 'Next airing', value: (series: Series, next: Map<string, number>) => next.get(series.id) ?? null },
 }
 type Sort = keyof typeof sorts
-
-// Poster overlay badge, drawn only for states that need attention.
-function StateBadge({ state }: { state: Status }) {
-  if (state.tone === 'neutral' || state.tone === 'faint' || state.tone === 'success') return null
-  return <Badge variant={state.tone === 'signal' ? 'warning' : state.tone}>{state.label}</Badge>
-}
 
 function matchesSearch(series: Series, term: string) {
   const metadata = series.metadata
@@ -298,7 +291,7 @@ function LibraryView({
   return (
     <div className="flex flex-col gap-4">
       <Toolbar>
-        <SearchInput enterKeyHint="search" value={query} onValueChange={setQuery} placeholder="Search" aria-label="Search series" className="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-56" />
+        <SearchInput enterKeyHint="search" value={query} onValueChange={setQuery} placeholder={`Search ${series.length} series`} aria-label="Search series" className="min-w-0 basis-full sm:max-w-xs sm:flex-1 sm:basis-56" />
         <Select aria-label="Status" className="min-w-0 flex-1 sm:w-40 sm:flex-none" value={status} onChange={(event) => update({ status: event.target.value as SeriesStateKey | 'all' })}>
           <option value="all">All series</option>
           {(Object.keys(seriesStates) as SeriesStateKey[])
@@ -331,6 +324,20 @@ function LibraryView({
             { value: 'table', label: 'Table', icon: ListIcon, iconOnly: true },
           ]}
         />
+        {canWrite && (
+          <>
+            {onScan && (
+              <Button variant="ghost" onClick={onScan} aria-label="Scan folder" className="max-sm:px-2.5">
+                <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
+                <span className="max-sm:hidden">Scan folder</span>
+              </Button>
+            )}
+            <Button onClick={onAdd} aria-label="Add series" className="max-sm:px-2.5">
+              <PlusIcon data-icon="inline-start" />
+              <span className="max-sm:hidden">Add</span>
+            </Button>
+          </>
+        )}
       </Toolbar>
 
       {filtersOpen && (
@@ -414,7 +421,8 @@ function LibraryView({
                 selected={selected.has(item.id)}
                 selectionActive={selecting}
                 onSelectedChange={(on) => select(item.id, on)}
-                badge={<StateBadge state={seriesStates[key]} />}
+                status={seriesStates[key]}
+                owned={key === 'current' && item.downloaded > 0}
                 meta={
                   <>
                     {item.metadata.year > 0 && <span>{item.metadata.year}</span>}
@@ -1234,22 +1242,6 @@ export function TVPage({ active }: { active: boolean }) {
       <div hidden={Boolean(detailSeries)} className="flex flex-col gap-6">
         <PageHeader
           title="TV Shows"
-          actions={
-            canWrite && (
-              <>
-                {canReadSettings && (
-                  <Button variant="ghost" onClick={() => showDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
-                    <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
-                    <span className="max-sm:hidden">Scan folder</span>
-                  </Button>
-                )}
-                <Button onClick={() => showDialog('add')} aria-label="Add series" className="max-sm:px-2.5">
-                  <PlusIcon data-icon="inline-start" />
-                  <span className="max-sm:hidden">Add series</span>
-                </Button>
-              </>
-            )
-          }
         />
 
         {loadError && series !== null && <ErrorNote onRetry={() => void reload()}>Could not refresh the TV library. {loadError}</ErrorNote>}

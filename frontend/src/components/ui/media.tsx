@@ -1,11 +1,13 @@
 import * as React from "react"
 import { Dialog } from "radix-ui"
-import { StarIcon, XIcon } from "lucide-react"
+import { CheckIcon, StarIcon, XIcon } from "lucide-react"
 import { cn } from "cn"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { CheckboxInput } from "@/components/ui/checkbox"
 import { Poster, thumbnailSrc } from "@/components/ui/poster"
 import { ProgressBar } from "@/components/ui/progress"
+import type { Status } from "@/components/ui/status"
 
 type Kind = "movie" | "tv" | "music"
 
@@ -16,6 +18,8 @@ function PosterCard({
   kind,
   meta,
   badge,
+  status,
+  owned = false,
   footer,
   progress,
   onOpen,
@@ -31,6 +35,9 @@ function PosterCard({
   kind: Kind
   meta?: React.ReactNode
   badge?: React.ReactNode
+  // Library state: attention states draw a badge and owned titles a check mark.
+  status?: Status
+  owned?: boolean
   footer?: React.ReactNode
   progress?: { value: number | null; label: string }
   onOpen: () => void
@@ -41,6 +48,9 @@ function PosterCard({
   square?: boolean
   className?: string
 }) {
+  if (!badge && status && (status.tone === "signal" || status.tone === "info" || status.tone === "destructive")) {
+    badge = <Badge variant={status.tone === "signal" ? "warning" : status.tone}>{status.label}</Badge>
+  }
   return (
     <article className={cn("group/poster relative min-w-0", className)}>
       <div
@@ -77,6 +87,11 @@ function PosterCard({
             />
           </div>
         )}
+        {owned && !progress && (
+          <span role="img" aria-label="In library" className="absolute right-2 bottom-2 z-20 grid size-6 place-items-center rounded-full bg-success text-background shadow-sm">
+            <CheckIcon aria-hidden="true" className="size-3.5" strokeWidth={3} />
+          </span>
+        )}
         {progress && (
           <div className={cn("absolute inset-x-0 bottom-0 z-20 bg-black/70 px-2 py-1.5", selectable && "@max-[8.5rem]:right-9")}>
             <ProgressBar value={progress.value} label={progress.label} size="sm" />
@@ -97,7 +112,7 @@ function PosterGrid({ className, children, dense = false }: { className?: string
     <div
       className={cn(
         "grid gap-x-3 gap-y-6 sm:gap-x-4 sm:gap-y-7",
-        dense ? "grid-cols-[repeat(auto-fill,minmax(96px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(132px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(100px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]",
+        dense ? "grid-cols-[repeat(auto-fill,minmax(96px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(132px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(140px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))]",
         className,
       )}
     >

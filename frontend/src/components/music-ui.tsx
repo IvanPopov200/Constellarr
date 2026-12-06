@@ -20,6 +20,7 @@ export function AlbumTile({ album, subtitle, onOpen }: { album: Album; subtitle:
       title={album.title}
       poster={albumCover(album)}
       onOpen={onOpen}
+      owned={album.size > 0}
       progress={state?.live ? { value: null, label: `${state.label} ${album.title}` } : undefined}
       meta={<span className="truncate">{subtitle}</span>}
       footer={state && !state.live && !state.missing && <StatusLabel state={state} className="-mt-1 flex text-xs" />}
