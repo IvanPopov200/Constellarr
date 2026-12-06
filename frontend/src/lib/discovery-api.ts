@@ -278,6 +278,7 @@ export const discoveryApi = {
   explore: (region: string, signal?: AbortSignal) => request<Explore>(`/explore?region=${encodeURIComponent(region)}`, { signal }),
   title: (mediaType: 'movie' | 'tv', imdbId: string, signal?: AbortSignal) =>
     request<TitleView>(`/explore/title?type=${mediaType}&imdb=${encodeURIComponent(imdbId)}`, { signal }),
+  titleRows: (mediaType: 'movie' | 'tv', tmdbId: number, signal?: AbortSignal) => request<ExploreRow[]>(`/explore/title/rows?type=${mediaType}&tmdb=${tmdbId}`, { signal }),
   exploreAcquire: (input: { mediaType: 'movie' | 'tv'; tmdbId: number; action: 'add' | 'request' }) => request<ExploreCard>('/explore', { method: 'POST', body: input }),
   aiSettings: (signal?: AbortSignal) => request<AISettingsView>('/ai/config', { signal }),
   saveAISettings: (settings: AISettingsView) => request<AISettingsView>('/ai/config', { method: 'PUT', body: settings }),
@@ -320,7 +321,7 @@ export type ExploreCard = {
 
 export type ExploreRow = { id: string; title: string; cards: ExploreCard[] }
 
-// TMDB extras for a library title page; rows TMDB could not fill are absent.
+// TMDB extras for a library title page; its related-title rows load separately, and rows TMDB could not fill are absent.
 export type TitleView = {
   tmdbId: number
   tagline: string
@@ -330,7 +331,6 @@ export type TitleView = {
   keywords: string[]
   trailers: { key: string; name: string; type: string }[]
   people: { id: number; name: string; role: string; photo: string }[]
-  rows: ExploreRow[]
   permissions: Permissions
 }
 

@@ -13,7 +13,7 @@ import { MetaRow } from '@/components/ui/page'
 import { thumbnailSrc } from '@/components/ui/poster'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { discoveryApi, useLive, type Permissions } from '@/lib/discovery-api'
+import { discoveryApi, useLive, type ExploreRow, type Permissions } from '@/lib/discovery-api'
 import type { Title } from '@/lib/movies-api'
 import { cn } from 'cn'
 
@@ -80,8 +80,13 @@ export function TitlePage({
   const imdbId = metadata.imdbId
   const extras = useLive(`title-${kind}-${imdbId}`, (signal) => (imdbId ? discoveryApi.title(kind, imdbId, signal) : Promise.reject(new Error('No IMDb ID'))))
   const view = extras.stale ? null : extras.data
-  const cards = useExploreCards(view?.permissions ?? noPermissions, (updated) => {
-    extras.update((current) => ({ ...current, rows: current.rows.map((row) => ({ ...row, cards: row.cards.map((card) => (card.mediaType === updated.mediaType && card.tmdbId === updated.tmdbId ? updated : card)) })) }))
+  const permissions = view?.permissions ?? noPermissions
+  // Related titles take more TMDB calls, so they load after the main content and fill in when ready.
+  const tmdbId = view?.tmdbId ?? 0
+  const related = useLive(`title-rows-${kind}-${tmdbId}`, (signal) => (tmdbId ? discoveryApi.titleRows(kind, tmdbId, signal) : Promise.resolve([])))
+  const rows = (!related.stale && related.data) || []
+  const cards = useExploreCards(permissions, (updated) => {
+    related.update((current) => current.map((row) => ({ ...row, cards: row.cards.map((card) => (card.mediaType === updated.mediaType && card.tmdbId === updated.tmdbId ? updated : card)) })))
     window.dispatchEvent(new Event(updated.mediaType === 'movie' ? 'movies-changed' : 'tv-changed'))
   })
   const still = useStillHero()
@@ -95,10 +100,10 @@ export function TitlePage({
   const showTrailer = Boolean(trailer) && !still && playing
 
   const command = (func: string) => frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*')
-  const addAll = async (row: NonNullable<typeof view>['rows'][number]) => {
+  const addAll = async (row: ExploreRow) => {
     setAddingAll(true)
     let added = 0
-    for (const card of row.cards.filter((item) => cardAction(item, view?.permissions ?? noPermissions) === 'add')) {
+    for (const card of row.cards.filter((item) => cardAction(item, permissions) === 'add')) {
       if (await cards.acquire(card, 'add', true)) added += 1
     }
     setAddingAll(false)
@@ -268,14 +273,14 @@ export function TitlePage({
           </Rail>
         )}
 
-        {view?.rows.map((row) => (
+        {rows.map((row) => (
           <Rail
             key={row.id}
             title={row.title}
             count={row.cards.length}
             action={
               row.id === 'collection' &&
-              row.cards.some((card) => cardAction(card, view.permissions) === 'add') && (
+              row.cards.some((card) => cardAction(card, permissions) === 'add') && (
                 <Button variant="outline" size="sm" busy={addingAll} disabled={cards.busy !== ''} onClick={() => void addAll(row)}>
                   Add all
                 </Button>

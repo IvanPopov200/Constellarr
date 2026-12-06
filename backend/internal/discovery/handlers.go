@@ -32,6 +32,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/explore", s.handleExplore)
 	mux.HandleFunc("POST /api/v1/explore", s.handleExploreAcquire)
 	mux.HandleFunc("GET /api/v1/explore/title", s.handleTitle)
+	mux.HandleFunc("GET /api/v1/explore/title/rows", s.handleTitleRows)
 	mux.HandleFunc("GET /api/v1/calendar", s.handleCalendar)
 	mux.HandleFunc("GET /api/v1/calendar.ics", s.handleCalendarICS)
 	mux.HandleFunc("GET /api/v1/ai/config", s.handleAIConfig)

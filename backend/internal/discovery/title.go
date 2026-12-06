@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
 
-// TitleView is what TMDB adds to a library title page: artwork, trailers, people, and related titles with their library state.
+// TitleView is what TMDB adds to a library title page: artwork, trailers, and people; related titles load separately.
 type TitleView struct {
 	TMDBID      int           `json:"tmdbId"`
 	Tagline     string        `json:"tagline"`
@@ -23,7 +23,6 @@ type TitleView struct {
 	Keywords    []string      `json:"keywords"`
 	Trailers    []TitleVideo  `json:"trailers"`
 	People      []TitlePerson `json:"people"`
-	Rows        []ExploreRow  `json:"rows"`
 	Permissions Permissions   `json:"permissions"`
 }
 
@@ -42,7 +41,7 @@ type TitlePerson struct {
 
 var crewJobs = map[string]bool{"Director": true, "Screenplay": true, "Writer": true, "Novel": true, "Original Music Composer": true}
 
-// Title reads a movie or series by IMDb ID; rows TMDB cannot fill are left out so the page hides them.
+// Title reads a movie or series by IMDb ID.
 func (s *Service) Title(ctx context.Context, actor string, perms Permissions, mediaType, imdbID string) (TitleView, error) {
 	imdbID = strings.ToLower(strings.TrimSpace(imdbID))
 	if mediaType != MediaMovie && mediaType != MediaTV || !metadata.ValidIMDbID(imdbID) {
@@ -62,7 +61,7 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 	}
 	view := TitleView{
 		TMDBID: details.ID, Tagline: details.Tagline, Backdrop: metadata.TMDBImageLink("w1280", details.BackdropPath),
-		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Rows: []ExploreRow{}, Permissions: perms,
+		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Permissions: perms,
 	}
 	for _, logo := range details.Images.Logos {
 		if strings.HasSuffix(logo.FilePath, ".png") && (logo.Language == "en" || logo.Language == "") {
@@ -83,22 +82,38 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 	}
 	// Official trailers lead so the hero plays the best one.
 	slices.SortStableFunc(view.Trailers, func(a, b TitleVideo) int { return strings.Compare(b.Type, a.Type) })
-	var director, lead metadata.TMDBCredit
-	if len(details.Credits.Cast) > 0 {
-		lead = details.Credits.Cast[0]
-	}
 	for _, credit := range details.Credits.Cast[:min(15, len(details.Credits.Cast))] {
 		view.People = append(view.People, TitlePerson{credit.ID, credit.Name, credit.Character, metadata.TMDBImageLink("w185", credit.ProfilePath)})
 	}
 	for _, credit := range details.Credits.Crew {
-		if credit.Job == "Director" && director.ID == 0 {
-			director = credit
-		}
 		if crewJobs[credit.Job] && !slices.ContainsFunc(view.People, func(person TitlePerson) bool { return person.ID == credit.ID }) {
 			view.People = append(view.People, TitlePerson{credit.ID, credit.Name, strings.ToLower(credit.Job), metadata.TMDBImageLink("w185", credit.ProfilePath)})
 		}
 	}
+	return view, nil
+}
 
+// TitleRows reads the related titles of a TMDB movie or series, which the page loads after its main content because they take more TMDB calls.
+func (s *Service) TitleRows(ctx context.Context, actor, mediaType string, tmdbID int) ([]ExploreRow, error) {
+	if mediaType != MediaMovie && mediaType != MediaTV || tmdbID <= 0 {
+		return nil, fmt.Errorf("%w: choose a movie or series with a TMDB ID", ErrInvalid)
+	}
+	client, err := s.movies.TMDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	details, err := client.Details(ctx, mediaType, tmdbID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
+	}
+	var director metadata.TMDBCredit
+	if i := slices.IndexFunc(details.Credits.Crew, func(credit metadata.TMDBCredit) bool { return credit.Job == "Director" }); i >= 0 {
+		director = details.Credits.Crew[i]
+	}
+	var lead metadata.TMDBCredit
+	if len(details.Credits.Cast) > 0 {
+		lead = details.Credits.Cast[0]
+	}
 	rows := make([]ExploreRow, 4)
 	var wg sync.WaitGroup
 	if details.Collection != nil {
@@ -119,28 +134,29 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 	rows[1] = titleRow("similar", "More like this", similar, mediaType, details.ID)
 	if director.ID > 0 {
 		wg.Go(func() {
-			if person, err := client.Person(ctx, director.ID); err == nil {
-				rows[2] = titleRow("director", "More from "+person.Name, popular(person.Credits.Crew, func(title metadata.TMDBTitle) bool { return title.Job == "Director" }), "", details.ID)
+			if credits, err := client.Credits(ctx, director.ID); err == nil {
+				rows[2] = titleRow("director", "More from "+director.Name, popular(credits.Crew, func(title metadata.TMDBTitle) bool { return title.Job == "Director" }), "", details.ID)
 			}
 		})
 	}
 	if lead.ID > 0 {
 		wg.Go(func() {
-			if person, err := client.Person(ctx, lead.ID); err == nil {
-				rows[3] = titleRow("actor", "More with "+person.Name, popular(person.Credits.Cast, func(title metadata.TMDBTitle) bool {
+			if credits, err := client.Credits(ctx, lead.ID); err == nil {
+				rows[3] = titleRow("actor", "More with "+lead.Name, popular(credits.Cast, func(title metadata.TMDBTitle) bool {
 					return !strings.Contains(strings.ToLower(title.Character), "self")
 				}), "", details.ID)
 			}
 		})
 	}
 	wg.Wait()
-	for _, row := range rows {
-		if len(row.Cards) > 0 {
-			view.Rows = append(view.Rows, row)
+	rows = slices.DeleteFunc(rows, func(row ExploreRow) bool { return len(row.Cards) == 0 })
+	mark := s.exploreState(ctx, actor)
+	for i := range rows {
+		for j := range rows[i].Cards {
+			mark(&rows[i].Cards[j])
 		}
 	}
-	s.markCards(ctx, client, actor, view.Rows)
-	return view, nil
+	return rows, nil
 }
 
 // popular keeps the wanted credits, best known first.
@@ -166,37 +182,6 @@ func titleRow(id, title string, titles []metadata.TMDBTitle, mediaType string, c
 	return row
 }
 
-// markCards resolves each card's IMDb ID, from the cache first, so library and request state can be shown.
-func (s *Service) markCards(ctx context.Context, client *metadata.TMDB, actor string, rows []ExploreRow) {
-	live, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	limit := make(chan struct{}, 8)
-	var wg sync.WaitGroup
-	for i := range rows {
-		for j := range rows[i].Cards {
-			card := &rows[i].Cards[j]
-			wg.Go(func() {
-				details, err := client.Offline().Lookup(ctx, card.MediaType, card.TMDBID)
-				if err != nil {
-					limit <- struct{}{}
-					details, err = client.Lookup(live, card.MediaType, card.TMDBID)
-					<-limit
-				}
-				if err == nil {
-					card.IMDbID = details.IMDbID
-				}
-			})
-		}
-	}
-	wg.Wait()
-	mark := s.exploreState(ctx, actor)
-	for i := range rows {
-		for j := range rows[i].Cards {
-			mark(&rows[i].Cards[j])
-		}
-	}
-}
-
 func (s *Service) handleTitle(w http.ResponseWriter, r *http.Request) {
 	actor, canApprove, ok := s.caller(w, r)
 	if !ok {
@@ -205,4 +190,15 @@ func (s *Service) handleTitle(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	view, err := s.Title(r.Context(), actor, s.permissions(r, canApprove), query.Get("type"), query.Get("imdb"))
 	s.respond(w, http.StatusOK, view, err)
+}
+
+func (s *Service) handleTitleRows(w http.ResponseWriter, r *http.Request) {
+	actor, _, ok := s.caller(w, r)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	tmdbID, _ := strconv.Atoi(query.Get("tmdb"))
+	rows, err := s.TitleRows(r.Context(), actor, query.Get("type"), tmdbID)
+	s.respond(w, http.StatusOK, rows, err)
 }

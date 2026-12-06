@@ -1,4 +1,5 @@
 {
+  "find/tt2234567": {"movie_results": [], "tv_results": [{"id": 1399, "name": "Synthetic Series", "first_air_date": "2026-01-01"}]},
   "find/tt0133093": {"movie_results": [{"id": 603, "title": "The Matrix", "release_date": "1999-03-30"}], "tv_results": []},
   "movie/603": {
     "id": 603, "title": "The Matrix", "release_date": "1999-03-30", "imdb_id": "tt0133093", "tagline": "A synthetic tagline.",
@@ -21,14 +22,12 @@
     {"id": 604, "title": "Second Part", "release_date": "2003-05-15"},
     {"id": 603, "title": "The Matrix", "release_date": "1999-03-30"}
   ]},
-  "person/9339": {"id": 9339, "name": "Synthetic Director"},
   "person/9339/combined_credits": {"cast": [], "crew": [
     {"id": 603, "media_type": "movie", "title": "The Matrix", "job": "Director", "vote_count": 900},
     {"id": 606, "media_type": "movie", "title": "Written Only", "job": "Writer", "vote_count": 800},
     {"id": 605, "media_type": "movie", "title": "Lesser Film", "job": "Director", "vote_count": 10},
     {"id": 607, "media_type": "movie", "title": "Known Film", "job": "Director", "vote_count": 500}
   ]},
-  "person/6384": {"id": 6384, "name": "Synthetic Lead"},
   "person/6384/combined_credits": {"crew": [], "cast": [
     {"id": 1399, "media_type": "tv", "name": "Synthetic Series", "character": "Self", "vote_count": 999},
     {"id": 604, "media_type": "movie", "title": "Second Part", "character": "Neo", "vote_count": 100}

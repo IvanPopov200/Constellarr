@@ -107,6 +107,6 @@ func New(ctx context.Context, pool *db.Pool, movieService *movies.Service, tvSer
 		notifyFn:   opts.Notify,
 		userNameFn: opts.UserName,
 		now:        now,
-		explore:    exploreRegions{wake: make(chan struct{}, 1)},
+		explore:    exploreRegions{unmatched: map[string]bool{}, wake: make(chan struct{}, 1)},
 	}, nil
 }

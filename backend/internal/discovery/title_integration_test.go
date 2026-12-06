@@ -42,15 +42,24 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 		t.Fatalf("add series: status %d, body %s", status, raw)
 	}
 
-	read := func() discovery.TitleView {
+	get := func(path string) []byte {
 		t.Helper()
-		status, raw := env.call(t, http.MethodGet, "/api/v1/explore/title?type=movie&imdb=tt0133093", "", admin)
+		status, raw := env.call(t, http.MethodGet, path, "", admin)
 		if status != http.StatusOK {
-			t.Fatalf("GET title: status %d, body %s", status, raw)
+			t.Fatalf("GET %s: status %d, body %s", path, status, raw)
 		}
-		return decode[discovery.TitleView](t, raw)
+		return raw
 	}
-	view := read()
+	read := func() (discovery.TitleView, []discovery.ExploreRow) {
+		view := decode[discovery.TitleView](t, get("/api/v1/explore/title?type=movie&imdb=tt0133093"))
+		return view, decode[[]discovery.ExploreRow](t, get("/api/v1/explore/title/rows?type=movie&tmdb=603"))
+	}
+	before := calls.Load()
+	view, rows := read()
+	// Find and details, then the collection and two people's credits: cards are matched without a TMDB call each.
+	if got := calls.Load() - before; got != 5 {
+		t.Fatalf("first title page made %d TMDB calls; want 5", got)
+	}
 	if view.TMDBID != 603 || view.Tagline != "A synthetic tagline." || view.Logo != "/api/v1/tmdb-image/w500/logo.png" || view.Studio != "Synthetic Studio" || !view.Permissions.LibraryWrite {
 		t.Fatalf("title = %+v; want TMDB artwork, tagline, and studio", view)
 	}
@@ -62,7 +71,7 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 	}
 	cards := map[string][]int{}
 	ids := []string{}
-	for _, row := range view.Rows {
+	for _, row := range rows {
 		ids = append(ids, row.ID)
 		for _, card := range row.Cards {
 			cards[row.ID] = append(cards[row.ID], card.TMDBID)
@@ -78,14 +87,16 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 
 	// TMDB goes down: the page is served from SQLite without calling it.
 	fixture.setHealthy(false)
-	before := calls.Load()
-	if again := read(); len(again.Rows) != 4 || again.Tagline != view.Tagline {
-		t.Fatalf("title during outage = %+v", again)
+	before = calls.Load()
+	if again, againRows := read(); len(againRows) != 4 || again.Tagline != view.Tagline {
+		t.Fatalf("title during outage = %+v, rows %+v", again, againRows)
 	}
 	if calls.Load() != before {
 		t.Fatalf("cached title reached TMDB %d times", calls.Load()-before)
 	}
-	if status, raw := env.call(t, http.MethodGet, "/api/v1/explore/title?type=movie&imdb=nope", "", admin); status != http.StatusBadRequest {
-		t.Fatalf("invalid IMDb ID: status %d, body %s; want 400", status, raw)
+	for _, path := range []string{"/api/v1/explore/title?type=movie&imdb=nope", "/api/v1/explore/title/rows?type=movie&tmdb=0"} {
+		if status, raw := env.call(t, http.MethodGet, path, "", admin); status != http.StatusBadRequest {
+			t.Fatalf("GET %s: status %d, body %s; want 400", path, status, raw)
+		}
 	}
 }

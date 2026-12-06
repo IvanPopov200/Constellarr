@@ -134,16 +134,9 @@ type TMDBCollection struct {
 	Parts    []TMDBTitle `json:"parts"`
 }
 
-type TMDBPerson struct {
-	ID          int    `json:"id"`
-	Name        string `json:"name"`
-	Biography   string `json:"biography"`
-	ProfilePath string `json:"profile_path"`
-	Department  string `json:"known_for_department"`
-	Credits     struct {
-		Cast []TMDBTitle `json:"cast"`
-		Crew []TMDBTitle `json:"crew"`
-	} `json:"combined_credits"`
+type TMDBCredits struct {
+	Cast []TMDBTitle `json:"cast"`
+	Crew []TMDBTitle `json:"crew"`
 }
 
 // TMDBSource picks the API base: TMDB itself with a personal key, otherwise the metadata proxy that serves OMDb.
@@ -269,15 +262,11 @@ func (c *TMDB) Collection(ctx context.Context, id int) (TMDBCollection, error) {
 	return collection, err
 }
 
-// Person reads a person with every movie and series they appear in or worked on.
-func (c *TMDB) Person(ctx context.Context, id int) (TMDBPerson, error) {
-	var person TMDBPerson
-	path := "person/" + strconv.Itoa(id)
-	if err := c.get(ctx, "person", path, nil, 7*24*time.Hour, &person); err != nil {
-		return TMDBPerson{}, err
-	}
-	err := c.get(ctx, "person", path+"/combined_credits", nil, 7*24*time.Hour, &person.Credits)
-	return person, err
+// Credits reads every movie and series a person appears in or worked on.
+func (c *TMDB) Credits(ctx context.Context, personID int) (TMDBCredits, error) {
+	var credits TMDBCredits
+	err := c.get(ctx, "person", "person/"+strconv.Itoa(personID)+"/combined_credits", nil, 7*24*time.Hour, &credits)
+	return credits, err
 }
 
 // Test reaches TMDB without the cache.

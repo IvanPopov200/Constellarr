@@ -105,7 +105,9 @@ func listMedia(path string) string {
 type exploreRegions struct {
 	mu      sync.Mutex
 	regions map[string]bool
-	wake    chan struct{}
+	// IMDb IDs of library and requested titles whose TMDB ID is not cached yet.
+	unmatched map[string]bool
+	wake      chan struct{}
 }
 
 func (s *Service) exploreRegion(region string) string {
@@ -231,14 +233,33 @@ func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreC
 		progress   *int
 	}
 	library := map[string]entry{}
+	// Cards carry TMDB IDs, so library and requested titles are matched through cached IMDb lookups instead of a TMDB call per card.
+	imdbIDs := map[string]string{}
+	client, clientErr := s.movies.TMDB(ctx)
+	match := func(imdbID string) {
+		if clientErr != nil || !metadata.ValidIMDbID(imdbID) {
+			return
+		}
+		found, err := client.Offline().Find(ctx, imdbID)
+		if err == nil {
+			imdbIDs[found.MediaType+strconv.Itoa(found.ID)] = imdbID
+		} else if failure, ok := errors.AsType[*metadata.Error](err); ok && failure.Kind == "unavailable" {
+			s.explore.mu.Lock()
+			s.explore.unmatched[imdbID] = true
+			s.explore.mu.Unlock()
+			s.wakeExplore()
+		}
+	}
 	if list, err := s.movies.List(ctx); err == nil {
 		for _, movie := range list {
 			library[MediaMovie+movie.Metadata.IMDbID] = entry{movie.ID, movie.Status, movie.Progress}
+			match(movie.Metadata.IMDbID)
 		}
 	}
 	if list, err := s.tv.List(ctx); err == nil {
 		for _, series := range list {
 			library[MediaTV+series.Metadata.IMDbID] = entry{series.ID, series.Status, nil}
+			match(series.Metadata.IMDbID)
 		}
 	}
 	requests := map[string][2]string{}
@@ -249,11 +270,13 @@ func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreC
 			var id, mediaType, providerID, status string
 			if rows.Scan(&id, &mediaType, &providerID, &status) == nil {
 				requests[mediaType+providerID] = [2]string{id, status}
+				match(providerID)
 			}
 		}
 		rows.Close()
 	}
 	return func(card *ExploreCard) {
+		card.IMDbID = cmp.Or(card.IMDbID, imdbIDs[card.MediaType+strconv.Itoa(card.TMDBID)])
 		key := card.MediaType + card.IMDbID
 		if item, ok := library[key]; ok && card.IMDbID != "" {
 			card.LibraryID, card.LibraryStatus, card.Progress = item.id, item.status, item.progress
@@ -288,11 +311,13 @@ func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permis
 	if err != nil {
 		return ExploreCard{}, err
 	}
+	// Caching the reverse lookup lets other pages match this title right away.
+	_, _ = client.Find(ctx, card.IMDbID)
 	s.exploreState(ctx, actor)(&card)
 	return card, nil
 }
 
-// RefreshExplore renews cached lists for every region viewed since startup and resolves their IMDb IDs.
+// RefreshExplore renews cached lists for every region viewed since startup, resolves their IMDb IDs, and matches unmatched library titles.
 func (s *Service) RefreshExplore(ctx context.Context, fresh bool) error {
 	client, err := s.movies.TMDB(ctx)
 	if errors.Is(err, movies.ErrNotConfigured) {
@@ -306,7 +331,14 @@ func (s *Service) RefreshExplore(ctx context.Context, fresh bool) error {
 	for region := range s.explore.regions {
 		regions = append(regions, region)
 	}
+	unmatched := s.explore.unmatched
+	s.explore.unmatched = map[string]bool{}
 	s.explore.mu.Unlock()
+	for imdbID := range unmatched {
+		if _, err := client.Find(ctx, imdbID); err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
 	lists := client
 	if fresh {
 		lists = client.Fresh()
