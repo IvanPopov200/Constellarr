@@ -14,7 +14,7 @@ jobs:
           OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
         run: |
           image="constellarr:$GITHUB_REF_NAME"
-          docker build --build-arg OMDB_PROXY_URL --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
+          docker build --build-arg OMDB_PROXY_URL --build-arg VERSION="$GITHUB_REF_NAME" --build-arg COMMIT="$GITHUB_SHA" --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
 
       - name: Test the private tracker worker and configured proxy from a fresh installation
         env:

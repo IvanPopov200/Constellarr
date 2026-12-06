@@ -19,6 +19,8 @@ dev:
 
 SUBTITLE_HELPER := $(abspath bin/subtitle-tools/bin/ffsubsync)
 MEDIA_VIDEO := $(abspath bin/test-media/real-helper-v1.mkv)
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
 TEST_HELPERS = $(if $(wildcard $(SUBTITLE_HELPER)),TEST_FFSUBSYNC_PATH="$(SUBTITLE_HELPER)") $(if $(wildcard $(MEDIA_VIDEO)),TEST_MEDIA_VIDEO="$(MEDIA_VIDEO)")
 
 check:
@@ -42,7 +44,7 @@ build:
 	find backend/internal/web/dist -mindepth 1 ! -name .gitkeep -delete
 	cp -R frontend/dist/. backend/internal/web/dist/
 	mkdir -p bin
-	CGO_ENABLED=1 go -C backend build -trimpath -ldflags="-s -w" -o ../bin/constellarr ./cmd/constellarr
+	CGO_ENABLED=1 go -C backend build -trimpath -ldflags="-s -w -X github.com/IvanPopov200/Constellarr/backend/internal/operations.Version=$(VERSION)" -o ../bin/constellarr ./cmd/constellarr
 	CGO_ENABLED=1 go -C backend build -trimpath -ldflags="-s -w" -o ../bin/constellarr-migrate ./cmd/constellarr-migrate
 
 up:

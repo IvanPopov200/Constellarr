@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
+import { AboutPanel } from '@/components/operations-about-panel'
 import { AlertsPanel } from '@/components/operations-alerts-panel'
 import { JobsPanel } from '@/components/operations-jobs-panel'
 import { StatusDot } from '@/components/ui/badge'
@@ -73,7 +74,7 @@ const failure = (result: PromiseSettledResult<unknown>) => (result.status === 'r
 
 export function OperationsPage() {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'status' | 'jobs' | 'alerts'>('status')
+  const [tab, setTab] = useState<'status' | 'jobs' | 'about' | 'alerts'>('status')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -109,6 +110,7 @@ export function OperationsPage() {
   const tabs = [
     { id: 'status' as const, label: 'Status' },
     { id: 'jobs' as const, label: 'Jobs' },
+    { id: 'about' as const, label: 'About' },
     ...(can('settings.read') ? [{ id: 'alerts' as const, label: 'Alert rules' }] : []),
   ]
   const statusError = snapshot?.errors.status
@@ -146,6 +148,7 @@ export function OperationsPage() {
         )}
       </div>
       <div {...tabPanelProps('system', 'jobs', tab === 'jobs')}>{tab === 'jobs' && <JobsPanel />}</div>
+      <div {...tabPanelProps('system', 'about', tab === 'about')}>{tab === 'about' && <AboutPanel />}</div>
       {can('settings.read') && (
         <div {...tabPanelProps('system', 'alerts', tab === 'alerts')}>
           <AlertsPanel />

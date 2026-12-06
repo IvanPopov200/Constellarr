@@ -31,6 +31,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/operations/events", s.handleEvents)
 	mux.HandleFunc("GET /api/v1/operations/alerts", s.handleAlerts)
 	mux.HandleFunc("GET /api/v1/operations/jobs", s.handleJobs)
+	mux.HandleFunc("GET /api/v1/operations/about", s.handleAbout)
 	mux.HandleFunc("POST /api/v1/operations/jobs/{name}/run", s.handleRunJob)
 	mux.HandleFunc("GET /api/v1/operations/alerts/config", s.handleAlertsConfig)
 	mux.HandleFunc("PUT /api/v1/operations/alerts/config", s.handleSaveAlertsConfig)

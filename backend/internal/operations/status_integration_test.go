@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -79,4 +80,28 @@ func fetchStatus(t *testing.T, service *Service, ctx context.Context) statusView
 		t.Fatalf("status %d: %v (%s)", response.Code, err, response.Body.String())
 	}
 	return status
+}
+
+// About reports the build, database and folders, including the newest backup.
+func TestAboutReportsBuildAndDatabase(t *testing.T) {
+	pool := testPool(t, true)
+	service := newTestService(t, pool, Options{MonitorInterval: time.Hour})
+	backup, err := service.CreateBackup(context.Background(), "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	mux := http.NewServeMux()
+	service.Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/operations/about", nil))
+	var about aboutView
+	if err := json.Unmarshal(response.Body.Bytes(), &about); err != nil || response.Code != http.StatusOK {
+		t.Fatalf("about %d: %v (%s)", response.Code, err, response.Body.String())
+	}
+	if about.Version != Version || about.GoVersion == "" || about.SQLiteVersion == "" || about.SchemaVersion < 34 || about.DatabaseBytes <= 0 {
+		t.Fatalf("about = %+v", about)
+	}
+	if about.DatabasePath != pool.Path() || about.ConfigDir != filepath.Dir(pool.Path()) || about.LastBackupAt == nil || !about.LastBackupAt.Equal(backup.CreatedAt) {
+		t.Fatalf("about database and folders = %+v, backup %s", about, backup.CreatedAt)
+	}
 }

@@ -166,6 +166,27 @@ export type JobRun = { trigger: 'scheduled' | 'manual'; startedAt: string; durat
 // A background job with its newest runs first; intervalSeconds is 0 when it is not scheduled.
 export type Job = { name: string; title: string; detail: string; intervalSeconds: number; running: boolean; nextRunAt?: string; runs: JobRun[] }
 
+export type About = {
+  version: string
+  commit?: string
+  buildDate?: string
+  goVersion: string
+  os: string
+  arch: string
+  docker: boolean
+  startedAt: string
+  uptimeSeconds: number
+  databasePath: string
+  databaseBytes: number
+  sqliteVersion: string
+  schemaVersion: number
+  lastBackupAt?: string
+  dataDir: string
+  configDir: string
+}
+
+export const repositoryUrl = 'https://github.com/IvanPopov200/Constellarr'
+
 // Uploads stay inside the bound the API accepts for base64 JSON; larger archives belong on the server.
 const maxUploadBytes = 64 * 1024 * 1024
 
@@ -215,6 +236,7 @@ export const operationsApi = {
   jobs: (signal?: AbortSignal) => requestList<Job>('/operations/jobs', 'jobs', { signal: withTimeout(signal, readTimeout) }),
   runJob: (name: string) =>
     request<{ ok: boolean }>(`/operations/jobs/${encodeURIComponent(name)}/run`, { method: 'POST', signal: withTimeout(undefined, readTimeout) }),
+  about: (signal?: AbortSignal) => request<About>('/operations/about', { signal: withTimeout(signal, readTimeout) }),
   alertsConfig: (signal?: AbortSignal) =>
     request<AlertsConfig>('/operations/alerts/config', { signal: withTimeout(signal, readTimeout) }),
   saveAlertsConfig: (body: { rules: AlertRuleConfig[]; webhook: WebhookUpdate }) =>

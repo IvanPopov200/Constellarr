@@ -382,6 +382,7 @@ var routeRules = []routeRule{
 		"/api/v1/operations/alerts/config",
 		"/api/v1/operations/alerts/history",
 		"/api/v1/operations/jobs",
+		"/api/v1/operations/about",
 	}},
 	{permission: PermUsersManage, methods: readWrite, patterns: []string{
 		"/api/v1/users",
