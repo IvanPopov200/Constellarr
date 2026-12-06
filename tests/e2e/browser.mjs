@@ -124,7 +124,6 @@ async function grab(movie, protocol) {
     button('Download ' + movie.Folder).click(),
   ])
   assert.ok(response.ok(), `Grab ${movie.Title}: HTTP ${response.status()} ${await response.text()}`)
-  await button('Close', dialog).click()
 }
 
 async function get(route) {
