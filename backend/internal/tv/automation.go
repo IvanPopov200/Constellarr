@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -22,7 +23,7 @@ import (
 const tvAutomationLockName = "tv-automation"
 
 const (
-	automationPoll          = 20 * time.Second
+	AutomationInterval      = 20 * time.Second
 	metadataRefreshInterval = 24 * time.Hour
 	metadataRetryInterval   = 5 * time.Minute
 	maxRefreshSeries        = 5
@@ -35,10 +36,10 @@ func (s *Service) Start(ctx context.Context) {
 		runCtx, cancel := context.WithCancel(ctx)
 		s.cancel = cancel
 		s.workers.Go(func() {
-			ticker := time.NewTicker(automationPoll)
+			ticker := time.NewTicker(AutomationInterval)
 			defer ticker.Stop()
 			for {
-				_, err := s.Sync(runCtx, false)
+				err := operations.TrackJob("tv", func() error { _, err := s.Sync(runCtx, false); return err })
 				if err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) && !errors.Is(err, downloads.ErrNotConfigured) {
 					slog.Warn("TV automation needs attention", "error", err)
 				}

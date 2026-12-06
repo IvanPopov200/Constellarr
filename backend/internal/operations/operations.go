@@ -106,6 +106,12 @@ type Service struct {
 	reportedAt  map[string]time.Time
 	connections map[string]Connection
 
+	jobsMu  sync.Mutex
+	jobs    []Job
+	running map[string]int
+	// runCtx ends when the service closes; jobs started on demand run under it.
+	runCtx context.Context
+
 	startOnce sync.Once
 	stopOnce  sync.Once
 	cancel    context.CancelFunc
@@ -154,7 +160,14 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	service := &Service{
 		pool: pool, dataDir: absolute, backupRoot: root, databasePath: pool.Path(),
 		logger: logger, options: options,
+		running: map[string]int{}, runCtx: ctx,
 		notify: make(chan alertEvent, 64), notifiedAt: map[string]time.Time{}, reportedAt: map[string]time.Time{}, connections: map[string]Connection{}, metrics: newMetricsState(),
+	}
+	service.jobs = []Job{
+		{Name: "health", Title: "Health check", Detail: "Checks the database, storage and alert rules.", Interval: options.MonitorInterval,
+			Run: func(ctx context.Context) error { service.collect(ctx); return nil }},
+		{Name: "backups", Title: "Scheduled backup", Detail: "Backs up the database and configuration, keeping the configured number.",
+			Run: func(ctx context.Context) error { _, err := service.CreateBackup(ctx, "manual"); return err }},
 	}
 	if err := service.requireSchema(ctx); err != nil {
 		return nil, err
@@ -184,7 +197,7 @@ func (s *Service) Start(ctx context.Context) {
 	}
 	s.startOnce.Do(func() {
 		runCtx, cancel := context.WithCancel(ctx)
-		s.cancel = cancel
+		s.cancel, s.runCtx = cancel, runCtx
 		reporter.Store(s)
 		s.workers.Add(2)
 		go func() {

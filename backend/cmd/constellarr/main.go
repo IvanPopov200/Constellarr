@@ -189,13 +189,40 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	if err != nil {
 		return false, err
 	}
+	ops.RegisterJobs(
+		operations.Job{Name: "movies", Title: "Movie automation", Interval: movies.AutomationInterval, Skip: []error{movies.ErrConflict},
+			Detail: "Imports finished downloads, syncs RSS and watchlists, searches for wanted movies and refreshes metadata.",
+			Run:    func(ctx context.Context) error { _, err := movieLibrary.Sync(ctx, true); return err }},
+		operations.Job{Name: "tv", Title: "TV automation", Interval: tv.AutomationInterval, Skip: []error{tv.ErrConflict},
+			Detail: "Imports finished downloads, syncs RSS, searches for wanted episodes and refreshes series metadata.",
+			Run:    func(ctx context.Context) error { _, err := tvLibrary.Sync(ctx, true); return err }},
+		operations.Job{Name: "music", Title: "Music automation", Interval: music.AutomationInterval, Skip: []error{music.ErrConflict},
+			Detail: "Imports finished downloads, syncs RSS, searches for wanted albums and refreshes artist metadata.",
+			Run:    func(ctx context.Context) error { _, err := musicLibrary.Sync(ctx, true); return err }},
+		operations.Job{Name: "requests", Title: "Request tracking", Interval: discovery.SyncInterval, Skip: []error{discovery.ErrConflict},
+			Detail: "Hands approved requests to the libraries and follows them until they are available.",
+			Run:    func(ctx context.Context) error { _, err := requests.Sync(ctx); return err }},
+		operations.Job{Name: "subtitles", Title: "Subtitle scan and search", Interval: subtitles.SchedulerInterval, Skip: []error{subtitles.ErrConflict},
+			Detail: "Scans the library for missing subtitles and searches providers for wanted ones.",
+			Run:    func(ctx context.Context) error { _, err := captions.Scan(ctx); return err }},
+		operations.Job{Name: "download-cleanup", Title: "Download cleanup", Interval: downloads.TidyInterval,
+			Detail: "Removes finished download workspaces after their retention period.",
+			Run:    func(ctx context.Context) error { manager.Sweep(ctx); return nil }},
+		operations.Job{Name: "sessions", Title: "Session cleanup", Interval: auth.CleanupInterval,
+			Detail: "Removes expired sign-in sessions and API tokens.",
+			Run:    func(ctx context.Context) error { access.Cleanup(ctx); return nil }},
+		operations.Job{Name: "import-plans", Title: "Import plan cleanup", Interval: migration.PurgeInterval,
+			Detail: "Removes expired import plans and the credentials they held.",
+			Run:    func(ctx context.Context) error { migrator.Purge(ctx); return nil }},
+	)
+	// Operations starts first so the workers' first passes are recorded.
+	ops.Start(shutdown)
 	for _, start := range []func(context.Context){
 		manager.Start, movieLibrary.Start, tvLibrary.Start, musicLibrary.Start,
 		transfers.Start, access.Start, requests.Start, captions.Start, migrator.Start,
 	} {
 		start(workersCtx)
 	}
-	ops.Start(shutdown)
 	handler := api.New(pool, api.Services{
 		Downloads: manager, Movies: movieLibrary, TV: tvLibrary,
 		Modules: []api.Module{access, musicLibrary, transfers, requests, captions, migrator, ops},

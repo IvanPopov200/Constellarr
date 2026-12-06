@@ -15,7 +15,8 @@ const (
 )
 
 func (s *Service) monitor(ctx context.Context) {
-	s.collect(ctx)
+	collect := func() error { s.collect(ctx); return nil }
+	_ = s.track("health", "scheduled", collect)
 	ticker := time.NewTicker(s.options.MonitorInterval)
 	defer ticker.Stop()
 	for {
@@ -26,7 +27,7 @@ func (s *Service) monitor(ctx context.Context) {
 			if s.maintenance.Load() {
 				continue
 			}
-			s.collect(ctx)
+			_ = s.track("health", "scheduled", collect)
 		}
 	}
 }

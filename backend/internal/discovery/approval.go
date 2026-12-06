@@ -20,7 +20,7 @@ const (
 	approvalAttemptCap = 5
 	approvalResumeSize = 20
 	trackedBatchSize   = 100
-	syncInterval       = 30 * time.Second
+	SyncInterval       = 30 * time.Second
 )
 
 // Approve keeps the request in "approving" until the owning module confirms the add; a failed add is never reported as approved.

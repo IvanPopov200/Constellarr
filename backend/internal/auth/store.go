@@ -955,8 +955,8 @@ func (s *Service) listAudit(ctx context.Context, limit int) ([]AuditEntry, error
 	return entries, nil
 }
 
-// cleanup drops expired sessions and long-expired tokens.
-func (s *Service) cleanup(ctx context.Context) {
+// Cleanup drops expired sessions and long-expired tokens.
+func (s *Service) Cleanup(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	now := time.Now()

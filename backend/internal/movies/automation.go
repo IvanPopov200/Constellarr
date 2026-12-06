@@ -16,20 +16,24 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
 const automationLockName = "movies-automation"
+
+// AutomationInterval is how often imports, RSS, wanted searches and metadata refreshes are checked.
+const AutomationInterval = 20 * time.Second
 
 func (s *Service) Start(ctx context.Context) {
 	s.startOnce.Do(func() {
 		runCtx, cancel := context.WithCancel(ctx)
 		s.cancel = cancel
 		s.workers.Go(func() {
-			ticker := time.NewTicker(20 * time.Second)
+			ticker := time.NewTicker(AutomationInterval)
 			defer ticker.Stop()
 			for {
-				_, err := s.Sync(runCtx, false)
+				err := operations.TrackJob("movies", func() error { _, err := s.Sync(runCtx, false); return err })
 				if err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
 					slog.Warn("movie automation needs attention", "error", err)
 				}

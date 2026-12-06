@@ -21,6 +21,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -162,21 +163,25 @@ func (s *Service) withDefaults() {
 	}
 }
 
+// PurgeInterval is how often expired import plans are removed.
+const PurgeInterval = 5 * time.Minute
+
 // Start removes expired plans and their held credentials until the context is canceled.
 func (s *Service) Start(ctx context.Context) {
 	ctx, s.cancel = context.WithCancel(ctx)
-	s.purge(ctx)
+	purge := func() error { s.Purge(ctx); return nil }
+	_ = operations.TrackJob("import-plans", purge)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		ticker := time.NewTicker(5 * time.Minute)
+		ticker := time.NewTicker(PurgeInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.purge(ctx)
+				_ = operations.TrackJob("import-plans", purge)
 			}
 		}
 	}()
@@ -191,7 +196,8 @@ func (s *Service) Close() {
 	s.cancel = nil
 }
 
-func (s *Service) purge(ctx context.Context) {
+// Purge removes expired import plans and their held credentials.
+func (s *Service) Purge(ctx context.Context) {
 	s.secrets.purge(s.now())
 	_, _ = s.pool.Exec(ctx, `DELETE FROM migration_plans WHERE expires_at <= ?1`, s.now().Add(-time.Hour))
 }

@@ -8,11 +8,12 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
 	musicAutomationLockName = "music-automation"
-	automationTick          = 30 * time.Second
+	AutomationInterval      = 30 * time.Second
 	artistRefreshHours      = 24
 	albumRefreshHours       = 72
 )
@@ -26,10 +27,10 @@ func (s *Service) Start(ctx context.Context) {
 		runCtx, cancel := context.WithCancel(ctx)
 		s.cancel = cancel
 		s.workers.Go(func() {
-			ticker := time.NewTicker(automationTick)
+			ticker := time.NewTicker(AutomationInterval)
 			defer ticker.Stop()
 			for {
-				if _, err := s.Sync(runCtx, false); err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
+				if err := operations.TrackJob("music", func() error { _, err := s.Sync(runCtx, false); return err }); err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
 					slog.Warn("music automation needs attention", "error", err)
 				}
 				select {

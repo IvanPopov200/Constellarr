@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import { AlertsPanel } from '@/components/operations-alerts-panel'
+import { JobsPanel } from '@/components/operations-jobs-panel'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorNote, Skeleton } from '@/components/ui/feedback'
@@ -72,7 +73,7 @@ const failure = (result: PromiseSettledResult<unknown>) => (result.status === 'r
 
 export function OperationsPage() {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'status' | 'alerts'>('status')
+  const [tab, setTab] = useState<'status' | 'jobs' | 'alerts'>('status')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -107,6 +108,7 @@ export function OperationsPage() {
 
   const tabs = [
     { id: 'status' as const, label: 'Status' },
+    { id: 'jobs' as const, label: 'Jobs' },
     ...(can('settings.read') ? [{ id: 'alerts' as const, label: 'Alert rules' }] : []),
   ]
   const statusError = snapshot?.errors.status
@@ -125,7 +127,7 @@ export function OperationsPage() {
           </Button>
         }
       />
-      {tabs.length > 1 && <Tabs label="System health" items={tabs} value={tab} onChange={setTab} idBase="system" className="-mt-2" />}
+      <Tabs label="System health" items={tabs} value={tab} onChange={setTab} idBase="system" className="-mt-2" />
 
       <div {...tabPanelProps('system', 'status', tab === 'status')} className="flex flex-col gap-10">
         {statusError && (
@@ -143,7 +145,8 @@ export function OperationsPage() {
           )
         )}
       </div>
-      {tabs.length > 1 && (
+      <div {...tabPanelProps('system', 'jobs', tab === 'jobs')}>{tab === 'jobs' && <JobsPanel />}</div>
+      {can('settings.read') && (
         <div {...tabPanelProps('system', 'alerts', tab === 'alerts')}>
           <AlertsPanel />
         </div>

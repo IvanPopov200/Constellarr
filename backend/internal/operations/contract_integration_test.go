@@ -30,6 +30,7 @@ func TestListRouteEnvelopes(t *testing.T) {
 		{"/api/v1/operations/events", "events"},
 		{"/api/v1/operations/alerts/history", "events"},
 		{"/api/v1/operations/backups", "backups"},
+		{"/api/v1/operations/jobs", "jobs"},
 	} {
 		t.Run(route.path, func(t *testing.T) {
 			recorder := httptest.NewRecorder()

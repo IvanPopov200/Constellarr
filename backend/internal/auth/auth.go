@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
@@ -19,7 +20,7 @@ const (
 	sessionTTL        = 30 * 24 * time.Hour
 	tokenPrefix       = "ctlr_"
 	auditTimeout      = 3 * time.Second
-	cleanupInterval   = time.Hour
+	CleanupInterval   = time.Hour
 	defaultAuditLimit = 50
 	maxAuditLimit     = 200
 	nameMinRunes      = 2
@@ -215,7 +216,7 @@ func (s *Service) Start(ctx context.Context) {
 	s.backgroundDone = done
 	go func() {
 		defer close(done)
-		cleanup := time.NewTicker(cleanupInterval)
+		cleanup := time.NewTicker(CleanupInterval)
 		defer cleanup.Stop()
 		jellyfinSync := time.NewTicker(jellyfinSyncInterval)
 		defer jellyfinSync.Stop()
@@ -225,7 +226,7 @@ func (s *Service) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-cleanup.C:
-				s.cleanup(ctx)
+				_ = operations.TrackJob("sessions", func() error { s.Cleanup(ctx); return nil })
 			case <-jellyfinSync.C:
 				s.syncJellyfin(ctx)
 			}

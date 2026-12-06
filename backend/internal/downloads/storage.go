@@ -17,13 +17,14 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
 	defaultReserveBytes = 1 << 30
 	maxReserveBytes     = 1 << 40
 	maxRetentionHours   = 8760
-	tidyInterval        = 5 * time.Minute
+	TidyInterval        = 5 * time.Minute
 	// Workspaces with no job row may belong to a restored or fresh database, so they must sit idle this long first.
 	orphanAge   = 24 * time.Hour
 	trashPrefix = ".constellarr-trash-"
@@ -257,10 +258,10 @@ func isJobID(name string) bool {
 }
 
 func (m *Manager) tidy(ctx context.Context) {
-	ticker := time.NewTicker(tidyInterval)
+	ticker := time.NewTicker(TidyInterval)
 	defer ticker.Stop()
 	for {
-		m.sweep(ctx)
+		_ = operations.TrackJob("download-cleanup", func() error { m.Sweep(ctx); return nil })
 		select {
 		case <-ctx.Done():
 			return
@@ -270,8 +271,8 @@ func (m *Manager) tidy(ctx context.Context) {
 	}
 }
 
-// sweep removes workspaces nothing needs any more and refreshes the usage figure.
-func (m *Manager) sweep(ctx context.Context) {
+// Sweep removes workspaces nothing needs any more and refreshes the usage figure.
+func (m *Manager) Sweep(ctx context.Context) {
 	settings, err := m.storageSettings(ctx)
 	if err != nil {
 		return

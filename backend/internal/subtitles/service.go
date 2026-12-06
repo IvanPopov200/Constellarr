@@ -22,6 +22,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -37,7 +38,7 @@ const (
 	libraryLimit         = 200
 	maxLibraryLimit      = 1000
 	maxQuotaEvents       = 200
-	tickInterval         = 30 * time.Second
+	SchedulerInterval    = 30 * time.Second
 	scanTimeout          = 5 * time.Minute
 	defaultSyncTimeout   = 600
 	defaultAITimeoutSecs = 120
@@ -188,7 +189,7 @@ func (s *Service) loop(ctx context.Context) {
 		case <-timer.C:
 		}
 		s.tick(ctx)
-		timer.Reset(tickInterval)
+		timer.Reset(SchedulerInterval)
 	}
 }
 
@@ -206,13 +207,13 @@ func (s *Service) tick(ctx context.Context) {
 	} else if ctx.Err() == nil {
 		s.logger.Error("subtitles: job queue could not be read", "error", err)
 	}
-	s.schedule(ctx)
+	_ = operations.TrackJob("subtitles", func() error { return s.schedule(ctx) })
 }
 
-func (s *Service) schedule(ctx context.Context) {
+func (s *Service) schedule(ctx context.Context) error {
 	cfg, err := s.store.Config(ctx)
 	if err != nil || !cfg.Enabled {
-		return
+		return err
 	}
 	last := time.Unix(s.lastScan.Load(), 0)
 	if last.IsZero() || time.Since(last) >= time.Duration(cfg.ScanMinutes)*time.Minute {
@@ -221,31 +222,32 @@ func (s *Service) schedule(ctx context.Context) {
 			s.scanRunning.Store(false)
 			if err != nil {
 				s.logger.Error("subtitles: scheduled scan failed", "error", err)
-				return
+				return err
 			}
 		}
 	}
 	if !cfg.AutoSearch {
-		return
+		return nil
 	}
 	// A running migration adopts live library folders; nothing writes sidecars there until the user finishes it.
 	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
-		return
+		return nil
 	}
 	if len(s.configuredProviders(cfg)) == 0 {
-		return
+		return nil
 	}
 	due, err := s.store.DueWanted(ctx, 10)
 	if err != nil {
 		s.logger.Error("subtitles: wanted queue could not be read", "error", err)
-		return
+		return err
 	}
 	for _, item := range due {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		s.autoSearchItem(ctx, cfg, item)
 	}
+	return nil
 }
 
 // Scan reconciles stored sidecars and wanted rows with the files on disk.

@@ -1,4 +1,4 @@
-export type ListEnvelope = 'events' | 'backups'
+export type ListEnvelope = 'events' | 'backups' | 'jobs'
 
 // List routes answer with a named envelope; a mismatched or bare payload must fail loudly instead of rendering an empty list.
 export function unwrapList<T>(payload: unknown, key: ListEnvelope): T[] {

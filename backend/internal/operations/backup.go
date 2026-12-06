@@ -396,15 +396,19 @@ func (s *Service) maybeScheduleBackup() {
 		defer s.backupMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), s.options.BackupTimeout+time.Minute)
 		defer cancel()
-		release, err := s.acquireMaintenanceLock(ctx)
-		if err != nil {
-			s.logger.Warn("operations: scheduled backup could not start", "error", err.Error())
-			return
-		}
-		defer release()
-		if _, err := s.createBackupLocked(ctx, "scheduled", ""); err != nil {
-			s.logger.Warn("operations: scheduled backup failed", "error", err.Error())
-		}
+		_ = s.track("backups", "scheduled", func() error {
+			release, err := s.acquireMaintenanceLock(ctx)
+			if err != nil {
+				s.logger.Warn("operations: scheduled backup could not start", "error", err.Error())
+				return err
+			}
+			defer release()
+			if _, err := s.createBackupLocked(ctx, "scheduled", ""); err != nil {
+				s.logger.Warn("operations: scheduled backup failed", "error", err.Error())
+				return err
+			}
+			return nil
+		})
 	}()
 }
 

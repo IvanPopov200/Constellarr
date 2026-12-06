@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -25,10 +26,10 @@ func (s *Service) Start(ctx context.Context) {
 		s.cancelMu.Unlock()
 		s.workers.Go(func() { s.runExplore(runCtx) })
 		s.workers.Go(func() {
-			ticker := time.NewTicker(syncInterval)
+			ticker := time.NewTicker(SyncInterval)
 			defer ticker.Stop()
 			for {
-				if _, err := s.Sync(runCtx); err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
+				if err := operations.TrackJob("requests", func() error { _, err := s.Sync(runCtx); return err }); err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
 					slog.Warn("discovery synchronization needs attention", "error", err)
 				}
 				select {
