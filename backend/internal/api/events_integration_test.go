@@ -173,9 +173,18 @@ func TestEventStreamFiltersTopicsAndClosesOnRevocation(t *testing.T) {
 	if response.StatusCode != http.StatusCreated || json.Unmarshal(raw, &token) != nil || token.Secret == "" {
 		t.Fatalf("create token = %d %s", response.StatusCode, raw)
 	}
+	var device struct {
+		Token string `json:"token"`
+	}
+	response = env.call(t, http.MethodPost, "/api/v1/auth/devices", `{"name":"admin","password":"correct horse battery","method":"local","device":"Phone"}`, http.Header{})
+	if raw, _ := io.ReadAll(response.Body); response.StatusCode != http.StatusOK || json.Unmarshal(raw, &device) != nil || device.Token == "" {
+		t.Fatalf("device sign-in = %d %s", response.StatusCode, raw)
+	}
 	*api.Recheck = 50 * time.Millisecond
 	t.Cleanup(func() { *api.Recheck = 5 * time.Second })
+	phone := http.Header{"Authorization": {"Bearer " + device.Token}}
 	limited := env.stream(t, http.Header{"Authorization": {"Bearer " + token.Secret}})
+	devices := env.stream(t, phone)
 	admin := env.stream(t, nil)
 
 	events.Publish(events.Downloads, "hidden-job")
@@ -187,16 +196,26 @@ func TestEventStreamFiltersTopicsAndClosesOnRevocation(t *testing.T) {
 		t.Fatalf("a library-only token received %s %v first", event.topic, event.data)
 	}
 
+	next(t, devices, about(events.Downloads, "hidden-job"))
+
 	if response := env.call(t, http.MethodDelete, "/api/v1/auth/tokens/"+token.ID, "", nil); response.StatusCode >= 300 {
 		t.Fatalf("revoke = %d", response.StatusCode)
 	}
-	select {
-	case event, open := <-limited:
-		if open {
-			t.Fatalf("a revoked token still received %s", event.topic)
+	if response := env.call(t, http.MethodDelete, "/api/v1/auth/devices/current", "", phone); response.StatusCode >= 300 {
+		t.Fatalf("device sign-out = %d", response.StatusCode)
+	}
+	// Each stream may still hold events sent before the revocation, then must close.
+	for _, revoked := range []<-chan streamEvent{limited, devices} {
+		for timeout := time.After(5 * time.Second); revoked != nil; {
+			select {
+			case _, open := <-revoked:
+				if !open {
+					revoked = nil
+				}
+			case <-timeout:
+				t.Fatal("a stream stayed open after its credential was revoked")
+			}
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the stream stayed open after its token was revoked")
 	}
 	events.Publish(events.Movies, "after-revoke")
 	next(t, admin, about(events.Movies, "after-revoke"))
