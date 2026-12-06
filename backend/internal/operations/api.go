@@ -1,12 +1,14 @@
 package operations
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,12 +61,13 @@ func (s *Service) extendDeadlines(w http.ResponseWriter, r *http.Request, timeou
 }
 
 type storageView struct {
-	FreeBytes     int64   `json:"freeBytes"`
-	TotalBytes    int64   `json:"totalBytes"`
-	UsedPercent   float64 `json:"usedPercent"`
-	Known         bool    `json:"known"`
-	DownloadBytes int64   `json:"downloadBytes"`
-	DownloadHold  string  `json:"downloadHold,omitempty"`
+	FreeBytes     int64         `json:"freeBytes"`
+	TotalBytes    int64         `json:"totalBytes"`
+	UsedPercent   float64       `json:"usedPercent"`
+	Known         bool          `json:"known"`
+	DownloadBytes int64         `json:"downloadBytes"`
+	DownloadHold  string        `json:"downloadHold,omitempty"`
+	Paths         []PathStorage `json:"paths"`
 }
 
 type downloadsView struct {
@@ -114,7 +117,14 @@ type backupsSummaryView struct {
 	LastCreatedAt   *time.Time `json:"lastCreatedAt,omitempty"`
 }
 
+// healthView is one overall state, healthy, degraded or failing, with the reasons for it.
+type healthView struct {
+	State   string   `json:"state"`
+	Reasons []string `json:"reasons"`
+}
+
 type statusView struct {
+	Health      healthView         `json:"health"`
 	Database    string             `json:"database"`
 	StartedAt   time.Time          `json:"startedAt"`
 	Storage     storageView        `json:"storage"`
@@ -122,6 +132,7 @@ type statusView struct {
 	Torrents    torrentsView       `json:"torrents"`
 	Library     libraryView        `json:"library"`
 	Failures    failuresView       `json:"failures"`
+	Connections []Connection       `json:"connections"`
 	Providers   []ProviderState    `json:"providers"`
 	Alerts      alertsSummaryView  `json:"alerts"`
 	Backups     backupsSummaryView `json:"backups"`
@@ -134,7 +145,7 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Database: "connected", StartedAt: s.metrics.startedAt, MetricsPath: "/metrics",
 		Storage: storageView{
 			FreeBytes: snapshot.Storage.Free, TotalBytes: snapshot.Storage.Total,
-			UsedPercent: storagePercent(snapshot.Storage.Free, snapshot.Storage.Total), Known: snapshot.Storage.Known,
+			UsedPercent: usedPercent(snapshot.Storage.Free, snapshot.Storage.Total), Known: snapshot.Storage.Known, Paths: snapshot.Paths,
 			DownloadBytes: snapshot.Storage.DownloadBytes, DownloadHold: snapshot.Storage.DownloadHold,
 		},
 	}
@@ -177,7 +188,14 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Movies: snapshot.Library["movies"], Series: snapshot.Library["series"], Episodes: snapshot.Library["episodes"],
 		Artists: snapshot.Library["artists"], Albums: snapshot.Library["albums"], Tracks: snapshot.Library["tracks"],
 	}
-	view.Providers = s.failingProviders()
+	view.Connections, view.Providers = s.connectionStates(), []ProviderState{}
+	for _, connection := range view.Connections {
+		if !connection.OK {
+			view.Providers = append(view.Providers, ProviderState{Name: connection.Name, Message: connection.Message, Since: connection.Since})
+		}
+	}
+	slices.SortStableFunc(view.Providers, func(a, b ProviderState) int { return a.Since.Compare(b.Since) })
+	view.Health = s.health(snapshot, view.Connections)
 	view.Failures = failuresView{
 		DownloadFailures: snapshot.Failures[KindDownloadFailed],
 		ImportErrors:     snapshot.Failures[KindImportError],
@@ -195,6 +213,41 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Service) health(snapshot metricsSnapshot, connections []Connection) healthView {
+	health := healthView{State: "healthy", Reasons: []string{}}
+	flag := func(state, reason string) {
+		if state == "failing" || health.State == "healthy" {
+			health.State = state
+		}
+		health.Reasons = append(health.Reasons, reason)
+	}
+	if !snapshot.DBUp {
+		flag("failing", "The database is not responding.")
+	}
+	for _, alert := range s.statesSnapshot() {
+		if alert.Firing && alert.Severity == severityCritical {
+			flag("failing", cmp.Or(alert.Message, "Alert "+alert.Name+" is firing."))
+		} else if alert.Firing {
+			flag("degraded", cmp.Or(alert.Message, "Alert "+alert.Name+" is firing."))
+		}
+	}
+	for _, connection := range connections {
+		if !connection.OK {
+			flag("degraded", connection.Name+" is failing: "+connection.Message)
+		}
+	}
+	low := []string{}
+	for _, path := range snapshot.Paths {
+		if path.Low {
+			low = append(low, path.Label)
+		}
+	}
+	if len(low) > 0 {
+		flag("degraded", "Low on space: "+strings.Join(low, ", ")+".")
+	}
+	return health
 }
 
 func (s *Service) handleEvents(w http.ResponseWriter, r *http.Request) {

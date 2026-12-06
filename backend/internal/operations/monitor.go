@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -67,6 +68,7 @@ func (s *Service) collect(parent context.Context) {
 		}
 	}
 	snapshot.Storage = s.storage()
+	snapshot.Paths = s.pathStorage(ctx)
 	if s.options.DownloadSpace != nil {
 		snapshot.Storage.DownloadBytes, snapshot.Storage.DownloadHold = s.options.DownloadSpace()
 	}
@@ -169,6 +171,47 @@ func (s *Service) storage() storageStats {
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	return s.lastStorage
+}
+
+// PathStorage is the space on the filesystem holding one folder Constellarr writes to.
+type PathStorage struct {
+	Label       string  `json:"label"`
+	Path        string  `json:"path"`
+	FreeBytes   int64   `json:"freeBytes"`
+	TotalBytes  int64   `json:"totalBytes"`
+	UsedPercent float64 `json:"usedPercent"`
+	Known       bool    `json:"known"`
+	Low         bool    `json:"low"`
+}
+
+// pathStorage inspects the data and download folders and every library root folder, warning below the low-space rule's thresholds.
+func (s *Service) pathStorage(ctx context.Context) []PathStorage {
+	folders := [][2]string{{"Data", filepath.Dir(s.databasePath)}, {"Downloads", s.dataDir}}
+	rows, err := s.pool.Query(ctx, `SELECT 'Movies', COALESCE(json_extract(f.value, '$.path'), '') FROM movie_config, json_each(movie_config.data, '$.rootFolders') f
+		UNION ALL SELECT 'TV shows', COALESCE(json_extract(f.value, '$.path'), '') FROM tv_config, json_each(tv_config.data, '$.rootFolders') f
+		UNION ALL SELECT 'Music', COALESCE(json_extract(f.value, '$.path'), '') FROM music_config, json_each(music_config.data, '$.rootFolders') f`)
+	if err == nil {
+		for rows.Next() {
+			var folder [2]string
+			if rows.Scan(&folder[0], &folder[1]) == nil && folder[1] != "" {
+				folders = append(folders, folder)
+			}
+		}
+		rows.Close()
+	}
+	rule, _ := ruleByName(s.rulesSnapshot(), "filesystem_low_space")
+	paths := make([]PathStorage, 0, len(folders))
+	for _, folder := range folders {
+		path := PathStorage{Label: folder[0], Path: folder[1]}
+		var stat unix.Statfs_t
+		if unix.Statfs(folder[1], &stat) == nil && stat.Blocks > 0 {
+			path.TotalBytes, path.FreeBytes = int64(stat.Blocks)*int64(stat.Bsize), int64(stat.Bavail)*int64(stat.Bsize)
+			path.Known, path.UsedPercent = true, usedPercent(path.FreeBytes, path.TotalBytes)
+			path.Low = lowSpace(rule.thresholds, path.FreeBytes, path.TotalBytes)
+		}
+		paths = append(paths, path)
+	}
+	return paths
 }
 
 func (s *Service) evaluateAlerts(ctx context.Context, inputs alertInputs) int {

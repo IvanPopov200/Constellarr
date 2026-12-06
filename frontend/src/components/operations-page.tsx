@@ -12,7 +12,7 @@ import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { cn } from 'cn'
-import { operationsApi, ruleTitle, type AlertRule, type AlertSeverity, type OperationEvent, type OperationsStatus } from '@/lib/operations-api'
+import { operationsApi, ruleTitle, type AlertSeverity, type HealthState, type OperationEvent, type OperationsStatus } from '@/lib/operations-api'
 
 const severityTones = { info: 'neutral', warning: 'primary', critical: 'destructive' } as const satisfies Record<AlertSeverity, string>
 
@@ -50,32 +50,41 @@ function describeEvent(event: OperationEvent) {
 
 const eventTone = (event: OperationEvent) => (/failed|error|failure/.test(event.kind) ? 'destructive' : severityTones[event.severity])
 
+const healthTones = { healthy: 'success', degraded: 'primary', failing: 'destructive' } as const satisfies Record<HealthState, string>
+
+const connectionKinds: Record<string, string> = {
+  indexer: 'Indexer',
+  usenet: 'Usenet server',
+  torrent: 'Torrent source',
+  metadata: 'Metadata provider',
+  subtitles: 'Subtitle provider',
+  jellyfin: 'Jellyfin',
+}
+
 type Snapshot = {
   status: OperationsStatus | null
   events: OperationEvent[] | null
-  alerts: AlertRule[] | null
   at: number
-  errors: { status: string; events: string; alerts: string }
+  errors: { status: string; events: string }
 }
 
 const failure = (result: PromiseSettledResult<unknown>) => (result.status === 'rejected' ? errorMessage(result.reason) : '')
 
 export function OperationsPage() {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'overview' | 'alerts'>('overview')
+  const [tab, setTab] = useState<'status' | 'alerts'>('status')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
   // Each endpoint keeps its last good answer, so one failing store is not reported as a server outage.
   const load = useCallback(async (signal?: AbortSignal) => {
-    const [status, events, alerts] = await Promise.allSettled([operationsApi.status(signal), operationsApi.events(signal), operationsApi.alerts(signal)])
+    const [status, events] = await Promise.allSettled([operationsApi.status(signal), operationsApi.events(signal)])
     if (signal?.aborted) return
     setSnapshot((current) => ({
       status: status.status === 'fulfilled' ? status.value : current?.status ?? null,
       events: events.status === 'fulfilled' ? events.value : current?.events ?? null,
-      alerts: alerts.status === 'fulfilled' ? alerts.value.alerts : current?.alerts ?? null,
       at: status.status === 'fulfilled' ? Date.now() : current?.at ?? 0,
-      errors: { status: failure(status), events: failure(events), alerts: failure(alerts) },
+      errors: { status: failure(status), events: failure(events) },
     }))
   }, [])
 
@@ -97,7 +106,7 @@ export function OperationsPage() {
   }
 
   const tabs = [
-    { id: 'overview' as const, label: 'Overview' },
+    { id: 'status' as const, label: 'Status' },
     ...(can('settings.read') ? [{ id: 'alerts' as const, label: 'Alert rules' }] : []),
   ]
   const statusError = snapshot?.errors.status
@@ -118,18 +127,18 @@ export function OperationsPage() {
       />
       {tabs.length > 1 && <Tabs label="System health" items={tabs} value={tab} onChange={setTab} idBase="system" className="-mt-2" />}
 
-      <div {...tabPanelProps('system', 'overview', tab === 'overview')} className="flex flex-col gap-10">
+      <div {...tabPanelProps('system', 'status', tab === 'status')} className="flex flex-col gap-10">
         {statusError && (
           <ErrorNote onRetry={() => void refresh()}>
             {snapshot?.status ? `Can't reach the server. Showing what it reported at ${time(snapshot.at)}.` : statusError}
           </ErrorNote>
         )}
         {!snapshot ? (
-          <OverviewSkeleton />
+          <StatusSkeleton />
         ) : (
           snapshot.status && (
             <div className={cn('flex flex-col gap-10 transition-opacity duration-200', statusError && 'opacity-60')}>
-              <Overview snapshot={snapshot} status={snapshot.status} onRetry={() => void refresh()} />
+              <StatusPanel snapshot={snapshot} status={snapshot.status} onRetry={() => void refresh()} />
             </div>
           )
         )}
@@ -143,29 +152,19 @@ export function OperationsPage() {
   )
 }
 
-function firingAlerts(alerts: AlertRule[] | null) {
-  return (alerts ?? []).filter((alert) => alert.firing && alert.enabled)
-}
-
 // Always occupies one line so the header never moves when data arrives.
 function Summary({ snapshot }: { snapshot: Snapshot | null }) {
   if (!snapshot) return <span aria-hidden="true" className="skeleton inline-block h-3.5 w-64 max-w-full rounded-md align-middle" />
   const { status, errors, at } = snapshot
-  const firing = firingAlerts(snapshot.alerts)
-  const providers = status?.providers ?? []
-  const down = status !== null && status.database !== 'connected'
-  const tone = errors.status || down || firing.some((alert) => alert.severity === 'critical') ? 'destructive' : firing.length + providers.length > 0 ? 'primary' : 'success'
+  const reasons = status?.health.reasons ?? []
+  const tone = errors.status || !status ? 'destructive' : healthTones[status.health.state]
   const text = !status
     ? "Couldn't load server status"
     : errors.status
       ? 'Not responding'
-      : down
-        ? 'Database unavailable'
-        : firing.length > 0
-          ? `${firing.length} ${firing.length === 1 ? 'alert needs' : 'alerts need'} attention`
-          : providers.length > 0
-            ? providers.length === 1 ? `${providers[0].name} is failing` : `${providers.length} providers are failing`
-            : 'Everything is running normally'
+      : reasons.length === 0
+        ? 'Everything is running normally'
+        : `${status.health.state === 'failing' ? 'Failing' : 'Degraded'}: ${reasons.length === 1 ? reasons[0] : `${reasons.length} issues need attention`}`
   return (
     <StatusDot tone={tone} className="text-[13.5px] font-normal text-muted-foreground">
       <span className={cn(tone !== 'success' && 'font-medium text-foreground')}>{text}</span>
@@ -193,67 +192,32 @@ function Fact({ label, value, detail, href, tone, children }: { label: string; v
   )
 }
 
-function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { snapshot: Snapshot; status: OperationsStatus; onRetry: () => void }) {
+function StatusPanel({ snapshot: { events, errors }, status, onRetry }: { snapshot: Snapshot; status: OperationsStatus; onRetry: () => void }) {
   const [expanded, setExpanded] = useState(false)
-  const firing = firingAlerts(alerts)
-  const { storage, downloads, torrents, backups, library, failures, providers } = status
+  const { health, storage, downloads, torrents, backups, library, failures } = status
+  const connections = status.connections ?? []
   const transfersFailed = downloads.failed + torrents.failed
   const transfersPaused = downloads.paused + torrents.paused
-  const shown = expanded ? events ?? [] : (events ?? []).slice(0, 12)
+  const recentErrors = (events ?? []).filter((event) => event.severity !== 'info')
+  const shown = expanded ? recentErrors : recentErrors.slice(0, 8)
 
   return (
     <>
-      {errors.alerts && !errors.status && (
-        <ErrorNote onRetry={onRetry}>{alerts ? `Couldn't check alerts just now. ${errors.alerts}` : `Couldn't load alerts. ${errors.alerts}`}</ErrorNote>
-      )}
-      {firing.length > 0 && (
-        <List aria-label="Firing alerts">
-          {firing.map((alert) => (
-            <ListRow
-              key={alert.name}
-              wrap
-              title={<StatusDot tone={severityTones[alert.severity]} pulse={alert.severity === 'critical'} className="gap-2 text-[13.5px]">{ruleTitle(alert.name)}</StatusDot>}
-              subtitle={alert.message}
-              trailing={alert.since && <span className="figures text-xs">started {formatAge(alert.since)}</span>}
-            />
-          ))}
-        </List>
-      )}
-      {providers && providers.length > 0 && (
-        <List aria-label="Failing providers">
-          {providers.map((provider) => (
-            <ListRow
-              key={provider.name}
-              wrap
-              title={<StatusDot tone="primary" className="gap-2 text-[13.5px]">{provider.name}</StatusDot>}
-              subtitle={provider.message}
-              trailing={<span className="figures text-xs">first failed {formatAge(provider.since)}</span>}
-            />
+      {health.reasons.length > 0 && (
+        <List aria-label="Health issues">
+          {health.reasons.map((reason) => (
+            <ListRow key={reason} wrap title={<StatusDot tone={healthTones[health.state]} className="gap-2 text-[13.5px]">{reason}</StatusDot>} />
           ))}
         </List>
       )}
 
-      <div className="grid grid-cols-2 gap-x-6 gap-y-6 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-6 sm:grid-cols-3">
         <Fact
           label="Database"
           value={status.database === 'connected' ? 'Connected' : 'Unavailable'}
           tone={status.database === 'connected' ? undefined : 'destructive'}
           detail={`Server started ${formatAge(status.startedAt)}`}
         />
-        <Fact
-          label="Data volume"
-          value={storage.known ? `${formatBytes(storage.freeBytes)} free` : 'Unknown'}
-          tone={storage.downloadHold || (storage.known && storage.usedPercent > 90) ? 'warning' : undefined}
-          detail={
-            storage.downloadHold
-              ? `Downloads paused: ${storage.downloadHold}`
-              : storage.known
-                ? `${Math.round(storage.usedPercent)}% of ${formatBytes(storage.totalBytes)} used · downloads ${formatBytes(storage.downloadBytes)}`
-                : 'Could not be inspected'
-          }
-        >
-          {storage.known && <ProgressBar value={storage.usedPercent} label="Data volume used" size="sm" tone={storage.usedPercent > 90 ? 'primary' : 'muted'} className="mt-2" />}
-        </Fact>
         <Fact
           label="Transfers"
           href="#usenet"
@@ -274,13 +238,53 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
         />
       </div>
 
-      <section aria-labelledby="system-activity" className="space-y-3">
-        <SectionHeader title={<span id="system-activity">Activity</span>} />
-        {errors.events && !errors.status && (
-          <ErrorNote onRetry={onRetry}>{events ? `Couldn't refresh activity. ${errors.events}` : `Couldn't load activity. ${errors.events}`}</ErrorNote>
+      <section aria-labelledby="system-connections" className="space-y-3">
+        <SectionHeader title={<span id="system-connections">Connections</span>} description="The last result of each service Constellarr has called since it started." />
+        {connections.length === 0 ? (
+          <p className="border-t border-border py-4 text-[13px] text-muted-foreground">Indexers, Usenet servers, torrent sources and metadata providers appear here after their first use.</p>
+        ) : (
+          <List aria-label="Connections">
+            {connections.map((connection) => (
+              <ListRow
+                key={`${connection.kind}:${connection.name}`}
+                wrap
+                leading={<StatusDot tone={connection.ok ? 'success' : 'destructive'}><span className="sr-only">{connection.ok ? 'Working' : 'Failing'}</span></StatusDot>}
+                title={connection.name}
+                subtitle={[connectionKinds[connection.kind] ?? connection.kind, connection.ok ? 'Working' : connection.message].join(' · ')}
+                trailing={<time dateTime={connection.checkedAt} title={new Date(connection.checkedAt).toLocaleString()} className="figures text-xs">checked {formatAge(connection.checkedAt)}</time>}
+              />
+            ))}
+          </List>
         )}
-        {events?.length === 0 ? (
-          <p className="border-t border-border py-4 text-[13px] text-muted-foreground">Failures, alerts and backups will be listed here as they happen.</p>
+      </section>
+
+      <section aria-labelledby="system-storage" className="space-y-3">
+        <SectionHeader title={<span id="system-storage">Storage</span>} description={`Download workspaces use ${formatBytes(storage.downloadBytes)}.`} />
+        {storage.downloadHold && <p className="text-[13px] font-medium text-signal">Downloads are paused: {storage.downloadHold}</p>}
+        <ul className="divide-y divide-border border-y border-border">
+          {(storage.paths ?? []).map((path) => (
+            <li key={`${path.label}:${path.path}`} className="py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <p className="min-w-0 text-[13.5px] font-medium">
+                  {path.label} <span className="font-normal break-all text-muted-foreground">{path.path}</span>
+                </p>
+                <span className={cn('figures text-xs', path.low ? 'font-medium text-signal' : 'text-muted-foreground')}>
+                  {path.known ? `${formatBytes(path.freeBytes)} free of ${formatBytes(path.totalBytes)}${path.low ? ' · low' : ''}` : "Can't be inspected"}
+                </span>
+              </div>
+              {path.known && <ProgressBar value={path.usedPercent} label={`${path.label} space used`} size="sm" tone={path.low ? 'primary' : 'muted'} className="mt-2" />}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="system-errors" className="space-y-3">
+        <SectionHeader title={<span id="system-errors">Recent errors</span>} />
+        {errors.events && !errors.status && (
+          <ErrorNote onRetry={onRetry}>{events ? `Couldn't refresh errors. ${errors.events}` : `Couldn't load errors. ${errors.events}`}</ErrorNote>
+        )}
+        {events && recentErrors.length === 0 ? (
+          <p className="border-t border-border py-4 text-[13px] text-muted-foreground">Failed downloads, imports, providers and alerts will be listed here.</p>
         ) : (
           events && (
             <ol className="divide-y divide-border border-y border-border">
@@ -292,7 +296,10 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
                       <span className="sr-only">{event.severity}</span>
                     </StatusDot>
                     <div className="min-w-0">
-                      <p className="text-[13.5px] font-medium">{label}</p>
+                      <p className="text-[13.5px] font-medium">
+                        {label}
+                        {event.source && <span className="font-normal text-faint-foreground"> · {event.source}</span>}
+                      </p>
                       {detail && <p className="figures mt-0.5 line-clamp-2 text-[13px] break-words text-muted-foreground" title={title ?? detail}>{detail}</p>}
                     </div>
                     <time dateTime={event.at} title={new Date(event.at).toLocaleString()} className="figures text-xs text-faint-foreground">{formatAge(event.at)}</time>
@@ -302,9 +309,9 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
             </ol>
           )
         )}
-        {(events?.length ?? 0) > 12 && (
+        {recentErrors.length > 8 && (
           <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setExpanded(!expanded)}>
-            {expanded ? 'Show fewer' : `Show all ${events?.length}`}
+            {expanded ? 'Show fewer' : `Show all ${recentErrors.length}`}
           </Button>
         )}
       </section>
@@ -318,12 +325,12 @@ function Overview({ snapshot: { events, alerts, errors }, status, onRetry }: { s
   )
 }
 
-function OverviewSkeleton() {
+function StatusSkeleton() {
   return (
     <div role="status" aria-busy="true" className="flex flex-col gap-10">
       <span className="sr-only">Loading server status</span>
-      <div className="grid grid-cols-2 gap-6 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((cell) => (
+      <div className="grid grid-cols-2 gap-6 sm:grid-cols-3">
+        {[0, 1, 2].map((cell) => (
           <div key={cell} className="space-y-2 border-t border-border-strong pt-3">
             <Skeleton className="h-3 w-16" />
             <Skeleton className="h-4 w-24" />

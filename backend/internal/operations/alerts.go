@@ -154,21 +154,7 @@ func evaluateRule(rule alertRule, inputs alertInputs) evaluation {
 		if !inputs.storageKnown {
 			return evaluation{}
 		}
-		percent := 0.0
-		if inputs.totalBytes > 0 {
-			percent = float64(inputs.freeBytes) / float64(inputs.totalBytes) * 100
-		}
-		minimumBytes := int64(0)
-		if rule.thresholds.MinimumFreeBytes != nil {
-			minimumBytes = *rule.thresholds.MinimumFreeBytes
-		}
-		minimumPercent := 0.0
-		if rule.thresholds.MinimumFreePercent != nil {
-			minimumPercent = *rule.thresholds.MinimumFreePercent
-		}
-		byBytes := minimumBytes > 0 && inputs.freeBytes < minimumBytes
-		byPercent := minimumPercent > 0 && inputs.totalBytes > 0 && percent < minimumPercent
-		if !byBytes && !byPercent {
+		if !lowSpace(rule.thresholds, inputs.freeBytes, inputs.totalBytes) {
 			return evaluation{value: float64(inputs.freeBytes)}
 		}
 		return evaluation{
@@ -279,9 +265,16 @@ func thresholdsFromView(name string, view ThresholdView) (alertThresholds, error
 	return thresholds, nil
 }
 
-func storagePercent(free, total int64) float64 {
+func usedPercent(free, total int64) float64 {
 	if total <= 0 {
 		return 0
 	}
-	return math.Round(float64(free)/float64(total)*1000) / 10
+	return math.Round(float64(total-free)/float64(total)*1000) / 10
+}
+
+// lowSpace applies the low-space rule's thresholds to one filesystem.
+func lowSpace(thresholds alertThresholds, free, total int64) bool {
+	byBytes := thresholds.MinimumFreeBytes != nil && free < *thresholds.MinimumFreeBytes
+	byPercent := thresholds.MinimumFreePercent != nil && total > 0 && float64(free)/float64(total)*100 < *thresholds.MinimumFreePercent
+	return byBytes || byPercent
 }

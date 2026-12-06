@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -101,9 +102,9 @@ type Service struct {
 	notifyMu   sync.Mutex
 	notifiedAt map[string]time.Time
 
-	reportMu   sync.Mutex
-	reportedAt map[string]time.Time
-	failing    map[string]ProviderState
+	reportMu    sync.Mutex
+	reportedAt  map[string]time.Time
+	connections map[string]Connection
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -153,7 +154,7 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	service := &Service{
 		pool: pool, dataDir: absolute, backupRoot: root, databasePath: pool.Path(),
 		logger: logger, options: options,
-		notify: make(chan alertEvent, 64), notifiedAt: map[string]time.Time{}, reportedAt: map[string]time.Time{}, failing: map[string]ProviderState{}, metrics: newMetricsState(),
+		notify: make(chan alertEvent, 64), notifiedAt: map[string]time.Time{}, reportedAt: map[string]time.Time{}, connections: map[string]Connection{}, metrics: newMetricsState(),
 	}
 	if err := service.requireSchema(ctx); err != nil {
 		return nil, err
@@ -265,6 +266,16 @@ func (s *Service) RecordRequestFailure(ctx context.Context, message string) erro
 // reporter is the running service; provider packages are built before it, so they report through ReportProvider.
 var reporter atomic.Pointer[Service]
 
+// Connection is the last outcome of calls to one external service since the server started.
+type Connection struct {
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	OK        bool      `json:"ok"`
+	Message   string    `json:"message,omitempty"`
+	CheckedAt time.Time `json:"checkedAt"`
+	Since     time.Time `json:"since"`
+}
+
 // ProviderState is a provider whose last call failed; it stays listed until a call to it succeeds.
 type ProviderState struct {
 	Name    string    `json:"name"`
@@ -272,25 +283,29 @@ type ProviderState struct {
 	Since   time.Time `json:"since"`
 }
 
-// ReportProvider records the outcome of one provider call: nil clears its failure, and the same failure is recorded once a minute.
-func ReportProvider(provider string, err error) {
+// ReportProvider records the outcome of one call to a connection of a kind such as indexer, usenet, torrent, metadata or subtitles; the same failure is recorded as an event once a minute.
+func ReportProvider(kind, name string, err error) {
 	s := reporter.Load()
 	if s == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return
 	}
+	now := time.Now()
 	s.reportMu.Lock()
+	key := kind + "\x00" + name
+	state, known := s.connections[key]
+	if !known || state.OK != (err == nil) {
+		state.Since = now
+	}
+	state = Connection{Kind: kind, Name: name, OK: err == nil, CheckedAt: now, Since: state.Since}
+	if err != nil {
+		state.Message = err.Error()
+	}
+	s.connections[key] = state
 	if err == nil {
-		delete(s.failing, provider)
 		s.reportMu.Unlock()
 		return
 	}
-	key, now := provider+"\x00"+err.Error(), time.Now()
-	state, failing := s.failing[provider]
-	if !failing {
-		state.Since = now
-	}
-	state.Name, state.Message = provider, err.Error()
-	s.failing[provider] = state
+	key += "\x00" + err.Error()
 	recent := now.Sub(s.reportedAt[key]) < time.Minute
 	if !recent {
 		maps.DeleteFunc(s.reportedAt, func(_ string, at time.Time) bool { return now.Sub(at) >= time.Minute })
@@ -302,15 +317,17 @@ func ReportProvider(provider string, err error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.RecordProviderFailure(ctx, provider, err.Error()); err != nil {
-		s.logger.Warn("record provider failure", "provider", provider, "error", err)
+	if err := s.RecordProviderFailure(ctx, name, err.Error()); err != nil {
+		s.logger.Warn("record provider failure", "provider", name, "error", err)
 	}
 }
 
-func (s *Service) failingProviders() []ProviderState {
+func (s *Service) connectionStates() []Connection {
 	s.reportMu.Lock()
 	defer s.reportMu.Unlock()
-	return slices.SortedFunc(maps.Values(s.failing), func(a, b ProviderState) int { return a.Since.Compare(b.Since) })
+	return slices.SortedFunc(maps.Values(s.connections), func(a, b Connection) int {
+		return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.Name, b.Name))
+	})
 }
 
 type InvalidError string

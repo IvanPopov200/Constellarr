@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
@@ -533,6 +534,7 @@ func (s *Service) searchSource(ctx context.Context, source storedSource, query s
 	} else {
 		items, err = s.torznabItems(ctx, source, query)
 	}
+	operations.ReportProvider("torrent", source.source.Name, err)
 	if err != nil {
 		return nil, err
 	}

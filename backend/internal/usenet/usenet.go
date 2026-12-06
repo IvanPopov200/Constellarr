@@ -1,6 +1,7 @@
 package usenet
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/javi11/nntppool/v5"
 	"golang.org/x/time/rate"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
@@ -88,13 +91,14 @@ func Test(ctx context.Context, server Server) error {
 		}
 		return conn, err
 	}
-	if res := nntppool.TestProvider(tctx, provider); res.Err != nil {
-		if tctx.Err() != nil {
-			return fmt.Errorf("usenet: %s: the server did not answer (check the TLS setting and port)", server.Host)
-		}
-		return fmt.Errorf("usenet: %s: %w", server.Host, sanitizeProviderError("", res.Err))
+	var err error
+	if res := nntppool.TestProvider(tctx, provider); res.Err != nil && tctx.Err() != nil {
+		err = fmt.Errorf("usenet: %s: the server did not answer (check the TLS setting and port)", server.Host)
+	} else if res.Err != nil {
+		err = fmt.Errorf("usenet: %s: %w", server.Host, sanitizeProviderError("", res.Err))
 	}
-	return nil
+	operations.ReportProvider("usenet", cmp.Or(server.Name, server.Host), err)
+	return err
 }
 
 func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgress func(Progress)) (Result, error) {
@@ -355,6 +359,7 @@ func providerFor(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntpp
 func dialFactory(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntppool.ConnFactory {
 	return func(ctx context.Context) (net.Conn, error) {
 		conn, err := dial(ctx, server)
+		operations.ReportProvider("usenet", cmp.Or(server.Name, server.Host), err)
 		if err != nil {
 			return nil, err
 		}

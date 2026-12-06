@@ -138,9 +138,9 @@ func (c *brainzClient) backoff(retryAfter string, attempt int) {
 func (c *brainzClient) get(caller context.Context, endpoint string, params url.Values, maxBytes int64) (data []byte, err error) {
 	defer func() {
 		if errors.Is(err, ErrNotFound) {
-			operations.ReportProvider("MusicBrainz", nil)
+			operations.ReportProvider("metadata", "MusicBrainz", nil)
 		} else {
-			operations.ReportProvider("MusicBrainz", err)
+			operations.ReportProvider("metadata", "MusicBrainz", err)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(caller, c.budget)

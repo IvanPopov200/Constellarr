@@ -192,9 +192,9 @@ func (m *Manager) record(id, name string, err error) {
 		return
 	}
 	if err != nil {
-		operations.ReportProvider(name, fmt.Errorf("%s: %s", name, reason(err)))
+		operations.ReportProvider("indexer", name, fmt.Errorf("%s: %s", name, reason(err)))
 	} else {
-		operations.ReportProvider(name, nil)
+		operations.ReportProvider("indexer", name, nil)
 	}
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()

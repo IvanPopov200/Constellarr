@@ -348,7 +348,7 @@ func (p *openSubtitles) bearer(ctx context.Context) (string, error) {
 // do performs one bounded provider request, refreshing an expired token once.
 func (p *openSubtitles) do(ctx context.Context, method, path string, payload any, out any, auth bool) error {
 	err := p.doAttempt(ctx, method, path, payload, out, auth, false)
-	operations.ReportProvider(p.name, err)
+	operations.ReportProvider("subtitles", p.name, err)
 	return err
 }
 

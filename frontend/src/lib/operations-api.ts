@@ -139,16 +139,23 @@ export type RestoreResult = {
   notes?: string[]
 }
 
+export type HealthState = 'healthy' | 'degraded' | 'failing'
+
+export type Connection = { kind: string; name: string; ok: boolean; message?: string; checkedAt: string; since: string }
+
+export type PathStorage = { label: string; path: string; freeBytes: number; totalBytes: number; usedPercent: number; known: boolean; low: boolean }
+
 export type OperationsStatus = {
+  health: { state: HealthState; reasons: string[] }
   database: string
   startedAt: string
-  storage: { freeBytes: number; totalBytes: number; usedPercent: number; known: boolean; downloadBytes: number; downloadHold?: string }
+  storage: { freeBytes: number; totalBytes: number; usedPercent: number; known: boolean; downloadBytes: number; downloadHold?: string; paths: PathStorage[] | null }
   downloads: { queued: number; active: number; paused: number; failed: number; bytesDone: number; bytesTotal: number }
   torrents: { queued: number; active: number; seeding: number; paused: number; failed: number; bytesDone: number; bytesTotal: number }
   library: { movies: number; series: number; episodes: number; artists: number; albums: number; tracks: number }
   failures: { downloadFailures: number; importErrors: number; providerFailures: number }
-  // Providers whose last call failed, oldest first; null when none are.
-  providers: { name: string; message: string; since: string }[] | null
+  // Every connection called since the server started, with its last result.
+  connections: Connection[] | null
   alerts: { firing: number; total: number }
   backups: { scheduleEnabled: boolean; intervalHours: number; retentionCount: number; count: number; lastCreatedAt?: string }
   metricsPath: string

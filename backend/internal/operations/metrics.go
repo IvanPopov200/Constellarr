@@ -40,6 +40,7 @@ type metricsSnapshot struct {
 	Failures     map[string]int64
 	Library      map[string]int64
 	Storage      storageStats
+	Paths        []PathStorage
 	AlertsFiring int
 	BackupAt     time.Time
 	Collecting   bool

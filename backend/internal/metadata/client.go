@@ -278,7 +278,7 @@ func report(source string, err error) {
 	if providerErr, ok := errors.AsType[*Error](err); ok && providerErr.Kind == "not found" {
 		err = nil
 	}
-	operations.ReportProvider(source, err)
+	operations.ReportProvider("metadata", source, err)
 }
 
 // fetch performs one GET, returning the closed response with its body, and maps transport failures to sanitized errors.
