@@ -505,7 +505,9 @@ func (s *Service) moveRun(run *jobRun) error {
 	if err != nil {
 		return errors.New("torrents: the torrent could not be moved to its own client")
 	}
+	run.mu.Lock()
 	run.tor, run.client, run.private = tor, client, run.job.Private
+	run.mu.Unlock()
 	run.tor.DownloadAll()
 	run.tor.AllowDataUpload()
 	return nil
