@@ -18,6 +18,7 @@ import { StatusLabel } from '@/components/ui/status'
 import { useDialog } from '@/components/tv-dialog'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
+import { OpenInJellyfin } from '@/components/open-in-jellyfin'
 import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
@@ -494,32 +495,35 @@ export function SeriesDetailDialog({
           </>
         }
         actions={
-          canWrite ? (
-            <>
-              <Button onClick={() => showRelease({ season: -1, episode: 0 })}>
-                <SearchIcon data-icon="inline-start" />
-                Search releases
-              </Button>
-              <Select
-                aria-label="Monitoring"
-                className="w-full sm:w-56"
-                value={mode}
-                onChange={(event) => {
-                  const value = event.target.value
-                  void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`, 'monitoring')
-                }}
-              >
-                <option value="off">Unmonitored</option>
-                {monitorModes.filter((item) => item.value !== 'none' || mode === 'none').map((item) => (
-                  <option key={item.value} value={item.value}>
-                    Monitor {item.label.toLowerCase()}
-                  </option>
-                ))}
-              </Select>
-            </>
-          ) : (
-            <span className="text-[13px] text-muted-foreground">{mode === 'off' ? 'Unmonitored' : `Monitoring ${monitorLabel(mode).toLowerCase()}`}</span>
-          )
+          <>
+            {canWrite ? (
+              <>
+                <Button onClick={() => showRelease({ season: -1, episode: 0 })}>
+                  <SearchIcon data-icon="inline-start" />
+                  Search releases
+                </Button>
+                <Select
+                  aria-label="Monitoring"
+                  className="w-full sm:w-56"
+                  value={mode}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`, 'monitoring')
+                  }}
+                >
+                  <option value="off">Unmonitored</option>
+                  {monitorModes.filter((item) => item.value !== 'none' || mode === 'none').map((item) => (
+                    <option key={item.value} value={item.value}>
+                      Monitor {item.label.toLowerCase()}
+                    </option>
+                  ))}
+                </Select>
+              </>
+            ) : (
+              <span className="text-[13px] text-muted-foreground">{mode === 'off' ? 'Unmonitored' : `Monitoring ${monitorLabel(mode).toLowerCase()}`}</span>
+            )}
+            <OpenInJellyfin kind="tv" id={stored.id} />
+          </>
         }
       >
         {metadata.plot}

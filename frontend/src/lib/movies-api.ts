@@ -21,6 +21,7 @@ export type MovieConfig = {
   jellyfinURL: string
   jellyfinAPIKey?: string
   jellyfinConfigured: boolean
+  jellyfinPublicURL: string
   webhookURL: string
 }
 
@@ -225,6 +226,7 @@ export const moviesApi = {
   history: (id: string, signal?: AbortSignal) =>
     requestArray<HistoryEntry>(moviePath(id, '/history'), { signal }),
   allHistory: (signal?: AbortSignal) => requestArray<HistoryEntry>('/movies/history', { signal }),
+  jellyfinLink: (id: string, signal?: AbortSignal) => request<{ url: string }>(moviePath(id, '/jellyfin'), { signal }),
   fileUrl: (id: string, path: string) =>
     `${basePath}${moviePath(id, '/file')}?path=${encodeURIComponent(path)}`,
   calendar: (signal?: AbortSignal) => requestArray<Movie>('/movies/calendar', { signal }),

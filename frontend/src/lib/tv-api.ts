@@ -185,6 +185,7 @@ export const tvApi = {
   history: (id: string, signal?: AbortSignal) =>
     requestArray<TvHistoryEntry>(seriesPath(id, '/history'), { signal }),
   allHistory: (signal?: AbortSignal) => requestArray<TvHistoryEntry>('/tv/history', { signal }),
+  jellyfinLink: (id: string, signal?: AbortSignal) => request<{ url: string }>(seriesPath(id, '/jellyfin'), { signal }),
   calendar: (signal?: AbortSignal) => requestArray<CalendarEntry>('/tv/calendar', { signal }),
   calendarIcsUrl: () => `${basePath}/tv/calendar.ics`,
   fileUrl: (id: string, path: string) => `${basePath}${seriesPath(id, '/file')}?path=${encodeURIComponent(path)}`,

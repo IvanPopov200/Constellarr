@@ -17,6 +17,7 @@ import { toast } from '@/components/ui/toast'
 import { failureText } from '@/components/torrents-shared'
 import { activeStates, bestFile, formatDate, formatDateTime, movieState, movieStatus, pluralize, profileName, ratingValue, releasedTimestamp, runtimeText, splitList, startOfToday, strings, titleOf, useLoad } from '@/components/movies-model'
 import { MovieReleases } from '@/components/movies-releases'
+import { OpenInJellyfin } from '@/components/open-in-jellyfin'
 import { MovieDialog, ProfileSelect, RootSelect } from '@/components/movies-shared'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -73,7 +74,7 @@ function MovieHero({ movie, facts, actions }: { movie: Movie; facts: ReactNode[]
         {(plot || actions.length > 0) && (
           <div className="col-span-2 min-w-0 sm:col-span-1 sm:col-start-2">
             {plot ? <DialogDescription className="line-clamp-4 max-w-2xl text-[13.5px] leading-relaxed text-foreground/80 sm:line-clamp-3">{plot}</DialogDescription> : <DialogDescription className="sr-only">{title}</DialogDescription>}
-            {actions.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-2">{actions}</div>}
+            {actions.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-2 empty:hidden">{actions}</div>}
           </div>
         )}
         {!plot && actions.length === 0 && <DialogDescription className="sr-only">{title}</DialogDescription>}
@@ -259,6 +260,7 @@ export function MovieDetail({
         </a>
       </Button>
     ),
+    <OpenInJellyfin key="jellyfin" kind="movie" id={movie.id} />,
   ].filter(Boolean)
 
   return (
