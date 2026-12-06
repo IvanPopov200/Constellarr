@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ClipboardCopyIcon, ExternalLinkIcon } from 'lucide-react'
+import { TMDBAttribution } from '@/components/tmdb-attribution'
 import { Button } from '@/components/ui/button'
 import { ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
@@ -108,6 +109,7 @@ export function AboutPanel() {
           <textarea readOnly rows={12} value={manualCopy} onFocus={(event) => event.currentTarget.select()} className="figures rounded-lg border border-border bg-card p-3 text-xs text-foreground" />
         </label>
       )}
+      <TMDBAttribution className="border-t border-border pt-6" />
     </div>
   )
 }
