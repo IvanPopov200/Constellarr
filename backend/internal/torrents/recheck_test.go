@@ -2,7 +2,10 @@ package torrents
 
 import (
 	"context"
+	"regexp"
+	"runtime"
 	"testing"
+	"time"
 )
 
 // TestRecheckIgnoresStaleEngineStep covers a tick that listed a run just before an API call dropped it.
@@ -19,11 +22,7 @@ func TestRecheckIgnoresStaleEngineStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := service.storedByID(ctx, pool, job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.startRun(ctx, stored)
+	service.startRun(ctx, job.ID)
 	stale := service.run(job.ID)
 	if stale == nil {
 		t.Fatal("the job did not attach")
@@ -38,5 +37,69 @@ func TestRecheckIgnoresStaleEngineStep(t *testing.T) {
 	service.tick(ctx)
 	if service.run(job.ID) == nil {
 		t.Fatal("the rechecked job was not attached again")
+	}
+}
+
+// TestDropWaitsForAttach covers a recheck or delete that arrives while startRun is attaching an unregistered run.
+func TestDropWaitsForAttach(t *testing.T) {
+	for _, drop := range []string{"Recheck", "Delete"} {
+		t.Run(drop, func(t *testing.T) {
+			pool := testPool(t)
+			ctx := context.Background()
+			service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(service.Close)
+			torrentBytes, _, _ := processingTorrent(t, map[string]string{"movie.mkv": "payload"})
+			job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: "file"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Holding the engine lock parks the attach after its run is built but before it is registered.
+			service.engineMu.Lock()
+			attached := make(chan struct{})
+			go func() {
+				defer close(attached)
+				service.startRun(ctx, job.ID)
+			}()
+			waitParked(t, "(*Service).clientFor(", nil)
+			dropped := make(chan error, 1)
+			go func() {
+				var err error
+				if drop == "Recheck" {
+					_, err = service.Recheck(ctx, job.ID)
+				} else {
+					_, err = service.Delete(ctx, job.ID, false)
+				}
+				dropped <- err
+			}()
+			waitParked(t, "(*Service)."+drop+"(", dropped)
+			service.engineMu.Unlock()
+			<-attached
+			if err := <-dropped; err != nil {
+				t.Fatalf("cannot %s: %v", drop, err)
+			}
+			if service.run(job.ID) != nil {
+				t.Fatal("the attach left a run behind after the drop")
+			}
+			if current, err := service.jobByID(ctx, pool, job.ID); drop == "Recheck" && (err != nil || current.Status != statusQueued) {
+				t.Fatalf("the attach overwrote the recheck: %+v %v", current, err)
+			}
+		})
+	}
+}
+
+// waitParked waits until a goroutine blocks on a mutex directly inside fn, or until done is ready.
+func waitParked(t *testing.T, fn string, done chan error) {
+	pattern := regexp.MustCompile(`\(\*Mutex\)\.Lock\(.*\)\n\t.*\n.*` + regexp.QuoteMeta(fn))
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(10 * time.Second); !pattern.Match(buf[:runtime.Stack(buf, true)]); runtime.Gosched() {
+		if len(done) != 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no goroutine blocked in %s", fn)
+		}
 	}
 }

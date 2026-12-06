@@ -122,11 +122,7 @@ func TestPrivateHintSurvivesMetadataAndRestart(t *testing.T) {
 	if !job.Private || job.ReleaseID != "opaque-result" {
 		t.Fatalf("the private hint must reach the job: %+v", job)
 	}
-	stored, err := service.storedByID(ctx, pool, job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.startRun(ctx, stored)
+	service.startRun(ctx, job.ID)
 	run := service.run(job.ID)
 	if run == nil {
 		t.Fatal("the hinted magnet was not attached")
@@ -141,7 +137,7 @@ func TestPrivateHintSurvivesMetadataAndRestart(t *testing.T) {
 	if service.publicClient != nil {
 		t.Fatal("a hinted private magnet must never create the public DHT client")
 	}
-	stored, err = service.storedByID(ctx, pool, job.ID)
+	stored, err := service.storedByID(ctx, pool, job.ID)
 	if err != nil || !stored.Private || stored.ReleaseID != "opaque-result" {
 		t.Fatalf("the persisted job must keep its private flag and release id: %+v (%v)", stored, err)
 	}
@@ -149,11 +145,7 @@ func TestPrivateHintSurvivesMetadataAndRestart(t *testing.T) {
 	// A restart re-attaches from the persisted state without touching DHT.
 	service.Close()
 	restarted := productionService(t, pool, directory)
-	restartedStored, err := restarted.storedByID(ctx, pool, job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted.startRun(ctx, restartedStored)
+	restarted.startRun(ctx, job.ID)
 	restartedRun := restarted.run(job.ID)
 	if restartedRun == nil {
 		t.Fatal("the restarted service did not attach the job")
@@ -179,11 +171,7 @@ func TestPublicTrackerMagnetMovesToPublicAfterMetadata(t *testing.T) {
 	if job.Private {
 		t.Fatalf("a pasted magnet without a hint stays public: %+v", job)
 	}
-	stored, err := service.storedByID(ctx, pool, job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.startRun(ctx, stored)
+	service.startRun(ctx, job.ID)
 	run := service.run(job.ID)
 	if run == nil {
 		t.Fatal("the public magnet was not attached")
@@ -200,7 +188,7 @@ func TestPublicTrackerMagnetMovesToPublicAfterMetadata(t *testing.T) {
 	if servers := service.publicClient.DhtServers(); len(servers) == 0 {
 		t.Fatal("the public control must run DHT for the routing assertion to mean anything")
 	}
-	stored, err = service.storedByID(ctx, pool, job.ID)
+	stored, err := service.storedByID(ctx, pool, job.ID)
 	if err != nil || stored.Private {
 		t.Fatalf("a public torrent must stay public after metadata: %+v (%v)", stored, err)
 	}

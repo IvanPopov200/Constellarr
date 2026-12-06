@@ -232,7 +232,14 @@ func limitFor(kbps int) rate.Limit {
 	return rate.Limit(kbps) * 1024
 }
 
-func (s *Service) startRun(ctx context.Context, job storedJob) {
+// startRun loads the job under attachMu so an attach never starts from state a drop has replaced.
+func (s *Service) startRun(ctx context.Context, id string) {
+	s.attachMu.Lock()
+	defer s.attachMu.Unlock()
+	job, err := s.storedByID(ctx, s.pool, id)
+	if err != nil {
+		return
+	}
 	dir, err := s.dataDir(job.InfoHash)
 	if err != nil {
 		s.failRun(ctx, job.ID, "the torrent info hash is invalid")
@@ -561,11 +568,7 @@ func (s *Service) startQueued(ctx context.Context) error {
 		if s.run(job.ID) != nil {
 			continue
 		}
-		stored, err := s.storedByID(ctx, s.pool, job.ID)
-		if err != nil {
-			continue
-		}
-		s.startRun(ctx, stored)
+		s.startRun(ctx, job.ID)
 		active++
 	}
 	return nil
@@ -581,9 +584,7 @@ func (s *Service) attachSeeding(ctx context.Context) error {
 		if s.run(job.ID) != nil {
 			continue
 		}
-		if stored, err := s.storedByID(ctx, s.pool, job.ID); err == nil {
-			s.startRun(ctx, stored)
-		}
+		s.startRun(ctx, job.ID)
 	}
 	return nil
 }

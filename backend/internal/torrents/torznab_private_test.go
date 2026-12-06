@@ -195,7 +195,7 @@ func TestTorznabKeepsTrackersServerSideAndHonoursPrivacy(t *testing.T) {
 	if !privateStored.Private || privateStored.ReleaseID != privateResult.ID || !strings.Contains(privateStored.magnet, privatePass) {
 		t.Fatalf("the stored job must keep its private tracker and release id: %+v", privateStored)
 	}
-	service.startRun(ctx, privateStored)
+	service.startRun(ctx, privateJob.ID)
 	privateRun := service.run(privateJob.ID)
 	if privateRun == nil || !privateRun.private || privateRun.client != service.privateClient {
 		t.Fatal("a private feed magnet must attach to the client without DHT or PEX")
@@ -218,7 +218,7 @@ func TestTorznabKeepsTrackersServerSideAndHonoursPrivacy(t *testing.T) {
 		!strings.Contains(publicStored.magnet, "tracker.public.example") {
 		t.Fatalf("the stored public magnet must keep its tracker and release id: %+v", publicStored)
 	}
-	service.startRun(ctx, publicStored)
+	service.startRun(ctx, publicJob.ID)
 	publicRun := service.run(publicJob.ID)
 	if publicRun == nil || !publicRun.private || publicRun.client != service.privateClient {
 		t.Fatal("a tracker-bearing magnet must resolve metadata without DHT or PEX")
@@ -243,11 +243,7 @@ func TestTorznabKeepsTrackersServerSideAndHonoursPrivacy(t *testing.T) {
 	if err != nil || pasted.Private {
 		t.Fatalf("a pasted trackerless magnet stays public: %+v (%v)", pasted, err)
 	}
-	pastedStored, err := service.storedByID(ctx, pool, pasted.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.startRun(ctx, pastedStored)
+	service.startRun(ctx, pasted.ID)
 	pastedRun := service.run(pasted.ID)
 	if pastedRun == nil || pastedRun.private || pastedRun.client != service.publicClient {
 		t.Fatal("a pasted trackerless magnet must use the public DHT client")

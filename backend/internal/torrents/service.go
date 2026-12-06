@@ -69,6 +69,8 @@ type Service struct {
 
 	runsMu sync.Mutex
 	runs   map[string]*jobRun
+	// attachMu serializes attaches with API calls that drop runs, so no drop misses an attach in flight.
+	attachMu sync.Mutex
 
 	intentsMu sync.Mutex
 	intents   map[string]jobIntent
@@ -744,6 +746,8 @@ func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
 	if job.Status == statusCancelled {
 		return Job{}, ErrConflict
 	}
+	s.attachMu.Lock()
+	defer s.attachMu.Unlock()
 	if run := s.run(id); run != nil {
 		s.detachRun(run)
 	}
@@ -786,6 +790,8 @@ func (s *Service) Delete(ctx context.Context, id string, removeFiles bool) (bool
 	if err != nil {
 		return false, err
 	}
+	s.attachMu.Lock()
+	defer s.attachMu.Unlock()
 	if run := s.run(id); run != nil {
 		s.detachRun(run)
 	}

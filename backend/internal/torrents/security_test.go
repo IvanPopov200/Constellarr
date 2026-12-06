@@ -190,11 +190,7 @@ func TestPrivateTorrentFileAttachesToNoDHTClient(t *testing.T) {
 	if !private.Private {
 		t.Fatalf("the private flag must be recorded on add: %+v", private)
 	}
-	stored, err := service.storedByID(ctx, pool, private.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.startRun(ctx, stored)
+	service.startRun(ctx, private.ID)
 	run := service.run(private.ID)
 	if run == nil {
 		t.Fatal("the private torrent was not attached")
@@ -221,7 +217,7 @@ func TestPrivateTorrentFileAttachesToNoDHTClient(t *testing.T) {
 	if legacy.Private {
 		t.Fatal("the test did not clear the stored flag")
 	}
-	service.startRun(ctx, legacy)
+	service.startRun(ctx, private.ID)
 	repaired := service.run(private.ID)
 	if repaired == nil || !repaired.private || repaired.client != service.privateClient {
 		t.Fatal("a stored private flag must be derived from metainfo before the first attach")
@@ -236,11 +232,7 @@ func TestPrivateTorrentFileAttachesToNoDHTClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicStored, err := service.storedByID(ctx, pool, public.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.startRun(ctx, publicStored)
+	service.startRun(ctx, public.ID)
 	publicRun := service.run(public.ID)
 	if publicRun == nil || publicRun.private || publicRun.client != service.publicClient {
 		t.Fatal("a public torrent file must attach to the public client")
