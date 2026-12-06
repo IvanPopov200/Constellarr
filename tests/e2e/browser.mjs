@@ -117,7 +117,7 @@ async function grab(movie, protocol) {
   await dialog.getByPlaceholder('Title or IMDb ID').fill(movie.IMDbID)
   await button('Add ' + movie.IMDbID, dialog).click()
   await dialog.getByRole('button', { name: 'Added: open ' + movie.Title }).click()
-  await button('Choose release').click()
+  await button('Choose a release').click()
   await page.getByRole('radio', { name: protocol, exact: true }).click()
   const [response] = await Promise.all([
     page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/grab')),
