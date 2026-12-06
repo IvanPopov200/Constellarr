@@ -46,6 +46,8 @@ export type Title = {
   certification: string
   poster: string
   plot: string
+  // Critic scores from OMDb, such as Rotten Tomatoes and Metacritic.
+  ratings?: { source: string; value: string }[] | null
 }
 
 export type MovieFile = {

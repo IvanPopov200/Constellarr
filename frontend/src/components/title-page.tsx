@@ -1,0 +1,299 @@
+import { useRef, useState, useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
+import { ArrowLeftIcon, ArrowUpRightIcon, EllipsisIcon, PauseIcon, PlayIcon, Volume2Icon, VolumeXIcon } from 'lucide-react'
+import { cardAction, useExploreCards } from '@/components/explore-card'
+import { Rail } from '@/components/home-rails'
+import { TMDBAttribution } from '@/components/tmdb-attribution'
+import { OpenInJellyfin } from '@/components/open-in-jellyfin'
+import { Avatar } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { DialogShell } from '@/components/ui/dialog'
+import { Menu } from '@/components/ui/menu'
+import { MetaRow } from '@/components/ui/page'
+import { thumbnailSrc } from '@/components/ui/poster'
+import { Tabs, tabPanelProps } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/toast'
+import { discoveryApi, useLive, type Permissions } from '@/lib/discovery-api'
+import type { Title } from '@/lib/movies-api'
+import { cn } from 'cn'
+
+export type TitleTab = 'overview' | 'library'
+
+const noPermissions: Permissions = { approve: false, requestsWrite: false, libraryWrite: false }
+const reducedMotion = '(prefers-reduced-motion: reduce)'
+const subscribeMotion = (onChange: () => void) => {
+  const media = window.matchMedia(reducedMotion)
+  media.addEventListener('change', onChange)
+  return () => media.removeEventListener('change', onChange)
+}
+
+// The hero keeps still artwork when motion is reduced or the connection asks to save data.
+function useStillHero() {
+  const reduced = useSyncExternalStore(subscribeMotion, () => window.matchMedia(reducedMotion).matches, () => true)
+  return reduced || Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData)
+}
+
+const youtube = (key: string, query: string) => `https://www.youtube-nocookie.com/embed/${encodeURIComponent(key)}?${query}`
+
+function runtime(minutes: number) {
+  if (minutes <= 0) return null
+  const hours = Math.floor(minutes / 60)
+  return hours ? `${hours} h ${minutes % 60 ? `${minutes % 60} min` : ''}`.trim() : `${minutes} min`
+}
+
+function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Button asChild variant="outline" size="xs" className="rounded-full">
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+        <ArrowUpRightIcon data-icon="inline-end" />
+      </a>
+    </Button>
+  )
+}
+
+// A movie or series page: artwork and trailer up top, TMDB discovery under Overview, and the caller's files and settings under Library.
+export function TitlePage({
+  kind,
+  id,
+  metadata,
+  section,
+  primary,
+  menu,
+  library,
+  tab,
+  onTab,
+  onBack,
+}: {
+  kind: 'movie' | 'tv'
+  id: string
+  metadata: Title & { totalSeasons?: number }
+  section: string
+  primary: ReactNode
+  menu: ReactNode
+  library: ReactNode
+  tab: TitleTab
+  onTab: (tab: TitleTab) => void
+  onBack: () => void
+}) {
+  const title = metadata.title || 'Untitled'
+  const imdbId = metadata.imdbId
+  const extras = useLive(`title-${kind}-${imdbId}`, (signal) => (imdbId ? discoveryApi.title(kind, imdbId, signal) : Promise.reject(new Error('No IMDb ID'))))
+  const view = extras.stale ? null : extras.data
+  const cards = useExploreCards(view?.permissions ?? noPermissions, (updated) => {
+    extras.update((current) => ({ ...current, rows: current.rows.map((row) => ({ ...row, cards: row.cards.map((card) => (card.mediaType === updated.mediaType && card.tmdbId === updated.tmdbId ? updated : card)) })) }))
+    window.dispatchEvent(new Event(updated.mediaType === 'movie' ? 'movies-changed' : 'tv-changed'))
+  })
+  const still = useStillHero()
+  const trailer = view?.trailers[0]
+  const [playing, setPlaying] = useState(true)
+  const [muted, setMuted] = useState(true)
+  const [ready, setReady] = useState(false)
+  const [watching, setWatching] = useState<{ key: string; name: string } | null>(null)
+  const [addingAll, setAddingAll] = useState(false)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const showTrailer = Boolean(trailer) && !still && playing
+
+  const command = (func: string) => frame.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*')
+  const addAll = async (row: NonNullable<typeof view>['rows'][number]) => {
+    setAddingAll(true)
+    let added = 0
+    for (const card of row.cards.filter((item) => cardAction(item, view?.permissions ?? noPermissions) === 'add')) {
+      if (await cards.acquire(card, 'add', true)) added += 1
+    }
+    setAddingAll(false)
+    if (added) toast(`Added ${added} from ${row.title}; Constellarr is looking for releases.`, { tone: 'success' })
+  }
+
+  const ratings = [
+    (metadata.rating ?? 0) > 0 && { source: 'IMDb', value: metadata.rating!.toFixed(1) },
+    ...(metadata.ratings ?? []).map((rating) => ({ source: rating.source, value: rating.value.replace(/\/100$/, '') })),
+  ].filter((rating) => rating !== false)
+  const facts = [metadata.year > 0 && String(metadata.year), kind === 'movie' ? runtime(metadata.runtime) : (metadata.totalSeasons ?? 0) > 0 && `${metadata.totalSeasons} season${metadata.totalSeasons === 1 ? '' : 's'}`].filter(Boolean)
+  const directors = (metadata.directors ?? []).filter(Boolean)
+  const cast = (metadata.cast ?? []).filter(Boolean)
+  const genres = (metadata.genres ?? []).filter(Boolean)
+
+  return (
+    <article className="flex flex-col gap-6">
+      <header className="relative isolate -mx-4 overflow-hidden bg-black [container-type:size] max-sm:h-[min(78svh,560px)] sm:mx-0 sm:aspect-[16/8] sm:rounded-2xl lg:aspect-[21/9]">
+        {view?.backdrop ? (
+          <img src={view.backdrop} alt="" className="absolute inset-0 -z-10 size-full object-cover object-top" />
+        ) : (
+          metadata.poster && <img src={thumbnailSrc(metadata.poster, 48) ?? undefined} alt="" className="absolute inset-0 -z-10 size-full scale-110 object-cover opacity-50 blur-3xl" />
+        )}
+        {showTrailer && trailer && (
+          <iframe
+            ref={frame}
+            key={trailer.key}
+            title={`${title} trailer`}
+            tabIndex={-1}
+            aria-hidden="true"
+            src={youtube(trailer.key, `autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(trailer.key)}&controls=0&playsinline=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`)}
+            allow="autoplay; encrypted-media"
+            onLoad={() => window.setTimeout(() => setReady(true), 1500)}
+            className={cn('pointer-events-none absolute top-1/2 left-1/2 -z-10 h-[max(100cqh,56.25cqw)] w-[max(100cqw,177.78cqh)] -translate-1/2 scale-110 transition-opacity duration-1000', ready ? 'opacity-100' : 'opacity-0')}
+          />
+        )}
+        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-t from-black via-black/30 to-black/20 sm:bg-gradient-to-r sm:from-black/85 sm:via-black/35 sm:to-transparent" />
+        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 -z-10 h-1/3 bg-gradient-to-t from-black/80 to-transparent" />
+        <nav aria-label="Breadcrumb" className="absolute top-3 left-3 flex items-center gap-2 sm:top-4 sm:left-4">
+          <Button variant="ghost" size="sm" onClick={onBack} className="rounded-full bg-black/45 text-foreground backdrop-blur-sm hover:bg-black/65">
+            <ArrowLeftIcon data-icon="inline-start" />
+            {section}
+          </Button>
+        </nav>
+        <div className="absolute inset-x-0 bottom-0 flex flex-col gap-4 p-4 sm:max-w-[min(42rem,70%)] sm:p-8">
+          <h1 className="font-display text-[30px] leading-tight sm:text-[44px]">
+            {view?.logo ? (
+              <>
+                <img src={view.logo} alt="" className="max-h-24 max-w-[min(26rem,80%)] object-contain object-left drop-shadow-[0_2px_12px_rgb(0_0_0/60%)] sm:max-h-32" />
+                <span className="sr-only">{title}</span>
+              </>
+            ) : (
+              title
+            )}
+          </h1>
+          {view?.tagline && <p className="-mt-2 text-[14px] text-foreground/80 italic">{view.tagline}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            {primary}
+            <OpenInJellyfin kind={kind} id={id} />
+            <Menu
+              trigger={
+                <Button variant="outline" size="icon" aria-label={`More actions for ${title}`} className="rounded-full">
+                  <EllipsisIcon />
+                </Button>
+              }
+            >
+              {menu}
+            </Menu>
+          </div>
+        </div>
+        {trailer && !still && (
+          <div className="absolute right-3 bottom-4 flex gap-2 sm:right-6 sm:bottom-8">
+            {playing && (
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label={muted ? 'Unmute trailer' : 'Mute trailer'}
+                className="rounded-full bg-black/40"
+                onClick={() => {
+                  command(muted ? 'unMute' : 'mute')
+                  setMuted(!muted)
+                }}
+              >
+                {muted ? <VolumeXIcon /> : <Volume2Icon />}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={playing ? 'Pause trailer' : 'Play trailer'}
+              className="rounded-full bg-black/40"
+              onClick={() => {
+                setPlaying(!playing)
+                setReady(false)
+                setMuted(true)
+              }}
+            >
+              {playing ? <PauseIcon /> : <PlayIcon />}
+            </Button>
+          </div>
+        )}
+      </header>
+
+      <Tabs label={`${title} sections`} idBase="title" items={[{ id: 'overview', label: 'Overview' }, { id: 'library', label: 'Library' }]} value={tab} onChange={onTab} />
+
+      <div {...tabPanelProps('title', 'overview', tab === 'overview')} className="flex flex-col gap-10">
+        <section className="grid gap-x-12 gap-y-6 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,24rem)]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[14px] text-muted-foreground">
+              {facts.map((fact) => <span key={fact as string} className="figures">{fact}</span>)}
+              {metadata.certification && <span className="rounded-sm border border-border-strong px-1.5 text-[12px] font-medium">{metadata.certification}</span>}
+              {ratings.map((rating) => (
+                <span key={rating.source}>
+                  {rating.source} <span className="figures font-semibold text-foreground">{rating.value}</span>
+                </span>
+              ))}
+            </p>
+            {imdbId && (
+              <div className="flex flex-wrap gap-2">
+                <ExternalLink href={`https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`}>IMDb</ExternalLink>
+                {view && <ExternalLink href={`https://www.themoviedb.org/${kind}/${view.tmdbId}`}>TMDB</ExternalLink>}
+                <ExternalLink href={`https://trakt.tv/search/imdb/${encodeURIComponent(imdbId)}`}>Trakt</ExternalLink>
+                {kind === 'movie' && <ExternalLink href={`https://letterboxd.com/imdb/${encodeURIComponent(imdbId)}/`}>Letterboxd</ExternalLink>}
+              </div>
+            )}
+            {metadata.plot && <p className="max-w-3xl text-[15px] leading-relaxed text-foreground/90">{metadata.plot}</p>}
+            {(view?.keywords.length ?? 0) > 0 && (
+              <ul aria-label="Keywords" className="flex flex-wrap gap-1.5">
+                {view?.keywords.slice(0, 12).map((keyword) => (
+                  <li key={keyword} className="rounded-full border border-border px-2.5 py-0.5 text-[12px] text-muted-foreground">{keyword}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <dl className="divide-y divide-border self-start">
+            {directors.length > 0 && <MetaRow label="Directed by">{directors.join(', ')}</MetaRow>}
+            {cast.length > 0 && <MetaRow label="Starring">{cast.slice(0, 3).join(', ')}</MetaRow>}
+            {genres.length > 0 && <MetaRow label="Genres">{genres.join(', ')}</MetaRow>}
+            {view?.studio && <MetaRow label={kind === 'tv' ? 'Network' : 'Studio'}>{view.studio}</MetaRow>}
+          </dl>
+        </section>
+
+        {view && view.trailers.length > 0 && (
+          <Rail title="Trailers" count={view.trailers.length}>
+            {view.trailers.map((video) => (
+              <button key={video.key} type="button" onClick={() => setWatching(video)} className="group w-60 shrink-0 snap-start rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-72">
+                <span className="relative block aspect-video overflow-hidden rounded-lg bg-muted">
+                  <img src={`https://i.ytimg.com/vi/${encodeURIComponent(video.key)}/mqdefault.jpg`} alt="" loading="lazy" className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03] motion-reduce:transform-none" />
+                  <PlayIcon aria-hidden="true" className="absolute bottom-2 left-2 size-7 rounded-full bg-black/60 p-1.5" />
+                </span>
+                <span className="mt-2 block truncate text-[13.5px] font-medium">{video.name}</span>
+                <span className="block text-xs text-muted-foreground">{video.type}</span>
+              </button>
+            ))}
+          </Rail>
+        )}
+
+        {view && view.people.length > 0 && (
+          <Rail title="Cast and crew" count={view.people.length}>
+            {view.people.map((person) => (
+              <a key={`${person.id}-${person.role}`} href={`https://www.themoviedb.org/person/${person.id}`} target="_blank" rel="noreferrer" className="w-24 shrink-0 snap-start rounded-lg text-center outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-28">
+                {person.photo ? <img src={person.photo} alt="" loading="lazy" className="mx-auto aspect-square w-full rounded-full bg-muted object-cover" /> : <Avatar name={person.name} className="w-full" />}
+                <span className="mt-2 block truncate text-[13px] font-medium">{person.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">{person.role}</span>
+              </a>
+            ))}
+          </Rail>
+        )}
+
+        {view?.rows.map((row) => (
+          <Rail
+            key={row.id}
+            title={row.title}
+            count={row.cards.length}
+            action={
+              row.id === 'collection' &&
+              row.cards.some((card) => cardAction(card, view.permissions) === 'add') && (
+                <Button variant="outline" size="sm" busy={addingAll} disabled={cards.busy !== ''} onClick={() => void addAll(row)}>
+                  Add all
+                </Button>
+              )
+            }
+          >
+            {row.cards.map(cards.tile)}
+          </Rail>
+        ))}
+        {view && <TMDBAttribution className="border-t border-border pt-6" />}
+      </div>
+
+      <div {...tabPanelProps('title', 'library', tab === 'library')}>{library}</div>
+
+      {cards.preview}
+      <DialogShell open={watching !== null} onClose={() => setWatching(null)} title={watching?.name ?? ''} size="lg">
+        {watching && <iframe title={watching.name} src={youtube(watching.key, 'autoplay=1&rel=0')} allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen className="aspect-video w-full rounded-lg bg-black" />}
+      </DialogShell>
+    </article>
+  )
+}

@@ -218,7 +218,7 @@ export function ActivityList({ movies, refreshKey, onOpenMovie }: { movies: Movi
                         {new Date(entry.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                       </time>
                     }
-                    onClick={movie ? () => onOpenMovie(movie.id, 'history') : undefined}
+                    onClick={movie ? () => onOpenMovie(movie.id, 'library') : undefined}
                   />
                 )
               })}

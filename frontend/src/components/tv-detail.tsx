@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Dialog } from 'radix-ui'
-import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, SearchIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, FilePenIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -8,7 +7,7 @@ import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Input } from '@/components/ui/input'
-import { MediaHero, Rating } from '@/components/ui/media'
+import { Rating } from '@/components/ui/media'
 import { Menu, MenuItem } from '@/components/ui/menu'
 import { NumberInput } from '@/components/ui/number-input'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
@@ -18,7 +17,7 @@ import { StatusLabel } from '@/components/ui/status'
 import { useDialog } from '@/components/tv-dialog'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
-import { OpenInJellyfin } from '@/components/open-in-jellyfin'
+import { TitlePage, type TitleTab } from '@/components/title-page'
 import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
 import { formatAge, formatBytes } from '@/lib/format'
@@ -315,8 +314,7 @@ function RenameDialog({ open, seriesId, onClose, onRenamed }: { open: boolean; s
   )
 }
 
-export function SeriesDetailDialog({
-  open,
+export function SeriesDetail({
   active,
   series: stored,
   episodesError,
@@ -331,7 +329,6 @@ export function SeriesDetailDialog({
   onRemove,
   onGrabbed,
 }: {
-  open: boolean
   active: boolean
   series: Series
   episodesError: string
@@ -360,7 +357,8 @@ export function SeriesDetailDialog({
   const [historyError, setHistoryError] = useState('')
   const [historyAll, setHistoryAll] = useState(false)
   const [historyKey, setHistoryKey] = useState(0)
-  const [pinned, setPinned] = useState(false)
+  const [tab, setTab] = useState<TitleTab>('overview')
+  const [removing, setRemoving] = useState(false)
 
   // Optimistic edits stay on screen until the saved series or reloaded episodes replace them.
   const series = { ...stored, ...pending }
@@ -441,14 +439,6 @@ export function SeriesDetailDialog({
     }
   }
 
-  // A compact title bar takes over once the hero scrolls away; the dialog portal mounts late, so observe from a ref callback.
-  const watchHero = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return
-    const observer = new IntersectionObserver(([entry]) => setPinned(!entry.isIntersecting && entry.boundingClientRect.top < 100))
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
-
   const metadata = series.metadata
   const title = metadata.title || 'Untitled'
   const seasonCount = metadata.totalSeasons && metadata.totalSeasons > 0 ? metadata.totalSeasons : seasons.filter((season) => season > 0).length
@@ -456,83 +446,51 @@ export function SeriesDetailDialog({
   const mode = monitorValue(series)
   const shownHistory = historyAll ? (history ?? []) : (history ?? []).slice(0, 5)
 
-  return (
-    <DialogShell open={active && open} variant="sheet" size="lg" title={title} onClose={onClose} header={false} bodyClassName="p-0">
-      <div
-        inert={!pinned}
-        className={cn(
-          'sticky top-0 z-30 -mb-13 flex h-13 items-center gap-3 border-b border-border bg-popover pr-3 pl-5 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none',
-          pinned ? 'opacity-100' : 'pointer-events-none -translate-y-1 opacity-0',
-        )}
-      >
-        <p className="min-w-0 flex-1 truncate text-[15px] font-semibold">{title}</p>
-        <Dialog.Close asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="Close">
-            <XIcon />
-          </Button>
-        </Dialog.Close>
-      </div>
+  const primary = canWrite ? (
+    <Button onClick={() => showRelease({ season: -1, episode: 0 })}>
+      <SearchIcon data-icon="inline-start" />
+      Search releases
+    </Button>
+  ) : (
+    <StatusLabel state={state} className="text-[13px] font-medium" />
+  )
+  const menu = (
+    <>
+      {canWrite && (
+        <MenuItem onSelect={() => showRelease({ season: -1, episode: 0 })}>
+          <SearchIcon />
+          Search releases
+        </MenuItem>
+      )}
+      {canWrite && (
+        <MenuItem onSelect={() => void refresh()} disabled={refreshing}>
+          <RefreshCwIcon />
+          Refresh metadata
+        </MenuItem>
+      )}
+      {canWrite && (
+        <MenuItem onSelect={() => showRename(true)}>
+          <FilePenIcon />
+          Rename files…
+        </MenuItem>
+      )}
+      {canWrite && (
+        <MenuItem destructive onSelect={() => setRemoving(true)}>
+          <Trash2Icon />
+          Remove series…
+        </MenuItem>
+      )}
+    </>
+  )
 
-      <MediaHero
-        title={title}
-        poster={metadata.poster}
-        kind="tv"
-        meta={
-          <>
-            {metadata.year > 0 && <span>{metadata.year}</span>}
-            {seasonCount > 0 && <span>{seasonCount} season{seasonCount === 1 ? '' : 's'}</span>}
-            {(metadata.rating ?? 0) > 0 && <span><Rating value={metadata.rating} /></span>}
-            {metadata.certification && <span className="max-sm:hidden">{metadata.certification}</span>}
-            {strings(metadata.genres).length > 0 && <span className="max-sm:hidden">{strings(metadata.genres).slice(0, 3).join(', ')}</span>}
-          </>
-        }
-        badges={
-          <>
-            {state.tone !== 'neutral' && state.tone !== 'faint' && <StatusLabel state={state} className="text-[13px] font-medium" />}
-            <span className="figures text-[13px] text-muted-foreground">
-              {series.total > 0 ? `${series.downloaded} of ${series.total} episodes` : 'No episodes listed'}
-            </span>
-          </>
-        }
-        actions={
-          <>
-            {canWrite ? (
-              <>
-                <Button onClick={() => showRelease({ season: -1, episode: 0 })}>
-                  <SearchIcon data-icon="inline-start" />
-                  Search releases
-                </Button>
-                <Select
-                  aria-label="Monitoring"
-                  className="w-full sm:w-56"
-                  value={mode}
-                  onChange={(event) => {
-                    const value = event.target.value
-                    void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`, 'monitoring')
-                  }}
-                >
-                  <option value="off">Unmonitored</option>
-                  {monitorModes.filter((item) => item.value !== 'none' || mode === 'none').map((item) => (
-                    <option key={item.value} value={item.value}>
-                      Monitor {item.label.toLowerCase()}
-                    </option>
-                  ))}
-                </Select>
-              </>
-            ) : (
-              <span className="text-[13px] text-muted-foreground">{mode === 'off' ? 'Unmonitored' : `Monitoring ${monitorLabel(mode).toLowerCase()}`}</span>
-            )}
-            <OpenInJellyfin kind="tv" id={stored.id} />
-          </>
-        }
-      >
-        {metadata.plot}
-      </MediaHero>
-      <div aria-hidden="true" ref={watchHero} />
-
-      <div className="space-y-10 px-5 pt-4 pb-10 sm:px-6">
+  const library = (
+    <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
+      <div className="flex min-w-0 flex-col gap-4">
         {series.error && <ErrorNote>{failureText(series.error)}</ErrorNote>}
-
+        <p className="flex flex-wrap items-center gap-3">
+          <StatusLabel state={state} className="text-[15px] font-semibold" />
+          <span className="figures text-[13px] text-muted-foreground">{series.total > 0 ? `${series.downloaded} of ${series.total} episodes` : 'No episodes listed'}{seasonCount > 0 && ` · ${seasonCount} season${seasonCount === 1 ? '' : 's'}`}</span>
+        </p>
         <section aria-label="Episodes">
           {stored.episodes == null && episodesError ? (
             <ErrorNote onRetry={() => void onReload()}>{episodesError}</ErrorNote>
@@ -604,9 +562,35 @@ export function SeriesDetailDialog({
           )}
         </section>
 
+      </div>
+      <aside className="flex min-w-0 flex-col gap-8">
         <section className="space-y-2">
-          <SectionHeader title="Details" />
+          <SectionHeader title="Settings" />
           <dl className="divide-y divide-border">
+            <MetaRow label="Keep up to date" className={cn(canWrite && 'items-center')}>
+              {canWrite ? (
+                <Select
+                  aria-label="Monitoring"
+                  className="w-full max-w-64"
+                  value={mode}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`, 'monitoring')
+                  }}
+                >
+                  <option value="off">Unmonitored</option>
+                  {monitorModes.filter((item) => item.value !== 'none' || mode === 'none').map((item) => (
+                    <option key={item.value} value={item.value}>
+                      Monitor {item.label.toLowerCase()}
+                    </option>
+                  ))}
+                </Select>
+              ) : mode === 'off' ? (
+                'Unmonitored'
+              ) : (
+                `Monitoring ${monitorLabel(mode).toLowerCase()}`
+              )}
+            </MetaRow>
             {canReadSettings && (
               <MetaRow label="Quality profile" className={cn(canWrite && 'items-center')}>
                 {canWrite ? (
@@ -657,17 +641,7 @@ export function SeriesDetailDialog({
                 tagsOf(series).join(', ') || 'None'
               )}
             </MetaRow>
-            <MetaRow label="Cast">{strings(metadata.cast).join(', ') || 'Unknown'}</MetaRow>
             <MetaRow label="Languages">{strings(metadata.languages).join(', ') || 'Unknown'}</MetaRow>
-            <MetaRow label="IMDb">
-              {metadata.imdbId ? (
-                <a href={`https://www.imdb.com/title/${encodeURIComponent(metadata.imdbId)}/`} target="_blank" rel="noreferrer" className="font-mono text-xs underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
-                  {metadata.imdbId}
-                </a>
-              ) : (
-                'Offline series'
-              )}
-            </MetaRow>
             <MetaRow label="Added">{formatDate(Date.parse(series.addedAt) || null)}</MetaRow>
             <MetaRow label="Metadata">{series.lastRefreshAt ? `Refreshed ${formatAge(series.lastRefreshAt)}` : 'Never refreshed'}</MetaRow>
           </dl>
@@ -714,40 +688,48 @@ export function SeriesDetailDialog({
         </section>
 
         {canWrite && (
-          <section className="flex flex-wrap gap-2 border-t border-border pt-6">
-            <Button variant="outline" size="sm" onClick={() => void refresh()} className="min-w-38" busy={refreshing}>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => void refresh()} busy={refreshing}>
               Refresh metadata
             </Button>
             <Button variant="outline" size="sm" onClick={() => showRename(true)}>
               Rename files…
             </Button>
-            <ConfirmDialog
-              trigger={
-                <Button variant="destructive" size="sm" className="sm:ml-auto" onClick={() => setDeleteFiles(false)}>
-                  Remove series…
-                </Button>
-              }
-              title={`Remove ${title}?`}
-              description={
-                <>
-                  It leaves your library and stops all monitoring. Files stay on disk unless you choose otherwise.
-                  <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-foreground">
-                    <CheckboxInput checked={deleteFiles} onChange={(event) => setDeleteFiles(event.target.checked)} />
-                    Also move its files to .recycle
-                  </label>
-                </>
-              }
-              confirmLabel="Remove"
-              onConfirm={async () => {
-                await onRemove(stored.id, deleteFiles)
-                toast(`Removed ${title}`)
-                onClose()
-              }}
-            />
-          </section>
+            <Button variant="destructive" size="sm" onClick={() => setRemoving(true)}>
+              Remove series…
+            </Button>
+          </div>
         )}
-      </div>
+      </aside>
+    </div>
+  )
 
+  return (
+    <>
+      <TitlePage kind="tv" id={stored.id} metadata={metadata} section="TV shows" primary={primary} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={(open) => {
+          setRemoving(open)
+          setDeleteFiles(false)
+        }}
+        title={`Remove ${title}?`}
+        description={
+          <>
+            It leaves your library and stops all monitoring. Files stay on disk unless you choose otherwise.
+            <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-foreground">
+              <CheckboxInput checked={deleteFiles} onChange={(event) => setDeleteFiles(event.target.checked)} />
+              Also move its files to .recycle
+            </label>
+          </>
+        }
+        confirmLabel="Remove"
+        onConfirm={async () => {
+          await onRemove(stored.id, deleteFiles)
+          toast(`Removed ${title}`)
+          onClose()
+        }}
+      />
       {release && (
         <ReleaseDialog
           key={release.key}
@@ -776,6 +758,6 @@ export function SeriesDetailDialog({
           }}
         />
       )}
-    </DialogShell>
+    </>
   )
 }

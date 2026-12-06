@@ -17,7 +17,7 @@ import { StatusLabel, type Status } from '@/components/ui/status'
 import { Segmented, Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { AddSeriesDialog } from '@/components/tv-add-dialog'
-import { SeriesDetailDialog } from '@/components/tv-detail-dialog'
+import { SeriesDetail } from '@/components/tv-detail'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { ScanDialog } from '@/components/tv-scan-dialog'
 import { useDialog } from '@/components/tv-dialog'
@@ -939,6 +939,7 @@ export function TVPage({ active }: { active: boolean }) {
   const detailIdRef = useRef<string | null>(null)
   const wantedIdsRef = useRef<string[]>([])
   const watchTimers = useRef<number[]>([])
+  const listScroll = useRef(0)
 
   const loadDetails = useCallback(async (ids: string[], signal?: AbortSignal) => {
     const unique = [...new Set(ids)].filter(Boolean).slice(0, detailFetchLimit)
@@ -1061,9 +1062,12 @@ export function TVPage({ active }: { active: boolean }) {
     [loadDetails],
   )
 
+  // The library stays mounted under the series page, so going back returns to the same scroll position.
   const showSeries = useCallback(
     (id: string) => {
       hideDialog()
+      if (detailIdRef.current === null) listScroll.current = window.scrollY
+      window.scrollTo(0, 0)
       showDetail(id)
       detailIdRef.current = id
       setDetailError('')
@@ -1072,16 +1076,20 @@ export function TVPage({ active }: { active: boolean }) {
     [hideDialog, showDetail, loadDetail],
   )
 
+  const closeSeries = useCallback(() => {
+    if (detailIdRef.current === null) return
+    hideDetail()
+    detailIdRef.current = null
+    requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
+  }, [hideDetail])
+
   // #tv-shows?open=<id> opens that series once the library has loaded.
   const { opened, close: closeLink } = useItemLink({
     route: 'tv-shows',
     ids: useMemo(() => series?.map((item) => item.id) ?? null, [series]),
     fetch: async (id) => (await loadDetails([id])).length === 0,
     open: showSeries,
-    close: () => {
-      hideDetail()
-      detailIdRef.current = null
-    },
+    close: () => closeSeries(),
     missing: () => toast('That series is no longer in the library', { tone: 'error' }),
   })
   const openSeries = useCallback(
@@ -1153,7 +1161,7 @@ export function TVPage({ active }: { active: boolean }) {
   const roots = config?.rootFolders ?? []
   const wantedCount = (series ?? []).reduce((count, item) => count + (item.monitored ? item.wanted : 0), 0)
   const errorCount = (series ?? []).filter((item) => item.error).length
-  const detailSeries = detail ? (details[detail.value] ?? (series ?? []).find((item) => item.id === detail.value) ?? null) : null
+  const detailSeries = detail?.open ? (details[detail.value] ?? (series ?? []).find((item) => item.id === detail.value) ?? null) : null
 
   const tabs = [
     { id: 'library' as Tab, label: 'Library', count: series?.length },
@@ -1201,55 +1209,10 @@ export function TVPage({ active }: { active: boolean }) {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title="TV Shows"
-        actions={
-          canWrite && (
-            <>
-              {canReadSettings && (
-                <Button variant="ghost" onClick={() => showDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
-                  <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
-                  <span className="max-sm:hidden">Scan folder</span>
-                </Button>
-              )}
-              <Button onClick={() => showDialog('add')} aria-label="Add series" className="max-sm:px-2.5">
-                <PlusIcon data-icon="inline-start" />
-                <span className="max-sm:hidden">Add series</span>
-              </Button>
-            </>
-          )
-        }
-      />
-
-      {loadError && series !== null && <ErrorNote onRetry={() => void reload()}>Could not refresh the TV library. {loadError}</ErrorNote>}
-      {setupError && <ErrorNote onRetry={() => void loadSetup()}>Some TV settings could not be loaded. {setupError}</ErrorNote>}
-
-      {content}
-
-      {canWrite && dialog?.value === 'add' && (
-        <AddSeriesDialog
-          key={dialog.key}
-          open={dialog.open}
-          active={active}
-          profiles={profiles}
-          roots={roots}
-          library={series ?? []}
-          canReadSettings={canReadSettings}
-          onClose={hideDialog}
-          onAdded={addSeries}
-          onOpenSeries={openSeries}
-        />
-      )}
-
-      {canWrite && canReadSettings && dialog?.value === 'scan' && (
-        <ScanDialog key={dialog.key} open={dialog.open} active={active} series={series ?? []} roots={roots} onClose={hideDialog} onImported={mergeImported} />
-      )}
-
+    <div>
       {detail && detailSeries && (
-        <SeriesDetailDialog
+        <SeriesDetail
           key={detail.key}
-          open={detail.open}
           active={active}
           series={detailSeries}
           episodesError={detailError}
@@ -1259,8 +1222,7 @@ export function TVPage({ active }: { active: boolean }) {
           canReadSettings={canReadSettings}
           canReadSubtitles={canReadSubtitles}
           onClose={() => {
-            hideDetail()
-            detailIdRef.current = null
+            closeSeries()
             closeLink()
           }}
           onSave={saveSeries}
@@ -1269,6 +1231,51 @@ export function TVPage({ active }: { active: boolean }) {
           onGrabbed={watchSeries}
         />
       )}
+      <div hidden={Boolean(detailSeries)} className="flex flex-col gap-6">
+        <PageHeader
+          title="TV Shows"
+          actions={
+            canWrite && (
+              <>
+                {canReadSettings && (
+                  <Button variant="ghost" onClick={() => showDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
+                    <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
+                    <span className="max-sm:hidden">Scan folder</span>
+                  </Button>
+                )}
+                <Button onClick={() => showDialog('add')} aria-label="Add series" className="max-sm:px-2.5">
+                  <PlusIcon data-icon="inline-start" />
+                  <span className="max-sm:hidden">Add series</span>
+                </Button>
+              </>
+            )
+          }
+        />
+
+        {loadError && series !== null && <ErrorNote onRetry={() => void reload()}>Could not refresh the TV library. {loadError}</ErrorNote>}
+        {setupError && <ErrorNote onRetry={() => void loadSetup()}>Some TV settings could not be loaded. {setupError}</ErrorNote>}
+
+        {content}
+
+        {canWrite && dialog?.value === 'add' && (
+          <AddSeriesDialog
+            key={dialog.key}
+            open={dialog.open}
+            active={active}
+            profiles={profiles}
+            roots={roots}
+            library={series ?? []}
+            canReadSettings={canReadSettings}
+            onClose={hideDialog}
+            onAdded={addSeries}
+            onOpenSeries={openSeries}
+          />
+        )}
+
+        {canWrite && canReadSettings && dialog?.value === 'scan' && (
+          <ScanDialog key={dialog.key} open={dialog.open} active={active} series={series ?? []} roots={roots} onClose={hideDialog} onImported={mergeImported} />
+        )}
+      </div>
     </div>
   )
 }

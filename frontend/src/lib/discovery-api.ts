@@ -276,6 +276,8 @@ export const discoveryApi = {
     })),
   calendarIcsUrl: (query: CalendarQuery = {}) => `${basePath}/calendar.ics${calendarParams(query)}`,
   explore: (region: string, signal?: AbortSignal) => request<Explore>(`/explore?region=${encodeURIComponent(region)}`, { signal }),
+  title: (mediaType: 'movie' | 'tv', imdbId: string, signal?: AbortSignal) =>
+    request<TitleView>(`/explore/title?type=${mediaType}&imdb=${encodeURIComponent(imdbId)}`, { signal }),
   exploreAcquire: (input: { mediaType: 'movie' | 'tv'; tmdbId: number; action: 'add' | 'request' }) => request<ExploreCard>('/explore', { method: 'POST', body: input }),
   aiSettings: (signal?: AbortSignal) => request<AISettingsView>('/ai/config', { signal }),
   saveAISettings: (settings: AISettingsView) => request<AISettingsView>('/ai/config', { method: 'PUT', body: settings }),
@@ -316,7 +318,23 @@ export type ExploreCard = {
   requestStatus?: RequestStatus
 }
 
-export type Explore = { rows: { id: string; title: string; cards: ExploreCard[] }[]; region: string; permissions: Permissions }
+export type ExploreRow = { id: string; title: string; cards: ExploreCard[] }
+
+// TMDB extras for a library title page; rows TMDB could not fill are absent.
+export type TitleView = {
+  tmdbId: number
+  tagline: string
+  logo: string
+  backdrop: string
+  studio: string
+  keywords: string[]
+  trailers: { key: string; name: string; type: string }[]
+  people: { id: number; name: string; role: string; photo: string }[]
+  rows: ExploreRow[]
+  permissions: Permissions
+}
+
+export type Explore = { rows: ExploreRow[]; region: string; permissions: Permissions }
 
 export type ApproverOptions = { profiles: MovieProfile[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }
 

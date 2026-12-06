@@ -43,6 +43,7 @@ export function MoviesPage() {
   const [setupError, setSetupError] = useState('')
   const [tab, setTab] = useState<Tab>('library')
   const [detail, setDetail] = useState<{ id: string; tab: DetailTab; open: boolean; at: number } | null>(null)
+  const listScroll = useRef(0)
   const [dialog, setDialog] = useState<'add' | 'scan' | null>(null)
   const [watched, setWatched] = useState<string[]>([])
   const [catalogVersion, setCatalogVersion] = useState(0)
@@ -114,6 +115,19 @@ export function MoviesPage() {
 
   useEffect(() => () => watchTimers.current.forEach((timer) => window.clearTimeout(timer)), [])
 
+  // The library stays mounted under the title page, so going back returns to the same scroll position.
+  const showMovie = (id: string, tab: DetailTab) => {
+    setDetail((current) => {
+      if (!current?.open) listScroll.current = window.scrollY
+      return { id, tab, open: true, at: Date.now() }
+    })
+    window.scrollTo(0, 0)
+  }
+  const hideMovie = () => {
+    setDetail(null)
+    requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
+  }
+
   // A link such as #movies?open=<id> opens that movie once the catalog has loaded.
   const { opened, close: closeLink } = useItemLink({
     route: 'movies',
@@ -123,8 +137,8 @@ export function MoviesPage() {
         (movie) => (setMovies((list) => list && [movie, ...list.filter((item) => item.id !== movie.id)]), true),
         () => false,
       ),
-    open: (id) => setDetail({ id, tab: 'overview', open: true, at: Date.now() }),
-    close: () => setDetail((current) => current && { ...current, open: false }),
+    open: (id) => showMovie(id, 'overview'),
+    close: () => hideMovie(),
     missing: () => toast('That movie is no longer in the library', { tone: 'error' }),
   })
 
@@ -197,7 +211,7 @@ export function MoviesPage() {
   const openMovie = useCallback(
     (id: string, detailTab: DetailTab = 'overview') => {
       opened(id)
-      setDetail({ id, tab: detailTab, open: true, at: Date.now() })
+      showMovie(id, detailTab)
     },
     [opened],
   )
@@ -226,93 +240,16 @@ export function MoviesPage() {
   const scanAvailable = canWrite && canReadSettings
 
   return (
-    <div ref={rootRef} className="flex flex-col gap-5">
-      <PageHeader
-        title="Movies"
-        count={movies && movies.length > 0 ? movies.length.toLocaleString() : undefined}
-        actions={
-          canWrite && (
-            <>
-              {scanAvailable && (
-                <Button variant="ghost" onClick={() => setDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
-                  <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
-                  <span className="max-sm:hidden">Scan folder</span>
-                </Button>
-              )}
-              <Button onClick={() => setDialog('add')} aria-label="Add movie" className="max-sm:px-2.5">
-                <PlusIcon data-icon="inline-start" />
-                <span className="max-sm:hidden">Add movie</span>
-              </Button>
-            </>
-          )
-        }
-      />
-
-      {loadError && <ErrorNote onRetry={() => void loadCatalog()}>{movies ? 'Could not refresh the catalog.' : 'Could not load the catalog.'} {loadError}</ErrorNote>}
-      {setupError && <ErrorNote onRetry={() => void loadSettings()}>Some movie settings could not be loaded. {setupError}</ErrorNote>}
-
-      {movies === null ? (
-        !loadError && (
-          <div className="space-y-5">
-            <Skeleton className="h-4 w-72" />
-            <Skeleton className="h-9 w-full max-w-xl" />
-            <SkeletonPosters count={18} label="Loading movies" />
-          </div>
-        )
-      ) : (
-        <>
-          <Tabs label="Movie sections" idBase="movies" items={tabs} value={activeTab} onChange={setTab} />
-          <div className="min-h-[50vh]">
-            <div {...tabPanelProps('movies', 'library', activeTab === 'library')}>
-              {movies.length === 0 ? (
-                <EmptyState
-                  title="No movies yet"
-                  description={canWrite ? 'Add a title to start, or scan a folder of movies you already have.' : 'Movies appear here once someone with library access adds them.'}
-                  action={
-                    canWrite && (
-                      <>
-                        <Button onClick={() => setDialog('add')}>Add movie</Button>
-                        {scanAvailable && <Button variant="outline" onClick={() => setDialog('scan')}>Scan folder</Button>}
-                      </>
-                    )
-                  }
-                />
-              ) : (
-                <LibraryView movies={movies} profiles={profiles} roots={roots} canWrite={canWrite} canReadSettings={canReadSettings} onOpenMovie={openMovie} onBulkEdit={bulkEdit} />
-              )}
-            </div>
-            {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}
-            {panel('upcoming', <UpcomingList movies={movies} onOpenMovie={openMovie} />)}
-            {panel('activity', <ActivityList movies={movies} refreshKey={catalogVersion} onOpenMovie={openMovie} />)}
-            {/* Profiles stay mounted so an unsaved draft survives a tab switch. */}
-            {canReadSettings && (
-              <div {...tabPanelProps('movies', 'profiles', activeTab === 'profiles')}>
-                <QualityProfilesTab profiles={profiles} canWrite={can(accessPermissions.settingsWrite)} onChanged={() => void loadSettings()} />
-              </div>
-            )}
-            {panel('watchlists', <WatchlistsTab profiles={profiles} roots={roots} canWrite={can(accessPermissions.settingsWrite)} onCatalogChanged={() => void loadCatalog()} />)}
-          </div>
-        </>
-      )}
-
-      {canWrite && dialog === 'add' && (
-        <AddMovieDialog movies={movies ?? []} profiles={profiles} roots={roots} canReadSettings={canReadSettings} onClose={() => setDialog(null)} onAdded={addMovie} onOpenMovie={openMovie} />
-      )}
-
-      {scanAvailable && dialog === 'scan' && (
-        <ScanDialog movies={movies ?? []} roots={roots} importMode={config?.importMode ?? ''} onClose={() => setDialog(null)} onImported={imported} />
-      )}
-
+    <div ref={rootRef}>
       {detailMovie && detail && (
         <MovieDetail
           key={detail.at}
-          open={detail.open}
           movie={detailMovie}
           profiles={profiles}
           roots={roots}
           initialTab={detail.tab}
           onClose={() => {
-            setDetail({ ...detail, open: false })
+            hideMovie()
             closeLink()
           }}
           onSave={saveMovie}
@@ -321,6 +258,83 @@ export function MoviesPage() {
           onGrabbed={grabbed}
         />
       )}
+      <div hidden={Boolean(detailMovie)} className="flex flex-col gap-5">
+        <PageHeader
+          title="Movies"
+          count={movies && movies.length > 0 ? movies.length.toLocaleString() : undefined}
+          actions={
+            canWrite && (
+              <>
+                {scanAvailable && (
+                  <Button variant="ghost" onClick={() => setDialog('scan')} aria-label="Scan folder" className="max-sm:px-2.5">
+                    <FolderSearchIcon data-icon="inline-start" className="sm:hidden" />
+                    <span className="max-sm:hidden">Scan folder</span>
+                  </Button>
+                )}
+                <Button onClick={() => setDialog('add')} aria-label="Add movie" className="max-sm:px-2.5">
+                  <PlusIcon data-icon="inline-start" />
+                  <span className="max-sm:hidden">Add movie</span>
+                </Button>
+              </>
+            )
+          }
+        />
+
+        {loadError && <ErrorNote onRetry={() => void loadCatalog()}>{movies ? 'Could not refresh the catalog.' : 'Could not load the catalog.'} {loadError}</ErrorNote>}
+        {setupError && <ErrorNote onRetry={() => void loadSettings()}>Some movie settings could not be loaded. {setupError}</ErrorNote>}
+
+        {movies === null ? (
+          !loadError && (
+            <div className="space-y-5">
+              <Skeleton className="h-4 w-72" />
+              <Skeleton className="h-9 w-full max-w-xl" />
+              <SkeletonPosters count={18} label="Loading movies" />
+            </div>
+          )
+        ) : (
+          <>
+            <Tabs label="Movie sections" idBase="movies" items={tabs} value={activeTab} onChange={setTab} />
+            <div className="min-h-[50vh]">
+              <div {...tabPanelProps('movies', 'library', activeTab === 'library')}>
+                {movies.length === 0 ? (
+                  <EmptyState
+                    title="No movies yet"
+                    description={canWrite ? 'Add a title to start, or scan a folder of movies you already have.' : 'Movies appear here once someone with library access adds them.'}
+                    action={
+                      canWrite && (
+                        <>
+                          <Button onClick={() => setDialog('add')}>Add movie</Button>
+                          {scanAvailable && <Button variant="outline" onClick={() => setDialog('scan')}>Scan folder</Button>}
+                        </>
+                      )
+                    }
+                  />
+                ) : (
+                  <LibraryView movies={movies} profiles={profiles} roots={roots} canWrite={canWrite} canReadSettings={canReadSettings} onOpenMovie={openMovie} onBulkEdit={bulkEdit} />
+                )}
+              </div>
+              {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}
+              {panel('upcoming', <UpcomingList movies={movies} onOpenMovie={openMovie} />)}
+              {panel('activity', <ActivityList movies={movies} refreshKey={catalogVersion} onOpenMovie={openMovie} />)}
+              {/* Profiles stay mounted so an unsaved draft survives a tab switch. */}
+              {canReadSettings && (
+                <div {...tabPanelProps('movies', 'profiles', activeTab === 'profiles')}>
+                  <QualityProfilesTab profiles={profiles} canWrite={can(accessPermissions.settingsWrite)} onChanged={() => void loadSettings()} />
+                </div>
+              )}
+              {panel('watchlists', <WatchlistsTab profiles={profiles} roots={roots} canWrite={can(accessPermissions.settingsWrite)} onCatalogChanged={() => void loadCatalog()} />)}
+            </div>
+          </>
+        )}
+
+        {canWrite && dialog === 'add' && (
+          <AddMovieDialog movies={movies ?? []} profiles={profiles} roots={roots} canReadSettings={canReadSettings} onClose={() => setDialog(null)} onAdded={addMovie} onOpenMovie={openMovie} />
+        )}
+
+        {scanAvailable && dialog === 'scan' && (
+          <ScanDialog movies={movies ?? []} roots={roots} importMode={config?.importMode ?? ''} onClose={() => setDialog(null)} onImported={imported} />
+        )}
+      </div>
     </div>
   )
 }
