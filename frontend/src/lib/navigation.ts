@@ -3,6 +3,7 @@ import {
   CableIcon,
   CalendarDaysIcon,
   CaptionsIcon,
+  CompassIcon,
   DownloadIcon,
   FilmIcon,
   HardDriveIcon,
@@ -28,6 +29,7 @@ export type Route =
   | 'music'
   | 'calendar'
   | 'requests'
+  | 'explore'
   | 'discover'
   | 'usenet'
   | 'torrents'
@@ -50,6 +52,7 @@ export const routes: Record<Route, RouteInfo> = {
   'tv-shows': { label: 'TV shows', icon: TvIcon, permission: 'library.read', keywords: 'series episodes sonarr' },
   music: { label: 'Music', icon: MusicIcon, permission: 'library.read', keywords: 'artists albums lidarr' },
   calendar: { label: 'Calendar', icon: CalendarDaysIcon, permission: 'library.read', keywords: 'schedule upcoming airing releases' },
+  explore: { label: 'Explore', icon: CompassIcon, permission: 'library.read', keywords: 'browse trending popular streaming netflix upcoming tmdb watch' },
   requests: { label: 'Requests', icon: InboxIcon, permission: 'requests.read', keywords: 'ask approve overseerr' },
   discover: { label: 'Recommendations', icon: SparklesIcon, permission: 'library.read', keywords: 'discover ai suggestions' },
   usenet: { label: 'Usenet', icon: DownloadIcon, permission: 'downloads.read', keywords: 'downloads queue nzb sabnzbd' },
@@ -84,7 +87,7 @@ export const settingsItem: NavItem = { id: 'settings', label: 'Settings', icon: 
 export const navGroups: { label: string; items: NavItem[] }[] = [
   { label: '', items: [page('overview')] },
   { label: 'Library', items: libraryRoutes.map(page) },
-  { label: 'Discover', items: [page('calendar'), page('requests'), page('discover')] },
+  { label: 'Discover', items: [page('explore'), page('calendar'), page('requests'), page('discover')] },
   { label: 'Activity', items: [downloadsItem, page('subtitles')] },
   { label: 'Settings', items: [settingsItem] },
 ]

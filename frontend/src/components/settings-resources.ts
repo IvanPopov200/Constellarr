@@ -211,17 +211,18 @@ export const sourcesSpec: ResourceSpec<Settings, SourcesDraft> = {
   save: ({ indexers, servers, revision }) => api.saveSettings({ indexers: indexers.map(indexerInput), servers: servers.map(serverInput), revision }),
 }
 
-export type MovieDraft = Nullable<MovieConfig, 'pollMinutes' | 'searchHours'> & { metadataAPIKey: string; jellyfinAPIKey: string }
+export type MovieDraft = Nullable<MovieConfig, 'pollMinutes' | 'searchHours'> & { metadataAPIKey: string; tmdbAPIKey: string; jellyfinAPIKey: string }
 
 export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   load: signal => moviesApi.config(signal),
-  toDraft: config => ({ ...config, metadataAPIKey: '', jellyfinAPIKey: '' }),
+  toDraft: config => ({ ...config, metadataAPIKey: '', tmdbAPIKey: '', clearTMDBKey: false, jellyfinAPIKey: '' }),
   save: async draft => {
     const config = await saveFolders(draft.rootFolders, 'movie', 'movie-folders', () => moviesApi.saveConfig({
       ...draft,
       pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.', 'movie-poll'),
       searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.', 'movie-search'),
       metadataAPIKey: draft.metadataAPIKey.trim() || undefined,
+      tmdbAPIKey: draft.tmdbAPIKey.trim() || undefined,
       jellyfinAPIKey: draft.jellyfinAPIKey.trim() || undefined,
     }))
     window.dispatchEvent(new Event('movies-changed'))

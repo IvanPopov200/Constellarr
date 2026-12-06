@@ -18,6 +18,10 @@ export type MovieConfig = {
   metadataAPIKey?: string
   metadataConfigured: boolean
   metadataPausedUntil?: string
+  tmdbAPIKey?: string
+  clearTMDBKey?: boolean
+  tmdbKeyConfigured: boolean
+  tmdbConfigured: boolean
   jellyfinURL: string
   jellyfinAPIKey?: string
   jellyfinConfigured: boolean
@@ -171,6 +175,7 @@ export type SyncResult = { searched: number; queued: number; imported: number }
 
 export type ConfigTest = {
   metadata: { ok: boolean; error?: string }
+  tmdb: { ok: boolean; error?: string }
   jellyfin: { ok: boolean; error?: string }
 }
 

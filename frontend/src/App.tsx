@@ -15,6 +15,7 @@ import { useDownloads } from '@/lib/use-downloads'
 // Pages other than Home load on first visit so the first paint does not wait for every area.
 const UsersPage = lazy(() => import('@/components/users-page').then((module) => ({ default: module.UsersPage })))
 const CompanionPage = lazy(() => import('@/components/companion-page').then((module) => ({ default: module.CompanionPage })))
+const ExplorePage = lazy(() => import('@/components/explore-page').then((module) => ({ default: module.ExplorePage })))
 const RequestsPage = lazy(() => import('@/components/requests-page').then((module) => ({ default: module.RequestsPage })))
 const CalendarPage = lazy(() => import('@/components/calendar-page').then((module) => ({ default: module.CalendarPage })))
 const RecommendationsPanel = lazy(() => import('@/components/recommendations-panel').then((module) => ({ default: module.RecommendationsPanel })))
@@ -135,6 +136,7 @@ function App() {
     )
   } else if (route === 'tv-shows') page = <TVPage active />
   else if (route === 'music') page = <MusicPage />
+  else if (route === 'explore') page = <ExplorePage />
   else if (route === 'requests') page = <RequestsPage />
   else if (route === 'calendar') page = <CalendarPage />
   else if (route === 'discover') {

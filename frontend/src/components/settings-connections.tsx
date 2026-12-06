@@ -6,6 +6,7 @@ import { Loaded, ServiceError, ServiceStatus, SettingsForm } from '@/components/
 import { aiSpec, movieSpec, musicSpec, sourcesSpec, useResource, useSettingsDocument } from '@/components/settings-resources'
 import { SecretField } from '@/components/settings-shared'
 import { IndexerList, ServerList } from '@/components/settings-sources'
+import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/disclosure'
 import { Callout } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
@@ -72,6 +73,39 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
               <ServiceError doc={doc} service="metadata" />
             </>
           )}
+        </Loaded>
+      </SettingsSection>
+
+      <SettingsSection
+        title="TMDB"
+        description="Explore’s trending, streaming, and upcoming rows come from TMDB through the Constellarr metadata proxy. A personal TMDB API key or read access token calls TMDB directly instead."
+        aside={<ServiceStatus doc={doc} service="tmdb" resource={movie} fields={['tmdbAPIKey', 'clearTMDBKey']} configured={saved => saved.tmdbConfigured} run={testMovies} />}
+      >
+        <Loaded resource={movie}>
+          {(draft, saved) => {
+            const keySaved = saved.tmdbKeyConfigured && !draft.clearTMDBKey
+            return (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <SecretField
+                    id="tmdb-key"
+                    label="Personal TMDB key (optional)"
+                    configured={keySaved}
+                    value={draft.tmdbAPIKey}
+                    hint={keySaved ? undefined : draft.clearTMDBKey ? 'The saved key is removed when you save.' : 'Leave blank to use the metadata proxy.'}
+                    onChange={tmdbAPIKey => movie.set({ tmdbAPIKey, clearTMDBKey: false })}
+                  />
+                </div>
+                {keySaved && canWrite && (
+                  <Button type="button" variant="link" size="sm" className="self-start" onClick={() => movie.set({ tmdbAPIKey: '', clearTMDBKey: true })}>
+                    Remove the key and use the metadata proxy
+                  </Button>
+                )}
+                {!saved.tmdbConfigured && !draft.tmdbAPIKey && <Callout tone="warning">No metadata proxy is set up. Add a personal TMDB key to use Explore.</Callout>}
+                <ServiceError doc={doc} service="tmdb" />
+              </>
+            )
+          }}
         </Loaded>
       </SettingsSection>
 

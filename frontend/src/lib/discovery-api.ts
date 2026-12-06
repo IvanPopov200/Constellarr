@@ -275,6 +275,8 @@ export const discoveryApi = {
       sources: listValue(view.sources),
     })),
   calendarIcsUrl: (query: CalendarQuery = {}) => `${basePath}/calendar.ics${calendarParams(query)}`,
+  explore: (region: string, signal?: AbortSignal) => request<Explore>(`/explore?region=${encodeURIComponent(region)}`, { signal }),
+  exploreAcquire: (input: { mediaType: 'movie' | 'tv'; tmdbId: number; action: 'add' | 'request' }) => request<ExploreCard>('/explore', { method: 'POST', body: input }),
   aiSettings: (signal?: AbortSignal) => request<AISettingsView>('/ai/config', { signal }),
   saveAISettings: (settings: AISettingsView) => request<AISettingsView>('/ai/config', { method: 'PUT', body: settings }),
   testAI: () => request<AITestResult>('/ai/test', { method: 'POST', body: {} }),
@@ -297,6 +299,25 @@ export const discoveryApi = {
 }
 
 // Approvers pick a profile and root from the movie and TV configuration, which stay owned by those pages.
+export type ExploreCard = {
+  mediaType: 'movie' | 'tv'
+  tmdbId: number
+  imdbId?: string
+  title: string
+  year?: number
+  overview: string
+  poster: string
+  backdrop: string
+  rating: number
+  libraryId?: string
+  libraryStatus?: string
+  progress?: number
+  requestId?: string
+  requestStatus?: RequestStatus
+}
+
+export type Explore = { rows: { id: string; title: string; cards: ExploreCard[] }[]; region: string; permissions: Permissions }
+
 export type ApproverOptions = { profiles: MovieProfile[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }
 
 export async function approverOptions(signal?: AbortSignal): Promise<ApproverOptions> {
