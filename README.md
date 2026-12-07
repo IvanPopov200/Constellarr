@@ -349,12 +349,39 @@ browser failure diagnostics to the workflow run.
 
 Add UI components from `frontend/` with `npx shadcn@latest add <component>`.
 
+## Install with Docker
+
+Each release publishes `ghcr.io/ivanpopov200/constellarr` for linux/amd64 and
+linux/arm64 under its version tag. `latest` follows stable releases and `nightly`
+also follows pre-releases, matching the release channels in **System → Updates**.
+Download `compose.yaml` from a [release](https://github.com/IvanPopov200/Constellarr/releases)
+into a new directory and run:
+
+```sh
+mkdir -p config data
+(umask 077; printf 'APP_UID=%s\nAPP_GID=%s\n' "$(id -u)" "$(id -g)" > .env)
+docker compose up -d --wait
+```
+
+`CONSTELLARR_VERSION` in `.env` chooses the image tag: `latest`, `nightly`, or an exact
+version such as `v0.1.0`. A release's `compose.yaml` defaults to its own channel. The
+other settings in `.env.example` apply as well.
+
+To update, create a backup in **Settings → Backups**, then run `docker compose pull`
+and `docker compose up -d --wait` next to `compose.yaml`. When a release is available,
+**System → Updates** shows these steps and warns when a release needs a manual step
+first. Constellarr never controls Docker itself.
+
+For an offline installation, also download `constellarr-linux-amd64.tar.gz` and
+`SHA256SUMS`, run `sha256sum -c SHA256SUMS` and `docker load -i constellarr-linux-amd64.tar.gz`,
+and set `CONSTELLARR_VERSION` to that release's tag before starting Compose.
+
 ## Production build
 
 For an existing PostgreSQL installation, follow the [SQLite migration guide](docs/sqlite-migration.md)
 before starting the new version. Keep the PostgreSQL volume until you have verified the conversion.
 
-For a new installation, copy `.env.example` to `.env`. Set `APP_UID` and `APP_GID` to
+To build the image from source for a new installation, copy `.env.example` to `.env`. Set `APP_UID` and `APP_GID` to
 the account that owns your media folders. Create the config and download directories
 as that account. The default paths are shown below.
 
