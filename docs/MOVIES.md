@@ -32,7 +32,11 @@ The implementation scope is:
 - Jellyfin library refresh, NFO sidecars, and webhook notifications after imports.
 - An Open in Jellyfin link on movie and series details, matched to Jellyfin items by
   provider ID. Links into Jellyfin need its public URL in Settings › Connections, the
-  address browsers reach; without it the link is hidden.
+  address browsers reach; without it the link is hidden. Matches come from an
+  in-memory index of Jellyfin movies, series, and episodes that is rebuilt every 15
+  minutes (the Jellyfin item index job), while Jellyfin may still be scanning
+  after an import, and when the Jellyfin connection changes. The phone app's playback
+  item routes in [ACCESS.md](ACCESS.md#phone-playback) use the same index.
 
 Metadata and quality parsing are shared backend packages so TV, music, and subtitles
 can reuse their contracts. Importing and safe path handling belong to the shared

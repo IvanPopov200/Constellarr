@@ -211,6 +211,9 @@ var routeRules = []routeRule{
 		"/api/v1/recommendations",
 		"/api/v1/recommendations/{id}",
 	}},
+	{permission: PermLibraryRead, methods: []string{http.MethodGet, http.MethodPost}, patterns: []string{
+		"/api/v1/playback/session",
+	}, selfAudited: true},
 	{permission: PermLibraryRead, methods: []string{http.MethodPost}, patterns: []string{
 		"/api/v1/explore",
 		"/api/v1/recommendations",

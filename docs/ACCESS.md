@@ -64,10 +64,14 @@ tokens can still call any other route their scopes and roles allow, including
 | `POST /api/v1/auth/devices/pair/start` | authenticated cookie session; returns `{code, expiresAt}`, single-use for ten minutes |
 | `POST /api/v1/auth/devices/pair` | public; `{code, device}` returns `{user, token, id}` for the account that started pairing; 400 for a used, expired, or unknown code, 429 when rate limited |
 | `DELETE /api/v1/auth/devices/current` | bearer token; revokes that token only |
+| `GET /api/v1/playback/session` | `library.read`, device token only; returns `{serverURL, userId, accessToken}` for the account's Jellyfin user |
+| `POST /api/v1/playback/session` | `library.read`, device token only; `{password}` with the person's Jellyfin password when Quick Connect is off; 400 for a wrong password, 429 when rate limited |
+| `GET /api/v1/movies/{id}/playback`, `GET /api/v1/tv/{id}/episodes/{episodeId}/playback` | `library.read`; returns `{itemId}`, 404 when Jellyfin does not have the title, 409 when Jellyfin is not connected |
 | `GET /api/v1/auth/me`, `GET /api/v1/permissions` | authenticated |
 | `PUT /api/v1/auth/password` | authenticated cookie session; revokes all sessions |
 | `GET/POST/PUT/DELETE /api/v1/auth/tokens*` | authenticated cookie session, self-scoped |
 | `GET/POST/PUT/DELETE /api/v1/users`, `/users/{id}`, `PUT /users/{id}/password` | `users.manage` |
+| `POST/DELETE /api/v1/users/{id}/jellyfin` | `users.manage`; links a local account to the Jellyfin user with the same name or unlinks it; accounts made from Jellyfin cannot be unlinked |
 | `GET/POST/PUT/DELETE /api/v1/roles`, `/roles/{id}`, `GET /api/v1/audit` | `users.manage` |
 | movies, tv, music, calendar, recommendations, posters, library files | `library.read` (GET) / `library.write` (writes, scans, imports, sync, grab, refresh, rename, monitor) |
 | `GET /api/v1/home/jellyfin` | `library.read`; the caller's own Jellyfin rows, see [Phone devices](#phone-devices) |
@@ -173,6 +177,50 @@ Jellyfin or TMDB is slow. Both rows are empty when Jellyfin is not
 connected or the account has no linked Jellyfin user. A Jellyfin failure keeps
 whatever rows still answered and still returns 200; administrators also
 receive an `error` explaining it.
+
+## Phone playback
+
+The phone app plays the original file straight from Jellyfin as the person who
+is signed in, so resume positions and watched state land on their Jellyfin
+account. It needs three things, all from Constellarr:
+
+- `GET /api/v1/playback/session` returns `{serverURL, userId, accessToken}`.
+  `serverURL` is the Jellyfin public URL from Settings → Connections when one is
+  set, otherwise the server URL, so the phone must be able to reach that address.
+- `GET /api/v1/movies/{id}/playback` and
+  `GET /api/v1/tv/{id}/episodes/{episodeId}/playback` return the Jellyfin
+  `{itemId}` to play, or 404 when Jellyfin does not have the title yet.
+- The app then calls Jellyfin directly with the token, for example
+  `GET {serverURL}/Items/{itemId}/PlaybackInfo?userId={userId}`.
+
+Constellarr keeps one Jellyfin access token per account, stored in SQLite like the
+server's other secrets and never written to logs or the audit trail. Only device
+tokens receive it: a browser session gets 403, and so does a manually created API
+token. The session answers 409 with a reason when Jellyfin is not connected or the
+account has no linked Jellyfin user, and 502 when Jellyfin cannot be reached.
+
+The token comes from one of three places:
+
+1. A Jellyfin sign-in, in the browser or on the phone, keeps the token Jellyfin
+   issued instead of ending it.
+2. Otherwise Constellarr starts a Quick Connect request and approves it for the
+   linked Jellyfin user with the server's API key (checked against Jellyfin
+   10.10), so a local account linked to Jellyfin needs no second sign-in.
+3. When Jellyfin's Quick Connect is off, the session answers 409 with
+   `passwordRequired: true`. The app then sends the person's Jellyfin password
+   once with `POST /api/v1/playback/session`. The password is never stored, and
+   failures count in the sign-in limiter.
+
+Each session request checks the stored token with Jellyfin and replaces it when
+Jellyfin no longer accepts it. Jellyfin keeps one Constellarr token per user, so
+every new Jellyfin sign-in or Quick Connect for that user ends the previous token;
+the app should ask for the session again when Jellyfin answers 401.
+
+Disabling, deleting, or unlinking an account ends its token in Jellyfin, as does
+the user sync when Jellyfin disables or deletes the user. When Jellyfin cannot be
+reached at that moment, the token is kept only for revocation and the Jellyfin user
+sync retries every 15 minutes. Successful token handouts and wrong Jellyfin
+passwords are audited as `playback.jellyfin`.
 
 ## Setup
 

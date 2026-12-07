@@ -130,6 +130,9 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	access, err := auth.New(workersCtx, pool, auth.WithJellyfin(func(ctx context.Context) (string, string, error) {
 		cfg, err := movieLibrary.Store.Config(ctx)
 		return cfg.JellyfinURL, cfg.JellyfinAPIKey, err
+	}), auth.WithJellyfinPublicURL(func(ctx context.Context) string {
+		cfg, _ := movieLibrary.Store.Config(ctx)
+		return cfg.JellyfinPublicURL
 	}))
 	if err != nil {
 		return false, err

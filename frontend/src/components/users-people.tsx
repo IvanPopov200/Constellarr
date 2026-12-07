@@ -137,7 +137,19 @@ function AccountDialog({ person, roles, self, jellyfin, onClose, onChange, onSav
             />
           )}
           {person.jellyfinId ? (
-            <ListRow title="Jellyfin" subtitle="Linked. Jellyfin disables this account when it disables or deletes the user." />
+            <ListRow
+              title="Jellyfin"
+              subtitle="Linked. Jellyfin disables this account when it disables or deletes the user."
+              trailing={!fromJellyfin && (
+                <ConfirmDialog
+                  trigger={<Button type="button" variant="outline" size="sm">Unlink</Button>}
+                  title={`Unlink ${person.name} from Jellyfin?`}
+                  description="Their phones stop playing from Jellyfin until the account is linked again."
+                  confirmLabel="Unlink"
+                  onConfirm={async () => onChange(await authApi.unlinkJellyfin(person.id))}
+                />
+              )}
+            />
           ) : jellyfin && (
             <ListRow
               title="Jellyfin"

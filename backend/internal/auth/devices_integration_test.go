@@ -131,8 +131,8 @@ func TestDeviceSignInWithJellyfin(t *testing.T) {
 		t.Fatalf("Jellyfin device user = %+v", access.User)
 	}
 	e.check(t, phone, http.MethodGet, "/api/v1/movies", http.StatusOK)
-	if fake.logouts != 1 {
-		t.Fatalf("the Jellyfin session must end after sign-in, logouts = %d", fake.logouts)
+	if !fake.live(access.User.JellyfinID) {
+		t.Fatal("the Jellyfin token from sign-in must be kept for playback")
 	}
 }
 

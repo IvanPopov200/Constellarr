@@ -36,6 +36,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/users/{id}", s.handleUserDelete)
 	mux.HandleFunc("PUT /api/v1/users/{id}/password", s.handleUserPassword)
 	mux.HandleFunc("POST /api/v1/users/{id}/jellyfin", s.handleJellyfinLink)
+	mux.HandleFunc("DELETE /api/v1/users/{id}/jellyfin", s.handleJellyfinUnlink)
 	mux.HandleFunc("GET /api/v1/users/jellyfin", s.handleJellyfinStatus)
 	mux.HandleFunc("PUT /api/v1/users/jellyfin", s.handleJellyfinSettings)
 	mux.HandleFunc("POST /api/v1/users/jellyfin/sync", s.handleJellyfinSync)
@@ -45,6 +46,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/roles/{id}", s.handleRoleDelete)
 	mux.HandleFunc("GET /api/v1/permissions", s.handlePermissionList)
 	mux.HandleFunc("GET /api/v1/audit", s.handleAuditList)
+	mux.HandleFunc("GET /api/v1/playback/session", s.handlePlaybackSession)
+	mux.HandleFunc("POST /api/v1/playback/session", s.handlePlaybackPassword)
 }
 
 // handleStatus is reachable anonymously and reports first-run state.

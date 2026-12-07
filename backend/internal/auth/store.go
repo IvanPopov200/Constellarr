@@ -404,6 +404,9 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 	if err := tx.Commit(ctx); err != nil {
 		return User{}, dbFailure("update user", err)
 	}
+	if !active {
+		s.revokeJellyfinTokens(ctx)
+	}
 	return s.userByID(ctx, s.pool, id)
 }
 
@@ -423,7 +426,11 @@ func (s *Service) deleteUser(ctx context.Context, id string) error {
 	if tag.RowsAffected() == 0 {
 		return clientError(404, "user not found", ErrNotFound)
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return dbFailure("delete user", err)
+	}
+	s.revokeJellyfinTokens(ctx)
+	return nil
 }
 
 // setUserPassword replaces the password hash and revokes the account's sessions and devices.
@@ -537,7 +544,7 @@ func revokeUserCredentials(ctx context.Context, tx db.Tx, userID string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM auth_tokens WHERE user_id = ?1`, userID); err != nil {
 		return dbFailure("revoke tokens", err)
 	}
-	return nil
+	return retireJellyfinToken(ctx, tx, userID)
 }
 
 func insertSession(ctx context.Context, tx db.Tx, userID, clientIP, userAgent string) (string, time.Time, error) {
@@ -764,7 +771,7 @@ func (s *Service) tokenPrincipal(ctx context.Context, secret string) (Principal,
 	if !active {
 		return Principal{}, errNotAuthenticated
 	}
-	principal.Roles = nonNil(principal.Roles)
+	principal.Roles, principal.Device = nonNil(principal.Roles), device
 	// Device tokens carry whatever the account currently holds; other tokens keep their scope.
 	if !device {
 		principal.Permissions = intersectPermissions(nonNil(principal.Permissions), scope)

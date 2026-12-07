@@ -147,7 +147,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
                   <Input id="jellyfin-url" type="url" spellCheck={false} value={draft.jellyfinURL} placeholder="http://jellyfin:8096" onChange={event => movie.set({ jellyfinURL: event.target.value })} />
                 </Field>
                 <SecretField id="jellyfin-key" label="Jellyfin API key" configured={saved.jellyfinConfigured} value={draft.jellyfinAPIKey} onChange={jellyfinAPIKey => movie.set({ jellyfinAPIKey })} />
-                <Field label="Public URL" htmlFor="jellyfin-public-url" hint="Where people open Jellyfin in a browser. It enables Open in Jellyfin and Play in Jellyfin links; without it, Home’s Jellyfin cards for library titles still open their Constellarr page." className="sm:col-span-2">
+                <Field label="Public URL" htmlFor="jellyfin-public-url" hint="Where people open Jellyfin in a browser. It enables Open in Jellyfin and Play in Jellyfin links, and the phone app plays from it when set; without it, Home’s Jellyfin cards for library titles still open their Constellarr page." className="sm:col-span-2">
                   <Input id="jellyfin-public-url" type="url" spellCheck={false} value={draft.jellyfinPublicURL} placeholder="https://jellyfin.example.com" onChange={event => movie.set({ jellyfinPublicURL: event.target.value })} />
                 </Field>
               </div>

@@ -342,6 +342,7 @@ export const authApi = {
   resetUserPassword: (id: string, password: string) =>
     http(`/users/${encodeURIComponent(id)}/password`, { method: 'PUT', body: { password } }),
   linkJellyfin: (id: string) => http(`/users/${encodeURIComponent(id)}/jellyfin`, { method: 'POST', body: {} }).then(decodeUser),
+  unlinkJellyfin: (id: string) => http(`/users/${encodeURIComponent(id)}/jellyfin`, { method: 'DELETE' }).then(decodeUser),
   jellyfin: (signal?: AbortSignal) => http('/users/jellyfin', { signal }).then(decodeJellyfin),
   setJellyfinRole: (defaultRole: string) => http('/users/jellyfin', { method: 'PUT', body: { defaultRole } }).then(decodeJellyfin),
   syncJellyfin: () => http('/users/jellyfin/sync', { method: 'POST', body: {} }).then(decodeJellyfin),

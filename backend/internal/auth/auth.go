@@ -34,8 +34,10 @@ type Service struct {
 	secureCookies bool
 	dummyHash     string
 
-	jellyfinServer JellyfinServer
-	syncMu         sync.Mutex
+	jellyfinServer    JellyfinServer
+	jellyfinPublicURL func(context.Context) string
+	syncMu            sync.Mutex
+	playbackMu        sync.Mutex
 
 	pairMu   sync.Mutex
 	pairings map[string]pairing
@@ -88,6 +90,7 @@ type Principal struct {
 	Permissions []string
 	SessionID   string
 	TokenID     string
+	Device      bool
 }
 
 func (p Principal) Can(permission string) bool {

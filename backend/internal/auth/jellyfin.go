@@ -74,9 +74,13 @@ func (s *Service) jellyfin(ctx context.Context) (jellyfin, bool) {
 
 // call sends one request; redirects are refused so passwords never leave the configured origin.
 func (j jellyfin) call(ctx context.Context, method, path, token string, body, out any) error {
+	path, query, _ := strings.Cut(path, "?")
 	endpoint, err := url.JoinPath(j.url, path)
 	if err != nil {
 		return errJellyfinUnreachable
+	}
+	if query != "" {
+		endpoint += "?" + query
 	}
 	var payload io.Reader
 	if body != nil {
@@ -169,6 +173,7 @@ func (s *Service) SyncJellyfin(ctx context.Context) error {
 		return errors.New(jellyfinProblem(err))
 	}
 	s.pool.Exec(ctx, `UPDATE auth_jellyfin SET synced_at = ?1, error = '', notes = ?2`, time.Now(), textList(notes))
+	s.revokeJellyfinTokens(ctx)
 	return nil
 }
 
@@ -419,15 +424,15 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 		writeError(w, http.StatusBadRequest, "Jellyfin sign-in is not available")
 		return User{}, false
 	}
-	var result struct {
-		User        jellyfinUser `json:"User"`
-		AccessToken string       `json:"AccessToken"`
-	}
+	var result jellyfinSignIn
 	err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": name, "Pw": password}, &result)
-	if result.AccessToken != "" {
-		// Constellarr keeps its own session, so the Jellyfin session ends at once.
-		defer server.call(context.WithoutCancel(ctx), http.MethodPost, "/Sessions/Logout", result.AccessToken, nil, nil)
-	}
+	// The token is kept for the account's phones; one that cannot be kept ends at once.
+	kept := false
+	defer func() {
+		if !kept {
+			server.logout(ctx, result.AccessToken)
+		}
+	}()
 	if err == nil && (result.User.ID == "" || result.User.Policy.IsDisabled) {
 		err = errJellyfinForbidden
 	}
@@ -457,6 +462,7 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 	}
 	s.limiter.reset(name, ip)
 	s.recordAudit(ctx, user.ID, user.Name, "login.jellyfin", user.Name, "success")
+	kept = s.keepJellyfinToken(ctx, user.ID, result.AccessToken) == nil
 	return user, true
 }
 
