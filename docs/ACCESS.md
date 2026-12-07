@@ -163,10 +163,13 @@ user. Each item has `id`, `mediaType` (`movie` or `tv`), `title`, optional
 `episodeTitle`, `season`, `episode`, `year`, `progress` (percent) and
 `minutesLeft` for items in progress, `image`, `url`, and `libraryId` when a
 library title shares its IMDb ID (resolved through TMDB when Jellyfin knows the
-title only by TMDB or TVDB ID). `season` 0 holds specials; `season` and `episode`
+title only by TMDB or TVDB ID; a few uncached lookups run per request and the
+rest resolve on later requests). `season` 0 holds specials; `season` and `episode`
 are absent when Jellyfin has no numbering. `url` and Jellyfin `image` addresses
 use only the configured public Jellyfin URL and are empty without one; the
-server URL is never sent to clients. Both rows are empty when Jellyfin is not
+server URL is never sent to clients. Matched cards still open their library
+title without a public URL. The response arrives within a few seconds even when
+Jellyfin or TMDB is slow. Both rows are empty when Jellyfin is not
 connected or the account has no linked Jellyfin user. A Jellyfin failure keeps
 whatever rows still answered and still returns 200; administrators also
 receive an `error` explaining it.

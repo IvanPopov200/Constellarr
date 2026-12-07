@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
@@ -24,6 +25,7 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 	key := "jellyfin-fixture-key"
 	var mu sync.Mutex
 	failing := map[string]bool{}
+	tmdbCalls := 0
 	fail := func(paths ...string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -34,9 +36,21 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 	}
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		down := failing[r.URL.Path]
+		down := failing[r.URL.Path] || failing["/tmdb"] && strings.HasPrefix(r.URL.Path, "/tmdb/")
+		many := failing["many"]
 		mu.Unlock()
 		if strings.HasPrefix(r.URL.Path, "/tmdb/3/") {
+			mu.Lock()
+			tmdbCalls++
+			mu.Unlock()
+			if down {
+				<-r.Context().Done()
+				return
+			}
+			if id, ok := strings.CutPrefix(r.URL.Path, "/tmdb/3/tv/100"); ok {
+				_, _ = fmt.Fprintf(w, `{"id":100%s,"name":"Generated","external_ids":{"imdb_id":"tt900100%s"}}`, id, id)
+				return
+			}
 			// The metadata proxy resolves series that Jellyfin knows only by TMDB or TVDB ID.
 			name := strings.ReplaceAll(strings.TrimPrefix(r.URL.Path, "/tmdb/3/"), "/", "-")
 			if body, err := os.ReadFile("testdata/tmdb/" + name + ".json"); err == nil {
@@ -52,6 +66,19 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		}
 		if down {
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if many && (r.URL.Path == "/Shows/NextUp" || r.URL.Path == "/Items") {
+			// Six series known to Jellyfin only by TMDB ID, none of them cached yet.
+			var items []string
+			for i := 1; i <= 6; i++ {
+				if r.URL.Path == "/Items" {
+					items = append(items, fmt.Sprintf(`{"Id":"many-%d","Type":"Series","ProviderIds":{"Tmdb":"100%d"}}`, i, i))
+				} else {
+					items = append(items, fmt.Sprintf(`{"Id":"many-episode-%d","Name":"Pilot","Type":"Episode","SeriesName":"Series %d","SeriesId":"many-%d"}`, i, i, i))
+				}
+			}
+			_, _ = fmt.Fprintf(w, `{"Items":[%s]}`, strings.Join(items, ","))
 			return
 		}
 		fixture := map[string]string{"/UserItems/Resume": "resume.json", "/Users/jf-linked/Items/Resume": "resume.json", "/Shows/NextUp": "nextup.json", "/Items": "series.json"}[r.URL.Path]
@@ -96,12 +123,16 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := map[string]string{}
-	for path, body := range map[string]string{
+	library := map[string]string{
 		"/api/v1/movies":  `{"imdbId":"tt1234560","metadata":{"imdbId":"tt1234560","title":"Fixture Movie","year":2020,"type":"movie","poster":"https://images.example.com/movie.jpg"}}`,
 		"/api/v1/tv":      `{"imdbId":"tt1234567","metadata":{"imdbId":"tt1234567","title":"Fixture Series","year":2020,"type":"series"}}`,
 		"/api/v1/tv?tmdb": `{"imdbId":"tt2222222","metadata":{"imdbId":"tt2222222","title":"TMDB Series","year":2005,"type":"series"}}`,
 		"/api/v1/tv?tvdb": `{"imdbId":"tt3333333","metadata":{"imdbId":"tt3333333","title":"TVDB Series","year":2010,"type":"series"}}`,
-	} {
+	}
+	for i := 1; i <= 6; i++ {
+		library[fmt.Sprintf("/api/v1/tv?%d", i)] = fmt.Sprintf(`{"imdbId":"tt900100%d","metadata":{"imdbId":"tt900100%d","title":"Series %d","year":2010,"type":"series"}}`, i, i, i)
+	}
+	for path, body := range library {
 		status, raw, _ := call(admin, http.MethodPost, strings.Split(path, "?")[0], body)
 		var created struct{ ID string }
 		if status != http.StatusCreated || json.Unmarshal(raw, &created) != nil {
@@ -207,6 +238,39 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("operators get rows without the note", operator, nil, next, "")
+
+	// A cold metadata cache resolves a few series per request within a short budget, and a failing service is left alone for a while.
+	lookups := func(label string, want, matched int, modes ...string) {
+		t.Helper()
+		fail(modes...)
+		mu.Lock()
+		tmdbCalls = 0
+		mu.Unlock()
+		started := time.Now()
+		_, next, _ := rows(admin)
+		mu.Lock()
+		got := tmdbCalls
+		mu.Unlock()
+		linked := len(next) == 6
+		for _, card := range next {
+			linked = linked && strings.Contains(card, "url="+public)
+			if !strings.Contains(card, `lib=""`) {
+				matched--
+			}
+		}
+		if got != want || matched != 0 || !linked || time.Since(started) > 3*time.Second {
+			t.Fatalf("%s: %d TMDB requests in %s, want %d\n%s", label, got, time.Since(started), want, strings.Join(next, "\n"))
+		}
+	}
+	lookups("cold cache", 4, 4, "many")
+	lookups("rest of the cold cache", 2, 6, "many")
+	lookups("warm cache", 0, 6, "many")
+	if _, err := pool.Exec(ctx, `DELETE FROM tmdb_cache`); err != nil {
+		t.Fatal(err)
+	}
+	lookups("metadata service hangs", 1, 0, "many", "/tmdb")
+	lookups("metadata service paused after a failure", 0, 0, "many", "/tmdb")
+
 	fail()
 	cfg.JellyfinAPIKey = "rejected-fixture-key"
 	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
