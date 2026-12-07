@@ -398,7 +398,7 @@ export function requestState(request: MediaRequest, canApprove: boolean): Displa
     case 'approving':
       return delivery.message
         ? { label: 'Approval failed', tone: 'destructive', detail: `${delivery.message}. Retrying automatically.` }
-        : { label: 'Approving', tone: 'signal', live: true }
+        : { label: canApprove ? 'Approving' : 'Being added', tone: 'signal', live: true }
     case 'available':
       return { label: 'Available', tone: 'success' }
     case 'rejected':
