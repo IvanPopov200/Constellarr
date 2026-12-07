@@ -105,9 +105,13 @@ func (s *Service) Sync(ctx context.Context) (SyncResult, error) {
 		}
 		result.Approved++
 	}
-	pending, err := s.pendingRequests(ctx, trackedBatchSize)
+	pending, err := s.pendingRequests(ctx, s.pendingAfter, trackedBatchSize)
 	if err != nil {
 		return result, err
+	}
+	s.pendingAfter = ""
+	if len(pending) == trackedBatchSize {
+		s.pendingAfter = pending[len(pending)-1].ID
 	}
 	for _, request := range pending {
 		if libraryID, ok := s.monitoredInLibrary(ctx, request); ok && ctx.Err() == nil {
@@ -173,8 +177,7 @@ func (s *Service) currentDelivery(ctx context.Context, request *Request) (Delive
 	return delivery, available, nil
 }
 
-// saveDelivery stores a delivery computed from request, unless the request changed meanwhile, such as one widened and
-// approved again, whose next pass judges it afresh.
+// saveDelivery stores a delivery computed from request unless the request changed meanwhile, which the next pass judges afresh.
 func (s *Service) saveDelivery(ctx context.Context, request Request, delivery Delivery, available bool) (Request, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -190,7 +193,7 @@ func (s *Service) saveDelivery(ctx context.Context, request Request, delivery De
 	}
 	relinked := current.LibraryID != request.LibraryID
 	if relinked {
-		if _, err := tx.Exec(ctx, `UPDATE discovery_requests SET library_id = ?2 WHERE id = ?1`, request.ID, request.LibraryID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE discovery_requests SET library_id = ?2, updated_at = ?3 WHERE id = ?1`, request.ID, request.LibraryID, time.Now().UTC()); err != nil {
 			return Request{}, errors.New("discovery: request state could not be saved")
 		}
 	}
@@ -335,7 +338,7 @@ func (s *Service) movieProgress(ctx context.Context, movieID string) (string, *f
 }
 
 func (s *Service) tvDelivery(ctx context.Context, request Request) (Delivery, bool, error) {
-	series, loaded, err := tv.Series{}, false, error(nil)
+	series, loaded, err := tv.Series{}, []int(nil), error(nil)
 	if len(request.Seasons) > 0 {
 		series, loaded, err = s.tv.GetSeasons(ctx, request.LibraryID, request.Seasons)
 	} else {
@@ -355,7 +358,7 @@ func (s *Service) tvDelivery(ctx context.Context, request Request) (Delivery, bo
 	complete := series.Complete()
 	if len(request.Seasons) > 0 {
 		// Requested seasons are complete once loaded and every episode listed in each has a file, monitored or not.
-		complete = loaded && series.Downloaded == series.Total && !slices.ContainsFunc(request.Seasons, func(season int) bool {
+		complete = len(loaded) == len(request.Seasons) && series.Downloaded == series.Total && !slices.ContainsFunc(request.Seasons, func(season int) bool {
 			return !slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool { return episode.Season == season })
 		})
 	}

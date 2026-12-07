@@ -62,13 +62,13 @@ func (s *Service) Approve(ctx context.Context, actor, id string, input ApproveIn
 	default:
 		return Request{}, fmt.Errorf("%w: only pending requests can be approved", ErrConflict)
 	}
+	// A season request always monitors every episode of its seasons, so monitoring choices do not apply to it.
+	if len(request.Seasons) > 0 {
+		input.Monitored, input.MonitorMode = new(true), ""
+	}
 	state, err := s.approvalState(input, request.Delivery.Approval)
 	if err != nil {
 		return Request{}, err
-	}
-	// A season request always monitors every episode of its seasons, so monitoring choices do not apply to it.
-	if len(request.Seasons) > 0 {
-		state.Monitored, state.MonitorMode = true, ""
 	}
 	switch input.Search {
 	case "":
@@ -273,7 +273,7 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 	}
 	// Queue the owning module's monitor/search pass; automation already polls, this shortens the wait.
 	if !state.Manual {
-		s.queueSearch(current.MediaType, libraryID)
+		s.queueSearch(current.MediaType, libraryID, current.Seasons)
 	}
 	if refreshed, err := s.refreshDelivery(ctx, id); err == nil {
 		return refreshed, nil
@@ -342,14 +342,18 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		if state.Monitored && (!seasons || !series.Monitored) {
 			edit.AutoDownload = enabled(automatic)
 		}
+		// A whole-series choice, even No episodes, replaces seasons approved earlier.
+		if !seasons {
+			edit.MonitoredSeasons = []int{}
+		}
+		if input.Monitored {
+			edit.MonitorMode = mode
+		}
 		if _, err := s.tv.Update(ctx, series.ID, edit); err != nil {
 			return "", err
 		}
 		if seasons {
-			_, err = s.tv.MonitorSeasons(ctx, series.ID, request.Seasons, automatic)
-		} else if input.Monitored {
-			// A chosen series-wide mode also replaces seasons approved earlier, even when the mode stays the same.
-			_, err = s.tv.Bulk(ctx, tv.BulkInput{IDs: []string{series.ID}, MonitorMode: &mode})
+			_, err = s.tv.MonitorSeasons(ctx, series.ID, request.Seasons)
 		}
 		return series.ID, err
 	case MediaMusic:
@@ -382,19 +386,12 @@ func enabled(value bool) *bool {
 	return &value
 }
 
-// fulfilRequests approves everyone's pending requests that a monitoring add or approval serves, crediting whoever made it:
-// a whole-series add or approval serves whole-series requests, and season requests are served by what the series then
-// monitors. Declined and cancelled requests stay as they are.
+// fulfilRequests approves the pending requests a monitoring add or approval serves, crediting whoever made it.
 func (s *Service) fulfilRequests(ctx context.Context, actor, mediaType, providerID, libraryID string, seasons []int) {
 	covered := func(Request) bool { return true }
 	if mediaType == MediaTV {
-		series, err := s.tv.Get(ctx, libraryID)
-		if err != nil {
-			slog.Warn("discovery series for an added title could not be read", "error", err)
-			return
-		}
 		covered = func(request Request) bool {
-			return len(request.Seasons) == 0 && len(seasons) == 0 || len(request.Seasons) > 0 && covers(series, request.Seasons)
+			return len(request.Seasons) == 0 && len(seasons) == 0 || len(request.Seasons) > 0 && s.covers(ctx, libraryID, request.Seasons)
 		}
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id FROM discovery_requests WHERE media_type = ?1 AND provider_id = ?2 AND status = 'pending'`, mediaType, providerID)
@@ -477,26 +474,29 @@ func (s *Service) monitoredInLibrary(ctx context.Context, request Request) (stri
 		if err != nil || !found.Monitored {
 			return found.ID, false
 		}
-		series, err := s.tv.Get(ctx, found.ID)
-		return found.ID, err == nil && covers(series, request.Seasons)
+		if len(request.Seasons) == 0 {
+			return found.ID, cmp.Or(found.MonitorMode, "all") != "none"
+		}
+		return found.ID, s.covers(ctx, found.ID, request.Seasons)
 	}
 	return "", false
 }
 
-// covers reports whether a monitored series wants what a request asks for. Any policy but none covers a whole-series
-// request; a loaded season needs each episode monitored or on disk, and one not loaded yet needs its approval or a policy
-// that wants every episode. pendingRequests mirrors this.
-func covers(series tv.Series, seasons []int) bool {
-	base := cmp.Or(series.MonitorMode, "all")
-	if !series.Monitored || len(seasons) == 0 {
-		return series.Monitored && base != "none"
+// covers reports whether a monitored series wants some seasons, judged by episode flags and files like pendingRequests.
+func (s *Service) covers(ctx context.Context, seriesID string, seasons []int) bool {
+	series, loaded, err := s.tv.GetSeasons(ctx, seriesID, seasons)
+	if err != nil || !series.Monitored {
+		return false
 	}
+	base := cmp.Or(series.MonitorMode, "all")
 	return !slices.ContainsFunc(seasons, func(season int) bool {
-		loaded := slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool { return episode.Season == season })
-		if !loaded {
+		// A season the provider has not fully listed is judged by the policy its later episodes will get.
+		if !slices.Contains(loaded, season) || !slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool { return episode.Season == season }) {
 			return !slices.Contains(series.MonitoredSeasons, season) && base != "all" && base != "missing"
 		}
-		return slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool { return episode.Season == season && episode.Status == "unmonitored" })
+		return slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool {
+			return episode.Season == season && !episode.Monitored && !episode.HasFile()
+		})
 	})
 }
 
@@ -542,7 +542,7 @@ func (s *Service) revertApproval(ctx context.Context, request Request) error {
 
 // queueSearch searches for one added movie or series in the background, waiting for a running automation pass rather than
 // being dropped by it; music queues one collapsed pass of its module.
-func (s *Service) queueSearch(mediaType, libraryID string) {
+func (s *Service) queueSearch(mediaType, libraryID string, seasons []int) {
 	if mediaType == MediaMovie || mediaType == MediaTV {
 		s.workers.Go(func() {
 			ctx, cancel := context.WithTimeout(s.baseContext(), domainSyncTimeout)
@@ -550,6 +550,16 @@ func (s *Service) queueSearch(mediaType, libraryID string) {
 			search := s.movies.SearchNow
 			if mediaType == MediaTV {
 				search = s.tv.SearchNow
+			}
+			// A season approval searches only its seasons, which loaded at approval, even when the series downloads nothing else automatically.
+			if len(seasons) > 0 {
+				search = func(ctx context.Context, id string) (err error) {
+					for _, season := range seasons {
+						_, failed := s.tv.AutoSearch(ctx, id, tv.Target{Season: season})
+						err = errors.Join(err, failed)
+					}
+					return err
+				}
 			}
 			if err := search(ctx, libraryID); err != nil {
 				slog.Debug("discovery search for an added title skipped", "type", mediaType, "id", libraryID, "error", err)

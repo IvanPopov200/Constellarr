@@ -135,22 +135,26 @@ it unchanged. Widening an `approved` or `available` request returns it to `pendi
 review with its decision cleared, keeping the earlier decision in its audit events;
 widening one that is `approving` gets `409`.
 
-Approving a season request monitors every episode of those seasons, including episodes
-that load later; `monitored` and `monitorMode` in the approval do not apply to it. On a
-series that monitored nothing it monitors only those seasons, otherwise it only adds them.
+Approving a season request first loads the episode lists of its seasons from the metadata
+provider, then monitors every episode of those seasons, including episodes that load later;
+`monitored` and `monitorMode` in the approval are ignored. On a series that monitored
+nothing it monitors only those seasons, otherwise it only adds them. Approved seasons are
+listed in the series' `monitoredSeasons`.
 Automatic downloads: adding a new series, or a catalogued one that was unmonitored, sets
-`autoDownload` from the approval (`true` for `search: auto`, `false` for `manual`). On a
-series that was already monitored, a season approval leaves `autoDownload` as it was; with
-`search: auto` the approved seasons download automatically anyway, through the regular TV
-automation, including seasons whose episodes have not loaded yet, and the series lists them
-in `autoDownloadSeasons`. Approved seasons are listed in `monitoredSeasons`. Choosing a
-series-wide monitor mode, through a whole-series approval, a bulk edit, or a series edit
-that sends `monitoredSeasons: []`, replaces both lists; other series edits keep them.
+`autoDownload` from the approval (`true` for `search: auto`, `false` for `manual`); a
+season approval on a series that was already monitored leaves it as it was. With
+`search: auto` the approval searches its seasons once, straight away, whatever `autoDownload`
+says. Later searches, including for a season the provider did not list yet at approval,
+follow the series' own `autoDownload` setting like any other monitored episode.
+Choosing a series-wide monitor mode, through a whole-series approval (even with
+`monitored: false`), a series edit that sends `monitoredSeasons: []`, or a bulk edit,
+replaces the approved seasons; a bulk edit that keeps the mode of a series without approved
+seasons keeps episodes monitored or unmonitored by hand, and other series edits keep them.
 A season request is fulfilled by an approval or by the library only when, for each of its
-seasons, every loaded episode is monitored or on disk, or, for a season not loaded yet, the
-season is approved or the series monitors every episode (`all` or `missing`). It becomes
-`available` once each requested season's complete episode list has loaded and every
-episode in it has a file.
+seasons whose episode list has loaded, every episode is monitored or has a file on disk; a
+season not loaded yet needs its approval or a series mode that monitors every episode
+(`all` or `missing`). It becomes `available` once each requested season's episode list has
+loaded and every episode in it has a file.
 
 ## Explore API
 

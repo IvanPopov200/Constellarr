@@ -312,8 +312,7 @@ func (s *Service) requestSeasons(ctx context.Context, mediaType, imdbID string, 
 	return slices.Compact(seasons), nil
 }
 
-// widen adds seasons to the caller's open request, computing the union from the locked row so concurrent asks keep every season.
-// A request already approved returns to review for its wider scope.
+// widen adds seasons to the caller's open request from the locked row, returning an approved one to review.
 func (s *Service) widen(ctx context.Context, actor, id string, seasons []int) (Request, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

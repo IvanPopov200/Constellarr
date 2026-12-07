@@ -319,22 +319,22 @@ func (s *Service) approvalsToResume(ctx context.Context, olderThan int, limit in
 	return scanRequests(rows)
 }
 
-// pendingRequests lists only requests whose title, or requested seasons, the library monitors, so unrelated older requests
-// cannot fill the batch; it mirrors covers.
-func (s *Service) pendingRequests(ctx context.Context, limit int) ([]Request, error) {
+// pendingRequests lists, after one request in creation order, those whose title or seasons the library appears to monitor; it mirrors covers.
+func (s *Service) pendingRequests(ctx context.Context, after string, limit int) ([]Request, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+` FROM discovery_requests r
-		WHERE r.status = 'pending' AND (
+		WHERE r.status = 'pending' AND r.rowid > coalesce((SELECT rowid FROM discovery_requests WHERE id = ?2), 0) AND (
 			(r.media_type = 'movie' AND EXISTS (SELECT 1 FROM movies m WHERE m.imdb_id = lower(r.provider_id)
 				AND m.data->>'monitored'))
 			OR (r.media_type = 'tv' AND EXISTS (SELECT 1 FROM tv_series t WHERE t.imdb_id = lower(r.provider_id) AND t.data->>'monitored'
 				AND (r.seasons = '[]' AND coalesce(t.data->>'monitorMode', 'all') <> 'none'
 					OR r.seasons <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(r.seasons) n WHERE
 						CASE WHEN EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value)
+							AND EXISTS (SELECT 1 FROM tv_automation a WHERE a.name = 'season-' || t.id || '-' || n.value)
 						THEN EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value
 							AND NOT e.data->>'monitored' AND coalesce(json_array_length(e.data, '$.files'), 0) = 0)
 						ELSE n.value NOT IN (SELECT value FROM json_each(t.data, '$.monitoredSeasons'))
 							AND coalesce(t.data->>'monitorMode', 'all') NOT IN ('all', 'missing') END)))))
-		ORDER BY r.created_at LIMIT ?1`, limit)
+		ORDER BY r.rowid LIMIT ?1`, limit, after)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")
 	}

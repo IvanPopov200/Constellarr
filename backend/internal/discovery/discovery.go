@@ -32,7 +32,9 @@ type Service struct {
 
 	explore exploreRegions
 	syncMu  sync.Mutex
-	queueMu sync.Mutex
+	// pendingAfter is the last pending request the previous sync judged, so ones the library turns down cannot starve later ones.
+	pendingAfter string
+	queueMu      sync.Mutex
 	// approvals holds the IDs of requests whose approval is running, so one attempt runs at a time.
 	approvals sync.Map
 

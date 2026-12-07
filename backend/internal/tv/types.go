@@ -54,8 +54,6 @@ type Series struct {
 	Missing int `json:"missing"`
 	// MonitoredSeasons are seasons approved through requests: all their episodes are monitored in addition to MonitorMode, including ones that load later.
 	MonitoredSeasons []int `json:"monitoredSeasons,omitempty"`
-	// AutoDownloadSeasons are approved seasons that download automatically even while AutoDownload is off.
-	AutoDownloadSeasons []int `json:"autoDownloadSeasons,omitempty"`
 }
 
 // Complete reports whether every aired regular-season episode of a once fully loaded episode list has a file.
