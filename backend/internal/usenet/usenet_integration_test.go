@@ -1007,12 +1007,13 @@ func (s *fakeNNTP) serve(conn net.Conn) {
 				send("430 no such article\r\n")
 				continue
 			}
-			send("222 0 <%s>\r\n", id)
-			writeDotStuffed(writer, article)
-			send(".\r\n")
+			// Recorded before any byte goes out, so a finished download has always been recorded.
 			s.mu.Lock()
 			s.served = append(s.served, id)
 			s.mu.Unlock()
+			send("222 0 <%s>\r\n", id)
+			writeDotStuffed(writer, article)
+			send(".\r\n")
 		case upper == "QUIT":
 			send("221 bye\r\n")
 			return
