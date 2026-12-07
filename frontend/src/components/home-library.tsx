@@ -11,7 +11,7 @@ import { PosterCard } from '@/components/ui/media'
 import { SectionHeader } from '@/components/ui/page'
 import type { Status } from '@/components/ui/status'
 import { discoveryApi, useLive } from '@/lib/discovery-api'
-import type { JellyfinItem, JellyfinRows, Movie, Title } from '@/lib/movies-api'
+import { jellyfinCardShown, type JellyfinItem, type JellyfinRows, type Movie, type Title } from '@/lib/movies-api'
 import { itemLink } from '@/lib/navigation'
 import type { Series } from '@/lib/tv-api'
 
@@ -127,8 +127,7 @@ export function JellyfinHome({ live, movies, series }: { live: Live<JellyfinRows
     if (show) return { status: seriesStates[seriesStateKey(show)], owned: seriesStateKey(show) === 'current' && show.downloaded > 0 }
     return { owned: false }
   }
-  // Without a public Jellyfin address an unmatched card has nowhere to open, so it is left out.
-  const row = (title: string, all: JellyfinItem[], resume: boolean, items = all.filter((item) => item.libraryId || item.url)) =>
+  const row = (title: string, all: JellyfinItem[], resume: boolean, items = all.filter(jellyfinCardShown)) =>
     items.length > 0 && (
       <Rail title={title} count={items.length}>
         {items.map((item) => {

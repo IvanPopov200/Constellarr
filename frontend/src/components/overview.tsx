@@ -15,7 +15,7 @@ import { api, errorMessage, isActiveJob, needsAttention, type Job } from '@/lib/
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, isoDay, requestState, type RequestList } from '@/lib/discovery-api'
 import { formatAge, formatBytes } from '@/lib/format'
-import { moviesApi, type Movie } from '@/lib/movies-api'
+import { jellyfinRowCount, moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
 import { itemLink, jobLinkHref } from '@/lib/navigation'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
@@ -245,10 +245,34 @@ function HomeSkeleton() {
   )
 }
 
+// How many Jellyfin rows this account had last time, so the placeholder under the hero usually matches what arrives; one when unknown.
+function useRememberedRows(key: string, count: number | undefined) {
+  const [remembered] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(key) ?? 1)
+      return saved >= 0 && saved <= 2 ? saved : 1
+    } catch {
+      return 1
+    }
+  })
+  useEffect(() => {
+    if (count === undefined) return
+    try {
+      localStorage.setItem(key, String(count))
+    } catch {
+      // Without storage the next visit falls back to one row.
+    }
+  }, [key, count])
+  return remembered
+}
+
 function RailPlaceholder() {
   return (
     <div aria-hidden="true" className="flex flex-col gap-3">
-      <Skeleton className="h-4 w-32" />
+      {/* As tall as a rail header, which reserves its arrows from sm up. */}
+      <div className="flex h-[21px] items-center sm:h-8">
+        <Skeleton className="h-4 w-32" />
+      </div>
       <div className="flex gap-3 overflow-hidden sm:gap-4">
         <RailSkeleton className={libraryCard} />
       </div>
@@ -320,6 +344,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const libraryKnown = !canLibrary || [movies, series, artists].every(settled)
   const effective = usePolicy(canDownloads).snapshot?.effective
   const library = useHomeLibrary()
+  const expectedRows = useRememberedRows(`constellarr.home.jellyfinRows.${user?.id ?? ''}`, watching.data ? jellyfinRowCount(watching.data) : undefined)
 
   if (!canLibrary && !canDownloads && !canSettings) {
     return canRequests
@@ -422,7 +447,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       )}
       {library === null && canLibrary && <p role="alert" className="-mt-6 text-[13px] text-destructive">Part of Home could not load. Reload the page to try again.</p>}
       {library && !emptyLibrary && <library.HomeHero movies={movieList} series={seriesList} />}
-      {library && jellyfinLinked && (settled(watching) ? <library.JellyfinHome live={watching} movies={movieList} series={seriesList} /> : <RailPlaceholder />)}
+      {library && jellyfinLinked && (settled(watching) ? <library.JellyfinHome live={watching} movies={movieList} series={seriesList} /> : Array.from({ length: expectedRows }, (_, index) => <RailPlaceholder key={index} />))}
       {myRequests && <RequestsRail live={requests} />}
       {emptyLibrary ? (
         <EmptyState

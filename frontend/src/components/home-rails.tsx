@@ -89,8 +89,9 @@ export function RailSkeleton({ count = 8, className = railCard }: { count?: numb
   return Array.from({ length: count }, (_, index) => (
     <div key={index} className={className} aria-hidden="true">
       <Skeleton className="aspect-[2/3] w-full rounded-lg" />
-      <Skeleton className="mt-2.5 h-3 w-3/4" />
-      <Skeleton className="mt-1.5 h-2.5 w-1/2" />
+      {/* Line boxes match a poster card's title and meta, so cards replace it without moving the page. */}
+      <div className="mt-2 flex h-[1.375em] items-center text-[13.5px]"><Skeleton className="h-3 w-3/4" /></div>
+      <div className="mt-0.5 flex h-4 items-center"><Skeleton className="h-2.5 w-1/2" /></div>
     </div>
   ))
 }

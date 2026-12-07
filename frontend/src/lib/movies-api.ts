@@ -228,6 +228,11 @@ export type JellyfinItem = {
 // error is sent to administrators only, when Jellyfin could not be read.
 export type JellyfinRows = { continueWatching: JellyfinItem[]; nextUp: JellyfinItem[]; error?: string }
 
+// Without a public Jellyfin address an unmatched card has nowhere to open, so Home leaves it out.
+export const jellyfinCardShown = (item: JellyfinItem) => Boolean(item.libraryId || item.url)
+
+export const jellyfinRowCount = (rows: JellyfinRows) => [rows.continueWatching ?? [], rows.nextUp ?? []].filter((items) => items.some(jellyfinCardShown)).length
+
 async function requestArray<T>(path: string, options: RequestOptions = {}): Promise<T[]> {
   const result = await request<T[] | null>(path, options)
   return Array.isArray(result) ? result : []
