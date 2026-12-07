@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Plus } from 'lucide-react'
 import { cn } from 'cn'
+import { addButtons, addOutcome, useAddChoices, type AddMode } from '@/components/add-controls'
 import { Button } from '@/components/ui/button'
+import { DialogShell } from '@/components/ui/dialog'
 import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
+import { Field } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
 import { SearchInput } from '@/components/ui/search-input'
 import { List } from '@/components/ui/list'
 import { PageHeader } from '@/components/ui/page'
@@ -12,7 +15,6 @@ import { Tabs } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { MediaKind, Thumb } from '@/components/requests-shared'
 import { StatusLabel } from '@/components/ui/status'
-import { NewRequestDialog } from '@/components/requests-new-dialog'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -22,6 +24,7 @@ import {
   mediaTypeLabel,
   relativeAge,
   requestState,
+  seasonsLabel,
   useLive,
   type MediaRequest,
 } from '@/lib/discovery-api'
@@ -47,15 +50,17 @@ export function RequestsPage() {
   const [filter, setFilter] = useState<Filter | null>(null)
   const [typeFilter, setTypeFilter] = useState('')
   const [query, setQuery] = useState('')
-  const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
-  const [approving, setApproving] = useState<Set<string>>(new Set())
+  const [declining, setDeclining] = useState<MediaRequest | null>(null)
+  // The approval each request is running: approve, or the add mode.
+  const [running, setRunning] = useState<Record<string, string>>({})
+  const movieAdd = useAddChoices('movie')
+  const tvAdd = useAddChoices('tv')
 
   const requests = useMemo(() => data?.requests ?? [], [data])
   const types = data?.types ?? []
   const canApprove = Boolean(data?.canApprove)
   const permissions = data?.permissions ?? noPermissions
-  const canCreate = types.length > 0 && permissions.requestsWrite
   const counts = useMemo(() => {
     const result: Record<Filter, number> = { review: 0, progress: 0, available: 0, closed: 0, all: requests.length }
     for (const request of requests) result[bucket(request)]++
@@ -77,52 +82,42 @@ export function RequestsPage() {
     return [...matches.filter(failed), ...matches.filter((request) => !failed(request))]
   }, [requests, active, typeFilter, query, canApprove])
 
-  async function approve(request: MediaRequest) {
-    setApproving((current) => new Set(current).add(request.id))
-    try {
-      const approved = await discoveryApi.approveRequest(request.id, { monitored: true })
-      update((list) => ({ ...list, requests: (list.requests ?? []).map((item) => (item.id === approved.id ? approved : item)) }))
+  const addFor = (request: MediaRequest) => (request.mediaType === 'tv' ? tvAdd : movieAdd)
+  // Approves a request as an add from Explore would, with the remembered add choices; Interactive search opens the release list.
+  async function approveAs(request: MediaRequest, mode: AddMode | 'approve', note?: string) {
+    const add = addFor(request)
+    const approved = await discoveryApi.approveRequest(request.id, mode === 'approve' ? { monitored: true, note } : { ...add.options, search: mode === 'search' ? 'auto' : 'manual', note })
+    update((list) => ({ ...list, requests: (list.requests ?? []).map((item) => (item.id === approved.id ? approved : item)) }))
+    reload()
+    if (mode === 'approve' || request.mediaType === 'music') {
       toast(`Approved ${request.title}`, { tone: 'success' })
+      return
+    }
+    const outcome = addOutcome(request.mediaType, approved.libraryId, mode, add.choice, request.title)
+    if (mode === 'pick' && approved.libraryId) window.location.assign(outcome.href)
+    toast(outcome.message, { tone: 'success', action: mode === 'pick' ? undefined : { label: 'Open', run: () => window.location.assign(outcome.href) } })
+  }
+
+  async function run(request: MediaRequest, mode: AddMode | 'approve') {
+    setRunning((current) => ({ ...current, [request.id]: mode }))
+    try {
+      await approveAs(request, mode)
     } catch (cause) {
       toast(`${request.title} was not approved: ${errorMessage(cause)}`, { tone: 'error' })
-    } finally {
-      setApproving((current) => {
-        const next = new Set(current)
-        next.delete(request.id)
-        return next
-      })
       reload()
+    } finally {
+      setRunning((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== request.id)))
     }
   }
 
-  function created(request: MediaRequest, existing: boolean) {
-    setCreating(false)
-    update((list) => ({ ...list, requests: [request, ...(list.requests ?? []).filter((item) => item.id !== request.id)] }))
-    reload()
-    const message = !existing
-      ? `Requested ${request.title}`
-      : request.status === 'available'
-        ? `${request.title} is already in the library`
-        : `${request.title} was already requested`
-    toast(message, { tone: existing ? 'default' : 'success', action: { label: 'View', run: () => setSelected(request.id) } })
-  }
+  const waiting = (type: string) => canApprove && requests.some((request) => request.mediaType === type && request.status === 'pending')
 
   const empty = !loading && !error && requests.length === 0
   const filtersActive = active !== 'all' || typeFilter !== '' || query !== ''
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Requests"
-        actions={
-          canCreate && !empty && (
-            <Button onClick={() => setCreating(true)}>
-              <Plus data-icon="inline-start" />
-              New request
-            </Button>
-          )
-        }
-      />
+      <PageHeader title="Requests" description="Titles people asked for from Explore and title pages. Adding one approves it with your add options." />
 
       {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
 
@@ -132,22 +127,14 @@ export function RequestsPage() {
           description={
             types.length === 0
               ? 'Connect a movie and TV metadata provider or the music library, then requests can search titles.'
-              : 'Ask for a movie, show, or album and follow it here until it is ready to watch.'
+              : 'Requests made from Explore and title pages wait here for review.'
           }
           action={
-            types.length === 0 ? (
-              can('settings.read') && (
-                <Button asChild variant="outline">
-                  <a href="#connections">Open Connections</a>
-                </Button>
-              )
-            ) : (
-              canCreate && (
-                <Button onClick={() => setCreating(true)}>
-                  <Plus data-icon="inline-start" />
-                  New request
-                </Button>
-              )
+            types.length === 0 &&
+            can('settings.read') && (
+              <Button asChild variant="outline">
+                <a href="#connections">Open Connections</a>
+              </Button>
             )
           }
         />
@@ -184,6 +171,12 @@ export function RequestsPage() {
             </div>
           </div>
 
+          {(waiting('movie') || waiting('tv')) && (
+            <div className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+              {waiting('movie') && <p className="flex flex-wrap items-center gap-x-2"><span className="font-medium text-foreground">Movies</span>{movieAdd.summary}</p>}
+              {waiting('tv') && <p className="flex flex-wrap items-center gap-x-2"><span className="font-medium text-foreground">Series</span>{tvAdd.summary}</p>}
+            </div>
+          )}
           {loading && <RequestsSkeleton />}
           {!loading && filtered.length === 0 && (
             <EmptyState
@@ -212,10 +205,12 @@ export function RequestsPage() {
                   request={request}
                   requester={displayName(request.userId, request.userName, currentUserId, 'Unknown user')}
                   canApprove={canApprove}
-                  approving={approving.has(request.id)}
+                  running={running[request.id] ?? ''}
+                  monitored={addFor(request).monitored}
                   quiet={(active === 'review' && request.status === 'pending') || (active === 'available' && request.status === 'available')}
                   onOpen={() => setSelected(request.id)}
-                  onApprove={() => void approve(request)}
+                  onRun={(mode) => void run(request, mode)}
+                  onDecline={() => setDeclining(request)}
                 />
               ))}
             </List>
@@ -223,49 +218,63 @@ export function RequestsPage() {
         </div>
       )}
 
-      {creating && (
-        <NewRequestDialog
-          types={types}
-          requests={requests}
-          onClose={() => setCreating(false)}
-          onCreated={created}
-          onOpenExisting={(id) => {
-            setCreating(false)
-            setSelected(id)
-          }}
-        />
-      )}
       {selected && (
         <RequestDetailDialog
           id={selected}
           initial={requests.find((request) => request.id === selected)}
           canApprove={canApprove}
           permissions={permissions}
+          add={(request) => addFor(request)}
+          onApprove={approveAs}
           onClose={() => setSelected(null)}
           onChanged={reload}
         />
       )}
+      {declining && (
+        <DeclineDialog
+          request={declining}
+          onClose={() => setDeclining(null)}
+          onDeclined={() => {
+            setDeclining(null)
+            reload()
+          }}
+        />
+      )}
+      {movieAdd.editor}
+      {tvAdd.editor}
     </div>
   )
 }
 
-function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, onApprove }: {
+function RequestRow({ request, requester, canApprove, running, monitored, quiet, onOpen, onRun, onDecline }: {
   request: MediaRequest
   requester: string
   canApprove: boolean
-  approving: boolean
+  running: string
+  monitored: boolean
   quiet: boolean
   onOpen: () => void
-  onApprove: () => void
+  onRun: (mode: AddMode | 'approve') => void
+  onDecline: () => void
 }) {
-  const state = approving ? { label: 'Approving', tone: 'signal' as const, live: true } : requestState(request, canApprove)
-  const action = canApprove && !approving && (request.status === 'pending' || request.status === 'approving')
+  const state = running ? { label: 'Approving', tone: 'signal' as const, live: true } : requestState(request, canApprove)
   // The status is left out where the tab already says it, such as Needs review in the review queue.
   const status = !quiet && <StatusLabel state={state} className="pointer-events-none text-[12.5px] font-medium" />
-  const approve = (action || approving) && (
-    <Button variant="outline" size="sm" onClick={onApprove} className="w-24 pointer-coarse:h-11" busy={approving}>
-      {request.status === 'approving' ? 'Retry' : 'Approve'}
-    </Button>
+  // Music has no add choices, and a stalled approval resumes with the choices it started with.
+  const plain = request.mediaType === 'music' || request.status === 'approving'
+  const actions = canApprove && (request.status === 'pending' || request.status === 'approving') && (
+    <div className="pointer-events-auto relative z-10 mt-2.5 flex flex-wrap gap-2">
+      {plain ? (
+        <Button variant="outline" size="sm" busy={running === 'approve'} disabled={running !== ''} onClick={() => onRun('approve')}>
+          {request.status === 'approving' ? 'Retry approval' : 'Approve'}
+        </Button>
+      ) : (
+        addButtons(running, monitored, onRun, 'sm')
+      )}
+      <Button variant="ghost" size="sm" disabled={running !== ''} onClick={onDecline}>
+        Decline
+      </Button>
+    </div>
   )
   return (
     <li className="relative grid grid-cols-[2.5rem_minmax(0,1fr)] items-center sm:grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-x-3.5 px-4 py-3 transition-colors duration-150 hover:bg-foreground/[0.035] active:bg-foreground/[0.06] max-sm:pr-3">
@@ -283,6 +292,7 @@ function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, 
         </p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-muted-foreground [&>*+*]:before:mr-1.5 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">
           <MediaKind type={request.mediaType} />
+          {request.mediaType === 'tv' && <span>{seasonsLabel(request.seasons)}</span>}
           <span className="truncate">{requester}</span>
           <span>{relativeAge(request.createdAt)}</span>
         </p>
@@ -290,14 +300,57 @@ function RequestRow({ request, requester, canApprove, approving, quiet, onOpen, 
         {status && <div className="mt-1 sm:hidden">{status}</div>}
         {state.progress !== undefined && <ProgressBar value={state.progress} label={state.label} size="sm" className="mt-2 max-w-64" />}
         {state.detail && <p className={cn('mt-1 line-clamp-2 text-[12.5px]', state.tone === 'destructive' ? 'text-destructive' : 'text-muted-foreground')}>{state.detail}</p>}
-        {/* Phones put Approve under the details so the title and requester keep the row's width. */}
-        {approve && <div className="pointer-events-auto relative z-10 mt-2 w-fit sm:hidden">{approve}</div>}
+        {actions}
       </div>
-      <div className="flex items-center justify-end gap-4 max-sm:hidden">
-        {status}
-        {canApprove && <div className="relative z-10 flex w-24 shrink-0 justify-end">{approve}</div>}
-      </div>
+      <div className="flex items-center justify-end max-sm:hidden">{status}</div>
     </li>
+  )
+}
+
+// Declining needs a reason, which the requester sees on the title page.
+function DeclineDialog({ request, onClose, onDeclined }: { request: MediaRequest; onClose: () => void; onDeclined: () => void }) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async () => {
+    if (!reason.trim()) return
+    setBusy(true)
+    setError('')
+    try {
+      await discoveryApi.rejectRequest(request.id, reason.trim())
+      toast(`Declined ${request.title}`, { tone: 'success' })
+      onDeclined()
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <DialogShell
+      open
+      onClose={onClose}
+      title={`Decline ${request.title}?`}
+      size="sm"
+      footer={
+        <>
+          {error && <p role="alert" className="mr-auto basis-full text-[13px] text-destructive">{error}</p>}
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="destructive" busy={busy} disabled={busy || !reason.trim()} onClick={() => void submit()}>Decline request</Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
+        }}
+      >
+        <Field label="Reason for declining" htmlFor="decline-reason" hint="Shown to the requester.">
+          <Input id="decline-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Already in the library" autoFocus />
+        </Field>
+      </form>
+    </DialogShell>
   )
 }
 

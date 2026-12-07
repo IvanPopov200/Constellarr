@@ -27,7 +27,7 @@ const monitorChoices = {
 type Stored = { monitor: string; profileId: string; rootId: string }
 
 // The monitor, profile, and folder an adder last chose for a kind of title, shared by Explore and the Requests page.
-// options is what Add sends; summary shows the choices with a Change link that edits them.
+// options is what Add sends; summary shows the choices with a Change link that opens editor, which the caller renders once.
 export function useAddChoices(kind: AddKind) {
   const storageKey = `constellarr.explore.add.${kind}`
   const [stored, setStored] = useState<Stored>(() => readStored(storageKey, { monitor: monitorChoices[kind][0].value, profileId: '', rootId: '' }))
@@ -55,33 +55,35 @@ export function useAddChoices(kind: AddKind) {
       <Button variant="link" size="xs" className="h-auto px-0 text-foreground" onClick={() => setChoosing(true)}>
         Change<span className="sr-only"> {kind === 'movie' ? 'movie' : 'series'} add options</span>
       </Button>
-      <DialogShell
-        open={choosing}
-        onClose={() => setChoosing(false)}
-        title={kind === 'movie' ? 'Movie add options' : 'Series add options'}
-        description="Used by Add, Add and search, and Interactive search, and remembered for the next title."
-        size="sm"
-        footer={<Button onClick={() => setChoosing(false)}>Done</Button>}
-      >
-        <div className="flex flex-col gap-4">
-          <Field label="Monitor" htmlFor={`${id}-monitor`} hint={choice.hint}>
-            <Select id={`${id}-monitor`} className="w-full" value={choice.value} onChange={(event) => change({ monitor: event.target.value })}>
-              {monitorChoices[kind].map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </Select>
-          </Field>
-          {settings.data && (
-            <>
-              <Field label="Quality profile" htmlFor={`${id}-profile`}>
-                <ProfileSelect id={`${id}-profile`} value={profileId} profiles={profiles} onChange={(value) => change({ profileId: value })} />
-              </Field>
-              <Field label="Root folder" htmlFor={`${id}-root`}>
-                <RootSelect id={`${id}-root`} value={rootId} roots={roots} onChange={(value) => change({ rootId: value })} />
-              </Field>
-            </>
-          )}
-        </div>
-      </DialogShell>
     </>
+  )
+  const editor = (
+    <DialogShell
+      open={choosing}
+      onClose={() => setChoosing(false)}
+      title={kind === 'movie' ? 'Movie add options' : 'Series add options'}
+      description="Used by Add, Add and search, and Interactive search, and remembered for the next title."
+      size="sm"
+      footer={<Button onClick={() => setChoosing(false)}>Done</Button>}
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Monitor" htmlFor={`${id}-monitor`} hint={choice.hint}>
+          <Select id={`${id}-monitor`} className="w-full" value={choice.value} onChange={(event) => change({ monitor: event.target.value })}>
+            {monitorChoices[kind].map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </Select>
+        </Field>
+        {settings.data && (
+          <>
+            <Field label="Quality profile" htmlFor={`${id}-profile`}>
+              <ProfileSelect id={`${id}-profile`} value={profileId} profiles={profiles} onChange={(value) => change({ profileId: value })} />
+            </Field>
+            <Field label="Root folder" htmlFor={`${id}-root`}>
+              <RootSelect id={`${id}-root`} value={rootId} roots={roots} onChange={(value) => change({ rootId: value })} />
+            </Field>
+          </>
+        )}
+      </div>
+    </DialogShell>
   )
 
   return {
@@ -89,6 +91,7 @@ export function useAddChoices(kind: AddKind) {
     monitored,
     options: { monitored, monitorMode: kind === 'tv' ? choice.value : undefined, profileId, rootId },
     summary,
+    editor,
   }
 }
 

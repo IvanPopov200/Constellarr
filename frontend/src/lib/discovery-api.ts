@@ -83,16 +83,6 @@ export type RequestDetail = {
   permissions: Permissions | null
 }
 
-export type CreateRequestInput = {
-  mediaType: MediaType
-  providerId: string
-  title: string
-  year: number
-  poster?: string
-  message?: string
-  seasons?: number[]
-}
-
 export type ApproveInput = {
   profileId?: string
   rootId?: string
@@ -101,17 +91,6 @@ export type ApproveInput = {
   note?: string
   search?: 'auto' | 'manual'
 }
-
-export type DiscoverResult = {
-  mediaType: MediaType
-  provider: string
-  providerId: string
-  title: string
-  year: number
-  poster: string
-}
-
-export type DiscoverResponse = { results: DiscoverResult[] | null; types: MediaType[] | null }
 
 export type CalendarSourceKind = { id: string; mediaType: MediaType; available: boolean }
 
@@ -255,8 +234,6 @@ export const discoveryApi = {
       events: listValue(detail.events),
       permissions: permissionValue(detail.permissions),
     })),
-  createRequest: (input: CreateRequestInput) =>
-    request<MediaRequest>('/requests', { method: 'POST', body: input }),
   cancelRequest: (id: string) =>
     request<MediaRequest>(`/requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
   approveRequest: (id: string, input: ApproveInput) =>
@@ -265,13 +242,6 @@ export const discoveryApi = {
     request<MediaRequest>(`/requests/${encodeURIComponent(id)}/reject`, { method: 'POST', body: { reason } }),
   comment: (id: string, body: string) =>
     request<RequestComment>(`/requests/${encodeURIComponent(id)}/comments`, { method: 'POST', body: { body } }),
-  discover: async (mediaType: MediaType, query: string, page = 1, signal?: AbortSignal): Promise<DiscoverResponse> => {
-    const result = await request<DiscoverResponse>(
-      `/requests/discover?type=${encodeURIComponent(mediaType)}&q=${encodeURIComponent(query)}&page=${page}`,
-      { signal },
-    )
-    return { results: listValue(result?.results), types: listValue(result?.types) }
-  },
   calendar: (query: CalendarQuery = {}, signal?: AbortSignal) =>
     request<CalendarView>(`/calendar${calendarParams(query)}`, { signal }).then((view) => ({
       ...view,

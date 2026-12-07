@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { cn } from 'cn'
+import { addButtons, type AddMode, type useAddChoices } from '@/components/add-controls'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -11,20 +12,18 @@ import { Input } from '@/components/ui/input'
 import { MediaHero } from '@/components/ui/media'
 import { SectionHeader } from '@/components/ui/page'
 import { ProgressBar } from '@/components/ui/progress'
-import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { StatusLabel } from '@/components/ui/status'
 import { libraryHref, providerLink } from '@/components/requests-media'
-import { monitorModes } from '@/components/tv-shared'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import {
-  approverOptions,
   discoveryApi,
   displayName,
   mediaTypeLabel,
   relativeAge,
   requestState,
+  seasonsLabel,
   sentence,
   useLive,
   type MediaRequest,
@@ -38,6 +37,8 @@ type Props = {
   initial?: MediaRequest
   canApprove: boolean
   permissions: Permissions
+  add: (request: MediaRequest) => ReturnType<typeof useAddChoices>
+  onApprove: (request: MediaRequest, mode: AddMode | 'approve', note?: string) => Promise<void>
   onClose: () => void
   onChanged: () => void
 }
@@ -55,23 +56,17 @@ const events: Record<string, { label: string; dot: string }> = {
   available: { label: 'Available', dot: 'bg-success' },
 }
 
-const noOptions = { profiles: [], movieRoots: [], tvRoots: [] }
-
 type TimelineItem = { kind: 'comment'; at: string; entry: RequestComment } | { kind: 'event'; at: string; entry: RequestEvent }
 
-export function RequestDetailDialog({ id, initial, canApprove, permissions, onClose, onChanged }: Props) {
+export function RequestDetailDialog({ id, initial, canApprove, permissions, add, onApprove, onClose, onChanged }: Props) {
   const { user } = useAuth()
   const currentUserId = user?.id ?? null
   const { data: detail, error, reload, update } = useLive(`request-${id}`, (signal) => discoveryApi.request(id, signal), 5000)
-  const { data: options } = useLive(`approver-options-${canApprove}`, (signal) => (canApprove ? approverOptions(signal) : Promise.resolve(noOptions)))
-  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const [busy, setBusy] = useState('')
   const [sending, setSending] = useState<RequestComment | null>(null)
   const [actionError, setActionError] = useState('')
   const [commentError, setCommentError] = useState('')
-  const [profileId, setProfileId] = useState('')
-  const [rootId, setRootId] = useState('')
   const [monitored, setMonitored] = useState(true)
-  const [monitorMode, setMonitorMode] = useState('')
   const [note, setNote] = useState('')
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
@@ -99,30 +94,28 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
     return () => window.removeEventListener('keydown', back, true)
   }, [rejecting])
 
-  async function decide(kind: 'approve' | 'reject') {
+  // Music approves with the Monitor switch; movies and series approve as an add with the page's add choices.
+  async function decide(kind: AddMode | 'approve' | 'reject') {
     if (!request || (kind === 'reject' && !reason.trim())) return
     setBusy(kind)
     setActionError('')
     try {
-      if (kind === 'approve') {
-        await discoveryApi.approveRequest(id, {
-          profileId: profileId || undefined,
-          rootId: rootId || undefined,
-          monitored,
-          monitorMode: request.mediaType === 'tv' && monitored ? monitorMode || undefined : undefined,
-          note: note.trim() || undefined,
-        })
-      } else {
+      if (kind === 'reject') {
         await discoveryApi.rejectRequest(id, reason.trim())
+        toast(`Declined ${request.title}`, { tone: 'success' })
+      } else if (kind === 'approve' && request.mediaType === 'music') {
+        await discoveryApi.approveRequest(id, { monitored, note: note.trim() || undefined })
+        toast(`Approved ${request.title}`, { tone: 'success' })
+      } else {
+        await onApprove(request, kind, note.trim() || undefined)
       }
-      toast(kind === 'approve' ? `Approved ${request.title}` : `Declined ${request.title}`, { tone: 'success' })
       onChanged()
       onClose()
     } catch (cause) {
       setActionError(errorMessage(cause))
       reload()
     } finally {
-      setBusy(null)
+      setBusy('')
     }
   }
 
@@ -169,7 +162,9 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
   const canDecide = canApprove && (request.status === 'pending' || request.status === 'approving')
   const requester = displayName(request.userId, request.userName, currentUserId, 'Unknown user')
   const requesterInline = requester === 'You' ? 'you' : requester
-  const roots = request.mediaType === 'tv' ? options?.tvRoots : request.mediaType === 'movie' ? options?.movieRoots : []
+  const choices = add(request)
+  // A stalled approval resumes with the choices it started with.
+  const plain = request.mediaType === 'music' || request.status === 'approving'
   const delivered = request.delivery.done ?? 0
 
   const footer = canDecide && (
@@ -177,18 +172,18 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
       {actionError && <p role="alert" className="mr-auto min-w-0 flex-1 basis-full text-[13px] text-destructive sm:basis-0">{actionError}</p>}
       {rejecting ? (
         <>
-          <Button variant="ghost" disabled={busy !== null} onClick={() => setRejecting(false)}>
+          <Button variant="ghost" disabled={busy !== ''} onClick={() => setRejecting(false)}>
             Back
           </Button>
-          <Button variant="destructive" disabled={busy !== null || !reason.trim()} onClick={() => void decide('reject')} busy={busy === 'reject'}>
+          <Button variant="destructive" disabled={busy !== '' || !reason.trim()} onClick={() => void decide('reject')} busy={busy === 'reject'}>
             Decline request
           </Button>
         </>
       ) : (
         <>
           <Button
-            variant="outline"
-            disabled={busy !== null}
+            variant="ghost"
+            disabled={busy !== ''}
             onClick={() => {
               setActionError('')
               setRejecting(true)
@@ -196,9 +191,13 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
           >
             Decline
           </Button>
-          <Button disabled={busy !== null} onClick={() => void decide('approve')} busy={busy === 'approve'}>
-            {request.status === 'approving' ? 'Retry approval' : 'Approve'}
-          </Button>
+          {plain ? (
+            <Button disabled={busy !== ''} onClick={() => void decide('approve')} busy={busy === 'approve'}>
+              {request.status === 'approving' ? 'Retry approval' : 'Approve'}
+            </Button>
+          ) : (
+            addButtons(busy, choices.monitored, (mode) => void decide(mode))
+          )}
         </>
       )}
     </>
@@ -223,6 +222,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
             <>
               <span>{mediaTypeLabel(request.mediaType)}</span>
               {request.year > 0 && <span className="figures">{request.year}</span>}
+              {request.mediaType === 'tv' && <span>{seasonsLabel(request.seasons)}</span>}
             </>
           }
           badges={<StatusLabel state={state} className="text-[13px] font-medium" />}
@@ -298,48 +298,17 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, onCl
 
         {canDecide && !rejecting && (
           <section className="space-y-4">
-            {request.mediaType !== 'music' && <SectionHeader title="Add to library as" />}
-            <div className="grid gap-4 sm:grid-cols-2">
-              {request.mediaType !== 'music' && (
-                <>
-                  <Field label="Quality profile">
-                    <Select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
-                      <option value="">Library default</option>
-                      {options?.profiles.map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field label="Folder">
-                    <Select value={rootId} onChange={(event) => setRootId(event.target.value)}>
-                      <option value="">Library default</option>
-                      {roots?.map((root) => (
-                        <option key={root.id} value={root.id}>
-                          {root.path}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                </>
-              )}
-              <Field label="Note to the requester" className="sm:col-span-2">
-                <Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} placeholder="Optional" />
-              </Field>
-            </div>
-            <Switch id="approve-monitored" label="Monitor" description={monitored ? 'Monitored titles wait in Wanted until you choose a release or turn on automatic downloads.' : 'The title is added but nothing is searched.'} checked={monitored} onChange={setMonitored} />
-            {request.mediaType === 'tv' && monitored && (
-              <Field label="Episodes">
-                <Select value={monitorMode} onChange={(event) => setMonitorMode(event.target.value)} className="sm:w-64">
-                  <option value="">Library default</option>
-                  {monitorModes.filter((mode) => mode.value !== 'none').map((mode) => (
-                    <option key={mode.value} value={mode.value}>
-                      {mode.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+            {!plain && (
+              <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
+                <span className="font-medium text-foreground">Add as</span>
+                {choices.summary}
+              </p>
+            )}
+            <Field label="Note to the requester">
+              <Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} placeholder="Optional" />
+            </Field>
+            {request.mediaType === 'music' && (
+              <Switch id="approve-monitored" label="Monitor" description={monitored ? 'Monitored albums wait in Wanted until you choose a release or turn on automatic downloads.' : 'The album is added but nothing is searched.'} checked={monitored} onChange={setMonitored} />
             )}
           </section>
         )}

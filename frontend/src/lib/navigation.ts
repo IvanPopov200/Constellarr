@@ -53,7 +53,7 @@ export const routes: Record<Route, RouteInfo> = {
   music: { label: 'Music', icon: MusicIcon, permission: 'library.read', keywords: 'artists albums lidarr' },
   calendar: { label: 'Calendar', icon: CalendarDaysIcon, permission: 'library.read', keywords: 'schedule upcoming airing releases' },
   explore: { label: 'Explore', icon: CompassIcon, permission: 'library.read', keywords: 'browse trending popular streaming netflix upcoming tmdb watch' },
-  requests: { label: 'Requests', icon: InboxIcon, permission: 'requests.read', keywords: 'ask approve overseerr' },
+  requests: { label: 'Requests', icon: InboxIcon, permission: 'requests.approve', keywords: 'ask approve overseerr' },
   discover: { label: 'Recommendations', icon: SparklesIcon, permission: 'library.read', keywords: 'discover ai suggestions' },
   usenet: { label: 'Usenet', icon: DownloadIcon, permission: 'downloads.read', keywords: 'downloads queue nzb sabnzbd' },
   torrents: { label: 'Torrents', icon: MagnetIcon, permission: 'downloads.read', keywords: 'downloads queue magnet seeding qbittorrent' },

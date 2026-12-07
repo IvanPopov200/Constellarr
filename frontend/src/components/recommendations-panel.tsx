@@ -16,6 +16,7 @@ import { MediaKind, Thumb } from '@/components/requests-shared'
 import { libraryHref } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
+import { exploreHref } from '@/lib/navigation'
 import {
   approverOptions,
   discoveryApi,
@@ -97,7 +98,8 @@ export function RecommendationsPanel() {
         rootId: (candidate.mediaType === 'tv' ? tvRootId : candidate.mediaType === 'movie' ? movieRootId : '') || undefined,
         monitored: false,
       })
-      const href = action === 'add' ? libraryHref(candidate.mediaType, result.libraryId ?? '') : '#requests'
+      // Requests are followed on the title's page, which music does not have.
+      const href = action === 'add' ? libraryHref(candidate.mediaType, result.libraryId ?? '') : candidate.mediaType === 'music' ? '' : exploreHref(candidate.mediaType, candidate.providerId)
       setOutcomes((current) => ({ ...current, [key]: { action, href } }))
       setShown((current) => (current?.id === recommendation.id ? result.recommendation : current))
       runs.update((list) => ({ ...list, recommendations: (list.recommendations ?? []).map((item) => (item.id === recommendation.id ? result.recommendation : item)) }))

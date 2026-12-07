@@ -44,6 +44,7 @@ function Acquire({ kind, title, card, seasons, permissions, onUpdated }: { kind:
     <>
       {addButtons(busy, add.monitored, (mode) => void run(mode))}
       <p className="flex basis-full flex-wrap items-center gap-x-2 text-[13px] text-foreground/75">{add.summary}</p>
+      {add.editor}
     </>
   )
 }
