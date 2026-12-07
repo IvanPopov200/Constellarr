@@ -266,7 +266,8 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 		answered = answered || failures[i] == nil
 		for _, release := range items {
 			id := release.ID
-			if sources[i].ID != defaultID {
+			// A bare ID that reads as a torrent or another indexer's release is namespaced so Add routes and resolves it.
+			if sources[i].ID != defaultID || strings.HasPrefix(id, TorrentPrefix) || strings.HasPrefix(id, releasePrefix) {
 				id = releasePrefix + sources[i].ID + "_" + release.ID
 			}
 			if key := strings.ToLower(release.Title); !seen[key] && len(id) <= maxReleaseIDBytes {

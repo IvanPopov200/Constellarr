@@ -783,10 +783,9 @@ func (p *progressWriter) finish(missing int) {
 	p.saveLocked(ctx)
 }
 
-// Downloadable reports whether Add accepts the release and routes it to its own protocol, so searches can reject what a grab would refuse.
+// Downloadable reports whether Add accepts the release, so searches can reject what a grab would refuse.
 func Downloadable(release indexer.Release) bool {
-	torrent := strings.HasPrefix(strings.TrimSpace(release.ID), TorrentPrefix)
-	return validRelease(release.ID, release.Title) && (release.Protocol == "" || torrent == (release.Protocol == "torrent"))
+	return validRelease(release.ID, release.Title)
 }
 
 func validRelease(releaseID, title string) bool {

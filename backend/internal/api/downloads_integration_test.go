@@ -125,3 +125,24 @@ func TestDownloadQueueLinksJobsAndRecordsFailures(t *testing.T) {
 		t.Fatalf("artist history = %+v, %v", artistHistory, err)
 	}
 }
+
+// A Newznab GUID that starts with the torrent prefix still downloads its NZB through the shared download endpoint.
+func TestTorrentPrefixedNewznabGUIDDownloadsItsNZB(t *testing.T) {
+	indexer := newIndexerServer(t, downloads.TorrentPrefix+"spoof")
+	pool := testSchema(t)
+	handler := api.New(pool, api.Services{Downloads: settingsManager(t, pool, downloads.Config{
+		IndexerURL: indexer.URL + "/api", APIKey: "key", Directory: t.TempDir(),
+	})})
+	status, raw := request(t, handler, http.MethodGet, "/api/v1/releases?q=spoof", "", nil)
+	var releases []struct{ ID, Title, Protocol string }
+	if status != http.StatusOK || json.Unmarshal(raw, &releases) != nil || len(releases) != 1 || releases[0].Protocol != "usenet" ||
+		strings.HasPrefix(releases[0].ID, downloads.TorrentPrefix) {
+		t.Fatalf("search = %d %s; want one Usenet release outside the torrent namespace", status, raw)
+	}
+	body, _ := json.Marshal(map[string]string{"releaseId": releases[0].ID, "title": releases[0].Title})
+	status, raw = request(t, handler, http.MethodPost, "/api/v1/downloads", string(body), nil)
+	var job downloads.Job
+	if status != http.StatusCreated || json.Unmarshal(raw, &job) != nil || job.Protocol != "usenet" || job.ReleaseID != releases[0].ID {
+		t.Fatalf("grab = %d %s; want a Usenet job fetched by the original GUID", status, raw)
+	}
+}

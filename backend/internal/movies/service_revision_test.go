@@ -386,18 +386,15 @@ func TestSetConfigValidatesBeforeCreatingRoots(t *testing.T) {
 	}
 }
 
-// The download manager refuses titles over 300 characters and routes torrent_ IDs to torrents, so search must not offer such Usenet results, even with override.
+// The download manager refuses titles over 300 characters, so search must not offer such results, even with override.
 func TestSearchRejectsReleasesTheDownloaderRefuses(t *testing.T) {
 	ctx := context.Background()
 	long := "Long Film 2011 1080p BluRay x264-" + strings.Repeat("G", 303)
-	indexer := indexerServer(t, map[string][]releaseFixture{"": {
-		{title: long, guid: "rel-long", size: 8 << 30},
-		{title: "Long Film 2011 720p BluRay x264-GRP", guid: "torrent_spoof", size: 4 << 30},
-	}})
+	indexer := indexerServer(t, map[string][]releaseFixture{"": {{title: long, guid: "rel-long", size: 8 << 30}}})
 	env := newTestEnv(t, indexer.URL)
 	movie := env.manualMovie(t, "Long Film", 2011, true)
 	releases, err := env.service.Search(ctx, movie.ID)
-	if err != nil || len(releases) != 2 {
+	if err != nil || len(releases) != 1 {
 		t.Fatalf("Search = %+v, %v", releases, err)
 	}
 	for _, release := range releases {
