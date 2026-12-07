@@ -240,7 +240,7 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 			if !release.Decision.Allowed {
 				continue
 			}
-			if _, err := s.Grab(ctx, movie.ID, release.ID, false); err == nil {
+			if _, err := s.grab(ctx, movie.ID, release.ID, false, false); err == nil {
 				result.Queued++
 			} else if !errors.Is(err, ErrConflict) {
 				backgroundErrors = append(backgroundErrors, err)

@@ -1572,7 +1572,7 @@ func (s *Service) Grab(ctx context.Context, seriesID string, input GrabInput) (d
 			return fmt.Errorf("tv: %w", err)
 		}
 		chosen, found := tvFindRelease(releases, releaseID)
-		if !found {
+		if !found && !input.FromSearch {
 			// A scheduler RSS grab may be absent from a targeted search; the feed is still evidence when identity is strict.
 			if feed, err := s.Downloads.RSSTV(ctx); err == nil {
 				chosen, found = tvFindRelease(feed, releaseID)

@@ -108,6 +108,8 @@ type GrabInput struct {
 	Override  bool   `json:"override"`
 	// Automatic grabs come from automation and stop if the series was set to manual downloads meanwhile.
 	Automatic bool `json:"-"`
+	// FromSearch grabs came from a targeted search, so a release missing from the re-check is not looked up in the RSS feed.
+	FromSearch bool `json:"-"`
 }
 
 type Acquisition struct {

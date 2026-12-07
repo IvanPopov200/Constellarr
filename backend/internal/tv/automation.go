@@ -254,7 +254,7 @@ func (s *Service) grabSearchResult(ctx context.Context, series Series, episode E
 		if len(covered) == 0 {
 			covered = []string{episode.ID}
 		}
-		if _, err := s.Grab(ctx, series.ID, GrabInput{Target: target, ReleaseID: release.ID, Automatic: true}); err == nil {
+		if _, err := s.Grab(ctx, series.ID, GrabInput{Target: target, ReleaseID: release.ID, Automatic: true, FromSearch: true}); err == nil {
 			result.Queued++
 		} else if !errors.Is(err, ErrConflict) {
 			slog.Warn("TV grab failed", "series", series.ID, "release", release.ID, "error", err)

@@ -3,11 +3,13 @@ package movies_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
 
@@ -148,11 +150,19 @@ func TestPausedAndCancelledMovieDownloadsStayStopped(t *testing.T) {
 
 func TestSearchNowLeavesTheScheduledRSSPollForTheNextPass(t *testing.T) {
 	ctx := context.Background()
-	var rss atomic.Int32
-	indexer := indexerServer(t, map[string][]releaseFixture{})
+	var rss, searches atomic.Int32
+	release := releaseFixture{title: "Wanted Film 2005 1080p BluRay x264-GRP", guid: "wanted-release", size: 8 << 30, imdb: "tt7070707"}
+	indexer := indexerServer(t, map[string][]releaseFixture{"": {release}, "7070707": {release}})
+	empty := indexerServer(t, map[string][]releaseFixture{})
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if query := r.URL.Query(); query.Get("t") == "search" && query.Get("q") == "" && query.Get("imdbid") == "" {
+		query := r.URL.Query()
+		if query.Get("t") == "search" && query.Get("q") == "" && query.Get("imdbid") == "" {
 			rss.Add(1)
+		}
+		// The release drops out of the indexer between the search and the grab's re-check.
+		if query.Get("imdbid") != "" && searches.Add(1) > 1 {
+			empty.Config.Handler.ServeHTTP(w, r)
+			return
 		}
 		indexer.Config.Handler.ServeHTTP(w, r)
 	}))
@@ -160,18 +170,19 @@ func TestSearchNowLeavesTheScheduledRSSPollForTheNextPass(t *testing.T) {
 	env := newTestEnv(t, proxy.URL)
 	automatic := true
 	movie, err := env.service.Add(ctx, movies.AddInput{
-		Metadata: archiveTestTitle("Wanted Film", 2005), Monitored: true, AutoDownload: &automatic, ProfileID: "hd", RootID: env.rootID,
+		Metadata: metadata.Title{Title: "Wanted Film", Year: 2005, Type: "movie", Released: "2005-01-01", IMDbID: "tt7070707"}, Monitored: true, AutoDownload: &automatic, ProfileID: "hd", RootID: env.rootID,
 	})
 	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if err := env.service.SearchNow(ctx, movie.ID); err != nil {
+	if err := env.service.SearchNow(ctx, movie.ID); err != nil && !errors.Is(err, movies.ErrInvalid) {
 		t.Fatalf("SearchNow: %v", err)
 	}
-	if rss.Load() != 0 {
-		t.Fatalf("SearchNow read RSS %d times; want none", rss.Load())
+	if jobs, err := env.manager.List(ctx, "usenet", 50, ""); err != nil || len(jobs) != 0 || searches.Load() != 2 || rss.Load() != 0 {
+		t.Fatalf("jobs = %+v, err %v, searches %d, RSS reads %d; want a search and re-check but no grab or RSS read for a vanished result", jobs, err, searches.Load(), rss.Load())
 	}
-	if _, err := env.service.Sync(ctx, false); err != nil || rss.Load() != 1 {
-		t.Fatalf("scheduled sync read RSS %d times, err %v; want once", rss.Load(), err)
+	// The next scheduled pass still reads RSS and takes the release from the feed.
+	if result, err := env.service.Sync(ctx, false); err != nil || rss.Load() == 0 || result.Queued != 1 {
+		t.Fatalf("scheduled sync = %+v, err %v, RSS reads %d; want the feed release queued", result, err, rss.Load())
 	}
 }

@@ -811,6 +811,11 @@ func sortReleases(releases []Release) {
 }
 
 func (s *Service) Grab(ctx context.Context, id, releaseID string, override bool) (downloads.Job, error) {
+	return s.grab(ctx, id, releaseID, override, true)
+}
+
+// grab checks the release against a fresh search; feedFallback also accepts it from the RSS feed, for grabs that came from there.
+func (s *Service) grab(ctx context.Context, id, releaseID string, override, feedFallback bool) (downloads.Job, error) {
 	releaseID = strings.TrimSpace(releaseID)
 	if releaseID == "" || len(releaseID) > releaseIDLimit {
 		return downloads.Job{}, fmt.Errorf("%w: a release ID is required", ErrInvalid)
@@ -834,7 +839,7 @@ func (s *Service) Grab(ctx context.Context, id, releaseID string, override bool)
 			return err
 		}
 		chosen, found := findRelease(releases, releaseID)
-		if !found {
+		if !found && feedFallback {
 			// Scheduler RSS grabs may not appear in a per-movie search; the feed is still fresh evidence.
 			if feed, err := s.Downloads.RSS(ctx); err == nil {
 				chosen, found = findRelease(feed, releaseID)

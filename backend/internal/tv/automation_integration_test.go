@@ -38,6 +38,8 @@ type tvFakeIndexer struct {
 	rssFeed   []tvReleaseFixture
 	// rssHold, when set, runs once before the next RSS answer so a test can change state mid-pass.
 	rssHold func()
+	// tvOnce serves tvFeed to the first targeted search only, as if the release vanished before the re-check.
+	tvOnce bool
 }
 
 func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeIndexer {
@@ -53,6 +55,9 @@ func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeI
 			fake.mu.Lock()
 			fake.tvQueries = append(fake.tvQueries, r.URL.Query())
 			items := fake.tvFeed
+			if fake.tvOnce {
+				fake.tvFeed = nil
+			}
 			fake.mu.Unlock()
 			writeTVFeed(w, items)
 		case "search":
@@ -486,8 +491,11 @@ func TestTVAutomationRespectsAutomaticDownloadChoice(t *testing.T) {
 }
 
 func TestTVSearchNowWaitsForARunningPassAndSearchesOnlyThatSeries(t *testing.T) {
-	rssFeed := []tvReleaseFixture{{title: "Other Show 2011 S01E02 1080p WEB-DL-GRP", guid: "rss-other", size: 2 << 30, season: 1, episode: 2, imdb: "tt2222222"}}
-	indexer := newTVFakeIndexer(t, nil, rssFeed)
+	searched := tvReleaseFixture{title: "Big Buck Series 2012 S01E01 1080p WEB-DL-GRP", guid: "release-a", size: 2 << 30, season: 1, episode: 1, imdb: "tt1111111"}
+	rssFeed := []tvReleaseFixture{searched, {title: "Other Show 2011 S01E02 1080p WEB-DL-GRP", guid: "rss-other", size: 2 << 30, season: 1, episode: 2, imdb: "tt2222222"}}
+	indexer := newTVFakeIndexer(t, []tvReleaseFixture{searched}, rssFeed)
+	// The release drops out of the indexer between the search and the grab's re-check.
+	indexer.tvOnce = true
 	env := newTVEnv(t, library.ModeLink, indexer.url())
 	added := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
 	env.addEpisode(t, added.ID, 1, 1)
@@ -502,15 +510,15 @@ func TestTVSearchNowWaitsForARunningPassAndSearchesOnlyThatSeries(t *testing.T) 
 	if err := env.service.SearchNow(t.Context(), added.ID); err != nil && !errors.Is(err, downloads.ErrNotConfigured) {
 		t.Fatalf("SearchNow: %v", err)
 	}
-	if queries := indexer.queries(); tvQueriesForEpisode(queries, 1) != 1 || tvQueriesForEpisode(queries, 2) != 0 {
-		t.Fatalf("queries = %v; want only the added series searched, once", queries)
+	if queries := indexer.queries(); tvQueriesForEpisode(queries, 1) != 2 || tvQueriesForEpisode(queries, 2) != 0 {
+		t.Fatalf("queries = %v; want only the added series searched, then re-checked by the grab", queries)
+	}
+	if acquisitions, err := env.service.Store.Acquisitions(t.Context()); err != nil || len(acquisitions) != 0 || indexer.rssCount() != 0 {
+		t.Fatalf("acquisitions = %+v, err %v, RSS reads %d; want no grab and no RSS read for a vanished search result", acquisitions, err, indexer.rssCount())
 	}
 	// The next scheduled pass still reads RSS, so releases for other series are not missed.
-	if indexer.rssCount() != 0 {
-		t.Fatalf("SearchNow read RSS %d times; want none", indexer.rssCount())
-	}
-	if result := env.sync(t, false); result.Queued != 1 {
-		t.Fatalf("scheduled sync = %+v; want the RSS release for the other series", result)
+	if result := env.sync(t, false); result.Queued != 2 {
+		t.Fatalf("scheduled sync = %+v; want both RSS releases", result)
 	}
 }
 
