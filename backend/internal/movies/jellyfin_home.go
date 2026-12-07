@@ -13,20 +13,24 @@ const jellyfinRowLimit = "16"
 
 // JellyfinItem is one card of a person's Continue watching or Next up row; the API fills the library fields.
 type JellyfinItem struct {
-	ID           string  `json:"id"`
-	MediaType    string  `json:"mediaType"`
-	Title        string  `json:"title"`
-	EpisodeTitle string  `json:"episodeTitle,omitempty"`
-	Season       int     `json:"season,omitempty"`
-	Episode      int     `json:"episode,omitempty"`
-	Year         int     `json:"year,omitempty"`
-	Progress     float64 `json:"progress,omitempty"`
-	MinutesLeft  int     `json:"minutesLeft,omitempty"`
-	Image        string  `json:"image"`
-	URL          string  `json:"url"`
-	LibraryID    string  `json:"libraryId,omitempty"`
-	// IMDbID belongs to the movie or, for an episode, its series.
+	ID           string `json:"id"`
+	MediaType    string `json:"mediaType"`
+	Title        string `json:"title"`
+	EpisodeTitle string `json:"episodeTitle,omitempty"`
+	// Season and Episode are absent when Jellyfin has no numbering; season 0 holds specials.
+	Season      *int    `json:"season,omitempty"`
+	Episode     *int    `json:"episode,omitempty"`
+	Year        int     `json:"year,omitempty"`
+	Progress    float64 `json:"progress,omitempty"`
+	MinutesLeft int     `json:"minutesLeft,omitempty"`
+	// Image and URL use the public Jellyfin address and stay empty without one.
+	Image     string `json:"image"`
+	URL       string `json:"url"`
+	LibraryID string `json:"libraryId,omitempty"`
+	// Provider IDs belong to the movie or, for an episode, its series.
 	IMDbID string `json:"-"`
+	TMDBID string `json:"-"`
+	TVDBID string `json:"-"`
 }
 
 type JellyfinRows struct {
@@ -41,8 +45,8 @@ type jellyfinEntry struct {
 	SeriesName            string            `json:"SeriesName"`
 	SeriesID              string            `json:"SeriesId"`
 	SeriesPrimaryImageTag string            `json:"SeriesPrimaryImageTag"`
-	ParentIndexNumber     int               `json:"ParentIndexNumber"`
-	IndexNumber           int               `json:"IndexNumber"`
+	ParentIndexNumber     *int              `json:"ParentIndexNumber"`
+	IndexNumber           *int              `json:"IndexNumber"`
 	ProductionYear        int               `json:"ProductionYear"`
 	RunTimeTicks          int64             `json:"RunTimeTicks"`
 	ProviderIDs           map[string]string `json:"ProviderIds"`
@@ -54,6 +58,7 @@ type jellyfinEntry struct {
 }
 
 // JellyfinRows reads a Jellyfin user's resume and next-up items with the server key; it returns no rows when Jellyfin is not connected or the user is empty.
+// A failed request leaves the other rows intact and is reported in the error.
 func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, error) {
 	rows := JellyfinRows{ContinueWatching: []JellyfinItem{}, NextUp: []JellyfinItem{}}
 	cfg, err := s.Config(ctx)
@@ -62,24 +67,32 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 	} else if err != nil {
 		return rows, err
 	}
+	var problems []error
+	fail := func(err error) { problems = append(problems, errors.New(sanitizeMessage(cfg, err.Error()))) }
 	query := url.Values{"userId": {user}, "Limit": {jellyfinRowLimit}, "Fields": {"ProviderIds"}, "EnableTotalRecordCount": {"false"}}
 	var resume, next struct{ Items []jellyfinEntry }
 	resumeQuery := url.Values{"MediaTypes": {"Video"}}
 	for key, value := range query {
 		resumeQuery[key] = value
 	}
-	if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/UserItems/Resume", resumeQuery, &resume); err != nil {
-		return rows, errors.New(sanitizeMessage(cfg, err.Error()))
+	err = jellyfinRequest(ctx, cfg, http.MethodGet, "/UserItems/Resume", resumeQuery, &resume)
+	if errors.Is(err, errJellyfinNotFound) {
+		// Jellyfin before 10.9 serves resume items only under the user's path.
+		resumeQuery.Del("userId")
+		err = jellyfinRequest(ctx, cfg, http.MethodGet, "/Users/"+url.PathEscape(user)+"/Items/Resume", resumeQuery, &resume)
+	}
+	if err != nil {
+		fail(err)
 	}
 	if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Shows/NextUp", query, &next); err != nil {
-		return rows, errors.New(sanitizeMessage(cfg, err.Error()))
+		fail(err)
 	}
-	// Episodes carry episode IDs, so their series are read in one request to match them to library series.
-	seriesIMDb := map[string]string{}
+	// Episodes carry episode IDs, so their series are read in one request; without it they show unmatched.
+	seriesIDs := map[string]map[string]string{}
 	var wanted []string
 	for _, entry := range append(resume.Items, next.Items...) {
-		if _, seen := seriesIMDb[entry.SeriesID]; entry.Type == "Episode" && entry.SeriesID != "" && !seen {
-			seriesIMDb[entry.SeriesID] = ""
+		if _, seen := seriesIDs[entry.SeriesID]; entry.Type == "Episode" && entry.SeriesID != "" && !seen {
+			seriesIDs[entry.SeriesID] = nil
 			wanted = append(wanted, entry.SeriesID)
 		}
 	}
@@ -87,32 +100,29 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 		var series struct{ Items []jellyfinEntry }
 		seriesQuery := url.Values{"Ids": {strings.Join(wanted, ",")}, "Fields": {"ProviderIds"}, "EnableImages": {"false"}, "EnableUserData": {"false"}}
 		if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Items", seriesQuery, &series); err != nil {
-			return rows, errors.New(sanitizeMessage(cfg, err.Error()))
+			fail(err)
 		}
 		for _, item := range series.Items {
-			seriesIMDb[item.ID] = providerIMDb(item.ProviderIDs)
+			seriesIDs[item.ID] = item.ProviderIDs
 		}
 	}
-	base := cmp.Or(cfg.JellyfinPublicURL, cfg.JellyfinURL)
+	base := jellyfinPublicBase(cfg)
 	convert := func(entries []jellyfinEntry) []JellyfinItem {
 		items := []JellyfinItem{}
 		for _, entry := range entries {
 			item := JellyfinItem{ID: entry.ID, Title: entry.Name, Year: entry.ProductionYear, URL: jellyfinPage(base, entry.ID)}
+			ids := entry.ProviderIDs
 			switch entry.Type {
 			case "Movie":
-				item.MediaType, item.IMDbID = "movie", providerIMDb(entry.ProviderIDs)
-				if tag := entry.ImageTags["Primary"]; tag != "" {
-					item.Image = jellyfinImage(base, entry.ID, tag)
-				}
+				item.MediaType, item.Image = "movie", jellyfinImage(base, entry.ID, entry.ImageTags["Primary"])
 			case "Episode":
 				item.MediaType, item.Title, item.EpisodeTitle = "tv", cmp.Or(entry.SeriesName, entry.Name), entry.Name
-				item.Season, item.Episode, item.IMDbID = entry.ParentIndexNumber, entry.IndexNumber, seriesIMDb[entry.SeriesID]
-				if entry.SeriesPrimaryImageTag != "" {
-					item.Image = jellyfinImage(base, entry.SeriesID, entry.SeriesPrimaryImageTag)
-				}
+				item.Season, item.Episode, ids = entry.ParentIndexNumber, entry.IndexNumber, seriesIDs[entry.SeriesID]
+				item.Image = jellyfinImage(base, entry.SeriesID, entry.SeriesPrimaryImageTag)
 			default:
 				continue
 			}
+			item.IMDbID, item.TMDBID, item.TVDBID = providerID(ids, "Imdb"), providerID(ids, "Tmdb"), providerID(ids, "Tvdb")
 			if position := entry.UserData.PlaybackPositionTicks; position > 0 && entry.RunTimeTicks > position {
 				item.Progress = entry.UserData.PlayedPercentage
 				item.MinutesLeft = int((entry.RunTimeTicks - position + 599_999_999) / 600_000_000)
@@ -122,23 +132,39 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 		return items
 	}
 	rows.ContinueWatching, rows.NextUp = convert(resume.Items), convert(next.Items)
-	return rows, nil
+	return rows, errors.Join(problems...)
 }
 
-func providerIMDb(ids map[string]string) string {
-	for provider, id := range ids {
-		if strings.EqualFold(provider, "Imdb") {
+func providerID(ids map[string]string, provider string) string {
+	for name, id := range ids {
+		if strings.EqualFold(name, provider) {
 			return strings.TrimSpace(id)
 		}
 	}
 	return ""
 }
 
+// Browser-facing links use only the configured public address, without credentials or a query that could carry a key.
+func jellyfinPublicBase(cfg Config) string {
+	parsed, err := url.Parse(strings.TrimSpace(cfg.JellyfinPublicURL))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	parsed.User, parsed.RawQuery, parsed.Fragment = nil, "", ""
+	return parsed.String()
+}
+
 func jellyfinPage(base, id string) string {
+	if base == "" || id == "" {
+		return ""
+	}
 	return joinURLPath(base, "/web/") + "#/details?id=" + url.QueryEscape(id)
 }
 
 // Jellyfin serves item images without a token, so the browser loads them from the public address.
 func jellyfinImage(base, id, tag string) string {
+	if base == "" || id == "" || tag == "" {
+		return ""
+	}
 	return joinURLPath(base, "/Items/"+url.PathEscape(id)+"/Images/Primary") + "?fillWidth=384&quality=90&tag=" + url.QueryEscape(tag)
 }

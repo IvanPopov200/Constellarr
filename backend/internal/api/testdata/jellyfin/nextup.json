@@ -1,3 +1,5 @@
 {"Items":[
-{"Name":"Third Step","Id":"episode-3","Type":"Episode","SeriesName":"Fixture Series","SeriesId":"series-item","SeriesPrimaryImageTag":"series-tag","ParentIndexNumber":1,"IndexNumber":3,"ProductionYear":2020,"RunTimeTicks":18000000000,"ProviderIds":{"Tvdb":"7000003"},"ImageTags":{"Primary":"episode-tag"},"UserData":{"PlaybackPositionTicks":0,"Played":false}}
+{"Name":"Third Step","Id":"episode-3","Type":"Episode","SeriesName":"Fixture Series","SeriesId":"series-item","SeriesPrimaryImageTag":"series-tag","ParentIndexNumber":1,"IndexNumber":3,"ProductionYear":2020,"RunTimeTicks":18000000000,"ProviderIds":{"Tvdb":"7000003"},"ImageTags":{"Primary":"episode-tag"},"UserData":{"PlaybackPositionTicks":0,"Played":false}},
+{"Name":"Holiday Special","Id":"special-3","Type":"Episode","SeriesName":"TMDB Series","SeriesId":"series-tmdb","ParentIndexNumber":0,"IndexNumber":3,"RunTimeTicks":18000000000,"ProviderIds":{},"UserData":{"PlaybackPositionTicks":0}},
+{"Name":"Unnumbered","Id":"episode-tvdb","Type":"Episode","SeriesName":"TVDB Series","SeriesId":"series-tvdb","RunTimeTicks":18000000000,"ProviderIds":{},"UserData":{"PlaybackPositionTicks":0}}
 ]}

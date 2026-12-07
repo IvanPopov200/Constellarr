@@ -240,11 +240,16 @@ func (c *TMDB) details(ctx context.Context, op, mediaType string, id int, query 
 
 // Find maps an IMDb ID to its TMDB movie or series.
 func (c *TMDB) Find(ctx context.Context, imdbID string) (TMDBTitle, error) {
+	return c.FindExternal(ctx, "imdb_id", imdbID)
+}
+
+// FindExternal maps another site's ID, with a TMDB source such as imdb_id or tvdb_id, to its TMDB movie or series.
+func (c *TMDB) FindExternal(ctx context.Context, source, id string) (TMDBTitle, error) {
 	var found struct {
 		Movies []TMDBTitle `json:"movie_results"`
 		Series []TMDBTitle `json:"tv_results"`
 	}
-	if err := c.get(ctx, "find", "find/"+url.PathEscape(imdbID), url.Values{"external_source": {"imdb_id"}}, tmdbIdentityTTL, &found); err != nil {
+	if err := c.get(ctx, "find", "find/"+url.PathEscape(id), url.Values{"external_source": {source}}, tmdbIdentityTTL, &found); err != nil {
 		return TMDBTitle{}, err
 	}
 	for _, title := range found.Movies {

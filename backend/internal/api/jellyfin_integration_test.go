@@ -68,12 +68,16 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := link("/api/v1/movies/"+movie, http.StatusOK), jellyfin.URL+"/web/#/details?id=movie-item"; got != want {
-		t.Fatalf("movie link = %q, want %q", got, want)
+	// Links are for browsers, so the server address is never offered in place of a public one.
+	if got := link("/api/v1/movies/"+movie, http.StatusOK); got != "" {
+		t.Fatalf("without a public address the movie link must be empty, got %q", got)
 	}
 	cfg.JellyfinPublicURL = "https://media.example.com/jellyfin/"
 	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
+	}
+	if got, want := link("/api/v1/movies/"+movie, http.StatusOK), "https://media.example.com/jellyfin/web/#/details?id=movie-item"; got != want {
+		t.Fatalf("movie link = %q, want %q", got, want)
 	}
 	if got, want := link("/api/v1/tv/"+series, http.StatusOK), "https://media.example.com/jellyfin/web/#/details?id=series-item"; got != want {
 		t.Fatalf("series link = %q, want %q", got, want)

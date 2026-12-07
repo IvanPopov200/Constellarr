@@ -1,1 +1,5 @@
-{"Items":[{"Name":"Renamed Series","Id":"series-item","Type":"Series","ProviderIds":{"Tmdb":"2316","Imdb":"tt1234567","Tvdb":"73244"}}],"TotalRecordCount":1}
+{"Items":[
+{"Name":"Renamed Series","Id":"series-item","Type":"Series","ProviderIds":{"Tmdb":"9999","Imdb":"tt1234567","Tvdb":"9999"}},
+{"Name":"TMDB Series","Id":"series-tmdb","Type":"Series","ProviderIds":{"Tmdb":"2316"}},
+{"Name":"TVDB Series","Id":"series-tvdb","Type":"Series","ProviderIds":{"Tvdb":"73244"}}
+],"TotalRecordCount":3}

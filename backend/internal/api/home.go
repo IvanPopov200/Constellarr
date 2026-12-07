@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
@@ -31,17 +32,53 @@ func registerHome(mux *http.ServeMux, pool *db.Pool, movieService *movies.Servic
 		if err != nil && principal.IsAdmin() {
 			body.Error = err.Error()
 		}
+		resolve := imdbResolver(ctx, movieService)
 		for _, row := range [][]movies.JellyfinItem{body.ContinueWatching, body.NextUp} {
 			for i := range row {
-				matchLibrary(ctx, &row[i], movieService, tvService)
+				matchLibrary(ctx, &row[i], movieService, tvService, resolve)
 			}
 		}
 		writeJSON(w, http.StatusOK, body)
 	})
 }
 
-// matchLibrary links a Jellyfin item to the library title sharing its IMDb ID and prefers that title's poster.
-func matchLibrary(ctx context.Context, item *movies.JellyfinItem, movieService *movies.Service, tvService *tv.Service) {
+// imdbResolver maps an item's TMDB or TVDB ID to an IMDb ID through the cached TMDB client, which is created once per request when first needed.
+func imdbResolver(ctx context.Context, movieService *movies.Service) func(*movies.JellyfinItem) string {
+	var client *metadata.TMDB
+	var unavailable bool
+	return func(item *movies.JellyfinItem) string {
+		if item.TMDBID == "" && (item.TVDBID == "" || item.MediaType != "tv") || unavailable {
+			return ""
+		}
+		if client == nil {
+			var err error
+			if client, err = movieService.TMDB(ctx); err != nil {
+				unavailable = true
+				return ""
+			}
+		}
+		id, _ := strconv.Atoi(item.TMDBID)
+		if id == 0 && item.MediaType == "tv" {
+			if found, err := client.FindExternal(ctx, "tvdb_id", item.TVDBID); err == nil {
+				id = found.ID
+			}
+		}
+		if id == 0 {
+			return ""
+		}
+		details, err := client.Lookup(ctx, item.MediaType, id)
+		if err != nil {
+			return ""
+		}
+		return details.IMDbID
+	}
+}
+
+// matchLibrary links a Jellyfin item to the library title sharing its IMDb ID, resolved from TMDB or TVDB when Jellyfin lacks it, and prefers that title's poster.
+func matchLibrary(ctx context.Context, item *movies.JellyfinItem, movieService *movies.Service, tvService *tv.Service, resolve func(*movies.JellyfinItem) string) {
+	if item.IMDbID == "" {
+		item.IMDbID = resolve(item)
+	}
 	var id string
 	var title metadata.Title
 	if item.MediaType == "movie" {

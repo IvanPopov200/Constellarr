@@ -2,7 +2,6 @@ package movies
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +24,8 @@ const (
 )
 
 var watchlistIMDbPattern = regexp.MustCompile(`\btt\d{7,12}\b`)
+
+var errJellyfinNotFound = errors.New("Jellyfin returned HTTP status 404")
 
 func (s *Service) notifyImport(ctx context.Context, cfg Config, movie Movie, paths []string) {
 	if cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != "" {
@@ -71,10 +72,10 @@ func jellyfinCheck(ctx context.Context, cfg Config) error {
 	return jellyfinRequest(ctx, cfg, http.MethodGet, "/System/Info", nil, nil)
 }
 
-// JellyfinLink returns the Jellyfin web page of the item ("Movie" or "Series") sharing a provider ID, or "" when Jellyfin is not connected or lacks it.
+// JellyfinLink returns the public Jellyfin web page of the item ("Movie" or "Series") sharing a provider ID, or "" when Jellyfin is not connected, has no public address, or lacks it.
 func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs map[string]string) (string, error) {
 	cfg, err := s.Config(ctx)
-	if errors.Is(err, ErrNotFound) || (err == nil && (cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "")) {
+	if errors.Is(err, ErrNotFound) || (err == nil && (cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "" || jellyfinPublicBase(cfg) == "")) {
 		return "", nil
 	} else if err != nil {
 		return "", err
@@ -93,7 +94,7 @@ func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs m
 	for _, item := range page.Items {
 		for provider, id := range providerIDs {
 			if id != "" && item.ID != "" && strings.EqualFold(strings.TrimSpace(item.ProviderIDs[provider]), id) {
-				return jellyfinPage(cmp.Or(cfg.JellyfinPublicURL, cfg.JellyfinURL), item.ID), nil
+				return jellyfinPage(jellyfinPublicBase(cfg), item.ID), nil
 			}
 		}
 	}
@@ -134,6 +135,8 @@ func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string, q
 		return nil
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return errors.New("Jellyfin rejected the API key")
+	case resp.StatusCode == http.StatusNotFound:
+		return errJellyfinNotFound
 	default:
 		return fmt.Errorf("Jellyfin returned HTTP status %d", resp.StatusCode)
 	}
