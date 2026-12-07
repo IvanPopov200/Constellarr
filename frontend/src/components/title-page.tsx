@@ -196,7 +196,7 @@ export function TitlePage({
                 year={metadata.year}
                 card={requesting.card}
                 seasons={view?.seasons}
-                allowed={Boolean((request?.allowed || view?.seasons.some((season) => season.number > 0 && !request?.seasons?.includes(season.number))) && requestPermissions.requestsWrite)}
+                allowed={Boolean((request?.allowed || view?.seasons?.some((season) => season.number > 0 && !request?.seasons?.includes(season.number))) && requestPermissions.requestsWrite)}
                 onUpdated={(card) => (view ? extras.update((current) => ({ ...current, card: { ...current.card, ...card } })) : own.reload())}
               />
             )}

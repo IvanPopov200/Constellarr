@@ -13,7 +13,7 @@ type RequestCard = Pick<ExploreCard, 'imdbId' | 'tmdbId' | 'requestId' | 'reques
 // A requester's hero actions: where their request stands, why it was declined or failed to add, and a Request button while there is nothing open to wait for.
 // allowed is false when the title needs no request, such as a movie that already has its file. Without a TMDB ID it requests by IMDb ID.
 // A series with listed seasons asks which seasons to request, and an open season request can ask for more.
-export function RequestAction<Card extends RequestCard>({ kind, title, year, card, seasons = [], allowed = true, onUpdated }: {
+export function RequestAction<Card extends RequestCard>({ kind, title, year, card, seasons: given, allowed = true, onUpdated }: {
   kind: 'movie' | 'tv'
   title: string
   year: number
@@ -27,6 +27,7 @@ export function RequestAction<Card extends RequestCard>({ kind, title, year, car
   const badge = requestBadge(card)
   const note = requestNoteLine(card)
   const open = Boolean(badge) && card.requestStatus !== 'rejected'
+  const seasons = given ?? []
   const listed = kind === 'tv' ? seasons.filter((season) => season.number > 0) : []
   const requested = open ? (card.requestSeasons ?? []) : []
   const send = async (chosen?: number[]) => {
@@ -67,7 +68,7 @@ export function RequestAction<Card extends RequestCard>({ kind, title, year, car
 // Whole series and every listed season are separate choices: only the whole series takes in seasons that air later.
 function SeasonPicker({ title, seasons, requested, busy, onClose, onSend }: {
   title: string
-  seasons: TitleView['seasons']
+  seasons: NonNullable<TitleView['seasons']>
   requested: number[]
   busy: boolean
   onClose: () => void

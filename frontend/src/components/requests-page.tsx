@@ -102,7 +102,7 @@ export function RequestsPage() {
       return
     }
     // Interactive search for a season request opens the releases of its seasons.
-    const outcome = addOutcome(request.mediaType, approved.libraryId, mode, add.choice, request.title, request.seasons)
+    const outcome = addOutcome(request.mediaType, approved.libraryId, mode, add.choice, request.title, request.seasons ?? undefined)
     if (mode === 'pick' && approved.libraryId) window.location.assign(outcome.href)
     toast(outcome.message, { tone: 'success', action: mode === 'pick' ? undefined : { label: 'Open', run: () => window.location.assign(outcome.href) } })
   }

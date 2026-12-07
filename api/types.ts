@@ -2803,8 +2803,6 @@ export type TvSeries = {
     missing: number;
     // MonitoredSeasons are seasons approved through requests: all their episodes are monitored in addition to MonitorMode, including ones that load later.
     monitoredSeasons?: number[];
-    // AutoDownloadSeasons are approved seasons that download automatically even while AutoDownload is off.
-    autoDownloadSeasons?: number[];
 };
 
 // From tv/types.go
