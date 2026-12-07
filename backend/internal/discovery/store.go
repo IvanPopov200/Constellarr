@@ -319,14 +319,18 @@ func (s *Service) approvalsToResume(ctx context.Context, olderThan int, limit in
 	return scanRequests(rows)
 }
 
-// pendingRequests lists only requests whose title the library monitors, so unrelated older requests cannot fill the batch.
+// pendingRequests lists only requests whose title, or requested seasons, the library monitors, so unrelated older requests
+// cannot fill the batch; it mirrors covers.
 func (s *Service) pendingRequests(ctx context.Context, limit int) ([]Request, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+` FROM discovery_requests r
 		WHERE r.status = 'pending' AND (
 			(r.media_type = 'movie' AND EXISTS (SELECT 1 FROM movies m WHERE m.imdb_id = lower(r.provider_id)
 				AND m.data->>'monitored'))
 			OR (r.media_type = 'tv' AND EXISTS (SELECT 1 FROM tv_series t WHERE t.imdb_id = lower(r.provider_id)
-				AND t.data->>'monitored')))
+				AND t.data->>'monitored' AND (coalesce(t.data->>'monitorMode', 'all') IN ('all', 'missing')
+					OR r.seasons = '[]' AND coalesce(t.data->>'monitorMode', 'all') <> 'none'
+					OR r.seasons <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(r.seasons) n
+						WHERE t.data->'seasonModes'->>CAST(n.value AS text) IS NULL)))))
 		ORDER BY r.created_at LIMIT ?1`, limit)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")

@@ -190,6 +190,12 @@ func TestSeasonApprovalFulfilsOnlyCoveredRequests(t *testing.T) {
 	if got := env.monitoredSeasons(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("monitored seasons = %v; want [1]", got)
 	}
+	// A later request for the monitored season is served by the library, not credited to anyone.
+	_, later := env.ask("user-e", []int{1})
+	env.sync()
+	if got := env.request(later.ID); got.Status != discovery.StatusApproved || got.DecidedBy != "" {
+		t.Fatalf("later request for the monitored season = %+v; want approved by the library", got)
+	}
 
 	// The whole-series approval replaces the restriction and serves the season 2 request too.
 	env.approve(whole.ID, "all")
