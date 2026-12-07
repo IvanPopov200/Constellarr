@@ -166,10 +166,12 @@ Each event names a topic and carries only ids, never titles, paths, or secrets:
 An event is a hint to refetch that list or item. Services publish one after every state
 change they store, and any successful API write publishes its own topic and item, so a
 change made from one client reaches the others. A library acquisition change also publishes
-its job's `downloads` or `torrents` event, since the job's `link.import` follows it. Active
-Usenet and torrent transfers send
-`progress` at most once a second per transfer; the newest update is held until the
-second ends and is dropped once the transfer changes state.
+its job's `downloads` or `torrents` event, since the job's `link.import` follows it. A change
+to the effective transfer policy (`GET /api/v1/downloads/policy`: paused, reason, limit, or
+disk-space hold), whether from a request, a schedule window, or the disk hold, publishes one
+`downloads` event without an id. Active Usenet and torrent transfers send `progress` at most
+once a second per transfer; the newest update is held until the second ends and is dropped
+once the transfer changes state.
 
 A connection receives only the topics its account or token may read. It rechecks its
 credential every 5 seconds. When the account's roles or effective permissions changed,

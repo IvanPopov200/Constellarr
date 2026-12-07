@@ -13,6 +13,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
 )
 
@@ -316,5 +317,43 @@ func TestNewRequiresMigrations(t *testing.T) {
 	t.Cleanup(pool.Close)
 	if _, err := transferpolicy.New(context.Background(), pool); err == nil {
 		t.Fatal("New without the policy table: want a clear error")
+	}
+}
+
+// Each change to the effective policy publishes one downloads event, and a write that changes nothing publishes none.
+func TestControllerPublishesEffectiveChanges(t *testing.T) {
+	controller, _ := testController(t)
+	ctx := context.Background()
+	client := events.Subscribe()
+	t.Cleanup(client.Close)
+	changes := func() int {
+		count := 0
+		for len(client.Events) > 0 {
+			if event := <-client.Events; event.Topic == events.Downloads && event.Data == (events.Item{}) {
+				count++
+			}
+		}
+		return count
+	}
+	steps := []struct {
+		name string
+		do   func()
+		want int
+	}{
+		{"pause", func() { _, _ = controller.SetPaused(ctx, true) }, 1},
+		{"pause again", func() { _, _ = controller.SetPaused(ctx, true) }, 0},
+		{"disk hold while paused", func() { controller.Hold("waiting for disk space") }, 1},
+		{"same disk hold", func() { controller.Hold("waiting for disk space") }, 0},
+		{"resume while held", func() { _, _ = controller.SetPaused(ctx, false) }, 0},
+		{"disk hold lifts", func() { controller.Hold("") }, 1},
+		{"unchanged update", func() { _, _ = controller.Update(ctx, transferpolicy.Default()) }, 0},
+		{"pause", func() { _, _ = controller.SetPaused(ctx, true) }, 1},
+		{"resume", func() { _, _ = controller.SetPaused(ctx, false) }, 1},
+	}
+	for _, step := range steps {
+		step.do()
+		if got := changes(); got != step.want {
+			t.Fatalf("%s published %d events, want %d", step.name, got, step.want)
+		}
 	}
 }

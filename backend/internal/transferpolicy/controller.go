@@ -11,6 +11,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 var errDatabase = errors.New("transferpolicy: database operation failed")
@@ -166,6 +167,11 @@ func (c *Controller) refreshLocked(now time.Time) {
 	}
 	if eff.Paused != c.effective.Paused || eff.LimitBytesPerSecond != c.effective.LimitBytesPerSecond {
 		applyLimiter(c.limiter, eff)
+	}
+	// The first evaluation has no earlier state to report a change from; a resolved reason is never empty.
+	if c.effective.Reason != "" && (eff.Paused != c.effective.Paused || eff.Reason != c.effective.Reason ||
+		eff.LimitBytesPerSecond != c.effective.LimitBytesPerSecond || eff.Held != c.effective.Held) {
+		events.Publish(events.Downloads, "")
 	}
 	c.effective = eff
 	trimSavings(c.limiter, time.Now())
