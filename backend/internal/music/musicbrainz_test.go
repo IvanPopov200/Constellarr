@@ -144,6 +144,8 @@ func TestBrainzRateLimit(t *testing.T) {
 		writeJSONBody(t, w, `{"artists":[]}`)
 	}))
 	defer server.Close()
+	// Gates outlive tests, and a real-clock gate on a reused port sits decades past the bubble's clock.
+	brainzGates.Delete(server.Listener.Addr().String())
 	var sent []time.Time
 	synctest.Test(t, func(t *testing.T) {
 		client, err := newBrainz(server.URL, 40*time.Millisecond)
@@ -202,6 +204,8 @@ func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
 	// Fresh connections keep net/http from silently retrying the dropped one itself.
 	server.Config.SetKeepAlivesEnabled(false)
 	defer server.Close()
+	// Gates outlive tests, and a real-clock gate on a reused port sits decades past the bubble's clock.
+	brainzGates.Delete(server.Listener.Addr().String())
 	var sent []time.Time
 	synctest.Test(t, func(t *testing.T) {
 		for i := 0; i < 3; i++ {
