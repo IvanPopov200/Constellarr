@@ -387,7 +387,7 @@ func TestStoreEpisodeUpsertPreservesUserState(t *testing.T) {
 	file := movies.File{RootID: "root-a", Path: "Show/S01E01.mkv", Size: 2048, Quality: "WEB-1080p", Score: 10, ImportedAt: time.Now().UTC()}
 	created := upsertEpisode(t, ctx, store, tv.Episode{
 		ID: "ep-1", SeriesID: "series-a", IMDbID: "tt7654321", Title: "Pilot", Season: 1, Number: 1,
-		AirDate: "2020-03-01", Rating: float64Ptr(8), Monitored: true, Files: []movies.File{file},
+		AirDate: "2020-03-01", AirsAt: "2020-03-02T01:00:00Z", Rating: float64Ptr(8), Monitored: true, Files: []movies.File{file},
 		LastSearchAt: &lastSearch, Error: "old failure",
 	})
 	refresh := newEpisode("series-a", 1, 1)
@@ -395,12 +395,13 @@ func TestStoreEpisodeUpsertPreservesUserState(t *testing.T) {
 	refresh.IMDbID = "tt9999999"
 	refresh.Title = "Pilot (Revised)"
 	refresh.AirDate = "2020-03-02"
+	refresh.AirsAt = "2020-03-03T02:30:00Z"
 	refresh.Rating = float64Ptr(9)
 	updated := upsertEpisode(t, ctx, store, refresh)
 	if updated.ID != "ep-1" {
 		t.Fatalf("UpsertEpisode conflict ID = %q, want persisted ep-1", updated.ID)
 	}
-	if updated.IMDbID != "tt9999999" || updated.Title != "Pilot (Revised)" || updated.AirDate != "2020-03-02" ||
+	if updated.IMDbID != "tt9999999" || updated.Title != "Pilot (Revised)" || updated.AirDate != "2020-03-02" || updated.AirsAt != "2020-03-03T02:30:00Z" ||
 		updated.Rating == nil || *updated.Rating != 9 {
 		t.Fatalf("UpsertEpisode metadata = %+v; want refreshed metadata", updated)
 	}

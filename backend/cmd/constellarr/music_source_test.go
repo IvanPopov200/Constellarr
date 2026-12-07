@@ -229,14 +229,26 @@ func TestMusicSourceStatusCalendarAndAvailability(t *testing.T) {
 	if _, err := service.Store.SaveAlbum(ctx, album); err != nil {
 		t.Fatalf("save album: %v", err)
 	}
-	calendar, err := source.Calendar(ctx)
+	day, _ := time.Parse("2006-01-02", releaseDay)
+	calendar, err := source.Calendar(ctx, day, day)
 	if err != nil {
 		t.Fatalf("Calendar: %v", err)
 	}
 	if len(calendar) != 1 || calendar[0].ID != item.ID || calendar[0].Title != "Synthetic Album" ||
 		calendar[0].Artist != "Synthetic Artist" || calendar[0].ReleaseDate != releaseDay ||
-		calendar[0].Year != time.Now().UTC().Year() {
+		calendar[0].Year != day.Year() || calendar[0].Status != "wanted" || calendar[0].Poster != "/api/v1/music/albums/"+item.ID+"/cover" {
 		t.Fatalf("calendar = %+v", calendar)
+	}
+	// The requested range decides, so an album released long ago appears in its own window and not in today's.
+	album.ReleaseDate = "2001-05-04"
+	if _, err := service.Store.SaveAlbum(ctx, album); err != nil {
+		t.Fatalf("save album: %v", err)
+	}
+	if old, err := source.Calendar(ctx, time.Date(2001, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2001, 5, 31, 0, 0, 0, 0, time.UTC)); err != nil || len(old) != 1 {
+		t.Fatalf("May 2001 calendar = %+v, %v; want the album", old, err)
+	}
+	if current, err := source.Calendar(ctx, day.AddDate(0, 0, -40), day); err != nil || len(current) != 0 {
+		t.Fatalf("current calendar = %+v, %v; want nothing", current, err)
 	}
 
 	// A real file under the music root flips the album and the request view to available.
@@ -288,7 +300,7 @@ func TestMusicSourceRefusesUnresolvedRecords(t *testing.T) {
 			_, err := unconfigured.Add(ctx, discovery.MusicAddInput{ID: fixtureAlbumMBID})
 			return err
 		},
-		"Calendar": func() error { _, err := unconfigured.Calendar(ctx); return err },
+		"Calendar": func() error { _, err := unconfigured.Calendar(ctx, time.Time{}, time.Time{}); return err },
 		"Status":   func() error { _, err := unconfigured.Status(ctx, fixtureAlbumMBID); return err },
 	} {
 		if err := call(); !errors.Is(err, discovery.ErrNotConfigured) {

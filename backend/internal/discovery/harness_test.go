@@ -294,7 +294,7 @@ func (m *stubMusic) Add(_ context.Context, input discovery.MusicAddInput) (disco
 	return item, nil
 }
 
-func (m *stubMusic) Calendar(context.Context) ([]discovery.MusicRelease, error) {
+func (m *stubMusic) Calendar(context.Context, time.Time, time.Time) ([]discovery.MusicRelease, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]discovery.MusicRelease{}, m.releases...), nil

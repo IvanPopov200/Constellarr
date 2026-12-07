@@ -1,6 +1,9 @@
 package discovery
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // musicSyncer is the optional hook a music library uses to run its monitor pass after an approval.
 type musicSyncer interface {
@@ -11,7 +14,7 @@ type musicSyncer interface {
 type MusicLibrary interface {
 	Search(ctx context.Context, query string, limit int) ([]MusicItem, error)
 	Add(ctx context.Context, input MusicAddInput) (MusicItem, error)
-	Calendar(ctx context.Context) ([]MusicRelease, error)
+	Calendar(ctx context.Context, from, to time.Time) ([]MusicRelease, error)
 	Status(ctx context.Context, id string) (MusicItem, error)
 }
 
@@ -36,6 +39,8 @@ type MusicRelease struct {
 	ReleaseDate string `json:"releaseDate"`
 	Year        int    `json:"year"`
 	Poster      string `json:"poster"`
+	Status      string `json:"status"`
+	Error       string `json:"error"`
 }
 
 type MusicAddInput struct {

@@ -743,7 +743,7 @@ func (s *Service) tvStoreEpisodes(ctx context.Context, series Series, existing m
 	for _, item := range episodes {
 		stored, err := s.Store.UpsertEpisode(ctx, Episode{
 			SeriesID: series.ID, IMDbID: item.IMDbID, Title: item.Title, TVmazeID: item.TVmazeID,
-			Season: item.Season, Number: item.Number, AirDate: item.AirDate, Rating: item.Rating,
+			Season: item.Season, Number: item.Number, AirDate: item.AirDate, AirsAt: item.AirsAt, Rating: item.Rating,
 		})
 		if err != nil {
 			return err

@@ -281,7 +281,7 @@ export const musicApi = {
   discover: (query: string, page = 1, signal?: AbortSignal) =>
     request<DiscoverResult>(`/music/discover?q=${encodeURIComponent(query)}&page=${page}`, { signal }),
   wanted: (signal?: AbortSignal) => requestArray<Album>('/music/wanted', { signal }),
-  calendar: (signal?: AbortSignal) => requestArray<{ id: string; albumId: string; artistId: string; title: string; artistName: string; releaseDate: string; type: string }>('/music/calendar', { signal }),
+  calendar: (signal?: AbortSignal) => requestArray<{ id: string; albumId: string; artistId: string; title: string; artistName: string; releaseDate: string; type: string; status: string; error?: string }>('/music/calendar', { signal }),
   history: (signal?: AbortSignal) => requestArray<HistoryEntry>('/music/history', { signal }),
   scan: (rootId: string, signal?: AbortSignal) =>
     requestArray<Candidate>('/music/scan', { method: 'POST', body: { rootId }, signal }),

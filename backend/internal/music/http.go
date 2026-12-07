@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
@@ -189,7 +190,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 		respond(w, http.StatusOK, albums, err)
 	})
 	mux.HandleFunc("GET /api/v1/music/calendar", func(w http.ResponseWriter, r *http.Request) {
-		entries, err := s.Calendar(r.Context())
+		now := time.Now().UTC()
+		entries, err := s.Calendar(r.Context(), now.AddDate(0, 0, -30), now.AddDate(1, 0, 0))
 		respond(w, http.StatusOK, entries, err)
 	})
 	mux.HandleFunc("POST /api/v1/music/scan", bodyHandler(http.StatusOK, true, func(ctx context.Context, _ string, input struct {

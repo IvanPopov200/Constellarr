@@ -38,10 +38,10 @@ func TestTVmazeEpisodesReadLookupRedirectAndLeaveSpecialsUnnumbered(t *testing.T
 				t.Errorf("episodes requested without specials: %s", r.URL.RawQuery)
 			}
 			fmt.Fprint(w, `[
-				{"id":4952,"name":"Pilot","season":1,"number":1,"airdate":"2011-04-17","rating":{"average":8.9}},
+				{"id":4952,"name":"Pilot","season":1,"number":1,"airdate":"2011-04-17","airtime":"21:00","airstamp":"2011-04-17T21:00:00-04:00","rating":{"average":8.9}},
 				{"id":7001,"name":"Inside","season":1,"number":null,"airdate":"2011-04-20"},
 				{"id":7002,"name":"Recap","season":2,"number":null,"airdate":""},
-				{"id":4953,"name":"Next","season":2,"number":1,"airdate":"2099-01-01"},
+				{"id":4953,"name":"Next","season":2,"number":1,"airdate":"2099-01-01","airtime":"","airstamp":"2099-01-01T12:00:00+00:00"},
 				{"id":4954,"name":"Duplicate","season":2,"number":1,"airdate":"2099-01-08"}]`)
 		case "/shows/718/episodes":
 			fmt.Fprint(w, `[{"id":1,"name":"Monday","season":2024,"number":1,"airdate":"2024-01-08"}]`)
@@ -61,10 +61,10 @@ func TestTVmazeEpisodesReadLookupRedirectAndLeaveSpecialsUnnumbered(t *testing.T
 	}
 	got := []string{}
 	for _, episode := range episodes {
-		got = append(got, fmt.Sprintf("S%02dE%02d #%d %s %s rated=%v", episode.Season, episode.Number, episode.TVmazeID, episode.Title, episode.AirDate, episode.Rating != nil))
+		got = append(got, fmt.Sprintf("S%02dE%02d #%d %s %s%s rated=%v", episode.Season, episode.Number, episode.TVmazeID, episode.Title, episode.AirDate, episode.AirsAt, episode.Rating != nil))
 	}
-	// Specials stay unnumbered for the library to number stably, and IMDb ratings are never replaced by TVmaze's.
-	want := []string{"S01E01 #4952 Pilot 2011-04-17 rated=false", "S00E00 #7001 Inside 2011-04-20 rated=false", "S00E00 #7002 Recap  rated=false", "S02E01 #4953 Next 2099-01-01 rated=false"}
+	// Specials stay unnumbered for the library to number stably, IMDb ratings are never replaced by TVmaze's, and an airstamp without an airtime is no time.
+	want := []string{"S01E01 #4952 Pilot 2011-04-172011-04-18T01:00:00Z rated=false", "S00E00 #7001 Inside 2011-04-20 rated=false", "S00E00 #7002 Recap  rated=false", "S02E01 #4953 Next 2099-01-01 rated=false"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("episodes = %q, want %q", got, want)
 	}

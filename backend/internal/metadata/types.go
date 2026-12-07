@@ -28,12 +28,14 @@ type Rating struct {
 }
 
 type Episode struct {
-	IMDbID  string   `json:"imdbId"`
-	Title   string   `json:"title"`
-	Season  int      `json:"season"`
-	Number  int      `json:"number"`
-	AirDate string   `json:"airDate"`
-	Rating  *float64 `json:"rating"`
+	IMDbID  string `json:"imdbId"`
+	Title   string `json:"title"`
+	Season  int    `json:"season"`
+	Number  int    `json:"number"`
+	AirDate string `json:"airDate"`
+	// AirsAt is the UTC RFC 3339 broadcast instant, empty when the source gives no time.
+	AirsAt string   `json:"airsAt,omitempty"`
+	Rating *float64 `json:"rating"`
 	// TVmazeID identifies TVmaze episodes; its unnumbered specials arrive as season 0, number 0.
 	TVmazeID int `json:"tvmazeId,omitempty"`
 }

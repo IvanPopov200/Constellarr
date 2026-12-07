@@ -883,6 +883,7 @@ type storedEpisode struct {
 	Season       int           `json:"season"`
 	Number       int           `json:"number"`
 	AirDate      string        `json:"airDate"`
+	AirsAt       string        `json:"airsAt"`
 	Rating       *float64      `json:"rating"`
 	TVmazeID     int           `json:"tvmazeId,omitempty"`
 	Manual       bool          `json:"manual,omitempty"`
@@ -899,6 +900,7 @@ func storedEpisodeOf(episode Episode) storedEpisode {
 		Season:       episode.Season,
 		Number:       episode.Number,
 		AirDate:      episode.AirDate,
+		AirsAt:       episode.AirsAt,
 		Rating:       episode.Rating,
 		TVmazeID:     episode.TVmazeID,
 		Manual:       episode.Manual,
@@ -915,6 +917,7 @@ func normalizeEpisode(episode *Episode) {
 	episode.IMDbID = strings.TrimSpace(episode.IMDbID)
 	episode.Title = strings.TrimSpace(episode.Title)
 	episode.AirDate = strings.TrimSpace(episode.AirDate)
+	episode.AirsAt = strings.TrimSpace(episode.AirsAt)
 	episode.Files = normalizeFiles(episode.Files)
 	episode.LastSearchAt = normalizeTime(episode.LastSearchAt)
 	episode.Error = truncate(episode.Error, maxTextRunes)
@@ -942,6 +945,9 @@ func validateEpisode(episode Episode) error {
 	if episode.AirDate != "" && !validDate(episode.AirDate) {
 		return fmt.Errorf("%w: episode air date must use YYYY-MM-DD", ErrInvalid)
 	}
+	if _, err := time.Parse(time.RFC3339, episode.AirsAt); episode.AirsAt != "" && err != nil {
+		return fmt.Errorf("%w: episode air time must be an RFC 3339 instant", ErrInvalid)
+	}
 	if !validRating(episode.Rating) {
 		return fmt.Errorf("%w: episode rating must be between 0 and 10", ErrInvalid)
 	}
@@ -967,6 +973,7 @@ func scanEpisode(row rowScanner) (Episode, error) {
 	episode.IMDbID = stored.IMDbID
 	episode.Title = stored.Title
 	episode.AirDate = stored.AirDate
+	episode.AirsAt = stored.AirsAt
 	episode.Rating = stored.Rating
 	episode.TVmazeID = stored.TVmazeID
 	episode.Manual = stored.Manual
@@ -1110,7 +1117,7 @@ func mergeEpisodeMetadata(current, incoming []byte) ([]byte, error) {
 	if stored == nil {
 		stored = map[string]json.RawMessage{}
 	}
-	stored["title"], stored["airDate"] = fresh["title"], fresh["airDate"]
+	stored["title"], stored["airDate"], stored["airsAt"] = fresh["title"], fresh["airDate"], fresh["airsAt"]
 	stored["manual"] = json.RawMessage(strconv.FormatBool(string(stored["manual"]) == "true" && string(fresh["manual"]) == "true"))
 	for _, key := range []string{"imdbId", "rating", "tvmazeId"} {
 		if value := string(fresh[key]); value != "" && value != "null" && value != `""` {

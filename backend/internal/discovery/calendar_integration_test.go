@@ -2,6 +2,7 @@ package discovery_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -41,7 +42,7 @@ func calendarEnvironment(t *testing.T, withMusic bool) (*environment, time.Time)
 	}
 	if _, err := env.tv.Store.UpsertEpisode(ctx, tv.Episode{
 		SeriesID: series.ID, IMDbID: "tt3234567", Title: "Synthetic Pilot",
-		Season: 1, Number: 1, AirDate: episodeDay.Format("2006-01-02"), Monitored: true,
+		Season: 1, Number: 1, AirDate: episodeDay.Format("2006-01-02"), AirsAt: episodeDay.Add(22 * time.Hour).Format(time.RFC3339), Monitored: true,
 	}); err != nil {
 		t.Fatalf("add episode: %v", err)
 	}
@@ -129,6 +130,47 @@ func TestCalendarCombinesSourcesAndFilters(t *testing.T) {
 	bounded := decode[discovery.CalendarView](t, raw)
 	if len(bounded.Entries) != 1 || bounded.Entries[0].LibraryID != "music-far" {
 		t.Fatalf("bounded calendar = %+v", bounded.Entries)
+	}
+}
+
+func TestCalendarEntriesCarryEpisodeTimesFailuresAndTruncation(t *testing.T) {
+	env, today := calendarEnvironment(t, true)
+	day := today.AddDate(0, 0, 10).Format("2006-01-02")
+	env.music.releases = []discovery.MusicRelease{
+		{ID: "failed-album", Title: "Failed Album", ReleaseDate: day, Status: "failed", Error: "the download\nfailed verification"},
+		{ID: "recovered-album", Title: "Recovered Album", ReleaseDate: day, Status: "wanted", Error: "an old failure"},
+	}
+	status, raw := env.call(t, http.MethodGet, "/api/v1/calendar", "", callOptions{user: testUserA})
+	if status != http.StatusOK {
+		t.Fatalf("GET calendar: status %d, body %s", status, raw)
+	}
+	view := decode[discovery.CalendarView](t, raw)
+	byLibrary := map[string]discovery.CalendarEntry{}
+	for _, entry := range view.Entries {
+		byLibrary[entry.LibraryID] = entry
+	}
+	episodes, err := env.tv.Store.Episodes(context.Background(), "")
+	if err != nil || len(episodes) != 1 {
+		t.Fatalf("episodes = %+v, %v", episodes, err)
+	}
+	episode := byLibrary[episodes[0].SeriesID]
+	if episode.EpisodeID != episodes[0].ID || episode.AirsAt != today.AddDate(0, 0, 3).Add(22*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("episode entry = %+v; want its episode ID and air time", episode)
+	}
+	if failed := byLibrary["failed-album"]; failed.Status != "failed" || failed.Error != "the download failed verification" {
+		t.Fatalf("failed album = %+v; want its reason on one line", failed)
+	}
+	if recovered := byLibrary["recovered-album"]; recovered.Error != "" || view.Truncated {
+		t.Fatalf("recovered album error %q, truncated %v; want neither", recovered.Error, view.Truncated)
+	}
+
+	env.music.releases = make([]discovery.MusicRelease, 1001)
+	for i := range env.music.releases {
+		env.music.releases[i] = discovery.MusicRelease{ID: fmt.Sprintf("album-%04d", i), Title: "Album", ReleaseDate: day}
+	}
+	status, raw = env.call(t, http.MethodGet, "/api/v1/calendar?types=music", "", callOptions{user: testUserA})
+	if full := decode[discovery.CalendarView](t, raw); status != http.StatusOK || len(full.Entries) != 1000 || !full.Truncated {
+		t.Fatalf("1001 releases = status %d, %d entries, truncated %v; want 1000 and truncated", status, len(full.Entries), full.Truncated)
 	}
 }
 

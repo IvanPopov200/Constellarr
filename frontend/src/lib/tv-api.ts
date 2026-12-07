@@ -45,6 +45,7 @@ export type Episode = {
   season: number
   number: number
   airDate: string
+  airsAt?: string
   rating: number | null
   // Added by hand or by import numbering and not listed by metadata: removable, and wanted without an air date.
   manual?: boolean

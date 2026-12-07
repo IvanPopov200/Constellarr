@@ -76,7 +76,7 @@ func (s *Service) Calendar(ctx context.Context, query CalendarQuery) (CalendarVi
 		return view.Entries[i].ID < view.Entries[j].ID
 	})
 	if len(view.Entries) > maxCalendarItems {
-		view.Entries = view.Entries[:maxCalendarItems]
+		view.Entries, view.Truncated = view.Entries[:maxCalendarItems], true
 	}
 	return view, nil
 }
@@ -171,6 +171,7 @@ func (s *Service) movieCalendar(ctx context.Context, from, to time.Time) ([]Cale
 			ID: id, MediaType: MediaMovie, Source: "movies", Title: title,
 			Subtitle: movieStatusLabel(movie.Status), Date: date.Format(dateLayout), Year: movie.Metadata.Year,
 			Poster: proxiedPoster(movie.Metadata.IMDbID, movie.Metadata.Poster), LibraryID: movie.ID, Status: movie.Status, IMDbID: movie.Metadata.IMDbID,
+			Error: failure(movie.Status, movie.Error),
 		})
 	}
 	return entries, nil
@@ -225,13 +226,14 @@ func (s *Service) tvCalendar(ctx context.Context, from, to time.Time) ([]Calenda
 			Subtitle: fmt.Sprintf("S%02dE%02d %s", entry.Season, entry.Number, strings.TrimSpace(entry.Title)),
 			Date:     entry.AirDate, Poster: proxiedPoster(entry.SeriesIMDbID, entry.Poster), LibraryID: entry.SeriesID,
 			Status: entry.Status, IMDbID: entry.SeriesIMDbID, Season: entry.Season, Episode: entry.Number,
+			EpisodeID: entry.ID, AirsAt: entry.AirsAt, Error: failure(entry.Status, entry.Error),
 		})
 	}
 	return items, nil
 }
 
 func (s *Service) musicCalendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
-	releases, err := s.music.Calendar(ctx)
+	releases, err := s.music.Calendar(ctx, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the music calendar could not be loaded", ErrUpstream)
 	}
@@ -249,9 +251,18 @@ func (s *Service) musicCalendar(ctx context.Context, from, to time.Time) ([]Cale
 			ID: "music-" + release.ID, MediaType: MediaMusic, Source: "music", Title: title,
 			Subtitle: strings.TrimSpace(release.Type), Artist: strings.TrimSpace(release.Artist),
 			Date: date, Year: release.Year, Poster: release.Poster, LibraryID: release.ID,
+			Status: release.Status, Error: failure(release.Status, release.Error),
 		})
 	}
 	return items, nil
+}
+
+// failure keeps a failed entry's reason on one bounded line and drops stale reasons from entries that recovered.
+func failure(status, reason string) string {
+	if status != "failed" && status != "import-failed" {
+		return ""
+	}
+	return sanitize(reason)
 }
 
 // proxiedPoster serves IMDb-identified artwork through the server's poster cache so browsers never contact the provider.

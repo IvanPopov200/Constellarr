@@ -55,7 +55,7 @@ api.New(pool, api.Services{
   `discovery.MusicLibrary` over the real music service: `Search` uses the MusicBrainz
   discovery results, `Add` stores exactly the selected release group through
   `music.Service.AddReleaseGroup`, `Status` maps album state to request delivery, and
-  `Calendar` forwards the library release calendar. Search results report the library's
+  `Calendar` forwards the library release calendar for the requested range. Search results report the library's
   real state: an album that is catalogued but still missing files stays `wanted` (and
   requestable), while only albums with files on disk are `available`. While the hook is
   nil, music is reported as unavailable in `GET /requests` (`types`) and `GET /calendar`
@@ -127,6 +127,10 @@ follows its new library ID.
 date. Query parameters: `from` and `to` as `YYYY-MM-DD` (default today plus 180 days,
 maximum span 730 days, at most 1000 entries), `types` (`movie,tv,music`) and `sources`
 (`movies,tv,music`). Dates stay date-only; no time zone shifting is applied.
+`truncated` is true when the range held more than 1000 entries and later ones were left out.
+TV entries carry `episodeId` and, when TVmaze lists an air time, `airsAt` as an RFC 3339
+instant. Music entries carry the album `status` and its cover as `poster`. Failed entries
+carry `error`, the item's failure reason on one line.
 `GET /api/v1/calendar.ics` renders the same selection as an iCalendar feed with
 CRLF folding at 75 octets, escaped text, date-only events, and stable
 `discovery-<identity>@constellarr` UIDs.

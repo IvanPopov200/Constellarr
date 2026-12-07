@@ -67,6 +67,7 @@ type Episode struct {
 	Season       int           `json:"season"`
 	Number       int           `json:"number"`
 	AirDate      string        `json:"airDate"`
+	AirsAt       string        `json:"airsAt,omitempty"`
 	Rating       *float64      `json:"rating"`
 	TVmazeID     int           `json:"tvmazeId,omitempty"`
 	Manual       bool          `json:"manual,omitempty"` // added by hand or by explicit import numbering, until metadata lists it

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
@@ -57,11 +59,11 @@ func (m musicSource) Add(ctx context.Context, input discovery.MusicAddInput) (di
 	return itemFromAlbum(album), nil
 }
 
-func (m musicSource) Calendar(ctx context.Context) ([]discovery.MusicRelease, error) {
+func (m musicSource) Calendar(ctx context.Context, from, to time.Time) ([]discovery.MusicRelease, error) {
 	if m.service == nil {
 		return nil, discovery.ErrNotConfigured
 	}
-	entries, err := m.service.Calendar(ctx)
+	entries, err := m.service.Calendar(ctx, from, to)
 	if err != nil {
 		return nil, requestError(err)
 	}
@@ -70,6 +72,7 @@ func (m musicSource) Calendar(ctx context.Context) ([]discovery.MusicRelease, er
 		releases = append(releases, discovery.MusicRelease{
 			ID: entry.AlbumID, Album: entry.Title, Title: entry.Title, Artist: entry.ArtistName,
 			Type: entry.Type, ReleaseDate: entry.ReleaseDate, Year: yearOf(entry.ReleaseDate),
+			Poster: "/api/v1/music/albums/" + url.PathEscape(entry.AlbumID) + "/cover", Status: entry.Status, Error: entry.Error,
 		})
 	}
 	return releases, nil

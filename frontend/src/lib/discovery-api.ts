@@ -118,6 +118,9 @@ export type CalendarEntry = {
   season?: number
   episode?: number
   artist?: string
+  episodeId?: string
+  airsAt?: string
+  error?: string
 }
 
 export type CalendarView = {
@@ -125,6 +128,7 @@ export type CalendarView = {
   sources: CalendarSourceKind[] | null
   from: string
   to: string
+  truncated?: boolean
 }
 
 export type AISettingsView = {

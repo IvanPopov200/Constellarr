@@ -235,6 +235,10 @@ type CalendarEntry struct {
 	Season    int    `json:"season,omitempty"`
 	Episode   int    `json:"episode,omitempty"`
 	Artist    string `json:"artist,omitempty"`
+	EpisodeID string `json:"episodeId,omitempty"`
+	// AirsAt is an RFC 3339 instant, present only when the air time is known.
+	AirsAt string `json:"airsAt,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 type CalendarSource struct {
@@ -248,6 +252,8 @@ type CalendarView struct {
 	Sources []CalendarSource `json:"sources"`
 	From    string           `json:"from"`
 	To      string           `json:"to"`
+	// Truncated reports that the range held more than the entry limit, so later entries were left out.
+	Truncated bool `json:"truncated"`
 }
 
 type Candidate struct {

@@ -1346,14 +1346,12 @@ func (s *Service) Wanted(ctx context.Context) ([]Album, error) {
 }
 
 // Calendar lists albums with a known release date in a thirty-day window.
-func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
+// Calendar lists albums released from one day through another, inclusive.
+func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
 	albums, err := s.Albums(ctx)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	from := now.AddDate(0, 0, -30)
-	to := now.AddDate(1, 0, 0)
 	entries := make([]CalendarEntry, 0, 16)
 	for _, album := range albums {
 		date, ok := parseCalendarDate(album.ReleaseDate)
@@ -1363,6 +1361,7 @@ func (s *Service) Calendar(ctx context.Context) ([]CalendarEntry, error) {
 		entries = append(entries, CalendarEntry{
 			ID: album.ID + "@" + date.Format("2006-01-02"), AlbumID: album.ID, ArtistID: album.ArtistID,
 			Title: album.Title, ArtistName: album.ArtistName, ReleaseDate: date.Format("2006-01-02"), Type: album.Type,
+			Status: album.Status, Error: album.Error,
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ReleaseDate < entries[j].ReleaseDate })

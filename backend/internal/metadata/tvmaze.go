@@ -60,11 +60,13 @@ func NewTVmaze(baseURL string) (*TVmaze, error) {
 }
 
 type tvmazeEpisode struct {
-	ID      int    `json:"id"`
-	Name    string `json:"name"`
-	Season  int    `json:"season"`
-	Number  *int   `json:"number"`
-	Airdate string `json:"airdate"`
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Season   int    `json:"season"`
+	Number   *int   `json:"number"`
+	Airdate  string `json:"airdate"`
+	Airtime  string `json:"airtime"`
+	Airstamp string `json:"airstamp"`
 }
 
 // Episodes finds the show by IMDb ID and returns every episode; a show TVmaze does not know, or numbers by year, is a "not found" error.
@@ -118,7 +120,12 @@ func (t *TVmaze) Episodes(ctx context.Context, imdbID string) ([]Episode, error)
 		if season > 0 {
 			regular++
 		}
-		episodes = append(episodes, Episode{Title: strings.TrimSpace(item.Name), Season: season, Number: number, AirDate: parseDate(item.Airdate), TVmazeID: item.ID})
+		airsAt := ""
+		// Without an airtime TVmaze still sends a placeholder airstamp, so only a listed time counts as known.
+		if stamp, err := time.Parse(time.RFC3339, item.Airstamp); err == nil && strings.TrimSpace(item.Airtime) != "" {
+			airsAt = stamp.UTC().Format(time.RFC3339)
+		}
+		episodes = append(episodes, Episode{Title: strings.TrimSpace(item.Name), Season: season, Number: number, AirDate: parseDate(item.Airdate), AirsAt: airsAt, TVmazeID: item.ID})
 	}
 	if regular == 0 {
 		return nil, &Error{Op: "episodes", Kind: "not found", Source: "TVmaze"}

@@ -195,6 +195,8 @@ type CalendarEntry struct {
 	ArtistName  string `json:"artistName"`
 	ReleaseDate string `json:"releaseDate"`
 	Type        string `json:"type"`
+	Status      string `json:"status"`
+	Error       string `json:"error,omitempty"`
 }
 
 type Candidate struct {
