@@ -70,7 +70,7 @@ type Service struct {
 
 	runsMu sync.Mutex
 	runs   map[string]*jobRun
-	// attachMu serializes attaches with API calls that drop runs, so no drop misses an attach in flight.
+	// attachMu serializes attaches with API calls that drop or resume runs, so none misses an attach in flight.
 	attachMu sync.Mutex
 
 	intentsMu sync.Mutex
@@ -639,6 +639,9 @@ func (s *Service) pauseRun(ctx context.Context, run *jobRun) bool {
 }
 
 func (s *Service) Resume(ctx context.Context, id string) (Job, error) {
+	// An attach in flight may already have read a pause, so the resume waits for it and acts on the attached run.
+	s.attachMu.Lock()
+	defer s.attachMu.Unlock()
 	job, err := s.jobByID(ctx, s.pool, id)
 	if err != nil {
 		return Job{}, err

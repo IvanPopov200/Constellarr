@@ -142,6 +142,54 @@ func TestPauseDuringAttachIsKept(t *testing.T) {
 	}
 }
 
+// TestResumeDuringAttachIsKept covers a resume that lands after an attach has read an earlier pause but before it applies it.
+func TestResumeDuringAttachIsKept(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	torrentBytes, _, _ := processingTorrent(t, map[string]string{"movie.mkv": "payload"})
+	job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Pause(ctx, job.ID); err != nil {
+		t.Fatalf("cannot pause: %v", err)
+	}
+	// The intents lock parks the attach once its run is registered; the run's lock then parks it after it read the pause.
+	service.intentsMu.Lock()
+	attached := make(chan struct{})
+	go func() {
+		defer close(attached)
+		service.startRun(ctx, job.ID)
+	}()
+	waitParked(t, "(*Service).pausedByIntent(", nil)
+	run := service.run(job.ID)
+	run.mu.Lock()
+	service.intentsMu.Unlock()
+	waitParked(t, "(*Service).startRun(", nil)
+	resumed := make(chan error, 1)
+	go func() {
+		_, err := service.Resume(ctx, job.ID)
+		resumed <- err
+	}()
+	waitParked(t, "(*Service).Resume(", resumed)
+	run.mu.Unlock()
+	<-attached
+	if err := <-resumed; err != nil {
+		t.Fatalf("cannot resume: %v", err)
+	}
+	run.mu.Lock()
+	paused := run.paused
+	run.mu.Unlock()
+	if current := loadJob(t, service, job.ID); paused || current.Status == statusPaused {
+		t.Fatalf("the attach undid the resume: run paused %v, job %s", paused, current.Status)
+	}
+}
+
 // waitParked waits until a goroutine blocks on a mutex directly inside fn, or until done is ready.
 func waitParked(t *testing.T, fn string, done chan error) {
 	pattern := regexp.MustCompile(`\(\*Mutex\)\.Lock\(.*\)\n\t.*\n.*` + regexp.QuoteMeta(fn))
