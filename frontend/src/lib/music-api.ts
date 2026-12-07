@@ -1,231 +1,29 @@
+import type * as Types from '@api/types'
 import { request, type Job, type RequestOptions } from '@/lib/api'
 
 const basePath = '/api/v1'
 
-export type RootFolder = { id: string; path: string }
-
-export type QualityProfile = {
-  id: string
-  name: string
-  formats: string[]
-  losslessOnly: boolean
-  minBitrateKbps: number
-  minMB: number
-  maxMB: number
-  cutoff: string
-  upgrade: boolean
-}
-
-export type MusicConfig = {
-  rootFolders: RootFolder[]
-  folderTemplate: string
-  fileTemplate: string
-  importMode: string
-  ffprobePath: string
-  musicBrainzURL: string
-  musicBrainzRateMs: number
-  coverArtURL: string
-  pollMinutes: number
-  searchHours: number
-  retryFailed: boolean
-  qualityProfiles: QualityProfile[]
-  defaultProfileId: string
-  musicBrainzReady: boolean
-  ffprobeAvailable: boolean
-}
-
-export type TrackFile = {
-  rootId: string
-  path: string
-  size: number
-  format: string
-  bitrateKbps: number
-  lossless: boolean
-  score: number
-  importedAt: string
-  missing?: boolean
-}
-
-export type Track = {
-  id: string
-  musicBrainzId: string
-  disc: number
-  number: number
-  title: string
-  artist: string
-  durationMs: number
-  file?: TrackFile
-  missing?: boolean
-}
-
-export type AlbumFile = {
-  rootId: string
-  path: string
-  size: number
-  format: string
-  bitrateKbps: number
-  lossless: boolean
-  score: number
-  disc: number
-  number: number
-  trackTitle: string
-  importedAt: string
-  missing?: boolean
-}
-
-export type Album = {
-  id: string
-  artistId: string
-  artistName: string
-  musicBrainzId: string
-  title: string
-  year: number
-  releaseDate: string
-  type: string
-  monitored: boolean
-  profileId: string
-  rootId: string
-  tracks: Track[] | null
-  files: AlbumFile[] | null
-  format: string
-  score: number
-  size: number
-  coverPath: string
-  status: string
-  error: string
-  addedAt: string
-  updatedAt: string
-  lastSearchAt: string | null
-}
-
-export type Artist = {
-  id: string
-  musicBrainzId: string
-  name: string
-  sortName: string
-  disambiguation: string
-  country: string
-  type: string
-  monitored: boolean
-  monitorOption: string
-  profileId: string
-  rootId: string
-  albums?: Album[] | null
-  status: string
-  error: string
-  addedAt: string
-  updatedAt: string
-  lastSearchAt: string | null
-  lastRefreshAt: string | null
-}
-
-export type ReleaseDecision = {
-  format: string
-  bitrateKbps: number
-  lossless: boolean
-  media: string
-  score: number
-  rank: number
-  allowed: boolean
-  upgrade: boolean
-  reasons: string[] | null
-  overridable: boolean
-}
-
-export type MusicRelease = {
-  id: string
-  protocol?: string
-  source?: string
-  seeders?: number
-  title: string
-  size: number
-  published: string
-  artist: string
-  album: string
-  year: number
-  decision: ReleaseDecision
-  error?: string
-}
-
-export type HistoryEntry = {
-  id: number
-  albumId: string
-  artistId: string
-  albumTitle: string
-  artistName: string
-  type: string
-  message: string
-  createdAt: string
-}
-
-export type Candidate = {
-  path: string
-  size: number
-  artist: string
-  album: string
-  year: number
-  discs: number
-  tracks: number
-  format: string
-  bitrateKbps: number
-  matchedAlbumId?: string
-  // The library already owns this file or folder.
-  inLibrary?: boolean
-  error?: string
-}
-
-export type ArtistResult = {
-  musicBrainzId: string
-  name: string
-  sortName: string
-  disambiguation: string
-  country: string
-  type: string
-  score: number
-  inLibrary?: boolean
-}
-
-export type AlbumResult = {
-  musicBrainzId: string
-  title: string
-  artistName: string
-  artistId: string
-  year: number
-  type: string
-  score: number
-  inLibrary?: boolean
-}
-
-export type DiscoverResult = { artists: ArtistResult[] | null; albums: AlbumResult[] | null }
-
-export type MusicSyncResult = { searched: number; queued: number; imported: number; refreshed: number }
-
-export type RenameResult = { files: { from: string; to: string }[]; applied: boolean }
-
-export type MusicConnectionTests = {
-  musicBrainz: { ok: boolean; error?: string }
-  indexer: { ok: boolean; error?: string }
-  ffprobe: { ok: boolean; error?: string }
-}
-
-export type AddArtistInput = {
-  musicBrainzId?: string
-  name?: string
-  monitored: boolean
-  monitorOption: string
-  profileId: string
-  rootId: string
-}
-
-export type AddAlbumInput = {
-  artistId: string
-  musicBrainzId?: string
-  title: string
-  year?: number
-  monitored: boolean
-  profileId: string
-  rootId: string
-}
+export type RootFolder = Types.MusicRootFolder
+export type QualityProfile = Omit<Types.MusicQualityProfile, 'formats'> & { formats: string[] }
+// The client fills in the lists the server may send as null.
+export type MusicConfig = Omit<Types.MusicConfig, 'rootFolders' | 'qualityProfiles'> & { rootFolders: RootFolder[]; qualityProfiles: QualityProfile[] }
+export type TrackFile = Types.MusicTrackFile
+export type Track = Types.MusicTrack
+export type AlbumFile = Types.MusicFile
+export type Album = Types.MusicAlbum
+export type Artist = Types.MusicArtist
+export type ReleaseDecision = Types.MusicDecision
+export type MusicRelease = Types.MusicRelease
+export type HistoryEntry = Types.MusicHistory
+export type Candidate = Types.MusicCandidate
+export type ArtistResult = Types.MusicArtistResult
+export type AlbumResult = Types.MusicAlbumResult
+export type DiscoverResult = Types.MusicDiscoverResult
+export type MusicSyncResult = Types.MusicSyncResult
+export type RenameResult = Omit<Types.MusicRenameResult, 'files'> & { files: Types.MusicRenameFile[] }
+export type MusicConnectionTests = Types.MusicConnectionTests
+export type AddArtistInput = Types.MusicAddArtistInput
+export type AddAlbumInput = Types.MusicAddAlbumInput
 
 // Go nil slices serialize as null; treat them as empty lists.
 async function requestArray<T>(path: string, options: RequestOptions = {}): Promise<T[]> {
@@ -233,17 +31,23 @@ async function requestArray<T>(path: string, options: RequestOptions = {}): Prom
   return Array.isArray(result) ? result : []
 }
 
+const normalizeConfig = (config: Types.MusicConfig): MusicConfig => ({
+  ...config,
+  rootFolders: config.rootFolders ?? [],
+  qualityProfiles: (config.qualityProfiles ?? []).map((profile) => ({ ...profile, formats: profile.formats ?? [] })),
+})
+
 function albumPath(id: string, suffix = '') {
   return `/music/albums/${encodeURIComponent(id)}${suffix}`
 }
 
 export const musicApi = {
-  config: (signal?: AbortSignal) => request<MusicConfig>('/music/config', { signal }),
-  saveConfig: (config: MusicConfig) => request<MusicConfig>('/music/config', { method: 'PUT', body: config }),
+  config: (signal?: AbortSignal) => request<Types.MusicConfig>('/music/config', { signal }).then(normalizeConfig),
+  saveConfig: (config: MusicConfig) => request<Types.MusicConfig>('/music/config', { method: 'PUT', body: config }).then(normalizeConfig),
   // Applies a partial change on top of the stored configuration so edits made on other settings pages survive.
   updateConfig: async (change: (current: MusicConfig) => Partial<MusicConfig>) => {
-    const current = await request<MusicConfig>('/music/config')
-    return request<MusicConfig>('/music/config', { method: 'PUT', body: { ...current, ...change(current) } })
+    const current = normalizeConfig(await request<Types.MusicConfig>('/music/config'))
+    return request<Types.MusicConfig>('/music/config', { method: 'PUT', body: { ...current, ...change(current) } }).then(normalizeConfig)
   },
   testConfig: () => request<MusicConnectionTests>('/music/config/test', { method: 'POST', body: {} }),
 
@@ -272,7 +76,8 @@ export const musicApi = {
   grab: (id: string, releaseId: string, override = false) =>
     request<Job>(albumPath(id, '/grab'), { method: 'POST', body: { releaseId, override } }),
   refreshAlbum: (id: string) => request<Album>(albumPath(id, '/refresh'), { method: 'POST', body: {} }),
-  rename: (id: string, preview: boolean) => request<RenameResult>(albumPath(id, '/rename'), { method: 'POST', body: { preview } }),
+  rename: (id: string, preview: boolean) =>
+    request<Types.MusicRenameResult>(albumPath(id, '/rename'), { method: 'POST', body: { preview } }).then((result): RenameResult => ({ ...result, files: result.files ?? [] })),
   albumHistory: (id: string, signal?: AbortSignal) => requestArray<HistoryEntry>(albumPath(id, '/history'), { signal }),
   coverUrl: (id: string) => `${basePath}${albumPath(id, '/cover')}`,
 
@@ -281,11 +86,11 @@ export const musicApi = {
   discover: (query: string, page = 1, signal?: AbortSignal) =>
     request<DiscoverResult>(`/music/discover?q=${encodeURIComponent(query)}&page=${page}`, { signal }),
   wanted: (signal?: AbortSignal) => requestArray<Album>('/music/wanted', { signal }),
-  calendar: (signal?: AbortSignal) => requestArray<{ id: string; albumId: string; artistId: string; title: string; artistName: string; releaseDate: string; type: string; status: string; error?: string; cover?: string }>('/music/calendar', { signal }),
+  calendar: (signal?: AbortSignal) => requestArray<Types.MusicCalendarEntry>('/music/calendar', { signal }),
   history: (signal?: AbortSignal) => requestArray<HistoryEntry>('/music/history', { signal }),
   scan: (rootId: string, signal?: AbortSignal) =>
     requestArray<Candidate>('/music/scan', { method: 'POST', body: { rootId }, signal }),
-  importPath: (input: { rootId?: string; path: string; albumId?: string }) =>
+  importPath: (input: Types.MusicImportInput) =>
     request<Album>('/music/import', { method: 'POST', body: input }),
   sync: (force = false) => request<MusicSyncResult>('/music/sync', { method: 'POST', body: { force } }),
 }
