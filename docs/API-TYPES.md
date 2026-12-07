@@ -12,7 +12,7 @@ The bodies listed in `backend/internal/apitypes/main.go` and every type they ref
 `responses` for bodies the server writes, and `requests` for bodies it only reads.
 Routes, methods, query parameters, and small envelopes a handler builds on the spot, such
 as `{"jobs": [...]}`, are not part of it. Each client keeps those in its own request helpers.
-Live event payloads on the event stream are not covered either.
+On the event stream, only transfer progress is covered, as `EventsTransfer`.
 
 ## Reading the types
 
@@ -21,8 +21,20 @@ Live event payloads on the event stream are not covered either.
 - Times are RFC 3339 strings. Raw JSON values are `unknown`.
 - A list without `omitempty` can arrive as `null`, so it is typed `T[] | null`.
   Fields with `omitempty` are optional.
-- Every field of a request body is optional. A missing field means "not given", and
-  the server applies its default or keeps the stored value.
+- A request field is required when the server rejects the body without it, or when the
+  call overwrites it with an empty value if left out; `required` in the generator lists
+  these. Every other request field is optional: the server applies its default or keeps
+  the stored value. Where either of two fields will do, both are optional, and the server
+  rejects a body that has neither:
+  - `MoviesAddInput` and `TvAddInput` need `imdbId` or `metadata.imdbId`.
+  - `MusicAddArtistInput` needs `name` or `musicBrainzId`.
+  - `MigrationConnection` needs `apiKey` for most apps, and `username` and `password`
+    for NZBGet. Transmission takes both or neither.
+  - `TorrentsAddBody` takes one source: `magnet`, `torrent` (with an optional
+    `filename`), or `sourceId` with `resultId`.
+  - `TorrentsSourceBody` needs `url` unless `definitionId` names a built-in indexer.
+- A struct that embeds another through a pointer may leave all of its fields out, so it
+  becomes `Partial<Embedded>`. For example, Usenet transfers carry no torrent figures.
 - Where Go declares constants for a string field, the field is a union of their values,
   such as `DownloadsJob["status"]`. Values the server writes as plain literals stay
   `string`, and clients may narrow them.

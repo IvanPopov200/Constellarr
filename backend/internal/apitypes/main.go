@@ -43,20 +43,48 @@ var responses = map[string][]string{
 	"usenet":         {"Server"},
 }
 
-// requests names the bodies handlers only read and treat an absent field as not given, so every field is optional.
+// requests names the bodies handlers only read; their fields are optional unless listed in required.
 var requests = map[string][]string{
-	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "ExploreInput", "MusicAddInput", "RejectInput"},
+	"auth":       {"signIn"},
+	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "ExploreInput", "RejectInput"},
 	"migration":  {"Connection"},
 	"movies":     {"AddInput", "BulkInput", "ImportInput", "UpdateInput", "WatchlistInput"},
 	"music":      {"AddAlbumInput", "AddArtistInput", "AlbumMonitorInput", "ImportInput", "MonitorInput"},
 	"operations": {"alertsConfigInput"},
 	"subtitles":  {"DownloadRequest", "ExtractRequest", "SyncRequest", "TranslateRequest"},
-	"torrents":   {"sourceBody"},
+	"torrents":   {"addBody", "settingsBody", "sourceBody"},
 	"tv":         {"AddInput", "BulkInput", "GrabInput", "ImportInput", "MonitorInput"},
 }
 
-// requestParts names the structs declared inside request bodies, which are optional throughout too.
+// requestParts names the structs declared inside request bodies, which follow the same rule.
 var requestParts []string
+
+// required names the request fields a handler rejects when missing, or overwrites with a zero value when absent.
+var required = map[string][]string{
+	"AuthSignIn":                       {"name", "password"},
+	"DiscoveryCommentInput":            {"body"},
+	"DiscoveryCreateInput":             {"mediaType", "providerId", "title"},
+	"DiscoveryExploreInput":            {"mediaType", "tmdbId"},
+	"DiscoveryRejectInput":             {"reason"},
+	"MigrationConnection":              {"app", "url"},
+	"MoviesBulkInput":                  {"ids"},
+	"MoviesImportInput":                {"rootId", "path"},
+	"MusicAddAlbumInput":               {"artistId", "title"},
+	"MusicAlbumMonitorInput":           {"monitored"},
+	"MusicImportInput":                 {"path"},
+	"MusicMonitorInput":                {"monitored"},
+	"OperationsAlertsConfigInputRules": {"name", "enabled", "severity", "thresholds"},
+	"SubtitlesDownloadRequest":         {"providerId", "fileId"},
+	"SubtitlesExtractRequest":          {"streamIndex"},
+	"SubtitlesSyncRequest":             {"path", "mode"},
+	"SubtitlesTranslateRequest":        {"path", "language"},
+	"TorrentsSettingsBody":             {"listenPort", "dhtEnabled", "pexEnabled", "maxActiveJobs", "downloadLimitKBps", "uploadLimitKBps", "seedRatioLimit", "seedTimeLimitMinutes"},
+	"TorrentsSourceBody":               {"name", "enabled"},
+	"TvBulkInput":                      {"ids"},
+	"TvGrabInput":                      {"releaseId"},
+	"TvImportInput":                    {"rootId", "seriesId", "path"},
+	"TvMonitorInput":                   {"monitored"},
+}
 
 // constants narrows string fields to the string constants their package declares under the given name prefixes.
 var constants = map[string][]string{
@@ -235,6 +263,7 @@ func enums(parser *guts.GoParser) guts.MutationFunc {
 	}
 }
 
+// optionalRequests makes request fields optional unless required lists them.
 func optionalRequests(ts *guts.Typescript) {
 	names := slices.Clone(requestParts)
 	for dir, roots := range requests {
@@ -242,11 +271,18 @@ func optionalRequests(ts *guts.Typescript) {
 			names = append(names, prefix(dir)+name)
 		}
 	}
+	listed := 0
 	for _, name := range names {
 		node, _ := ts.Node(name)
-		for _, field := range node.(*bindings.Interface).Fields {
-			field.QuestionToken = true
+		iface := node.(*bindings.Interface)
+		wanted := required[iface.Name.Prefix+exported(iface.Name.Name)]
+		for _, field := range iface.Fields {
+			field.QuestionToken = !slices.Contains(wanted, field.Name)
 		}
+		listed += len(wanted)
+	}
+	if total := len(slices.Concat(slices.Collect(maps.Values(required))...)); listed != total {
+		log.Fatalf("required: %d of %d listed fields belong to no request body", total-listed, total)
 	}
 }
 

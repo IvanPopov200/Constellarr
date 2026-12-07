@@ -55,25 +55,16 @@ export type TorrentSourceInput = Types.TorrentsSourceBody
 export type TorrentSourceTest = Types.TorrentsSourceTest
 export type TorrentSettings = Types.TorrentsSettings
 
-export type TorrentSettingsUpdate = {
-  listenPort: number
-  dhtEnabled: boolean
-  pexEnabled: boolean
-  maxActiveJobs: number
-  downloadLimitKBps: number
-  uploadLimitKBps: number
-  seedRatioLimit: number
-  seedTimeLimitMinutes: number
-  privateSeedRatioLimit: number
-  privateSeedTimeLimitMinutes: number
-}
+export type TorrentSettingsUpdate = Types.TorrentsSettingsBody
 
 export type TorrentHealth = Types.TorrentsHealth
 
+type AddBody = Types.TorrentsAddBody
+// One source per request: a magnet link, a base64 .torrent file, or a Torznab search result.
 export type TorrentAddInput =
-  | { magnet: string }
-  | { torrent: string; filename?: string }
-  | { sourceId: string; resultId: string }
+  | Required<Pick<AddBody, 'magnet'>>
+  | (Required<Pick<AddBody, 'torrent'>> & Pick<AddBody, 'filename'>)
+  | Required<Pick<AddBody, 'sourceId' | 'resultId'>>
 
 export function isActiveTorrent(job: TorrentJob) {
   return (

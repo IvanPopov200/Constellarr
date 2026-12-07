@@ -132,6 +132,13 @@ export type AuthRole = {
     permissions: string[] | null;
 };
 
+// From auth/routes.go
+// signIn is the account name and password that setup, login and Jellyfin login read.
+export type AuthSignIn = {
+    name: string;
+    password: string;
+};
+
 // From auth/store.go
 // Token hides the secret, which is only returned at creation.
 export type AuthToken = {
@@ -278,15 +285,15 @@ export type DiscoveryComment = {
 
 // From discovery/types.go
 export type DiscoveryCommentInput = {
-    body?: string;
+    body: string;
 };
 
 // From discovery/types.go
 export type DiscoveryCreateInput = {
-    mediaType?: "movie" | "music" | "tv";
+    mediaType: "movie" | "music" | "tv";
     provider?: string;
-    providerId?: string;
-    title?: string;
+    providerId: string;
+    title: string;
     year?: number;
     poster?: string;
     message?: string;
@@ -373,8 +380,8 @@ export type DiscoveryExploreCard = {
 // From discovery/explore.go
 // ExploreInput adds or requests a title; an add follows the library defaults unless it names a profile, folder, or monitoring.
 export type DiscoveryExploreInput = {
-    mediaType?: "movie" | "tv";
-    tmdbId?: number;
+    mediaType: "movie" | "tv";
+    tmdbId: number;
     action?: string;
     profileId?: string;
     rootId?: string;
@@ -403,14 +410,6 @@ export type DiscoveryList = {
     types: ("movie" | "music" | "tv")[] | null;
     canApprove: boolean;
     permissions: DiscoveryPermissions;
-};
-
-// From discovery/music.go
-export type DiscoveryMusicAddInput = {
-    id?: string;
-    title?: string;
-    artist?: string;
-    year?: number;
 };
 
 // From discovery/music.go
@@ -483,7 +482,7 @@ export type DiscoveryRecommendationList = {
 
 // From discovery/types.go
 export type DiscoveryRejectInput = {
-    reason?: string;
+    reason: string;
 };
 
 // From discovery/types.go
@@ -789,8 +788,8 @@ export type MigrationAreaStatus = {
 // From migration/secrets.go
 // Connection describes one source application; credentials stay in memory for the live plan.
 export type MigrationConnection = {
-    app?: MigrationApp;
-    url?: string;
+    app: MigrationApp;
+    url: string;
     apiKey?: string;
     username?: string;
     password?: string;
@@ -1147,7 +1146,7 @@ export type MoviesAutoSearchResult = {
 
 // From movies/types.go
 export type MoviesBulkInput = {
-    ids?: string[] | null;
+    ids: string[] | null;
     monitored?: boolean | null;
     autoDownload?: boolean | null;
     profileId?: string | null;
@@ -1218,8 +1217,8 @@ export type MoviesHistory = {
 
 // From movies/types.go
 export type MoviesImportInput = {
-    rootId?: string;
-    path?: string;
+    rootId: string;
+    path: string;
     movieId?: string;
     imdbId?: string;
 };
@@ -1339,9 +1338,9 @@ export type MoviesWatchlistInput = Omit<MoviesWatchlist, "autoDownload"> & {
 
 // From music/types.go
 export type MusicAddAlbumInput = {
-    artistId?: string;
+    artistId: string;
     musicBrainzId?: string;
-    title?: string;
+    title: string;
     year?: number;
     monitored?: boolean;
     profileId?: string;
@@ -1386,7 +1385,7 @@ export type MusicAlbum = {
 
 // From music/types.go
 export type MusicAlbumMonitorInput = {
-    monitored?: boolean;
+    monitored: boolean;
     profileId?: string;
 };
 
@@ -1555,13 +1554,13 @@ export type MusicHistory = {
 // From music/types.go
 export type MusicImportInput = {
     rootId?: string;
-    path?: string;
+    path: string;
     albumId?: string;
 };
 
 // From music/types.go
 export type MusicMonitorInput = {
-    monitored?: boolean;
+    monitored: boolean;
     monitorOption?: string;
 };
 
@@ -1712,10 +1711,10 @@ export type OperationsAlertsConfigInput = {
 
 // From operations/api.go
 export type OperationsAlertsConfigInputRules = {
-    name?: string;
-    enabled?: boolean;
-    severity?: "critical" | "info" | "warning";
-    thresholds?: OperationsThresholdView;
+    name: string;
+    enabled: boolean;
+    severity: "critical" | "info" | "warning";
+    thresholds: OperationsThresholdView;
 };
 
 // From operations/api.go
@@ -2066,8 +2065,8 @@ export type SubtitlesConfig = {
 // From subtitles/types.go
 // DownloadRequest asks to download one provider result.
 export type SubtitlesDownloadRequest = {
-    providerId?: string;
-    fileId?: string;
+    providerId: string;
+    fileId: string;
     language?: string;
     forced?: boolean;
     hi?: boolean;
@@ -2077,7 +2076,7 @@ export type SubtitlesDownloadRequest = {
 // From subtitles/types.go
 // ExtractRequest describes embedded stream extraction; Forced and HI override the stream tags.
 export type SubtitlesExtractRequest = {
-    streamIndex?: number;
+    streamIndex: number;
     language?: string;
     preview?: boolean;
     forced?: boolean | null;
@@ -2277,8 +2276,8 @@ export type SubtitlesSyncConfig = {
 // From subtitles/types.go
 // SyncRequest describes an offset, frame-rate, audio, or reference synchronization.
 export type SubtitlesSyncRequest = {
-    path?: string;
-    mode?: string;
+    path: string;
+    mode: string;
     offsetSeconds?: number;
     fpsFrom?: number;
     fpsTo?: number;
@@ -2309,8 +2308,8 @@ export type SubtitlesSyncResult = {
 // From subtitles/types.go
 // TranslateRequest describes an AI translation of one sidecar.
 export type SubtitlesTranslateRequest = {
-    path?: string;
-    language?: string;
+    path: string;
+    language: string;
     sourceLanguage?: string;
     apply?: boolean;
 };
@@ -2369,6 +2368,19 @@ export type SubtitlesWanted = {
     lastAttemptAt: string | null;
     nextAttemptAt: string | null;
     error: string;
+};
+
+// From torrents/api.go
+// addBody adds a torrent from a magnet link, a base64 .torrent file, or a Torznab search result.
+export type TorrentsAddBody = {
+    magnet?: string;
+    torrent?: string;
+    filename?: string;
+    sourceId?: string;
+    resultId?: string;
+    source?: string;
+    releaseId?: string;
+    title?: string;
 };
 
 // From torrents/types.go
@@ -2540,6 +2552,21 @@ export type TorrentsSettings = {
     restartRequired?: boolean;
 };
 
+// From torrents/api.go
+export type TorrentsSettingsBody = {
+    listenPort: number;
+    dhtEnabled: boolean;
+    pexEnabled: boolean;
+    maxActiveJobs: number;
+    downloadLimitKBps: number;
+    uploadLimitKBps: number;
+    seedRatioLimit: number;
+    seedTimeLimitMinutes: number;
+    // Omitted private limits keep the stored private-tracker rule.
+    privateSeedRatioLimit?: number | null;
+    privateSeedTimeLimitMinutes?: number | null;
+};
+
 // From torrents/types.go
 export type TorrentsSource = {
     managed?: boolean;
@@ -2563,11 +2590,11 @@ export type TorrentsSource = {
 // From torrents/api.go
 export type TorrentsSourceBody = {
     definitionId?: string;
-    name?: string;
+    name: string;
     url?: string;
     apiKey?: string;
     categories?: number[] | null;
-    enabled?: boolean;
+    enabled: boolean;
     seedRatioLimit?: number | null;
     seedTimeLimitMinutes?: number | null;
     minSeeders?: number | null;
@@ -2640,7 +2667,7 @@ export type TvAddInput = {
 
 // From tv/types.go
 export type TvBulkInput = {
-    ids?: string[] | null;
+    ids: string[] | null;
     monitored?: boolean | null;
     monitorMode?: string | null;
     profileId?: string | null;
@@ -2706,7 +2733,7 @@ export type TvEpisode = {
 
 // From tv/types.go
 export type TvGrabInput = TvTarget & {
-    releaseId?: string;
+    releaseId: string;
     override?: boolean;
 };
 
@@ -2722,9 +2749,9 @@ export type TvHistory = {
 
 // From tv/types.go
 export type TvImportInput = {
-    rootId?: string;
-    path?: string;
-    seriesId?: string;
+    rootId: string;
+    path: string;
+    seriesId: string;
     season?: number;
     episodes?: number[] | null;
 };
@@ -2733,7 +2760,7 @@ export type TvImportInput = {
 export type TvMonitorInput = {
     season?: number | null;
     episodeIds?: string[] | null;
-    monitored?: boolean;
+    monitored: boolean;
 };
 
 // From tv/types.go

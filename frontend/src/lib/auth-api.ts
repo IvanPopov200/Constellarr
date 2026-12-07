@@ -21,8 +21,8 @@ export type AuthStatusResponse = {
   session: Session | null
 }
 
-export type LoginInput = { name: string; password: string }
-export type SetupInput = { name: string; password: string }
+export type LoginInput = Types.AuthSignIn
+export type SetupInput = Types.AuthSignIn
 export type PasswordChangeInput = { currentPassword: string; newPassword: string }
 
 export type UserCreateInput = { name: string; password: string; active: boolean; roles: string[] }
