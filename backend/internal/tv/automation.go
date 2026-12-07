@@ -253,7 +253,7 @@ func (s *Service) grabSearchResult(ctx context.Context, series Series, episode E
 		if len(covered) == 0 {
 			covered = []string{episode.ID}
 		}
-		if _, err := s.Grab(ctx, series.ID, GrabInput{Target: target, ReleaseID: release.ID}); err == nil {
+		if _, err := s.Grab(ctx, series.ID, GrabInput{Target: target, ReleaseID: release.ID, Automatic: true}); err == nil {
 			result.Queued++
 		} else if !errors.Is(err, ErrConflict) {
 			slog.Warn("TV grab failed", "series", series.ID, "release", release.ID, "error", err)
@@ -303,7 +303,7 @@ func (s *Service) acquireFromRSS(ctx context.Context, feed []indexer.Release, wo
 			if !ok {
 				continue
 			}
-			if _, err := s.Grab(ctx, series.series.ID, GrabInput{Target: target, ReleaseID: item.ID}); err == nil {
+			if _, err := s.Grab(ctx, series.series.ID, GrabInput{Target: target, ReleaseID: item.ID, Automatic: true}); err == nil {
 				result.Queued++
 				queued += len(item.EpisodeIDs)
 			} else if !errors.Is(err, ErrConflict) {

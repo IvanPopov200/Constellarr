@@ -1547,6 +1547,9 @@ func (s *Service) Grab(ctx context.Context, seriesID string, input GrabInput) (d
 		if err != nil {
 			return err
 		}
+		if input.Automatic && (!series.Monitored || !*series.AutoDownload) {
+			return fmt.Errorf("%w: automatic downloads are off for this series", ErrConflict)
+		}
 		profile, err := s.tvRequireProfile(ctx, series)
 		if err != nil {
 			return err

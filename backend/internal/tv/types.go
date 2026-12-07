@@ -106,6 +106,8 @@ type GrabInput struct {
 	Target
 	ReleaseID string `json:"releaseId"`
 	Override  bool   `json:"override"`
+	// Automatic grabs come from automation and stop if the series was set to manual downloads meanwhile.
+	Automatic bool `json:"-"`
 }
 
 type Acquisition struct {

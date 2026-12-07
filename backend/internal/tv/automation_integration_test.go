@@ -36,6 +36,8 @@ type tvFakeIndexer struct {
 	rssCalls  int
 	tvFeed    []tvReleaseFixture
 	rssFeed   []tvReleaseFixture
+	// rssHold, when set, runs once before the next RSS answer so a test can change state mid-pass.
+	rssHold func()
 }
 
 func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeIndexer {
@@ -60,8 +62,12 @@ func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeI
 			}
 			fake.mu.Lock()
 			fake.rssCalls++
-			items := fake.rssFeed
+			items, hold := fake.rssFeed, fake.rssHold
+			fake.rssHold = nil
 			fake.mu.Unlock()
+			if hold != nil {
+				hold()
+			}
 			writeTVFeed(w, items)
 		case "get":
 			w.Header().Set("Content-Type", "application/x-nzb")
@@ -497,5 +503,33 @@ func TestTVSearchNowWaitsForARunningPassAndSearchesOnlyThatSeries(t *testing.T) 
 	}
 	if queries := indexer.queries(); tvQueriesForEpisode(queries, 1) != 1 || tvQueriesForEpisode(queries, 2) != 0 {
 		t.Fatalf("queries = %v; want only the added series searched, once", queries)
+	}
+}
+
+func TestTVAutomationStopsGrabWhenAutomaticDownloadsTurnOffMidPass(t *testing.T) {
+	ctx := context.Background()
+	feed := []tvReleaseFixture{{title: "Big Buck Series 2012 S01E01 1080p WEB-DL-GRP", guid: "rss-a", size: 2 << 30, season: 1, episode: 1, imdb: "tt1111111"}}
+	indexer := newTVFakeIndexer(t, feed, feed)
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	env.addEpisode(t, series.ID, 1, 1)
+	off := false
+	// The pass has already chosen this series when the switch is turned off.
+	indexer.mu.Lock()
+	indexer.rssHold = func() {
+		if _, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, AutoDownload: &off, ProfileID: series.ProfileID, RootID: series.RootID}); err != nil {
+			t.Errorf("Update: %v", err)
+		}
+	}
+	indexer.mu.Unlock()
+	if result := env.sync(t, false); result.Queued != 0 {
+		t.Fatalf("sync = %+v; want no automatic grab after automatic downloads were turned off", result)
+	}
+	if acquisitions, err := env.service.Store.Acquisitions(ctx); err != nil || len(acquisitions) != 0 {
+		t.Fatalf("acquisitions = %+v, err %v; want none", acquisitions, err)
+	}
+	// Choosing the release by hand still works.
+	if _, err := env.service.Grab(ctx, series.ID, tv.GrabInput{Target: tv.Target{Season: 1, Episode: 1}, ReleaseID: "rss-a"}); err != nil {
+		t.Fatalf("manual Grab: %v", err)
 	}
 }
