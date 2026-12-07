@@ -23,7 +23,18 @@ export const torrentTopics = ['torrents']
 // A streamed progress event moves a row's figures without loading the list again.
 export const patchTorrent = (job: TorrentJob, data: StreamData): TorrentJob | null =>
   job.bytesTotal > 0
-    ? { ...job, bytesDone: Math.round((job.bytesTotal * (data.percent ?? 0)) / 100), downloadRate: data.bytesPerSecond ?? 0, etaSeconds: data.remainingSeconds ?? 0 }
+    ? {
+        ...job,
+        bytesDone: Math.round((job.bytesTotal * (data.percent ?? 0)) / 100),
+        downloadRate: data.bytesPerSecond ?? 0,
+        etaSeconds: data.remainingSeconds ?? 0,
+        uploadRate: data.uploadBytesPerSecond ?? job.uploadRate,
+        uploaded: data.uploaded ?? job.uploaded,
+        ratio: data.uploaded === undefined ? job.ratio : data.uploaded / job.bytesTotal,
+        peers: data.peers ?? job.peers,
+        seeds: data.seeds ?? job.seeds,
+        seedingElapsedSeconds: data.seedingSeconds ?? job.seedingElapsedSeconds,
+      }
     : null
 
 export type TorrentJob = {

@@ -17,6 +17,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 var discardLogger = slog.New(slog.DiscardHandler)
@@ -61,6 +62,8 @@ type jobRun struct {
 	rateAt                  time.Time
 	rateBytes, rateUploaded int64
 	downRate, upRate        float64
+	// reported holds the last streamed figures, without seeding time, so an idle seed is not reported every tick.
+	reported events.TorrentFigures
 }
 
 func (r *jobRun) snapshot() storedJob {
@@ -619,7 +622,7 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 	bytesDone := run.tor.BytesCompleted()
 	uploaded := run.uploaded(run.tor)
 	updateRates(run, bytesDone, uploaded)
-	s.reportProgress(run, bytesDone)
+	s.reportProgress(run, bytesDone, uploaded)
 	run.mu.Lock()
 	paused, completed, saved, cancelled := run.paused, run.completed, run.saved, run.cancelled
 	seeding := run.job.Status == statusSeeding

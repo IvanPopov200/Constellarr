@@ -43,6 +43,16 @@ type Transfer struct {
 	Percent          float64 `json:"percent"`
 	BytesPerSecond   int64   `json:"bytesPerSecond"`
 	RemainingSeconds int64   `json:"remainingSeconds"`
+	*TorrentFigures
+}
+
+// TorrentFigures are a torrent's swarm and upload figures; Usenet transfers leave them out.
+type TorrentFigures struct {
+	UploadBytesPerSecond int64 `json:"uploadBytesPerSecond"`
+	Uploaded             int64 `json:"uploaded"`
+	Peers                int   `json:"peers"`
+	Seeds                int   `json:"seeds"`
+	SeedingSeconds       int64 `json:"seedingSeconds"`
 }
 
 // Queue names the topic of a download job's transfer list, so library changes that move its link reach that list.

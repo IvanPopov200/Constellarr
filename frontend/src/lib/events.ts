@@ -1,6 +1,19 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 
-export type StreamData = { id?: string; topic?: string; state?: string; percent?: number; bytesPerSecond?: number; remainingSeconds?: number }
+export type StreamData = {
+  id?: string
+  topic?: string
+  state?: string
+  percent?: number
+  bytesPerSecond?: number
+  remainingSeconds?: number
+  // Torrent progress only, sent while downloading and seeding.
+  uploadBytesPerSecond?: number
+  uploaded?: number
+  peers?: number
+  seeds?: number
+  seedingSeconds?: number
+}
 type Listener = (topic: string, data: StreamData) => void
 
 const topics = ['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'progress', 'resync']

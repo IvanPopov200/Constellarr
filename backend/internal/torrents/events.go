@@ -1,22 +1,34 @@
 package torrents
 
-import "github.com/IvanPopov200/Constellarr/backend/internal/events"
+import (
+	"time"
 
-// reportProgress streams a downloading torrent's live numbers; seeding, stopped and metadata-less runs stay quiet.
-func (s *Service) reportProgress(run *jobRun, bytesDone int64) {
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
+)
+
+// reportProgress streams a torrent's live numbers; a seeding torrent reports only when its upload or swarm changed, so idle seeds stay quiet.
+func (s *Service) reportProgress(run *jobRun, bytesDone, uploaded int64) {
 	info := run.tor.Info()
+	stats := run.tor.Stats()
+	seeding := run.seedSeconds(time.Now())
 	run.mu.Lock()
-	id, status, rate := run.job.ID, run.job.Status, int64(run.downRate)
-	quiet := run.paused || run.cancelled || run.completed || status == statusSeeding || info == nil
-	run.mu.Unlock()
-	if quiet {
+	defer run.mu.Unlock()
+	if run.paused || run.cancelled || run.completed || info == nil {
 		return
 	}
-	transfer := events.Transfer{Topic: events.Torrents, ID: id, State: status, BytesPerSecond: rate}
+	figures := events.TorrentFigures{UploadBytesPerSecond: int64(run.upRate), Uploaded: uploaded,
+		Peers: stats.ActivePeers + stats.PendingPeers, Seeds: stats.ConnectedSeeders}
+	if run.job.Status == statusSeeding && figures == run.reported {
+		return
+	}
+	run.reported = figures
+	figures.SeedingSeconds = seeding
+	transfer := events.Transfer{Topic: events.Torrents, ID: run.job.ID, State: run.job.Status,
+		BytesPerSecond: int64(run.downRate), TorrentFigures: &figures}
 	if total := info.TotalLength(); total > 0 {
 		transfer.Percent = float64(bytesDone) * 100 / float64(total)
-		if rate > 0 {
-			transfer.RemainingSeconds = max(total-bytesDone, 0) / rate
+		if transfer.BytesPerSecond > 0 {
+			transfer.RemainingSeconds = max(total-bytesDone, 0) / transfer.BytesPerSecond
 		}
 	}
 	events.Report(transfer)

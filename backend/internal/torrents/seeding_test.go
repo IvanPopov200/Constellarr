@@ -2,8 +2,12 @@ package torrents
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
@@ -221,4 +225,62 @@ func TestSeedingNeverHoldsDownloadSlots(t *testing.T) {
 	waitUntil(t, 10*time.Second, "seeding and the download to both resume", func() bool {
 		return restarted.run(private.ID) != nil && restarted.run(next.ID) != nil && loadJob(t, restarted, private.ID).Status == statusSeeding
 	})
+}
+
+// TestSeedingReportsUploadProgress streams a seeding torrent's upload figures when they change, and nothing while idle.
+func TestSeedingReportsUploadProgress(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"private.mkv": "private bytes"}
+	torrentBytes, pieces, hash := processingTorrent(t, files)
+	job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: sourceFile, Private: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedPayload(t, service, job.ID, hash, pieces, files)
+	service.Start(ctx)
+	t.Cleanup(service.Close)
+	waitUntil(t, 10*time.Second, "the private torrent to seed", func() bool {
+		return loadJob(t, service, job.ID).Status == statusSeeding
+	})
+	client := events.Subscribe()
+	t.Cleanup(client.Close)
+	progress := func(wait time.Duration) []events.Transfer {
+		var reported []events.Transfer
+		deadline := time.After(wait)
+		for {
+			select {
+			case event := <-client.Events:
+				if transfer, ok := event.Data.(events.Transfer); ok && transfer.ID == job.ID {
+					reported = append(reported, transfer)
+				}
+			case <-deadline:
+				return reported
+			}
+		}
+	}
+	progress(2500 * time.Millisecond)
+	if idle := progress(2500 * time.Millisecond); len(idle) != 0 {
+		t.Fatalf("an idle seed reported progress: %+v", idle)
+	}
+
+	run := service.run(job.ID)
+	run.mu.Lock()
+	run.uploadBase += 4096
+	run.mu.Unlock()
+	reported := progress(2500 * time.Millisecond)
+	if len(reported) == 0 || reported[0].State != statusSeeding || reported[0].TorrentFigures == nil ||
+		reported[0].Uploaded < 4096 || reported[0].Percent != 100 {
+		t.Fatalf("seeding progress = %+v, want the new upload reported", reported)
+	}
+	encoded, _ := json.Marshal(reported[0])
+	for _, field := range []string{"uploadBytesPerSecond", "uploaded", "peers", "seeds", "seedingSeconds"} {
+		if !strings.Contains(string(encoded), `"`+field+`"`) {
+			t.Fatalf("progress event %s lacks %s", encoded, field)
+		}
+	}
 }
