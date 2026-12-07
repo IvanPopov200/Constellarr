@@ -15,6 +15,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -150,6 +151,10 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 func respond(w http.ResponseWriter, status int, body any, err error) {
 	if err == nil {
 		writeJSON(w, status, body)
+		return
+	}
+	if errors.Is(err, jellyfin.ErrCleartext) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": jellyfin.ErrCleartext.Error(), "code": jellyfin.CleartextCode})
 		return
 	}
 	status = http.StatusBadGateway

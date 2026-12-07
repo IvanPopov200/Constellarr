@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 )
 
 const jellyfinRowLimit = "16"
@@ -66,6 +68,9 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 	if errors.Is(err, ErrNotFound) || (err == nil && (user == "" || cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "")) {
 		return rows, nil
 	} else if err != nil {
+		return rows, err
+	}
+	if err := jellyfin.CheckCredentialURL(cfg.JellyfinURL); err != nil {
 		return rows, err
 	}
 	var problems []error

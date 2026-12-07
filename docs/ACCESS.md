@@ -59,13 +59,14 @@ tokens can still call any other route their scopes and roles allow, including
 | `GET /api/v1/auth/status` | public: `setupRequired`, `authenticated`, `user` |
 | `POST /api/v1/auth/setup` | public until the first account exists |
 | `POST /api/v1/auth/login` | public; 400 `the name or password is incorrect`, 429 when rate limited |
+| `POST /api/v1/auth/jellyfin` | public; signs in with Jellyfin credentials; 409 `jellyfin_cleartext` when Jellyfin uses plain HTTP on a public address |
 | `POST /api/v1/auth/logout` | public; clears the session cookie |
 | `POST /api/v1/auth/devices` | public; `{name, password, method, device}` with `method` `local` or `jellyfin`; same checks, errors, limiter, and audit events as the sign-in routes; returns `{user, token, id}` and sets no cookie |
 | `POST /api/v1/auth/devices/pair/start` | authenticated cookie session; returns `{code, expiresAt}`, single-use for ten minutes |
 | `POST /api/v1/auth/devices/pair` | public; `{code, device}` returns `{user, token, id}` for the account that started pairing; 400 for a used, expired, or unknown code, 429 when rate limited |
 | `DELETE /api/v1/auth/devices/current` | bearer token; revokes that token only |
-| `GET /api/v1/playback/session` | `library.read`, device token only; returns `{serverURL, userId, accessToken}` for the account's Jellyfin user |
-| `POST /api/v1/playback/session` | `library.read`, device token only; `{password}` with the person's Jellyfin password when Quick Connect is off; 400 for a wrong password, 429 when rate limited |
+| `GET /api/v1/playback/session` | `library.read`, device token only; returns `{serverURL, userId, accessToken}` for the account's Jellyfin user; 409 `jellyfin_cleartext` when Jellyfin's server or public URL uses plain HTTP on a public address |
+| `POST /api/v1/playback/session` | `library.read`, device token only; `{password}` with the person's Jellyfin password when Quick Connect is off; 400 for a wrong password, 409 `jellyfin_cleartext` for public plain HTTP, 429 when rate limited |
 | `GET /api/v1/movies/{id}/playback`, `GET /api/v1/tv/{id}/episodes/{episodeId}/playback` | `library.read`; returns `{itemId}`, 404 when Jellyfin does not have the title, 409 when Jellyfin is not connected |
 | `GET /api/v1/auth/me`, `GET /api/v1/permissions` | authenticated |
 | `PUT /api/v1/auth/password` | authenticated cookie session; revokes all sessions |
@@ -100,7 +101,7 @@ routes, `/api/v1/torrents/sources*` (renamed to `/api/v1/torrent-sources`),
 
 ## Refusals
 
-Every 403 answers `{error, code}`, and `permission_denied` also names the
+Every 403 (and 409 `jellyfin_cleartext`) answers `{error, code}`, and `permission_denied` also names the
 missing permission, so clients can explain a refusal without parsing `error`:
 
 ```json
@@ -114,6 +115,7 @@ missing permission, so clients can explain a refusal without parsing `error`:
 | `device_token_required` | Jellyfin playback is only given to a phone's device token; sign in on the phone with a password or pairing code |
 | `account_disabled` | the Constellarr account is disabled |
 | `jellyfin_user_disabled` | Jellyfin refused the user as disabled |
+| `jellyfin_cleartext` | (409) the configured Jellyfin URL (or public URL for playback) uses unencrypted HTTP on a public address; configure HTTPS in Settings → Connections |
 | `builtin_role` | built-in roles cannot be changed or deleted |
 | `admin_required` | only administrators may browse server folders |
 | `host_not_allowed`, `cross_site_request`, `origin_not_allowed` | the request's host, `Sec-Fetch-Site`, or `Origin` was refused |
@@ -238,8 +240,15 @@ issued it: after the Jellyfin connection moves to another server, the old token
 is ended there and the next session obtains one from the new server. Only device
 tokens receive it: a browser session gets 403, and so does a manually created API
 token. The session answers 409 with a reason when Jellyfin is not connected, has no
-public URL, or the account has no linked Jellyfin user, and 502 when Jellyfin
-cannot be reached.
+public URL, or the account has no linked Jellyfin user, 409 with
+`code: "jellyfin_cleartext"` when Jellyfin's server or public URL uses plain
+HTTP on a public address, and 502 when Jellyfin cannot be reached. Constellarr
+never sends a Jellyfin password, user token, or API key over plain `http://` to
+a public address: `https://` is always allowed, while plain `http://` is
+allowed only for private IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+`127.0.0.0/8`, `100.64.0.0/10`), private IPv6 (`::1`, `fc00::/7`, `fe80::/10`,
+and IPv4-mapped private IPv6), `localhost`/`*.localhost`, `*.local`, `*.ts.net`,
+and single-label local/Docker hostnames such as `jellyfin`.
 
 The token comes from one of three places:
 

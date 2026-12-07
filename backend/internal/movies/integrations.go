@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
 
@@ -76,6 +77,9 @@ func (s *Service) RefreshJellyfin(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if err := jellyfinRefresh(ctx, cfg); err != nil {
+		if errors.Is(err, jellyfin.ErrCleartext) {
+			return false, err
+		}
 		return false, errors.New(sanitizeMessage(cfg, err.Error()))
 	}
 	return true, nil
@@ -143,6 +147,9 @@ func (s *Store) indexJellyfin(ctx context.Context, cfg Config) error {
 		query := url.Values{"Recursive": {"true"}, "IncludeItemTypes": {"Movie,Series,Episode"}, "Fields": {"ProviderIds"}, "SortBy": {"DateCreated,SortName"},
 			"EnableImages": {"false"}, "EnableUserData": {"false"}, "StartIndex": {strconv.Itoa(start)}, "Limit": {strconv.Itoa(jellyfinPageSize)}}
 		if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Items", query, &page); err != nil {
+			if errors.Is(err, jellyfin.ErrCleartext) {
+				return err
+			}
 			return errors.New(sanitizeMessage(cfg, err.Error()))
 		}
 		for _, item := range page.Items {
@@ -266,6 +273,9 @@ func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs m
 }
 
 func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string, query url.Values, out any) error {
+	if err := jellyfin.CheckCredentialURL(cfg.JellyfinURL); err != nil {
+		return err
+	}
 	requestCtx, cancel := context.WithTimeout(ctx, providerTimeout)
 	defer cancel()
 	target, err := url.Parse(joinURLPath(cfg.JellyfinURL, endpoint))

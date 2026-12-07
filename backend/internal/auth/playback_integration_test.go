@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -331,5 +332,139 @@ func TestRevocationNeverHoldsUpShutdown(t *testing.T) {
 	}
 	if rows() != 3 {
 		t.Fatal("a logout cut short by shutdown is not the one attempt an old server gets")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	fakeURL, err := url.Parse(fake.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serverAddr, publicAddr atomic.Value
+	serverAddr.Store(fake.URL)
+	publicAddr.Store(fake.URL)
+
+	base := http.DefaultTransport
+	var outboundCalls atomic.Int32
+	var reroute atomic.Bool
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		outboundCalls.Add(1)
+		if reroute.Load() {
+			cloned := r.Clone(r.Context())
+			cloned.URL.Scheme = fakeURL.Scheme
+			cloned.URL.Host = fakeURL.Host
+			return base.RoundTrip(cloned)
+		}
+		return base.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = base })
+
+	e, admin, _, phone := playbackEnv(t, auth.WithJellyfin(func(context.Context) (string, string, string, error) {
+		return serverAddr.Load().(string), jellyfinKey, publicAddr.Load().(string), nil
+	}))
+	// Obtain a saved token while Jellyfin is on loopback so the saved-token path is exercised too.
+	e.playback(t, phone, "", http.StatusOK)
+	unlinked := e.createUser(t, admin, "alice", "alice-lantern-42", []string{"viewer"})
+	_, unlinkedPhone := e.device(t, e.deviceSignIn(t, "local", "alice", "alice-lantern-42"))
+	e.check(t, admin, http.MethodPost, "/api/v1/users/"+unlinked.ID+"/jellyfin", http.StatusOK)
+	bob := e.createUser(t, admin, "bob", "bob-lantern-42", []string{"viewer"})
+
+	// Switch to public plain HTTP and turn Quick Connect off; every credential-bearing endpoint must refuse before any outbound call.
+	fake.mu.Lock()
+	fake.quickOff = true
+	fake.mu.Unlock()
+	serverAddr.Store("http://jellyfin.example.com:8096")
+	publicAddr.Store("https://media.example.com")
+	outboundCalls.Store(0)
+
+	if got := e.playback(t, phone, "", http.StatusConflict); got.Code != "jellyfin_cleartext" || got.AccessToken != "" || got.PasswordRequired {
+		t.Fatalf("GET playback with saved token on public HTTP = %+v", got)
+	}
+	if got := e.playback(t, unlinkedPhone, "", http.StatusConflict); got.Code != "jellyfin_cleartext" || got.PasswordRequired {
+		t.Fatalf("GET playback without token and Quick Connect off on public HTTP = %+v", got)
+	}
+	if got := e.playback(t, phone, "jf-dave", http.StatusConflict); got.Code != "jellyfin_cleartext" || got.AccessToken != "" {
+		t.Fatalf("POST playback password on public HTTP = %+v", got)
+	}
+	if rec := e.jellyfinLogin(t, "alice", "jf-alice"); rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/v1/auth/jellyfin on public HTTP = %d %s", rec.Code, rec.Body.String())
+	} else if body := decode[playbackResponse](t, rec); body.Code != "jellyfin_cleartext" {
+		t.Fatalf("POST /api/v1/auth/jellyfin code = %+v", body)
+	}
+	if rec := e.deviceSignIn(t, "jellyfin", "alice", "jf-alice"); rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/v1/auth/devices jellyfin on public HTTP = %d %s", rec.Code, rec.Body.String())
+	} else if body := decode[playbackResponse](t, rec); body.Code != "jellyfin_cleartext" {
+		t.Fatalf("POST /api/v1/auth/devices jellyfin code = %+v", body)
+	}
+	if rec := e.do(t, http.MethodPost, "/api/v1/users/"+bob.ID+"/jellyfin", nil, admin); rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/v1/users/{id}/jellyfin on public HTTP = %d %s", rec.Code, rec.Body.String())
+	} else if body := decode[playbackResponse](t, rec); body.Code != "jellyfin_cleartext" {
+		t.Fatalf("POST /api/v1/users/{id}/jellyfin code = %+v", body)
+	}
+	if status := e.syncJellyfin(t, admin); !strings.Contains(status.Error, "unencrypted HTTP") {
+		t.Fatalf("syncJellyfin on public HTTP must explain refusal, got %+v", status)
+	}
+	if got := outboundCalls.Load(); got != 0 {
+		t.Fatalf("public plain HTTP must make zero outbound requests, made %d", got)
+	}
+
+	// A public plain HTTP publicURL must also be refused on playback even when serverURL is private.
+	serverAddr.Store(fake.URL)
+	publicAddr.Store("http://jellyfin.example.com:8096")
+	outboundCalls.Store(0)
+	if got := e.playback(t, phone, "", http.StatusConflict); got.Code != "jellyfin_cleartext" || got.AccessToken != "" {
+		t.Fatalf("GET playback with public HTTP publicURL = %+v", got)
+	}
+	if got := e.playback(t, phone, "jf-dave", http.StatusConflict); got.Code != "jellyfin_cleartext" || got.AccessToken != "" {
+		t.Fatalf("POST playback with public HTTP publicURL = %+v", got)
+	}
+	if got := outboundCalls.Load(); got != 0 {
+		t.Fatalf("public HTTP publicURL must make zero outbound requests, made %d", got)
+	}
+
+	// Queued token revocation for a public plain HTTP server must drop the token without sending it.
+	outboundCalls.Store(0)
+	revoker, rows := queuedTokens(t, "http://jellyfin.example.com:8096", "cleartext-token")
+	revoker.Start(context.Background())
+	t.Cleanup(revoker.Close)
+	if !eventually(func() bool { return rows() == 0 }) {
+		t.Fatal("queued token for public plain HTTP server must be dropped")
+	}
+	if got := outboundCalls.Load(); got != 0 {
+		t.Fatalf("revoking a public HTTP token must make zero outbound requests, made %d", got)
+	}
+
+	// Public HTTPS and private HTTP addresses must continue to work normally.
+	fake.mu.Lock()
+	fake.quickOff = false
+	fake.mu.Unlock()
+	reroute.Store(true)
+	for _, addr := range []string{
+		"https://jellyfin.example.com:8920",
+		"http://10.0.0.5:8096",
+		"http://172.16.0.5:8096",
+		"http://192.168.1.5:8096",
+		"http://100.64.0.5:8096",
+		"http://[::1]:8096",
+		"http://[fc00::1]:8096",
+		"http://[fe80::1]:8096",
+		"http://localhost:8096",
+		"http://jellyfin.local:8096",
+		"http://jellyfin.tail1234.ts.net:8096",
+		"http://jellyfin:8096",
+	} {
+		serverAddr.Store(addr)
+		publicAddr.Store(addr)
+		if rec := e.jellyfinLogin(t, "alice", "jf-alice"); rec.Code != http.StatusOK {
+			t.Fatalf("POST /api/v1/auth/jellyfin with allowed %s = %d %s", addr, rec.Code, rec.Body.String())
+		}
+		if got := e.playback(t, phone, "", http.StatusOK); got.AccessToken == "" {
+			t.Fatalf("GET playback with allowed %s = %+v", addr, got)
+		}
 	}
 }

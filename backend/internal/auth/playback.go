@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	jf "github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 )
 
 var (
@@ -64,7 +66,11 @@ func (s *Service) handlePlaybackSession(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if err != nil && !errors.Is(err, errJellyfinRejected) {
-			writeError(w, http.StatusBadGateway, "Jellyfin could not be reached; try again later")
+			if errors.Is(err, jf.ErrCleartext) {
+				writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
+			} else {
+				writeError(w, http.StatusBadGateway, "Jellyfin could not be reached; try again later")
+			}
 			return
 		}
 		if _, err := s.pool.Exec(ctx, `DELETE FROM auth_jellyfin_tokens WHERE token = ?1`, token); err != nil {
@@ -74,6 +80,8 @@ func (s *Service) handlePlaybackSession(w http.ResponseWriter, r *http.Request) 
 	}
 	result, err := server.quickConnect(ctx, jellyfinID)
 	switch {
+	case errors.Is(err, jf.ErrCleartext):
+		writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
 	case errors.Is(err, errQuickConnectOff):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "Jellyfin Quick Connect is off; send your Jellyfin password once to connect playback", "passwordRequired": true})
 	case errors.Is(err, errJellyfinRejected), errors.Is(err, errJellyfinForbidden):
@@ -106,12 +114,18 @@ func (s *Service) handlePlaybackPassword(w http.ResponseWriter, r *http.Request)
 	}
 	var remote jellyfinUser
 	if err := server.call(ctx, http.MethodGet, "/Users/"+url.PathEscape(jellyfinID), server.key, nil, &remote); err != nil {
-		writeError(w, http.StatusBadGateway, "Jellyfin could not look up your linked user: "+jellyfinProblem(err))
+		if errors.Is(err, jf.ErrCleartext) {
+			writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
+		} else {
+			writeError(w, http.StatusBadGateway, "Jellyfin could not look up your linked user: "+jellyfinProblem(err))
+		}
 		return
 	}
 	var result jellyfinSignIn
 	err := server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": remote.Name, "Pw": input.Password}, &result)
 	switch {
+	case errors.Is(err, jf.ErrCleartext):
+		writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
 	case errors.Is(err, errJellyfinRejected), errors.Is(err, errJellyfinForbidden):
 		s.playbackLimiter.fail(principal.UserID, ip)
 		s.auditActor(r, "playback.jellyfin", principal.Name, "failure")
@@ -141,9 +155,17 @@ func (s *Service) playbackAccount(w http.ResponseWriter, r *http.Request) (jelly
 		writeError(w, http.StatusConflict, "Jellyfin is not connected; an administrator can connect it in Settings → Connections")
 		return jellyfin{}, "", "", false
 	}
+	if err := jf.CheckCredentialURL(server.url); errors.Is(err, jf.ErrCleartext) {
+		writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
+		return jellyfin{}, "", "", false
+	}
 	// Like every client-facing Jellyfin address, playback uses only the public URL.
 	if server.public == "" {
 		writeError(w, http.StatusConflict, "Jellyfin has no public URL; an administrator can set the address phones reach in Settings → Connections")
+		return jellyfin{}, "", "", false
+	}
+	if err := jf.CheckCredentialURL(server.public); errors.Is(err, jf.ErrCleartext) {
+		writeCodedError(w, http.StatusConflict, jf.CleartextCode, "Jellyfin public URL uses unencrypted HTTP on a public address; configure HTTPS in Settings → Connections")
 		return jellyfin{}, "", "", false
 	}
 	var jellyfinID, token, issuer string
@@ -310,8 +332,8 @@ func (s *Service) revokeJellyfinTokens(ctx context.Context) {
 		switch {
 		case ctx.Err() != nil:
 			return
-		// A server Constellarr no longer connects to gets one attempt, so an unreachable old address never piles up.
-		case err == nil || errors.Is(err, errJellyfinRejected) || entry[1] != current.url:
+		// A server Constellarr no longer connects to (or refuses as public cleartext) is dropped without retrying.
+		case err == nil || errors.Is(err, errJellyfinRejected) || errors.Is(err, jf.ErrCleartext) || entry[1] != current.url:
 			_, _ = s.pool.Exec(ctx, `DELETE FROM auth_jellyfin_tokens WHERE token = ?1 AND user_id IS NULL`, entry[0])
 		case errors.Is(err, errJellyfinUnreachable):
 			return

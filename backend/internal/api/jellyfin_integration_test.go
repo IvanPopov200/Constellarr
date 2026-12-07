@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -171,5 +174,79 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 	}
 	if got := link("/api/v1/tv/"+series, http.StatusBadGateway); !strings.Contains(got, "rejected the API key") || strings.Contains(got, "rejected-fixture-key") {
 		t.Fatalf("a rejected key must explain the failure without leaking it, got %q", got)
+	}
+}
+
+type apiRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f apiRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
+	ctx := context.Background()
+	pool, manager, movieService, _ := movieEnvironment(t, downloads.Config{})
+	tvService, err := tv.New(ctx, pool, manager, movieService.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tvService.Close)
+	handler := api.New(pool, api.Services{Downloads: manager, Movies: movieService, TV: tvService})
+
+	add := func(path, body string) string {
+		status, raw := request(t, handler, http.MethodPost, path, body, nil)
+		var created struct{ ID string }
+		if status != http.StatusCreated || json.Unmarshal(raw, &created) != nil {
+			t.Fatalf("POST %s: %d %s", path, status, raw)
+		}
+		return created.ID
+	}
+	movie := add("/api/v1/movies", `{"imdbId":"tt1234560","metadata":{"imdbId":"tt1234560","title":"Fixture Movie","year":2020,"type":"movie"}}`)
+	series := add("/api/v1/tv", `{"imdbId":"tt1234567","metadata":{"imdbId":"tt1234567","title":"Fixture Series","year":2020,"type":"series"}}`)
+	episode := add("/api/v1/tv/"+series+"/episodes", `{"season":1,"number":1,"title":"Pilot"}`)
+
+	cfg, err := movieService.Store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "secret-jellyfin-api-key"
+	cfg.JellyfinURL, cfg.JellyfinAPIKey, cfg.JellyfinPublicURL = "http://jellyfin.example.com:8096", key, "https://media.example.com/jellyfin"
+	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	base := http.DefaultTransport
+	var outboundCalls atomic.Int32
+	http.DefaultTransport = apiRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		outboundCalls.Add(1)
+		return base.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = base })
+
+	status, raw := request(t, handler, http.MethodPost, "/api/v1/movie-config/test", "", nil)
+	var tests movies.ConnectionTests
+	if status != http.StatusOK || json.Unmarshal(raw, &tests) != nil || tests.Jellyfin.OK || !strings.Contains(tests.Jellyfin.Error, "unencrypted HTTP") || strings.Contains(tests.Jellyfin.Error, key) {
+		t.Fatalf("POST /api/v1/movie-config/test = %d %s", status, raw)
+	}
+	if _, err := movieService.RefreshJellyfin(ctx); !errors.Is(err, jellyfin.ErrCleartext) {
+		t.Fatalf("RefreshJellyfin err = %v, want ErrCleartext", err)
+	}
+	if err := movieService.Store.RefreshJellyfinIndex(ctx); !errors.Is(err, jellyfin.ErrCleartext) {
+		t.Fatalf("RefreshJellyfinIndex err = %v, want ErrCleartext", err)
+	}
+	if rows, err := movieService.Store.JellyfinRows(ctx, "jf-user"); !errors.Is(err, jellyfin.ErrCleartext) || len(rows.ContinueWatching) != 0 || len(rows.NextUp) != 0 {
+		t.Fatalf("JellyfinRows = %+v, %v, want ErrCleartext", rows, err)
+	}
+	for _, endpoint := range []string{
+		"/api/v1/movies/" + movie + "/playback",
+		"/api/v1/movies/" + movie + "/jellyfin",
+		"/api/v1/tv/" + series + "/episodes/" + episode + "/playback",
+	} {
+		code, body := request(t, handler, http.MethodGet, endpoint, "", nil)
+		var resp struct{ Code, Error string }
+		if code != http.StatusConflict || json.Unmarshal(body, &resp) != nil || resp.Code != jellyfin.CleartextCode {
+			t.Fatalf("GET %s = %d %s, want 409 %s", endpoint, code, body, jellyfin.CleartextCode)
+		}
+	}
+	if got := outboundCalls.Load(); got != 0 {
+		t.Fatalf("public plain HTTP must make zero outbound requests, made %d", got)
 	}
 }

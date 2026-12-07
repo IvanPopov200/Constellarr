@@ -499,6 +499,10 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
+func writeCodedError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]string{"error": message, "code": code})
+}
+
 // forbid gives every 403 a code clients can act on; permission_denied also names the missing permission.
 func forbid(w http.ResponseWriter, code, message, permission string) {
 	body := map[string]string{"error": message, "code": code}
@@ -518,6 +522,10 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 	}
 	if failure.status == http.StatusForbidden {
 		forbid(w, failure.code, failure.message, "")
+		return
+	}
+	if failure.code != "" {
+		writeCodedError(w, failure.status, failure.code, failure.message)
 		return
 	}
 	writeError(w, failure.status, failure.message)

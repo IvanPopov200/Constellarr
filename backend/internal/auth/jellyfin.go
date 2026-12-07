@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	jf "github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
@@ -74,8 +75,11 @@ func (s *Service) jellyfin(ctx context.Context) (jellyfin, bool) {
 	return jellyfin{address, key, strings.TrimSpace(public), jellyfinDevice}, address != "" && key != ""
 }
 
-// call sends one request; redirects are refused so passwords never leave the configured origin.
+// call sends one request; public plain HTTP and redirects are refused so credentials never leave over an untrusted hop.
 func (j jellyfin) call(ctx context.Context, method, path, token string, body, out any) error {
+	if err := jf.CheckCredentialURL(j.url); err != nil {
+		return err
+	}
 	path, query, _ := strings.Cut(path, "?")
 	endpoint, err := url.JoinPath(j.url, path)
 	if err != nil {
@@ -343,6 +347,9 @@ func (s *Service) linkJellyfin(ctx context.Context, id string) (User, error) {
 	if first == id {
 		return User{}, clientError(409, "the first administrator stays a local account", ErrForbidden)
 	}
+	if err := jf.CheckCredentialURL(server.url); errors.Is(err, jf.ErrCleartext) {
+		return User{}, &apiError{status: http.StatusConflict, message: err.Error(), cause: err, code: jf.CleartextCode}
+	}
 	users, err := server.users(ctx)
 	if err != nil {
 		return User{}, clientError(502, jellyfinProblem(err), err)
@@ -423,6 +430,10 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 		writeError(w, http.StatusBadRequest, "Jellyfin sign-in is not available")
 		return User{}, false
 	}
+	if err := jf.CheckCredentialURL(server.url); errors.Is(err, jf.ErrCleartext) {
+		writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
+		return User{}, false
+	}
 	var result jellyfinSignIn
 	err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": name, "Pw": password}, &result)
 	// Constellarr keeps its own session, so the Jellyfin session ends at once.
@@ -431,6 +442,9 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 		err = errJellyfinForbidden
 	}
 	switch {
+	case errors.Is(err, jf.ErrCleartext):
+		writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
+		return User{}, false
 	case errors.Is(err, errJellyfinRejected), errors.Is(err, errJellyfinForbidden):
 		s.limiter.fail(name, ip)
 		s.recordAudit(ctx, "", name, "login.jellyfin", name, "failure")

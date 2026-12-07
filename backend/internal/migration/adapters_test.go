@@ -3,6 +3,7 @@ package migration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -565,6 +566,24 @@ func TestDiscoverJellyfinContract(t *testing.T) {
 		t.Fatalf("jellyfin plan: %+v", plan)
 	}
 }
+
+func TestDiscoverJellyfinRefusesPublicCleartextHTTP(t *testing.T) {
+	var calls atomic.Int32
+	service := &Service{
+		http:        &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) { calls.Add(1); return nil, errors.New("unexpected call") })},
+		callTimeout: time.Second,
+	}
+	if _, err := service.discoverJellyfin(context.Background(), Connection{App: AppJellyfin, URL: "http://jellyfin.example.com:8096", APIKey: "jellyfin-key"}); err == nil || !strings.Contains(err.Error(), "unencrypted HTTP") {
+		t.Fatalf("discoverJellyfin public HTTP err = %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("public plain HTTP must make zero outbound requests, made %d", calls.Load())
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // redirectFixture counts requests and optionally records the credential it received.
 type redirectFixture struct {

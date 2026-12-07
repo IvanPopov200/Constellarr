@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
 )
@@ -1141,6 +1142,9 @@ func (s *Service) transmissionCall(ctx context.Context, connection Connection, p
 }
 
 func (s *Service) discoverJellyfin(ctx context.Context, connection Connection) (*JellyfinPlan, error) {
+	if err := jellyfin.CheckCredentialURL(connection.URL); err != nil {
+		return nil, &upstreamError{app: AppJellyfin, reason: err.Error()}
+	}
 	headers := map[string]string{"X-Emby-Token": connection.APIKey}
 	var info struct {
 		Version string `json:"Version"`
