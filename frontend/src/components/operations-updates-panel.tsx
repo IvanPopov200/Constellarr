@@ -20,7 +20,7 @@ const channels: { value: UpdateChannel; label: string }[] = [
 function nativeCommands(latest: Release, arch: string) {
   const name = `constellarr-${latest.version}-linux-${arch}`
   const base = latest.url.replace('/releases/tag/', '/releases/download/')
-  return `cd "$(mktemp -d)"\ncurl -fL -O ${base}/SHA256SUMS -O ${base}/${name}.tar.gz\nsha256sum --ignore-missing -c SHA256SUMS\ntar xzf ${name}.tar.gz\nsudo ./${name}/install.sh`
+  return `cd "$(mktemp -d)" && \\\ncurl -fL -O ${base}/SHA256SUMS -O ${base}/${name}.tar.gz && \\\nawk -v f="${name}.tar.gz" '$2 == f' SHA256SUMS | sha256sum -c - && \\\ntar xzf ${name}.tar.gz && \\\nsudo ./${name}/install.sh`
 }
 
 const linkClass = 'inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline'

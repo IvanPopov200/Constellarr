@@ -357,12 +357,13 @@ Download `SHA256SUMS` and `constellarr-<version>-linux-<arch>.tar.gz` from a
 [release](https://github.com/IvanPopov200/Constellarr/releases), then run:
 
 ```sh
-sha256sum --ignore-missing -c SHA256SUMS
-tar xzf constellarr-*-linux-*.tar.gz
-sudo ./constellarr-*-linux-*/install.sh
+archive=constellarr-<version>-linux-<arch>.tar.gz
+awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
+tar xzf "$archive" &&
+sudo "./${archive%.tar.gz}/install.sh"
 ```
 
-`install.sh` installs `par2`, `ffmpeg`, Python, and ICU from apt, creates the
+`install.sh` installs `curl`, `par2`, `ffmpeg`, Python, and ICU from apt, creates the
 `constellarr` system user, and sets up a Python environment for the subtitle tools.
 It enables `constellarr.service`, which restarts on failure and starts at boot.
 Open `http://127.0.0.1:8080` to create the administrator.
@@ -375,12 +376,18 @@ Open `http://127.0.0.1:8080` to create the administrator.
 | `/srv/constellarr` | Downloads, the default library folders, and backups |
 
 Set `HTTP_ADDR=:8080` to use the web interface from other devices, then run
-`sudo systemctl restart constellarr`. Library folders elsewhere must be writable by
-the `constellarr` user. To update, create a backup in **Settings → Backups** and run
-the newer release's `install.sh` the same way; it keeps settings and data, and keeps
-the previous release in `/opt/constellarr/releases` for rollback.
-**System → Updates** shows these commands when a release is available. Logs are in
-`journalctl -u constellarr`.
+`sudo systemctl restart constellarr`. If you set `DOWNLOAD_DIR` or library folders
+outside `/srv/constellarr`, create those directories owned or writable by the
+`constellarr` user. To update, create a backup in **Settings → Backups** and run
+the newer release's `install.sh` the same way; it keeps settings and data, checks
+readiness before finishing, and keeps the previous release in
+`/opt/constellarr/releases` for rollback. To roll back manually, point
+`/opt/constellarr/current` at the previous release directory, copy its
+`constellarr.service` to `/etc/systemd/system/constellarr.service`, run
+`sudo systemctl daemon-reload && sudo systemctl restart constellarr`, and restore
+your pre-upgrade backup in `/var/lib/constellarr` if the newer release changed the
+database schema. **System → Updates** shows these commands when a release is
+available. Logs are in `journalctl -u constellarr`.
 
 ## Install with Docker
 

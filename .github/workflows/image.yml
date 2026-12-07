@@ -117,9 +117,10 @@ jobs:
           Download `SHA256SUMS` and the `constellarr-@VERSION@-linux-<arch>.tar.gz` archive for your architecture (amd64 or arm64), then run
 
           ```sh
-          sha256sum --ignore-missing -c SHA256SUMS
-          tar xzf constellarr-@VERSION@-linux-*.tar.gz
-          sudo ./constellarr-@VERSION@-linux-*/install.sh
+          archive=constellarr-@VERSION@-linux-amd64.tar.gz # or arm64
+          awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
+          tar xzf "$archive" &&
+          sudo "./${archive%.tar.gz}/install.sh"
           ```
 
           Running a newer release's `install.sh` upgrades in place and keeps settings and data.

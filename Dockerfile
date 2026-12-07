@@ -21,19 +21,21 @@ RUN stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=$INSTALL" -o /constellarr ./cmd/constellarr && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr-migrate ./cmd/constellarr-migrate
 
-FROM alpine:3.24 AS tracker-worker
-ARG TARGETARCH
+FROM alpine:3.24 AS worker-base
 RUN apk add --no-cache ca-certificates curl && \
-    case "${TARGETARCH:-$(apk --print-arch)}" in \
+    curl -fsSL --retry 3 https://codeload.github.com/Prowlarr/Prowlarr/tar.gz/b0b5774bf3bd594d0fb2dcd151495b5d034920ef -o /prowlarr-source.tar.gz && \
+    echo "85807a55f7a618486e9e06403823b572ac50fb69d580bdc5e916ff1cee2b2e88  /prowlarr-source.tar.gz" | sha256sum -c -
+
+FROM worker-base AS tracker-worker
+ARG TARGETARCH
+RUN case "${TARGETARCH:-$(apk --print-arch)}" in \
       amd64|x86_64) arch=x64; digest=7d00d1949deed6394d2aef6cb7f9e8f4a8fd4e78012b88a773e82917fd62387f ;; \
       arm64|aarch64) arch=arm64; digest=39b4c106ea0540204954f1f61570635b17c151009de679ef76a4ee1e718d3aec ;; \
       *) exit 1 ;; \
     esac && \
     curl -fsSL --retry 3 "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.linux-musl-core-${arch}.tar.gz" -o /tmp/worker.tar.gz && \
     echo "$digest  /tmp/worker.tar.gz" | sha256sum -c - && \
-    mkdir -p /worker && tar xzf /tmp/worker.tar.gz --strip-components=1 -C /worker && \
-    curl -fsSL --retry 3 https://codeload.github.com/Prowlarr/Prowlarr/tar.gz/b0b5774bf3bd594d0fb2dcd151495b5d034920ef -o /prowlarr-source.tar.gz && \
-    echo "85807a55f7a618486e9e06403823b572ac50fb69d580bdc5e916ff1cee2b2e88  /prowlarr-source.tar.gz" | sha256sum -c -
+    mkdir -p /worker && tar xzf /tmp/worker.tar.gz --strip-components=1 -C /worker
 
 FROM golang:1.27.1-bookworm AS native-backend
 WORKDIR /app/backend
@@ -53,7 +55,7 @@ ARG OMDB_PROXY_URL
 RUN echo "$VERSION" > /out/VERSION && echo "$TARGETARCH" > /out/ARCH && \
     sed -i "s|^Environment=OMDB_PROXY_URL=.*|Environment=OMDB_PROXY_URL=$OMDB_PROXY_URL|" /out/constellarr.service
 
-FROM tracker-worker AS native-worker
+FROM worker-base AS native-worker
 ARG TARGETARCH
 RUN case "${TARGETARCH:-$(apk --print-arch)}" in \
       amd64|x86_64) arch=x64; digest=e9c66fd3d2c5e94ca51e2495eb9e99ee16004dc396cac4e74905d1408fe31767 ;; \
@@ -68,7 +70,7 @@ RUN case "${TARGETARCH:-$(apk --print-arch)}" in \
 FROM scratch AS native
 COPY --from=native-backend /out/ /
 COPY --from=native-worker /native-worker /tracker-worker
-COPY --from=tracker-worker /prowlarr-source.tar.gz /third_party/prowlarr-source.tar.gz
+COPY --from=worker-base /prowlarr-source.tar.gz /third_party/prowlarr-source.tar.gz
 COPY requirements-subtitles.txt THIRD_PARTY_NOTICES.md /
 COPY third_party/licenses /third_party/licenses
 COPY third_party/source-manifest.json third_party/collect_sources.py /third_party/
