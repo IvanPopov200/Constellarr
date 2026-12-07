@@ -446,11 +446,6 @@ export function SeriesDetail({
   const seasonCount = metadata.totalSeasons && metadata.totalSeasons > 0 ? metadata.totalSeasons : seasons.filter((season) => season > 0).length
   const state = seriesStates[seriesStateKey(series)]
   const mode = monitorValue(series)
-  // A season whose every episode has a file needs no request; unloaded and incomplete seasons can be requested.
-  const complete = (season: number) => {
-    const list = episodes.filter((episode) => episode.season === season)
-    return list.length > 0 && list.every((episode) => episode.files?.some((file) => !file.missing))
-  }
   const shownHistory = historyAll ? (history ?? []) : (history ?? []).slice(0, 5)
 
   const primary = canWrite ? (
@@ -728,7 +723,7 @@ export function SeriesDetail({
 
   return (
     <>
-      <TitlePage kind="tv" id={stored.id} metadata={metadata} section="TV shows" primary={primary} request={{ allowed: true, covered: complete }} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
+      <TitlePage kind="tv" id={stored.id} metadata={metadata} section="TV shows" primary={primary} request={{ allowed: stored.total === 0 || stored.downloaded < stored.total }} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
       <ConfirmDialog
         open={removing}
         onOpenChange={(open) => {

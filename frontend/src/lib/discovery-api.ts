@@ -33,8 +33,6 @@ export type MediaRequest = {
   title: string
   year: number
   poster: string
-  // Requested seasons of a series; empty means the whole series.
-  seasons: number[] | null
   status: RequestStatus
   message: string
   decisionNote: string
@@ -294,7 +292,6 @@ export type ExploreCard = {
   requestId?: string
   requestStatus?: RequestStatus
   requestNote?: string
-  requestSeasons?: number[]
 }
 
 export type ExploreRow = { id: string; title: string; cards: ExploreCard[] }
@@ -309,10 +306,7 @@ export type ExploreAcquireInput = {
   monitored?: boolean
   monitorMode?: string
   search?: 'auto' | 'manual'
-  seasons?: number[]
 }
-
-export type TitleSeason = { number: number; name: string; episodes: number; airDate?: string }
 
 // TMDB extras for a title page; its related-title rows load separately, and rows TMDB could not fill are absent.
 // metadata and card describe the title itself for Explore title pages, which have no library entry.
@@ -327,7 +321,6 @@ export type TitleView = {
   keywords: string[]
   trailers: { key: string; name: string; type: string }[]
   people: { id: number; name: string; role: string; photo: string }[]
-  seasons: TitleSeason[] | null
   permissions: Permissions
 }
 
@@ -348,14 +341,6 @@ export async function approverOptions(signal?: AbortSignal): Promise<ApproverOpt
     movieRoots: movieConfig?.rootFolders ?? [],
     tvRoots: tvConfig?.rootFolders ?? [],
   }
-}
-
-// Season lists read as "Seasons 1, 2 and specials"; an empty list is the whole series.
-export function seasonsLabel(seasons: number[] | null | undefined) {
-  if (!seasons?.length) return 'All seasons'
-  const numbered = seasons.filter((season) => season > 0)
-  const label = numbered.length ? `${numbered.length === 1 ? 'Season' : 'Seasons'} ${numbered.join(', ')}` : ''
-  return seasons.includes(0) ? (label ? `${label} and specials` : 'Specials') : label
 }
 
 const requestBadges: Partial<Record<RequestStatus, { label: string; variant: 'success' | 'info' | 'warning' | 'neutral' }>> = {

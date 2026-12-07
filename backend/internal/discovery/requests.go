@@ -6,10 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -226,10 +223,6 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 	if err != nil {
 		return Request{}, false, err
 	}
-	seasons, err := requestSeasons(mediaType, input.Seasons)
-	if err != nil {
-		return Request{}, false, err
-	}
 	request := Request{
 		ID:         rand.Text(),
 		UserID:     actor,
@@ -239,14 +232,13 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 		Title:      title,
 		Year:       input.Year,
 		Poster:     poster,
-		Seasons:    seasons,
 		Status:     StatusPending,
 		Message:    message,
 		Delivery:   Delivery{Phase: PhaseSearching},
 	}
 	// A catalogued title without files still needs an approver to monitor and fetch it.
 	if libraryID, ok := s.libraryIdentity(ctx, mediaType, providerID); ok {
-		if _, available, err := s.deliveryState(ctx, Request{MediaType: mediaType, LibraryID: libraryID, Seasons: seasons}); err == nil && available {
+		if _, available, err := s.deliveryState(ctx, Request{MediaType: mediaType, LibraryID: libraryID}); err == nil && available {
 			request.Status = StatusAvailable
 			request.LibraryID = libraryID
 			request.Delivery = Delivery{Phase: PhaseAvailable, Available: true, Message: "Already in the library"}
@@ -257,7 +249,7 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 			// A concurrent create already owns the active request; return that record.
 			existing, reloadErr := s.activeRequest(ctx, s.pool, actor, mediaType, providerID)
 			if reloadErr == nil {
-				return s.extendRequest(ctx, actor, existing, seasons)
+				return existing, false, nil
 			}
 			return Request{}, false, fmt.Errorf("%w: this media is already requested", ErrConflict)
 		}
@@ -276,98 +268,6 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 		return Request{}, true, err
 	}
 	return saved, true, nil
-}
-
-func requestSeasons(mediaType string, seasons []int) ([]int, error) {
-	if len(seasons) > 0 && mediaType != MediaTV {
-		return nil, fmt.Errorf("%w: only series requests can name seasons", ErrInvalid)
-	}
-	normalized, err := tv.NormalizeSeasons(seasons)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrInvalid, strings.TrimPrefix(err.Error(), tv.ErrInvalid.Error()+": "))
-	}
-	return normalized, nil
-}
-
-// seasonsCovered reports whether a request for have already includes want; empty lists mean the whole series.
-func seasonsCovered(have, want []int) bool {
-	if len(have) == 0 {
-		return true
-	}
-	if len(want) == 0 {
-		return false
-	}
-	for _, season := range want {
-		if !slices.Contains(have, season) {
-			return false
-		}
-	}
-	return true
-}
-
-// extendRequest adds seasons to the series request the user already has; an approved request goes back for review.
-func (s *Service) extendRequest(ctx context.Context, actor string, existing Request, seasons []int) (Request, bool, error) {
-	if seasonsCovered(existing.Seasons, seasons) {
-		return existing, false, nil
-	}
-	merged := []int{}
-	if len(seasons) > 0 {
-		merged, _ = tv.NormalizeSeasons(append(existing.Seasons, seasons...))
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Request{}, false, errors.New("discovery: the request could not be updated")
-	}
-	defer tx.Rollback(ctx)
-	current, err := s.lockRequest(ctx, tx, existing.ID)
-	if err != nil {
-		return Request{}, false, err
-	}
-	if current.Status == StatusApproving {
-		return Request{}, false, fmt.Errorf("%w: this request is being approved; ask for more seasons once it finishes", ErrConflict)
-	}
-	raw, err := encodeJSON(merged)
-	if err != nil {
-		return Request{}, false, err
-	}
-	delivery := current.Delivery
-	if current.Status != StatusPending {
-		delivery = Delivery{Phase: PhaseSearching}
-	}
-	encoded, err := encodeJSON(delivery)
-	if err != nil {
-		return Request{}, false, err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE discovery_requests SET status = 'pending', seasons = ?2, delivery = ?3, updated_at = ?4 WHERE id = ?1`,
-		current.ID, raw, encoded, time.Now().UTC()); err != nil {
-		return Request{}, false, errors.New("discovery: the request could not be updated")
-	}
-	if err := s.addEvent(ctx, tx, current.ID, actor, "re-requested", current.Status, StatusPending, seasonsLabel(merged)); err != nil {
-		return Request{}, false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Request{}, false, errors.New("discovery: the request could not be updated")
-	}
-	updated, err := s.refresh(ctx, current.ID)
-	if err != nil {
-		return Request{}, false, err
-	}
-	s.notify(ctx, updated)
-	return updated, true, nil
-}
-
-func seasonsLabel(seasons []int) string {
-	if len(seasons) == 0 {
-		return "All seasons"
-	}
-	names := make([]string, len(seasons))
-	for index, season := range seasons {
-		names[index] = strconv.Itoa(season)
-	}
-	if len(seasons) == 1 {
-		return "Season " + names[0]
-	}
-	return "Seasons " + strings.Join(names, ", ")
 }
 
 func (s *Service) List(ctx context.Context, actor string, perms Permissions, filter ListFilter) (List, error) {

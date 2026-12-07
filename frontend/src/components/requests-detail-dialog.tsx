@@ -23,7 +23,6 @@ import {
   mediaTypeLabel,
   relativeAge,
   requestState,
-  seasonsLabel,
   sentence,
   useLive,
   type MediaRequest,
@@ -222,7 +221,6 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
             <>
               <span>{mediaTypeLabel(request.mediaType)}</span>
               {request.year > 0 && <span className="figures">{request.year}</span>}
-              {request.mediaType === 'tv' && <span>{seasonsLabel(request.seasons)}</span>}
             </>
           }
           badges={<StatusLabel state={state} className="text-[13px] font-medium" />}

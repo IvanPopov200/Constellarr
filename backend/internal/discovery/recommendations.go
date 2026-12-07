@@ -506,12 +506,8 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 		if err := s.validateEdits(ctx, item.MediaType, state); err != nil {
 			return AcceptResult{}, err
 		}
-		seasons, err := requestSeasons(item.MediaType, item.Seasons)
-		if err != nil {
-			return AcceptResult{}, err
-		}
 		libraryID, err := s.addToLibrary(ctx, Request{
-			MediaType: item.MediaType, ProviderID: item.ProviderID, Title: item.Title, Year: item.Year, Poster: item.Poster, Seasons: seasons,
+			MediaType: item.MediaType, ProviderID: item.ProviderID, Title: item.Title, Year: item.Year, Poster: item.Poster,
 		}, state)
 		if err != nil {
 			return AcceptResult{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))

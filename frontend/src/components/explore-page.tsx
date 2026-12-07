@@ -110,7 +110,6 @@ export function ExplorePage() {
         {content}
         <TMDBAttribution className="border-t border-border pt-6" />
       </div>
-      {cards.dialog}
     </>
   )
 }

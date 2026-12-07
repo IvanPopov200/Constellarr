@@ -458,7 +458,6 @@ type storedSeries struct {
 	Monitored     bool           `json:"monitored"`
 	MonitorMode   string         `json:"monitorMode"`
 	AutoDownload  *bool          `json:"autoDownload,omitempty"`
-	Seasons       []int          `json:"monitoredSeasons,omitempty"`
 	ProfileID     string         `json:"profileId"`
 	RootID        string         `json:"rootId"`
 	Tags          []string       `json:"tags"`
@@ -472,7 +471,6 @@ func storedSeriesOf(series Series) storedSeries {
 		Monitored:     series.Monitored,
 		MonitorMode:   series.MonitorMode,
 		AutoDownload:  series.AutoDownload,
-		Seasons:       series.MonitoredSeasons,
 		ProfileID:     series.ProfileID,
 		RootID:        series.RootID,
 		Tags:          series.Tags,
@@ -569,7 +567,6 @@ func scanSeries(row rowScanner) (Series, error) {
 	// Series saved before the choice existed keep downloading automatically.
 	automatic := stored.AutoDownload == nil || *stored.AutoDownload
 	series.AutoDownload = &automatic
-	series.MonitoredSeasons = append([]int{}, stored.Seasons...)
 	series.ProfileID = stored.ProfileID
 	if series.ProfileID == "" {
 		series.ProfileID = profileID
@@ -684,7 +681,6 @@ func (s *Store) Create(ctx context.Context, series Series) (Series, error) {
 var seriesPatchFields = map[string]bool{
 	"metadata": true, "monitored": true, "monitorMode": true, "profileId": true,
 	"rootId": true, "tags": true, "lastRefreshAt": true, "error": true, "autoDownload": true,
-	"monitoredSeasons": true,
 }
 
 func (s *Store) Patch(ctx context.Context, id string, fields map[string]any) (Series, error) {

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { railCard } from '@/components/home-rails'
 import { libraryHref } from '@/components/requests-media'
-import { SeasonRequestDialog } from '@/components/title-request'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PosterCard } from '@/components/ui/media'
@@ -42,16 +41,13 @@ export function cardAction(card: ExploreCard, permissions: Permissions) {
 export const cardKey = (card: ExploreCard) => `${card.mediaType}-${card.tmdbId}`
 
 // Posters for TMDB titles that add or request in place and open their library or Explore title page.
-// Requesting a series first asks for its seasons in dialog, which the caller renders once.
 export function useExploreCards(permissions: Permissions, onUpdated: (card: ExploreCard) => void) {
   const [busy, setBusy] = useState('')
-  const [picking, setPicking] = useState<ExploreCard | null>(null)
 
-  async function acquire(card: ExploreCard, action: 'add' | 'request', quiet = false, seasons?: number[]) {
+  async function acquire(card: ExploreCard, action: 'add' | 'request', quiet = false) {
     setBusy(cardKey(card))
     try {
-      onUpdated({ ...card, ...(await discoveryApi.exploreAcquire({ mediaType: card.mediaType, tmdbId: card.tmdbId, action, seasons })) })
-      setPicking(null)
+      onUpdated({ ...card, ...(await discoveryApi.exploreAcquire({ mediaType: card.mediaType, tmdbId: card.tmdbId, action })) })
       if (!quiet) toast(action === 'add' ? `Added ${card.title}; Constellarr is looking for a release.` : `Requested ${card.title}.`, { tone: 'success' })
       return true
     } catch (cause) {
@@ -77,7 +73,7 @@ export function useExploreCards(permissions: Permissions, onUpdated: (card: Expl
         meta={[card.year, mediaTypeLabel(card.mediaType)].filter(Boolean).join(' · ')}
         footer={
           action && (
-            <Button size="xs" variant="outline" busy={busy === cardKey(card)} disabled={busy !== ''} onClick={() => (action === 'request' && card.mediaType === 'tv' ? setPicking(card) : void acquire(card, action))} aria-label={`${action === 'add' ? 'Add' : 'Request'} ${card.title}`}>
+            <Button size="xs" variant="outline" busy={busy === cardKey(card)} disabled={busy !== ''} onClick={() => void acquire(card, action)} aria-label={`${action === 'add' ? 'Add' : 'Request'} ${card.title}`}>
               {action === 'add' ? 'Add' : 'Request'}
             </Button>
           )
@@ -87,16 +83,5 @@ export function useExploreCards(permissions: Permissions, onUpdated: (card: Expl
     )
   }
 
-  const dialog = picking && (
-    <SeasonRequestDialog
-      key={cardKey(picking)}
-      title={picking.title}
-      tmdbId={picking.tmdbId}
-      busy={busy === cardKey(picking)}
-      onClose={() => setPicking(null)}
-      onRequest={(seasons) => void acquire(picking, 'request', false, seasons)}
-    />
-  )
-
-  return { acquire, busy, dialog, tile }
+  return { acquire, busy, tile }
 }

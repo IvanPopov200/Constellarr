@@ -16,26 +16,17 @@ import (
 // TitleView is what TMDB adds to a title page: artwork, trailers, and people; related titles load separately.
 // Metadata and Card describe the title itself for an Explore title page that has no library entry.
 type TitleView struct {
-	TMDBID   int            `json:"tmdbId"`
-	Metadata metadata.Title `json:"metadata"`
-	Card     ExploreCard    `json:"card"`
-	Tagline  string         `json:"tagline"`
-	Logo     string         `json:"logo"`
-	Backdrop string         `json:"backdrop"`
-	Studio   string         `json:"studio"`
-	Keywords []string       `json:"keywords"`
-	Trailers []TitleVideo   `json:"trailers"`
-	People   []TitlePerson  `json:"people"`
-	// Seasons lists a series' seasons for choosing which to request.
-	Seasons     []TitleSeason `json:"seasons"`
-	Permissions Permissions   `json:"permissions"`
-}
-
-type TitleSeason struct {
-	Number   int    `json:"number"`
-	Name     string `json:"name"`
-	Episodes int    `json:"episodes"`
-	AirDate  string `json:"airDate,omitempty"`
+	TMDBID      int            `json:"tmdbId"`
+	Metadata    metadata.Title `json:"metadata"`
+	Card        ExploreCard    `json:"card"`
+	Tagline     string         `json:"tagline"`
+	Logo        string         `json:"logo"`
+	Backdrop    string         `json:"backdrop"`
+	Studio      string         `json:"studio"`
+	Keywords    []string       `json:"keywords"`
+	Trailers    []TitleVideo   `json:"trailers"`
+	People      []TitlePerson  `json:"people"`
+	Permissions Permissions    `json:"permissions"`
 }
 
 type TitleVideo struct {
@@ -82,10 +73,7 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 	view := TitleView{
 		TMDBID: details.ID, Metadata: titleMetadata(details), Card: exploreCard(details.TMDBTitle),
 		Tagline: details.Tagline, Backdrop: metadata.TMDBImageLink("w1280", details.BackdropPath),
-		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Seasons: []TitleSeason{}, Permissions: perms,
-	}
-	for _, season := range details.SeasonList {
-		view.Seasons = append(view.Seasons, TitleSeason{season.Number, season.Name, season.Episodes, season.AirDate})
+		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Permissions: perms,
 	}
 	// TMDB sometimes omits the IMDb ID; the ID the page was opened by, or a cached lookup, still links the title to the library.
 	view.Card.IMDbID = cmp.Or(details.IMDbID, opened)

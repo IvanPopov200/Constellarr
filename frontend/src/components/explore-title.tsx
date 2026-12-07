@@ -7,13 +7,13 @@ import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
-import { discoveryApi, useLive, type ExploreCard, type Permissions, type TitleSeason } from '@/lib/discovery-api'
+import { discoveryApi, useLive, type ExploreCard, type Permissions } from '@/lib/discovery-api'
 import { useEvents } from '@/lib/events'
 import { exploreTitleOf } from '@/lib/navigation'
 
 // Hero actions for a title outside the library: adders add, requesters request, and requested titles show where their request stands.
-function Acquire({ kind, title, card, seasons, permissions, onUpdated }: { kind: AddKind; title: string; card: ExploreCard; seasons: TitleSeason[] | null; permissions: Permissions; onUpdated: (card: ExploreCard) => void }) {
-  if (!permissions.libraryWrite) return <RequestAction kind={kind} title={title} card={card} seasons={seasons} allowed={permissions.requestsWrite} onUpdated={onUpdated} />
+function Acquire({ kind, title, card, permissions, onUpdated }: { kind: AddKind; title: string; card: ExploreCard; permissions: Permissions; onUpdated: (card: ExploreCard) => void }) {
+  if (!permissions.libraryWrite) return <RequestAction kind={kind} title={title} card={card} allowed={permissions.requestsWrite} onUpdated={onUpdated} />
   if (!card.imdbId) return <p className="text-[13px] text-foreground/75">TMDB does not list an IMDb ID for this title yet, so it cannot be added.</p>
   return <AddActions kind={kind} title={title} card={card} onUpdated={onUpdated} />
 }
@@ -108,7 +108,6 @@ export function ExploreTitle({ kind, id, onUpdated }: { kind: AddKind; id: numbe
           kind={kind}
           title={view.metadata.title || view.card.title}
           card={view.card}
-          seasons={view.seasons}
           permissions={view.permissions}
           onUpdated={(card) => {
             live.update((current) => ({ ...current, card }))

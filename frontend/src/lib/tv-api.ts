@@ -21,8 +21,6 @@ export type Series = {
   metadata: SeriesTitle
   monitored: boolean
   monitorMode: string
-  // Seasons the series is limited to; empty monitors every season the mode wants.
-  monitoredSeasons: number[] | null
   // Off leaves monitored episodes in Wanted until a release is chosen by hand.
   autoDownload: boolean
   profileId: string

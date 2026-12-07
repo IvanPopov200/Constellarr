@@ -76,8 +76,8 @@ export function TitlePage({
   loaded?: TitleView
   section: string
   primary: ReactNode
-  // Lets a requester ask for a library title, or the seasons covered does not mark, and follow that request.
-  request?: { allowed: boolean; covered?: (season: number) => boolean }
+  // Lets a requester follow their request for a library title, and ask for it while it is incomplete.
+  request?: { allowed: boolean }
   menu?: ReactNode
   library?: ReactNode
   tab?: TitleTab
@@ -176,8 +176,6 @@ export function TitlePage({
                 kind={kind}
                 title={title}
                 card={requesting.card}
-                seasons={requesting.seasons}
-                covered={request?.covered}
                 allowed={Boolean(request?.allowed && permissions.requestsWrite)}
                 onUpdated={(card) => extras.update((current) => ({ ...current, card }))}
               />
@@ -315,7 +313,6 @@ export function TitlePage({
         {view && <TMDBAttribution className="border-t border-border pt-6" />}
       </div>
 
-      {cards.dialog}
       {library && <div {...tabPanelProps('title', 'library', tab === 'library')}>{library}</div>}
 
       <DialogShell open={watching !== null} onClose={() => setWatching(null)} title={watching?.name ?? ''} size="lg">

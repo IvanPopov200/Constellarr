@@ -298,7 +298,7 @@ func (s *Service) movieProgress(ctx context.Context, movieID string) (string, *f
 }
 
 func (s *Service) tvDelivery(ctx context.Context, request Request) (Delivery, bool, error) {
-	series, err := s.tv.GetSeasons(ctx, request.LibraryID, request.Seasons)
+	series, err := s.tv.Get(ctx, request.LibraryID)
 	if err != nil {
 		if errors.Is(err, tv.ErrNotFound) {
 			return Delivery{Phase: PhaseRemoved, Message: "The library item was removed"}, false, nil

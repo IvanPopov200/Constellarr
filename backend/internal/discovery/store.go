@@ -18,7 +18,7 @@ type rowScanner interface {
 }
 
 const requestColumns = `id, user_id, media_type, provider, provider_id, title, year, poster, status,
-	message, decision_note, decided_by, decided_at, library_id, delivery, created_at, updated_at, seasons`
+	message, decision_note, decided_by, decided_at, library_id, delivery, created_at, updated_at`
 
 const recommendationColumns = `id, user_id, model, media_type, input, candidates, warnings,
 	accepted_at, accepted_action, accepted_id, created_at`
@@ -29,15 +29,13 @@ func isUniqueViolation(err error) bool {
 
 func scanRequest(row rowScanner) (Request, error) {
 	var request Request
-	var delivery, seasons []byte
+	var delivery []byte
 	if err := row.Scan(&request.ID, &request.UserID, &request.MediaType, &request.Provider, &request.ProviderID,
 		&request.Title, &request.Year, &request.Poster, &request.Status, &request.Message, &request.DecisionNote,
-		&request.DecidedBy, &request.DecidedAt, &request.LibraryID, &delivery, &request.CreatedAt, &request.UpdatedAt, &seasons); err != nil {
+		&request.DecidedBy, &request.DecidedAt, &request.LibraryID, &delivery, &request.CreatedAt, &request.UpdatedAt); err != nil {
 		return Request{}, err
 	}
 	request.Delivery = decodeDelivery(delivery)
-	request.Seasons = []int{}
-	_ = json.Unmarshal(seasons, &request.Seasons)
 	if request.MediaType == MediaMovie || request.MediaType == MediaTV {
 		request.Poster = proxiedPoster(request.ProviderID, request.Poster)
 	}
@@ -160,15 +158,11 @@ func (s *Service) insertRequest(ctx context.Context, q querier, request Request)
 	if err != nil {
 		return err
 	}
-	seasons, err := encodeJSON(request.Seasons)
-	if err != nil {
-		return err
-	}
 	_, err = q.Exec(ctx, `INSERT INTO discovery_requests
-		(id, user_id, media_type, provider, provider_id, title, year, poster, status, message, library_id, delivery, seasons)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+		(id, user_id, media_type, provider, provider_id, title, year, poster, status, message, library_id, delivery)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
 		request.ID, request.UserID, request.MediaType, request.Provider, request.ProviderID, request.Title,
-		request.Year, request.Poster, request.Status, request.Message, request.LibraryID, delivery, seasons)
+		request.Year, request.Poster, request.Status, request.Message, request.LibraryID, delivery)
 	return err
 }
 

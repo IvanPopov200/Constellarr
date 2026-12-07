@@ -37,21 +37,19 @@ type Series struct {
 	Monitored   bool           `json:"monitored"`
 	MonitorMode string         `json:"monitorMode"`
 	// AutoDownload lets automation search and grab monitored episodes; reads always set it, and an omitted value keeps the saved choice.
-	AutoDownload *bool `json:"autoDownload"`
-	// MonitoredSeasons limits which seasons the monitor mode applies to; empty means every season.
-	MonitoredSeasons []int      `json:"monitoredSeasons"`
-	ProfileID        string     `json:"profileId"`
-	RootID           string     `json:"rootId"`
-	Tags             []string   `json:"tags"`
-	AddedAt          time.Time  `json:"addedAt"`
-	UpdatedAt        time.Time  `json:"updatedAt"`
-	LastRefreshAt    *time.Time `json:"lastRefreshAt"`
-	Error            string     `json:"error"`
-	Episodes         []Episode  `json:"episodes,omitzero"`
-	Status           string     `json:"status"`
-	Downloaded       int        `json:"downloaded"`
-	Total            int        `json:"total"`
-	Wanted           int        `json:"wanted"`
+	AutoDownload  *bool      `json:"autoDownload"`
+	ProfileID     string     `json:"profileId"`
+	RootID        string     `json:"rootId"`
+	Tags          []string   `json:"tags"`
+	AddedAt       time.Time  `json:"addedAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	LastRefreshAt *time.Time `json:"lastRefreshAt"`
+	Error         string     `json:"error"`
+	Episodes      []Episode  `json:"episodes,omitzero"`
+	Status        string     `json:"status"`
+	Downloaded    int        `json:"downloaded"`
+	Total         int        `json:"total"`
+	Wanted        int        `json:"wanted"`
 }
 
 type Episode struct {
@@ -78,12 +76,10 @@ type AddInput struct {
 	Monitored   bool           `json:"monitored"`
 	MonitorMode string         `json:"monitorMode"`
 	// AutoDownload omitted downloads automatically, as series always did before the choice existed.
-	AutoDownload *bool `json:"autoDownload"`
-	// MonitoredSeasons limits monitoring to these seasons; empty monitors every season the mode selects.
-	MonitoredSeasons []int    `json:"monitoredSeasons"`
-	ProfileID        string   `json:"profileId"`
-	RootID           string   `json:"rootId"`
-	Tags             []string `json:"tags"`
+	AutoDownload *bool    `json:"autoDownload"`
+	ProfileID    string   `json:"profileId"`
+	RootID       string   `json:"rootId"`
+	Tags         []string `json:"tags"`
 }
 
 type BulkInput struct {

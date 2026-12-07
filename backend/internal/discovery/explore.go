@@ -3,7 +3,6 @@ package discovery
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -41,9 +40,8 @@ type ExploreCard struct {
 	Progress      *int    `json:"progress,omitempty"`
 	RequestID     string  `json:"requestId,omitempty"`
 	RequestStatus string  `json:"requestStatus,omitempty"`
-	// RequestNote is the reason a declined request gave; RequestSeasons are the seasons a series request names.
-	RequestNote    string `json:"requestNote,omitempty"`
-	RequestSeasons []int  `json:"requestSeasons,omitempty"`
+	// RequestNote is the reason a declined request gave.
+	RequestNote string `json:"requestNote,omitempty"`
 }
 
 type ExploreRow struct {
@@ -69,8 +67,6 @@ type ExploreInput struct {
 	MonitorMode string `json:"monitorMode"`
 	// Search is auto, the default, to search right after adding, or manual to leave choosing a release to the caller.
 	Search string `json:"search"`
-	// Seasons limits a series request or add to these seasons; empty means the whole series.
-	Seasons []int `json:"seasons"`
 }
 
 type exploreList struct {
@@ -277,7 +273,7 @@ func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreC
 	}
 	requests := map[string]ExploreCard{}
 	// Ordered oldest first so each title keeps the caller's latest request.
-	rows, err := s.pool.Query(ctx, `SELECT id, media_type, provider_id, status, decision_note, seasons FROM discovery_requests
+	rows, err := s.pool.Query(ctx, `SELECT id, media_type, provider_id, status, decision_note FROM discovery_requests
 		WHERE user_id = ?1 AND status <> 'cancelled' ORDER BY created_at`, actor)
 	if err == nil {
 		for rows.Next() {
@@ -297,7 +293,7 @@ func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreC
 			card.LibraryID, card.LibraryStatus, card.Progress = item.id, item.status, item.progress
 		}
 		if request, ok := requests[key]; ok && card.IMDbID != "" {
-			card.RequestID, card.RequestStatus, card.RequestNote, card.RequestSeasons = request.RequestID, request.RequestStatus, request.RequestNote, request.RequestSeasons
+			card.RequestID, card.RequestStatus, card.RequestNote = request.RequestID, request.RequestStatus, request.RequestNote
 		}
 	}
 }
@@ -325,7 +321,6 @@ func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permis
 	card.IMDbID = details.IMDbID
 	_, err = s.acquire(ctx, actor, perms, CreateInput{
 		MediaType: card.MediaType, Provider: "omdb", ProviderID: card.IMDbID, Title: card.Title, Year: card.Year, Poster: card.Poster,
-		Seasons: input.Seasons,
 	}, AcceptInput{
 		Action: input.Action, ProfileID: input.ProfileID, RootID: input.RootID, Monitored: input.Monitored,
 		MonitorMode: input.MonitorMode, Manual: input.Search == "manual",
@@ -356,7 +351,7 @@ func (s *Service) titleState(ctx context.Context, actor string, card *ExploreCar
 		}
 	}
 	var mediaType, providerID string
-	_ = scanCardRequest(s.pool.QueryRow(ctx, `SELECT id, media_type, provider_id, status, decision_note, seasons FROM discovery_requests
+	_ = scanCardRequest(s.pool.QueryRow(ctx, `SELECT id, media_type, provider_id, status, decision_note FROM discovery_requests
 		WHERE user_id = ?1 AND media_type = ?2 AND provider_id = ?3 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1`,
 		actor, card.MediaType, card.IMDbID), &mediaType, &providerID, card)
 }
@@ -364,15 +359,14 @@ func (s *Service) titleState(ctx context.Context, actor string, card *ExploreCar
 // scanCardRequest reads a caller's request onto a card; only a declined request carries its reason.
 func scanCardRequest(row rowScanner, mediaType, providerID *string, card *ExploreCard) error {
 	var id, status, note string
-	var seasons []byte
-	if err := row.Scan(&id, mediaType, providerID, &status, &note, &seasons); err != nil {
+	if err := row.Scan(&id, mediaType, providerID, &status, &note); err != nil {
 		return err
 	}
-	card.RequestID, card.RequestStatus, card.RequestNote, card.RequestSeasons = id, status, "", nil
+	card.RequestID, card.RequestStatus, card.RequestNote = id, status, ""
 	if status == StatusRejected {
 		card.RequestNote = note
 	}
-	return json.Unmarshal(seasons, &card.RequestSeasons)
+	return nil
 }
 
 // RefreshExplore renews cached lists for every region viewed since startup, resolves their IMDb IDs, and matches unmatched library titles.

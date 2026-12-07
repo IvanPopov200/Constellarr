@@ -24,7 +24,6 @@ import {
   mediaTypeLabel,
   relativeAge,
   requestState,
-  seasonsLabel,
   useLive,
   type MediaRequest,
 } from '@/lib/discovery-api'
@@ -292,7 +291,6 @@ function RequestRow({ request, requester, canApprove, running, monitored, quiet,
         </p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-muted-foreground [&>*+*]:before:mr-1.5 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">
           <MediaKind type={request.mediaType} />
-          {request.mediaType === 'tv' && <span>{seasonsLabel(request.seasons)}</span>}
           <span className="truncate">{requester}</span>
           <span>{relativeAge(request.createdAt)}</span>
         </p>

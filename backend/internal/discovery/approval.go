@@ -294,7 +294,7 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 				IMDbID: request.ProviderID, Title: request.Title, Year: request.Year,
 				Type: "series", Poster: request.Poster,
 			},
-			Monitored: state.Monitored, MonitorMode: mode, AutoDownload: &automatic, MonitoredSeasons: request.Seasons,
+			Monitored: state.Monitored, MonitorMode: mode, AutoDownload: &automatic,
 			ProfileID: state.ProfileID, RootID: state.RootID,
 		})
 		if err != nil {
@@ -304,17 +304,11 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 			return series.ID, nil
 		}
 		edit := tv.Series{Monitored: series.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID, Tags: series.Tags}
-		// Requested seasons are monitored on their own so the rest of a series already in the library keeps its monitoring.
-		if state.Monitored && len(request.Seasons) == 0 {
+		if state.Monitored {
 			edit.MonitorMode = mode
 		}
 		if _, err := s.tv.Update(ctx, series.ID, edit); err != nil {
 			return "", err
-		}
-		if state.Monitored && len(request.Seasons) > 0 {
-			if _, err := s.tv.MonitorSeasons(ctx, series.ID, request.Seasons, mode); err != nil {
-				return "", err
-			}
 		}
 		return series.ID, nil
 	case MediaMusic:
