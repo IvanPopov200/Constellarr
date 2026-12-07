@@ -108,7 +108,7 @@ func TestMusicImportKeepsConcurrentMonitorChange(t *testing.T) {
 	t.Setenv("MUSIC_TEST_FFPROBE_REAL", realFFprobe)
 
 	env := newEnv(t, nil, "Muse", "Absolution")
-	ctx := context.Background()
+	ctx := t.Context()
 	cfg := env.libraryConfig(t)
 	cfg.FFprobePath = script
 	if _, err := env.service.SetConfig(ctx, cfg); err != nil {
@@ -130,10 +130,14 @@ func TestMusicImportKeepsConcurrentMonitorChange(t *testing.T) {
 	source := filepath.Join(env.dir, "gated-import")
 	writeTrackFile(t, filepath.Join(source, "01 - Intro.flac"), 1)
 	imported := make(chan error, 1)
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		_, err := env.service.Import(ctx, music.ImportInput{AlbumID: album.ID, Path: source})
 		imported <- err
 	}()
+	// The cancelled context stops a stalled probe; wait for it before the pipes and database close.
+	t.Cleanup(func() { <-finished })
 	signalled := make(chan error, 1)
 	go func() {
 		_, err := entered.Read(make([]byte, 1))
