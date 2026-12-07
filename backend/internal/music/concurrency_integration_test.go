@@ -127,6 +127,19 @@ func TestMusicImportKeepsConcurrentMonitorChange(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = release.Close() })
 
+	signalled := make(chan error, 1)
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		_, err := entered.Read(make([]byte, 1))
+		signalled <- err
+	}()
+	// Where the pipe blocks (macOS), a reader still waiting at cleanup is woken before the pipe closes.
+	t.Cleanup(func() {
+		_, _ = entered.Write([]byte{0})
+		<-readDone
+	})
+
 	source := filepath.Join(env.dir, "gated-import")
 	writeTrackFile(t, filepath.Join(source, "01 - Intro.flac"), 1)
 	imported := make(chan error, 1)
@@ -138,11 +151,6 @@ func TestMusicImportKeepsConcurrentMonitorChange(t *testing.T) {
 	}()
 	// The cancelled context stops a stalled probe; wait for it before the pipes and database close.
 	t.Cleanup(func() { <-finished })
-	signalled := make(chan error, 1)
-	go func() {
-		_, err := entered.Read(make([]byte, 1))
-		signalled <- err
-	}()
 
 	// The helper signals from the pipe, so the import is provably paused before the edit.
 	select {

@@ -1007,8 +1007,9 @@ func (s *fakeNNTP) serve(conn net.Conn) {
 			if delay > 0 {
 				time.Sleep(delay)
 			}
-			if id == s.last {
-				s.servedOrder(others)
+			// Dropping the connection fails the download, so part 1 can never reach the wire before the others.
+			if id == s.last && len(s.servedOrder(others)) < others {
+				return
 			}
 			article, ok := s.article(id)
 			if !ok {
