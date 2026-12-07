@@ -263,7 +263,7 @@ func failure(status, reason string) string {
 	if status != "failed" && status != "import-failed" {
 		return ""
 	}
-	return apierr.Reason(reason)
+	return apierr.FailureReason(status, reason)
 }
 
 // proxiedPoster serves IMDb-identified artwork through the server's poster cache so browsers never contact the provider.

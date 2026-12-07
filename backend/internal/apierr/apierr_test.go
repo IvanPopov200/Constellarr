@@ -27,16 +27,17 @@ func TestMessageReadsAsOneSentence(t *testing.T) {
 	}
 }
 
-func TestReasonHidesPathsAndCredentials(t *testing.T) {
-	for _, test := range []struct{ in, want string }{
-		{"usenet: create download dir: mkdir /srv/media/downloads/job-1: permission denied", "usenet: create download dir: mkdir …: permission denied"},
-		{"open \"C:\\Media\\Movie.mkv\": access is denied", "open \"…\": access is denied"},
-		{"fetch https://user:secret@indexer.example/api?apikey=k3y failed\nretrying", "fetch https://indexer.example failed retrying"},
-		{"/data/only/a/path", "The download or import failed; its history has the details"},
-		{"", "The download or import failed; its history has the details"},
+func TestFailureReasonExposesOnlyFixedSentences(t *testing.T) {
+	for _, test := range []struct{ status, stored, want string }{
+		{"import-failed", "movies: the download contains no movie video", "The download contains no movie video"},
+		{"failed", "usenet: create download dir: mkdir /srv/Vault/Private Album/job-1: permission denied", "The download failed; the history has the details"},
+		{"import-failed", `open \\nas\media\Private Album\cover.png: access is denied`, "The import failed; the history has the details"},
+		{"failed", "Vault/Private Album/cover.png: no such file or directory", "The download failed; the history has the details"},
+		{"import-failed", "movies: the download contains no movie video in /srv/Vault/Private Album", "The import failed; the history has the details"},
+		{"failed", "", "The download failed; the history has the details"},
 	} {
-		if got := Reason(test.in); got != test.want {
-			t.Errorf("Reason(%q) = %q, want %q", test.in, got, test.want)
+		if got := FailureReason(test.status, test.stored); got != test.want {
+			t.Errorf("FailureReason(%q, %q) = %q, want %q", test.status, test.stored, got, test.want)
 		}
 	}
 }

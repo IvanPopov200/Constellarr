@@ -1361,7 +1361,7 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarE
 		}
 		cover, reason := "", ""
 		if album.Status == "failed" {
-			reason = apierr.Reason(album.Error)
+			reason = apierr.FailureReason(album.Status, album.Error)
 		}
 		if album.CoverPath != "" || album.MusicBrainzID != "" {
 			cover = "/api/v1/music/albums/" + url.PathEscape(album.ID) + "/cover"

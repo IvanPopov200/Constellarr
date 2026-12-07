@@ -1,37 +1,28 @@
 package apierr
 
-import (
-	"net/url"
-	"regexp"
-	"strings"
-	"unicode"
-)
+import "strings"
 
-const (
-	maxReasonRunes = 300
-	genericReason  = "The download or import failed; its history has the details"
-)
+// publicFailures are fixed failure sentences Constellarr writes without paths or provider text, keyed without package tags.
+var publicFailures = map[string]bool{
+	"the download contains no movie video":        true,
+	"the download contains no episode video":      true,
+	"the download contains no music files":        true,
+	"the download has no requested episodes":      true,
+	"the download output is not available":        true,
+	"the files do not identify one album":         true,
+	"a file with an audio extension is not audio": true,
+	"no video files to import":                    true,
+	"no movie video files to import":              true,
+	"no movie files were imported":                true,
+}
 
-var (
-	urlPattern  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
-	pathPattern = regexp.MustCompile(`(^|[\s"'(=])(?:/|~/|[A-Za-z]:\\)[^\s"'():]*`)
-)
-
-// Reason renders a stored failure for any client: one line, URLs cut to scheme and host, and absolute paths replaced, falling back to a generic sentence.
-func Reason(text string) string {
-	text = urlPattern.ReplaceAllStringFunc(text, func(raw string) string {
-		if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" {
-			return parsed.Scheme + "://" + parsed.Host
-		}
-		return "…"
-	})
-	text = pathPattern.ReplaceAllString(text, "${1}…")
-	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
-	if runes := []rune(text); len(runes) > maxReasonRunes {
-		text = strings.TrimSpace(string(runes[:maxReasonRunes]))
+// FailureReason exposes a stored failure only when it is one of Constellarr's fixed public sentences; any other text may name paths or hosts.
+func FailureReason(status, stored string) string {
+	if kept := parts(strings.TrimSpace(stored)); len(kept) == 1 && publicFailures[kept[0]] {
+		return sentence(kept, nil)
 	}
-	if !strings.ContainsFunc(text, unicode.IsLetter) {
-		return genericReason
+	if status == "import-failed" {
+		return "The import failed; the history has the details"
 	}
-	return text
+	return "The download failed; the history has the details"
 }

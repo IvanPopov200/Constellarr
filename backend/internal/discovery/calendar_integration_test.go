@@ -157,7 +157,7 @@ func TestCalendarEntriesCarryEpisodeTimesFailuresAndTruncation(t *testing.T) {
 	if episode.EpisodeID != episodes[0].ID || episode.AirsAt != today.AddDate(0, 0, 3).Add(22*time.Hour).Format(time.RFC3339) {
 		t.Fatalf("episode entry = %+v; want its episode ID and air time", episode)
 	}
-	if failed := byLibrary["failed-album"]; failed.Status != "failed" || failed.Error != "usenet: create download dir: mkdir …: permission denied" {
+	if failed := byLibrary["failed-album"]; failed.Status != "failed" || failed.Error != "The download failed; the history has the details" {
 		t.Fatalf("failed album = %+v; want its reason on one line without the server path", failed)
 	}
 	if recovered := byLibrary["recovered-album"]; recovered.Error != "" || view.Truncated {

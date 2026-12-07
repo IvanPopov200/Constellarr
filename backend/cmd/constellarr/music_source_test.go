@@ -257,7 +257,7 @@ func TestMusicSourceStatusCalendarAndAvailability(t *testing.T) {
 	}
 	may := time.Date(2001, 5, 1, 0, 0, 0, 0, time.UTC)
 	direct, err := service.Calendar(ctx, may, may.AddDate(0, 1, 0))
-	if err != nil || len(direct) != 1 || direct[0].Status != "failed" || direct[0].Error != "usenet: create download dir: mkdir …: permission denied" {
+	if err != nil || len(direct) != 1 || direct[0].Status != "failed" || direct[0].Error != "The download failed; the history has the details" {
 		t.Fatalf("failed album in the music calendar = %+v, %v; want its reason without the path", direct, err)
 	}
 	album.Error = ""
