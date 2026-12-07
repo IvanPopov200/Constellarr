@@ -2,6 +2,7 @@ package thumbnail
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"image"
@@ -13,6 +14,8 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+
+	_ "golang.org/x/image/webp"
 )
 
 // Widths are the cached sizes; a request snaps up to the next one, a narrower original is re-encoded only if that shrinks it, and anything wider gets the original.
@@ -79,19 +82,23 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 	if err != nil {
 		return nil, err
 	}
-	fresh := func() *os.File {
+	// An empty cache file records that this width serves the original, so warm requests neither re-encode nor keep a copy.
+	fresh := func() (*os.File, error) {
 		thumb, err := cache.Open(name)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		if stat, err := thumb.Stat(); err == nil && stat.ModTime().Equal(info.ModTime()) {
-			return thumb
+			if stat.Size() > 0 {
+				return thumb, nil
+			}
+			err = errNoThumbnail
 		}
 		thumb.Close()
-		return nil
+		return nil, cmp.Or(err, os.ErrNotExist)
 	}
-	if thumb := fresh(); thumb != nil {
-		return thumb, nil
+	if thumb, err := fresh(); err == nil || err == errNoThumbnail {
+		return thumb, err
 	}
 	config, format, err := image.DecodeConfig(io.NewSectionReader(source, 0, info.Size()))
 	// Re-encoding a narrow GIF would keep only the first frame of an animation, so it is served as it is.
@@ -101,8 +108,8 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 	width = min(width, config.Width)
 	building <- struct{}{}
 	defer func() { <-building }()
-	if thumb := fresh(); thumb != nil {
-		return thumb, nil
+	if thumb, err := fresh(); err == nil || err == errNoThumbnail {
+		return thumb, err
 	}
 	img, _, err := image.Decode(io.NewSectionReader(source, 0, info.Size()))
 	if err != nil {
@@ -125,12 +132,12 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 	} else {
 		err = jpeg.Encode(&encoded, small, &jpeg.Options{Quality: 85})
 	}
-	var body io.Reader = &encoded
-	if width == config.Width && int64(encoded.Len()) >= info.Size() {
-		body = io.NewSectionReader(source, 0, info.Size())
+	original := width == config.Width && int64(encoded.Len()) >= info.Size()
+	if original {
+		encoded.Reset()
 	}
 	if err == nil {
-		_, err = io.Copy(out, body)
+		_, err = io.Copy(out, &encoded)
 	}
 	if closeErr := out.Close(); err != nil || closeErr != nil {
 		return nil, errors.Join(err, closeErr)
@@ -138,8 +145,8 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 	if err := cache.Chtimes(temporary, info.ModTime(), info.ModTime()); err != nil {
 		return nil, err
 	}
-	if err := cache.Rename(temporary, name); err != nil {
-		return nil, err
+	if err := cache.Rename(temporary, name); err != nil || original {
+		return nil, cmp.Or(err, errNoThumbnail)
 	}
 	return cache.Open(name)
 }

@@ -51,8 +51,9 @@ Metadata uses configurable OMDb access over HTTPS. Posters are cached by the ser
 served from `/api/v1/movie-poster`; they come from OMDb's poster API when the key allows
 it and otherwise from the public poster URL in the title lookup, so free keys show artwork.
 `?w=` returns a thumbnail 96, 192, 384, 576, or 960 pixels wide (the next size up from the
-request; JPEG, or PNG when the artwork has transparency), cached next to the poster and
-rebuilt when the original changes. Wider or malformed widths, and originals above 25
+request; JPEG, or PNG when the artwork has transparency) from JPEG, PNG, WebP, or GIF
+artwork, cached next to the poster and rebuilt when the original changes. When re-encoding
+would not shrink a narrower original, an empty cache file records that the original is served. Wider or malformed widths, and originals above 25
 megapixels, get the original; at most two thumbnails are built at once.
 Library scans flag files the library already owns with `inLibrary` instead of an error,
 including hard links of catalog files under another path; a manual import of a file the

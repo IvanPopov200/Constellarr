@@ -8,6 +8,7 @@ import (
 	"image/color/palette"
 	"image/draw"
 	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"net/http/httptest"
 	"os"
@@ -71,6 +72,42 @@ func TestPhoneWidthsSnapToLargerSteps(t *testing.T) {
 		config, _, err := image.DecodeConfig(response.Body)
 		if err != nil || config.Width != want {
 			t.Fatalf("w=%s served %d px wide, %v; want %d", request, config.Width, err, want)
+		}
+	}
+}
+
+// An original that re-encoding cannot shrink is served as it is, and each width remembers that with an empty file instead of a copy.
+func TestServedOriginalIsRememberedWithoutACopy(t *testing.T) {
+	noisy := image.NewRGBA(image.Rect(0, 0, 550, 800))
+	_, _ = rand.Read(noisy.Pix)
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, noisy, &jpeg.Options{Quality: 40}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "poster.image"), encoded.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	for _, request := range []string{"480", "900", "480"} {
+		file, err := os.Open(filepath.Join(dir, "poster.image"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		Serve(response, httptest.NewRequest("GET", "/?w="+request, nil), file, cache, "poster")
+		file.Close()
+		if !bytes.Equal(response.Body.Bytes(), encoded.Bytes()) {
+			t.Fatalf("w=%s served %d bytes; want the %d byte original", request, response.Body.Len(), encoded.Len())
+		}
+	}
+	for _, name := range []string{"poster.w576", "poster.w960"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Size() != 0 {
+			t.Fatalf("%s = %v, %v; want an empty marker", name, info, err)
 		}
 	}
 }

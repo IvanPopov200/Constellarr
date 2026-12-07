@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -506,5 +507,26 @@ func TestMoviePosterServesCachedThumbnails(t *testing.T) {
 	thumb := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w=384", "", nil)
 	if img, err := jpeg.Decode(bytes.NewReader(thumb.Body.Bytes())); err != nil || img.Bounds().Dx() != 300 || thumb.Body.Len() >= encoded.Len() {
 		t.Fatalf("w=384 of a 300px PNG = %d bytes, %v; want a smaller 300px JPEG than the %d byte original", thumb.Body.Len(), err, encoded.Len())
+	}
+}
+
+// WebP posters get thumbnails too; a uniform 1200x1800 lossless WebP is small enough to inline.
+func TestMoviePosterThumbnailsWebP(t *testing.T) {
+	clearProviderEnvironment(t)
+	_, manager, service, handler := movieEnvironment(t, downloads.Config{Directory: t.TempDir()})
+	poster, err := base64.StdEncoding.DecodeString("UklGRnwAAABXRUJQVlA4THAAAAAvr8TBAQdQjyLXo/8BAEX6/58i+p/63//+97///e9///vf//73v//973//+9///ve///3vf//73//+97///e9///vf//73v//973//+9///ve///3vf//73//+97///e9///vf//73v//973//+/9d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := newProviderServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(poster) })
+	t.Setenv("OMDB_POSTER_URL", upstream.URL)
+	saveProviderConfig(t, service, upstream.URL)
+	thumb := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt0133093&w=900", "", nil)
+	img, err := jpeg.Decode(thumb.Body)
+	if thumb.Code != http.StatusOK || err != nil || img.Bounds().Dx() != 960 || img.Bounds().Dy() != 1440 {
+		t.Fatalf("w=900 of a 1200px WebP = %d %q %v; want a 960x1440 JPEG", thumb.Code, thumb.Header().Get("Content-Type"), err)
+	}
+	if _, err := os.Stat(filepath.Join(manager.Config().Directory, "posters", "tt0133093.w960")); err != nil {
+		t.Fatalf("thumbnail cache: %v", err)
 	}
 }
