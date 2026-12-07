@@ -126,22 +126,31 @@ Season requests: a series request takes an optional `seasons` list in `POST /req
 seasons that air later. A list names regular seasons TMDB currently lists for the series;
 it is stored sorted without repeats and returned as `seasons` on requests (`[]` for the
 whole series) and as `requestSeasons` on Explore cards. An empty list, season `0`, a
-season TMDB does not list, seasons on a movie, or seasons without TMDB configured get `400`.
+season TMDB does not list, or seasons on a movie get `400`; without TMDB configured a
+season list gets `503`, and a TMDB failure `502`, while whole-series requests still work.
 Every listed season is not the whole series: later seasons need another request.
 Repeating a submission while a request is active widens it to the union of both
 (the whole series absorbs any list) and returns `200` with it; one that adds nothing returns
 it unchanged. Widening an `approved` or `available` request returns it to `pending` for
 review with its decision cleared, keeping the earlier decision in its audit events;
 widening one that is `approving` gets `409`.
+
 Approving a season request monitors every episode of those seasons, including episodes
-that load later, whatever monitor mode the approver chose; on a series that monitored
-nothing it monitors only those seasons, otherwise it only adds them, and it searches only
-those seasons without changing the series' automatic-download setting. Choosing a
-series-wide monitor mode, through a whole-series approval or a bulk edit, replaces the
-approved seasons. A request is fulfilled by another approval or by the library only when
-each of its seasons is approved or the series monitors every episode (`all` or `missing`),
-and becomes `available` once each requested season's complete episode list has loaded
-and every episode in it has a file.
+that load later; `monitored` and `monitorMode` in the approval do not apply to it. On a
+series that monitored nothing it monitors only those seasons, otherwise it only adds them.
+Automatic downloads: adding a new series, or a catalogued one that was unmonitored, sets
+`autoDownload` from the approval (`true` for `search: auto`, `false` for `manual`). On a
+series that was already monitored, a season approval leaves `autoDownload` as it was; with
+`search: auto` the approved seasons download automatically anyway, through the regular TV
+automation, including seasons whose episodes have not loaded yet, and the series lists them
+in `autoDownloadSeasons`. Approved seasons are listed in `monitoredSeasons`. Choosing a
+series-wide monitor mode, through a whole-series approval, a bulk edit, or a series edit
+that sends `monitoredSeasons: []`, replaces both lists; other series edits keep them.
+A season request is fulfilled by an approval or by the library only when, for each of its
+seasons, every loaded episode is monitored or on disk, or, for a season not loaded yet, the
+season is approved or the series monitors every episode (`all` or `missing`). It becomes
+`available` once each requested season's complete episode list has loaded and every
+episode in it has a file.
 
 ## Explore API
 
