@@ -28,11 +28,12 @@ type Stored = { monitor: string; profileId: string; rootId: string }
 
 // The monitor, profile, and folder an adder last chose for a kind of title, shared by Explore and the Requests page.
 // options is what Add sends; summary shows the choices with a Change link that opens editor, which the caller renders once.
-export function useAddChoices(kind: AddKind) {
+// Callers that cannot add pass enabled false, so the add options are not fetched.
+export function useAddChoices(kind: AddKind, enabled = true) {
   const storageKey = `constellarr.explore.add.${kind}`
   const [stored, setStored] = useState<Stored>(() => readStored(storageKey, { monitor: monitorChoices[kind][0].value, profileId: '', rootId: '' }))
   const [choosing, setChoosing] = useState(false)
-  const settings = useLive('add-options', (signal) => discoveryApi.addOptions(signal).catch(() => null))
+  const settings = useLive(`add-options-${enabled}`, (signal) => (enabled ? discoveryApi.addOptions(signal).catch(() => null) : Promise.resolve(null)))
   const profiles = settings.data?.profiles ?? []
   const roots = (kind === 'movie' ? settings.data?.movieRoots : settings.data?.tvRoots) ?? []
   // Stale choices from another session fall back to the server defaults instead of failing the add.

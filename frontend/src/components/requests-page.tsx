@@ -54,13 +54,13 @@ export function RequestsPage() {
   const [declining, setDeclining] = useState<MediaRequest | null>(null)
   // The approval each request is running: approve, or the add mode.
   const [running, setRunning] = useState<Record<string, string>>({})
-  const movieAdd = useAddChoices('movie')
-  const tvAdd = useAddChoices('tv')
 
   const requests = useMemo(() => data?.requests ?? [], [data])
   const types = data?.types ?? []
   const canApprove = Boolean(data?.canApprove)
   const permissions = data?.permissions ?? noPermissions
+  const movieAdd = useAddChoices('movie', permissions.libraryWrite)
+  const tvAdd = useAddChoices('tv', permissions.libraryWrite)
   const counts = useMemo(() => {
     const result: Record<Filter, number> = { review: 0, progress: 0, available: 0, closed: 0, all: requests.length }
     for (const request of requests) result[bucket(request)]++
