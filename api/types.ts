@@ -119,9 +119,6 @@ export type AuthJellyfinStatus = {
     notes: string[] | null;
 };
 
-// From auth/devices.go
-export type AuthPairing = {};
-
 // From auth/playback.go
 export type AuthPlaybackSession = {
     serverURL: string;

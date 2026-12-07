@@ -1,4 +1,5 @@
 import { ApiError, type ErrorBody } from '@/lib/api'
+import type * as Types from '@api/types'
 
 // Client for the /api/v1 auth, user, role, permission, token, and audit endpoints.
 const basePath = '/api/v1'
@@ -7,25 +8,9 @@ export class UnauthorizedError extends ApiError {}
 export class ForbiddenError extends ApiError {}
 export class ContractError extends ApiError {}
 
-export type AuthUser = {
-  id: string
-  name: string
-  active: boolean
-  roles: string[]
-  permissions: string[]
-  createdAt: string
-  lastLoginAt: string | null
-  jellyfinId: string
-  hasPassword: boolean
-}
-
-export type JellyfinSync = {
-  connected: boolean
-  defaultRole: string
-  syncedAt: string | null
-  error: string
-  notes: string[]
-}
+// The decoders below fill absent lists, so decoded values always carry arrays.
+export type AuthUser = Omit<Types.AuthUser, 'roles' | 'permissions'> & { roles: string[]; permissions: string[] }
+export type JellyfinSync = Omit<Types.AuthJellyfinStatus, 'notes'> & { notes: string[] }
 
 export type Session = { user: AuthUser; permissions: string[] }
 
@@ -43,24 +28,11 @@ export type PasswordChangeInput = { currentPassword: string; newPassword: string
 export type UserCreateInput = { name: string; password: string; active: boolean; roles: string[] }
 export type UserUpdateInput = { name?: string; active?: boolean; roles?: string[] }
 
-export type Role = {
-  id: string
-  name: string
-  builtin: boolean
-  permissions: string[]
-}
+export type Role = Omit<Types.AuthRole, 'permissions'> & { permissions: string[] }
 
 export type RoleInput = { name: string; permissions: string[] }
 
-export type ApiToken = {
-  id: string
-  name: string
-  permissions: string[]
-  createdAt: string
-  expiresAt: string | null
-  lastUsedAt: string | null
-  device: boolean
-}
+export type ApiToken = Omit<Types.AuthToken, 'permissions'> & { permissions: string[] }
 
 export type Pairing = { code: string; expiresAt: string }
 
@@ -68,14 +40,7 @@ export type Pairing = { code: string; expiresAt: string }
 export type TokenInput = { name: string; permissions: string[] | null; expiresAt: string | null }
 export type TokenSecret = { token: ApiToken; secret: string }
 
-export type AuditEntry = {
-  at: string
-  actorId: string
-  actorName: string
-  action: string
-  target: string
-  outcome: string
-}
+export type AuditEntry = Types.AuthAuditEntry
 
 // Keys used to gate this UI; the server permission catalog remains the source of truth.
 export const accessPermissions = {

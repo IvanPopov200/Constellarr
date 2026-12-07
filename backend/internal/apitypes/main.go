@@ -25,7 +25,7 @@ const module = "github.com/IvanPopov200/Constellarr/backend/internal/"
 // responses names the bodies handlers write, or read whole, such as a saved configuration; every type they reference is generated too.
 var responses = map[string][]string{
 	"api":            {"folderListing", "healthResponse", "onboarding", "settingsResponse", "source", "testResult"},
-	"auth":           {"AuditEntry", "JellyfinStatus", "Role", "Token", "User", "deviceAccess", "pairing", "playbackSession"},
+	"auth":           {"AuditEntry", "JellyfinStatus", "Role", "Token", "User", "deviceAccess", "playbackSession"},
 	"discovery":      {"AcceptResult", "AddOptions", "CalendarView", "Comment", "Detail", "Discover", "Explore", "ExploreRow", "ExploreSearch", "List", "MusicItem", "MusicRelease", "Recommendation", "RecommendationInput", "RecommendationList", "Request", "TitleView"},
 	"discovery/ai":   {"Config", "TestResult"},
 	"downloads":      {"Indexer", "IndexerFailure", "Job", "Storage", "StorageSettings"},
