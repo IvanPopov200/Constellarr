@@ -316,18 +316,26 @@ function RequestsRail({ live }: { live: Live<RequestList> }) {
   )
 }
 
-function RequesterHome() {
+// Roles that can request but not open Explore search for titles from Home instead.
+function RequestSearch({ live }: { live: Live<RequestList> }) {
   const { can } = useAuth()
-  const requests = useLive(discoveryApi.listRequests, true)
   const [searching, setSearching] = useState(false)
-  const types = requests.data?.types ?? []
-  // Without library access Explore is closed, so such roles search for titles here.
-  const action = can('library.read') ? <Button asChild><a href="#explore">Request something</a></Button> : types.length > 0 && <Button onClick={() => setSearching(true)}>Request something</Button>
+  const types = live.data?.types ?? []
+  if (!can('requests.write') || can('library.read') || types.length === 0) return null
+  return (
+    <>
+      <Button size="sm" onClick={() => setSearching(true)}>Request something</Button>
+      {searching && <RequestSearchDialog types={types} onClose={() => { setSearching(false); live.retry() }} />}
+    </>
+  )
+}
+
+function RequesterHome() {
+  const requests = useLive(discoveryApi.listRequests, true)
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader title="Home" actions={can('requests.write') && action} />
+      <PageHeader title="Home" actions={<RequestSearch live={requests} />} />
       <RequestsRail live={requests} />
-      {searching && <RequestSearchDialog types={types} onClose={() => { setSearching(false); requests.retry() }} />}
     </div>
   )
 }
@@ -461,7 +469,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   return (
     <div className="flex flex-col gap-10">
-      <PageHeader title="Home" meta={summary || undefined} actions={can('migration.manage') && <Button asChild size="sm" variant="outline"><a href="#setup">Setup guide</a></Button>} />
+      <PageHeader title="Home" meta={summary || undefined} actions={<>{can('migration.manage') && <Button asChild size="sm" variant="outline"><a href="#setup">Setup guide</a></Button>}{canRequests && <RequestSearch live={requests} />}</>} />
       {error && canDownloads && <p role="alert" className="-mt-6 text-[13px] text-destructive">Downloads could not be loaded: {error}</p>}
       {/* Work that needs a person stays above the hero, side by side on wide screens. */}
       {operational && (

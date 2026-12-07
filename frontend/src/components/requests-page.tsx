@@ -18,6 +18,7 @@ import { StatusLabel } from '@/components/ui/status'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
+import { useEvents } from '@/lib/events'
 import {
   discoveryApi,
   displayName,
@@ -51,13 +52,16 @@ export function RequestsPage() {
   const [typeFilter, setTypeFilter] = useState('')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
-  const [declining, setDeclining] = useState<string | null>(null)
+  const [declining, setDeclining] = useState<MediaRequest | null>(null)
   // The approval each request is running: approve, or the add mode.
   const [running, setRunning] = useState<Record<string, string>>({})
 
   const requests = useMemo(() => data?.requests ?? [], [data])
-  // The live list decides, so the form disappears once someone else starts approving or declines.
-  const decliningRequest = requests.find((request) => request.id === declining && request.status === 'pending')
+  // Any change to the request, such as someone else starting its approval, closes the form for good.
+  const decliningRequest = requests.find((request) => request.id === declining?.id && request.updatedAt === declining.updatedAt && request.status === 'pending')
+  useEvents((topic) => {
+    if (topic === 'requests' || topic === 'resync') reload()
+  })
   const types = data?.types ?? []
   const canApprove = Boolean(data?.canApprove)
   const permissions = data?.permissions ?? noPermissions
@@ -214,7 +218,7 @@ export function RequestsPage() {
                   quiet={(active === 'review' && request.status === 'pending') || (active === 'available' && request.status === 'available')}
                   onOpen={() => setSelected(request.id)}
                   onRun={(mode) => void run(request, mode)}
-                  onDecline={() => setDeclining(request.id)}
+                  onDecline={() => setDeclining(request)}
                 />
               ))}
             </List>
@@ -242,6 +246,7 @@ export function RequestsPage() {
             setDeclining(null)
             reload()
           }}
+          onFailed={reload}
         />
       )}
       {movieAdd.editor}
@@ -314,7 +319,7 @@ function RequestRow({ request, requester, canApprove, canAdd, running, monitored
 }
 
 // Declining needs a reason, which the requester sees on the title page.
-function DeclineDialog({ request, onClose, onDeclined }: { request: MediaRequest; onClose: () => void; onDeclined: () => void }) {
+function DeclineDialog({ request, onClose, onDeclined, onFailed }: { request: MediaRequest; onClose: () => void; onDeclined: () => void; onFailed: () => void }) {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -328,6 +333,8 @@ function DeclineDialog({ request, onClose, onDeclined }: { request: MediaRequest
       onDeclined()
     } catch (cause) {
       setError(errorMessage(cause))
+      // A conflict means the request moved on; the refreshed list closes the form.
+      onFailed()
     } finally {
       setBusy(false)
     }
