@@ -194,6 +194,10 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			forbid(w, "session_required", "sign in to use this endpoint", "")
 			return
 		}
+		if match.adminOnly && !principal.IsAdmin() {
+			forbid(w, "admin_required", "only administrators can use this endpoint", "")
+			return
+		}
 		for _, needed := range []string{match.permission, match.requires} {
 			if needed != "" && !principal.Can(needed) {
 				forbid(w, "permission_denied", "permission denied", needed)

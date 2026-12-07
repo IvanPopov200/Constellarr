@@ -216,7 +216,7 @@ func TestWaitForStopNeverRestartsAfterFailedDrain(t *testing.T) {
 	drainErr := errors.New("automation workers did not stop")
 	fatal := make(chan error, 1)
 	fatal <- drainErr
-	restart, err := waitForStop(&http.Server{}, make(chan error), fatal, make(chan struct{}), context.Background())
+	restart, err := waitForStop(&http.Server{}, make(chan error), fatal, make(chan struct{}), make(chan struct{}), context.Background())
 	if restart {
 		t.Fatal("a failed drain must not restart services")
 	}
@@ -228,18 +228,24 @@ func TestWaitForStopNeverRestartsAfterFailedDrain(t *testing.T) {
 func TestWaitForStopRestartsOnlyAfterReload(t *testing.T) {
 	reload := make(chan struct{}, 1)
 	reload <- struct{}{}
-	restart, err := waitForStop(&http.Server{}, make(chan error), make(chan error), reload, context.Background())
+	restart, err := waitForStop(&http.Server{}, make(chan error), make(chan error), reload, make(chan struct{}), context.Background())
 	if err != nil || !restart {
 		t.Fatalf("waitForStop = (%v, %v), want a clean restart", restart, err)
 	}
+	updateRestart := make(chan struct{}, 1)
+	updateRestart <- struct{}{}
+	restart, err = waitForStop(&http.Server{}, make(chan error), make(chan error), make(chan struct{}), updateRestart, context.Background())
+	if restart || !errors.Is(err, errUpdateRestart) {
+		t.Fatalf("waitForStop for update restart = (%v, %v), want (false, errUpdateRestart)", restart, err)
+	}
 	serveErr := make(chan error, 1)
 	serveErr <- http.ErrServerClosed
-	if restart, err := waitForStop(&http.Server{}, serveErr, make(chan error), make(chan struct{}), context.Background()); err != nil || restart {
+	if restart, err := waitForStop(&http.Server{}, serveErr, make(chan error), make(chan struct{}), make(chan struct{}), context.Background()); err != nil || restart {
 		t.Fatalf("waitForStop on a closed server = (%v, %v), want no restart and no error", restart, err)
 	}
 	serveErr = make(chan error, 1)
 	serveErr <- errors.New("boom")
-	if _, err := waitForStop(&http.Server{}, serveErr, make(chan error), make(chan struct{}), context.Background()); err == nil {
+	if _, err := waitForStop(&http.Server{}, serveErr, make(chan error), make(chan struct{}), make(chan struct{}), context.Background()); err == nil {
 		t.Fatal("waitForStop must report a serving failure")
 	}
 }

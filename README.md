@@ -370,24 +370,36 @@ Open `http://127.0.0.1:8080` to create the administrator.
 
 | Path | Contents |
 | --- | --- |
-| `/opt/constellarr/current` | The running release, a link into `/opt/constellarr/releases` |
-| `/etc/constellarr/constellarr.env` | Settings, including `HTTP_ADDR`, `DOWNLOAD_DIR`, and the variables in `.env.example` |
+| `/opt/constellarr/current` | The running release, a link into `/opt/constellarr/releases` (owned by `constellarr` for rootless in-app updates) |
+| `/etc/constellarr/constellarr.env` | Settings, including `HTTP_ADDR`, `DOWNLOAD_DIR`, and the variables in `.env.example` (root-owned) |
 | `/var/lib/constellarr` | The database and private configuration (mode 700) |
 | `/srv/constellarr` | Downloads, the default library folders, and backups |
 
 Set `HTTP_ADDR=:8080` to use the web interface from other devices, then run
 `sudo systemctl restart constellarr`. If you set `DOWNLOAD_DIR` or library folders
 outside `/srv/constellarr`, create those directories owned or writable by the
-`constellarr` user. To update, create a backup in **Settings → Backups** and run
-the newer release's `install.sh` the same way; it keeps settings and data, checks
-readiness before finishing, and keeps the previous release in
-`/opt/constellarr/releases` for rollback. To roll back manually, point
-`/opt/constellarr/current` at the previous release directory, copy its
-`constellarr.service` to `/etc/systemd/system/constellarr.service`, run
+`constellarr` user.
+
+To update a native installation, an administrator can click **Install** in
+**System → Updates**. Constellarr downloads `SHA256SUMS` and the release archive
+for the server's architecture, verifies the checksum, stages the release and its
+subtitle tools under `/opt/constellarr/releases`, creates a pre-update rollback
+backup in **Settings → Backups**, atomically swaps `/opt/constellarr/current`,
+and restarts through systemd without root privileges. If the new release fails
+before becoming ready, `/opt/constellarr/update-guard.sh` automatically rolls
+`/opt/constellarr/current` back to the previous release and records the reason
+(including the pre-update backup ID) in **System → Updates**. Releases whose
+notes include a `### Manual step` heading skip automatic install and show the
+manual steps instead. You can also update from the server command line by
+creating a backup in **Settings → Backups** and running the newer release's
+`install.sh`; it keeps settings and data, checks readiness before finishing, and
+keeps the previous release in `/opt/constellarr/releases` for rollback. To roll
+back manually, point `/opt/constellarr/current` at the previous release
+directory, copy its `constellarr.service` to
+`/etc/systemd/system/constellarr.service`, run
 `sudo systemctl daemon-reload && sudo systemctl restart constellarr`, and restore
 your pre-upgrade backup in `/var/lib/constellarr` if the newer release changed the
-database schema. **System → Updates** shows these commands when a release is
-available. Logs are in `journalctl -u constellarr`.
+database schema. Logs are in `journalctl -u constellarr`.
 
 ## Install with Docker
 

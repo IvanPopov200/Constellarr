@@ -20,14 +20,15 @@ fail() {
 cleanup() {
 	if [ "$switched" -eq 1 ]; then
 		if [ -n "$previous" ] && [ -d "$app/$previous" ]; then
-			ln -sfn "$previous" "$app/current.new" && mv -T "$app/current.new" "$app/current" || true
+			ln -sfn "$previous" "$app/current.new" && chown -h constellarr:constellarr "$app/current.new" && mv -T "$app/current.new" "$app/current" || true
+			[ -f "$app/$previous/update-guard.sh" ] && install -m 755 -o constellarr -g constellarr "$app/$previous/update-guard.sh" "$app/update-guard.sh" || true
 			[ -f "$app/$previous/constellarr.service" ] && install -m 644 "$app/$previous/constellarr.service" /etc/systemd/system/constellarr.service || true
 			systemctl daemon-reload >/dev/null 2>&1 || true
 			systemctl restart constellarr >/dev/null 2>&1 || true
 		else
 			systemctl stop constellarr >/dev/null 2>&1 || true
 			systemctl disable -q constellarr >/dev/null 2>&1 || true
-			rm -f "$app/current" /etc/systemd/system/constellarr.service || true
+			rm -f "$app/current" "$app/update-guard.sh" /etc/systemd/system/constellarr.service || true
 			systemctl daemon-reload >/dev/null 2>&1 || true
 		fi
 	fi
@@ -54,7 +55,8 @@ install -d -m 750 -g constellarr "$config"
 [ -e /srv/constellarr ] || install -d -m 755 -o constellarr -g constellarr /srv/constellarr
 
 echo "Installing Constellarr $version"
-install -d -m 755 "$app/releases"
+install -d -m 755 -o constellarr -g constellarr "$app" "$app/releases"
+chown constellarr:constellarr "$app" "$app/releases"
 previous=$(readlink "$app/current" || true)
 # Always stage into a non-existing directory so neither the active release nor the rollback release is deleted before readiness passes.
 if [ -e "$app/releases/$version" ]; then
@@ -70,6 +72,10 @@ staged=$release
 cp -R "$here/." "$release/"
 python3 -m venv "$release/subtitle-tools"
 "$release/subtitle-tools/bin/pip" install -q --disable-pip-version-check --no-cache-dir -r "$release/requirements-subtitles.txt"
+chown -R constellarr:constellarr "$release"
+if [ -n "$previous" ] && [ -d "$app/$previous" ]; then
+	chown -R constellarr:constellarr "$app/$previous"
+fi
 
 health_url() {
 	addr=$(sed -n 's/^HTTP_ADDR=//p' "$config/constellarr.env" | tail -n 1 | tr -d "\"' ")
@@ -96,7 +102,10 @@ wait_ready() {
 }
 
 switched=1
+rm -f "$app/.pending-update" "$app/.update-handoff"
+install -m 755 -o constellarr -g constellarr "$release/update-guard.sh" "$app/update-guard.sh"
 ln -sfn "releases/$slot" "$app/current.new"
+chown -h constellarr:constellarr "$app/current.new"
 mv -T "$app/current.new" "$app/current"
 install -m 644 "$release/constellarr.service" /etc/systemd/system/constellarr.service
 systemctl daemon-reload
@@ -110,6 +119,7 @@ if ! wait_ready; then
 	fi
 	fail "Constellarr $version did not become ready; the log above explains why"
 fi
+rm -f "$app/.last-update-error"
 switched=0
 staged=""
 

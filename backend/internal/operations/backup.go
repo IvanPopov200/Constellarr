@@ -99,6 +99,17 @@ func (s *Service) CreateBackup(ctx context.Context, origin string) (Backup, erro
 	return s.createBackupLocked(ctx, origin, "")
 }
 
+func (s *Service) createUpdateBackup(ctx context.Context, targetVersion string) (Backup, error) {
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
+	release, err := s.acquireMaintenanceLock(ctx)
+	if err != nil {
+		return Backup{}, err
+	}
+	defer release()
+	return s.createBackupLocked(ctx, "rollback", "update-"+targetVersion)
+}
+
 func (s *Service) createBackupLocked(ctx context.Context, origin, rollbackFor string) (Backup, error) {
 	schemaVersion, err := s.schemaVersion(ctx)
 	if err != nil {
@@ -161,7 +172,9 @@ func (s *Service) createBackupLocked(ctx context.Context, origin, rollbackFor st
 	}
 	committed = true
 	message := "Backup " + id + " created (" + origin + ")."
-	if rollbackFor != "" {
+	if target, ok := strings.CutPrefix(rollbackFor, "update-"); ok {
+		message = "Rollback backup " + id + " created before updating to " + target + "."
+	} else if rollbackFor != "" {
 		message = "Rollback backup " + id + " created before restoring " + rollbackFor + "."
 	}
 	if err := s.insertEvent(ctx, Event{Kind: KindBackup, Severity: severityInfo, Source: "backups", Message: message, Ref: id}); err != nil {

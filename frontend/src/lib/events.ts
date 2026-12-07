@@ -13,10 +13,16 @@ export type StreamData = {
   peers?: number
   seeds?: number
   seedingSeconds?: number
+  // Native self-update progress, sent on the updates topic.
+  stage?: string
+  targetVersion?: string
+  fromVersion?: string
+  backupId?: string
+  message?: string
 }
 type Listener = (topic: string, data: StreamData) => void
 
-const topics = ['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'progress', 'resync']
+const topics = ['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'updates', 'progress', 'resync']
 const listeners = new Set<Listener>()
 const liveListeners = new Set<() => void>()
 let source: EventSource | null = null

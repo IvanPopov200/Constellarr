@@ -1,22 +1,55 @@
-import { useEffect, useState } from 'react'
-import { DatabaseBackupIcon, ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { DatabaseBackupIcon, DownloadIcon, ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import { CopyButton } from '@/components/download-row'
 import { Button } from '@/components/ui/button'
-import { Callout, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
+import { ConfirmDialog } from '@/components/ui/confirm'
+import { Disclosure } from '@/components/ui/disclosure'
+import { Callout, ErrorNote, SkeletonRows, Spinner } from '@/components/ui/feedback'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
+import { useEvents } from '@/lib/events'
 import { formatAge, formatBytes } from '@/lib/format'
-import { operationsApi, updatesChanged, type Release, type UpdateChannel, type Updates } from '@/lib/operations-api'
+import {
+  operationsApi,
+  updatesChanged,
+  type Release,
+  type UpdateChannel,
+  type UpdateInstallStage,
+  type UpdateInstallStatus,
+  type Updates,
+} from '@/lib/operations-api'
 
 const channels: { value: UpdateChannel; label: string }[] = [
   { value: 'stable', label: 'Stable' },
   { value: 'nightly', label: 'Nightly' },
 ]
 
-// Native installs run the new release's install script, which keeps settings and data and the previous release for rollback.
+const activeStages = new Set<UpdateInstallStage>(['downloading', 'verifying', 'unpacking', 'backing_up', 'switching', 'restarting'])
+
+const stageTitles: Record<UpdateInstallStage, string> = {
+  idle: 'Idle',
+  downloading: 'Downloading release',
+  verifying: 'Verifying checksum',
+  unpacking: 'Unpacking release',
+  backing_up: 'Creating pre-update backup',
+  switching: 'Switching to new release',
+  restarting: 'Restarting Constellarr',
+  completed: 'Update installed',
+  failed: 'Update failed',
+}
+
+function isActiveStage(stage?: UpdateInstallStage) {
+  return Boolean(stage && activeStages.has(stage))
+}
+
+function isUpdateStage(value?: string): value is UpdateInstallStage {
+  return Boolean(value && value in stageTitles)
+}
+
+// Native installs can also be updated manually by running the new release's install script.
 function nativeCommands(latest: Release, arch: string) {
   const name = `constellarr-${latest.version}-linux-${arch}`
   const base = latest.url.replace('/releases/tag/', '/releases/download/')
@@ -43,10 +76,58 @@ function ReleaseLink({ release, children }: { release: Release; children: React.
   )
 }
 
-// Installs never update themselves yet; Docker and native installs show the commands to run on the server.
-function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release }) {
-  const { can } = useAuth()
+function InstallStatusCallout({ status, reconnectError }: { status?: UpdateInstallStatus; reconnectError?: string }) {
+  if (!status || status.stage === 'idle') return null
+  if (reconnectError) {
+    return <Callout tone="warning" title="Waiting for Constellarr" live>{reconnectError}</Callout>
+  }
+  if (isActiveStage(status.stage)) {
+    return (
+      <div role="status" className="flex items-start gap-3 rounded-lg border border-border border-l-2 border-l-info/60 bg-card py-2.5 pr-3 pl-3.5 text-[13px] leading-relaxed">
+        <Spinner className="mt-0.5 shrink-0 text-info" />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="font-semibold text-info">
+            {stageTitles[status.stage]}
+            {status.targetVersion ? ` (${status.targetVersion})` : ''}
+          </p>
+          <p className="text-foreground/75">{status.message || 'Please keep this page open while Constellarr updates.'}</p>
+        </div>
+      </div>
+    )
+  }
+  if (status.stage === 'completed') {
+    return (
+      <Callout tone="success" title={stageTitles.completed} live>
+        {status.message || `Constellarr ${status.targetVersion ?? ''} is now running.`}
+        {status.backupId && <span className="block text-muted-foreground">Pre-update rollback backup: {status.backupId}.</span>}
+      </Callout>
+    )
+  }
+  if (status.stage === 'failed') {
+    return (
+      <Callout tone="danger" title={stageTitles.failed}>
+        {status.message || 'The update did not complete; the previous version remains active.'}
+      </Callout>
+    )
+  }
+  return null
+}
+
+function UpdateSteps({
+  updates,
+  latest,
+  installing,
+  onInstall,
+}: {
+  updates: Updates
+  latest: Release
+  installing: boolean
+  onInstall: (version: string) => Promise<void>
+}) {
+  const { user, can } = useAuth()
   const [backingUp, setBackingUp] = useState(false)
+  const isAdmin = Boolean(user?.roles.includes('admin'))
+  const hasManualStep = latest.manualStep || Boolean(updates.manualSteps?.length)
 
   async function backUp() {
     setBackingUp(true)
@@ -61,6 +142,45 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
   }
 
   const docker = updates.install === 'docker'
+  const nativeAuto = updates.install === 'native' && !hasManualStep
+
+  if (nativeAuto) {
+    return (
+      <section className="space-y-3">
+        <SectionHeader
+          title="Install update"
+          description="Constellarr verifies the release checksum, creates a rollback backup, switches to the new release, and restarts automatically."
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          {isAdmin ? (
+            <ConfirmDialog
+              tone="default"
+              title={`Install Constellarr ${latest.version}?`}
+              description={`Constellarr will download and verify ${latest.version}, create a rollback backup, switch to the new release, and restart automatically. If the new release fails to start, Constellarr rolls back to ${updates.currentVersion}.`}
+              confirmLabel={`Install ${latest.version}`}
+              onConfirm={() => onInstall(latest.version)}
+              trigger={
+                <Button disabled={installing}>
+                  {installing ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <DownloadIcon data-icon="inline-start" />}
+                  {installing ? 'Updating…' : `Install ${latest.version}`}
+                </Button>
+              }
+            />
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Ask an administrator to install this update.</p>
+          )}
+          <span className="text-[13px] text-muted-foreground">
+            Read the <ReleaseLink release={latest}>{latest.version} release notes</ReleaseLink> first.
+          </span>
+        </div>
+        <Disclosure title="Manual server commands" className="text-[13px]">
+          <p className="mb-2 text-muted-foreground">You can also update from the server command line:</p>
+          <CopyBlock value={nativeCommands(latest, updates.arch)} label="Copy commands" />
+        </Disclosure>
+      </section>
+    )
+  }
+
   return (
     <section className="space-y-3">
       <SectionHeader
@@ -69,6 +189,7 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
       />
       {updates.manualSteps?.map((release) => (
         <Callout key={release.version} tone="warning" title={`${release.version} needs a manual step`}>
+          {updates.install === 'native' && 'Automatic install is skipped because a manual step is required. '}
           Follow the steps in <ReleaseLink release={release}>its release notes</ReleaseLink> before updating.
         </Callout>
       ))}
@@ -119,23 +240,111 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
 }
 
 export function UpdatesPanel() {
-  const { can } = useAuth()
+  const { can, refresh: refreshAuth } = useAuth()
   const [updates, setUpdates] = useState<Updates | null>(null)
   const [error, setError] = useState('')
+  const [reconnectError, setReconnectError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
+  const reconnecting = useRef(false)
+  const unmounted = useRef(false)
+
+  useEffect(() => {
+    unmounted.current = false
+    return () => {
+      unmounted.current = true
+    }
+  }, [])
+
+  const refreshUpdates = useCallback(async (signal?: AbortSignal) => {
+    const next = await operationsApi.updates(signal)
+    if (unmounted.current) return next
+    setUpdates(next)
+    setError('')
+    window.dispatchEvent(new CustomEvent(updatesChanged, { detail: next.updateAvailable }))
+    return next
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
-    operationsApi
-      .updates(controller.signal)
-      .then((next) => {
-        setUpdates(next)
-        setError('')
-      })
-      .catch((cause) => !controller.signal.aborted && setError(errorMessage(cause)))
+    refreshUpdates(controller.signal).catch((cause) => !controller.signal.aborted && setError(errorMessage(cause)))
     return () => controller.abort()
-  }, [attempt])
+  }, [attempt, refreshUpdates])
+
+  // Polls until the restarted server answers with either the new version or a rollback result.
+  const waitForRestart = useCallback(
+    async (previousVersion: string, targetVersion?: string) => {
+      if (reconnecting.current) return
+      reconnecting.current = true
+      setReconnectError('')
+      try {
+        const deadline = Date.now() + 120_000
+        while (!unmounted.current && Date.now() < deadline) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1500))
+          if (unmounted.current) return
+          try {
+            const next = await operationsApi.updates()
+            if (unmounted.current) return
+            const stage = next.installStatus?.stage
+            const switched = next.currentVersion !== previousVersion || (Boolean(targetVersion) && next.currentVersion === targetVersion)
+            if (switched || stage === 'completed' || stage === 'failed' || !isActiveStage(stage)) {
+              setUpdates(next)
+              setReconnectError('')
+              window.dispatchEvent(new CustomEvent(updatesChanged, { detail: next.updateAvailable }))
+              void refreshAuth().catch(() => undefined)
+              if (stage === 'failed') {
+                toast('Update failed; rolled back to previous release', { tone: 'error' })
+              } else if (switched || stage === 'completed') {
+                toast(`Updated to ${next.currentVersion}`, { tone: 'success' })
+              }
+              return
+            }
+          } catch {
+            // Server is still restarting.
+          }
+        }
+        if (!unmounted.current) {
+          setReconnectError('Constellarr has not come back yet. Reload this page once the service is running.')
+        }
+      } finally {
+        reconnecting.current = false
+      }
+    },
+    [refreshAuth],
+  )
+
+  const live = useEvents(
+    (topic, data) => {
+      if (topic === 'resync') {
+        void refreshUpdates().catch(() => undefined)
+        return
+      }
+      if (topic !== 'updates' || !isUpdateStage(data.stage)) return
+      const nextStatus: UpdateInstallStatus = {
+        stage: data.stage,
+        targetVersion: data.targetVersion,
+        fromVersion: data.fromVersion,
+        backupId: data.backupId,
+        message: data.message,
+      }
+      setUpdates((current) => (current ? { ...current, installStatus: nextStatus } : current))
+      if (data.stage === 'restarting') {
+        void waitForRestart(data.fromVersion || updates?.currentVersion || '', data.targetVersion)
+      } else if (data.stage === 'completed' || data.stage === 'failed') {
+        void refreshUpdates().catch(() => undefined)
+      }
+    },
+    updates !== null,
+  )
+
+  // Resume restart polling if the page loaded mid-restart or the event stream dropped during an active update.
+  useEffect(() => {
+    if (!updates) return
+    const status = updates.installStatus
+    if (status?.stage === 'restarting' || (!live && isActiveStage(status?.stage))) {
+      void waitForRestart(status?.fromVersion || updates.currentVersion, status?.targetVersion)
+    }
+  }, [live, updates, waitForRestart])
 
   async function act(run: () => Promise<Updates>) {
     setBusy(true)
@@ -150,8 +359,19 @@ export function UpdatesPanel() {
     }
   }
 
+  async function install(version: string) {
+    setReconnectError('')
+    const next = await operationsApi.installUpdate(version)
+    setUpdates(next)
+    if (next.installStatus?.stage === 'restarting') {
+      void waitForRestart(next.currentVersion, version)
+    }
+  }
+
   if (!updates) return error ? <ErrorNote onRetry={() => setAttempt((value) => value + 1)}>{error}</ErrorNote> : <SkeletonRows rows={3} />
-  const { latest } = updates
+  const { latest, installStatus } = updates
+  const installing = isActiveStage(installStatus?.stage)
+
   return (
     <div className="flex flex-col gap-8">
       <section className="space-y-3">
@@ -182,7 +402,7 @@ export function UpdatesPanel() {
             <span className="flex flex-wrap items-center justify-between gap-2">
               {updates.checkedAt ? formatAge(updates.checkedAt) : 'Never'}
               {can('settings.write') && (
-                <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act(operationsApi.checkUpdates)}>
+                <Button size="xs" variant="ghost" disabled={busy || installing} onClick={() => void act(operationsApi.checkUpdates)}>
                   {busy ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <RefreshCwIcon data-icon="inline-start" />}
                   Check now
                 </Button>
@@ -191,7 +411,8 @@ export function UpdatesPanel() {
           </MetaRow>
         </dl>
         {updates.message && <Callout tone="warning" live>{updates.message}</Callout>}
-        {latest && !updates.message && updates.install !== 'source' && (
+        <InstallStatusCallout status={installStatus} reconnectError={reconnectError} />
+        {latest && !updates.message && updates.install !== 'source' && !installing && (
           <Callout tone={updates.updateAvailable ? 'info' : 'success'} live>
             {updates.updateAvailable ? `Constellarr ${latest.version} is available.` : 'You are running the latest release on this channel.'}
           </Callout>
@@ -206,7 +427,9 @@ export function UpdatesPanel() {
           </p>
         </section>
       )}
-      {latest && updates.updateAvailable && updates.install !== 'source' && <UpdateSteps updates={updates} latest={latest} />}
+      {latest && updates.updateAvailable && updates.install !== 'source' && (
+        <UpdateSteps updates={updates} latest={latest} installing={installing} onInstall={install} />
+      )}
       {latest && (
         <section className="space-y-3">
           <SectionHeader

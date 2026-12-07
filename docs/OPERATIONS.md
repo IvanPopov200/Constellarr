@@ -43,6 +43,8 @@ routes map to:
   including listing, detail, download, import, deletion, schedule changes, and restores.
   Backups contain the settings table with stored credentials, so these routes are
   administrative even for reads.
+- Administrator cookie session (`admin` role with `backups.manage` and `users.manage`) —
+  `POST /api/v1/operations/updates/install` triggers an in-app native Linux self-update.
 
 The metrics handler itself performs no authentication; the security layer in front of it
 does.
@@ -158,6 +160,7 @@ Each event names a topic and carries only ids, never titles, paths, or secrets:
 | `subtitles` | `{"id"}` of the subtitle job or video | `subtitles.read` |
 | `requests` | `{"id"}` of the request | `requests.read` |
 | `alerts` | `{"id"}` of the alert transition | `monitoring.read` |
+| `updates` | `{"stage", "targetVersion", "fromVersion", "backupId", "message"}` for in-app native update progress | `monitoring.read` |
 | `progress` | `{"topic", "id", "state", "percent", "bytesPerSecond", "remainingSeconds"}`; torrents add `"uploadBytesPerSecond", "uploaded", "peers", "seeds", "seedingSeconds"` | `downloads.read` |
 | `resync` | `{}` | — |
 | `account` | `{}` | — |
@@ -318,9 +321,34 @@ build time into `operations.Install`: `docker` for images built by the release w
 compare versions; a source build's `git describe` version does not order against
 releases, so it always shows how to update from source instead. Docker installs see
 the release notes link, a backup button, the `CONSTELLARR_VERSION` line to set in `.env`
-for the shown release, and the pull and restart command; native installs see the same
-with commands that download, verify, and run the new release's `install.sh` for the
-server's `arch`. Constellarr has no Docker socket access and never updates itself.
+for the shown release, and the pull and restart command; Constellarr has no Docker
+socket access and never updates Docker containers itself.
+
+On native Linux installs (`install == "native"`), an administrator can install the
+checked release directly from **System → Updates** via
+`POST /api/v1/operations/updates/install` (requiring an administrator cookie session).
+Only checked releases on the active channel are accepted (never user-supplied URLs),
+concurrent installs return `409`, and releases with a manual step refuse automatic
+install on both the backend and UI. Progress (`downloading`, `verifying`, `unpacking`,
+`backing_up`, `switching`, `restarting`, `completed`, `failed`) is reported in
+`GET /api/v1/operations/updates` (`installStatus`) and streamed live over the `updates`
+topic on `GET /api/v1/events`.
+
+The self-update runs completely rootless as the `constellarr` user, which owns only
+`/opt/constellarr` (while `/etc/constellarr` and the systemd unit stay root-owned):
+Constellarr downloads `SHA256SUMS` and `constellarr-<version>-linux-<arch>.tar.gz` from
+trusted HTTPS release hosts, verifies the SHA-256 digest, safely unpacks into a fresh
+release folder under `/opt/constellarr/releases`, validates `bin/constellarr -version`,
+prepares `subtitle-tools` with final paths, creates a pre-update `rollback` backup,
+writes `.pending-update` and `.update-handoff`, atomically swaps
+`/opt/constellarr/current`, and exits with status `75` so systemd restarts into the new
+binary (`RestartForceExitStatus=75`, `SuccessExitStatus=75`). Once the new process has
+SQLite ready and its HTTP listener bound, `ConfirmNativeUpdate` clears `.pending-update`
+and prunes releases older than current + 1 previous. If the new binary fails before
+becoming ready, `ExecStopPost=/opt/constellarr/update-guard.sh` automatically restores
+`/opt/constellarr/current` to the previous release, removes the broken release folder,
+records `.last-update-error` (including the pre-update backup ID), and lets systemd
+restart the previous version cleanly. Manual CLI commands remain available as a fallback.
 
 A release whose notes contain a Markdown heading of any level that starts with
 "Manual step" (for example `### Manual step before updating`) is flagged. Other

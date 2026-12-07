@@ -84,6 +84,7 @@ func newEnv(t *testing.T, options ...auth.Option) *env {
 	mux.HandleFunc("GET /metrics", ok)
 	mux.HandleFunc("GET /api/v1/operations/backups", ok)
 	mux.HandleFunc("POST /api/v1/operations/backups/{id}/restore", ok)
+	mux.HandleFunc("POST /api/v1/operations/updates/install", ok)
 	mux.HandleFunc("GET /healthz", ok)
 	mux.Handle("/", http.HandlerFunc(ok))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -1081,6 +1082,33 @@ func TestBackgroundLifecycleRestarts(t *testing.T) {
 	for range 50 {
 		env.service.Start(context.Background())
 		env.service.Close()
+	}
+}
+
+func TestNativeUpdateInstallRequiresAdminSession(t *testing.T) {
+	env := newEnv(t)
+	admin, _ := env.setupAdmin(t)
+	if recorder := env.do(t, http.MethodPost, "/api/v1/operations/updates/install", map[string]string{}, admin); recorder.Code != http.StatusOK {
+		t.Fatalf("admin cookie session = %d %s, want 200", recorder.Code, recorder.Body.String())
+	}
+	token := env.createToken(t, admin, map[string]any{"name": "admin-token"})
+	if recorder := env.do(t, http.MethodPost, "/api/v1/operations/updates/install", map[string]string{}, credentials{bearer: token.Secret}); recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), `"session_required"`) {
+		t.Fatalf("admin bearer token = %d %s, want 403 session_required", recorder.Code, recorder.Body.String())
+	}
+	env.createUser(t, admin, "operator", managerPass, []string{"operator"})
+	operator := credentials{cookie: sessionCookie(t, env.login(t, "operator", managerPass))}
+	if recorder := env.do(t, http.MethodPost, "/api/v1/operations/updates/install", map[string]string{}, operator); recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), `"admin_required"`) {
+		t.Fatalf("operator session = %d %s, want 403 admin_required", recorder.Code, recorder.Body.String())
+	}
+	// A custom role holding backups.manage and users.manage is still refused without the admin role.
+	customRole := decode[auth.Role](t, env.do(t, http.MethodPost, "/api/v1/roles", map[string]any{
+		"name":        "Backup Admin",
+		"permissions": []string{auth.PermBackupsManage, auth.PermUsersManage, auth.PermMonitoringRead, auth.PermSettingsWrite},
+	}, admin))
+	env.createUser(t, admin, "delegate", viewerPassword, []string{customRole.ID})
+	delegate := credentials{cookie: sessionCookie(t, env.login(t, "delegate", viewerPassword))}
+	if recorder := env.do(t, http.MethodPost, "/api/v1/operations/updates/install", map[string]string{}, delegate); recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), `"admin_required"`) {
+		t.Fatalf("custom-role session = %d %s, want 403 admin_required", recorder.Code, recorder.Body.String())
 	}
 }
 

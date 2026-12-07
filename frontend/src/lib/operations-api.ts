@@ -76,6 +76,8 @@ export type JobRun = Types.OperationsJobRun
 export type Job = Types.OperationsJobView
 export type About = Types.OperationsAboutView
 export type Release = Types.OperationsRelease
+export type UpdateInstallStatus = Types.OperationsUpdateInstallView
+export type UpdateInstallStage = UpdateInstallStatus['stage']
 // message explains a failed check; the last good answer stays in latest. manualSteps lists releases being skipped over whose notes need an operator step.
 export type Updates = Omit<Types.OperationsUpdatesView, 'channel' | 'install'> & { channel: UpdateChannel; install: Install }
 
@@ -138,6 +140,8 @@ export const operationsApi = {
   checkUpdates: () => request<Updates>('/operations/updates/check', { method: 'POST', signal: withTimeout(undefined, readTimeout) }),
   saveUpdateChannel: (channel: UpdateChannel) =>
     request<Updates>('/operations/updates/config', { method: 'PUT', body: { channel }, signal: withTimeout(undefined, readTimeout) }),
+  installUpdate: (version?: string) =>
+    request<Updates>('/operations/updates/install', { method: 'POST', body: version ? { version } : {}, signal: withTimeout(undefined, readTimeout) }),
   alertsConfig: (signal?: AbortSignal) =>
     request<AlertsConfig>('/operations/alerts/config', { signal: withTimeout(signal, readTimeout) }),
   saveAlertsConfig: (body: Types.OperationsAlertsConfigInput) =>

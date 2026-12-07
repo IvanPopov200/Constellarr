@@ -33,6 +33,7 @@ const (
 	KindBackup             = "backup"
 	KindBackupFailed       = "backup_failed"
 	KindRestore            = "restore"
+	KindUpdate             = "update"
 	KindAlert              = "alert"
 	KindNotificationFailed = "notification_failed"
 )
@@ -68,7 +69,13 @@ type Options struct {
 	HTTPClient      *http.Client
 	// ReleasesURL is where update checks list releases; it defaults to GitHubReleasesURL.
 	ReleasesURL string
-	Logger      *slog.Logger
+	// AppDir holds native Linux releases and the current symlink; it defaults to /opt/constellarr.
+	AppDir string
+	// RequestProcessRestart stops the server cleanly so systemd restarts into the newly installed native release.
+	RequestProcessRestart func()
+	// PrepareSubtitleTools prepares subtitle-tools inside a staged native release; defaults to venv reuse or pip install.
+	PrepareSubtitleTools func(ctx context.Context, currentDir, stagedDir string) error
+	Logger               *slog.Logger
 }
 
 type Service struct {
@@ -163,6 +170,9 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	if options.ReleasesURL == "" {
 		options.ReleasesURL = GitHubReleasesURL
 	}
+	if options.AppDir == "" {
+		options.AppDir = defaultAppDir
+	}
 	if options.HTTPClient == nil {
 		options.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -189,6 +199,7 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	if err := service.loadConfig(ctx); err != nil {
 		return nil, err
 	}
+	service.loadLastUpdateError()
 	return service, nil
 }
 
@@ -260,7 +271,7 @@ func (e Event) sanitized() Event {
 func validKind(kind string) bool {
 	switch kind {
 	case KindDownloadFailed, KindImportError, KindProviderFailure, KindBackup, KindBackupFailed,
-		KindRestore, KindAlert, KindNotificationFailed:
+		KindRestore, KindUpdate, KindAlert, KindNotificationFailed:
 		return true
 	}
 	return false

@@ -53,6 +53,7 @@ var EventPermissions = map[string]string{
 	"subtitles": PermSubtitlesRead,
 	"requests":  PermRequestsRead,
 	"alerts":    PermMonitoringRead,
+	"updates":   PermMonitoringRead,
 }
 
 // Built-in roles are immutable and re-seeded from these identifiers.
@@ -155,6 +156,8 @@ type routeRule struct {
 	patterns   []string
 	// Cookie sessions prevent limited tokens from widening their own grants.
 	sessionOnly bool
+	// adminOnly restricts host-affecting actions to accounts with the admin role.
+	adminOnly bool
 	// selfAudited marks handlers that already record a specific audit event.
 	selfAudited bool
 }
@@ -401,6 +404,9 @@ var routeRules = []routeRule{
 	{permission: PermBackupsManage, requires: PermUsersManage, methods: []string{http.MethodPost}, patterns: []string{
 		"/api/v1/operations/backups/{id}/restore",
 	}, sessionOnly: true},
+	{permission: PermBackupsManage, requires: PermUsersManage, methods: []string{http.MethodPost}, patterns: []string{
+		"/api/v1/operations/updates/install",
+	}, sessionOnly: true, adminOnly: true},
 	{permission: PermMonitoringRead, methods: getOnly, patterns: []string{
 		"/api/v1/health",
 		"/metrics",
@@ -449,6 +455,7 @@ type routeMatch struct {
 	requires    string
 	pattern     string
 	sessionOnly bool
+	adminOnly   bool
 	selfAudited bool
 }
 
@@ -472,6 +479,7 @@ func compileRoutes() []compiledRule {
 						requires:    rule.requires,
 						pattern:     pattern,
 						sessionOnly: rule.sessionOnly,
+						adminOnly:   rule.adminOnly,
 						selfAudited: rule.selfAudited,
 					},
 					method:   method,

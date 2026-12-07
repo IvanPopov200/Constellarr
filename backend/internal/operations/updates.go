@@ -45,23 +45,28 @@ type Release struct {
 
 // updateState caches the last answer; checks run every six hours or on demand, well within GitHub's 60 unauthenticated requests an hour.
 type updateState struct {
-	mu        sync.Mutex
-	releases  []Release
-	checkedAt time.Time
-	message   string
-	retryAt   time.Time
+	mu         sync.Mutex
+	releases   []Release
+	assets     map[string]map[string]string
+	hasAssets  map[string]bool
+	checkedAt  time.Time
+	message    string
+	retryAt    time.Time
+	installing bool
+	install    *updateInstallView
 }
 
 type updatesView struct {
-	Channel         string     `json:"channel"`
-	CurrentVersion  string     `json:"currentVersion"`
-	Install         string     `json:"install"`
-	Arch            string     `json:"arch"`
-	Latest          *Release   `json:"latest,omitempty"`
-	UpdateAvailable bool       `json:"updateAvailable"`
-	ManualSteps     []Release  `json:"manualSteps,omitempty"`
-	CheckedAt       *time.Time `json:"checkedAt,omitempty"`
-	Message         string     `json:"message,omitempty"`
+	Channel         string             `json:"channel"`
+	CurrentVersion  string             `json:"currentVersion"`
+	Install         string             `json:"install"`
+	Arch            string             `json:"arch"`
+	Latest          *Release           `json:"latest,omitempty"`
+	UpdateAvailable bool               `json:"updateAvailable"`
+	ManualSteps     []Release          `json:"manualSteps,omitempty"`
+	CheckedAt       *time.Time         `json:"checkedAt,omitempty"`
+	Message         string             `json:"message,omitempty"`
+	InstallStatus   *updateInstallView `json:"installStatus,omitempty"`
 }
 
 // defaultChannel follows the running build: pre-release and development builds follow nightly.
@@ -100,6 +105,8 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 		return fail(limited)
 	}
 	releases := []Release{}
+	assets := map[string]map[string]string{}
+	hasAssets := map[string]bool{}
 	// Release builds read older pages until the running version appears, so a long-skipped release still shows its manual step.
 	for page, next := 0, s.options.ReleasesURL; next != "" && page < maxReleasePages; page++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
@@ -138,6 +145,10 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 			Draft       bool      `json:"draft"`
 			Prerelease  bool      `json:"prerelease"`
 			PublishedAt time.Time `json:"published_at"`
+			Assets      []struct {
+				Name               string `json:"name"`
+				BrowserDownloadURL string `json:"browser_download_url"`
+			} `json:"assets"`
 		}
 		if readErr != nil || json.Unmarshal(body, &found) != nil {
 			return fail("GitHub's release list could not be read.")
@@ -146,6 +157,16 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 			if !release.Draft && semver.IsValid(release.TagName) {
 				releases = append(releases, Release{Version: release.TagName, Name: release.Name, PublishedAt: release.PublishedAt,
 					Notes: truncate(release.Body, 20000), URL: release.HTMLURL, Prerelease: release.Prerelease, ManualStep: manualStepHeading.MatchString(release.Body)})
+				if release.Assets != nil {
+					hasAssets[release.TagName] = true
+					byName := map[string]string{}
+					for _, asset := range release.Assets {
+						if asset.Name != "" && asset.BrowserDownloadURL != "" {
+							byName[asset.Name] = asset.BrowserDownloadURL
+						}
+					}
+					assets[release.TagName] = byName
+				}
 			}
 		}
 		if Install == "" || slices.ContainsFunc(releases, func(release Release) bool { return release.Version == Version }) {
@@ -157,9 +178,27 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 		}
 	}
 	u.mu.Lock()
-	u.releases, u.checkedAt, u.message = releases, time.Now(), ""
+	u.releases, u.assets, u.hasAssets, u.checkedAt, u.message = releases, assets, hasAssets, time.Now(), ""
 	u.mu.Unlock()
 	return nil
+}
+
+func (u *updateState) selectReleasesLocked(channel string) (latest *Release, updateAvailable bool, manualSteps []Release) {
+	for _, release := range u.releases {
+		if (channel == "nightly" || !release.Prerelease) && (latest == nil || semver.Compare(release.Version, latest.Version) > 0) {
+			copyRelease := release
+			latest = &copyRelease
+		}
+	}
+	// Source builds carry git describe versions that do not order against releases, so only release builds compare.
+	updateAvailable = Install != "" && latest != nil && semver.IsValid(Version) && semver.Compare(latest.Version, Version) > 0
+	// Any release being skipped over, on either channel, may carry a step the newest one assumes was done.
+	for _, release := range u.releases {
+		if updateAvailable && release.ManualStep && semver.Compare(release.Version, Version) > 0 && semver.Compare(release.Version, latest.Version) <= 0 {
+			manualSteps = append(manualSteps, release)
+		}
+	}
+	return latest, updateAvailable, manualSteps
 }
 
 func (s *Service) updatesView(ctx context.Context) updatesView {
@@ -172,19 +211,10 @@ func (s *Service) updatesView(ctx context.Context) updatesView {
 		view.CheckedAt = &checked
 	}
 	view.Message = u.message
-	for _, release := range u.releases {
-		if (view.Channel == "nightly" || !release.Prerelease) && (view.Latest == nil || semver.Compare(release.Version, view.Latest.Version) > 0) {
-			latest := release
-			view.Latest = &latest
-		}
-	}
-	// Source builds carry git describe versions that do not order against releases, so only release builds compare.
-	view.UpdateAvailable = Install != "" && view.Latest != nil && semver.IsValid(Version) && semver.Compare(view.Latest.Version, Version) > 0
-	// Any release being skipped over, on either channel, may carry a step the newest one assumes was done.
-	for _, release := range u.releases {
-		if view.UpdateAvailable && release.ManualStep && semver.Compare(release.Version, Version) > 0 && semver.Compare(release.Version, view.Latest.Version) <= 0 {
-			view.ManualSteps = append(view.ManualSteps, release)
-		}
+	view.Latest, view.UpdateAvailable, view.ManualSteps = u.selectReleasesLocked(view.Channel)
+	if u.install != nil {
+		status := *u.install
+		view.InstallStatus = &status
 	}
 	return view
 }

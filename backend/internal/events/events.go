@@ -15,6 +15,7 @@ const (
 	Subtitles = "subtitles"
 	Requests  = "requests"
 	Alerts    = "alerts"
+	Updates   = "updates"
 	Progress  = "progress"
 	Resync    = "resync"
 	// Account and SignedOut are written by each stream itself when its credential's recheck finds a change.
@@ -53,6 +54,15 @@ type TorrentFigures struct {
 	Peers                int   `json:"peers"`
 	Seeds                int   `json:"seeds"`
 	SeedingSeconds       int64 `json:"seedingSeconds"`
+}
+
+// Update is the live state of an in-app native update.
+type Update struct {
+	Stage         string `json:"stage"`
+	TargetVersion string `json:"targetVersion,omitempty"`
+	FromVersion   string `json:"fromVersion,omitempty"`
+	BackupID      string `json:"backupId,omitempty"`
+	Message       string `json:"message,omitempty"`
 }
 
 // Queue names the topic of a download job's transfer list, so library changes that move its link reach that list.
@@ -111,6 +121,13 @@ func Publish(topic, id string) {
 	delete(hub.sent, topic+"/"+id)
 	delete(hub.pending, topic+"/"+id)
 	send(Event{Topic: topic, Data: Item{ID: id}})
+}
+
+// PublishUpdate sends an in-app native update stage transition immediately.
+func PublishUpdate(status Update) {
+	hub.Lock()
+	defer hub.Unlock()
+	send(Event{Topic: Updates, Data: status})
 }
 
 // Report sends a transfer's progress at most once per interval; the newest update waits for the interval to end rather than being lost.

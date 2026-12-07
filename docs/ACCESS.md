@@ -84,7 +84,8 @@ tokens can still call any other route their scopes and roles allow, including
 | settings, sources, movie/tv/music config, profiles, watchlists, torrent settings, torrent-sources, `ai/config`, `ai/models` | `settings.read` (GET) / `settings.write` (writes and connection tests) |
 | `GET /api/v1/operations/alerts/config` | `monitoring.read`; `PUT` uses `settings.write` |
 | migration plans, preview, connection tests, path checks, apply, active import, status, finish | `migration.manage` |
-| `GET/POST/PUT/DELETE /api/v1/operations/backups`, config, import, download, restore | `backups.manage` |
+| `GET/POST/PUT/DELETE /api/v1/operations/backups`, config, import, download, restore | `backups.manage` (`restore` also requires `users.manage` in a cookie session) |
+| `POST /api/v1/operations/updates/install` | `admin` role (`backups.manage` + `users.manage`) in a cookie session |
 | health, `/metrics`, operations status, events, alerts, alert history | `monitoring.read` |
 
 The map is the single source of truth in `internal/auth/permissions.go` and
@@ -117,7 +118,7 @@ missing permission, so clients can explain a refusal without parsing `error`:
 | `jellyfin_user_disabled` | Jellyfin refused the user as disabled |
 | `jellyfin_cleartext` | (409) the configured Jellyfin server URL uses unencrypted HTTP on a public address; configure HTTPS in Settings → Connections |
 | `builtin_role` | built-in roles cannot be changed or deleted |
-| `admin_required` | only administrators may browse server folders |
+| `admin_required` | only administrators may browse server folders or install native updates |
 | `host_not_allowed`, `cross_site_request`, `origin_not_allowed` | the request's host, `Sec-Fetch-Site`, or `Origin` was refused |
 
 ## Permissions and roles

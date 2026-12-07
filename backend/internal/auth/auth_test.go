@@ -81,6 +81,7 @@ func TestRoutePermissions(t *testing.T) {
 		{"GET", "/api/v1/operations/backups/config", PermBackupsManage, false, false},
 		{"POST", "/api/v1/operations/backups/import", PermBackupsManage, false, false},
 		{"DELETE", "/api/v1/operations/backups/abc", PermBackupsManage, false, false},
+		{"POST", "/api/v1/operations/updates/install", PermBackupsManage, true, false},
 		{"GET", "/metrics", PermMonitoringRead, false, false},
 		{"GET", "/api/v1/health", PermMonitoringRead, false, false},
 		{"GET", "/api/v1/migration/plans/abc", PermMigrationManage, false, false},

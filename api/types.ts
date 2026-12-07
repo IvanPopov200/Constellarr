@@ -677,6 +677,16 @@ export type EventsTransfer = Partial<EventsTorrentFigures> & {
     remainingSeconds: number;
 };
 
+// From events/events.go
+// Update is the live state of an in-app native update.
+export type EventsUpdate = {
+    stage: string;
+    targetVersion?: string;
+    fromVersion?: string;
+    backupId?: string;
+    message?: string;
+};
+
 // From indexer/nzbgeek.go
 export type IndexerRelease = {
     id: string;
@@ -1841,6 +1851,11 @@ export type OperationsHealthView = {
     reasons: string[] | null;
 };
 
+// From operations/self_update.go
+export type OperationsInstallUpdateInput = {
+    version?: string;
+};
+
 // From operations/jobs.go
 export type OperationsJobRun = {
     trigger: string;
@@ -1975,6 +1990,17 @@ export type OperationsTorrentsView = {
     bytesTotal: number;
 };
 
+// From operations/self_update.go
+export type OperationsUpdateInstallView = {
+    stage: "backing_up" | "completed" | "downloading" | "failed" | "idle" | "restarting" | "switching" | "unpacking" | "verifying";
+    targetVersion?: string;
+    fromVersion?: string;
+    backupId?: string;
+    message?: string;
+    startedAt?: string;
+    finishedAt?: string;
+};
+
 // From operations/updates.go
 export type OperationsUpdatesView = {
     channel: string;
@@ -1986,6 +2012,7 @@ export type OperationsUpdatesView = {
     manualSteps?: OperationsRelease[];
     checkedAt?: string;
     message?: string;
+    installStatus?: OperationsUpdateInstallView;
 };
 
 // From operations/webhook.go

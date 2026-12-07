@@ -30,8 +30,20 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
+const updateRestartExitCode = 75
+
+var errUpdateRestart = errors.New("restart for installed update")
+
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println(operations.Version)
+		return
+	}
 	if err := run(); err != nil {
+		if errors.Is(err, errUpdateRestart) {
+			slog.Info("restarting constellarr for installed update")
+			os.Exit(updateRestartExitCode)
+		}
 		slog.Error("constellarr failed", "error", err)
 		os.Exit(1)
 	}
@@ -175,16 +187,25 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	automation.add(migrator.Close)
 	gate := automation.gate
 	reload := make(chan struct{}, 1)
+	updateRestart := make(chan struct{}, 1)
 	ops, err = operations.New(shutdown, pool, operations.Options{
 		DataDir: settings.Directory, AllowLiveRestore: true,
 		AutoRestart: true, DownloadSpace: manager.SpaceStatus,
-		Quiesce: automation.quiesce,
+		ReleasesURL: os.Getenv("CONSTELLARR_RELEASES_URL"),
+		AppDir:      os.Getenv("CONSTELLARR_APP_DIR"),
+		Quiesce:     automation.quiesce,
 		Resume: func(context.Context) error {
 			select {
 			case reload <- struct{}{}:
 			default:
 			}
 			return nil
+		},
+		RequestProcessRestart: func() {
+			select {
+			case updateRestart <- struct{}{}:
+			default:
+			}
 		},
 	})
 	if err != nil {
@@ -251,11 +272,12 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	slog.Info("constellarr listening", "addr", listener.Addr().String())
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
-	return waitForStop(server, serveErr, automation.fatal, reload, shutdown)
+	ops.ConfirmNativeUpdate(shutdown)
+	return waitForStop(server, serveErr, automation.fatal, reload, updateRestart, shutdown)
 }
 
 // waitForStop reports whether services should restart; a failed drain ends the process instead.
-func waitForStop(server *http.Server, serveErr, fatal <-chan error, reload <-chan struct{}, shutdown context.Context) (bool, error) {
+func waitForStop(server *http.Server, serveErr, fatal <-chan error, reload, updateRestart <-chan struct{}, shutdown context.Context) (bool, error) {
 	select {
 	case err := <-serveErr:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -273,6 +295,11 @@ func waitForStop(server *http.Server, serveErr, fatal <-chan error, reload <-cha
 			return false, err
 		}
 		return true, nil
+	case <-updateRestart:
+		if err := shutdownServer(server); err != nil {
+			return false, errors.Join(errUpdateRestart, err)
+		}
+		return false, errUpdateRestart
 	case <-shutdown.Done():
 		if err := shutdownServer(server); err != nil {
 			return false, err

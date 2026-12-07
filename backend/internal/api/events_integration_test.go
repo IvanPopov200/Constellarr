@@ -191,8 +191,10 @@ func TestEventStreamFiltersTopicsAndClosesOnRevocation(t *testing.T) {
 
 	events.Publish(events.Downloads, "hidden-job")
 	events.Publish(events.Alerts, "7")
+	events.PublishUpdate(events.Update{Stage: "downloading", TargetVersion: "v0.2.0"})
 	events.Publish(events.Movies, "shown-movie")
 	next(t, admin, about(events.Downloads, "hidden-job"))
+	next(t, admin, func(event streamEvent) bool { return event.topic == events.Updates && event.data["stage"] == "downloading" })
 	next(t, admin, about(events.Movies, "shown-movie"))
 	if event := next(t, limited, func(streamEvent) bool { return true }); event.topic != events.Movies || event.data["id"] != "shown-movie" {
 		t.Fatalf("a library-only token received %s %v first", event.topic, event.data)
