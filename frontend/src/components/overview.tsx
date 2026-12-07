@@ -240,11 +240,17 @@ function HomeSkeleton() {
         <Skeleton className="mt-3 h-3.5 w-52" />
       </div>
       <Skeleton className="-mx-4 h-[min(56svh,440px)] rounded-none sm:mx-0 sm:aspect-[2/1] sm:h-auto sm:max-h-[60svh] sm:rounded-2xl lg:aspect-[3/1]" />
-      <div className="flex flex-col gap-3">
-        <Skeleton className="h-4 w-32" />
-        <div className="flex gap-3 overflow-hidden sm:gap-4">
-          <RailSkeleton className={libraryCard} />
-        </div>
+      <RailPlaceholder />
+    </div>
+  )
+}
+
+function RailPlaceholder() {
+  return (
+    <div aria-hidden="true" className="flex flex-col gap-3">
+      <Skeleton className="h-4 w-32" />
+      <div className="flex gap-3 overflow-hidden sm:gap-4">
+        <RailSkeleton className={libraryCard} />
       </div>
     </div>
   )
@@ -295,7 +301,7 @@ const torrentActive = (torrent: TorrentJob) =>
   (torrentPreparing(torrent) || isExtracting(torrent) || ['queued', 'metadata', 'checking', 'downloading', 'paused'].includes(torrent.status))
 
 export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | null; torrents: TorrentJob[] | null; error: string | null; onRetry: (job: Job) => Promise<void> }) {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   const canLibrary = can('library.read')
   const canDownloads = can('downloads.read')
   const canSettings = can('settings.read')
@@ -305,12 +311,13 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const series = useLive(tvApi.list, canLibrary)
   const artists = useLive(musicApi.artists, canLibrary)
   const upcoming = useLive(loadUpcoming, canLibrary, 300_000)
-  // The server answers within a few seconds even when Jellyfin or TMDB is slow, so Home waits for it rather than shifting later.
-  const watching = useLive(moviesApi.jellyfinRows, canLibrary, 60_000)
+  // Only accounts linked to Jellyfin have rows; Home never waits for them, and a placeholder holds their place under the hero.
+  const jellyfinLinked = canLibrary && Boolean(user?.jellyfinId)
+  const watching = useLive(moviesApi.jellyfinRows, jellyfinLinked, 60_000)
   const sources = useLive(api.getSources, canSettings)
   const torrentSources = useLive(torrentsApi.listSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
-  const libraryKnown = !canLibrary || [movies, series, artists, watching].every(settled)
+  const libraryKnown = !canLibrary || [movies, series, artists].every(settled)
   const effective = usePolicy(canDownloads).snapshot?.effective
   const library = useHomeLibrary()
 
@@ -415,7 +422,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       )}
       {library === null && canLibrary && <p role="alert" className="-mt-6 text-[13px] text-destructive">Part of Home could not load. Reload the page to try again.</p>}
       {library && !emptyLibrary && <library.HomeHero movies={movieList} series={seriesList} />}
-      {library && canLibrary && <library.JellyfinHome live={watching} movies={movieList} series={seriesList} />}
+      {library && jellyfinLinked && (settled(watching) ? <library.JellyfinHome live={watching} movies={movieList} series={seriesList} /> : <RailPlaceholder />)}
       {myRequests && <RequestsRail live={requests} />}
       {emptyLibrary ? (
         <EmptyState
