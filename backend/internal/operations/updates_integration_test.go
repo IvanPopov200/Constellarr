@@ -55,7 +55,12 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 	if view := call(http.MethodGet, "/api/v1/operations/updates", ""); view.Channel != "nightly" || view.Latest != nil || view.CheckedAt != nil || view.Install != "source" {
 		t.Fatalf("before any check = %+v", view)
 	}
-	view := call(http.MethodPost, "/api/v1/operations/updates/check", "")
+	// A source build's git describe version never claims to be current or behind.
+	if view := call(http.MethodPost, "/api/v1/operations/updates/check", ""); view.UpdateAvailable || view.ManualSteps != nil || view.Latest == nil {
+		t.Fatalf("source build = %+v", view)
+	}
+	Install = "docker"
+	view := call(http.MethodGet, "/api/v1/operations/updates", "")
 	if !view.UpdateAvailable || view.Latest.Version != "v0.2.0-alpha.1" || !strings.Contains(view.Latest.Notes, "Nightly feature") || view.Latest.PublishedAt.IsZero() || view.Message != "" ||
 		view.Latest.ManualStep || len(view.ManualSteps) != 1 || view.ManualSteps[0].Version != "v0.1.0" {
 		t.Fatalf("nightly check = %+v", view)
@@ -82,7 +87,7 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 	if err := offline.checkUpdates(t.Context()); err == nil || !strings.Contains(offline.updatesView(t.Context()).Message, "could not be reached") {
 		t.Fatalf("offline check = %v, %+v", err, offline.updatesView(t.Context()))
 	}
-	Version, Install = "v0.1.0", "docker"
+	Version = "v0.1.0"
 	if view := call(http.MethodGet, "/api/v1/operations/updates", ""); view.UpdateAvailable || view.ManualSteps != nil || view.Install != "docker" {
 		t.Fatalf("after the manual-step release = %+v", view)
 	}

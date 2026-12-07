@@ -303,21 +303,28 @@ does not overwrite files in the data directory.
 `watchUpdates` checks GitHub releases every six hours; **Check now** checks at once.
 The Updates tab follows the stable or nightly channel and reports `install`, stamped at
 build time into `operations.Install`: `docker` for images built by the release workflow,
-`native` for release archives, and `source` for anything else. Docker installs see
-the release notes link, a backup button, and the Compose commands; Constellarr has
-no Docker socket access and never updates a container itself.
+`native` for release archives, and `source` for anything else. Only release builds
+compare versions; a source build's `git describe` version does not order against
+releases, so it always shows how to update from source instead. Docker installs see
+the release notes link, a backup button, and Compose commands that pin
+`CONSTELLARR_VERSION` to the shown release; Constellarr has no Docker socket access
+and never updates a container itself.
 
-A release whose notes contain a heading that starts with "Manual step" (for example
-`### Manual step before updating`) is flagged. Every flagged release newer than the
+A release whose notes contain a Markdown heading of any level that starts with
+"Manual step" (for example `### Manual step before updating`) is flagged. Other
+headings, such as "Upgrade from alpha.8", are not. Every flagged release newer than the
 running version, up to the newest on the channel, is listed above the commands, so
 skipping several releases still surfaces each step.
 
 The release workflow pushes the version tag for linux/amd64 and linux/arm64 when a
 `v*` tag is pushed, tests the pushed image from a fresh Compose installation while
 signed out of the registry, and attaches `compose.yaml`, the amd64 image archive for
-offline installs, and `SHA256SUMS` to the release draft. Publishing the release
-points `nightly` at it, and `latest` too when it is not a pre-release, so an
-unpublished draft never reaches Docker installs. Publish releases in version order.
+offline installs, and `SHA256SUMS` (uploaded last) to the release draft. Publishing
+the release moves `nightly` to it, and `latest` too when it is not a pre-release, so an
+unpublished draft never reaches Docker installs. Promotion runs one at a time and
+fails without moving anything until the release has `SHA256SUMS`; re-running it is safe.
+A channel tag only moves forward, compared with the version annotation on the image
+it currently names, so publishing an older release later leaves it in place.
 The first push creates the GHCR package as private; make it public in its package
 settings and re-run the workflow, since the signed-out smoke test cannot pull it before then.
 

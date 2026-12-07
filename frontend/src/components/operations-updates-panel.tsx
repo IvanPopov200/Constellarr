@@ -16,7 +16,9 @@ const channels: { value: UpdateChannel; label: string }[] = [
   { value: 'nightly', label: 'Nightly' },
 ]
 
-const dockerCommands = 'docker compose pull\ndocker compose up -d --wait'
+// Pinning the shown release keeps Compose from pulling whatever its channel tag or an older pin points at.
+const dockerCommands = (version: string) =>
+  `sed -i '/^CONSTELLARR_VERSION=/d' .env\necho CONSTELLARR_VERSION=${version} >> .env\ndocker compose pull\ndocker compose up -d --wait`
 
 const linkClass = 'inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline'
 
@@ -51,7 +53,8 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
       <section className="space-y-3">
         <SectionHeader title="How to update" />
         <p className="text-[13px] text-muted-foreground">
-          This copy was built from source. Update it the way it was built, for example with <code>git pull</code> and <code>make up</code>.
+          This copy was built from source, so Constellarr can’t compare it with releases. Update it the way it was built, for example with{' '}
+          <code>git pull</code> and <code>make up</code>.
         </p>
       </section>
     )
@@ -84,13 +87,11 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
         <li className="space-y-2">
           <p>In the folder that holds your <code>compose.yaml</code>, run:</p>
           <div className="flex items-start gap-2 rounded-xl border border-border bg-card p-3">
-            <pre className="figures min-w-0 flex-1 overflow-x-auto text-xs text-foreground">{dockerCommands}</pre>
-            <CopyButton value={dockerCommands} label="Copy commands" />
+            <pre className="figures min-w-0 flex-1 overflow-x-auto text-xs text-foreground">{dockerCommands(latest.version)}</pre>
+            <CopyButton value={dockerCommands(latest.version)} label="Copy commands" />
           </div>
           <p className="text-muted-foreground">
-            Compose pulls the image tag set by <code>CONSTELLARR_VERSION</code> in <code>.env</code>: <code>latest</code> (the default) follows stable
-            releases and <code>nightly</code> also follows pre-releases.
-            {updates.channel === 'nightly' && <> Set <code>CONSTELLARR_VERSION=nightly</code> to follow this channel.</>}
+            These commands pin <code>CONSTELLARR_VERSION</code> in <code>.env</code> to {latest.version}.
           </p>
         </li>
       </ol>
@@ -171,13 +172,13 @@ export function UpdatesPanel() {
           </MetaRow>
         </dl>
         {updates.message && <Callout tone="warning" live>{updates.message}</Callout>}
-        {latest && !updates.message && (
+        {latest && !updates.message && updates.install !== 'source' && (
           <Callout tone={updates.updateAvailable ? 'info' : 'success'} live>
             {updates.updateAvailable ? `Constellarr ${latest.version} is available.` : 'You are running the latest release on this channel.'}
           </Callout>
         )}
       </section>
-      {latest && updates.updateAvailable && <UpdateSteps updates={updates} latest={latest} />}
+      {latest && (updates.updateAvailable || updates.install === 'source') && <UpdateSteps updates={updates} latest={latest} />}
       {latest && (
         <section className="space-y-3">
           <SectionHeader

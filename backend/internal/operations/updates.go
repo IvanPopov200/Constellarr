@@ -24,7 +24,7 @@ const (
 )
 
 // manualStepHeading marks release notes that need an operator step before the update, such as an offline database conversion.
-var manualStepHeading = regexp.MustCompile(`(?im)^#{1,6}[ \t]+manual step`)
+var manualStepHeading = regexp.MustCompile(`(?im)^ {0,3}#{1,6}[ \t]+manual step`)
 
 // Release is one published GitHub release.
 type Release struct {
@@ -170,7 +170,8 @@ func (s *Service) updatesView(ctx context.Context) updatesView {
 			view.Latest = &latest
 		}
 	}
-	view.UpdateAvailable = view.Latest != nil && semver.IsValid(Version) && semver.Compare(view.Latest.Version, Version) > 0
+	// Source builds carry git describe versions that do not order against releases, so only release builds compare.
+	view.UpdateAvailable = Install != "" && view.Latest != nil && semver.IsValid(Version) && semver.Compare(view.Latest.Version, Version) > 0
 	// Any release being skipped over, on either channel, may carry a step the newest one assumes was done.
 	for _, release := range u.releases {
 		if view.UpdateAvailable && release.ManualStep && semver.Compare(release.Version, Version) > 0 && semver.Compare(release.Version, view.Latest.Version) <= 0 {
