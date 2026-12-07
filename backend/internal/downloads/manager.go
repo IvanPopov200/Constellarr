@@ -394,10 +394,16 @@ func (m *Manager) Retry(ctx context.Context, id string) (Job, error) {
 		if err != nil {
 			return Job{}, err
 		}
-		return m.saveTorrent(ctx, live, job.ReleaseID)
+		job, err = m.saveTorrent(ctx, live, job.ReleaseID)
+	} else {
+		m.dropIntent(id)
+		job, err = m.requeueJob(ctx, m.pool, id)
 	}
-	m.dropIntent(id)
-	return m.requeueJob(ctx, m.pool, id)
+	if err == nil {
+		// Library syncs run now, so a failed grab reads pending again before a quick retry can finish.
+		m.NotifyFinished()
+	}
+	return job, err
 }
 
 func (m *Manager) OpenFile(ctx context.Context, id, name string) (*os.File, error) {

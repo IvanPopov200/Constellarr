@@ -132,6 +132,11 @@ func (s *Service) syncAcquisition(ctx context.Context, cfg Config, acquisition A
 		}
 		return 0, s.failAcquisition(ctx, acquisition, firstText(job.Error, "the download failed"))
 	default:
+		// A retried download makes its failed grab pending again, so failed stays final for a completed download.
+		if acquisition.Status == "failed" && job.Status != "cancelled" {
+			acquisition.Status, acquisition.Error = "queued", ""
+			return 0, s.saveAcquisitionStatus(ctx, acquisition)
+		}
 		return 0, nil
 	}
 }

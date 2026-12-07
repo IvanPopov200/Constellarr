@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
@@ -115,5 +116,57 @@ func TestDownloadingMovieReportsProgress(t *testing.T) {
 		if got.Status != "downloading" || progress != job.want {
 			t.Fatalf("%s job: movie = %q with progress %s, want downloading with %s", job.status, got.Status, progress, job.want)
 		}
+	}
+}
+
+// A failed grab whose download is retried reads pending again, so a completed download shows failed only when the library gave up.
+func TestRetriedFailedGrabReadsPendingUntilImported(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	movie := env.manualMovie(t, "Retried Film", 2019, true)
+	source := env.outputFile(t, "job-retry", "Retried.Film.2019.1080p.WEB-DL.x264-GRP.mkv", "film-bytes")
+	env.completedJob(t, "job-retry", "rel-retry", "Retried Film 2019 1080p WEB-DL", []downloads.OutputFile{source})
+	setStatus := func(status string) {
+		t.Helper()
+		if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = ?1, finished_at = `+db.Now+` WHERE id = 'job-retry'`, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	importState := func() string {
+		t.Helper()
+		jobs, err := env.manager.List(ctx, "usenet", 50, "")
+		if err != nil || len(jobs) != 1 || jobs[0].Link == nil {
+			t.Fatalf("List = %+v, %v", jobs, err)
+		}
+		return jobs[0].Link.Import
+	}
+	sync := func() {
+		t.Helper()
+		if _, err := env.service.SyncDownloads(ctx); err != nil {
+			t.Fatalf("SyncDownloads: %v", err)
+		}
+	}
+	setStatus("failed")
+	if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{
+		MovieID: movie.ID, JobID: "job-retry", ReleaseID: "rel-retry", Title: "Retried Film 2019 1080p WEB-DL", Status: "queued",
+	}); err != nil {
+		t.Fatalf("SaveAcquisition: %v", err)
+	}
+	sync()
+	if got := importState(); got != "failed" {
+		t.Fatalf("failed download import = %q, want failed", got)
+	}
+
+	if _, err := env.manager.Retry(ctx, "job-retry"); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	sync()
+	setStatus("completed")
+	if got := importState(); got != "pending" {
+		t.Fatalf("retried download import before the library took it = %q, want pending", got)
+	}
+	sync()
+	if got := importState(); got != "imported" {
+		t.Fatalf("retried download import = %q, want imported", got)
 	}
 }

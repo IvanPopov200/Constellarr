@@ -1129,3 +1129,42 @@ func TestTVImportNamesObfuscatedFileFromDecision(t *testing.T) {
 		t.Fatalf("obfuscated content mismatch")
 	}
 }
+
+// A failed grab whose download is retried reads pending again until the library imports it.
+func TestTVRetriedFailedGrabReadsPendingUntilImported(t *testing.T) {
+	ctx := context.Background()
+	env := newTVEnv(t, library.ModeLink)
+	series := env.addSeries(t, "Retried Series", 2012, "tt2222222")
+	episode := env.addEpisode(t, series.ID, 1, 1)
+	files := []downloads.OutputFile{env.outputFile(t, "job-retry", "Retried.Series.S01E01.1080p.WEB-DL.mkv", "episode")}
+	env.insertJob(t, "job-retry", "release-retry", "Retried Series S01E01 1080p WEB-DL", "failed", "the download failed", files)
+	env.saveAcquisition(t, tv.Acquisition{
+		SeriesID: series.ID, EpisodeIDs: []string{episode.ID}, JobID: "job-retry",
+		ReleaseID: "release-retry", Title: "Retried Series S01E01 1080p WEB-DL", Status: "queued",
+	})
+	importState := func() string {
+		t.Helper()
+		jobs, err := env.manager.List(ctx, "usenet", 50, "")
+		if err != nil || len(jobs) != 1 || jobs[0].Link == nil {
+			t.Fatalf("List = %+v, %v", jobs, err)
+		}
+		return jobs[0].Link.Import
+	}
+	syncTV(t, env)
+	if got := importState(); got != "failed" {
+		t.Fatalf("failed download import = %q, want failed", got)
+	}
+	if _, err := env.manager.Retry(ctx, "job-retry"); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	syncTV(t, env)
+	if _, err := env.pool.Exec(ctx, `UPDATE downloads SET status = 'completed', error = '', finished_at = `+db.Now+` WHERE id = 'job-retry'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := importState(); got != "pending" {
+		t.Fatalf("retried download import before the library took it = %q, want pending", got)
+	}
+	if imported := syncTV(t, env); imported != 1 || importState() != "imported" {
+		t.Fatalf("imported %d, import = %q, want the retried download imported", imported, importState())
+	}
+}
