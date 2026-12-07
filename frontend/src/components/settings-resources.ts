@@ -3,7 +3,7 @@ import { toast } from '@/components/ui/toast'
 import { useLoad } from '@/components/users-data'
 import { api, errorMessage, type IndexerInput, type IndexerStatus, type ServerInput, type Settings } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
-import { moviesApi, type MovieConfig } from '@/lib/movies-api'
+import { moviesApi, type MovieConfig, type RootFolder } from '@/lib/movies-api'
 import { musicApi, type MusicConfig } from '@/lib/music-api'
 import { namedFolder } from '@/lib/paths'
 import { tvApi, type TvConfig } from '@/lib/tv-api'
@@ -211,11 +211,11 @@ export const sourcesSpec: ResourceSpec<Settings, SourcesDraft> = {
   save: ({ indexers, servers, revision }) => api.saveSettings({ indexers: indexers.map(indexerInput), servers: servers.map(serverInput), revision }),
 }
 
-export type MovieDraft = Nullable<MovieConfig, 'pollMinutes' | 'searchHours'> & { metadataAPIKey: string; tmdbAPIKey: string; jellyfinAPIKey: string }
+export type MovieDraft = Nullable<MovieConfig, 'pollMinutes' | 'searchHours'> & { rootFolders: RootFolder[]; metadataAPIKey: string; tmdbAPIKey: string; jellyfinAPIKey: string }
 
 export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   load: signal => moviesApi.config(signal),
-  toDraft: config => ({ ...config, metadataAPIKey: '', tmdbAPIKey: '', clearTMDBKey: false, jellyfinAPIKey: '' }),
+  toDraft: config => ({ ...config, rootFolders: config.rootFolders ?? [], metadataAPIKey: '', tmdbAPIKey: '', clearTMDBKey: false, jellyfinAPIKey: '' }),
   save: async draft => {
     const config = await saveFolders(draft.rootFolders, 'movie', 'movie-folders', () => moviesApi.saveConfig({
       ...draft,

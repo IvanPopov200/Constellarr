@@ -144,7 +144,7 @@ export function MovieDetail({
       setRename(result)
       if (!preview) {
         onMerge(await moviesApi.get(movie.id))
-        toast(result.applied ? `Renamed ${pluralize(result.files.length, 'file')}` : 'Nothing needed renaming', { tone: 'success' })
+        toast(result.applied ? `Renamed ${pluralize(result.files?.length ?? 0, 'file')}` : 'Nothing needed renaming', { tone: 'success' })
       }
     } catch (cause) {
       toast(`Could not rename. ${errorMessage(cause)}`, { tone: 'error' })
@@ -383,7 +383,7 @@ export function MovieDetail({
                 )}
               </div>
               {rename &&
-                (rename.files.length === 0 ? (
+                (!rename.files?.length ? (
                   <p className="text-[13px] text-muted-foreground">File names already match the naming template.</p>
                 ) : (
                   <div className="flex flex-col gap-2">

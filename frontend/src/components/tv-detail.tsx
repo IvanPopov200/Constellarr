@@ -240,7 +240,7 @@ function Season({
 }
 
 // The backend lists every file, including ones whose name already matches.
-const changed = (result: RenameResult) => result.files.filter((file) => file.from !== file.to)
+const changed = (result: RenameResult) => (result.files ?? []).filter((file) => file.from !== file.to)
 
 function RenameDialog({ open, seriesId, onClose, onRenamed }: { open: boolean; seriesId: string; onClose: () => void; onRenamed: () => void }) {
   const [preview, setPreview] = useState<RenameResult | null>(null)

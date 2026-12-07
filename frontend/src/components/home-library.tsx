@@ -139,7 +139,7 @@ export function JellyfinHome({ live, movies, series }: { live: Live<JellyfinRows
               className={libraryCard}
               title={item.title}
               poster={item.image}
-              kind={item.mediaType}
+              kind={item.mediaType === 'tv' ? 'tv' : 'movie'}
               {...state(item)}
               meta={<span className="figures truncate">{meta}</span>}
               progress={resume && item.progress ? { value: item.progress, label: `${item.title}: ${Math.round(item.progress)}% watched` } : undefined}
