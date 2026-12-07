@@ -78,7 +78,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="TMDB"
-        description="Explore’s trending, streaming, and upcoming rows come from TMDB through the Constellarr metadata proxy. A personal TMDB API key or read access token calls TMDB directly instead."
+        description="Explore’s trending, streaming, and upcoming rows, plus cinema, digital, and physical calendar dates, come from TMDB through the Constellarr metadata proxy. A personal TMDB API key or read access token calls TMDB directly instead."
         aside={<ServiceStatus doc={doc} service="tmdb" resource={movie} fields={['tmdbAPIKey', 'clearTMDBKey']} configured={saved => saved.tmdbConfigured} run={testMovies} />}
       >
         <Loaded resource={movie}>
@@ -95,6 +95,23 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
                     hint={keySaved ? undefined : draft.clearTMDBKey ? 'The saved key is removed when you save.' : 'Leave blank to use the metadata proxy.'}
                     onChange={tmdbAPIKey => movie.set({ tmdbAPIKey, clearTMDBKey: false })}
                   />
+                  <Field
+                    label="Release region"
+                    htmlFor="movie-release-region"
+                    hint="Two-letter country code for calendar release dates; falls back worldwide per type. Existing movies update on their next refresh."
+                    error={doc.fieldError('movie-release-region')}
+                  >
+                    <Input
+                      id="movie-release-region"
+                      maxLength={2}
+                      spellCheck={false}
+                      autoCapitalize="characters"
+                      placeholder="US"
+                      className="max-w-28 font-mono uppercase"
+                      value={draft.releaseRegion}
+                      onChange={event => movie.set({ releaseRegion: event.target.value.toUpperCase() })}
+                    />
+                  </Field>
                 </div>
                 {keySaved && canWrite && (
                   <Button type="button" variant="link" size="sm" className="self-start" onClick={() => movie.set({ tmdbAPIKey: '', clearTMDBKey: true })}>

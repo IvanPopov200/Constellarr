@@ -318,3 +318,91 @@ func TestCalendarHTTPRouteRequiresIdentity(t *testing.T) {
 		t.Fatalf("filtered calendar without identity: status %d", status)
 	}
 }
+
+func TestCalendarMovieReleaseTypesReplaceOMDbAndRespectWindow(t *testing.T) {
+	env := newEnvironment(t, envOptions{withActor: true})
+	ctx := context.Background()
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	cinema := today.AddDate(0, 0, 5).Format("2006-01-02")
+	digital := today.AddDate(0, 0, 20).Format("2006-01-02")
+	physical := today.AddDate(0, 0, 40).Format("2006-01-02")
+	omdbOnly := today.AddDate(0, 0, 12).Format("2006-01-02")
+
+	// Movie with TMDB release dates emits separate entries and suppresses its OMDb Released date.
+	if _, err := env.movies.Store.Save(ctx, movies.Movie{
+		Monitored: true,
+		Metadata: metadata.Title{
+			IMDbID: "tt0133093", Title: "Typed Movie", Year: 2026, Type: "movie",
+			Released: today.AddDate(0, 0, 15).Format("2006-01-02"),
+		},
+		ReleaseDates: metadata.ReleaseDates{Cinema: cinema, Digital: digital, Physical: physical},
+	}); err != nil {
+		t.Fatalf("save typed movie: %v", err)
+	}
+	// Movie without TMDB release dates keeps using OMDb's Released with no release field.
+	if _, err := env.movies.Store.Save(ctx, movies.Movie{
+		Monitored: true,
+		Metadata: metadata.Title{
+			IMDbID: "tt0111161", Title: "Legacy Movie", Year: 2026, Type: "movie",
+			Released: omdbOnly,
+		},
+	}); err != nil {
+		t.Fatalf("save legacy movie: %v", err)
+	}
+
+	// Window [today, today+25] includes cinema, omdbOnly, and digital, excluding physical (day +40) and OMDb Released (day +15).
+	from := today.Format("2006-01-02")
+	to := today.AddDate(0, 0, 25).Format("2006-01-02")
+	status, raw := env.call(t, http.MethodGet, "/api/v1/calendar?types=movie&from="+from+"&to="+to, "", callOptions{user: testUserA})
+	if status != http.StatusOK {
+		t.Fatalf("GET calendar: status %d, body %s", status, raw)
+	}
+	view := decode[discovery.CalendarView](t, raw)
+	if len(view.Entries) != 3 {
+		t.Fatalf("calendar entries = %+v; want cinema, legacy OMDb, and digital only", view.Entries)
+	}
+	type wantEntry struct{ id, date, release string }
+	want := []wantEntry{
+		{"movie-tt0133093-cinema", cinema, discovery.ReleaseCinema},
+		{"movie-tt0111161", omdbOnly, ""},
+		{"movie-tt0133093-digital", digital, discovery.ReleaseDigital},
+	}
+	for i, w := range want {
+		got := view.Entries[i]
+		if got.ID != w.id || got.Date != w.date || got.Release != w.release {
+			t.Fatalf("entry[%d] = {id:%q date:%q release:%q}; want %+v", i, got.ID, got.Date, got.Release, w)
+		}
+	}
+
+	// Window [today+30, today+50] includes only physical even though OMDb's Released was on day +15.
+	from2 := today.AddDate(0, 0, 30).Format("2006-01-02")
+	to2 := today.AddDate(0, 0, 50).Format("2006-01-02")
+	status, raw = env.call(t, http.MethodGet, "/api/v1/calendar?types=movie&from="+from2+"&to="+to2, "", callOptions{user: testUserA})
+	if status != http.StatusOK {
+		t.Fatalf("GET calendar physical window: status %d, body %s", status, raw)
+	}
+	physView := decode[discovery.CalendarView](t, raw)
+	if len(physView.Entries) != 1 || physView.Entries[0].ID != "movie-tt0133093-physical" || physView.Entries[0].Date != physical || physView.Entries[0].Release != discovery.ReleasePhysical {
+		t.Fatalf("physical window entries = %+v; want single physical entry", physView.Entries)
+	}
+
+	// ICS feed carries distinct UIDs and release labels for each release type.
+	status, ics := env.call(t, http.MethodGet, "/api/v1/calendar.ics?types=movie&from="+from+"&to="+to2, "", callOptions{user: testUserA})
+	if status != http.StatusOK {
+		t.Fatalf("GET calendar.ics: status %d, body %s", status, ics)
+	}
+	body := string(ics)
+	for _, wantUID := range []string{
+		"UID:discovery-movie-tt0133093-cinema@constellarr",
+		"UID:discovery-movie-tt0133093-digital@constellarr",
+		"UID:discovery-movie-tt0133093-physical@constellarr",
+		"UID:discovery-movie-tt0111161@constellarr",
+		"SUMMARY:Typed Movie (Cinema)",
+		"SUMMARY:Typed Movie (Digital)",
+		"SUMMARY:Typed Movie (Physical)",
+	} {
+		if !strings.Contains(body, wantUID) {
+			t.Fatalf("calendar.ics missing %q:\n%s", wantUID, body)
+		}
+	}
+}

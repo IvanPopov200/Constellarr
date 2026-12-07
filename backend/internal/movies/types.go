@@ -27,6 +27,7 @@ type Config struct {
 	PollMinutes         int          `json:"pollMinutes"`
 	SearchHours         int          `json:"searchHours"`
 	MinimumAvailability string       `json:"minimumAvailability"`
+	ReleaseRegion       string       `json:"releaseRegion"`
 	RetryFailed         bool         `json:"retryFailed"`
 	MetadataURL         string       `json:"metadataURL"`
 	MetadataAPIKey      string       `json:"metadataAPIKey,omitempty"`
@@ -54,9 +55,10 @@ type File struct {
 }
 
 type Movie struct {
-	ID           string         `json:"id"`
-	Metadata     metadata.Title `json:"metadata"`
-	Monitored    bool           `json:"monitored"`
+	ID           string                `json:"id"`
+	Metadata     metadata.Title        `json:"metadata"`
+	ReleaseDates metadata.ReleaseDates `json:"releaseDates,omitzero"`
+	Monitored    bool                  `json:"monitored"`
 	AutoDownload bool           `json:"autoDownload"`
 	ProfileID    string         `json:"profileId"`
 	RootID       string         `json:"rootId"`

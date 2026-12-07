@@ -198,3 +198,50 @@ func TestTMDBCachedIMDbSkipsExpiredLookups(t *testing.T) {
 		t.Fatalf("CachedIMDb with only an expired lookup = %q; want none", got)
 	}
 }
+
+func TestTMDBReleaseDatesUsesRegionWithWorldwideFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/movie/603/release_dates") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, `{"id":603,"results":[
+			{"iso_3166_1":"US","release_dates":[
+				{"type":1,"release_date":"2026-04-01T00:00:00.000Z"},
+				{"type":3,"release_date":"2026-05-10T00:00:00.000Z"},
+				{"type":3,"release_date":"2026-05-05T00:00:00.000Z"},
+				{"type":4,"release_date":"2026-07-01T00:00:00.000Z"}
+			]},
+			{"iso_3166_1":"GB","release_dates":[
+				{"type":3,"release_date":"2026-05-20T00:00:00.000Z"},
+				{"type":5,"release_date":"2026-09-15T00:00:00.000Z"}
+			]},
+			{"iso_3166_1":"DE","release_dates":[
+				{"type":2,"release_date":"2026-04-15T00:00:00.000Z"},
+				{"type":5,"release_date":"2026-08-30T00:00:00.000Z"},
+				{"type":6,"release_date":"2026-10-01T00:00:00.000Z"}
+			]}
+		]}`)
+	}))
+	t.Cleanup(server.Close)
+	client, err := metadata.NewTMDB(tmdbPool(t), server.URL+"/tmdb/3", "")
+	if err != nil {
+		t.Fatalf("NewTMDB: %v", err)
+	}
+	us, err := client.ReleaseDates(t.Context(), 603, "us")
+	if err != nil {
+		t.Fatalf("ReleaseDates US: %v", err)
+	}
+	wantUS := metadata.ReleaseDates{Cinema: "2026-05-05", Digital: "2026-07-01", Physical: "2026-08-30"}
+	if us != wantUS {
+		t.Fatalf("ReleaseDates US = %+v; want %+v", us, wantUS)
+	}
+	gb, err := client.ReleaseDates(t.Context(), 603, "GB")
+	if err != nil {
+		t.Fatalf("ReleaseDates GB: %v", err)
+	}
+	wantGB := metadata.ReleaseDates{Cinema: "2026-05-20", Digital: "2026-07-01", Physical: "2026-09-15"}
+	if gb != wantGB {
+		t.Fatalf("ReleaseDates GB = %+v; want %+v", gb, wantGB)
+	}
+}

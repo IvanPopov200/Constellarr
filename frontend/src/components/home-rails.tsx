@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { PosterCard } from '@/components/ui/media'
 import { SectionHeader } from '@/components/ui/page'
-import type { CalendarEntry, CalendarView } from '@/lib/discovery-api'
+import { calendarReleaseLabel, type CalendarEntry, type CalendarView } from '@/lib/discovery-api'
 import { itemLink } from '@/lib/navigation'
 import { cn } from 'cn'
 
@@ -118,7 +118,7 @@ function upcomingDetail(entry: CalendarEntry) {
     return [code, entry.subtitle.replace(/^S\d+E\d+\s*/, '')].filter(Boolean).join(' · ') || 'Episode'
   }
   if (entry.mediaType === 'music') return entry.artist || entry.subtitle || 'Album'
-  return entry.subtitle || 'Movie'
+  return calendarReleaseLabel(entry.release) || entry.subtitle || 'Movie'
 }
 
 // The next two weeks as posters, labelled with the day each one arrives.

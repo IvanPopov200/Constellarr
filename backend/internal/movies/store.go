@@ -22,7 +22,8 @@ import (
 var errDatabase = errors.New("movies: database operation failed")
 
 const (
-	maxIDBytes      = 64
+	defaultReleaseRegion = "US"
+	maxIDBytes           = 64
 	maxTitleRunes   = 512
 	maxTextRunes    = 1000
 	maxReleaseBytes = 512
@@ -58,6 +59,7 @@ func NewStore(ctx context.Context, pool *db.Pool, defaults Config) (*Store, erro
 
 func seed(ctx context.Context, pool *db.Pool, defaults Config) error {
 	defaults.RootFolders = normalizeRoots(defaults.RootFolders)
+	defaults.ReleaseRegion = normalizeReleaseRegion(defaults.ReleaseRegion)
 	encoded, err := encode(defaults)
 	if err != nil {
 		return err
@@ -186,6 +188,18 @@ func normalizeRoots(roots []RootFolder) []RootFolder {
 	return normalized
 }
 
+func normalizeReleaseRegion(value string) string {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	if value == "" {
+		return defaultReleaseRegion
+	}
+	return value
+}
+
+func validReleaseRegion(value string) bool {
+	return len(value) == 2 && value[0] >= 'A' && value[0] <= 'Z' && value[1] >= 'A' && value[1] <= 'Z'
+}
+
 var releasedLayouts = []string{"2006-01-02", "02 Jan 2006", "Jan 2, 2006", "2006/01/02", "2006-01", "2006", time.RFC3339}
 
 func validReleased(value string) bool {
@@ -211,6 +225,9 @@ func normalizeMovie(movie *Movie) {
 	movie.Metadata.Genres = normalizeList(movie.Metadata.Genres)
 	movie.Metadata.Languages = normalizeList(movie.Metadata.Languages)
 	movie.Metadata.Countries = normalizeList(movie.Metadata.Countries)
+	movie.ReleaseDates.Cinema = strings.TrimSpace(movie.ReleaseDates.Cinema)
+	movie.ReleaseDates.Digital = strings.TrimSpace(movie.ReleaseDates.Digital)
+	movie.ReleaseDates.Physical = strings.TrimSpace(movie.ReleaseDates.Physical)
 	movie.ProfileID = strings.TrimSpace(movie.ProfileID)
 	movie.RootID = strings.TrimSpace(movie.RootID)
 	movie.Tags = normalizeList(movie.Tags)
@@ -248,6 +265,9 @@ func validateMovie(movie Movie) error {
 	}
 	if movie.Metadata.Released != "" && !validReleased(movie.Metadata.Released) {
 		return fmt.Errorf("%w: movie release date is not a recognized date", ErrInvalid)
+	}
+	if err := validateReleaseDates(movie.ReleaseDates); err != nil {
+		return err
 	}
 	if movie.Metadata.Rating != nil && (math.IsNaN(*movie.Metadata.Rating) || *movie.Metadata.Rating < 0 || *movie.Metadata.Rating > 10) {
 		return fmt.Errorf("%w: movie rating must be between 0 and 10", ErrInvalid)
@@ -314,16 +334,29 @@ func savedRootIDs(ctx context.Context, q querier) (map[string]bool, error) {
 	return roots, nil
 }
 
-const movieColumns = `id, coalesce(imdb_id, ''), data, added_at, updated_at`
+const movieColumns = `id, coalesce(imdb_id, ''), data, cinema_release, digital_release, physical_release, added_at, updated_at`
+
+func validateReleaseDates(dates metadata.ReleaseDates) error {
+	for _, day := range []string{dates.Cinema, dates.Digital, dates.Physical} {
+		if day == "" {
+			continue
+		}
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			return fmt.Errorf("%w: movie release date is not a recognized date", ErrInvalid)
+		}
+	}
+	return nil
+}
 
 func scanMovie(row rowScanner) (Movie, error) {
 	var (
-		movie          Movie
-		id, imdbID     string
-		raw            []byte
-		added, updated time.Time
+		movie                     Movie
+		id, imdbID                string
+		cinema, digital, physical string
+		raw                       []byte
+		added, updated            time.Time
 	)
-	if err := row.Scan(&id, &imdbID, &raw, &added, &updated); err != nil {
+	if err := row.Scan(&id, &imdbID, &raw, &cinema, &digital, &physical, &added, &updated); err != nil {
 		return Movie{}, err
 	}
 	if len(raw) > 0 {
@@ -332,6 +365,7 @@ func scanMovie(row rowScanner) (Movie, error) {
 		}
 	}
 	movie.ID, movie.Metadata.IMDbID, movie.AddedAt, movie.UpdatedAt = id, imdbID, added, updated
+	movie.ReleaseDates = metadata.ReleaseDates{Cinema: cinema, Digital: digital, Physical: physical}
 	normalizeMovie(&movie)
 	return movie, nil
 }
@@ -394,6 +428,26 @@ func (s *Store) Patch(ctx context.Context, id string, fields map[string]any) (Mo
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Movie{}, dbError("update movie", err)
+	}
+	return movie, nil
+}
+
+// SetReleaseDates updates the TMDB release date columns without touching other movie fields.
+func (s *Store) SetReleaseDates(ctx context.Context, id string, dates metadata.ReleaseDates) (Movie, error) {
+	dates.Cinema = strings.TrimSpace(dates.Cinema)
+	dates.Digital = strings.TrimSpace(dates.Digital)
+	dates.Physical = strings.TrimSpace(dates.Physical)
+	if err := validateReleaseDates(dates); err != nil {
+		return Movie{}, err
+	}
+	movie, err := scanMovie(s.pool.QueryRow(ctx,
+		`UPDATE movies SET cinema_release = ?2, digital_release = ?3, physical_release = ?4, updated_at = ?5 WHERE id = ?1 RETURNING `+movieColumns,
+		strings.TrimSpace(id), dates.Cinema, dates.Digital, dates.Physical, time.Now().UTC()))
+	if errors.Is(err, db.ErrNoRows) {
+		return Movie{}, ErrNotFound
+	}
+	if err != nil {
+		return Movie{}, dbError("update movie release dates", err)
 	}
 	return movie, nil
 }
@@ -474,13 +528,16 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 		movie.AddedAt = now
 	}
 	var storedAdded time.Time
-	var storedIMDb string
-	switch err := tx.QueryRow(ctx, `SELECT added_at, coalesce(imdb_id, '') FROM movies WHERE id = ?1`, movie.ID).Scan(&storedAdded, &storedIMDb); {
+	var storedIMDb, storedCinema, storedDigital, storedPhysical string
+	switch err := tx.QueryRow(ctx, `SELECT added_at, coalesce(imdb_id, ''), cinema_release, digital_release, physical_release FROM movies WHERE id = ?1`, movie.ID).Scan(&storedAdded, &storedIMDb, &storedCinema, &storedDigital, &storedPhysical); {
 	case err == nil:
 		movie.AddedAt = storedAdded
 		// An update without an identity keeps the stored IMDb ID.
 		if imdbID == "" && storedIMDb != "" {
 			imdbID, movie.Metadata.IMDbID = storedIMDb, storedIMDb
+		}
+		if !movie.ReleaseDates.Any() {
+			movie.ReleaseDates = metadata.ReleaseDates{Cinema: storedCinema, Digital: storedDigital, Physical: storedPhysical}
 		}
 	case !errors.Is(err, db.ErrNoRows):
 		return Movie{}, dbError("save movie", err)
@@ -491,10 +548,12 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 		return Movie{}, err
 	}
 	stored, err := scanMovie(tx.QueryRow(ctx,
-		`INSERT INTO movies (id, imdb_id, data, added_at, updated_at)
-		 VALUES (?1, nullif(?2, ''), ?3, ?4, ?5)
-		 ON CONFLICT (id) DO UPDATE SET imdb_id = EXCLUDED.imdb_id, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at RETURNING `+movieColumns,
-		movie.ID, imdbID, string(encoded), movie.AddedAt, movie.UpdatedAt))
+		`INSERT INTO movies (id, imdb_id, data, cinema_release, digital_release, physical_release, added_at, updated_at)
+		 VALUES (?1, nullif(?2, ''), ?3, ?4, ?5, ?6, ?7, ?8)
+		 ON CONFLICT (id) DO UPDATE SET imdb_id = EXCLUDED.imdb_id, data = EXCLUDED.data,
+		 cinema_release = EXCLUDED.cinema_release, digital_release = EXCLUDED.digital_release, physical_release = EXCLUDED.physical_release,
+		 updated_at = EXCLUDED.updated_at RETURNING `+movieColumns,
+		movie.ID, imdbID, string(encoded), movie.ReleaseDates.Cinema, movie.ReleaseDates.Digital, movie.ReleaseDates.Physical, movie.AddedAt, movie.UpdatedAt))
 	if err != nil {
 		if imdbID != "" && uniqueViolation(err) {
 			_ = tx.Rollback(ctx)
@@ -667,6 +726,7 @@ func loadConfig(ctx context.Context, q querier) (Config, error) {
 		}
 	}
 	cfg.RootFolders = normalizeRoots(cfg.RootFolders)
+	cfg.ReleaseRegion = normalizeReleaseRegion(cfg.ReleaseRegion)
 	return cfg, nil
 }
 
@@ -680,6 +740,7 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 	cfg.FileTemplate = strings.TrimSpace(cfg.FileTemplate)
 	cfg.ImportMode = strings.ToLower(strings.TrimSpace(cfg.ImportMode))
 	cfg.MinimumAvailability = strings.TrimSpace(cfg.MinimumAvailability)
+	cfg.ReleaseRegion = normalizeReleaseRegion(cfg.ReleaseRegion)
 	cfg.MetadataURL = strings.TrimSpace(cfg.MetadataURL)
 	cfg.JellyfinURL = strings.TrimSpace(cfg.JellyfinURL)
 	cfg.JellyfinPublicURL = strings.TrimSpace(cfg.JellyfinPublicURL)
@@ -774,6 +835,9 @@ func validateConfig(cfg Config) error {
 	case "", "announced", "incinemas", "released", "predb":
 	default:
 		return fmt.Errorf("%w: minimum availability must be announced, inCinemas, or released", ErrInvalid)
+	}
+	if !validReleaseRegion(cfg.ReleaseRegion) {
+		return fmt.Errorf("%w: release region must be a two-letter country code like US", ErrInvalid)
 	}
 	if err := validateHTTPURL("metadata", cfg.MetadataURL, false); err != nil {
 		return err

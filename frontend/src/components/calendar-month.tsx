@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import { cn } from 'cn'
 import { mediaStyles } from '@/components/requests-media'
-import { isoDay, mediaTypeLabel, type CalendarEntry } from '@/lib/discovery-api'
+import { calendarReleaseLabel, isoDay, mediaTypeLabel, type CalendarEntry } from '@/lib/discovery-api'
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const visible = 3
@@ -66,7 +66,7 @@ export function CalendarMonth({ month, entries, selectedDay, onSelectDay, today,
               tabIndex={day === focusable ? 0 : -1}
               onClick={() => onSelectDay(day)}
               aria-pressed={selected}
-              aria-label={`${new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { dateStyle: 'full' })}, ${dayEntries.length === 0 ? 'nothing scheduled' : dayEntries.map((entry) => `${entry.title} (${mediaTypeLabel(entry.mediaType)})`).join(', ')}`}
+              aria-label={`${new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { dateStyle: 'full' })}, ${dayEntries.length === 0 ? 'nothing scheduled' : dayEntries.map((entry) => `${entry.title} (${[mediaTypeLabel(entry.mediaType), calendarReleaseLabel(entry.release)].filter(Boolean).join(' · ')})`).join(', ')}`}
               className={cn(
                 'flex h-14 min-w-0 flex-col items-center gap-1 p-1.5 text-left transition-colors duration-150 outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:bg-foreground/[0.07] sm:h-auto sm:min-h-28 sm:items-stretch',
                 edges,
@@ -87,12 +87,19 @@ export function CalendarMonth({ month, entries, selectedDay, onSelectDay, today,
                 ))}
               </span>
               <span aria-hidden="true" className="hidden min-w-0 flex-col gap-1 sm:flex">
-                {dayEntries.slice(0, visible).map((entry) => (
-                  <span key={entry.id} className="flex min-w-0 items-center gap-1.5 px-1 text-[12px] leading-tight text-foreground/85">
-                    <span className={cn('size-1.5 shrink-0 rounded-full', mediaStyles[entry.mediaType].dot)} />
-                    <span className="truncate">{entry.title}</span>
-                  </span>
-                ))}
+                {dayEntries.slice(0, visible).map((entry) => {
+                  const release = calendarReleaseLabel(entry.release)
+                  return (
+                    <span
+                      key={entry.id}
+                      title={release ? `${entry.title} · ${release}` : entry.title}
+                      className="flex min-w-0 items-center gap-1.5 px-1 text-[12px] leading-tight text-foreground/85"
+                    >
+                      <span className={cn('size-1.5 shrink-0 rounded-full', mediaStyles[entry.mediaType].dot)} />
+                      <span className="truncate">{entry.title}</span>
+                    </span>
+                  )
+                })}
                 {dayEntries.length > visible && <span className="px-1 text-[12px] text-faint-foreground">{dayEntries.length - visible} more</span>}
               </span>
             </button>

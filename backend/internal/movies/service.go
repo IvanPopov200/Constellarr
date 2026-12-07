@@ -67,6 +67,7 @@ func defaultConfig(directory string) Config {
 		PollMinutes:         15,
 		SearchHours:         6,
 		MinimumAvailability: "released",
+		ReleaseRegion:       defaultReleaseRegion,
 		RetryFailed:         true,
 		MetadataURL:         envValue("OMDB_URL", metadataURL),
 		MetadataAPIKey:      metadataKey,
@@ -392,6 +393,30 @@ func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string, fresh b
 	return title, nil
 }
 
+// fetchReleaseDates reads TMDB release dates for the configured region; unconfigured or failing TMDB keeps existing dates.
+func (s *Service) fetchReleaseDates(ctx context.Context, cfg Config, imdbID string, fresh bool) (metadata.ReleaseDates, bool) {
+	base, ok := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	if !ok {
+		return metadata.ReleaseDates{}, false
+	}
+	client, err := metadata.NewTMDB(s.Store.pool, base, cfg.TMDBAPIKey)
+	if err != nil {
+		return metadata.ReleaseDates{}, false
+	}
+	found, err := client.Find(ctx, imdbID)
+	if err != nil || found.MediaType != "movie" || found.ID <= 0 {
+		return metadata.ReleaseDates{}, false
+	}
+	if fresh {
+		client = client.Fresh()
+	}
+	dates, err := client.ReleaseDates(ctx, found.ID, cfg.ReleaseRegion)
+	if err != nil {
+		return metadata.ReleaseDates{}, false
+	}
+	return dates, true
+}
+
 func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 	cfg, err := s.Store.Config(ctx)
 	if err != nil {
@@ -458,6 +483,11 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		movie.Metadata.IMDbID = ""
 		movie.Metadata.Rating = nil
 		movie.Metadata.Votes = 0
+	}
+	if looked {
+		if dates, ok := s.fetchReleaseDates(ctx, cfg, imdbID, false); ok {
+			movie.ReleaseDates = dates
+		}
 	}
 	saved, err := s.Store.Save(ctx, movie)
 	if err != nil {
@@ -995,6 +1025,11 @@ func (s *Service) Refresh(ctx context.Context, id string) (Movie, error) {
 	if err != nil {
 		return Movie{}, err
 	}
+	if dates, ok := s.fetchReleaseDates(ctx, cfg, movie.Metadata.IMDbID, true); ok {
+		if updated, err := s.Store.SetReleaseDates(ctx, id, dates); err == nil {
+			saved = updated
+		}
+	}
 	_ = s.Store.Event(ctx, saved.ID, "refreshed", truncate("Metadata refreshed from OMDb", maxTextRunes))
 	return s.decorated(ctx, saved)
 }
@@ -1296,8 +1331,8 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]Movie, er
 	}
 	upcoming := make([]dated, 0, len(movies))
 	for _, movie := range movies {
-		date, ok := parseReleasedDate(movie.Metadata.Released)
-		if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
+		date, ok := earliestCalendarDate(movie, from, to)
+		if !ok {
 			continue
 		}
 		upcoming = append(upcoming, dated{movie: movie, date: date})
@@ -1313,6 +1348,27 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]Movie, er
 		calendar = append(calendar, item.movie)
 	}
 	return calendar, nil
+}
+
+func earliestCalendarDate(movie Movie, from, to time.Time) (time.Time, bool) {
+	if movie.ReleaseDates.Any() {
+		var earliest time.Time
+		for _, raw := range []string{movie.ReleaseDates.Cinema, movie.ReleaseDates.Digital, movie.ReleaseDates.Physical} {
+			date, err := time.Parse(time.DateOnly, raw)
+			if err != nil || date.Before(from) || (!to.IsZero() && date.After(to)) {
+				continue
+			}
+			if earliest.IsZero() || date.Before(earliest) {
+				earliest = date
+			}
+		}
+		return earliest, !earliest.IsZero()
+	}
+	date, ok := parseReleasedDate(movie.Metadata.Released)
+	if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
+		return time.Time{}, false
+	}
+	return date, true
 }
 
 func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) {
@@ -1459,6 +1515,7 @@ func normalizeConfigInput(cfg Config) Config {
 	cfg.FileTemplate = strings.TrimSpace(cfg.FileTemplate)
 	cfg.ImportMode = strings.ToLower(strings.TrimSpace(cfg.ImportMode))
 	cfg.MinimumAvailability = strings.TrimSpace(cfg.MinimumAvailability)
+	cfg.ReleaseRegion = normalizeReleaseRegion(cfg.ReleaseRegion)
 	cfg.MetadataURL = strings.TrimSpace(cfg.MetadataURL)
 	cfg.JellyfinURL = strings.TrimSpace(cfg.JellyfinURL)
 	cfg.JellyfinPublicURL = strings.TrimSpace(cfg.JellyfinPublicURL)

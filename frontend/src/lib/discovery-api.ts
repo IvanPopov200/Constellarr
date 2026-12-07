@@ -174,6 +174,16 @@ export function mediaTypeLabel(type: string) {
   return type === 'movie' ? 'Movie' : type === 'tv' ? 'TV' : type === 'music' ? 'Music' : type
 }
 
+const releaseLabels: Record<NonNullable<CalendarEntry['release']>, string> = {
+  cinema: 'Cinema',
+  digital: 'Digital',
+  physical: 'Physical',
+}
+
+export function calendarReleaseLabel(release?: CalendarEntry['release']) {
+  return release ? (releaseLabels[release] ?? '') : ''
+}
+
 // Backend messages arrive lower-case; shown on their own they read as sentences.
 export const sentence = (text = '') => text.charAt(0).toUpperCase() + text.slice(1)
 

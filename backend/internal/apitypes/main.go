@@ -89,6 +89,7 @@ var required = map[string][]string{
 // constants narrows string fields to the string constants their package declares under the given name prefixes.
 var constants = map[string][]string{
 	"DiscoveryCalendarEntry.mediaType":          {"discovery.Media"},
+	"DiscoveryCalendarEntry.release":            {"discovery.Release"},
 	"DiscoveryCalendarSource.mediaType":         {"discovery.Media"},
 	"DiscoveryCandidate.mediaType":              {"discovery.Media"},
 	"DiscoveryCreateInput.mediaType":            {"discovery.Media"},

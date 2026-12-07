@@ -429,6 +429,22 @@ func TestMovieConfigSecretsAndMetadata(t *testing.T) {
 	if fixture.lastKey() != "synthetic-metadata-key" {
 		t.Fatalf("refresh used metadata key %q", fixture.lastKey())
 	}
+
+	// Release region defaults to US, normalizes to uppercase, and rejects invalid codes.
+	if config.ReleaseRegion != "US" {
+		t.Fatalf("default releaseRegion = %q, want US", config.ReleaseRegion)
+	}
+	config.ReleaseRegion = "de"
+	body, _ := json.Marshal(config)
+	status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", string(body), nil)
+	if err := json.Unmarshal(raw, &config); status != http.StatusOK || err != nil || config.ReleaseRegion != "DE" {
+		t.Fatalf("PUT movie-config releaseRegion=de: status %d, body %s, err %v", status, raw, err)
+	}
+	config.ReleaseRegion = "DEU"
+	body, _ = json.Marshal(config)
+	if status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", string(body), nil); status != http.StatusBadRequest {
+		t.Fatalf("PUT movie-config releaseRegion=DEU: status %d, body %s; want 400", status, raw)
+	}
 }
 
 func TestMovieCalendarICS(t *testing.T) {
@@ -866,6 +882,10 @@ func newMetadataFixture(t *testing.T) *metadataFixture {
 	t.Helper()
 	fixture := &metadataFixture{}
 	fixture.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/tmdb/3/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		fixture.mu.Lock()
 		fixture.keys = append(fixture.keys, r.URL.Query().Get("apikey"))
 		fixture.mu.Unlock()

@@ -23,6 +23,9 @@ func CalendarICS(view CalendarView, now time.Time) []byte {
 			continue
 		}
 		summary := entry.Title
+		if label := releaseLabel(entry.Release); label != "" {
+			summary += " (" + label + ")"
+		}
 		if entry.Subtitle != "" {
 			summary = summary + " — " + entry.Subtitle
 		}
@@ -41,6 +44,19 @@ func CalendarICS(view CalendarView, now time.Time) []byte {
 	}
 	appendICalLine(&out, "END:VCALENDAR")
 	return out.Bytes()
+}
+
+func releaseLabel(release string) string {
+	switch release {
+	case ReleaseCinema:
+		return "Cinema"
+	case ReleaseDigital:
+		return "Digital"
+	case ReleasePhysical:
+		return "Physical"
+	default:
+		return ""
+	}
 }
 
 // escapeICal removes CR and LF so a title can never inject extra calendar properties.

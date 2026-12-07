@@ -28,6 +28,10 @@ const (
 	MediaTV    = "tv"
 	MediaMusic = "music"
 
+	ReleaseCinema   = "cinema"
+	ReleaseDigital  = "digital"
+	ReleasePhysical = "physical"
+
 	StatusPending   = "pending"
 	StatusApproving = "approving"
 	StatusApproved  = "approved"
@@ -254,7 +258,9 @@ type CalendarEntry struct {
 	EpisodeID string `json:"episodeId,omitempty"`
 	// AirsAt is an RFC 3339 instant, present only when the air time is known.
 	AirsAt string `json:"airsAt,omitempty"`
-	Error  string `json:"error,omitempty"`
+	// Release is cinema, digital, or physical when TMDB lists separate release dates for a movie.
+	Release string `json:"release,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 type CalendarSource struct {

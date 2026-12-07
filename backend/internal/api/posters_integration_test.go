@@ -431,11 +431,20 @@ func TestMoviePosterURLsHideMetadataKey(t *testing.T) {
 	assertPosterProxyURL(t, raw, "tt0133093")
 	assertPosterProxyURL(t, raw, "tt1234567")
 
-	queries := provider.queryValues()
-	if len(queries) < 3 {
-		t.Fatalf("provider requests = %d; want discover, add, and refresh traffic", len(queries))
+	var omdbQueries []url.Values
+	for _, query := range provider.queryValues() {
+		if query.Has("external_source") {
+			if query.Get("apikey") != "" {
+				t.Fatalf("TMDB request leaked OMDb key: %v", query)
+			}
+			continue
+		}
+		omdbQueries = append(omdbQueries, query)
 	}
-	for _, query := range queries {
+	if len(omdbQueries) < 3 {
+		t.Fatalf("provider requests = %d; want discover, add, and refresh traffic", len(omdbQueries))
+	}
+	for _, query := range omdbQueries {
 		if query.Get("apikey") != syntheticPosterKey {
 			t.Fatalf("provider query = %v; want the synthetic key upstream", query)
 		}

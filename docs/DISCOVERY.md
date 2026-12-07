@@ -184,7 +184,11 @@ maximum span 730 days, at most 1000 entries), `types` (`movie,tv,music`) and `so
 (`movies,tv,music`). Dates stay date-only; no time zone shifting is applied.
 `truncated` is true when the range held more than 1000 entries and later ones were left out.
 TV entries carry `episodeId` and, when TVmaze lists an air time, `airsAt` as an RFC 3339
-instant. Music entries carry the album `status` (`import-failed` when the latest failure was the import) and, when it has a cover file or a MusicBrainz ID, its cover as `poster`. Failed entries
+instant. Movie entries carry `release` (`cinema`, `digital`, or `physical`) with one
+`movie-<imdbId>-<release>` (or `movie-<id>-<release>`) entry per known TMDB release date
+inside the window, replacing OMDb's single `released` date once TMDB knows at least one;
+movies without stored TMDB release dates keep the single OMDb entry without `release`.
+Music entries carry the album `status` (`import-failed` when the latest failure was the import) and, when it has a cover file or a MusicBrainz ID, its cover as `poster`. Failed entries
 carry `error`: the failure itself only when it is one of Constellarr's fixed public
 sentences (such as "The download contains no movie video"), otherwise "The download
 failed" or "The import failed" with a pointer to the history, so paths and hosts never leak.

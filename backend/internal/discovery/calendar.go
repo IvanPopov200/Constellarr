@@ -156,24 +156,44 @@ func (s *Service) movieCalendar(ctx context.Context, from, to time.Time) ([]Cale
 	}
 	entries := make([]CalendarEntry, 0, len(movies))
 	for _, movie := range movies {
-		date, ok := releaseDate(movie.Metadata.Released)
-		if !ok || !inRange(date.Format(dateLayout), from, to) {
-			continue
-		}
-		id := "movie-" + movie.ID
+		baseID := "movie-" + movie.ID
 		if movie.Metadata.IMDbID != "" {
-			id = "movie-" + movie.Metadata.IMDbID
+			baseID = "movie-" + movie.Metadata.IMDbID
 		}
 		title := strings.TrimSpace(movie.Metadata.Title)
 		if title == "" {
 			title = "Movie"
 		}
-		entries = append(entries, CalendarEntry{
-			ID: id, MediaType: MediaMovie, Source: "movies", Title: title,
-			Subtitle: movieStatusLabel(movie.Status), Date: date.Format(dateLayout), Year: movie.Metadata.Year,
+		base := CalendarEntry{
+			MediaType: MediaMovie, Source: "movies", Title: title,
+			Subtitle: movieStatusLabel(movie.Status), Year: movie.Metadata.Year,
 			Poster: proxiedPoster(movie.Metadata.IMDbID, movie.Metadata.Poster), LibraryID: movie.ID, Status: movie.Status, IMDbID: movie.Metadata.IMDbID,
 			Error: failure(movie.Status, movie.Error),
-		})
+		}
+		if movie.ReleaseDates.Any() {
+			for _, item := range []struct{ kind, date string }{
+				{ReleaseCinema, movie.ReleaseDates.Cinema},
+				{ReleaseDigital, movie.ReleaseDates.Digital},
+				{ReleasePhysical, movie.ReleaseDates.Physical},
+			} {
+				if item.date == "" || !inRange(item.date, from, to) {
+					continue
+				}
+				entry := base
+				entry.ID = baseID + "-" + item.kind
+				entry.Date = item.date
+				entry.Release = item.kind
+				entries = append(entries, entry)
+			}
+			continue
+		}
+		date, ok := releaseDate(movie.Metadata.Released)
+		if !ok || !inRange(date.Format(dateLayout), from, to) {
+			continue
+		}
+		base.ID = baseID
+		base.Date = date.Format(dateLayout)
+		entries = append(entries, base)
 	}
 	return entries, nil
 }

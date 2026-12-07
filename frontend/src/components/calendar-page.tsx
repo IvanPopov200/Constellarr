@@ -11,7 +11,7 @@ import { StatusLabel } from '@/components/ui/status'
 import { ToggleChip } from '@/components/ui/toggle-chip'
 import { libraryHref, mediaStyles } from '@/components/requests-media'
 import { CalendarMonth } from '@/components/calendar-month'
-import { calendarState, discoveryApi, isoDay, useLive, type CalendarEntry, type MediaType } from '@/lib/discovery-api'
+import { calendarReleaseLabel, calendarState, discoveryApi, isoDay, useLive, type CalendarEntry, type MediaType } from '@/lib/discovery-api'
 
 type View = 'agenda' | 'month'
 
@@ -223,12 +223,13 @@ function Agenda({ groups, today, dimmed }: { groups: { date: string; entries: Ca
 function EntryRow({ entry, today }: { entry: CalendarEntry; today: string }) {
   const href = libraryHref(entry.mediaType, entry.libraryId)
   const code = entry.mediaType === 'tv' && entry.episode ? `S${String(entry.season ?? 0).padStart(2, '0')}E${String(entry.episode).padStart(2, '0')}` : ''
+  const release = entry.mediaType === 'movie' ? calendarReleaseLabel(entry.release) : ''
   const detail =
     entry.mediaType === 'tv'
       ? [code, entry.subtitle.replace(/^S\d+E\d+\s*/, '')].filter(Boolean).join(' · ')
       : entry.mediaType === 'music'
         ? [entry.artist, entry.subtitle].filter(Boolean).join(' · ')
-        : 'Movie'
+        : ['Movie', release].filter(Boolean).join(' · ')
   const state = calendarState(entry, today)
   const body = (
     <>

@@ -147,6 +147,27 @@ type TMDBCredits struct {
 	Crew []TMDBTitle `json:"crew"`
 }
 
+type TMDBReleaseDate struct {
+	ReleaseDate string `json:"release_date"`
+	Type        int    `json:"type"`
+}
+
+type TMDBCountryReleases struct {
+	Region       string            `json:"iso_3166_1"`
+	ReleaseDates []TMDBReleaseDate `json:"release_dates"`
+}
+
+// ReleaseDates holds a movie's earliest theatrical, digital, and physical release dates as YYYY-MM-DD.
+type ReleaseDates struct {
+	Cinema   string `json:"cinema,omitempty"`
+	Digital  string `json:"digital,omitempty"`
+	Physical string `json:"physical,omitempty"`
+}
+
+func (r ReleaseDates) Any() bool {
+	return r.Cinema != "" || r.Digital != "" || r.Physical != ""
+}
+
 // TMDBSource picks the API base: TMDB itself with a personal key, otherwise the metadata proxy that serves OMDb.
 func TMDBSource(omdbURL, personalKey string) (string, bool) {
 	if strings.TrimSpace(personalKey) != "" {
@@ -313,6 +334,75 @@ func (c *TMDB) Credits(ctx context.Context, personID int) (TMDBCredits, error) {
 	var credits TMDBCredits
 	err := c.get(ctx, "person", "person/"+strconv.Itoa(personID)+"/combined_credits", nil, 7*24*time.Hour, &credits)
 	return credits, err
+}
+
+// ReleaseDates reads a movie's theatrical, digital, and physical dates for region, falling back worldwide per type.
+func (c *TMDB) ReleaseDates(ctx context.Context, id int, region string) (ReleaseDates, error) {
+	var payload struct {
+		Results []TMDBCountryReleases `json:"results"`
+	}
+	if err := c.get(ctx, "release dates", "movie/"+strconv.Itoa(id)+"/release_dates", nil, tmdbDetailTTL, &payload); err != nil {
+		return ReleaseDates{}, err
+	}
+	return pickReleaseDates(payload.Results, region), nil
+}
+
+func pickReleaseDates(results []TMDBCountryReleases, region string) ReleaseDates {
+	region = strings.ToUpper(strings.TrimSpace(region))
+	if region == "" {
+		region = "US"
+	}
+	var regional, global ReleaseDates
+	record := func(target *ReleaseDates, kind int, day string) {
+		var slot *string
+		switch kind {
+		case 3:
+			slot = &target.Cinema
+		case 4:
+			slot = &target.Digital
+		case 5:
+			slot = &target.Physical
+		default:
+			return
+		}
+		if *slot == "" || day < *slot {
+			*slot = day
+		}
+	}
+	for _, country := range results {
+		match := strings.EqualFold(strings.TrimSpace(country.Region), region)
+		for _, item := range country.ReleaseDates {
+			day, ok := tmdbReleaseDay(item.ReleaseDate)
+			if !ok {
+				continue
+			}
+			record(&global, item.Type, day)
+			if match {
+				record(&regional, item.Type, day)
+			}
+		}
+	}
+	return ReleaseDates{
+		Cinema:   cmp.Or(regional.Cinema, global.Cinema),
+		Digital:  cmp.Or(regional.Digital, global.Digital),
+		Physical: cmp.Or(regional.Physical, global.Physical),
+	}
+}
+
+func tmdbReleaseDay(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return parsed.UTC().Format(time.DateOnly), true
+	}
+	if len(raw) >= len(time.DateOnly) {
+		if parsed, err := time.Parse(time.DateOnly, raw[:len(time.DateOnly)]); err == nil {
+			return parsed.Format(time.DateOnly), true
+		}
+	}
+	return "", false
 }
 
 // Test reaches TMDB without the cache.

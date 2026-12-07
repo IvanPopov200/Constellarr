@@ -215,10 +215,15 @@ export type MovieDraft = Nullable<MovieConfig, 'pollMinutes' | 'searchHours'> & 
 
 export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   load: signal => moviesApi.config(signal),
-  toDraft: config => ({ ...config, rootFolders: config.rootFolders ?? [], metadataAPIKey: '', tmdbAPIKey: '', clearTMDBKey: false, jellyfinAPIKey: '' }),
+  toDraft: config => ({ ...config, rootFolders: config.rootFolders ?? [], releaseRegion: config.releaseRegion || 'US', metadataAPIKey: '', tmdbAPIKey: '', clearTMDBKey: false, jellyfinAPIKey: '' }),
   save: async draft => {
+    const releaseRegion = draft.releaseRegion.trim().toUpperCase()
+    if (releaseRegion && !/^[A-Z]{2}$/.test(releaseRegion)) {
+      throw new FieldError('Enter a two-letter country code such as US, GB, or DE.', 'movie-release-region')
+    }
     const config = await saveFolders(draft.rootFolders, 'movie', 'movie-folders', () => moviesApi.saveConfig({
       ...draft,
+      releaseRegion: releaseRegion || 'US',
       pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.', 'movie-poll'),
       searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.', 'movie-search'),
       metadataAPIKey: draft.metadataAPIKey.trim() || undefined,

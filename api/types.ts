@@ -239,6 +239,8 @@ export type DiscoveryCalendarEntry = {
     episodeId?: string;
     // AirsAt is an RFC 3339 instant, present only when the air time is known.
     airsAt?: string;
+    // Release is cinema, digital, or physical when TMDB lists separate release dates for a movie.
+    release?: "cinema" | "digital" | "physical";
     error?: string;
 };
 
@@ -708,6 +710,14 @@ export type LibraryCandidate = {
 export type MetadataRating = {
     source: string;
     value: string;
+};
+
+// From metadata/tmdb.go
+// ReleaseDates holds a movie's earliest theatrical, digital, and physical release dates as YYYY-MM-DD.
+export type MetadataReleaseDates = {
+    cinema?: string;
+    digital?: string;
+    physical?: string;
 };
 
 // From metadata/types.go
@@ -1182,6 +1192,7 @@ export type MoviesConfig = {
     pollMinutes: number;
     searchHours: number;
     minimumAvailability: string;
+    releaseRegion: string;
     retryFailed: boolean;
     metadataURL: string;
     metadataAPIKey?: string;
@@ -1262,6 +1273,7 @@ export type MoviesJellyfinRows = {
 export type MoviesMovie = {
     id: string;
     metadata: MetadataTitle;
+    releaseDates?: MetadataReleaseDates;
     monitored: boolean;
     autoDownload: boolean;
     profileId: string;
