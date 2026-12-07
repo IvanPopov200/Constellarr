@@ -9,11 +9,12 @@ export function defaultServerURL(origin: string, basePath = '/') {
   return base ? `${root}/${base}` : root
 }
 
-// Accepts http(s) URLs with a host and no credentials, query, or fragment; drops a trailing slash.
+// Accepts http(s) URLs with a host and no credentials, query, or fragment; drops a trailing slash and canonicalizes the base path.
 export function normalizeServerURL(value: string): ServerURLResult {
   const trimmed = value.trim()
   if (!trimmed) return { error: 'Enter the address your phone will use to reach this server.' }
-  if (trimmed.includes('\\') || [...trimmed].some(character => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127)) {
+  const path = trimmed.replace(/^https?:\/\/[^/]*/i, '')
+  if (/[\\\p{Cc}]/u.test(trimmed) || /\s/.test(trimmed.slice(0, trimmed.length - path.length))) {
     return { error: 'Remove spaces, control characters, and backslashes from the address.' }
   }
   let parsed: URL
@@ -25,7 +26,7 @@ export function normalizeServerURL(value: string): ServerURLResult {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { error: 'Only http:// and https:// addresses work.' }
   }
-  if (!parsed.hostname) return { error: 'The address needs a host name or IP address.' }
+  if (!parsed.hostname || path === trimmed) return { error: 'Enter a full address, for example http://192.168.1.10:8080.' }
   if (parsed.username || parsed.password || /^https?:\/\/[^/]*@/i.test(trimmed)) {
     return { error: 'Remove the user name and password from the address.' }
   }
@@ -33,13 +34,27 @@ export function normalizeServerURL(value: string): ServerURLResult {
     return { error: 'Remove the query string and fragment from the address.' }
   }
   if (parsed.port && Number(parsed.port) < 1) return { error: 'Use a port between 1 and 65535.' }
-  // Check the supplied path before URL canonicalization can silently remove traversal segments.
-  const path = trimmed.replace(/^https?:\/\/[^/]*/i, '').replace(/\/+$/, '')
-  if (path.includes('//') || path.split('/').some(segment => segment === '.' || segment === '..') ||
-      /%(?:0[0-9a-f]|1[0-9a-f]|20|2e|2f|5c|7f)/i.test(path) || /%(?![0-9a-f]{2})/i.test(path)) {
-    return { error: 'Use a server address with a plain base path and no traversal or encoded separators.' }
+  // The supplied path is read before URL canonicalization can silently remove traversal segments.
+  const segments = path.replace(/\/+$/, '').split('/').slice(1).map(pathSegment)
+  if (segments.includes(null)) {
+    return { error: 'Use a base path without empty, "." or ".." segments, encoded slashes, backslashes, or control characters.' }
   }
-  return { url: `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}` }
+  return { url: `${parsed.protocol}//${parsed.host}${segments.map(segment => `/${segment}`).join('')}` }
+}
+
+// Matches the phone app's RFC 3986 rule: decoded segments are checked, unreserved escapes decoded, other escapes uppercased, and raw characters outside a segment's set encoded.
+function pathSegment(segment: string) {
+  try {
+    const decoded = decodeURIComponent(segment)
+    if (!decoded || decoded === '.' || decoded === '..' || /[/\\\p{Cc}]/u.test(decoded)) return null
+    return segment.replace(/%([0-9a-f]{2})|[^]/giu, (match, hex?: string) => {
+      const escaped = hex ? String.fromCharCode(parseInt(hex, 16)) : ''
+      if (hex) return /[\w.~-]/.test(escaped) ? escaped : `%${hex.toUpperCase()}`
+      return /[\w.~!$&'()*+,;=:@-]/.test(match) ? match : encodeURIComponent(match)
+    })
+  } catch {
+    return null
+  }
 }
 
 // Loopback and unspecified addresses only work on the server itself; a phone needs a LAN address or VPN hostname.

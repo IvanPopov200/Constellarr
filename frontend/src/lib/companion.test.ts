@@ -76,6 +76,29 @@ expectRejected('http://host:0', 'port')
 expectRejected('http://host/base/../other', 'base path')
 expectRejected('http://host/base/%2e%2e', 'base path')
 expectRejected('http://host/a%2fb', 'base path')
-expectRejected('http://host/a b', 'spaces')
+expectRejected('http://ho st/app', 'spaces')
+expectRejected('http://host/a\tb', 'control')
+expectRejected('http://host/a\\b', 'backslash')
+expectRejected('http://host/a//b', 'base path')
+expectRejected('http://host/a%5Cb', 'base path')
+expectRejected('http://host/a%00b', 'base path')
+expectRejected('http://host/caf%ff', 'base path')
+expectRejected('http://host/100%', 'base path')
+expectRejected('http:/host/app', 'full address')
+
+// Base paths follow the phone app's RFC 3986 rule, so every address shown here can be paired.
+expectURL('http://host/Media%20Archive', 'http://host/Media%20Archive')
+expectURL('http://host/Media Archive/', 'http://host/Media%20Archive')
+expectURL('http://host/%7euser/%41pp', 'http://host/~user/App')
+expectURL('http://host/caf%c3%a9', 'http://host/caf%C3%A9')
+expectURL('http://host/café', 'http://host/caf%C3%A9')
+expectURL("http://host/a:b@c!$&'()*+,;=", "http://host/a:b@c!$&'()*+,;=")
+expectURL('http://host/a[b]"c', 'http://host/a%5Bb%5D%22c')
+expectURL('http://host/a%25b', 'http://host/a%25b')
+expectEqual(
+  pairingLink('http://host/Media%20Archive', 'ABC234'),
+  'constellarr://connect?server=http%3A%2F%2Fhost%2FMedia%2520Archive&code=ABC234',
+  'an encoded base path survives the pairing link',
+)
 expectRejected('http://@host', 'user name')
 expectRejected('http://host/?', 'query')

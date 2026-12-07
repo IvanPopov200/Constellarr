@@ -172,7 +172,12 @@ calls `POST /api/v1/auth/devices` with the account name, password, sign-in
 method, and the name the phone gives itself. Pairing starts in the browser on
 **Settings → Connect a phone**, which shows a QR code and the same link as text,
 `constellarr://connect?server=<address>&code=<code>`; the app sends the code to
-`POST /api/v1/auth/devices/pair`. Pairing codes live in memory, so a restart
+`POST /api/v1/auth/devices/pair`. The address may include a base path, such as
+`http://nas:8080/Media%20Archive`, and follows the phone app's RFC 3986 rule: each
+segment is checked after decoding and must not be empty, `.`, or `..`, or contain
+`/`, `\`, control characters, or invalid UTF-8 escapes; escapes of unreserved
+characters are decoded, other escapes are kept with uppercase hex, and raw
+characters a path segment cannot hold are percent-encoded. Pairing codes live in memory, so a restart
 discards them, and starting again replaces the account's earlier code. Failed
 codes count against the client address in the sign-in limiter.
 
