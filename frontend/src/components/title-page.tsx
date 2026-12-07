@@ -14,6 +14,7 @@ import { Menu } from '@/components/ui/menu'
 import { MetaRow } from '@/components/ui/page'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
+import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, useLive, type ExploreRow, type Permissions, type TitleView } from '@/lib/discovery-api'
 import { useEvents } from '@/lib/events'
 import type { Title } from '@/lib/movies-api'
@@ -91,9 +92,24 @@ export function TitlePage({
   )
   const view = loaded ?? (extras.stale ? null : extras.data)
   const permissions = view?.permissions ?? noPermissions
-  const requesting = request && view && !permissions.libraryWrite && (permissions.requestsWrite || view.card.requestId) ? view : null
+  const { user } = useAuth()
+  // Without TMDB a library title still shows the caller's request, found by the library record's IMDb ID.
+  const offline = Boolean(request && imdbId && !view && extras.error)
+  const own = useLive(`title-request-${kind}-${imdbId}-${offline}`, (signal) => (offline ? discoveryApi.listRequests(signal) : Promise.resolve(null)))
+  const mine = own.data?.requests?.find((item) => item.userId === user?.id && item.mediaType === kind && item.providerId === imdbId && item.status !== 'cancelled')
+  const fallback = offline && own.data && imdbId
+    ? {
+        permissions: own.data.permissions ?? noPermissions,
+        card: { imdbId, tmdbId: 0, requestId: mine?.id, requestStatus: mine?.status, requestNote: mine?.status === 'rejected' ? mine.decisionNote : mine?.status === 'approving' ? mine.delivery.message : '' },
+      }
+    : null
+  const requestView = view ?? fallback
+  const requestPermissions = requestView?.permissions ?? noPermissions
+  const requesting = request && requestView && !requestPermissions.libraryWrite && (requestPermissions.requestsWrite || requestView.card.requestId) ? requestView : null
   useEvents((topic) => {
-    if (topic === 'requests' || topic === 'resync') extras.reload()
+    if (topic !== 'requests' && topic !== 'resync') return
+    if (view) extras.reload()
+    else own.reload()
   }, Boolean(requesting?.card.requestId))
   // Related titles take more TMDB calls, so they load after the main content and fill in when ready.
   const tmdbId = view?.tmdbId ?? 0
@@ -175,9 +191,10 @@ export function TitlePage({
               <RequestAction
                 kind={kind}
                 title={title}
+                year={metadata.year}
                 card={requesting.card}
-                allowed={Boolean(request?.allowed && permissions.requestsWrite)}
-                onUpdated={(card) => extras.update((current) => ({ ...current, card }))}
+                allowed={Boolean(request?.allowed && requestPermissions.requestsWrite)}
+                onUpdated={(card) => (view ? extras.update((current) => ({ ...current, card: { ...current.card, ...card } })) : own.reload())}
               />
             )}
             {id && <OpenInJellyfin kind={kind} id={id} />}

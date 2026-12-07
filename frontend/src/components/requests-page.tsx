@@ -274,9 +274,11 @@ function RequestRow({ request, requester, canApprove, canAdd, running, monitored
       ) : (
         addButtons(running, monitored, onRun, 'sm')
       )}
-      <Button variant="ghost" size="sm" disabled={running !== ''} onClick={onDecline}>
-        Decline
-      </Button>
+      {request.status === 'pending' && (
+        <Button variant="ghost" size="sm" disabled={running !== ''} onClick={onDecline}>
+          Decline
+        </Button>
+      )}
     </div>
   )
   return (

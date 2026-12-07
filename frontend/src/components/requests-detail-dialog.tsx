@@ -178,16 +178,18 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
         </>
       ) : (
         <>
-          <Button
-            variant="ghost"
-            disabled={busy !== ''}
-            onClick={() => {
-              setActionError('')
-              setRejecting(true)
-            }}
-          >
-            Decline
-          </Button>
+          {request.status === 'pending' && (
+            <Button
+              variant="ghost"
+              disabled={busy !== ''}
+              onClick={() => {
+                setActionError('')
+                setRejecting(true)
+              }}
+            >
+              Decline
+            </Button>
+          )}
           {plain ? (
             <Button disabled={busy !== ''} onClick={() => void decide('approve')} busy={busy === 'approve'}>
               {request.status === 'approving' ? 'Retry approval' : 'Approve'}

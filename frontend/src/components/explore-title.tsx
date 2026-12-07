@@ -13,7 +13,7 @@ import { exploreTitleOf } from '@/lib/navigation'
 
 // Hero actions for a title outside the library: adders add, requesters request, and requested titles show where their request stands.
 function Acquire({ kind, title, card, permissions, onUpdated }: { kind: AddKind; title: string; card: ExploreCard; permissions: Permissions; onUpdated: (card: ExploreCard) => void }) {
-  if (!permissions.libraryWrite) return <RequestAction kind={kind} title={title} card={card} allowed={permissions.requestsWrite} onUpdated={onUpdated} />
+  if (!permissions.libraryWrite) return <RequestAction kind={kind} title={title} year={card.year ?? 0} card={card} allowed={permissions.requestsWrite} onUpdated={onUpdated} />
   if (!card.imdbId) return <p className="text-[13px] text-foreground/75">TMDB does not list an IMDb ID for this title yet, so it cannot be added.</p>
   return <AddActions kind={kind} title={title} card={card} onUpdated={onUpdated} />
 }

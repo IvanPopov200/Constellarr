@@ -5,14 +5,17 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { discoveryApi, requestBadge, requestNoteLine, type ExploreCard } from '@/lib/discovery-api'
 
+type RequestCard = Pick<ExploreCard, 'imdbId' | 'tmdbId' | 'requestId' | 'requestStatus' | 'requestNote'>
+
 // A requester's hero actions: where their request stands, why it was declined or failed to add, and a Request button while there is nothing open to wait for.
-// allowed is false when the title needs no request, such as a movie that already has its file.
-export function RequestAction({ kind, title, card, allowed = true, onUpdated }: {
+// allowed is false when the title needs no request, such as a movie that already has its file. Without a TMDB ID it requests by IMDb ID.
+export function RequestAction<Card extends RequestCard>({ kind, title, year, card, allowed = true, onUpdated }: {
   kind: 'movie' | 'tv'
   title: string
-  card: ExploreCard
+  year: number
+  card: Card
   allowed?: boolean
-  onUpdated: (card: ExploreCard) => void
+  onUpdated: (card: Card) => void
 }) {
   const [busy, setBusy] = useState(false)
   const badge = requestBadge(card)
@@ -21,7 +24,12 @@ export function RequestAction({ kind, title, card, allowed = true, onUpdated }: 
   const send = async () => {
     setBusy(true)
     try {
-      onUpdated({ ...card, ...(await discoveryApi.exploreAcquire({ mediaType: kind, tmdbId: card.tmdbId, action: 'request' })) })
+      if (card.tmdbId) {
+        onUpdated({ ...card, ...(await discoveryApi.exploreAcquire({ mediaType: kind, tmdbId: card.tmdbId, action: 'request' })) })
+      } else {
+        const created = await discoveryApi.createRequest({ mediaType: kind, providerId: card.imdbId ?? '', title, year })
+        onUpdated({ ...card, requestId: created.id, requestStatus: created.status, requestNote: '' })
+      }
       toast(`Requested ${title}.`, { tone: 'success' })
     } catch (cause) {
       toast(`${title}: ${errorMessage(cause)}`, { tone: 'error' })

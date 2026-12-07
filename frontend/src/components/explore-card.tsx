@@ -11,8 +11,10 @@ import { discoveryApi, mediaTypeLabel, requestBadge, requestNoteLine, type Explo
 
 type Variant = 'success' | 'info' | 'warning' | 'destructive' | 'neutral'
 
-// Library progress leads; otherwise the caller's own request, then whether the library wants the title.
+// The caller's own open request leads, then library progress, a declined request, and whether the library wants the title.
 export function cardState(card: ExploreCard): { label: string; variant: Variant } | null {
+  const request = requestBadge(card)
+  if (request && card.requestStatus !== 'rejected') return request
   switch (card.libraryStatus) {
     case 'available':
     case 'cutoff-unmet':
@@ -25,7 +27,6 @@ export function cardState(card: ExploreCard): { label: string; variant: Variant 
     case 'import-failed':
       return { label: 'Failed', variant: 'destructive' }
   }
-  const request = requestBadge(card)
   if (request) return request
   if (!card.libraryStatus) return null
   return { label: card.libraryStatus === 'unmonitored' ? 'Not monitored' : 'Wanted', variant: 'neutral' }
