@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,7 +101,7 @@ func TestSeriesRequestAvailableOnlyWhenEveryAiredEpisodeHasAFile(t *testing.T) {
 	ctx := context.Background()
 	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
 	request := addRequest(t, env, callOptions{user: testUserA}, `{"mediaType":"tv","providerId":"tt2234567","title":"Synthetic Series","year":2026}`)
-	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{"search":"manual"}`, callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
+	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{"search":"manual"}`, callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryWrite}}); status != http.StatusOK {
 		t.Fatalf("approve: status %d, body %s", status, raw)
 	}
 	_, raw := env.call(t, http.MethodGet, "/api/v1/requests/"+url.PathEscape(request.ID), "", callOptions{user: testApprover, canApprove: true})
@@ -168,8 +170,27 @@ func TestSeriesRequestAvailableOnlyWhenEveryAiredEpisodeHasAFile(t *testing.T) {
 	for index := range aired {
 		file(index)
 	}
+	// A missing special and an episode that has not aired yet do not count against the series.
+	if _, err := env.tv.AddEpisode(ctx, seriesID, tv.Episode{Season: 0, Number: 1, Title: "Missing special", AirDate: "2020-01-01"}); err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
+	if _, err := env.tv.AddEpisode(ctx, seriesID, tv.Episode{Season: 2, Number: 2, Title: "Not aired", AirDate: "2099-01-01"}); err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
 	if got := state(); got.Status != discovery.StatusAvailable {
 		t.Fatalf("request with every aired episode on disk = %+v; want available", got)
+	}
+
+	// A newly aired episode without a file returns the request to approved, keeping its approver and without a notification.
+	notified := env.notified.count()
+	if _, err := env.tv.AddEpisode(ctx, seriesID, tv.Episode{Season: 2, Number: 1, Title: "Newly aired", AirDate: "2020-01-01"}); err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
+	if got := state(); got.Status != discovery.StatusApproved || got.DecidedBy != testApprover || got.Delivery.Available {
+		t.Fatalf("request after a new episode aired = %+v; want approved by the original approver", got)
+	}
+	if env.notified.count() != notified {
+		t.Fatal("a series becoming incomplete notified the requester")
 	}
 }
 
@@ -212,7 +233,7 @@ func TestRequestChangesPublishEvents(t *testing.T) {
 	fixture.setHealthy(false)
 	failing := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
 	expect("create", failing.ID)
-	approver := callOptions{user: testApprover, canApprove: true}
+	approver := callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryWrite}}
 	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(failing.ID)+"/approve", `{"monitored":false,"note":"First try","search":"manual"}`, approver); status != http.StatusBadGateway {
 		t.Fatalf("failing approval: status %d, body %s; want 502", status, raw)
 	}
@@ -248,10 +269,101 @@ func TestApprovalWithSearchTurnsOnAutomaticDownloads(t *testing.T) {
 		t.Fatalf("add manual movie = %+v, %v", movie, err)
 	}
 	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
-	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{"search":"auto"}`, callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
+	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{"search":"auto"}`, callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryWrite}}); status != http.StatusOK {
 		t.Fatalf("approve: status %d, body %s", status, raw)
 	}
 	if movie, err = env.movies.Get(ctx, movie.ID); err != nil || !movie.AutoDownload {
 		t.Fatalf("movie after Add and search = %+v, %v; want automatic downloads on", movie, err)
+	}
+}
+
+// A background pass never reverts or repeats an approval that an approver's retry is still running.
+func TestSyncLeavesARunningApprovalRetryAlone(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	retrying, finish := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "metadata unavailable", http.StatusBadGateway)
+			return
+		}
+		if calls.Load() == 2 {
+			close(retrying)
+		}
+		select {
+		case <-finish:
+			fmt.Fprint(w, `{"Title":"The Matrix","imdbID":"tt0133093","Year":"1999","Type":"movie","Response":"True"}`)
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	env := newEnvironment(t, envOptions{withActor: true, metadata: &omdbFixture{Server: server}})
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	if _, err := env.service.Approve(ctx, testApprover, request.ID, discovery.ApproveInput{Search: "manual"}); err == nil {
+		t.Fatal("the first approval succeeded while metadata was down")
+	}
+	// The stored attempt has reached the cap and is old enough for the background pass to pick up.
+	execSQL(t, env, `UPDATE discovery_requests SET delivery = json_set(delivery, '$.attempts', 5) WHERE id = ?1`, request.ID)
+	backdate(t, env, request.ID, 5*time.Minute)
+	type outcome struct {
+		request discovery.Request
+		err     error
+	}
+	retried := make(chan outcome, 1)
+	go func() {
+		got, err := env.service.Approve(ctx, testApprover, request.ID, discovery.ApproveInput{})
+		retried <- outcome{got, err}
+	}()
+	select {
+	case <-retrying:
+	case <-ctx.Done():
+		t.Fatal("the retry never reached the metadata provider")
+	}
+	result, err := env.service.Sync(ctx)
+	close(finish)
+	got := <-retried
+	if err != nil || result.Reverted != 0 || result.Approved != 0 {
+		t.Fatalf("sync during a retry = %+v, %v; want it to leave the approval alone", result, err)
+	}
+	if got.err != nil || got.request.Status != discovery.StatusApproved || got.request.LibraryID == "" {
+		t.Fatalf("retry = %+v, %v; want approved with its library item", got.request, got.err)
+	}
+}
+
+// Requests whose titles were added stay found however many unrelated pending requests are older.
+func TestOlderPendingRequestsDoNotHideAddedTitles(t *testing.T) {
+	ctx := t.Context()
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	for i := range 101 {
+		addMovieRequest(t, env, testUserA, fmt.Sprintf("tt%07d", 4000000+i), "Unrelated title", 2024)
+	}
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	execSQL(t, env, `UPDATE discovery_requests SET created_at = ?1 WHERE id <> ?2`, time.Now().UTC().Add(-time.Hour), request.ID)
+	if _, err := env.movies.Add(ctx, movies.AddInput{IMDbID: "tt0133093", Monitored: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := env.service.Detail(ctx, testUserA, discovery.Permissions{}, request.ID)
+	if err != nil || detail.Request.Status != discovery.StatusApproved {
+		t.Fatalf("request behind 101 older ones = %+v, %v; want approved by the library add", detail.Request, err)
+	}
+}
+
+// Choosing add and search options takes library.write; a plain approval does not.
+func TestApprovalSearchChoiceNeedsLibraryWrite(t *testing.T) {
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	approver := callOptions{user: testApprover, perms: []string{discovery.PermissionRequestsApprove, discovery.PermissionLibraryRead}}
+	path := "/api/v1/requests/" + url.PathEscape(request.ID) + "/approve"
+	for _, body := range []string{`{"search":"manual"}`, `{"search":"auto"}`, `{"profileId":"any"}`, `{"monitored":false}`} {
+		if status, raw := env.call(t, http.MethodPost, path, body, approver); status != http.StatusForbidden {
+			t.Fatalf("approve %s without library.write = %d %s; want 403", body, status, raw)
+		}
+	}
+	if status, raw := env.call(t, http.MethodPost, path, `{"note":"Enjoy"}`, approver); status != http.StatusOK || decode[discovery.Request](t, raw).Status != discovery.StatusApproved {
+		t.Fatalf("plain approval without library.write = %d %s; want approved", status, raw)
 	}
 }

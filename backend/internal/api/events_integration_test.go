@@ -18,8 +18,10 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
@@ -291,4 +293,64 @@ func nntpServer(t *testing.T, payload []byte) int {
 		}
 	}()
 	return listener.Addr().(*net.TCPAddr).Port
+}
+
+// Creating a request reaches the stream once, with its ID, from the discovery module alone.
+func TestRequestCreationPublishesOneEvent(t *testing.T) {
+	ctx := context.Background()
+	pool, manager, movieService, _ := movieEnvironment(t, downloads.Config{})
+	tvService, err := tv.New(ctx, pool, manager, movieService.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tvService.Close)
+	access, err := auth.New(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := discovery.New(ctx, pool, movieService, tvService, discovery.Options{
+		Can: func(r *http.Request, permission string) bool {
+			principal, _ := auth.FromContext(r.Context())
+			return principal.Can(permission)
+		},
+		Actor: func(r *http.Request) (string, bool) {
+			principal, _ := auth.FromContext(r.Context())
+			return principal.UserID, principal.Can(auth.PermRequestsApprove)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(requests.Close)
+	server := httptest.NewServer(api.New(pool, api.Services{
+		Downloads: manager, Movies: movieService, TV: tvService, Modules: []api.Module{access, requests}, Guard: access.Middleware, Authenticate: access.Authenticate,
+	}))
+	t.Cleanup(server.Close)
+	env := eventEnv{server: server, pool: pool, manager: manager}
+	response := env.call(t, http.MethodPost, "/api/v1/auth/setup", `{"name":"admin","password":"correct horse battery"}`, nil)
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("setup = %d", response.StatusCode)
+	}
+	env.cookie = response.Header.Get("Set-Cookie")
+	received := env.stream(t, nil)
+	response = env.call(t, http.MethodPost, "/api/v1/requests", `{"mediaType":"movie","providerId":"tt0133093","title":"The Matrix","year":1999}`, nil)
+	var created discovery.Request
+	if err := json.NewDecoder(response.Body).Decode(&created); err != nil || response.StatusCode != http.StatusCreated || created.ID == "" {
+		t.Fatalf("create = %d %+v %v", response.StatusCode, created, err)
+	}
+	var seen []map[string]any
+	for quiet := time.After(time.Second); ; {
+		select {
+		case event := <-received:
+			if event.topic == events.Requests {
+				seen = append(seen, event.data)
+			}
+			continue
+		case <-quiet:
+		}
+		break
+	}
+	if len(seen) != 1 || seen[0]["id"] != created.ID {
+		t.Fatalf("request events = %v; want one about %s", seen, created.ID)
+	}
 }

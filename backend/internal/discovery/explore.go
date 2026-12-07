@@ -40,7 +40,7 @@ type ExploreCard struct {
 	Progress      *int    `json:"progress,omitempty"`
 	RequestID     string  `json:"requestId,omitempty"`
 	RequestStatus string  `json:"requestStatus,omitempty"`
-	// RequestNote is the reason a declined request gave.
+	// RequestNote is the reason a declined request gave, or why adding an approved one last failed.
 	RequestNote string `json:"requestNote,omitempty"`
 }
 
@@ -273,7 +273,7 @@ func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreC
 	}
 	requests := map[string]ExploreCard{}
 	// Ordered oldest first so each title keeps the caller's latest request.
-	rows, err := s.pool.Query(ctx, `SELECT id, media_type, provider_id, status, decision_note FROM discovery_requests
+	rows, err := s.pool.Query(ctx, `SELECT id, media_type, provider_id, status, `+cardNote+` FROM discovery_requests
 		WHERE user_id = ?1 AND status <> 'cancelled' ORDER BY created_at`, actor)
 	if err == nil {
 		for rows.Next() {
@@ -351,21 +351,21 @@ func (s *Service) titleState(ctx context.Context, actor string, card *ExploreCar
 		}
 	}
 	var mediaType, providerID string
-	_ = scanCardRequest(s.pool.QueryRow(ctx, `SELECT id, media_type, provider_id, status, decision_note FROM discovery_requests
+	_ = scanCardRequest(s.pool.QueryRow(ctx, `SELECT id, media_type, provider_id, status, `+cardNote+` FROM discovery_requests
 		WHERE user_id = ?1 AND media_type = ?2 AND provider_id = ?3 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1`,
 		actor, card.MediaType, card.IMDbID), &mediaType, &providerID, card)
 }
 
-// scanCardRequest reads a caller's request onto a card; only a declined request carries its reason.
+// cardNote is the decline reason or the last approval failure; other states carry no note.
+const cardNote = `CASE status WHEN 'rejected' THEN decision_note WHEN 'approving' THEN coalesce(delivery->>'message', '') ELSE '' END`
+
+// scanCardRequest reads a caller's request onto a card.
 func scanCardRequest(row rowScanner, mediaType, providerID *string, card *ExploreCard) error {
 	var id, status, note string
 	if err := row.Scan(&id, mediaType, providerID, &status, &note); err != nil {
 		return err
 	}
-	card.RequestID, card.RequestStatus, card.RequestNote = id, status, ""
-	if status == StatusRejected {
-		card.RequestNote = note
-	}
+	card.RequestID, card.RequestStatus, card.RequestNote = id, status, note
 	return nil
 }
 

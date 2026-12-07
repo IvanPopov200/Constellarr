@@ -277,13 +277,13 @@ func TestApprovalEditsProfileRootAndMonitoring(t *testing.T) {
 		`{"monitorMode":"sometimes"}`,
 	} {
 		if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", body,
-			callOptions{user: testApprover, canApprove: true}); status != http.StatusBadRequest {
+			callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryWrite}}); status != http.StatusBadRequest {
 			t.Fatalf("invalid edits %s: status %d, body %s; want 400", body, status, raw)
 		}
 	}
 	body := fmt.Sprintf(`{"profileId":%q,"rootId":%q,"monitored":false}`, profileID, rootID)
 	status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", body,
-		callOptions{user: testApprover, canApprove: true})
+		callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryWrite}})
 	if status != http.StatusOK {
 		t.Fatalf("approve with edits: status %d, body %s", status, raw)
 	}
@@ -686,7 +686,7 @@ func TestRequestForCataloguedTitleWithoutFilesNeedsApproval(t *testing.T) {
 	}
 	body := fmt.Sprintf(`{"profileId":%q,"rootId":"tv-approved","monitorMode":"first"}`, profileID)
 	if status, raw = env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", body,
-		callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
+		callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryWrite}}); status != http.StatusOK {
 		t.Fatalf("approve: status %d, body %s", status, raw)
 	}
 	series, err = env.tv.Get(context.Background(), series.ID)

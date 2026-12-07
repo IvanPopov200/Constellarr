@@ -299,9 +299,16 @@ func (s *Service) approvalsToResume(ctx context.Context, olderThan int, limit in
 	return scanRequests(rows)
 }
 
+// pendingRequests lists only requests whose title was added to the library, monitored, after they were made,
+// so unrelated older requests cannot fill the batch.
 func (s *Service) pendingRequests(ctx context.Context, limit int) ([]Request, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+` FROM discovery_requests
-		WHERE status = 'pending' AND media_type IN ('movie', 'tv') ORDER BY created_at LIMIT ?1`, limit)
+	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+` FROM discovery_requests r
+		WHERE r.status = 'pending' AND (
+			(r.media_type = 'movie' AND EXISTS (SELECT 1 FROM movies m WHERE m.imdb_id = lower(r.provider_id)
+				AND m.data->>'monitored' AND m.added_at > r.created_at))
+			OR (r.media_type = 'tv' AND EXISTS (SELECT 1 FROM tv_series t WHERE t.imdb_id = lower(r.provider_id)
+				AND t.data->>'monitored' AND t.added_at > r.created_at)))
+		ORDER BY r.created_at LIMIT ?1`, limit)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")
 	}

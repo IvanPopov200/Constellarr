@@ -77,18 +77,26 @@ func (s *Service) Sync(ctx context.Context) (SyncResult, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		if request.Delivery.Attempts >= approvalAttemptCap {
-			if err := s.revertApproval(ctx, request); err != nil {
+		release, ok := s.claimApproval(request.ID)
+		if !ok {
+			continue
+		}
+		// Re-read under the claim: an approval that finished meanwhile must be neither retried nor reverted.
+		current, err := s.requestByID(ctx, s.pool, request.ID)
+		if err != nil || current.Status != StatusApproving {
+			release()
+			continue
+		}
+		if current.Delivery.Attempts >= approvalAttemptCap {
+			err := s.revertApproval(ctx, current)
+			release()
+			if err != nil {
 				return result, err
 			}
 			result.Reverted++
 			continue
 		}
-		release, ok := s.claimApproval(request.ID)
-		if !ok {
-			continue
-		}
-		_, err := s.finishApproval(ctx, request.ID)
+		_, err = s.finishApproval(ctx, current.ID)
 		release()
 		if err != nil {
 			result.Failed++
@@ -160,7 +168,13 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 			}
 		}
 	}
-	if available && request.Status != StatusAvailable {
+	// A request follows its title both ways: it becomes available once complete, and returns to approved, quietly,
+	// when the title stops being complete, such as a series with a newly aired episode.
+	if available != (request.Status == StatusAvailable) {
+		from, to, action, message := StatusApproved, StatusAvailable, "available", "The media is available in the library"
+		if !available {
+			from, to, action, message = StatusAvailable, StatusApproved, "incomplete", "The library no longer has everything requested"
+		}
 		tx, err := s.pool.Begin(ctx)
 		if err != nil {
 			return Request{}, errors.New("discovery: request state could not be saved")
@@ -170,19 +184,21 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 		if err != nil {
 			return Request{}, err
 		}
-		if current.Status != StatusApproved {
+		if current.Status != from {
 			if err := tx.Commit(ctx); err != nil {
 				return Request{}, errors.New("discovery: request state could not be saved")
 			}
 			return current, nil
 		}
-		delivery.Phase = PhaseAvailable
-		delivery.Available = true
-		delivery.Message = "In the library"
-		if err := s.setDecision(ctx, tx, current.ID, StatusAvailable, current.DecidedBy, current.DecisionNote, current.LibraryID, delivery); err != nil {
+		if available {
+			delivery.Phase = PhaseAvailable
+			delivery.Available = true
+			delivery.Message = "In the library"
+		}
+		if err := s.setStatus(ctx, tx, current.ID, to, delivery); err != nil {
 			return Request{}, err
 		}
-		if err := s.addEvent(ctx, tx, current.ID, "system", "available", StatusApproved, StatusAvailable, "The media is available in the library"); err != nil {
+		if err := s.addEvent(ctx, tx, current.ID, "system", action, from, to, message); err != nil {
 			return Request{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -192,7 +208,11 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 		if err != nil {
 			return Request{}, err
 		}
-		s.notify(ctx, updated)
+		if available {
+			s.notify(ctx, updated)
+		} else {
+			s.publish(id)
+		}
 		return updated, nil
 	}
 	if !equalDelivery(delivery, request.Delivery) {

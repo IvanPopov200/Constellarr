@@ -16,7 +16,8 @@ var (
 	keepAlive = 20 * time.Second
 	// How often an open stream confirms its session or token still exists and refreshes its permissions.
 	recheck = 5 * time.Second
-	hinted  = []string{events.Downloads, events.Torrents, events.Movies, events.TV, events.Music, events.Subtitles, events.Requests}
+	// Requests are left out: the discovery module publishes each request change itself, with its ID.
+	hinted = []string{events.Downloads, events.Torrents, events.Movies, events.TV, events.Music, events.Subtitles}
 )
 
 func registerEvents(mux *http.ServeMux, authenticate func(*http.Request) (auth.Principal, bool)) {
