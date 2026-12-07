@@ -391,8 +391,7 @@ func sanitizeDisplayName(name string) string {
 	return name
 }
 
-// List returns every unfinished torrent plus the latest limit finished ones, like /downloads: a completed torrent the library
-// has yet to import or extract, and a failure nobody grabbed again for its library item, count as unfinished.
+// List returns unfinished torrents, including pending imports or extractions and failures not grabbed again, plus limit finished ones.
 func (s *Service) List(ctx context.Context, limit int) ([]Job, error) {
 	if limit < 1 || limit > maxHistoryLimit {
 		return nil, invalid("limit must be between 1 and " + strconv.Itoa(maxHistoryLimit))

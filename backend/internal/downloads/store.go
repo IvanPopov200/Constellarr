@@ -117,8 +117,7 @@ const linkJoin = `LEFT JOIN (SELECT * FROM (
 	FROM music_acquisitions a JOIN music_albums al ON al.id = a.album_id JOIN music_artists ar ON ar.id = al.artist_id))
 	WHERE link_rank = 1 AND `
 
-// LinkJoin joins, as link, the library item that the job whose ID is in jobColumn was grabbed for.
-// The filter limits the items read, such as "link_job = ?1" for one job, so a single lookup skips every other acquisition.
+// LinkJoin joins, as link, the library item each jobColumn job was grabbed for; filter, such as "link_job = ?1", limits the items read.
 func LinkJoin(jobColumn, filter string) string {
 	return linkJoin + filter + `) link ON link.link_job = ` + jobColumn
 }
