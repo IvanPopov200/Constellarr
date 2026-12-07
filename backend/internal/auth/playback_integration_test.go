@@ -354,6 +354,7 @@ func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 	var reroute atomic.Bool
 	dialer := &net.Dialer{}
 	tr := base.(*http.Transport).Clone()
+	tr.Proxy = nil
 	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		outboundCalls.Add(1)
