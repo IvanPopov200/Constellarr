@@ -93,7 +93,7 @@ func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs m
 	for _, item := range page.Items {
 		for provider, id := range providerIDs {
 			if id != "" && item.ID != "" && strings.EqualFold(strings.TrimSpace(item.ProviderIDs[provider]), id) {
-				return joinURLPath(cmp.Or(cfg.JellyfinPublicURL, cfg.JellyfinURL), "/web/") + "#/details?id=" + url.QueryEscape(item.ID), nil
+				return jellyfinPage(cmp.Or(cfg.JellyfinPublicURL, cfg.JellyfinURL), item.ID), nil
 			}
 		}
 	}

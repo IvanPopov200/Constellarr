@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
-import { ComingUp, HomeHero, libraryCard, Rail, RecentlyAdded, RailSkeleton, SeeAll, type Feature, type Live } from '@/components/home-rails'
+import { ComingUp, HomeHero, JellyfinHome, libraryCard, Rail, RecentlyAdded, RailSkeleton, SeeAll, type Feature, type Live } from '@/components/home-rails'
 import { bestFile } from '@/components/movies-model'
 import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
@@ -307,6 +307,8 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const series = useLive(tvApi.list, canLibrary)
   const artists = useLive(musicApi.artists, canLibrary)
   const upcoming = useLive(loadUpcoming, canLibrary, 300_000)
+  // Jellyfin rows fill in after first paint and never hold Home back.
+  const watching = useLive(moviesApi.jellyfinRows, canLibrary, 60_000)
   const sources = useLive(api.getSources, canSettings)
   const torrentSources = useLive(torrentsApi.listSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
@@ -414,6 +416,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
         </div>
       )}
       {feature && <HomeHero key={`${feature.kind}-${feature.id}`} feature={feature} />}
+      {canLibrary && <JellyfinHome live={watching} movies={movieList} series={seriesList} />}
       {myRequests && <RequestsRail live={requests} />}
       {emptyLibrary ? (
         <EmptyState

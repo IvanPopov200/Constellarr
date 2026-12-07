@@ -209,6 +209,25 @@ function moviePath(id: string, suffix = '') {
 }
 
 // Go nil slices serialize as null; treat them as empty lists.
+// One card of the signed-in person's Jellyfin rows; libraryId is set when a library title shares its IMDb ID.
+export type JellyfinItem = {
+  id: string
+  mediaType: 'movie' | 'tv'
+  title: string
+  episodeTitle?: string
+  season?: number
+  episode?: number
+  year?: number
+  progress?: number
+  minutesLeft?: number
+  image: string
+  url: string
+  libraryId?: string
+}
+
+// error is sent to administrators only, when Jellyfin could not be read.
+export type JellyfinRows = { continueWatching: JellyfinItem[]; nextUp: JellyfinItem[]; error?: string }
+
 async function requestArray<T>(path: string, options: RequestOptions = {}): Promise<T[]> {
   const result = await request<T[] | null>(path, options)
   return Array.isArray(result) ? result : []
@@ -234,6 +253,7 @@ export const moviesApi = {
     requestArray<HistoryEntry>(moviePath(id, '/history'), { signal }),
   allHistory: (signal?: AbortSignal) => requestArray<HistoryEntry>('/movies/history', { signal }),
   jellyfinLink: (id: string, signal?: AbortSignal) => request<{ url: string }>(moviePath(id, '/jellyfin'), { signal }),
+  jellyfinRows: (signal?: AbortSignal) => request<JellyfinRows>('/home/jellyfin', { signal }),
   fileUrl: (id: string, path: string) =>
     `${basePath}${moviePath(id, '/file')}?path=${encodeURIComponent(path)}`,
   calendar: (signal?: AbortSignal) => requestArray<Movie>('/movies/calendar', { signal }),

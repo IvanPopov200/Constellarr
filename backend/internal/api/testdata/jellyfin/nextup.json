@@ -1,0 +1,3 @@
+{"Items":[
+{"Name":"Third Step","Id":"episode-3","Type":"Episode","SeriesName":"Fixture Series","SeriesId":"series-item","SeriesPrimaryImageTag":"series-tag","ParentIndexNumber":1,"IndexNumber":3,"ProductionYear":2020,"RunTimeTicks":18000000000,"ProviderIds":{"Tvdb":"7000003"},"ImageTags":{"Primary":"episode-tag"},"UserData":{"PlaybackPositionTicks":0,"Played":false}}
+]}

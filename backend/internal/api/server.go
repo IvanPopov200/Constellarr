@@ -48,6 +48,9 @@ func New(pool *db.Pool, services ...Services) http.Handler {
 	if len(services) != 0 && services[0].TV != nil {
 		registerTV(mux, services[0].TV)
 	}
+	if pool != nil && len(services) != 0 && services[0].Movies != nil {
+		registerHome(mux, pool, services[0].Movies, services[0].TV)
+	}
 	mux.HandleFunc("/api/v1/health", healthHandler(pool))
 	mux.HandleFunc("/api/", notFound)
 	mux.HandleFunc("/api", notFound)

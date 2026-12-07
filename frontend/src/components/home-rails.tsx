@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon } from 'lucide-react'
+import { ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, InfoIcon, PlayIcon } from 'lucide-react'
 import { bestFile, movieStatus } from '@/components/movies-model'
 import { OpenInJellyfin } from '@/components/open-in-jellyfin'
 import { seriesStates, seriesStateKey } from '@/components/tv-shared'
@@ -11,7 +11,7 @@ import { SectionHeader } from '@/components/ui/page'
 import { thumbnailSrc } from '@/components/ui/poster'
 import type { Status } from '@/components/ui/status'
 import { discoveryApi, useLive, type CalendarEntry, type CalendarView } from '@/lib/discovery-api'
-import type { Movie, Title } from '@/lib/movies-api'
+import type { JellyfinItem, JellyfinRows, Movie, Title } from '@/lib/movies-api'
 import { itemLink } from '@/lib/navigation'
 import type { Series } from '@/lib/tv-api'
 import { cn } from 'cn'
@@ -258,5 +258,56 @@ export function HomeHero({ feature }: { feature: Feature }) {
         </div>
       </div>
     </section>
+  )
+}
+
+const episodeCode = (item: JellyfinItem) => (item.season !== undefined && item.episode !== undefined ? `S${String(item.season).padStart(2, '0')}E${String(item.episode).padStart(2, '0')}` : '')
+
+// Continue watching and Next up from the person's linked Jellyfin user; matched cards open the library title and show its state.
+export function JellyfinHome({ live, movies, series }: { live: Live<JellyfinRows>; movies: Movie[]; series: Series[] }) {
+  if (!live.data) return null
+  const state = (item: JellyfinItem): { status?: Status; owned: boolean } => {
+    const movie = item.mediaType === 'movie' ? movies.find((entry) => entry.id === item.libraryId) : undefined
+    const show = item.mediaType === 'tv' ? series.find((entry) => entry.id === item.libraryId) : undefined
+    if (movie) return { status: movieStatus(movie), owned: bestFile(movie) !== null }
+    if (show) return { status: seriesStates[seriesStateKey(show)], owned: seriesStateKey(show) === 'current' && show.downloaded > 0 }
+    return { owned: false }
+  }
+  const row = (title: string, items: JellyfinItem[], resume: boolean) =>
+    items.length > 0 && (
+      <Rail title={title} count={items.length}>
+        {items.map((item) => {
+          const left = item.minutesLeft ? `${item.minutesLeft} min left` : ''
+          const meta = item.mediaType === 'tv' ? [episodeCode(item), resume ? left : item.episodeTitle].filter(Boolean).join(' · ') : left || (item.year ? String(item.year) : '')
+          return (
+            <PosterCard
+              key={item.id}
+              className={libraryCard}
+              title={item.title}
+              poster={item.image}
+              kind={item.mediaType}
+              {...state(item)}
+              meta={<span className="figures truncate">{meta}</span>}
+              progress={resume && item.progress ? { value: item.progress, label: `${item.title}: ${Math.round(item.progress)}% watched` } : undefined}
+              footer={
+                <Button asChild size="xs" variant="outline">
+                  <a href={item.url} target="_blank" rel="noreferrer" aria-label={`Play ${[item.title, episodeCode(item)].filter(Boolean).join(' ')} in Jellyfin`}>
+                    <PlayIcon data-icon="inline-start" />
+                    Play in Jellyfin
+                  </a>
+                </Button>
+              }
+              onOpen={() => (item.libraryId ? open(itemLink(item.mediaType === 'movie' ? 'movies' : 'tv-shows', item.libraryId)) : window.open(item.url, '_blank', 'noopener'))}
+            />
+          )
+        })}
+      </Rail>
+    )
+  return (
+    <>
+      {live.data.error && <p className="text-[13px] text-muted-foreground">Jellyfin rows are unavailable: {live.data.error}</p>}
+      {row('Continue watching', live.data.continueWatching ?? [], true)}
+      {row('Next up', live.data.nextUp ?? [], false)}
+    </>
   )
 }

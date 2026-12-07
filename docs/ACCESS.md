@@ -70,6 +70,7 @@ tokens can still call any other route their scopes and roles allow, including
 | `GET/POST/PUT/DELETE /api/v1/users`, `/users/{id}`, `PUT /users/{id}/password` | `users.manage` |
 | `GET/POST/PUT/DELETE /api/v1/roles`, `/roles/{id}`, `GET /api/v1/audit` | `users.manage` |
 | movies, tv, music, calendar, recommendations, posters, library files | `library.read` (GET) / `library.write` (writes, scans, imports, sync, grab, refresh, rename, monitor) |
+| `GET /api/v1/home/jellyfin` | `library.read`; the caller's own Jellyfin rows, see [Phone devices](#phone-devices) |
 | subtitles, subtitle config, subtitle profiles, subtitle jobs and outputs | `subtitles.read` (GET, streams, downloads) / `subtitles.write` (search, extract, sync, translate, apply, assignments, cancel, config, profiles) |
 | downloads, releases, torrents, torrent files | `downloads.read` (GET, search, health) / `downloads.write` (create, retry, pause, resume, recheck, limits, delete) |
 | `GET /api/v1/requests`, `/requests/discover`, `/requests/{id}` | `requests.read` |
@@ -154,6 +155,17 @@ action. Signing out on the phone calls `DELETE /api/v1/auth/devices/current`
 with the bearer token. Changing or resetting the password revokes every device
 token, as disabling or deleting the account revokes every token. A manually
 created API token still works in the app's token field.
+
+`GET /api/v1/home/jellyfin` returns the signed-in account's Jellyfin
+**Continue watching** and **Next up** rows as `{continueWatching, nextUp}`,
+read with the server's Jellyfin API key for the account's linked Jellyfin
+user. Each item has `id`, `mediaType` (`movie` or `tv`), `title`, optional
+`episodeTitle`, `season`, `episode`, `year`, `progress` (percent) and
+`minutesLeft` for items in progress, `image`, `url` (the item at the public
+Jellyfin address), and `libraryId` when a library title shares its IMDb ID.
+Both rows are empty when Jellyfin is not connected or the account has no
+linked Jellyfin user. A Jellyfin failure still answers 200 with empty rows;
+administrators also receive an `error` explaining it.
 
 ## Setup
 

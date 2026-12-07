@@ -1,0 +1,5 @@
+{"Items":[
+{"Name":"Fixture Movie","Id":"movie-item","Type":"Movie","ProductionYear":2020,"RunTimeTicks":72000000000,"ProviderIds":{"Tmdb":"42","Imdb":"tt1234560"},"ImageTags":{"Primary":"movie-tag"},"UserData":{"PlayedPercentage":25,"PlaybackPositionTicks":18000000000,"Played":false}},
+{"Name":"Second Step","Id":"episode-2","Type":"Episode","SeriesName":"Fixture Series","SeriesId":"series-item","SeriesPrimaryImageTag":"series-tag","ParentIndexNumber":1,"IndexNumber":2,"ProductionYear":2020,"RunTimeTicks":18000000000,"ProviderIds":{"Imdb":"tt7000002"},"ImageTags":{"Primary":"episode-tag"},"UserData":{"PlayedPercentage":50,"PlaybackPositionTicks":9000000000,"Played":false}},
+{"Name":"Elsewhere","Id":"other-movie","Type":"Movie","ProductionYear":2019,"RunTimeTicks":60000000000,"ProviderIds":{"Imdb":"tt9999999"},"ImageTags":{"Primary":"other-tag"},"UserData":{"PlayedPercentage":10,"PlaybackPositionTicks":6000000000,"Played":false}}
+]}
