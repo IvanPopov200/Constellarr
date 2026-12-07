@@ -143,7 +143,7 @@ func TestDownloadAssemblesPartsArrivingOutOfOrder(t *testing.T) {
 		articles[id] = yencPart(t, "movie.mkv", content[bounds[i]:bounds[i+1]], i+1, 3, int64(bounds[i]), int64(len(content)))
 	}
 	server := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
-	server.delays = map[string]time.Duration{ids[0]: 300 * time.Millisecond}
+	server.last = ids[0]
 
 	dir := t.TempDir()
 	var progress []Progress
@@ -169,9 +169,8 @@ func TestDownloadAssemblesPartsArrivingOutOfOrder(t *testing.T) {
 	if !bytes.Equal(got, content) {
 		t.Fatal("assembled bytes differ from the posted file")
 	}
-	served := server.servedOrder()
-	if len(served) != 3 || served[0] == ids[0] {
-		t.Fatalf("part 1 was not delayed last: served %v", served)
+	if served := server.servedOrder(3); len(served) != 3 || served[2] != ids[0] {
+		t.Fatalf("part 1 was not served last: served %v", served)
 	}
 
 	last := progress[len(progress)-1]
@@ -855,10 +854,11 @@ func withTestRoots(t *testing.T, roots *x509.CertPool) {
 }
 
 type fakeNNTP struct {
-	user        string
-	pass        string
-	delay       time.Duration
-	delays      map[string]time.Duration
+	user  string
+	pass  string
+	delay time.Duration
+	// last holds this article until every other one has been flushed, so it provably arrives last.
+	last        string
 	authMessage string
 	mu          sync.Mutex
 	articles    map[string][]byte
@@ -927,10 +927,18 @@ func (s *fakeNNTP) fetchCount(id string) int {
 	return s.fetches[id]
 }
 
-func (s *fakeNNTP) servedOrder() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.served...)
+// servedOrder waits a bounded time for n flushed articles, because the client can finish before the last one is recorded.
+func (s *fakeNNTP) servedOrder(n int) []string {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		served := append([]string(nil), s.served...)
+		s.mu.Unlock()
+		if len(served) >= n || time.Now().After(deadline) {
+			return served
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func (s *fakeNNTP) connections() int {
@@ -994,26 +1002,25 @@ func (s *fakeNNTP) serve(conn net.Conn) {
 			id := messageIDArg(cmd)
 			s.mu.Lock()
 			s.fetches[id]++
-			delay := s.delay
-			if d, ok := s.delays[id]; ok {
-				delay = d
-			}
+			delay, others := s.delay, len(s.articles)-1
 			s.mu.Unlock()
 			if delay > 0 {
 				time.Sleep(delay)
+			}
+			if id == s.last {
+				s.servedOrder(others)
 			}
 			article, ok := s.article(id)
 			if !ok {
 				send("430 no such article\r\n")
 				continue
 			}
-			// Recorded before any byte goes out, so a finished download has always been recorded.
-			s.mu.Lock()
-			s.served = append(s.served, id)
-			s.mu.Unlock()
 			send("222 0 <%s>\r\n", id)
 			writeDotStuffed(writer, article)
 			send(".\r\n")
+			s.mu.Lock()
+			s.served = append(s.served, id)
+			s.mu.Unlock()
 		case upper == "QUIT":
 			send("221 bye\r\n")
 			return
