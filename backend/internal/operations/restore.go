@@ -172,23 +172,23 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 }
 
 // stageRestore copies the backup's database beside the live file and validates that copy, so the bytes checked are the bytes restored.
-func (s *Service) stageRestore(ctx context.Context, id string, value manifest) (scratch string, err error) {
+func (s *Service) stageRestore(ctx context.Context, id string, value manifest) (_ string, err error) {
 	if value.FormatVersion != backupFormatVersion {
 		return "", InvalidError(legacyBackupMessage)
 	}
 	if err := verifyBackup(s.backupDir(id), value); err != nil {
 		return "", err
 	}
-	scratch = s.databasePath + ".restore-" + randomHex(6)
-	if err := copyFile(filepath.Join(s.backupDir(id), backupDatabaseName), scratch); err != nil {
+	staged := s.databasePath + ".restore-" + randomHex(6)
+	if err := copyFile(filepath.Join(s.backupDir(id), backupDatabaseName), staged); err != nil {
 		return "", errors.New("operations: the backup could not be staged next to the database")
 	}
 	defer func() {
 		if err != nil {
-			os.Remove(scratch)
+			os.Remove(staged)
 		}
 	}()
-	if sum, size, err := hashFile(scratch); err != nil || sum != value.DatabaseSHA256 || size != value.DatabaseBytes {
+	if sum, size, err := hashFile(staged); err != nil || sum != value.DatabaseSHA256 || size != value.DatabaseBytes {
 		return "", InvalidError("the backup database file does not match its checksum")
 	}
 	current, err := s.schemaVersion(ctx)
@@ -198,14 +198,14 @@ func (s *Service) stageRestore(ctx context.Context, id string, value manifest) (
 	if value.SchemaVersion > current {
 		return "", InvalidError("the backup was created by a newer schema version and cannot be restored")
 	}
-	stored, err := s.inspectDatabase(ctx, scratch, false)
+	stored, err := s.inspectDatabase(ctx, staged, false)
 	if err != nil {
 		return "", err
 	}
 	if stored > current {
 		return "", InvalidError("the backup was created by a newer schema version and cannot be restored")
 	}
-	return scratch, nil
+	return staged, nil
 }
 
 func (s *Service) restartNote() string {

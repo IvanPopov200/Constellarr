@@ -276,6 +276,9 @@ func TestRestoreRefusesNewerSchemaVersion(t *testing.T) {
 	if _, err := service.Restore(ctx, id, id); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("restoring a newer schema version must be refused, got %v", err)
 	}
+	if staged, _ := filepath.Glob(service.databasePath + ".restore-*"); len(staged) > 0 {
+		t.Fatalf("a refused restore left its staged copy: %v", staged)
+	}
 }
 
 func TestRetentionPreservesPostgresAndRollbackBackups(t *testing.T) {
