@@ -145,3 +145,33 @@ func TestPausedAndCancelledMovieDownloadsStayStopped(t *testing.T) {
 		t.Fatalf("movie after retrying its download = %q, want downloading", movie.Status)
 	}
 }
+
+func TestSearchNowLeavesTheScheduledRSSPollForTheNextPass(t *testing.T) {
+	ctx := context.Background()
+	var rss atomic.Int32
+	indexer := indexerServer(t, map[string][]releaseFixture{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if query := r.URL.Query(); query.Get("t") == "search" && query.Get("q") == "" && query.Get("imdbid") == "" {
+			rss.Add(1)
+		}
+		indexer.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+	env := newTestEnv(t, proxy.URL)
+	automatic := true
+	movie, err := env.service.Add(ctx, movies.AddInput{
+		Metadata: archiveTestTitle("Wanted Film", 2005), Monitored: true, AutoDownload: &automatic, ProfileID: "hd", RootID: env.rootID,
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if err := env.service.SearchNow(ctx, movie.ID); err != nil {
+		t.Fatalf("SearchNow: %v", err)
+	}
+	if rss.Load() != 0 {
+		t.Fatalf("SearchNow read RSS %d times; want none", rss.Load())
+	}
+	if _, err := env.service.Sync(ctx, false); err != nil || rss.Load() != 1 {
+		t.Fatalf("scheduled sync read RSS %d times, err %v; want once", rss.Load(), err)
+	}
+}

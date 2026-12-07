@@ -94,7 +94,7 @@ func (s *Service) SearchNow(ctx context.Context, id string) error {
 	}
 }
 
-// sync limits searching, RSS grabs, and metadata refreshes to one series when only is set.
+// sync limits searching and metadata refreshes to one series, without RSS, when only is set.
 func (s *Service) sync(ctx context.Context, force bool, only string) (movies.SyncResult, error) {
 	result := movies.SyncResult{}
 	if !s.syncMu.TryLock() {
@@ -172,7 +172,8 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (movies.Syn
 		return result, err
 	}
 	episodesQueued := 0
-	if len(work) > 0 {
+	// The shared RSS schedule belongs to full passes, so a search for one series leaves it alone.
+	if only == "" && len(work) > 0 {
 		due, err := s.Store.TaskDue(ctx, "rss", pollInterval(cfg))
 		if err != nil {
 			return result, err

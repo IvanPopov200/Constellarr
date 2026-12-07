@@ -81,7 +81,7 @@ func (s *Service) SearchNow(ctx context.Context, id string) error {
 	}
 }
 
-// sync limits RSS grabs and searches to one movie, and skips watchlists and metadata refreshes, when only is set.
+// sync searches only one movie, without RSS, watchlists, or metadata refreshes, when only is set.
 func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult, error) {
 	result := SyncResult{}
 	if !s.syncMu.TryLock() {
@@ -159,11 +159,12 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 	}
 	eligible := []Movie{}
 	for _, movie := range movies {
-		if automaticCandidate(movie, cfg) && !heldByMigration[movie.Metadata.IMDbID] && (only == "" || movie.ID == only) {
+		if automaticCandidate(movie, cfg) && !heldByMigration[movie.Metadata.IMDbID] {
 			eligible = append(eligible, movie)
 		}
 	}
-	if len(eligible) > 0 && (force || s.taskDue(ctx, "rss", time.Duration(cfg.PollMinutes)*time.Minute)) {
+	// The shared RSS schedule belongs to full passes, so a search for one movie leaves it alone.
+	if only == "" && len(eligible) > 0 && (force || s.taskDue(ctx, "rss", time.Duration(cfg.PollMinutes)*time.Minute)) {
 		if err := s.recordTask(ctx, "rss"); err != nil {
 			return result, err
 		}
