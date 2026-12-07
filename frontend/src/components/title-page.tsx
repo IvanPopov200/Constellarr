@@ -13,7 +13,7 @@ import { MetaRow } from '@/components/ui/page'
 import { thumbnailSrc } from '@/components/ui/poster'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { discoveryApi, useLive, type ExploreRow, type Permissions } from '@/lib/discovery-api'
+import { discoveryApi, useLive, type ExploreRow, type Permissions, type TitleView } from '@/lib/discovery-api'
 import type { Title } from '@/lib/movies-api'
 import { cn } from 'cn'
 
@@ -52,34 +52,39 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
   )
 }
 
-// A movie or series page: artwork and trailer up top, TMDB discovery under Overview, and the caller's files and settings under Library.
+// A movie or series page: artwork and trailer up top, TMDB discovery under Overview, and, for a library title, the caller's files and settings under Library.
+// Explore pages pass the TitleView they already loaded and leave out the library parts.
 export function TitlePage({
   kind,
   id,
   metadata,
+  loaded,
   section,
   primary,
   menu,
   library,
-  tab,
+  tab = 'overview',
   onTab,
   onBack,
 }: {
   kind: 'movie' | 'tv'
-  id: string
+  id?: string
   metadata: Title & { totalSeasons?: number }
+  loaded?: TitleView
   section: string
   primary: ReactNode
-  menu: ReactNode
-  library: ReactNode
-  tab: TitleTab
-  onTab: (tab: TitleTab) => void
+  menu?: ReactNode
+  library?: ReactNode
+  tab?: TitleTab
+  onTab?: (tab: TitleTab) => void
   onBack: () => void
 }) {
   const title = metadata.title || 'Untitled'
   const imdbId = metadata.imdbId
-  const extras = useLive(`title-${kind}-${imdbId}`, (signal) => (imdbId ? discoveryApi.title(kind, imdbId, signal) : Promise.reject(new Error('No IMDb ID'))))
-  const view = extras.stale ? null : extras.data
+  const extras = useLive(`title-${kind}-${loaded ? `tmdb-${loaded.tmdbId}` : imdbId}`, (signal) =>
+    loaded ? Promise.resolve(loaded) : imdbId ? discoveryApi.title(kind, imdbId, signal) : Promise.reject(new Error('No IMDb ID')),
+  )
+  const view = loaded ?? (extras.stale ? null : extras.data)
   const permissions = view?.permissions ?? noPermissions
   // Related titles take more TMDB calls, so they load after the main content and fill in when ready.
   const tmdbId = view?.tmdbId ?? 0
@@ -162,16 +167,18 @@ export function TitlePage({
           {view?.tagline && <p className="-mt-2 text-[14px] text-foreground/80 italic">{view.tagline}</p>}
           <div className="flex flex-wrap items-center gap-2">
             {primary}
-            <OpenInJellyfin kind={kind} id={id} />
-            <Menu
-              trigger={
-                <Button variant="outline" size="icon" aria-label={`More actions for ${title}`} className="rounded-full">
-                  <EllipsisIcon />
-                </Button>
-              }
-            >
-              {menu}
-            </Menu>
+            {id && <OpenInJellyfin kind={kind} id={id} />}
+            {menu && (
+              <Menu
+                trigger={
+                  <Button variant="outline" size="icon" aria-label={`More actions for ${title}`} className="rounded-full">
+                    <EllipsisIcon />
+                  </Button>
+                }
+              >
+                {menu}
+              </Menu>
+            )}
           </div>
         </div>
         {trailer && !still && (
@@ -207,9 +214,9 @@ export function TitlePage({
         )}
       </header>
 
-      <Tabs label={`${title} sections`} idBase="title" items={[{ id: 'overview', label: 'Overview' }, { id: 'library', label: 'Library' }]} value={tab} onChange={onTab} />
+      {library && onTab && <Tabs label={`${title} sections`} idBase="title" items={[{ id: 'overview', label: 'Overview' }, { id: 'library', label: 'Library' }]} value={tab} onChange={onTab} />}
 
-      <div {...tabPanelProps('title', 'overview', tab === 'overview')} className="flex flex-col gap-10">
+      <div {...(library ? tabPanelProps('title', 'overview', tab === 'overview') : {})} className="flex flex-col gap-10">
         <section className="grid gap-x-12 gap-y-6 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,24rem)]">
           <div className="flex min-w-0 flex-col gap-4">
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[14px] text-muted-foreground">
@@ -221,12 +228,12 @@ export function TitlePage({
                 </span>
               ))}
             </p>
-            {imdbId && (
+            {(imdbId || view) && (
               <div className="flex flex-wrap gap-2">
-                <ExternalLink href={`https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`}>IMDb</ExternalLink>
+                {imdbId && <ExternalLink href={`https://www.imdb.com/title/${encodeURIComponent(imdbId)}/`}>IMDb</ExternalLink>}
                 {view && <ExternalLink href={`https://www.themoviedb.org/${kind}/${view.tmdbId}`}>TMDB</ExternalLink>}
-                <ExternalLink href={`https://trakt.tv/search/imdb/${encodeURIComponent(imdbId)}`}>Trakt</ExternalLink>
-                {kind === 'movie' && <ExternalLink href={`https://letterboxd.com/imdb/${encodeURIComponent(imdbId)}/`}>Letterboxd</ExternalLink>}
+                {imdbId && <ExternalLink href={`https://trakt.tv/search/imdb/${encodeURIComponent(imdbId)}`}>Trakt</ExternalLink>}
+                {imdbId && kind === 'movie' && <ExternalLink href={`https://letterboxd.com/imdb/${encodeURIComponent(imdbId)}/`}>Letterboxd</ExternalLink>}
               </div>
             )}
             {metadata.plot && <p className="max-w-3xl text-[15px] leading-relaxed text-foreground/90">{metadata.plot}</p>}
@@ -293,9 +300,8 @@ export function TitlePage({
         {view && <TMDBAttribution className="border-t border-border pt-6" />}
       </div>
 
-      <div {...tabPanelProps('title', 'library', tab === 'library')}>{library}</div>
+      {library && <div {...tabPanelProps('title', 'library', tab === 'library')}>{library}</div>}
 
-      {cards.preview}
       <DialogShell open={watching !== null} onClose={() => setWatching(null)} title={watching?.name ?? ''} size="lg">
         {watching && <iframe title={watching.name} src={youtube(watching.key, 'autoplay=1&rel=0')} allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen className="aspect-video w-full rounded-lg bg-black" />}
       </DialogShell>

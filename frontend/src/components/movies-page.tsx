@@ -19,7 +19,7 @@ import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { moviesApi, type AddMovieInput, type BulkEditInput, type Movie, type MovieConfig, type MovieProfile } from '@/lib/movies-api'
 import { useItemLink } from '@/lib/item-link'
-import { routeOf } from '@/lib/navigation'
+import { readRouteQuery, routeOf } from '@/lib/navigation'
 
 // TV reuses the profile editor from here.
 export { QualityProfilesTab }
@@ -128,7 +128,7 @@ export function MoviesPage() {
     requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
   }
 
-  // A link such as #movies?open=<id> opens that movie once the catalog has loaded.
+  // A link such as #movies?open=<id> opens that movie once the catalog has loaded; &releases=1 opens its release picker.
   const { opened, close: closeLink } = useItemLink({
     route: 'movies',
     ids: useMemo(() => movies?.map((movie) => movie.id) ?? null, [movies]),
@@ -137,7 +137,7 @@ export function MoviesPage() {
         (movie) => (setMovies((list) => list && [movie, ...list.filter((item) => item.id !== movie.id)]), true),
         () => false,
       ),
-    open: (id) => showMovie(id, 'overview'),
+    open: (id) => showMovie(id, readRouteQuery().has('releases') ? 'releases' : 'overview'),
     close: () => hideMovie(),
     missing: () => toast('That movie is no longer in the library', { tone: 'error' }),
   })

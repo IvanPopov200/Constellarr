@@ -3,10 +3,10 @@ import { railCard } from '@/components/home-rails'
 import { libraryHref } from '@/components/requests-media'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { DialogShell } from '@/components/ui/dialog'
-import { PosterCard, Rating } from '@/components/ui/media'
+import { PosterCard } from '@/components/ui/media'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
+import { exploreHref } from '@/lib/navigation'
 import { discoveryApi, mediaTypeLabel, type ExploreCard, type Permissions } from '@/lib/discovery-api'
 
 type Variant = 'success' | 'info' | 'warning' | 'destructive' | 'neutral'
@@ -42,17 +42,14 @@ export function cardAction(card: ExploreCard, permissions: Permissions) {
 
 export const cardKey = (card: ExploreCard) => `${card.mediaType}-${card.tmdbId}`
 
-// Posters for TMDB titles that add or request in place and preview anything not yet in the library.
+// Posters for TMDB titles that add or request in place and open their library or Explore title page.
 export function useExploreCards(permissions: Permissions, onUpdated: (card: ExploreCard) => void) {
   const [busy, setBusy] = useState('')
-  const [shown, setShown] = useState<ExploreCard | null>(null)
 
   async function acquire(card: ExploreCard, action: 'add' | 'request', quiet = false) {
     setBusy(cardKey(card))
     try {
-      const updated = { ...card, ...(await discoveryApi.exploreAcquire({ mediaType: card.mediaType, tmdbId: card.tmdbId, action })) }
-      onUpdated(updated)
-      setShown((current) => (current && cardKey(current) === cardKey(card) ? updated : current))
+      onUpdated({ ...card, ...(await discoveryApi.exploreAcquire({ mediaType: card.mediaType, tmdbId: card.tmdbId, action })) })
       if (!quiet) toast(action === 'add' ? `Added ${card.title}; Constellarr is looking for a release.` : `Requested ${card.title}.`, { tone: 'success' })
       return true
     } catch (cause) {
@@ -63,18 +60,9 @@ export function useExploreCards(permissions: Permissions, onUpdated: (card: Expl
     }
   }
 
-  const actionButton = (card: ExploreCard, size: 'xs' | 'default') => {
-    const action = cardAction(card, permissions)
-    if (!action) return null
-    return (
-      <Button size={size} variant={size === 'xs' ? 'outline' : 'default'} busy={busy === cardKey(card)} disabled={busy !== ''} onClick={() => void acquire(card, action)} aria-label={size === 'xs' ? `${action === 'add' ? 'Add' : 'Request'} ${card.title}` : undefined}>
-        {action === 'add' ? 'Add' : 'Request'}
-      </Button>
-    )
-  }
-
   const tile = (card: ExploreCard) => {
     const state = cardState(card)
+    const action = cardAction(card, permissions)
     return (
       <PosterCard
         key={cardKey(card)}
@@ -85,42 +73,17 @@ export function useExploreCards(permissions: Permissions, onUpdated: (card: Expl
         badge={state && <Badge variant={state.variant}>{state.label}</Badge>}
         progress={card.libraryStatus === 'downloading' ? { value: card.progress ?? null, label: `Downloading ${card.title}` } : undefined}
         meta={[card.year, mediaTypeLabel(card.mediaType)].filter(Boolean).join(' · ')}
-        footer={actionButton(card, 'xs')}
-        onOpen={() => (card.libraryId ? (window.location.hash = libraryHref(card.mediaType, card.libraryId)) : setShown(card))}
+        footer={
+          action && (
+            <Button size="xs" variant="outline" busy={busy === cardKey(card)} disabled={busy !== ''} onClick={() => void acquire(card, action)} aria-label={`${action === 'add' ? 'Add' : 'Request'} ${card.title}`}>
+              {action === 'add' ? 'Add' : 'Request'}
+            </Button>
+          )
+        }
+        onOpen={() => (window.location.hash = card.libraryId ? libraryHref(card.mediaType, card.libraryId) : exploreHref(card.mediaType, card.tmdbId))}
       />
     )
   }
 
-  const shownState = shown && cardState(shown)
-  const preview = (
-    <DialogShell
-      open={shown !== null}
-      onClose={() => setShown(null)}
-      title={shown?.title ?? ''}
-      description={shown && [shown.year, mediaTypeLabel(shown.mediaType)].filter(Boolean).join(' · ')}
-      footer={
-        shown && (
-          <>
-            {shown.libraryId && <Button asChild variant="outline"><a href={libraryHref(shown.mediaType, shown.libraryId)}>Open in library</a></Button>}
-            {shown.requestId && !shown.libraryId && <Button asChild variant="outline"><a href="#requests">View request</a></Button>}
-            {actionButton(shown, 'default')}
-          </>
-        )
-      }
-    >
-      {shown && (
-        <div className="flex flex-col gap-4">
-          {shown.backdrop && <img src={shown.backdrop} alt="" className="aspect-video w-full rounded-lg bg-muted object-cover" />}
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-            {shownState && <Badge variant={shownState.variant}>{shownState.label}</Badge>}
-            <Rating value={shown.rating} />
-            <a href={`https://www.themoviedb.org/${shown.mediaType}/${shown.tmdbId}`} target="_blank" rel="noreferrer" className="underline decoration-foreground/30 underline-offset-4 hover:text-foreground">TMDB</a>
-          </div>
-          <p className="text-[14px] leading-relaxed">{shown.overview || 'No overview yet.'}</p>
-        </div>
-      )}
-    </DialogShell>
-  )
-
-  return { acquire, busy, tile, preview }
+  return { acquire, busy, tile }
 }

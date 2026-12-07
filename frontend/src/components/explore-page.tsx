@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { cardKey, useExploreCards } from '@/components/explore-card'
+import { ExploreTitle } from '@/components/explore-title'
 import { Rail, RailSkeleton } from '@/components/home-rails'
 import { TMDBAttribution } from '@/components/tmdb-attribution'
 import { Button } from '@/components/ui/button'
@@ -7,6 +8,7 @@ import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, useLive } from '@/lib/discovery-api'
+import { exploreTitleOf } from '@/lib/navigation'
 
 // Streaming availability differs by country, so rows follow the browser's region.
 function browserRegion() {
@@ -17,8 +19,24 @@ function browserRegion() {
   }
 }
 
+const subscribeHash = (onChange: () => void) => {
+  window.addEventListener('hashchange', onChange)
+  return () => window.removeEventListener('hashchange', onChange)
+}
+
 export function ExplorePage() {
   const { can } = useAuth()
+  const title = exploreTitleOf(useSyncExternalStore(subscribeHash, () => window.location.hash))
+  const showing = title !== null
+  // The rows stay mounted under a title page, so leaving it returns to where the list was scrolled.
+  const listScroll = useRef(0)
+  useLayoutEffect(() => {
+    if (showing) return
+    window.scrollTo(0, listScroll.current)
+    const remember = () => (listScroll.current = window.scrollY)
+    window.addEventListener('scroll', remember, { passive: true })
+    return () => window.removeEventListener('scroll', remember)
+  }, [showing])
   const [region] = useState(browserRegion)
   const live = useLive(`explore-${region}`, (signal) => discoveryApi.explore(region, signal), 60_000)
   const permissions = live.data?.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false }
@@ -58,12 +76,14 @@ export function ExplorePage() {
   }
 
   return (
-    <div className="flex flex-col gap-8">
-      <PageHeader title="Explore" description="What’s trending, popular, and top on streaming services, plus upcoming releases. Add or request a title and Constellarr downloads it for you." />
-      {live.error && live.data && <ErrorNote onRetry={live.reload}>{live.error}</ErrorNote>}
-      {content}
-      <TMDBAttribution className="border-t border-border pt-6" />
-      {cards.preview}
-    </div>
+    <>
+      {title && <ExploreTitle key={`${title.kind}-${title.tmdbId}`} kind={title.kind} tmdbId={title.tmdbId} />}
+      <div hidden={showing} className="flex flex-col gap-8">
+        <PageHeader title="Explore" description="What’s trending, popular, and top on streaming services, plus upcoming releases. Add or request a title and Constellarr downloads it for you." />
+        {live.error && live.data && <ErrorNote onRetry={live.reload}>{live.error}</ErrorNote>}
+        {content}
+        <TMDBAttribution className="border-t border-border pt-6" />
+      </div>
+    </>
   )
 }

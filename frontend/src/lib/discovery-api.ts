@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { errorMessage, request } from '@/lib/api'
-import { moviesApi, type MovieProfile, type RootFolder } from '@/lib/movies-api'
+import { moviesApi, type MovieProfile, type RootFolder, type Title } from '@/lib/movies-api'
 import { tvApi } from '@/lib/tv-api'
 import type { Status } from '@/components/ui/status'
 
@@ -278,8 +278,9 @@ export const discoveryApi = {
   explore: (region: string, signal?: AbortSignal) => request<Explore>(`/explore?region=${encodeURIComponent(region)}`, { signal }),
   title: (mediaType: 'movie' | 'tv', imdbId: string, signal?: AbortSignal) =>
     request<TitleView>(`/explore/title?type=${mediaType}&imdb=${encodeURIComponent(imdbId)}`, { signal }),
+  exploreTitle: (mediaType: 'movie' | 'tv', tmdbId: number, signal?: AbortSignal) => request<TitleView>(`/explore/title?type=${mediaType}&tmdb=${tmdbId}`, { signal }),
   titleRows: (mediaType: 'movie' | 'tv', tmdbId: number, signal?: AbortSignal) => request<ExploreRow[]>(`/explore/title/rows?type=${mediaType}&tmdb=${tmdbId}`, { signal }),
-  exploreAcquire: (input: { mediaType: 'movie' | 'tv'; tmdbId: number; action: 'add' | 'request' }) => request<ExploreCard>('/explore', { method: 'POST', body: input }),
+  exploreAcquire: (input: ExploreAcquireInput) => request<ExploreCard>('/explore', { method: 'POST', body: input }),
   aiSettings: (signal?: AbortSignal) => request<AISettingsView>('/ai/config', { signal }),
   saveAISettings: (settings: AISettingsView) => request<AISettingsView>('/ai/config', { method: 'PUT', body: settings }),
   testAI: () => request<AITestResult>('/ai/test', { method: 'POST', body: {} }),
@@ -321,9 +322,24 @@ export type ExploreCard = {
 
 export type ExploreRow = { id: string; title: string; cards: ExploreCard[] }
 
-// TMDB extras for a library title page; its related-title rows load separately, and rows TMDB could not fill are absent.
+// Adds follow the library defaults unless they name a profile, folder, or monitoring; manual adds leave the release to the caller.
+export type ExploreAcquireInput = {
+  mediaType: 'movie' | 'tv'
+  tmdbId: number
+  action: 'add' | 'request'
+  profileId?: string
+  rootId?: string
+  monitored?: boolean
+  monitorMode?: string
+  search?: 'auto' | 'manual'
+}
+
+// TMDB extras for a title page; its related-title rows load separately, and rows TMDB could not fill are absent.
+// metadata and card describe the title itself for Explore title pages, which have no library entry.
 export type TitleView = {
   tmdbId: number
+  metadata: Title
+  card: ExploreCard
   tagline: string
   logo: string
   backdrop: string

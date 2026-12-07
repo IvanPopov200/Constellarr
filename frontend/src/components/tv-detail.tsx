@@ -15,6 +15,7 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { StatusLabel } from '@/components/ui/status'
 import { useDialog } from '@/components/tv-dialog'
+import { readRouteQuery } from '@/lib/navigation'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { TitlePage, type TitleTab } from '@/components/title-page'
@@ -346,7 +347,8 @@ export function SeriesDetail({
   const [pending, setPending] = useState<Settings>({})
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({})
-  const [release, showRelease, hideRelease] = useDialog<Target>()
+  // A link with &releases=1, such as Interactive search from Explore, opens the whole-series release picker.
+  const [release, showRelease, hideRelease] = useDialog<Target>(canWrite && readRouteQuery().has('releases') ? { season: -1, episode: 0 } : undefined)
   const [rename, showRename, hideRename] = useDialog<true>()
   const [refreshing, setRefreshing] = useState(false)
   const [deleteFiles, setDeleteFiles] = useState(false)
