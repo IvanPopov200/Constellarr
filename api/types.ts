@@ -3000,8 +3000,8 @@ export type TvSeries = {
 
 // From tv/types.go
 export type TvTarget = {
-    season?: number;
-    episode?: number;
+    season: number;
+    episode: number;
 };
 
 // From usenet/usenet.go

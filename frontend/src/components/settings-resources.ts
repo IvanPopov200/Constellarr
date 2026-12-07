@@ -230,11 +230,11 @@ export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   },
 }
 
-export type TvDraft = Nullable<TvConfig, 'pollMinutes' | 'searchHours'>
+export type TvDraft = Nullable<TvConfig, 'pollMinutes' | 'searchHours'> & { rootFolders: RootFolder[] }
 
 export const tvSpec: ResourceSpec<TvConfig, TvDraft> = {
   load: signal => tvApi.config(signal),
-  toDraft: config => config,
+  toDraft: config => ({ ...config, rootFolders: config.rootFolders ?? [] }),
   save: async draft => {
     const config = await saveFolders(draft.rootFolders, 'TV', 'tv-folders', () => tvApi.saveConfig({
       ...draft,

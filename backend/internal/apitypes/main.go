@@ -39,7 +39,7 @@ var responses = map[string][]string{
 	"subtitles":      {"Assignment", "Config", "HistoryEntry", "Job", "LibraryItem", "Output", "Profile", "ProviderStatus", "ProviderTest", "SearchOutcome", "Sidecar", "Stream", "SyncResult", "TranslateResult", "VideoDetail"},
 	"torrents":       {"Detail", "Health", "Job", "SearchResponse", "Settings", "Source", "SourceTest", "loginField", "privateEntry", "publicCatalog"},
 	"transferpolicy": {"Config", "Snapshot"},
-	"tv":             {"CalendarEntry", "Candidate", "Config", "Episode", "History", "Release", "Series"},
+	"tv":             {"CalendarEntry", "Candidate", "Config", "Episode", "History", "Release", "Series", "Target"},
 	"usenet":         {"Server"},
 }
 
@@ -52,7 +52,7 @@ var requests = map[string][]string{
 	"operations": {"alertsConfigInput"},
 	"subtitles":  {"DownloadRequest", "ExtractRequest", "SyncRequest", "TranslateRequest"},
 	"torrents":   {"SettingsUpdate", "sourceBody"},
-	"tv":         {"AddInput", "BulkInput", "GrabInput", "ImportInput", "MonitorInput", "Target"},
+	"tv":         {"AddInput", "BulkInput", "GrabInput", "ImportInput", "MonitorInput"},
 }
 
 func main() {

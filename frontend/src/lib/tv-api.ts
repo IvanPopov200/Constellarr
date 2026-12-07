@@ -1,3 +1,4 @@
+import type * as Types from '@api/types'
 import { request, type Job, type Release, type RequestOptions } from '@/lib/api'
 import type {
   MovieFile,
@@ -13,141 +14,21 @@ export type { Job, MovieFile, MovieProfile, ReleaseDecision, RenameResult, RootF
 
 const basePath = '/api/v1'
 
-// Series metadata adds the season count the movie Title does not carry.
-export type SeriesTitle = Title & { totalSeasons?: number }
-
-export type Series = {
-  id: string
-  metadata: SeriesTitle
-  monitored: boolean
-  monitorMode: string
-  // Off leaves monitored episodes in Wanted until a release is chosen by hand.
-  autoDownload: boolean
-  profileId: string
-  rootId: string
-  tags: string[] | null
-  addedAt: string
-  updatedAt: string
-  lastRefreshAt: string | null
-  error: string
-  episodes?: Episode[] | null
-  status: string
-  downloaded: number
-  total: number
-  wanted: number
-}
-
-export type Episode = {
-  id: string
-  seriesId: string
-  imdbId: string
-  title: string
-  season: number
-  number: number
-  airDate: string
-  airsAt?: string
-  rating: number | null
-  // Added by hand or by import numbering and not listed by metadata: removable, and wanted without an air date.
-  manual?: boolean
-  monitored: boolean
-  files: MovieFile[] | null
-  lastSearchAt: string | null
-  error: string
-  status: string
-}
-
-export type Target = { season: number; episode: number }
-
-export type AddSeriesInput = {
-  imdbId?: string
-  metadata?: SeriesTitle
-  monitored: boolean
-  monitorMode: string
-  profileId: string
-  rootId: string
-  tags?: string[]
-}
-
-export type BulkSeriesInput = {
-  ids: string[]
-  monitored?: boolean
-  monitorMode?: string
-  profileId?: string
-  rootId?: string
-  tags?: string[]
-}
-
-export type MonitorInput = {
-  season?: number
-  episodeIds?: string[]
-  monitored: boolean
-}
-
-export type ManualEpisodeInput = {
-  season: number
-  number: number
-  title?: string
-  airDate?: string
-}
-
-export type TvRelease = Release & {
-  overridable: boolean
-  imdbId?: string
-  season?: number
-  episode?: number
-  decision: ReleaseDecision
-  episodeIds?: string[] | null
-  pack: boolean
-}
-
-export type TvHistoryEntry = {
-  id: number
-  seriesId: string
-  episodeId: string
-  type: string
-  message: string
-  createdAt: string
-}
-
-export type CalendarEntry = Episode & {
-  seriesTitle: string
-  poster: string
-}
-
-export type ScanCandidate = {
-  path: string
-  size: number
-  title: string
-  year: number
-  imdbId: string
-  quality: string
-  season: number
-  episodes: number[] | null
-  airDate: string
-  matchedSeriesId?: string
-  // The library already owns this file or folder.
-  inLibrary?: boolean
-  error?: string
-}
-
-export type ImportInput = {
-  rootId: string
-  path: string
-  seriesId: string
-  season: number
-  episodes: number[]
-}
-
-export type TvConfig = {
-  rootFolders: RootFolder[]
-  folderTemplate: string
-  fileTemplate: string
-  importMode: string
-  writeNFO: boolean
-  pollMinutes: number
-  searchHours: number
-  retryFailed: boolean
-}
+export type SeriesTitle = Types.MetadataTitle
+export type Series = Types.TvSeries
+export type Episode = Types.TvEpisode
+export type Target = Types.TvTarget
+export type AddSeriesInput = Types.TvAddInput
+export type BulkSeriesInput = Types.TvBulkInput
+export type MonitorInput = Types.TvMonitorInput
+// The episode route takes an episode; a manual one needs only its numbers.
+export type ManualEpisodeInput = Pick<Episode, 'season' | 'number'> & Partial<Pick<Episode, 'title' | 'airDate'>>
+export type TvRelease = Types.TvRelease
+export type TvHistoryEntry = Types.TvHistory
+export type CalendarEntry = Types.TvCalendarEntry
+export type ScanCandidate = Types.TvCandidate
+export type ImportInput = Types.TvImportInput
+export type TvConfig = Types.TvConfig
 
 function seriesPath(id: string, suffix = '') {
   return `/tv/${encodeURIComponent(id)}${suffix}`
@@ -181,7 +62,7 @@ export const tvApi = {
     request<Series>(seriesPath(id, '/monitor'), { method: 'POST', body: input }),
   search: (id: string, target: Target, signal?: AbortSignal) =>
     requestArray<TvRelease>(seriesPath(id, '/search'), { method: 'POST', body: target, signal }),
-  grab: (id: string, input: Target & { releaseId: string; override: boolean }) =>
+  grab: (id: string, input: Types.TvGrabInput) =>
     request<Job>(seriesPath(id, '/grab'), { method: 'POST', body: input }),
   rename: (id: string, preview: boolean) =>
     request<RenameResult>(seriesPath(id, '/rename'), { method: 'POST', body: { preview } }),
