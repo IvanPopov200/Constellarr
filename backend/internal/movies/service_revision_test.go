@@ -385,3 +385,22 @@ func TestSetConfigValidatesBeforeCreatingRoots(t *testing.T) {
 		t.Fatalf("relative root config created a working directory")
 	}
 }
+
+// The download manager refuses titles over 300 characters, so search must not offer such a release, even with override.
+func TestSearchRejectsReleasesTheDownloaderRefuses(t *testing.T) {
+	ctx := context.Background()
+	long := "Long Film 2011 1080p BluRay x264-" + strings.Repeat("G", 303)
+	indexer := indexerServer(t, map[string][]releaseFixture{"": {{title: long, guid: "rel-long", size: 8 << 30}}})
+	env := newTestEnv(t, indexer.URL)
+	movie := env.manualMovie(t, "Long Film", 2011, true)
+	releases, err := env.service.Search(ctx, movie.ID)
+	if err != nil || len(releases) != 1 {
+		t.Fatalf("Search = %+v, %v", releases, err)
+	}
+	if releases[0].Decision.Allowed || releases[0].Overridable || !containsReason(releases[0].Decision.Reasons, "too long") {
+		t.Fatalf("336-character release = allowed %v overridable %v reasons %v; want rejected and not overridable", releases[0].Decision.Allowed, releases[0].Overridable, releases[0].Decision.Reasons)
+	}
+	if _, err := env.service.Grab(ctx, movie.ID, "rel-long", true); err == nil {
+		t.Fatal("override grab of a 336-character release succeeded; search and grab disagree")
+	}
+}

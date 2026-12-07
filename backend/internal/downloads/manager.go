@@ -218,7 +218,7 @@ func (m *Manager) Search(ctx context.Context, query string) ([]indexer.Release, 
 func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error) {
 	releaseID = strings.TrimSpace(releaseID)
 	title = strings.TrimSpace(title)
-	if !validReleaseID(releaseID) || title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
+	if !Downloadable(releaseID, title) {
 		return Job{}, ErrInvalid
 	}
 	if !strings.HasPrefix(releaseID, TorrentPrefix) {
@@ -705,6 +705,12 @@ func (p *progressWriter) finish(missing int) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(p.session.ctx), persistTimeout)
 	defer cancel()
 	p.saveLocked(ctx)
+}
+
+// Downloadable reports whether Add accepts the release ID and title, so searches can reject what a grab would refuse.
+func Downloadable(releaseID, title string) bool {
+	title = strings.TrimSpace(title)
+	return validReleaseID(strings.TrimSpace(releaseID)) && title != "" && utf8.RuneCountInString(title) <= maxTitleRunes
 }
 
 func validReleaseID(id string) bool {

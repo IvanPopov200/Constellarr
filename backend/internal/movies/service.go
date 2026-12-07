@@ -688,6 +688,10 @@ func (s *Service) Search(ctx context.Context, id string) ([]Release, error) {
 		if !matches {
 			reasons = append(reasons, "release does not match this movie")
 		}
+		downloadable := downloads.Downloadable(release.ID, release.Title)
+		if !downloadable {
+			reasons = append(reasons, "release title or ID is too long to download")
+		}
 		if blocked[release.ID] {
 			reasons = append(reasons, "release is blocked")
 		}
@@ -700,7 +704,7 @@ func (s *Service) Search(ctx context.Context, id string) ([]Release, error) {
 			item.Decision.Allowed = false
 			item.Decision.Reasons = append(item.Decision.Reasons, reasons...)
 		}
-		item.Overridable = !item.Decision.Allowed && matches && acquisitionConflict(acquisitions, release.ID, true) == nil
+		item.Overridable = !item.Decision.Allowed && matches && downloadable && acquisitionConflict(acquisitions, release.ID, true) == nil
 		results = append(results, item)
 	}
 	sortReleases(results)

@@ -118,6 +118,8 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
         action={
           decision.allowed || state !== 'idle' ? (
             <DownloadButton state={state} disabled={grabbing !== ''} aria-label={`Download ${release.title}`} onClick={() => void grab(release).catch(() => undefined)} />
+          ) : !release.overridable ? (
+            <Button variant="ghost" size="sm" className="max-sm:-ml-3 sm:-mr-3" disabled aria-label={`Unavailable ${release.title}`}>Unavailable</Button>
           ) : (
             <ConfirmDialog
               tone="default"

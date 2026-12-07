@@ -21,9 +21,10 @@ The implementation scope is:
   A name with a resolution but no source, such as `1080p.x264`, counts as HDTV at
   that resolution, as in Radarr; a name with neither stays unknown and is never chosen.
 - Interactive search with rejection explanations and automatic release selection.
-  A rejected release is `overridable` unless it does not match the movie, is already
-  downloading or imported, or another release for the movie is in progress; grab
-  refuses those even with `override`.
+  A rejected release is `overridable` unless it does not match the movie, has a title
+  or ID the download manager refuses, is already downloading or imported, or another
+  release for the movie is in progress; grab refuses those even with `override`, and
+  the web list offers "Download anyway" only for overridable releases.
 - Automatic imports, root folders, configurable folder/file naming, rename previews,
   cross-filesystem handling, and recoverable quality replacement.
 - Existing-library scans, manual matching, missing-file detection, and duplicate prevention.
