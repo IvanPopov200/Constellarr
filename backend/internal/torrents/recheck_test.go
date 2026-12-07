@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 // TestRecheckIgnoresStaleEngineStep covers a tick that listed a run just before an API call dropped it.
@@ -27,8 +29,13 @@ func TestRecheckIgnoresStaleEngineStep(t *testing.T) {
 	if stale == nil {
 		t.Fatal("the job did not attach")
 	}
+	client := events.Subscribe()
+	t.Cleanup(client.Close)
 	if _, err := service.Recheck(ctx, job.ID); err != nil {
 		t.Fatalf("cannot recheck: %v", err)
+	}
+	if !published(client, job.ID) {
+		t.Fatal("the recheck published no torrents event")
 	}
 	service.advance(ctx, stale)
 	if current := loadJob(t, service, job.ID); current.Status != statusQueued {
@@ -100,6 +107,20 @@ func waitParked(t *testing.T, fn string, done chan error) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("no goroutine blocked in %s", fn)
+		}
+	}
+}
+
+// published reports whether client already holds a torrents event for id.
+func published(client *events.Client, id string) bool {
+	for {
+		select {
+		case event := <-client.Events:
+			if item, ok := event.Data.(events.Item); ok && event.Topic == events.Torrents && item.ID == id {
+				return true
+			}
+		default:
+			return false
 		}
 	}
 }

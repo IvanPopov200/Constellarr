@@ -19,6 +19,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 )
 
@@ -761,6 +762,7 @@ func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
 	if tag.RowsAffected() == 0 {
 		return Job{}, ErrConflict
 	}
+	events.Publish(events.Torrents, id)
 	job.Status, job.PiecesDone = statusQueued, 0
 	s.markPauseIntent(id, false)
 	s.wakeEngine()
