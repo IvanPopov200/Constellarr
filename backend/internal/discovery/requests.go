@@ -263,6 +263,7 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 	if request.Status == StatusAvailable {
 		_ = s.addEvent(ctx, s.pool, request.ID, actor, "available", StatusPending, StatusAvailable, "Already in the library")
 	}
+	s.publish(request.ID)
 	saved, err := s.refresh(ctx, request.ID)
 	if err != nil {
 		return Request{}, true, err
@@ -419,6 +420,7 @@ func (s *Service) Cancel(ctx context.Context, actor, id string) (Request, error)
 	if err := tx.Commit(ctx); err != nil {
 		return Request{}, errors.New("discovery: the request could not be updated")
 	}
+	s.publish(request.ID)
 	return s.refresh(ctx, request.ID)
 }
 
@@ -473,7 +475,11 @@ func (s *Service) Comment(ctx context.Context, actor string, perms Permissions, 
 	if !visible(actor, perms.Approve, request) {
 		return Comment{}, ErrNotFound
 	}
-	return s.addComment(ctx, request.ID, actor, body)
+	comment, err := s.addComment(ctx, request.ID, actor, body)
+	if err == nil {
+		s.publish(request.ID)
+	}
+	return comment, err
 }
 
 // Discover searches the metadata providers that back requests; music stays hidden without its module.

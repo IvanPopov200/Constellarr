@@ -24,11 +24,17 @@ const (
 )
 
 // Approve keeps the request in "approving" until the owning module confirms the add; a failed add is never reported as approved.
+// Approving a request already in "approving" retries the stored attempt unchanged.
 func (s *Service) Approve(ctx context.Context, actor, id string, input ApproveInput) (Request, error) {
 	note, err := plainText(input.Note, maxNoteRunes, false)
 	if err != nil {
 		return Request{}, err
 	}
+	release, ok := s.claimApproval(id)
+	if !ok {
+		return Request{}, fmt.Errorf("%w: this request is already being approved", ErrConflict)
+	}
+	defer release()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Request{}, errors.New("discovery: the approval could not be recorded")
@@ -45,7 +51,12 @@ func (s *Service) Approve(ctx context.Context, actor, id string, input ApproveIn
 			return Request{}, errors.New("discovery: the approval could not be recorded")
 		}
 		return request, nil
-	case StatusPending, StatusApproving:
+	case StatusApproving:
+		if err := tx.Commit(ctx); err != nil {
+			return Request{}, errors.New("discovery: the approval could not be recorded")
+		}
+		return s.finishApproval(ctx, id)
+	case StatusPending:
 	default:
 		return Request{}, fmt.Errorf("%w: only pending requests can be approved", ErrConflict)
 	}
@@ -54,7 +65,9 @@ func (s *Service) Approve(ctx context.Context, actor, id string, input ApproveIn
 		return Request{}, err
 	}
 	switch input.Search {
-	case "", "auto":
+	case "":
+	case "auto":
+		state.Manual = false
 	case "manual":
 		state.Manual = true
 	default:
@@ -64,9 +77,7 @@ func (s *Service) Approve(ctx context.Context, actor, id string, input ApproveIn
 		return Request{}, err
 	}
 	delivery := request.Delivery
-	if request.Status == StatusPending {
-		delivery.Attempts = 0
-	}
+	delivery.Attempts = 0
 	delivery.Phase = StatusApproving
 	delivery.Message = ""
 	delivery.Approval = &state
@@ -79,7 +90,16 @@ func (s *Service) Approve(ctx context.Context, actor, id string, input ApproveIn
 	if err := tx.Commit(ctx); err != nil {
 		return Request{}, errors.New("discovery: the approval could not be recorded")
 	}
+	s.publish(request.ID)
 	return s.finishApproval(ctx, request.ID)
+}
+
+// claimApproval reserves a request for one approval attempt; release lets the next attempt run.
+func (s *Service) claimApproval(id string) (func(), bool) {
+	if _, running := s.approvals.LoadOrStore(id, struct{}{}); running {
+		return nil, false
+	}
+	return func() { s.approvals.Delete(id) }, true
 }
 
 // approvalState keeps earlier edits when a resume only repeats the decision.
@@ -241,6 +261,10 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 		return Request{}, err
 	}
 	s.notify(ctx, updated)
+	// Others asking for the same title are served by this add when it left the title monitored.
+	if state.Monitored {
+		s.fulfilRequests(ctx, current.DecidedBy, current.MediaType, current.ProviderID, libraryID)
+	}
 	// Queue the owning module's monitor/search pass; automation already polls, this shortens the wait.
 	if !state.Manual {
 		s.queueSearch(current.MediaType, libraryID)
@@ -275,11 +299,12 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		if state.Direct {
 			return movie.ID, nil
 		}
-		// Add returns an existing catalogue entry unchanged, so the approver's choices are applied here.
+		// Add returns an existing catalogue entry unchanged, so the approver's choices are applied here;
+		// choosing to search turns on automatic downloads, while choosing a release by hand leaves them as they were.
 		if _, err := s.movies.Update(ctx, movie.ID, movies.UpdateInput{Movie: movies.Movie{
 			Monitored: movie.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID,
 			Tags: movie.Tags, Collection: movie.Collection,
-		}}); err != nil {
+		}, AutoDownload: enabled(automatic)}); err != nil {
 			return "", err
 		}
 		return movie.ID, nil
@@ -306,6 +331,7 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		edit := tv.Series{Monitored: series.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID, Tags: series.Tags}
 		if state.Monitored {
 			edit.MonitorMode = mode
+			edit.AutoDownload = enabled(automatic)
 		}
 		if _, err := s.tv.Update(ctx, series.ID, edit); err != nil {
 			return "", err
@@ -333,7 +359,16 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 	return "", fmt.Errorf("%w: unknown media type", ErrInvalid)
 }
 
+// enabled turns a true choice into a setting and leaves a false one unset, so the saved value stays.
+func enabled(value bool) *bool {
+	if !value {
+		return nil
+	}
+	return &value
+}
+
 // fulfilRequests approves everyone's pending requests for media that was just put in the library, crediting whoever added it.
+// Declined and cancelled requests stay as they are.
 func (s *Service) fulfilRequests(ctx context.Context, actor, mediaType, providerID, libraryID string) {
 	rows, err := s.pool.Query(ctx, `SELECT id FROM discovery_requests WHERE media_type = ?1 AND provider_id = ?2 AND status = 'pending'`, mediaType, providerID)
 	if err != nil {
@@ -365,11 +400,15 @@ func (s *Service) fulfilRequest(ctx context.Context, actor, id, libraryID string
 	if err != nil || request.Status != StatusPending {
 		return err
 	}
-	const note = "Added to the library"
+	// Without an actor the title was added outside Requests, so the library, not a person, fulfilled it.
+	note, action := "Added to the library", "approved"
+	if actor == "" {
+		note, action = "The title was added to the library outside Requests", "library-added"
+	}
 	if err := s.setDecision(ctx, tx, id, StatusApproved, actor, note, libraryID, Delivery{Phase: PhaseSearching}); err != nil {
 		return err
 	}
-	if err := s.addEvent(ctx, tx, id, actor, "approved", StatusPending, StatusApproved, note); err != nil {
+	if err := s.addEvent(ctx, tx, id, actor, action, StatusPending, StatusApproved, note); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -410,6 +449,7 @@ func (s *Service) recordApprovalFailure(ctx context.Context, request Request, de
 	if err := s.addEvent(writeCtx, s.pool, request.ID, request.DecidedBy, "approve-failed", StatusApproving, StatusApproving, detail); err != nil {
 		slog.Warn("discovery approval audit could not be saved", "request", request.ID, "error", err)
 	}
+	s.publish(request.ID)
 }
 
 // revertApproval returns a repeatedly failing approval to the queue so no request stays stuck.

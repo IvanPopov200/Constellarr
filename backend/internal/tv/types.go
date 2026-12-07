@@ -3,6 +3,7 @@ package tv
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +51,14 @@ type Series struct {
 	Downloaded    int        `json:"downloaded"`
 	Total         int        `json:"total"`
 	Wanted        int        `json:"wanted"`
+	// Missing counts aired regular-season episodes without a usable file, monitored or not.
+	Missing int `json:"missing"`
+}
+
+// Complete reports whether the whole series is on disk: its episode list has finished loading, it has files,
+// and no aired regular-season episode lacks one. Specials and episodes still to air do not count.
+func (series Series) Complete() bool {
+	return series.Downloaded > 0 && series.Missing == 0 && !strings.HasPrefix(series.Error, tvEpisodesLoading)
 }
 
 type Episode struct {

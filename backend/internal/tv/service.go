@@ -303,13 +303,15 @@ func decorateEpisode(profile quality.Profile, series Series, episode Episode, ro
 
 func tvSummarize(series Series, episodes []Episode, profile quality.Profile) Series {
 	series.Total = len(episodes)
-	series.Downloaded, series.Wanted = 0, 0
+	series.Downloaded, series.Wanted, series.Missing = 0, 0, 0
 	downloading, importing, failed, paused, cancelled := false, false, false, false, false
 	cutoffUnmet := false
 	failure := ""
 	for _, episode := range episodes {
 		if len(tvUsableFiles(episode.Files)) > 0 {
 			series.Downloaded++
+		} else if episode.Season > 0 && tvAired(episode) {
+			series.Missing++
 		}
 		if tvEpisodeWanted(series, profile, episode) {
 			series.Wanted++

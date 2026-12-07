@@ -33,6 +33,8 @@ type Service struct {
 	explore exploreRegions
 	syncMu  sync.Mutex
 	queueMu sync.Mutex
+	// approvals holds the IDs of requests whose approval is running, so one attempt runs at a time.
+	approvals sync.Map
 
 	startOnce sync.Once
 	cancelMu  sync.Mutex

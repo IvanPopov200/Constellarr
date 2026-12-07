@@ -84,7 +84,13 @@ func (s *Service) Sync(ctx context.Context) (SyncResult, error) {
 			result.Reverted++
 			continue
 		}
-		if _, err := s.finishApproval(ctx, request.ID); err != nil {
+		release, ok := s.claimApproval(request.ID)
+		if !ok {
+			continue
+		}
+		_, err := s.finishApproval(ctx, request.ID)
+		release()
+		if err != nil {
 			result.Failed++
 			continue
 		}
@@ -194,6 +200,7 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 			return Request{}, err
 		}
 		request.Delivery = delivery
+		s.publish(id)
 		// Report one failure per transition so a failing download is not reported on every pass.
 		if delivery.Phase == PhaseFailed && previousPhase != PhaseFailed {
 			updated, err := s.refresh(ctx, id)
@@ -310,7 +317,7 @@ func (s *Service) tvDelivery(ctx context.Context, request Request) (Delivery, bo
 		progress := float64(series.Downloaded) / float64(series.Total)
 		delivery.Progress = &progress
 	}
-	if series.Downloaded > 0 && series.Wanted == 0 {
+	if series.Complete() {
 		return Delivery{Phase: PhaseAvailable, Available: true, Message: "In the library",
 			Done: series.Downloaded, Total: series.Total, Progress: delivery.Progress}, true, nil
 	}
@@ -378,8 +385,13 @@ func sanitize(value string) string {
 	return value
 }
 
+// publish hints clients that one request changed, without sending a notification.
+func (s *Service) publish(id string) {
+	events.Publish(events.Requests, id)
+}
+
 func (s *Service) notify(ctx context.Context, request Request) {
-	events.Publish(events.Requests, request.ID)
+	s.publish(request.ID)
 	if s.notifyFn == nil {
 		return
 	}
