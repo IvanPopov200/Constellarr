@@ -17,6 +17,7 @@ fail() {
 [ "$(id -u)" -eq 0 ] || fail "run this as root, for example: sudo $0"
 { command -v apt-get && command -v systemctl; } >/dev/null || fail "Debian or Ubuntu with systemd is required"
 [ "$(dpkg --print-architecture)" = "$arch" ] || fail "this archive is for $arch, but this system is $(dpkg --print-architecture)"
+case "$here" in "$app"/*) fail "run install.sh from the unpacked release archive, not from $app" ;; esac
 
 echo "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
