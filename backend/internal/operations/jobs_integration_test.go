@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -118,8 +121,23 @@ func TestRestoreWaitsForRunningJobs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create backup: %v", err)
 	}
+	damaged, err := service.CreateBackup(ctx, "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(service.backupDir(damaged.ID), backupDatabaseName), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.RunJob("sync"); err != nil {
 		t.Fatalf("run job: %v", err)
+	}
+	if _, err := service.Restore(ctx, damaged.ID, damaged.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("restore of a damaged backup = %v; want it rejected", err)
+	}
+	select {
+	case <-cancelled:
+		t.Fatal("a rejected backup cancelled the running job")
+	default:
 	}
 
 	restored := make(chan error, 1)
@@ -157,5 +175,145 @@ func TestRestoreWaitsForRunningJobs(t *testing.T) {
 	}
 	if err := service.RunJob("noop"); err != nil {
 		t.Fatalf("a job after a failed restore: %v", err)
+	}
+}
+
+// A cancelled restore leaves its unfinished job counted, while jobs started afterwards get a live context.
+func TestJobsAfterACancelledRestoreStartFresh(t *testing.T) {
+	pool := testPool(t, true)
+	service := newTestService(t, pool, Options{AllowLiveRestore: true, MonitorInterval: time.Hour,
+		Quiesce: func(context.Context) error { return nil }, Resume: func(context.Context) error { return nil }})
+	cancelled, finish, started := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	release := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(release)
+	service.RegisterJobs(Job{Name: "held", Title: "Held", Run: func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			close(cancelled)
+		case <-finish:
+		}
+		<-finish
+		return nil
+	}}, Job{Name: "fresh", Title: "Fresh", Run: func(ctx context.Context) error { started <- ctx.Err(); return nil }})
+	backup, err := service.CreateBackup(context.Background(), "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	if err := service.RunJob("held"); err != nil {
+		t.Fatalf("run job: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	restored := make(chan error, 1)
+	go func() { _, err := service.Restore(ctx, backup.ID, backup.ID); restored <- err }()
+	<-cancelled
+	cancel()
+	if err := <-restored; err == nil {
+		t.Fatal("a cancelled restore must fail")
+	}
+	if err := service.RunJob("fresh"); err != nil {
+		t.Fatalf("a job after the cancelled restore: %v", err)
+	}
+	if err := <-started; err != nil {
+		t.Fatalf("a job after the cancelled restore started with %v", err)
+	}
+	go func() { _, err := service.Restore(context.Background(), backup.ID, backup.ID); restored <- err }()
+	select {
+	case err := <-restored:
+		t.Fatalf("the next restore did not wait for the job the cancelled one left running: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	if err := <-restored; err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+}
+
+// A job that removes the validated backup while the restore drains it leaves the database unchanged.
+func TestRestoreRechecksTheBackupAfterTheDrain(t *testing.T) {
+	pool := testPool(t, true)
+	ctx := context.Background()
+	service := newTestService(t, pool, Options{AllowLiveRestore: true, MonitorInterval: time.Hour,
+		Quiesce: func(context.Context) error { t.Error("a changed backup must not quiesce automation"); return nil },
+		Resume:  func(context.Context) error { return nil }})
+	backup, err := service.CreateBackup(ctx, "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	service.RegisterJobs(Job{Name: "prune", Title: "Prune", Run: func(ctx context.Context) error {
+		<-ctx.Done()
+		return os.RemoveAll(service.backupDir(backup.ID))
+	}})
+	if err := service.RunJob("prune"); err != nil {
+		t.Fatalf("run job: %v", err)
+	}
+	if _, err := service.Restore(ctx, backup.ID, backup.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("restore of a backup removed during the drain = %v; want a conflict", err)
+	}
+}
+
+// A restore cancels the service's own update check and alert delivery and waits for them before replacing the database.
+func TestRestoreDrainsScheduledWork(t *testing.T) {
+	pool := testPool(t, true)
+	ctx := context.Background()
+	answer := make(chan struct{})
+	held := func() (*httptest.Server, chan struct{}, chan struct{}) {
+		requested, cancelled := make(chan struct{}), make(chan struct{})
+		seen, gone := sync.OnceFunc(func() { close(requested) }), sync.OnceFunc(func() { close(cancelled) })
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The server only notices a client hang-up once the body is read.
+			_, _ = io.Copy(io.Discard, r.Body)
+			seen()
+			select {
+			case <-r.Context().Done():
+				gone()
+			case <-answer:
+				_, _ = w.Write([]byte("[]"))
+			}
+		}))
+		t.Cleanup(server.Close)
+		return server, requested, cancelled
+	}
+	github, checking, checkCancelled := held()
+	endpoint, delivering, deliveryCancelled := held()
+	t.Cleanup(sync.OnceFunc(func() { close(answer) }))
+	service := newTestService(t, pool, Options{AllowLiveRestore: true, MonitorInterval: time.Hour, ReleasesURL: github.URL,
+		Quiesce: func(context.Context) error {
+			deadline := time.After(5 * time.Second)
+			for _, cancelled := range []chan struct{}{checkCancelled, deliveryCancelled} {
+				select {
+				case <-cancelled:
+				case <-deadline:
+					t.Error("automation was quiesced while the update check or alert delivery still ran")
+				}
+			}
+			return nil
+		},
+		Resume: func(context.Context) error { return nil }})
+	config := defaultWebhook()
+	config.Enabled, config.URL = true, endpoint.URL
+	service.webhook = config
+	if _, err := pool.Exec(ctx, `INSERT INTO operations_alert_events (id, name, firing, severity) VALUES (1, 'saved-alert', 1, 'warning')`); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := service.CreateBackup(ctx, "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	service.Start(ctx)
+	service.notify <- alertEvent{id: 1, name: "live-alert", firing: true, severity: "warning"}
+	for _, requested := range []chan struct{}{checking, delivering} {
+		select {
+		case <-requested:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the update check or alert delivery did not start")
+		}
+	}
+	if _, err := service.Restore(ctx, backup.ID, backup.ID); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	var runs, notified int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM operations_job_runs WHERE job = 'updates'),
+		(SELECT count(*) FROM operations_alert_events WHERE notified_at IS NOT NULL)`).Scan(&runs, &notified); err != nil || runs != 0 || notified != 0 {
+		t.Fatalf("restored database has %d update runs and %d notified alerts (%v); want neither", runs, notified, err)
 	}
 }

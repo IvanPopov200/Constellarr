@@ -191,7 +191,9 @@ func (s *Service) watchUpdates(ctx context.Context) {
 	ticker := time.NewTicker(updateCheckInterval)
 	defer ticker.Stop()
 	for {
-		_ = s.track("updates", "scheduled", func() error { return s.checkUpdates(ctx) })
+		s.pass(func(ctx context.Context) {
+			_ = s.track("updates", "scheduled", func() error { return s.checkUpdates(ctx) })
+		})
 		select {
 		case <-ctx.Done():
 			return

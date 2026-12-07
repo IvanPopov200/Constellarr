@@ -113,12 +113,12 @@ type Service struct {
 	jobsMu  sync.Mutex
 	jobs    []Job
 	running map[string]int
-	// runCtx ends when the service closes; jobs started on demand run under jobsCtx, which a restore also cancels.
-	runCtx     context.Context
-	jobsCtx    context.Context
-	stopJobs   context.CancelFunc
-	manualJobs int
-	jobsIdle   chan struct{}
+	// runCtx ends when the service closes; manual jobs and the service's own passes run under workCtx, which a restore also cancels.
+	runCtx   context.Context
+	workCtx  context.Context
+	stopWork context.CancelFunc
+	work     int
+	workIdle chan struct{}
 
 	startOnce sync.Once
 	stopOnce  sync.Once

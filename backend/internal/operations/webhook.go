@@ -138,7 +138,8 @@ func (s *Service) runNotifier(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case event := <-s.notify:
-			s.deliver(ctx, event)
+			// An alert queued before a restore names a row the restore replaces, so the restore drops it.
+			s.pass(func(ctx context.Context) { s.deliver(ctx, event) })
 		}
 	}
 }

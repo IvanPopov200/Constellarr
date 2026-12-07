@@ -95,9 +95,16 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 		return RestoreResult{}, ConflictError("another restore is already running")
 	}
 	defer s.maintenance.Store(false)
-	// Jobs drain before the backup and collector locks are taken, since the backup and health jobs wait on them.
+	// A rejected backup must leave running work alone, so it is validated before the drain.
+	s.backupMu.Lock()
+	err = s.restorable(ctx, id, value)
+	s.backupMu.Unlock()
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	// Work drains before the backup and collector locks are taken, since backup and health passes wait on them.
 	drainCtx, cancelDrain := context.WithTimeout(ctx, quiesceTimeout)
-	err = s.drainJobs(drainCtx)
+	err = s.drainWork(drainCtx)
 	cancelDrain()
 	if err != nil {
 		return RestoreResult{}, errors.New("operations: running jobs did not stop: " + err.Error())
@@ -114,27 +121,11 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 		return RestoreResult{}, err
 	}
 	defer release()
-	if value.FormatVersion != backupFormatVersion {
-		return RestoreResult{}, InvalidError(legacyBackupMessage)
+	// A backup job that finished during the drain could have pruned or replaced the validated backup.
+	if again, err := loadManifest(s.backupDir(id)); err != nil || again.DatabaseSHA256 != value.DatabaseSHA256 || again.FilesSHA256 != value.FilesSHA256 {
+		return RestoreResult{}, ConflictError("the backup changed while running jobs stopped; the database was not changed")
 	}
 	dumpFile := filepath.Join(s.backupDir(id), backupDatabaseName)
-	if err := verifyBackup(s.backupDir(id), value); err != nil {
-		return RestoreResult{}, err
-	}
-	current, err := s.schemaVersion(ctx)
-	if err != nil {
-		return RestoreResult{}, err
-	}
-	if value.SchemaVersion > current {
-		return RestoreResult{}, InvalidError("the backup was created by a newer schema version and cannot be restored")
-	}
-	stored, err := s.inspectDatabase(ctx, dumpFile, false)
-	if err != nil {
-		return RestoreResult{}, err
-	}
-	if stored > current {
-		return RestoreResult{}, InvalidError("the backup was created by a newer schema version and cannot be restored")
-	}
 	quiesceCtx, cancelQuiesce := context.WithTimeout(ctx, quiesceTimeout)
 	pauseErr := s.options.Quiesce(quiesceCtx)
 	cancelQuiesce()
@@ -177,6 +168,30 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 		BackupID: id, RollbackBackupID: rollback.ID, RestartRequired: true, AutoRestart: s.options.AutoRestart,
 		DurationSeconds: time.Since(started).Seconds(), Notes: notes,
 	}, nil
+}
+
+func (s *Service) restorable(ctx context.Context, id string, value manifest) error {
+	if value.FormatVersion != backupFormatVersion {
+		return InvalidError(legacyBackupMessage)
+	}
+	if err := verifyBackup(s.backupDir(id), value); err != nil {
+		return err
+	}
+	current, err := s.schemaVersion(ctx)
+	if err != nil {
+		return err
+	}
+	if value.SchemaVersion > current {
+		return InvalidError("the backup was created by a newer schema version and cannot be restored")
+	}
+	stored, err := s.inspectDatabase(ctx, filepath.Join(s.backupDir(id), backupDatabaseName), false)
+	if err != nil {
+		return err
+	}
+	if stored > current {
+		return InvalidError("the backup was created by a newer schema version and cannot be restored")
+	}
+	return nil
 }
 
 func (s *Service) restartNote() string {

@@ -107,21 +107,13 @@ func (s *Service) RunJob(name string) error {
 	if s.running[name] > 0 {
 		return ConflictError(job.Title + " is already running")
 	}
-	if s.manualJobs == 0 {
-		s.jobsIdle = make(chan struct{})
-		s.jobsCtx, s.stopJobs = context.WithCancel(s.runCtx)
-	}
-	s.manualJobs++
 	s.running[name]++
-	ctx := s.jobsCtx
+	ctx := s.startWorkLocked()
 	s.workers.Go(func() {
+		defer s.finishWork()
 		defer func() {
 			s.jobsMu.Lock()
 			s.running[name]--
-			if s.manualJobs--; s.manualJobs == 0 {
-				s.stopJobs()
-				close(s.jobsIdle)
-			}
 			s.jobsMu.Unlock()
 		}()
 		_ = s.track(name, "manual", func() error { return job.Run(ctx) })
@@ -129,12 +121,45 @@ func (s *Service) RunJob(name string) error {
 	return nil
 }
 
-// drainJobs cancels what running jobs have not committed and waits for them up to ctx; maintenance already stops new ones.
-func (s *Service) drainJobs(ctx context.Context) error {
+// pass runs one pass of the service's own background work unless a restore is running, which cancels and waits for it.
+func (s *Service) pass(run func(context.Context)) {
 	s.jobsMu.Lock()
-	active, idle := s.manualJobs > 0, s.jobsIdle
+	if s.maintenance.Load() {
+		s.jobsMu.Unlock()
+		return
+	}
+	ctx := s.startWorkLocked()
+	s.jobsMu.Unlock()
+	defer s.finishWork()
+	run(ctx)
+}
+
+// startWorkLocked counts one pass of work under the current batch context; a drained batch is replaced, never rejoined.
+func (s *Service) startWorkLocked() context.Context {
+	if s.work == 0 {
+		s.workIdle = make(chan struct{})
+	}
+	if s.workCtx == nil || s.workCtx.Err() != nil {
+		s.workCtx, s.stopWork = context.WithCancel(s.runCtx)
+	}
+	s.work++
+	return s.workCtx
+}
+
+func (s *Service) finishWork() {
+	s.jobsMu.Lock()
+	defer s.jobsMu.Unlock()
+	if s.work--; s.work == 0 {
+		close(s.workIdle)
+	}
+}
+
+// drainWork cancels what running work has not committed and waits up to ctx for it to end, final writes included.
+func (s *Service) drainWork(ctx context.Context) error {
+	s.jobsMu.Lock()
+	active, idle := s.work > 0, s.workIdle
 	if active {
-		s.stopJobs()
+		s.stopWork()
 	}
 	s.jobsMu.Unlock()
 	if !active {

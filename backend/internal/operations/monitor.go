@@ -15,8 +15,12 @@ const (
 )
 
 func (s *Service) monitor(ctx context.Context) {
-	collect := func() error { s.collect(ctx); return nil }
-	_ = s.track("health", "scheduled", collect)
+	health := func() {
+		s.pass(func(ctx context.Context) {
+			_ = s.track("health", "scheduled", func() error { s.collect(ctx); return nil })
+		})
+	}
+	health()
 	ticker := time.NewTicker(s.options.MonitorInterval)
 	defer ticker.Stop()
 	for {
@@ -24,10 +28,7 @@ func (s *Service) monitor(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if s.maintenance.Load() {
-				continue
-			}
-			_ = s.track("health", "scheduled", collect)
+			health()
 		}
 	}
 }
