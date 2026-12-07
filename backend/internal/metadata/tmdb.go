@@ -266,8 +266,9 @@ func (c *TMDB) CachedIMDb(ctx context.Context, mediaType string, id int) string 
 		results = "$.tv_results[0].id"
 	}
 	var key string
-	err := c.pool.QueryRow(ctx, `SELECT key FROM tmdb_cache WHERE key >= 'find/' AND key < 'find0' AND json_extract(body, ?1) = ?2
-		AND (?1 = '$.movie_results[0].id' OR json_array_length(body, '$.movie_results') = 0) ORDER BY fetched_at DESC LIMIT 1`, results, id).Scan(&key)
+	err := c.pool.QueryRow(ctx, `SELECT key FROM tmdb_cache WHERE key >= 'find/' AND key < 'find0' AND fetched_at >= ?3 AND json_extract(body, ?1) = ?2
+		AND (?1 = '$.movie_results[0].id' OR COALESCE(json_array_length(body, '$.movie_results'), 0) = 0) ORDER BY fetched_at DESC LIMIT 1`,
+		results, id, time.Now().Add(-TMDBMaxAge)).Scan(&key)
 	if err != nil {
 		return ""
 	}

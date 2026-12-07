@@ -132,7 +132,7 @@ func TestTitlePageKeepsLibraryAndRequestStateWhenTMDBOmitsTheIMDbID(t *testing.T
 		path := strings.TrimPrefix(r.URL.Path, "/tmdb/3/")
 		switch {
 		case path == "find/tt2234567":
-			_, _ = w.Write([]byte(`{"movie_results":[],"tv_results":[{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01"}]}`))
+			_, _ = w.Write([]byte(`{"tv_results":[{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01"}]}`))
 		// The full details answer lists no IMDb ID, while the lighter lookup used for adds and requests still has one.
 		case path == "tv/1399" && strings.Contains(r.URL.Query().Get("append_to_response"), "videos"):
 			_, _ = w.Write([]byte(`{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01","external_ids":{"imdb_id":null}}`))
@@ -161,5 +161,8 @@ func TestTitlePageKeepsLibraryAndRequestStateWhenTMDBOmitsTheIMDbID(t *testing.T
 				t.Fatalf("GET %s as %s: status %d, card %+v; want the library entry and the open request", path, caller.user, status, card)
 			}
 		}
+	}
+	if status, _ := env.call(t, http.MethodGet, "/api/v1/explore/title?type=movie&imdb=tt2234567", "", admin); status != http.StatusNotFound {
+		t.Fatalf("a series IMDb ID opened as a movie: status %d, want 404", status)
 	}
 }

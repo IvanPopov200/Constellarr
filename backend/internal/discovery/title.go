@@ -61,6 +61,9 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 		if err != nil {
 			return TitleView{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
 		}
+		if found.MediaType != mediaType {
+			return TitleView{}, fmt.Errorf("%w: TMDB lists %s under another media type", ErrNotFound, imdbID)
+		}
 		tmdbID = found.ID
 	}
 	details, err := client.Details(ctx, mediaType, tmdbID)
