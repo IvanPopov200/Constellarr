@@ -79,11 +79,12 @@ so a library imported at once does not fall due at once. Searches and title look
 are cached for an hour, so adding a title just found costs no request; scheduled
 refreshes and Refresh metadata always ask OMDb. When OMDb reports its daily
 limit, lookups pause until 00:00 UTC and Connections shows when they resume.
-When TMDB is configured, adding or refreshing a movie also reads its theatrical, digital,
-and physical release dates for the server-wide `releaseRegion` (two-letter country code,
-default `US`, falling back to the earliest worldwide date per type). If TMDB is
-unconfigured or fails during refresh, previously stored release dates stay untouched;
-changing `releaseRegion` applies to existing movies on their next metadata refresh.
+When TMDB is configured, adding or refreshing a movie with an IMDb ID also reads its
+theatrical, digital, and physical release dates for the server-wide `releaseRegion`
+(ISO 3166-1 alpha-2 country code, default `US`, falling back to the earliest worldwide
+date per type), even when OMDb is unconfigured. If TMDB is unconfigured or fails during
+refresh, previously stored release dates stay untouched; changing `releaseRegion` applies
+to existing movies on their next metadata refresh.
 
 Reference behavior: [Radarr settings](https://wiki.servarr.com/radarr/settings)
 and [OMDb API](https://www.omdbapi.com/).

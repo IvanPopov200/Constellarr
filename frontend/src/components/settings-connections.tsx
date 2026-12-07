@@ -98,7 +98,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
                   <Field
                     label="Release region"
                     htmlFor="movie-release-region"
-                    hint="Two-letter country code for calendar release dates; falls back worldwide per type. Existing movies update on their next refresh."
+                    hint="ISO 3166-1 country code (such as US, GB, or DE) for calendar release dates; falls back worldwide per type. Existing movies update on their next refresh."
                     error={doc.fieldError('movie-release-region')}
                   >
                     <Input

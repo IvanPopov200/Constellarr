@@ -196,8 +196,36 @@ func normalizeReleaseRegion(value string) string {
 	return value
 }
 
+// Assigned ISO 3166-1 alpha-2 country codes, space-delimited for exact lookup.
+const iso3166Regions = " AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ" +
+	" BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ" +
+	" CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ" +
+	" DE DJ DK DM DO DZ" +
+	" EC EE EG EH ER ES ET" +
+	" FI FJ FK FM FO FR" +
+	" GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY" +
+	" HK HM HN HR HT HU" +
+	" ID IE IL IM IN IO IQ IR IS IT" +
+	" JE JM JO JP" +
+	" KE KG KH KI KM KN KP KR KW KY KZ" +
+	" LA LB LC LI LK LR LS LT LU LV LY" +
+	" MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ" +
+	" NA NC NE NF NG NI NL NO NP NR NU NZ" +
+	" OM" +
+	" PA PE PF PG PH PK PL PM PN PR PS PT PW PY" +
+	" QA" +
+	" RE RO RS RU RW" +
+	" SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ" +
+	" TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ" +
+	" UA UG UM US UY UZ" +
+	" VA VC VE VG VI VN VU" +
+	" WF WS" +
+	" YE YT" +
+	" ZA ZM ZW "
+
 func validReleaseRegion(value string) bool {
-	return len(value) == 2 && value[0] >= 'A' && value[0] <= 'Z' && value[1] >= 'A' && value[1] <= 'Z'
+	return len(value) == 2 && value[0] >= 'A' && value[0] <= 'Z' && value[1] >= 'A' && value[1] <= 'Z' &&
+		strings.Contains(iso3166Regions, " "+value+" ")
 }
 
 var releasedLayouts = []string{"2006-01-02", "02 Jan 2006", "Jan 2, 2006", "2006/01/02", "2006-01", "2006", time.RFC3339}
@@ -334,7 +362,7 @@ func savedRootIDs(ctx context.Context, q querier) (map[string]bool, error) {
 	return roots, nil
 }
 
-const movieColumns = `id, coalesce(imdb_id, ''), data, cinema_release, digital_release, physical_release, added_at, updated_at`
+const movieColumns = `id, coalesce(imdb_id, ''), data, added_at, updated_at`
 
 func validateReleaseDates(dates metadata.ReleaseDates) error {
 	for _, day := range []string{dates.Cinema, dates.Digital, dates.Physical} {
@@ -350,13 +378,12 @@ func validateReleaseDates(dates metadata.ReleaseDates) error {
 
 func scanMovie(row rowScanner) (Movie, error) {
 	var (
-		movie                     Movie
-		id, imdbID                string
-		cinema, digital, physical string
-		raw                       []byte
-		added, updated            time.Time
+		movie          Movie
+		id, imdbID     string
+		raw            []byte
+		added, updated time.Time
 	)
-	if err := row.Scan(&id, &imdbID, &raw, &cinema, &digital, &physical, &added, &updated); err != nil {
+	if err := row.Scan(&id, &imdbID, &raw, &added, &updated); err != nil {
 		return Movie{}, err
 	}
 	if len(raw) > 0 {
@@ -365,7 +392,6 @@ func scanMovie(row rowScanner) (Movie, error) {
 		}
 	}
 	movie.ID, movie.Metadata.IMDbID, movie.AddedAt, movie.UpdatedAt = id, imdbID, added, updated
-	movie.ReleaseDates = metadata.ReleaseDates{Cinema: cinema, Digital: digital, Physical: physical}
 	normalizeMovie(&movie)
 	return movie, nil
 }
@@ -428,26 +454,6 @@ func (s *Store) Patch(ctx context.Context, id string, fields map[string]any) (Mo
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Movie{}, dbError("update movie", err)
-	}
-	return movie, nil
-}
-
-// SetReleaseDates updates the TMDB release date columns without touching other movie fields.
-func (s *Store) SetReleaseDates(ctx context.Context, id string, dates metadata.ReleaseDates) (Movie, error) {
-	dates.Cinema = strings.TrimSpace(dates.Cinema)
-	dates.Digital = strings.TrimSpace(dates.Digital)
-	dates.Physical = strings.TrimSpace(dates.Physical)
-	if err := validateReleaseDates(dates); err != nil {
-		return Movie{}, err
-	}
-	movie, err := scanMovie(s.pool.QueryRow(ctx,
-		`UPDATE movies SET cinema_release = ?2, digital_release = ?3, physical_release = ?4, updated_at = ?5 WHERE id = ?1 RETURNING `+movieColumns,
-		strings.TrimSpace(id), dates.Cinema, dates.Digital, dates.Physical, time.Now().UTC()))
-	if errors.Is(err, db.ErrNoRows) {
-		return Movie{}, ErrNotFound
-	}
-	if err != nil {
-		return Movie{}, dbError("update movie release dates", err)
 	}
 	return movie, nil
 }
@@ -528,16 +534,13 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 		movie.AddedAt = now
 	}
 	var storedAdded time.Time
-	var storedIMDb, storedCinema, storedDigital, storedPhysical string
-	switch err := tx.QueryRow(ctx, `SELECT added_at, coalesce(imdb_id, ''), cinema_release, digital_release, physical_release FROM movies WHERE id = ?1`, movie.ID).Scan(&storedAdded, &storedIMDb, &storedCinema, &storedDigital, &storedPhysical); {
+	var storedIMDb string
+	switch err := tx.QueryRow(ctx, `SELECT added_at, coalesce(imdb_id, '') FROM movies WHERE id = ?1`, movie.ID).Scan(&storedAdded, &storedIMDb); {
 	case err == nil:
 		movie.AddedAt = storedAdded
 		// An update without an identity keeps the stored IMDb ID.
 		if imdbID == "" && storedIMDb != "" {
 			imdbID, movie.Metadata.IMDbID = storedIMDb, storedIMDb
-		}
-		if !movie.ReleaseDates.Any() {
-			movie.ReleaseDates = metadata.ReleaseDates{Cinema: storedCinema, Digital: storedDigital, Physical: storedPhysical}
 		}
 	case !errors.Is(err, db.ErrNoRows):
 		return Movie{}, dbError("save movie", err)
@@ -548,12 +551,10 @@ func (s *Store) Save(ctx context.Context, movie Movie) (Movie, error) {
 		return Movie{}, err
 	}
 	stored, err := scanMovie(tx.QueryRow(ctx,
-		`INSERT INTO movies (id, imdb_id, data, cinema_release, digital_release, physical_release, added_at, updated_at)
-		 VALUES (?1, nullif(?2, ''), ?3, ?4, ?5, ?6, ?7, ?8)
-		 ON CONFLICT (id) DO UPDATE SET imdb_id = EXCLUDED.imdb_id, data = EXCLUDED.data,
-		 cinema_release = EXCLUDED.cinema_release, digital_release = EXCLUDED.digital_release, physical_release = EXCLUDED.physical_release,
-		 updated_at = EXCLUDED.updated_at RETURNING `+movieColumns,
-		movie.ID, imdbID, string(encoded), movie.ReleaseDates.Cinema, movie.ReleaseDates.Digital, movie.ReleaseDates.Physical, movie.AddedAt, movie.UpdatedAt))
+		`INSERT INTO movies (id, imdb_id, data, added_at, updated_at)
+		 VALUES (?1, nullif(?2, ''), ?3, ?4, ?5)
+		 ON CONFLICT (id) DO UPDATE SET imdb_id = EXCLUDED.imdb_id, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at RETURNING `+movieColumns,
+		movie.ID, imdbID, string(encoded), movie.AddedAt, movie.UpdatedAt))
 	if err != nil {
 		if imdbID != "" && uniqueViolation(err) {
 			_ = tx.Rollback(ctx)
@@ -837,7 +838,7 @@ func validateConfig(cfg Config) error {
 		return fmt.Errorf("%w: minimum availability must be announced, inCinemas, or released", ErrInvalid)
 	}
 	if !validReleaseRegion(cfg.ReleaseRegion) {
-		return fmt.Errorf("%w: release region must be a two-letter country code like US", ErrInvalid)
+		return fmt.Errorf("%w: release region must be a valid two-letter country code like US", ErrInvalid)
 	}
 	if err := validateHTTPURL("metadata", cfg.MetadataURL, false); err != nil {
 		return err

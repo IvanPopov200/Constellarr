@@ -374,7 +374,18 @@ func TestCalendarMovieReleaseTypesReplaceOMDbAndRespectWindow(t *testing.T) {
 		}
 	}
 
-	// Window [today+30, today+50] includes only physical even though OMDb's Released was on day +15.
+	// Movie without an OMDb Released date still appears via its TMDB release dates.
+	if _, err := env.movies.Store.Save(ctx, movies.Movie{
+		Monitored: true,
+		Metadata: metadata.Title{
+			IMDbID: "tt0234215", Title: "TMDB Only Movie", Year: 2026, Type: "movie",
+		},
+		ReleaseDates: metadata.ReleaseDates{Digital: physical},
+	}); err != nil {
+		t.Fatalf("save TMDB-only movie: %v", err)
+	}
+
+	// Window [today+30, today+50] includes physical and the OMDb-less digital entry even though Typed Movie's OMDb Released was on day +15.
 	from2 := today.AddDate(0, 0, 30).Format("2006-01-02")
 	to2 := today.AddDate(0, 0, 50).Format("2006-01-02")
 	status, raw = env.call(t, http.MethodGet, "/api/v1/calendar?types=movie&from="+from2+"&to="+to2, "", callOptions{user: testUserA})
@@ -382,8 +393,10 @@ func TestCalendarMovieReleaseTypesReplaceOMDbAndRespectWindow(t *testing.T) {
 		t.Fatalf("GET calendar physical window: status %d, body %s", status, raw)
 	}
 	physView := decode[discovery.CalendarView](t, raw)
-	if len(physView.Entries) != 1 || physView.Entries[0].ID != "movie-tt0133093-physical" || physView.Entries[0].Date != physical || physView.Entries[0].Release != discovery.ReleasePhysical {
-		t.Fatalf("physical window entries = %+v; want single physical entry", physView.Entries)
+	if len(physView.Entries) != 2 ||
+		physView.Entries[0].ID != "movie-tt0234215-digital" || physView.Entries[0].Date != physical || physView.Entries[0].Release != discovery.ReleaseDigital ||
+		physView.Entries[1].ID != "movie-tt0133093-physical" || physView.Entries[1].Date != physical || physView.Entries[1].Release != discovery.ReleasePhysical {
+		t.Fatalf("physical window entries = %+v; want TMDB-only digital and Typed Movie physical", physView.Entries)
 	}
 
 	// ICS feed carries distinct UIDs and release labels for each release type.

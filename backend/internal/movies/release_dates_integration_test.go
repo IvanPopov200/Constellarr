@@ -2,7 +2,6 @@ package movies_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +13,8 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
 
-func TestMovieReleaseDatesFetchRegionSwitchAndFailurePreservation(t *testing.T) {
-	ctx := context.Background()
-	var tmdbStatus atomic.Int32
-	tmdbStatus.Store(http.StatusOK)
-
+func newReleaseDatesProvider(t *testing.T, tmdbStatus *atomic.Int32) *httptest.Server {
+	t.Helper()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/tmdb/3/") {
 			if status := int(tmdbStatus.Load()); status != http.StatusOK {
@@ -28,8 +24,12 @@ func TestMovieReleaseDatesFetchRegionSwitchAndFailurePreservation(t *testing.T) 
 			switch strings.TrimPrefix(r.URL.Path, "/tmdb/3/") {
 			case "find/tt1234567":
 				fmt.Fprint(w, `{"movie_results":[{"id":603,"title":"Synthetic Release"}]}`)
-			case "movie/603/release_dates":
-				fmt.Fprint(w, `{"id":603,"results":[
+			case "movie/603":
+				if r.URL.Query().Get("append_to_response") != "release_dates" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				fmt.Fprint(w, `{"id":603,"release_dates":{"results":[
 					{"iso_3166_1":"US","release_dates":[
 						{"type":3,"release_date":"2026-06-05T00:00:00.000Z"},
 						{"type":4,"release_date":"2026-07-20T00:00:00.000Z"}
@@ -41,7 +41,7 @@ func TestMovieReleaseDatesFetchRegionSwitchAndFailurePreservation(t *testing.T) 
 					{"iso_3166_1":"DE","release_dates":[
 						{"type":5,"release_date":"2026-08-25T00:00:00.000Z"}
 					]}
-				]}`)
+				]}}`)
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -50,6 +50,14 @@ func TestMovieReleaseDatesFetchRegionSwitchAndFailurePreservation(t *testing.T) 
 		fmt.Fprint(w, `{"Title":"Synthetic Release","Year":"2026","Released":"05 Jun 2026","Type":"movie","imdbID":"tt1234567","Response":"True"}`)
 	}))
 	t.Cleanup(provider.Close)
+	return provider
+}
+
+func TestMovieReleaseDatesFetchRegionSwitchAndFailurePreservation(t *testing.T) {
+	ctx := context.Background()
+	var tmdbStatus atomic.Int32
+	tmdbStatus.Store(http.StatusOK)
+	provider := newReleaseDatesProvider(t, &tmdbStatus)
 
 	env := newTestEnv(t, "")
 	cfg := env.config(t)
@@ -83,17 +91,16 @@ func TestMovieReleaseDatesFetchRegionSwitchAndFailurePreservation(t *testing.T) 
 		t.Fatalf("Refresh GB releaseDates = %+v, want %+v", refreshed.ReleaseDates, wantGB)
 	}
 
-	// Clearing the TMDB cache and failing TMDB on refresh must keep previously stored release dates.
-	if _, err := env.pool.Exec(ctx, `DELETE FROM tmdb_cache`); err != nil {
-		t.Fatalf("clear tmdb_cache: %v", err)
-	}
+	// With a warm TMDB cache and a new region, a 502 outage must not overwrite stored dates from stale cache.
+	cfg.ReleaseRegion = "DE"
+	env.saveConfig(t, cfg)
 	tmdbStatus.Store(http.StatusBadGateway)
 	kept, err := env.service.Refresh(ctx, added.ID)
 	if err != nil {
-		t.Fatalf("Refresh during TMDB outage: %v", err)
+		t.Fatalf("Refresh during warm-cache TMDB outage: %v", err)
 	}
 	if kept.ReleaseDates != wantGB {
-		t.Fatalf("releaseDates after TMDB outage = %+v, want preserved %+v", kept.ReleaseDates, wantGB)
+		t.Fatalf("releaseDates after warm-cache TMDB outage = %+v, want preserved %+v", kept.ReleaseDates, wantGB)
 	}
 	tmdbStatus.Store(http.StatusNotFound)
 	kept, err = env.service.Refresh(ctx, added.ID)
@@ -103,20 +110,57 @@ func TestMovieReleaseDatesFetchRegionSwitchAndFailurePreservation(t *testing.T) 
 	if kept.ReleaseDates != wantGB {
 		t.Fatalf("releaseDates after TMDB 404 = %+v, want preserved %+v", kept.ReleaseDates, wantGB)
 	}
+}
 
-	// Invalid region codes are rejected; empty defaults back to US.
-	bad := env.config(t)
-	bad.ReleaseRegion = "USA"
-	if _, err := env.service.SetConfig(ctx, bad); !errors.Is(err, movies.ErrInvalid) {
-		t.Fatalf("SetConfig USA error = %v, want ErrInvalid", err)
+func TestMovieReleaseDatesWithoutOMDb(t *testing.T) {
+	ctx := context.Background()
+	var tmdbStatus atomic.Int32
+	tmdbStatus.Store(http.StatusOK)
+	provider := newReleaseDatesProvider(t, &tmdbStatus)
+	t.Setenv("OMDB_PROXY_URL", provider.URL)
+
+	env := newTestEnv(t, "")
+	cfg := env.config(t)
+	cfg.MetadataURL, cfg.MetadataAPIKey = "https://www.omdbapi.com/", ""
+	env.saveConfig(t, cfg)
+	view, err := env.service.ConfigView(ctx)
+	if err != nil || view.MetadataConfigured || !view.TMDBConfigured {
+		t.Fatalf("ConfigView = metadata:%v tmdb:%v err:%v; want OMDb off and TMDB on", view.MetadataConfigured, view.TMDBConfigured, err)
 	}
-	bad.ReleaseRegion = "1A"
-	if _, err := env.service.SetConfig(ctx, bad); !errors.Is(err, movies.ErrInvalid) {
-		t.Fatalf("SetConfig 1A error = %v, want ErrInvalid", err)
+
+	added, err := env.service.Add(ctx, movies.AddInput{
+		IMDbID:    "tt1234567",
+		Metadata:  metadata.Title{Title: "Manual TMDB Release", Year: 2026},
+		Monitored: true,
+		RootID:    env.rootID,
+	})
+	if err != nil {
+		t.Fatalf("manual Add without OMDb: %v", err)
 	}
-	bad.ReleaseRegion = ""
-	reset, err := env.service.SetConfig(ctx, bad)
-	if err != nil || reset.ReleaseRegion != "US" {
-		t.Fatalf("SetConfig empty releaseRegion = %q, %v; want US", reset.ReleaseRegion, err)
+	wantUS := metadata.ReleaseDates{Cinema: "2026-06-05", Digital: "2026-07-20", Physical: "2026-08-25"}
+	if added.ReleaseDates != wantUS {
+		t.Fatalf("Add releaseDates = %+v, want %+v", added.ReleaseDates, wantUS)
+	}
+
+	cfg.ReleaseRegion = "GB"
+	env.saveConfig(t, cfg)
+	refreshed, err := env.service.Refresh(ctx, added.ID)
+	if err != nil {
+		t.Fatalf("Refresh without OMDb: %v", err)
+	}
+	wantGB := metadata.ReleaseDates{Cinema: "2026-06-12", Digital: "2026-07-20", Physical: "2026-09-10"}
+	if refreshed.ReleaseDates != wantGB || refreshed.Metadata.Title != "Manual TMDB Release" {
+		t.Fatalf("Refresh without OMDb = %+v, want dates %+v and preserved title", refreshed, wantGB)
+	}
+
+	cfg.ReleaseRegion = "DE"
+	env.saveConfig(t, cfg)
+	tmdbStatus.Store(http.StatusBadGateway)
+	if _, err := env.service.Refresh(ctx, added.ID); err == nil {
+		t.Fatal("Refresh without OMDb during 502 outage succeeded; want error")
+	}
+	stored, err := env.service.Store.Get(ctx, added.ID)
+	if err != nil || stored.ReleaseDates != wantGB {
+		t.Fatalf("stored releaseDates after failed TMDB-only refresh = %+v, %v; want preserved %+v", stored.ReleaseDates, err, wantGB)
 	}
 }

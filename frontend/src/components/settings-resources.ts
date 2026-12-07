@@ -219,17 +219,26 @@ export const movieSpec: ResourceSpec<MovieConfig, MovieDraft> = {
   save: async draft => {
     const releaseRegion = draft.releaseRegion.trim().toUpperCase()
     if (releaseRegion && !/^[A-Z]{2}$/.test(releaseRegion)) {
-      throw new FieldError('Enter a two-letter country code such as US, GB, or DE.', 'movie-release-region')
+      throw new FieldError('Enter a valid two-letter ISO country code such as US, GB, or DE.', 'movie-release-region')
     }
-    const config = await saveFolders(draft.rootFolders, 'movie', 'movie-folders', () => moviesApi.saveConfig({
-      ...draft,
-      releaseRegion: releaseRegion || 'US',
-      pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.', 'movie-poll'),
-      searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.', 'movie-search'),
-      metadataAPIKey: draft.metadataAPIKey.trim() || undefined,
-      tmdbAPIKey: draft.tmdbAPIKey.trim() || undefined,
-      jellyfinAPIKey: draft.jellyfinAPIKey.trim() || undefined,
-    }))
+    const config = await saveFolders(draft.rootFolders, 'movie', 'movie-folders', async () => {
+      try {
+        return await moviesApi.saveConfig({
+          ...draft,
+          releaseRegion: releaseRegion || 'US',
+          pollMinutes: need(draft.pollMinutes, 'Enter how often to check feeds for movies.', 'movie-poll'),
+          searchHours: need(draft.searchHours, 'Enter how often to search for missing movies.', 'movie-search'),
+          metadataAPIKey: draft.metadataAPIKey.trim() || undefined,
+          tmdbAPIKey: draft.tmdbAPIKey.trim() || undefined,
+          jellyfinAPIKey: draft.jellyfinAPIKey.trim() || undefined,
+        })
+      } catch (cause) {
+        if (/release region/i.test(errorMessage(cause))) {
+          throw new FieldError(errorMessage(cause), 'movie-release-region')
+        }
+        throw cause
+      }
+    })
     window.dispatchEvent(new Event('movies-changed'))
     return config
   },

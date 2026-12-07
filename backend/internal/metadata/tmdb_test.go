@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -200,12 +201,18 @@ func TestTMDBCachedIMDbSkipsExpiredLookups(t *testing.T) {
 }
 
 func TestTMDBReleaseDatesUsesRegionWithWorldwideFallback(t *testing.T) {
+	var status atomic.Int32
+	status.Store(http.StatusOK)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/movie/603/release_dates") {
+		if !strings.HasSuffix(r.URL.Path, "/movie/603") || r.URL.Query().Get("append_to_response") != "release_dates" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		fmt.Fprint(w, `{"id":603,"results":[
+		if code := int(status.Load()); code != http.StatusOK {
+			w.WriteHeader(code)
+			return
+		}
+		fmt.Fprint(w, `{"id":603,"release_dates":{"results":[
 			{"iso_3166_1":"US","release_dates":[
 				{"type":1,"release_date":"2026-04-01T00:00:00.000Z"},
 				{"type":3,"release_date":"2026-05-10T00:00:00.000Z"},
@@ -221,7 +228,7 @@ func TestTMDBReleaseDatesUsesRegionWithWorldwideFallback(t *testing.T) {
 				{"type":5,"release_date":"2026-08-30T00:00:00.000Z"},
 				{"type":6,"release_date":"2026-10-01T00:00:00.000Z"}
 			]}
-		]}`)
+		]}}`)
 	}))
 	t.Cleanup(server.Close)
 	client, err := metadata.NewTMDB(tmdbPool(t), server.URL+"/tmdb/3", "")
@@ -243,5 +250,10 @@ func TestTMDBReleaseDatesUsesRegionWithWorldwideFallback(t *testing.T) {
 	wantGB := metadata.ReleaseDates{Cinema: "2026-05-20", Digital: "2026-07-01", Physical: "2026-09-15"}
 	if gb != wantGB {
 		t.Fatalf("ReleaseDates GB = %+v; want %+v", gb, wantGB)
+	}
+	// Live surfaces upstream failures instead of serving the cached payload.
+	status.Store(http.StatusBadGateway)
+	if _, err := client.Live().ReleaseDates(t.Context(), 603, "DE"); err == nil {
+		t.Fatal("Live().ReleaseDates fell back to cached payload during 502 outage")
 	}
 }

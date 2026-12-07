@@ -333,7 +333,10 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 		}
 	}
 	// While OMDb's daily limit is reached, scheduled refreshes wait instead of spending their turn on failures.
-	if only == "" && metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero() {
+	omdbConfigured := metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
+	omdbReady := omdbConfigured && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero()
+	_, tmdbConfigured := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	if only == "" && (omdbReady || (!omdbConfigured && tmdbConfigured)) {
 		refreshed := 0
 		for _, movie := range movies {
 			if refreshed >= 5 || ctx.Err() != nil {

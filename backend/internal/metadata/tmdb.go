@@ -42,6 +42,7 @@ type TMDB struct {
 	http    *http.Client
 	fresh   bool
 	offline bool
+	noStale bool
 }
 
 type TMDBTitle struct {
@@ -219,14 +220,21 @@ func (token bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // Fresh returns a client that asks TMDB again even when a cached answer is still current.
 func (c *TMDB) Fresh() *TMDB {
 	fresh := *c
-	fresh.fresh, fresh.offline = true, false
+	fresh.fresh, fresh.offline, fresh.noStale = true, false, false
 	return &fresh
+}
+
+// Live returns a client that asks TMDB directly and surfaces errors instead of falling back to cached copies.
+func (c *TMDB) Live() *TMDB {
+	live := *c
+	live.fresh, live.offline, live.noStale = true, false, true
+	return &live
 }
 
 // Offline returns a client that answers only from the cache, so page loads never wait on TMDB.
 func (c *TMDB) Offline() *TMDB {
 	offline := *c
-	offline.fresh, offline.offline = false, true
+	offline.fresh, offline.offline, offline.noStale = false, true, false
 	return &offline
 }
 
@@ -339,12 +347,15 @@ func (c *TMDB) Credits(ctx context.Context, personID int) (TMDBCredits, error) {
 // ReleaseDates reads a movie's theatrical, digital, and physical dates for region, falling back worldwide per type.
 func (c *TMDB) ReleaseDates(ctx context.Context, id int, region string) (ReleaseDates, error) {
 	var payload struct {
-		Results []TMDBCountryReleases `json:"results"`
+		ReleaseDates struct {
+			Results []TMDBCountryReleases `json:"results"`
+		} `json:"release_dates"`
 	}
-	if err := c.get(ctx, "release dates", "movie/"+strconv.Itoa(id)+"/release_dates", nil, tmdbDetailTTL, &payload); err != nil {
+	query := url.Values{"append_to_response": {"release_dates"}}
+	if err := c.get(ctx, "release dates", "movie/"+strconv.Itoa(id), query, tmdbDetailTTL, &payload); err != nil {
 		return ReleaseDates{}, err
 	}
-	return pickReleaseDates(payload.Results, region), nil
+	return pickReleaseDates(payload.ReleaseDates.Results, region), nil
 }
 
 func pickReleaseDates(results []TMDBCountryReleases, region string) ReleaseDates {
@@ -440,7 +451,7 @@ func (c *TMDB) get(ctx context.Context, op, path string, query url.Values, ttl t
 			ON CONFLICT (key) DO UPDATE SET body = EXCLUDED.body, fetched_at = EXCLUDED.fetched_at`, key, string(fresh), time.Now())
 		return nil
 	}
-	if providerErr, ok := errors.AsType[*Error](err); cached && ok && providerErr.Kind != "not found" {
+	if providerErr, ok := errors.AsType[*Error](err); cached && ok && !c.noStale && providerErr.Kind != "not found" {
 		return json.Unmarshal([]byte(body), out)
 	}
 	return err

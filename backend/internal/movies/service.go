@@ -393,28 +393,31 @@ func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string, fresh b
 	return title, nil
 }
 
-// fetchReleaseDates reads TMDB release dates for the configured region; unconfigured or failing TMDB keeps existing dates.
-func (s *Service) fetchReleaseDates(ctx context.Context, cfg Config, imdbID string, fresh bool) (metadata.ReleaseDates, bool) {
+// fetchReleaseDates reads TMDB release dates for the configured region.
+func (s *Service) fetchReleaseDates(ctx context.Context, cfg Config, imdbID string, fresh bool) (metadata.ReleaseDates, error) {
 	base, ok := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
 	if !ok {
-		return metadata.ReleaseDates{}, false
+		return metadata.ReleaseDates{}, ErrNotConfigured
 	}
 	client, err := metadata.NewTMDB(s.Store.pool, base, cfg.TMDBAPIKey)
 	if err != nil {
-		return metadata.ReleaseDates{}, false
+		return metadata.ReleaseDates{}, fmt.Errorf("movies: %w", err)
 	}
 	found, err := client.Find(ctx, imdbID)
-	if err != nil || found.MediaType != "movie" || found.ID <= 0 {
-		return metadata.ReleaseDates{}, false
+	if err != nil {
+		return metadata.ReleaseDates{}, fmt.Errorf("movies: %w", err)
+	}
+	if found.MediaType != "movie" || found.ID <= 0 {
+		return metadata.ReleaseDates{}, fmt.Errorf("movies: %w", &metadata.Error{Op: "find", Kind: "not found", Source: "TMDB"})
 	}
 	if fresh {
-		client = client.Fresh()
+		client = client.Live()
 	}
 	dates, err := client.ReleaseDates(ctx, found.ID, cfg.ReleaseRegion)
 	if err != nil {
-		return metadata.ReleaseDates{}, false
+		return metadata.ReleaseDates{}, fmt.Errorf("movies: %w", err)
 	}
-	return dates, true
+	return dates, nil
 }
 
 func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
@@ -484,8 +487,8 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		movie.Metadata.Rating = nil
 		movie.Metadata.Votes = 0
 	}
-	if looked {
-		if dates, ok := s.fetchReleaseDates(ctx, cfg, imdbID, false); ok {
+	if imdbID != "" {
+		if dates, err := s.fetchReleaseDates(ctx, cfg, imdbID, false); err == nil {
 			movie.ReleaseDates = dates
 		}
 	}
@@ -498,7 +501,7 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		return s.decorated(ctx, saved)
 	}
 	_ = s.Store.Event(ctx, saved.ID, "added", truncate("Added "+movieLabel(saved), maxTextRunes))
-	if looked {
+	if looked || movie.ReleaseDates.Any() {
 		_ = s.recordTask(ctx, "metadata:"+saved.ID)
 	}
 	return s.decorated(ctx, saved)
@@ -1014,23 +1017,36 @@ func (s *Service) Refresh(ctx context.Context, id string) (Movie, error) {
 	if err != nil {
 		return Movie{}, err
 	}
-	if !s.metadataConfigured(cfg) {
+	omdbConfigured := s.metadataConfigured(cfg)
+	_, tmdbConfigured := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	if !omdbConfigured && !tmdbConfigured {
 		return Movie{}, fmt.Errorf("movies: OMDb API key is not configured: %w", ErrNotConfigured)
 	}
-	title, err := s.lookup(ctx, cfg, movie.Metadata.IMDbID, true)
-	if err != nil {
-		return Movie{}, err
+	fields := map[string]any{}
+	if omdbConfigured {
+		title, err := s.lookup(ctx, cfg, movie.Metadata.IMDbID, true)
+		if err != nil {
+			return Movie{}, err
+		}
+		fields["metadata"] = title
 	}
-	saved, err := s.Store.Patch(ctx, id, map[string]any{"metadata": title})
-	if err != nil {
-		return Movie{}, err
-	}
-	if dates, ok := s.fetchReleaseDates(ctx, cfg, movie.Metadata.IMDbID, true); ok {
-		if updated, err := s.Store.SetReleaseDates(ctx, id, dates); err == nil {
-			saved = updated
+	if tmdbConfigured {
+		dates, err := s.fetchReleaseDates(ctx, cfg, movie.Metadata.IMDbID, true)
+		if err == nil {
+			fields["releaseDates"] = dates
+		} else if !omdbConfigured {
+			return Movie{}, err
 		}
 	}
-	_ = s.Store.Event(ctx, saved.ID, "refreshed", truncate("Metadata refreshed from OMDb", maxTextRunes))
+	saved, err := s.Store.Patch(ctx, id, fields)
+	if err != nil {
+		return Movie{}, err
+	}
+	source := "OMDb"
+	if !omdbConfigured {
+		source = "TMDB"
+	}
+	_ = s.Store.Event(ctx, saved.ID, "refreshed", truncate("Metadata refreshed from "+source, maxTextRunes))
 	return s.decorated(ctx, saved)
 }
 
@@ -1331,8 +1347,8 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]Movie, er
 	}
 	upcoming := make([]dated, 0, len(movies))
 	for _, movie := range movies {
-		date, ok := earliestCalendarDate(movie, from, to)
-		if !ok {
+		date, ok := parseReleasedDate(movie.Metadata.Released)
+		if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
 			continue
 		}
 		upcoming = append(upcoming, dated{movie: movie, date: date})
@@ -1348,27 +1364,6 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]Movie, er
 		calendar = append(calendar, item.movie)
 	}
 	return calendar, nil
-}
-
-func earliestCalendarDate(movie Movie, from, to time.Time) (time.Time, bool) {
-	if movie.ReleaseDates.Any() {
-		var earliest time.Time
-		for _, raw := range []string{movie.ReleaseDates.Cinema, movie.ReleaseDates.Digital, movie.ReleaseDates.Physical} {
-			date, err := time.Parse(time.DateOnly, raw)
-			if err != nil || date.Before(from) || (!to.IsZero() && date.After(to)) {
-				continue
-			}
-			if earliest.IsZero() || date.Before(earliest) {
-				earliest = date
-			}
-		}
-		return earliest, !earliest.IsZero()
-	}
-	date, ok := parseReleasedDate(movie.Metadata.Released)
-	if !ok || date.Before(from) || (!to.IsZero() && date.After(to)) {
-		return time.Time{}, false
-	}
-	return date, true
 }
 
 func (s *Service) Scan(ctx context.Context, rootID string) ([]Candidate, error) {

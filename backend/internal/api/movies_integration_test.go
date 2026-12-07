@@ -430,7 +430,7 @@ func TestMovieConfigSecretsAndMetadata(t *testing.T) {
 		t.Fatalf("refresh used metadata key %q", fixture.lastKey())
 	}
 
-	// Release region defaults to US, normalizes to uppercase, and rejects invalid codes.
+	// Release region defaults to US, normalizes to uppercase, resets empty to US, and rejects invalid or unassigned codes.
 	if config.ReleaseRegion != "US" {
 		t.Fatalf("default releaseRegion = %q, want US", config.ReleaseRegion)
 	}
@@ -440,18 +440,37 @@ func TestMovieConfigSecretsAndMetadata(t *testing.T) {
 	if err := json.Unmarshal(raw, &config); status != http.StatusOK || err != nil || config.ReleaseRegion != "DE" {
 		t.Fatalf("PUT movie-config releaseRegion=de: status %d, body %s, err %v", status, raw, err)
 	}
-	config.ReleaseRegion = "DEU"
+	for _, invalid := range []string{"DEU", "ZZ"} {
+		config.ReleaseRegion = invalid
+		body, _ = json.Marshal(config)
+		if status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", string(body), nil); status != http.StatusBadRequest {
+			t.Fatalf("PUT movie-config releaseRegion=%s: status %d, body %s; want 400", invalid, status, raw)
+		}
+	}
+	config.ReleaseRegion = ""
 	body, _ = json.Marshal(config)
-	if status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", string(body), nil); status != http.StatusBadRequest {
-		t.Fatalf("PUT movie-config releaseRegion=DEU: status %d, body %s; want 400", status, raw)
+	status, raw = request(t, handler, http.MethodPut, "/api/v1/movie-config", string(body), nil)
+	if err := json.Unmarshal(raw, &config); status != http.StatusOK || err != nil || config.ReleaseRegion != "US" {
+		t.Fatalf("PUT movie-config releaseRegion empty: status %d, body %s, err %v", status, raw, err)
 	}
 }
 
 func TestMovieCalendarICS(t *testing.T) {
-	_, _, _, handler := movieEnvironment(t, downloads.Config{})
+	_, _, service, handler := movieEnvironment(t, downloads.Config{})
 	released := time.Now().UTC().AddDate(0, 0, 5)
 	title := "Synthetic Release, Part Two; Special Edition With A Very Long Title For Folding"
 	movie := addSyntheticMovieWithReleased(t, handler, "tt0133093", title, 2026, released.Format("2006-01-02"))
+	// A past OMDb release with an upcoming TMDB digital date stays out of the OMDb-only movies calendar/ICS.
+	if _, err := service.Store.Save(t.Context(), movies.Movie{
+		Monitored: true,
+		Metadata: metadata.Title{
+			IMDbID: "tt0234215", Title: "Past Theatrical Upcoming Digital", Year: 2026, Type: "movie",
+			Released: time.Now().UTC().AddDate(0, 0, -30).Format("2006-01-02"),
+		},
+		ReleaseDates: metadata.ReleaseDates{Digital: time.Now().UTC().AddDate(0, 0, 10).Format("2006-01-02")},
+	}); err != nil {
+		t.Fatalf("save past-theatrical movie: %v", err)
+	}
 
 	status, raw := request(t, handler, http.MethodGet, "/api/v1/movies/calendar", "", nil)
 	if status != http.StatusOK {
@@ -466,6 +485,9 @@ func TestMovieCalendarICS(t *testing.T) {
 		if item.ID == movie.ID {
 			found = true
 		}
+		if item.Metadata.IMDbID == "tt0234215" {
+			t.Fatalf("movies/calendar included past OMDb release via TMDB digital date: %+v", item)
+		}
 	}
 	if !found {
 		t.Fatalf("calendar = %s does not include movie %s", raw, movie.ID)
@@ -476,6 +498,9 @@ func TestMovieCalendarICS(t *testing.T) {
 		t.Fatalf("GET movies/calendar.ics: status %d, body %s", status, raw)
 	}
 	body := string(raw)
+	if strings.Contains(body, "tt0234215") {
+		t.Fatalf("movies/calendar.ics leaked past theatrical date:\n%s", body)
+	}
 	if !strings.HasPrefix(body, "BEGIN:VCALENDAR\r\n") || !strings.HasSuffix(body, "END:VCALENDAR\r\n") {
 		t.Fatalf("calendar is not a complete iCalendar document: %q", body)
 	}
