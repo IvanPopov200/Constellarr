@@ -195,7 +195,8 @@ account. It needs three things, all from Constellarr:
 
 Constellarr keeps one Jellyfin access token per account, stored in SQLite like the
 server's other secrets, never written to logs or the audit trail, and left out of
-backups; after a restore the next session simply obtains a new one. Each account
+backups. A restore keeps the live database's tokens queued for revocation, since
+Jellyfin still accepts them, and the next session obtains a new one. Each account
 plays as its own Jellyfin device, `constellarr-<Jellyfin user ID>`, so progress
 always lands on the right Jellyfin user. A token belongs to the server URL that
 issued it: after the Jellyfin connection moves to another server, the old token
@@ -225,10 +226,13 @@ when Jellyfin answers 401. Requests for one account run one at a time, and a tok
 is kept only if the account is still active and linked to the same Jellyfin user
 when it arrives; otherwise it is ended and the session answers 409.
 
-Disabling, deleting, or unlinking an account ends its token in Jellyfin, as does
-the user sync when Jellyfin disables or deletes the user. When Jellyfin cannot be
-reached at that moment, the token is kept only for revocation and the Jellyfin user
-sync retries every 15 minutes. Successful token handouts and wrong Jellyfin
+Disabling, deleting, or unlinking an account ends its token in Jellyfin, as do
+signing a phone out, changing or resetting the password, and the user sync when
+Jellyfin disables or deletes the user; the account's other phones obtain a new
+token on their next session request. Tokens are ended in the background, so these
+actions never wait on Jellyfin. When the connected server cannot be reached, the
+token is kept only for revocation and the Jellyfin user sync retries every 15
+minutes; a server Constellarr is no longer connected to gets one attempt. Successful token handouts and wrong Jellyfin
 passwords are audited as `playback.jellyfin`.
 
 ## Setup

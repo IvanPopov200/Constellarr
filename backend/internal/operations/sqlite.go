@@ -118,8 +118,32 @@ func (s *Service) replaceDatabase(ctx context.Context, source string, full bool)
 	if _, err := s.inspectDatabase(ctx, scratch, full); err != nil {
 		return err
 	}
+	if err := s.carryJellyfinTokens(ctx, scratch); err != nil {
+		return err
+	}
 	if err := s.pool.Restore(ctx, scratch); err != nil {
 		return errors.New("operations: the backup could not be copied into the database")
+	}
+	return nil
+}
+
+// carryJellyfinTokens queues the live database's playback tokens for revocation in the restored copy, since Jellyfin still honours them.
+func (s *Service) carryJellyfinTokens(ctx context.Context, scratch string) error {
+	conn, err := s.attach(ctx, scratch)
+	if err != nil {
+		return err
+	}
+	defer s.detach(ctx, conn)
+	var present bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inspected.sqlite_master WHERE type = 'table' AND name = 'auth_jellyfin_tokens')`).Scan(&present); err != nil {
+		return errors.New("operations: the backup database could not be prepared")
+	}
+	if !present {
+		s.logger.Warn("operations: this backup predates Jellyfin playback tokens; end any issued since in Jellyfin's Devices page")
+		return nil
+	}
+	if _, err := conn.Exec(ctx, `INSERT OR IGNORE INTO inspected.auth_jellyfin_tokens (token, server) SELECT token, server FROM main.auth_jellyfin_tokens`); err != nil {
+		return errors.New("operations: the backup database could not be prepared")
 	}
 	return nil
 }

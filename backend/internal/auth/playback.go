@@ -52,7 +52,15 @@ func (s *Service) handlePlaybackSession(w http.ResponseWriter, r *http.Request) 
 		var me jellyfinUser
 		err := server.call(ctx, http.MethodGet, "/Users/Me", token, nil, &me)
 		if err == nil && me.ID == jellyfinID {
-			s.writePlayback(w, server, jellyfinID, token)
+			// A disable or unlink may have retired the token while Jellyfin was checking it.
+			var held bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_jellyfin_tokens WHERE token = ?1 AND user_id = ?2)`, token, principal.UserID).Scan(&held); err != nil {
+				s.fail(w, dbFailure("load Jellyfin token", err))
+			} else if !held {
+				writeError(w, http.StatusConflict, "your account's Jellyfin access changed while connecting playback")
+			} else {
+				s.writePlayback(w, server, jellyfinID, token)
+			}
 			return
 		}
 		if err != nil && !errors.Is(err, errJellyfinRejected) {
@@ -149,7 +157,7 @@ func (s *Service) playbackAccount(w http.ResponseWriter, r *http.Request) (jelly
 			s.fail(w, err)
 			return jellyfin{}, "", "", false
 		}
-		s.revokeJellyfinTokens(ctx)
+		s.endJellyfinTokens()
 		token = ""
 	}
 	return server.forUser(jellyfinID), jellyfinID, token, true
@@ -170,7 +178,7 @@ func (s *Service) keepPlayback(w http.ResponseWriter, r *http.Request, server je
 		server.logout(ctx, result.AccessToken)
 		s.fail(w, err)
 	case !kept:
-		s.revokeJellyfinTokens(ctx)
+		s.endJellyfinTokens()
 		writeError(w, http.StatusConflict, "your account's Jellyfin access changed while connecting playback")
 	default:
 		s.auditActor(r, "playback.jellyfin", principal.Name, "success")
@@ -232,7 +240,7 @@ func (s *Service) keepSignInToken(ctx context.Context, server jellyfin, user Use
 	} else if kept, err := s.keepJellyfinToken(ctx, user.ID, user.JellyfinID, server.url, result.AccessToken); err != nil {
 		device.logout(ctx, result.AccessToken)
 	} else if !kept {
-		s.revokeJellyfinTokens(ctx)
+		s.endJellyfinTokens()
 	}
 }
 
@@ -270,8 +278,17 @@ func retireJellyfinToken(ctx context.Context, q querier, userID string) error {
 	return nil
 }
 
+// endJellyfinTokens asks the background worker to revoke retired tokens, so requests never wait on Jellyfin for it.
+func (s *Service) endJellyfinTokens() {
+	select {
+	case s.revokeWake <- struct{}{}:
+	default:
+	}
+}
+
 // revokeJellyfinTokens ends, on the server that issued them, the tokens no account holds; the Jellyfin user sync retries the ones that fail.
 func (s *Service) revokeJellyfinTokens(ctx context.Context) {
+	current, _ := s.jellyfin(ctx)
 	rows, err := s.pool.Query(ctx, `SELECT token, server FROM auth_jellyfin_tokens WHERE user_id IS NULL`)
 	if err != nil {
 		return
@@ -285,7 +302,8 @@ func (s *Service) revokeJellyfinTokens(ctx context.Context) {
 	}
 	rows.Close()
 	for _, entry := range pending {
-		if (jellyfin{url: entry[1]}).logout(ctx, entry[0]) {
+		// A server Constellarr no longer connects to gets one attempt, so an unreachable old address never piles up.
+		if (jellyfin{url: entry[1]}).logout(ctx, entry[0]) || entry[1] != current.url {
 			_, _ = s.pool.Exec(ctx, `DELETE FROM auth_jellyfin_tokens WHERE token = ?1 AND user_id IS NULL`, entry[0])
 		}
 	}
@@ -316,7 +334,7 @@ func (s *Service) unlinkJellyfin(ctx context.Context, id string) (User, error) {
 	if err := tx.Commit(ctx); err != nil {
 		return User{}, dbFailure("unlink Jellyfin user", err)
 	}
-	s.revokeJellyfinTokens(ctx)
+	s.endJellyfinTokens()
 	return s.userByID(ctx, s.pool, id)
 }
 

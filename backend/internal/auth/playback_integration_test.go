@@ -4,8 +4,10 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 )
@@ -112,16 +114,15 @@ func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 
 	// Unlinking and deleting end the tokens in Jellyfin.
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusOK)
-	if fake.live(daveJellyfinID) {
+	if !fake.ended(daveJellyfinID) {
 		t.Fatal("unlinking must end the Jellyfin token")
 	}
 	e.playback(t, phone, "", http.StatusConflict)
 	e.playback(t, adminPhone, "", http.StatusConflict)
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID+"/jellyfin", http.StatusConflict)
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID, http.StatusNoContent)
-	var pending int
-	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM auth_jellyfin_tokens`).Scan(&pending); err != nil || pending != 0 || fake.live(access.User.JellyfinID) {
-		t.Fatalf("deleting the account must end its Jellyfin token: %d rows left, %v", pending, err)
+	if !fake.ended(access.User.JellyfinID) || e.tokenRows(t) != 0 {
+		t.Fatal("deleting the account must end its Jellyfin token")
 	}
 }
 
@@ -142,7 +143,7 @@ func TestPlaybackIssuanceLosesToDisable(t *testing.T) {
 		t.Fatalf("disable dave: %d", recorder.Code)
 	}
 	close(fake.release)
-	if got := <-issued; got.AccessToken != "" || fake.live(daveJellyfinID) {
+	if got := <-issued; got.AccessToken != "" || !fake.ended(daveJellyfinID) {
 		t.Fatalf("a token issued while the account was disabled must be ended, not returned: %+v", got)
 	}
 	var pending int
@@ -165,9 +166,54 @@ func TestPlaybackTokensStayBoundToTheirServer(t *testing.T) {
 	if fresh.ServerURL != second.URL || !second.live(daveJellyfinID) || fresh.AccessToken == old.AccessToken {
 		t.Fatalf("a new server must issue a new token: %+v", fresh)
 	}
-	if first.live(daveJellyfinID) || first.logouts != 1 {
+	if !first.ended(daveJellyfinID) || first.logouts != 1 {
 		t.Fatalf("the old server's token must be ended there, logouts = %d", first.logouts)
 	}
+
+	// An old server that cannot end a token is tried once, in the background, and then forgotten.
+	second.logoutGate, second.logoutDown = make(chan struct{}), true
+	release := sync.OnceFunc(func() { close(second.logoutGate) })
+	defer release()
+	current.Store(first)
+	started := time.Now()
+	if e.playback(t, phone, "", http.StatusOK); time.Since(started) > 2*time.Second {
+		t.Fatalf("a session must not wait for an old server's logout, took %v", time.Since(started))
+	}
+	release()
+	if !eventually(func() bool { return e.tokenRows(t) == 1 }) || !second.live(daveJellyfinID) {
+		t.Fatal("a token the old server would not end must be dropped after one attempt")
+	}
+}
+
+func TestSigningOutAPhoneEndsItsJellyfinToken(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	e, admin, dave, phone := playbackEnv(t, fake.option())
+	_, spare := e.device(t, e.deviceSignIn(t, "local", "dave", "dave-lantern-42"))
+	lost := e.playback(t, phone, "", http.StatusOK)
+
+	e.check(t, phone, http.MethodDelete, "/api/v1/auth/devices/current", http.StatusNoContent)
+	if !eventually(func() bool { return fake.device(lost.AccessToken) == "" }) {
+		t.Fatal("signing a phone out must end the Jellyfin token it may still hold")
+	}
+	fresh := e.playback(t, spare, "", http.StatusOK)
+	if fresh.AccessToken == "" || fresh.AccessToken == lost.AccessToken {
+		t.Fatalf("a remaining phone must get a new token: %+v", fresh)
+	}
+	if recorder := e.do(t, http.MethodPut, "/api/v1/users/"+dave.ID+"/password", map[string]string{"password": "dave-harbor-77"}, admin); recorder.Code != http.StatusNoContent {
+		t.Fatalf("reset dave's password: %d", recorder.Code)
+	}
+	if !fake.ended(daveJellyfinID) {
+		t.Fatal("a password reset signs phones out and must end the Jellyfin token")
+	}
+}
+
+func (e *env) tokenRows(t *testing.T) int {
+	t.Helper()
+	var rows int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM auth_jellyfin_tokens`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 func TestPlaybackFailuresNameTheirCause(t *testing.T) {

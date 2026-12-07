@@ -425,7 +425,8 @@ func TestBackupsLeaveJellyfinPlaybackTokensBehind(t *testing.T) {
 		Resume:           func(context.Context) error { return nil },
 	})
 	const token = "playback-token-that-must-not-leave"
-	if _, err := pool.Exec(ctx, `INSERT INTO auth_jellyfin_tokens (token, server) VALUES (?1, 'http://jellyfin.test')`, token); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash) VALUES ('dave', 'dave', 'dave', '');
+		INSERT INTO auth_jellyfin_tokens (token, server, user_id) VALUES (?1, 'http://jellyfin.test', 'dave')`, token); err != nil {
 		t.Fatal(err)
 	}
 	backup, err := service.CreateBackup(ctx, "manual")
@@ -439,11 +440,15 @@ func TestBackupsLeaveJellyfinPlaybackTokensBehind(t *testing.T) {
 	if bytes.Contains(archive.Bytes(), []byte(token)) {
 		t.Fatal("a downloadable backup must not carry Jellyfin playback tokens")
 	}
+	// A token issued after the backup is as live in Jellyfin as the one taken out of it.
+	if _, err := pool.Exec(ctx, `INSERT INTO auth_jellyfin_tokens (token, server) VALUES ('issued-later', 'http://jellyfin.test')`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.Restore(ctx, backup.ID, backup.ID); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	var kept int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM auth_jellyfin_tokens`).Scan(&kept); err != nil || kept != 0 {
-		t.Fatalf("a restored database holds no playback tokens, got %d (%v)", kept, err)
+	var queued int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM auth_jellyfin_tokens WHERE user_id IS NULL AND token IN (?1, 'issued-later')`, token).Scan(&queued); err != nil || queued != 2 {
+		t.Fatalf("a restore must keep every live playback token queued for revocation, got %d (%v)", queued, err)
 	}
 }

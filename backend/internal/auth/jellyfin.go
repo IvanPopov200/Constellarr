@@ -175,7 +175,7 @@ func (s *Service) SyncJellyfin(ctx context.Context) error {
 		return errors.New(jellyfinProblem(err))
 	}
 	s.pool.Exec(ctx, `UPDATE auth_jellyfin SET synced_at = ?1, error = '', notes = ?2`, time.Now(), textList(notes))
-	s.revokeJellyfinTokens(ctx)
+	s.endJellyfinTokens()
 	return nil
 }
 

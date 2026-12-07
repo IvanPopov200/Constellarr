@@ -36,6 +36,9 @@ type fakeJellyfin struct {
 	approved    map[string]string
 	// approving, when set, is signalled as Quick Connect approval starts, which then waits for release.
 	approving, release chan struct{}
+	// logoutGate, when set, holds every logout until it closes; logoutDown then fails it.
+	logoutGate chan struct{}
+	logoutDown bool
 }
 
 type fakeToken struct{ user, device string }
@@ -89,6 +92,20 @@ func (f *fakeJellyfin) live(userID string) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(f.tokens)), func(held fakeToken) bool { return held.user == userID })
 }
 
+// ended waits for revocation, which runs in the background, to end every token of the user.
+func (f *fakeJellyfin) ended(userID string) bool {
+	return eventually(func() bool { return !f.live(userID) })
+}
+
+func eventually(condition func() bool) bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if condition() {
+			return true
+		}
+	}
+	return condition()
+}
+
 func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/jellyfin-users.json")
@@ -133,8 +150,15 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		w.WriteHeader(http.StatusUnauthorized)
 	})
 	mux.HandleFunc("POST /Sessions/Logout", func(w http.ResponseWriter, r *http.Request) {
+		if fake.logoutGate != nil {
+			<-fake.logoutGate
+		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
+		if fake.logoutDown {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if _, ok := fake.tokens[headerToken(r)]; !ok {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -389,7 +413,7 @@ func TestJellyfinSignIn(t *testing.T) {
 	if recorder := e.do(t, http.MethodPut, "/api/v1/users/"+user.ID, map[string]bool{"active": false}, admin); recorder.Code != http.StatusOK {
 		t.Fatalf("disable: %d", recorder.Code)
 	}
-	if fake.live(user.JellyfinID) {
+	if !fake.ended(user.JellyfinID) {
 		t.Fatal("disabling the account must end its Jellyfin token")
 	}
 	if recorder := e.jellyfinLogin(t, "alice", "jf-alice"); recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "Constellarr account is disabled") {

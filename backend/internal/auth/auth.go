@@ -38,6 +38,7 @@ type Service struct {
 	syncMu          sync.Mutex
 	playbackLocks   sync.Map
 	playbackLimiter *loginLimiter
+	revokeWake      chan struct{}
 
 	pairMu   sync.Mutex
 	pairings map[string]pairing
@@ -59,7 +60,7 @@ func New(ctx context.Context, pool *db.Pool, options ...Option) (*Service, error
 	if pool == nil {
 		return nil, errors.New("auth: a database pool is required")
 	}
-	service := &Service{pool: pool, limiter: newLoginLimiter(), playbackLimiter: newLoginLimiter(), pairings: map[string]pairing{}, secureCookies: envFlag("AUTH_SECURE_COOKIES")}
+	service := &Service{pool: pool, limiter: newLoginLimiter(), playbackLimiter: newLoginLimiter(), revokeWake: make(chan struct{}, 1), pairings: map[string]pairing{}, secureCookies: envFlag("AUTH_SECURE_COOKIES")}
 	for _, option := range options {
 		option(service)
 	}
@@ -236,6 +237,8 @@ func (s *Service) Start(ctx context.Context) {
 				_ = operations.TrackJob("sessions", func() error { s.Cleanup(ctx); return nil })
 			case <-jellyfinSync.C:
 				syncUsers()
+			case <-s.revokeWake:
+				s.revokeJellyfinTokens(ctx)
 			}
 		}
 	}()

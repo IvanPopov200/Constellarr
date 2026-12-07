@@ -405,7 +405,7 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 		return User{}, dbFailure("update user", err)
 	}
 	if !active {
-		s.revokeJellyfinTokens(ctx)
+		s.endJellyfinTokens()
 	}
 	return s.userByID(ctx, s.pool, id)
 }
@@ -429,7 +429,7 @@ func (s *Service) deleteUser(ctx context.Context, id string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return dbFailure("delete user", err)
 	}
-	s.revokeJellyfinTokens(ctx)
+	s.endJellyfinTokens()
 	return nil
 }
 
@@ -460,7 +460,14 @@ func (s *Service) setUserPassword(ctx context.Context, id, password string) erro
 	if _, err := tx.Exec(ctx, `DELETE FROM auth_tokens WHERE user_id = ?1 AND device`, id); err != nil {
 		return dbFailure("set password", err)
 	}
-	return tx.Commit(ctx)
+	if err := retireJellyfinToken(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbFailure("set password", err)
+	}
+	s.endJellyfinTokens()
+	return nil
 }
 
 func userRoleIDs(ctx context.Context, q querier, userID string) ([]string, error) {
@@ -740,14 +747,29 @@ func (s *Service) updateToken(ctx context.Context, userID, id string, name *stri
 	return s.tokenByID(ctx, s.pool, userID, id)
 }
 
+// deleteToken also ends the account's Jellyfin playback token when a device signs out, since a lost phone may still hold it; remaining phones get a new one.
 func (s *Service) deleteToken(ctx context.Context, userID, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM auth_tokens WHERE id = ?1 AND user_id = ?2`, id, userID)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return dbFailure("delete token", err)
 	}
-	if tag.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	var device bool
+	err = tx.QueryRow(ctx, `DELETE FROM auth_tokens WHERE id = ?1 AND user_id = ?2 RETURNING device`, id, userID).Scan(&device)
+	if errors.Is(err, db.ErrNoRows) {
 		return clientError(404, "token not found", ErrNotFound)
+	} else if err != nil {
+		return dbFailure("delete token", err)
 	}
+	if device {
+		if err := retireJellyfinToken(ctx, tx, userID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbFailure("delete token", err)
+	}
+	s.endJellyfinTokens()
 	return nil
 }
 

@@ -176,7 +176,7 @@ func (s *Store) indexJellyfin(ctx context.Context, cfg Config) error {
 	return nil
 }
 
-// jellyfinItems returns the index, waiting for a rebuild only when the current one belongs to another server; a due rebuild runs in one request while others read the old index.
+// jellyfinItems returns the index, waiting for a rebuild only when the current one belongs to another server; a due rebuild runs in the background.
 func (s *Store) jellyfinItems(ctx context.Context, cfg Config) (map[string][]string, error) {
 	index := &s.jellyfin
 	snapshot := func() (map[string][]string, bool, bool) {
@@ -186,20 +186,22 @@ func (s *Store) jellyfinItems(ctx context.Context, cfg Config) (map[string][]str
 		return index.items, index.server == cfg.JellyfinURL+"\n"+cfg.JellyfinAPIKey, age > JellyfinIndexInterval || (index.at.Before(scanned) && age > time.Minute)
 	}
 	items, usable, due := snapshot()
-	switch {
-	case !usable:
-		index.rebuild.Lock()
-		defer index.rebuild.Unlock()
-		if items, usable, _ = snapshot(); usable {
-			return items, nil
+	if usable {
+		// A failed background refresh keeps serving the previous index of the same server.
+		if due && index.rebuild.TryLock() {
+			go func() {
+				defer index.rebuild.Unlock()
+				_ = s.indexJellyfin(context.WithoutCancel(ctx), cfg)
+			}()
 		}
-	case due && index.rebuild.TryLock():
-		defer index.rebuild.Unlock()
-	default:
 		return items, nil
 	}
-	// A failed refresh keeps serving the previous index of the same server.
-	if err := s.indexJellyfin(ctx, cfg); err != nil && !usable {
+	index.rebuild.Lock()
+	defer index.rebuild.Unlock()
+	if items, usable, _ = snapshot(); usable {
+		return items, nil
+	}
+	if err := s.indexJellyfin(ctx, cfg); err != nil {
 		return nil, err
 	}
 	items, _, _ = snapshot()
