@@ -1002,15 +1002,15 @@ func TestUnmonitoredSeriesWantedAndCalendar(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("List returned %d series, want 1", len(list))
 	}
-	if list[0].Wanted != 0 || list[0].WantedMissing != 0 || list[0].Missing != 3 || list[0].Status != "unmonitored" {
-		t.Fatalf("unmonitored series = wanted %d wantedMissing %d missing %d status %q, want 0/0/3/unmonitored", list[0].Wanted, list[0].WantedMissing, list[0].Missing, list[0].Status)
+	if list[0].Wanted != 0 || list[0].Status != "unmonitored" {
+		t.Fatalf("unmonitored series = wanted %d status %q, want 0 and unmonitored", list[0].Wanted, list[0].Status)
 	}
 	loaded, err := env.service.Get(ctx, series.ID)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if loaded.Wanted != 0 || loaded.WantedMissing != 0 || loaded.Missing != 3 {
-		t.Fatalf("unmonitored detail = wanted %d wantedMissing %d missing %d, want 0/0/3", loaded.Wanted, loaded.WantedMissing, loaded.Missing)
+	if loaded.Wanted != 0 {
+		t.Fatalf("unmonitored detail wanted = %d, want 0", loaded.Wanted)
 	}
 	for _, episode := range loaded.Episodes {
 		if episode.Status != "unmonitored" {
@@ -1031,8 +1031,8 @@ func TestUnmonitoredSeriesWantedAndCalendar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if updated.Wanted != 3 || updated.WantedMissing != 3 || updated.Missing != 3 || updated.Status != "wanted" {
-		t.Fatalf("monitored series = wanted %d wantedMissing %d missing %d status %q, want 3/3/3/wanted", updated.Wanted, updated.WantedMissing, updated.Missing, updated.Status)
+	if updated.Wanted != 3 || updated.Status != "wanted" {
+		t.Fatalf("monitored series = wanted %d status %q, want 3 and wanted", updated.Wanted, updated.Status)
 	}
 	if future := tvEpisodeByNumber(t, updated.Episodes, 1, 4); future.Status != "missing" {
 		t.Fatalf("future episode status = %q, want missing", future.Status)

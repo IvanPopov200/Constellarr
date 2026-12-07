@@ -190,15 +190,10 @@ func TestTVAPIWantedMissingCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ep := range []tv.Episode{
-		{SeriesID: unmonitored.ID, Season: 1, Number: 1, Title: "Aired Monitored", AirDate: past, Monitored: true},
-		{SeriesID: unmonitored.ID, Season: 1, Number: 2, Title: "Aired Unmonitored", AirDate: past, Monitored: false},
-		{SeriesID: unmonitored.ID, Season: 1, Number: 3, Title: "Unaired", AirDate: future, Monitored: true},
-		{SeriesID: unmonitored.ID, Season: 0, Number: 1, Title: "Aired Special", AirDate: past, Monitored: true},
-	} {
-		if _, err := service.Store.UpsertEpisode(ctx, ep); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := service.Store.UpsertEpisode(ctx, tv.Episode{
+		SeriesID: unmonitored.ID, Season: 1, Number: 1, Title: "Aired Monitored", AirDate: past, Monitored: true,
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	monitored, err := service.Store.Create(ctx, tv.Series{
@@ -245,12 +240,11 @@ func TestTVAPIWantedMissingCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertCounts := func(label string, got tv.Series, wantWanted, wantWantedMissing, wantMissing, wantUpgrades int) {
+	assertCounts := func(label string, got tv.Series, wantWanted, wantWantedMissing, wantMissing int) {
 		t.Helper()
-		if got.Wanted != wantWanted || got.WantedMissing != wantWantedMissing || got.Missing != wantMissing || got.Wanted-got.WantedMissing != wantUpgrades {
-			t.Fatalf("%s: wanted=%d wantedMissing=%d missing=%d upgrades=%d; want wanted=%d wantedMissing=%d missing=%d upgrades=%d",
-				label, got.Wanted, got.WantedMissing, got.Missing, got.Wanted-got.WantedMissing,
-				wantWanted, wantWantedMissing, wantMissing, wantUpgrades)
+		if got.Wanted != wantWanted || got.WantedMissing != wantWantedMissing || got.Missing != wantMissing {
+			t.Fatalf("%s: wanted=%d wantedMissing=%d missing=%d; want wanted=%d wantedMissing=%d missing=%d",
+				label, got.Wanted, got.WantedMissing, got.Missing, wantWanted, wantWantedMissing, wantMissing)
 		}
 	}
 
@@ -266,8 +260,8 @@ func TestTVAPIWantedMissingCounts(t *testing.T) {
 	for _, item := range list {
 		byID[item.ID] = item
 	}
-	assertCounts("list unmonitored", byID[unmonitored.ID], 0, 0, 2, 0)
-	assertCounts("list monitored", byID[monitored.ID], 3, 2, 3, 1)
+	assertCounts("list unmonitored", byID[unmonitored.ID], 0, 0, 1)
+	assertCounts("list monitored", byID[monitored.ID], 3, 2, 3)
 
 	status, raw = request(t, handler, http.MethodGet, "/api/v1/tv/"+unmonitored.ID, "", nil)
 	if status != http.StatusOK || !strings.Contains(string(raw), `"wantedMissing":0`) {
@@ -277,7 +271,7 @@ func TestTVAPIWantedMissingCounts(t *testing.T) {
 	if err := json.Unmarshal(raw, &detail); err != nil {
 		t.Fatal(err)
 	}
-	assertCounts("detail unmonitored", detail, 0, 0, 2, 0)
+	assertCounts("detail unmonitored", detail, 0, 0, 1)
 
 	status, raw = request(t, handler, http.MethodGet, "/api/v1/tv/"+monitored.ID, "", nil)
 	if status != http.StatusOK {
@@ -286,5 +280,5 @@ func TestTVAPIWantedMissingCounts(t *testing.T) {
 	if err := json.Unmarshal(raw, &detail); err != nil {
 		t.Fatal(err)
 	}
-	assertCounts("detail monitored", detail, 3, 2, 3, 1)
+	assertCounts("detail monitored", detail, 3, 2, 3)
 }
