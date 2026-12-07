@@ -256,4 +256,28 @@ func TestTMDBReleaseDatesUsesRegionWithWorldwideFallback(t *testing.T) {
 	if _, err := client.Live().ReleaseDates(t.Context(), 603, "DE"); err == nil {
 		t.Fatal("Live().ReleaseDates fell back to cached payload during 502 outage")
 	}
+
+	// An HTTP 200 omitting release_dates.results is rejected (not treated as empty), while explicit [] is valid.
+	var emptyBody atomic.Int32
+	malformed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if emptyBody.Load() == 0 {
+			_, _ = w.Write([]byte(`{"id":604}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":604,"release_dates":{"results":[]}}`))
+	}))
+	t.Cleanup(malformed.Close)
+	c2, err := metadata.NewTMDB(tmdbPool(t), malformed.URL+"/tmdb/3", "")
+	if err != nil {
+		t.Fatalf("NewTMDB malformed: %v", err)
+	}
+	if _, err := c2.Live().ReleaseDates(t.Context(), 604, "US"); err == nil {
+		t.Fatal("200 missing release_dates.results succeeded; want error")
+	}
+	emptyBody.Store(1)
+	gotEmpty, err := c2.Live().ReleaseDates(t.Context(), 604, "US")
+	if err != nil || gotEmpty != (metadata.ReleaseDates{}) {
+		t.Fatalf("200 with explicit empty results = %+v, %v; want zero dates, nil", gotEmpty, err)
+	}
 }

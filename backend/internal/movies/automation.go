@@ -332,11 +332,11 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 			break
 		}
 	}
-	// While OMDb's daily limit is reached, scheduled refreshes wait instead of spending their turn on failures.
+	// While OMDb's daily limit is reached, scheduled refreshes skip OMDb but still refresh TMDB release dates when configured.
 	omdbConfigured := metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
 	omdbReady := omdbConfigured && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero()
 	_, tmdbConfigured := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
-	if only == "" && (omdbReady || (!omdbConfigured && tmdbConfigured)) {
+	if only == "" && (omdbReady || tmdbConfigured) {
 		refreshed := 0
 		for _, movie := range movies {
 			if refreshed >= 5 || ctx.Err() != nil {
@@ -349,7 +349,7 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 				return result, err
 			}
 			refreshed++
-			if _, err := s.Refresh(ctx, movie.ID); err != nil {
+			if _, err := s.refresh(ctx, movie.ID, !omdbReady); err != nil {
 				backgroundErrors = append(backgroundErrors, err)
 			}
 		}

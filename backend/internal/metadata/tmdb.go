@@ -344,18 +344,34 @@ func (c *TMDB) Credits(ctx context.Context, personID int) (TMDBCredits, error) {
 	return credits, err
 }
 
-// ReleaseDates reads a movie's theatrical, digital, and physical dates for region, falling back worldwide per type.
-func (c *TMDB) ReleaseDates(ctx context.Context, id int, region string) (ReleaseDates, error) {
-	var payload struct {
-		ReleaseDates struct {
+type tmdbReleaseDatesEnvelope struct {
+	Results []TMDBCountryReleases
+}
+
+func (e *tmdbReleaseDatesEnvelope) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ReleaseDates *struct {
 			Results []TMDBCountryReleases `json:"results"`
 		} `json:"release_dates"`
 	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw.ReleaseDates == nil || raw.ReleaseDates.Results == nil {
+		return errors.New("missing release_dates.results")
+	}
+	e.Results = raw.ReleaseDates.Results
+	return nil
+}
+
+// ReleaseDates reads a movie's theatrical, digital, and physical dates for region, falling back worldwide per type.
+func (c *TMDB) ReleaseDates(ctx context.Context, id int, region string) (ReleaseDates, error) {
+	var payload tmdbReleaseDatesEnvelope
 	query := url.Values{"append_to_response": {"release_dates"}}
 	if err := c.get(ctx, "release dates", "movie/"+strconv.Itoa(id), query, tmdbDetailTTL, &payload); err != nil {
 		return ReleaseDates{}, err
 	}
-	return pickReleaseDates(payload.ReleaseDates.Results, region), nil
+	return pickReleaseDates(payload.Results, region), nil
 }
 
 func pickReleaseDates(results []TMDBCountryReleases, region string) ReleaseDates {

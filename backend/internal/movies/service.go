@@ -1006,6 +1006,10 @@ func (s *Service) withMovieLock(ctx context.Context, movieID string, fn func(con
 }
 
 func (s *Service) Refresh(ctx context.Context, id string) (Movie, error) {
+	return s.refresh(ctx, id, false)
+}
+
+func (s *Service) refresh(ctx context.Context, id string, skipOMDb bool) (Movie, error) {
 	movie, err := s.Store.Get(ctx, id)
 	if err != nil {
 		return Movie{}, err
@@ -1017,33 +1021,41 @@ func (s *Service) Refresh(ctx context.Context, id string) (Movie, error) {
 	if err != nil {
 		return Movie{}, err
 	}
-	omdbConfigured := s.metadataConfigured(cfg)
+	omdbConfigured := s.metadataConfigured(cfg) && !skipOMDb
 	_, tmdbConfigured := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
 	if !omdbConfigured && !tmdbConfigured {
 		return Movie{}, fmt.Errorf("movies: OMDb API key is not configured: %w", ErrNotConfigured)
 	}
 	fields := map[string]any{}
+	var omdbErr, tmdbErr error
 	if omdbConfigured {
 		title, err := s.lookup(ctx, cfg, movie.Metadata.IMDbID, true)
 		if err != nil {
-			return Movie{}, err
+			omdbErr = err
+		} else {
+			fields["metadata"] = title
 		}
-		fields["metadata"] = title
 	}
 	if tmdbConfigured {
 		dates, err := s.fetchReleaseDates(ctx, cfg, movie.Metadata.IMDbID, true)
-		if err == nil {
+		if err != nil {
+			tmdbErr = err
+		} else {
 			fields["releaseDates"] = dates
-		} else if !omdbConfigured {
-			return Movie{}, err
 		}
+	}
+	if len(fields) == 0 {
+		if omdbErr != nil {
+			return Movie{}, omdbErr
+		}
+		return Movie{}, tmdbErr
 	}
 	saved, err := s.Store.Patch(ctx, id, fields)
 	if err != nil {
 		return Movie{}, err
 	}
 	source := "OMDb"
-	if !omdbConfigured {
+	if _, ok := fields["metadata"]; !ok {
 		source = "TMDB"
 	}
 	_ = s.Store.Event(ctx, saved.ID, "refreshed", truncate("Metadata refreshed from "+source, maxTextRunes))
