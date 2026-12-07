@@ -232,10 +232,13 @@ func limitFor(kbps int) rate.Limit {
 	return rate.Limit(kbps) * 1024
 }
 
-// startRun loads the job under attachMu so an attach never starts from state a drop has replaced.
+// startRun loads the job under its job lock so an attach never starts from state a drop has replaced.
 func (s *Service) startRun(ctx context.Context, id string) {
-	s.attachMu.Lock()
-	defer s.attachMu.Unlock()
+	unlock, err := s.lockJob(ctx, id)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	job, err := s.storedByID(ctx, s.pool, id)
 	if err != nil {
 		return

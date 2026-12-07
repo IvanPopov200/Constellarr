@@ -2,8 +2,11 @@ package torrents
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,7 +84,7 @@ func TestDropWaitsForAttach(t *testing.T) {
 				}
 				dropped <- err
 			}()
-			waitParked(t, "(*Service)."+drop+"(", dropped)
+			waitParked(t, "(*Service).lockJob(", dropped)
 			service.engineMu.Unlock()
 			<-attached
 			if err := <-dropped; err != nil {
@@ -142,7 +145,7 @@ func TestPauseDuringAttachIsKept(t *testing.T) {
 	}
 }
 
-// TestResumeDuringAttachIsKept covers a resume that lands after an attach has read an earlier pause but before it applies it.
+// TestResumeDuringAttachIsKept covers a resume sent after an attach has read an earlier pause but before it applies it.
 func TestResumeDuringAttachIsKept(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -169,6 +172,8 @@ func TestResumeDuringAttachIsKept(t *testing.T) {
 	waitParked(t, "(*Service).pausedByIntent(", nil)
 	run := service.run(job.ID)
 	run.mu.Lock()
+	release := sync.OnceFunc(run.mu.Unlock)
+	defer release()
 	service.intentsMu.Unlock()
 	waitParked(t, "(*Service).startRun(", nil)
 	resumed := make(chan error, 1)
@@ -176,8 +181,27 @@ func TestResumeDuringAttachIsKept(t *testing.T) {
 		_, err := service.Resume(ctx, job.ID)
 		resumed <- err
 	}()
-	waitParked(t, "(*Service).Resume(", resumed)
-	run.mu.Unlock()
+	// The resume must wait for the attach itself, not race it for the run's lock.
+	waitParked(t, "(*Service).lockJob(", resumed)
+	if len(resumed) != 0 {
+		t.Fatal("the resume finished while the attach was in flight")
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := service.Resume(stopped, job.ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a resume with an ended request kept waiting or ran: %v", err)
+	}
+	other, err := service.Add(ctx, AddInput{Magnet: "magnet:?xt=urn:btih:" + strings.Repeat("3d", 20), Source: "magnet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Pause(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Resume(ctx, other.ID); err != nil {
+		t.Fatalf("a resume waited for another torrent's attach: %v", err)
+	}
+	release()
 	<-attached
 	if err := <-resumed; err != nil {
 		t.Fatalf("cannot resume: %v", err)
@@ -190,9 +214,9 @@ func TestResumeDuringAttachIsKept(t *testing.T) {
 	}
 }
 
-// waitParked waits until a goroutine blocks on a mutex directly inside fn, or until done is ready.
+// waitParked waits until a goroutine blocks on a mutex or select directly inside fn, or until done is ready.
 func waitParked(t *testing.T, fn string, done chan error) {
-	pattern := regexp.MustCompile(`\(\*Mutex\)\.Lock\(.*\)\n\t.*\n.*` + regexp.QuoteMeta(fn))
+	pattern := regexp.MustCompile(`(\(\*Mutex\)\.Lock\(.*\)\n\t.*|\[select.*\]:)\n.*` + regexp.QuoteMeta(fn))
 	buf := make([]byte, 1<<20)
 	for deadline := time.Now().Add(10 * time.Second); !pattern.Match(buf[:runtime.Stack(buf, true)]); runtime.Gosched() {
 		if len(done) != 0 {

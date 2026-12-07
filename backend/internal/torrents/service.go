@@ -70,8 +70,9 @@ type Service struct {
 
 	runsMu sync.Mutex
 	runs   map[string]*jobRun
-	// attachMu serializes attaches with API calls that drop or resume runs, so none misses an attach in flight.
-	attachMu sync.Mutex
+	// jobLocks holds a channel per job whose attach, resume or drop is in flight; it closes when that work ends.
+	jobLocksMu sync.Mutex
+	jobLocks   map[string]chan struct{}
 
 	intentsMu sync.Mutex
 	intents   map[string]jobIntent
@@ -115,6 +116,7 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	service := &Service{
 		pool: pool, directory: directory, root: root, testing: options.Testing, onImportReady: options.OnImportReady,
 		runs: make(map[string]*jobRun), intents: make(map[string]jobIntent), wake: make(chan struct{}, 1),
+		jobLocks:        make(map[string]chan struct{}),
 		processCancels:  make(map[string]context.CancelFunc),
 		downloadLimiter: rate.NewLimiter(rate.Inf, 1<<20), uploadLimiter: rate.NewLimiter(rate.Inf, 1<<20),
 		httpClient: boundedHTTPClient(), results: newResultCache(),
@@ -541,6 +543,31 @@ func ratioOf(uploaded, downloaded int64) float64 {
 	return value
 }
 
+// lockJob serializes work on one job and gives up when ctx ends; the returned func releases it.
+func (s *Service) lockJob(ctx context.Context, id string) (func(), error) {
+	for {
+		s.jobLocksMu.Lock()
+		busy, held := s.jobLocks[id]
+		if !held {
+			done := make(chan struct{})
+			s.jobLocks[id] = done
+			s.jobLocksMu.Unlock()
+			return func() {
+				s.jobLocksMu.Lock()
+				delete(s.jobLocks, id)
+				s.jobLocksMu.Unlock()
+				close(done)
+			}, nil
+		}
+		s.jobLocksMu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // markPauseIntent records a pause before any status write so a concurrently attached torrent cannot miss it.
 func (s *Service) markPauseIntent(id string, paused bool) {
 	s.intentsMu.Lock()
@@ -640,8 +667,11 @@ func (s *Service) pauseRun(ctx context.Context, run *jobRun) bool {
 
 func (s *Service) Resume(ctx context.Context, id string) (Job, error) {
 	// An attach in flight may already have read a pause, so the resume waits for it and acts on the attached run.
-	s.attachMu.Lock()
-	defer s.attachMu.Unlock()
+	unlock, err := s.lockJob(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	defer unlock()
 	job, err := s.jobByID(ctx, s.pool, id)
 	if err != nil {
 		return Job{}, err
@@ -751,8 +781,11 @@ func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
 	if job.Status == statusCancelled {
 		return Job{}, ErrConflict
 	}
-	s.attachMu.Lock()
-	defer s.attachMu.Unlock()
+	unlock, err := s.lockJob(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	defer unlock()
 	if run := s.run(id); run != nil {
 		s.detachRun(run)
 	}
@@ -796,8 +829,11 @@ func (s *Service) Delete(ctx context.Context, id string, removeFiles bool) (bool
 	if err != nil {
 		return false, err
 	}
-	s.attachMu.Lock()
-	defer s.attachMu.Unlock()
+	unlock, err := s.lockJob(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	if run := s.run(id); run != nil {
 		s.detachRun(run)
 	}
