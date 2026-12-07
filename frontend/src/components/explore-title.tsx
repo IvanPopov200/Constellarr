@@ -67,7 +67,9 @@ function Acquire({ kind, title, card, permissions, onUpdated }: { kind: 'movie' 
       })
       const base = libraryHref(kind, added.libraryId ?? '') || (kind === 'movie' ? '#movies' : '#tv-shows')
       const href = mode === 'pick' && added.libraryId ? `${base}&releases=1` : base
-      const message = mode === 'search' ? `Added ${title}; Constellarr is searching for a release.` : mode === 'pick' ? `Added ${title}. Choose a release.` : `Added ${title}.`
+      // Future episodes have nothing to search for yet; automation picks them up as they air.
+      const searching = choice.value === 'future' ? `Added ${title}; Constellarr will search as new episodes air.` : `Added ${title}; Constellarr is searching for a release.`
+      const message = mode === 'search' ? searching : mode === 'pick' ? `Added ${title}. Choose a release.` : `Added ${title}.`
       const here = exploreTitleOf(window.location.hash)
       // Someone who moved on while the add ran stays where they are and can open the title from the toast.
       if (here?.kind !== kind || here.tmdbId !== card.tmdbId) {
