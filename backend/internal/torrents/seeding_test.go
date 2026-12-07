@@ -105,6 +105,56 @@ func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
 	}
 }
 
+// TestPauseWaitsForTheEngineStep keeps a step that read the run unpaused from restarting seeding after a pause.
+func TestPauseWaitsForTheEngineStep(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"private.mkv": "private bytes"}
+	torrentBytes, pieces, hash := processingTorrent(t, files)
+	job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: sourceFile, Private: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedPayload(t, service, job.ID, hash, pieces, files)
+	service.Start(ctx)
+	t.Cleanup(service.Close)
+	waitUntil(t, 10*time.Second, "the private torrent to seed", func() bool {
+		return loadJob(t, service, job.ID).Status == statusSeeding
+	})
+
+	// Hold the step as advance does after reading the run unpaused, then let the pause race the rest of it.
+	run := service.run(job.ID)
+	run.step.Lock()
+	paused := make(chan error, 1)
+	go func() {
+		_, err := service.Pause(ctx, job.ID)
+		paused <- err
+	}()
+	select {
+	case err := <-paused:
+		paused <- err
+	case <-time.After(200 * time.Millisecond):
+	}
+	err = service.finishDownload(ctx, run, time.Now(), run.uploaded(run.tor))
+	run.step.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-paused; err != nil {
+		t.Fatal(err)
+	}
+	run.mu.Lock()
+	seedingAt := run.seedingAt
+	run.mu.Unlock()
+	if current := loadJob(t, service, job.ID); current.Status != statusPaused || !seedingAt.IsZero() {
+		t.Fatalf("the engine step restarted seeding after a pause: %s, seeding since %v", current.Status, seedingAt)
+	}
+}
+
 func TestSeedingNeverHoldsDownloadSlots(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

@@ -648,8 +648,14 @@ func (s *Service) Pause(ctx context.Context, id string) (Job, error) {
 	return job, nil
 }
 
-// pauseRun pauses an attached run; a cancellation that won the race is never overwritten.
+// pauseRun pauses an attached run once its in-flight engine step ends, so the step cannot start seeding again.
+// A cancellation that won the race, or a run the engine dropped meanwhile, is never overwritten.
 func (s *Service) pauseRun(ctx context.Context, run *jobRun) bool {
+	run.step.Lock()
+	defer run.step.Unlock()
+	if s.run(run.job.ID) != run {
+		return false
+	}
 	run.mu.Lock()
 	if run.cancelled {
 		run.mu.Unlock()
