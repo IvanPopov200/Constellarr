@@ -83,6 +83,9 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
             In the <code>.env</code> next to your <code>compose.yaml</code>, set this line (add it if it isn’t there):
           </p>
           <CopyBlock value={`CONSTELLARR_VERSION=${latest.version}`} label="Copy line" />
+          <p className="text-muted-foreground">
+            A <code>CONSTELLARR_VERSION</code> exported in your shell overrides <code>.env</code>, so unset it first.
+          </p>
         </li>
         <li className="space-y-2">
           <p>In the same folder, run:</p>

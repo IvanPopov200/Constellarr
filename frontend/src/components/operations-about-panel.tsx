@@ -8,6 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import { operationsApi, repositoryUrl, type About } from '@/lib/operations-api'
+import { copyText } from '@/lib/clipboard'
 
 function uptime(seconds: number) {
   const days = Math.floor(seconds / 86400)
@@ -67,10 +68,10 @@ export function AboutPanel() {
   async function copy() {
     const text = sections.map(([title, rows]) => [`## ${title}`, ...rows.map(([label, value]) => `${label}: ${value}`)].join('\n')).join('\n\n')
     try {
-      await navigator.clipboard.writeText(text)
+      await copyText(text)
       toast('Diagnostics copied', { tone: 'success' })
     } catch {
-      // Browsers only offer the clipboard on HTTPS or localhost, so plain-HTTP installs copy by hand.
+      // Some browsers block every way of copying, so the text is shown to copy by hand.
       setManualCopy(text)
     }
   }

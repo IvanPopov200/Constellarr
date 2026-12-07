@@ -20,6 +20,7 @@ import { errorMessage } from '@/lib/api'
 import { accessPermissions, authApi, permissionGroup, permissionLabel, type ApiToken } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge } from '@/lib/format'
+import { copyText } from '@/lib/clipboard'
 
 function ChangePassword() {
   const { logout } = useAuth()
@@ -156,7 +157,7 @@ function TokenSecretDialog({ secret, onClose }: { secret: string; onClose: () =>
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(secret)
+      await copyText(secret)
       setCopied(true)
       toast('Token copied', { tone: 'success' })
     } catch {

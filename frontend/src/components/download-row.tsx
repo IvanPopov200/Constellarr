@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton, Spinner } from '@/components/ui/feedback'
 import { ProgressBar } from '@/components/ui/progress'
 import { toast } from '@/components/ui/toast'
+import { copyText } from '@/lib/clipboard'
 
 // A titled run of transfer rows separated by hairlines; no card, so the rows sit directly on the page.
 export function QueueSection({ title, count, aside, children }: { title: string; count?: number; aside?: ReactNode; children: ReactNode }) {
@@ -75,17 +76,14 @@ export function RowAction({ label, icon: Icon, busy, tone, labelled, disabled, c
 // Copies a release name or hash; the icon turns into a check for a moment.
 export function CopyButton({ value, label, showLabel }: { value: string; label: string; showLabel?: boolean }) {
   const [copied, setCopied] = useState(false)
-  // navigator.clipboard is missing outside HTTPS and localhost, so the call itself can throw.
   const copy = () =>
-    void Promise.resolve()
-      .then(() => navigator.clipboard.writeText(value))
-      .then(
-        () => {
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1500)
-        },
-        () => toast('This browser only allows copying over HTTPS or on localhost. Select the text and copy it instead.', { tone: 'error' }),
-      )
+    void copyText(value).then(
+      () => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1500)
+      },
+      () => toast('This browser blocked copying. Select the text and copy it instead.', { tone: 'error' }),
+    )
   const Icon = copied ? CheckIcon : CopyIcon
   return (
     <Button type="button" variant="ghost" size={showLabel ? 'xs' : 'icon-xs'} aria-label={showLabel ? undefined : copied ? 'Copied' : label} className="-my-0.5 shrink-0 pointer-coarse:h-9" onClick={copy}>
