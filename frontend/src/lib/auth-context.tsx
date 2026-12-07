@@ -118,6 +118,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [clearSession])
 
+  useEffect(() => {
+    // The event stream dispatches this when the account's roles or permissions change.
+    const onAccount = () => void refresh().catch(() => undefined)
+    window.addEventListener('constellarr:account', onAccount)
+    return () => window.removeEventListener('constellarr:account', onAccount)
+  }, [refresh])
+
   const retry = useCallback(() => {
     setState(current => ({ ...current, status: 'loading', error: '' }))
     setAttempt(value => value + 1)

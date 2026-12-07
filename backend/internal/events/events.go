@@ -17,6 +17,9 @@ const (
 	Alerts    = "alerts"
 	Progress  = "progress"
 	Resync    = "resync"
+	// Account and SignedOut are written by each stream itself when its credential's recheck finds a change.
+	Account   = "account"
+	SignedOut = "signed-out"
 
 	buffer           = 64
 	progressInterval = time.Second

@@ -160,6 +160,8 @@ Each event names a topic and carries only ids, never titles, paths, or secrets:
 | `alerts` | `{"id"}` of the alert transition | `monitoring.read` |
 | `progress` | `{"topic", "id", "state", "percent", "bytesPerSecond", "remainingSeconds"}` | `downloads.read` |
 | `resync` | `{}` | — |
+| `account` | `{}` | — |
+| `signed-out` | `{}` | — |
 
 An event is a hint to refetch that list or item. Services publish one after every state
 change they store, and any successful API write publishes its own topic and item, so a
@@ -168,9 +170,11 @@ change made from one client reaches the others. Active Usenet and torrent transf
 second ends and is dropped once the transfer changes state.
 
 A connection receives only the topics its account or token may read. It rechecks its
-credential every 5 seconds, picking up permission changes and closing once the session or
-token is revoked, deactivated, or expired. A recheck that cannot read the credential keeps
-the stream open with its last permissions. Each connection has a 64-event buffer; a client
+credential every 5 seconds. When the account's roles or effective permissions changed,
+granted or removed, it sends `account` and filters later events by the new permissions;
+clients should read `GET /api/v1/auth/me` again. Once the session or token is revoked,
+deactivated, or expired, it sends a final `signed-out` and closes. A recheck that cannot
+read the credential keeps the stream open with its last permissions. Each connection has a 64-event buffer; a client
 that falls behind gets a single `resync` and should refetch everything it shows. Streams
 close when the server shuts down or a restore begins, and clients reconnect.
 

@@ -206,24 +206,79 @@ func TestEventStreamFiltersTopicsAndClosesOnRevocation(t *testing.T) {
 	if response := env.call(t, http.MethodDelete, "/api/v1/auth/devices/current", "", phone); response.StatusCode >= 300 {
 		t.Fatalf("device sign-out = %d", response.StatusCode)
 	}
-	// Each stream may still hold events sent before the revocation, then must close.
+	// Each stream may still hold events sent before the revocation, then must say so and close.
 	for _, revoked := range []<-chan streamEvent{limited, devices} {
-		for timeout := time.After(5 * time.Second); revoked != nil; {
-			select {
-			case _, open := <-revoked:
-				if !open {
-					revoked = nil
-				}
-			case <-timeout:
-				t.Fatal("a stream stayed open after its credential was revoked")
-			}
-		}
+		signedOut(t, revoked)
 	}
 	events.Publish(events.Movies, "after-revoke")
 	next(t, admin, about(events.Movies, "after-revoke"))
 }
 
 // A recheck that cannot read the credential keeps the stream open instead of signing the client out.
+// signedOut waits for the stream's final signed-out event and its close.
+func signedOut(t *testing.T, received <-chan streamEvent) {
+	t.Helper()
+	last := ""
+	for timeout := time.After(5 * time.Second); ; {
+		select {
+		case event, open := <-received:
+			if !open {
+				if last != events.SignedOut {
+					t.Fatalf("the stream closed after %q, not %q", last, events.SignedOut)
+				}
+				return
+			}
+			last = event.topic
+		case <-timeout:
+			t.Fatal("a stream stayed open after its credential was revoked")
+		}
+	}
+}
+
+// Role changes reach an open stream as account events, and disabling the account ends it with signed-out.
+func TestEventStreamReportsAccountChanges(t *testing.T) {
+	env := newEventEnv(t)
+	*api.Recheck = 50 * time.Millisecond
+	t.Cleanup(func() { *api.Recheck = 5 * time.Second })
+	response := env.call(t, http.MethodPost, "/api/v1/users", `{"name":"viewer","password":"viewer lantern 42","roles":["viewer"]}`, nil)
+	var user struct {
+		ID string `json:"id"`
+	}
+	if raw, _ := io.ReadAll(response.Body); response.StatusCode != http.StatusCreated || json.Unmarshal(raw, &user) != nil {
+		t.Fatalf("create user = %d %s", response.StatusCode, raw)
+	}
+	var device struct {
+		Token string `json:"token"`
+	}
+	response = env.call(t, http.MethodPost, "/api/v1/auth/devices", `{"name":"viewer","password":"viewer lantern 42","method":"local","device":"Phone"}`, http.Header{})
+	if raw, _ := io.ReadAll(response.Body); response.StatusCode != http.StatusOK || json.Unmarshal(raw, &device) != nil {
+		t.Fatalf("device sign-in = %d %s", response.StatusCode, raw)
+	}
+	received := env.stream(t, http.Header{"Authorization": {"Bearer " + device.Token}})
+	first := func() streamEvent { return next(t, received, func(streamEvent) bool { return true }) }
+	setUser := func(body string) {
+		if response := env.call(t, http.MethodPut, "/api/v1/users/"+user.ID, body, nil); response.StatusCode != http.StatusOK {
+			t.Fatalf("update user %s = %d", body, response.StatusCode)
+		}
+	}
+
+	setUser(`{"roles":["requester"]}`)
+	if event := first(); event.topic != events.Account {
+		t.Fatalf("after losing downloads.read the stream sent %s first", event.topic)
+	}
+	events.Publish(events.Downloads, "hidden")
+	events.Publish(events.Requests, "shown")
+	if event := first(); event.topic != events.Requests || event.data["id"] != "shown" {
+		t.Fatalf("after the account event the stream sent %s %v", event.topic, event.data)
+	}
+	setUser(`{"roles":["requester","viewer"]}`)
+	if event := first(); event.topic != events.Account {
+		t.Fatalf("after a new grant the stream sent %s first", event.topic)
+	}
+	setUser(`{"active":false}`)
+	signedOut(t, received)
+}
+
 func TestEventStreamSurvivesAFailedCredentialLookup(t *testing.T) {
 	env := newEventEnv(t)
 	*api.Recheck = 20 * time.Millisecond

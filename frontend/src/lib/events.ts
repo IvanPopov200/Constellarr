@@ -25,6 +25,12 @@ function connect() {
     // A refused stream is not retried by the browser; polling covers for it until the next attempt.
     if (stream.readyState === EventSource.CLOSED && source === stream) retry = setTimeout(connect, 30_000)
   }
+  // Account changes belong to the auth provider, whichever page holds the stream open.
+  stream.addEventListener('account', () => window.dispatchEvent(new Event('constellarr:account')))
+  stream.addEventListener('signed-out', () => {
+    stream.close()
+    window.dispatchEvent(new Event('constellarr:unauthorized'))
+  })
   for (const topic of topics) {
     stream.addEventListener(topic, (event) => {
       const data = JSON.parse((event as MessageEvent<string>).data) as StreamData

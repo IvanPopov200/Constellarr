@@ -55,11 +55,13 @@ func registerEvents(mux *http.ServeMux, authenticate func(*http.Request) (auth.P
 			case <-check.C:
 				current, err := authenticate(r)
 				if errors.Is(err, auth.ErrUnauthenticated) {
+					write("event: %s\ndata: {}\n\n", events.SignedOut)
 					return
 				}
 				// A lookup that could not run says nothing about the credential, so the stream keeps its last permissions.
-				if err == nil {
+				if err == nil && (!slices.Equal(current.Permissions, principal.Permissions) || !slices.Equal(current.Roles, principal.Roles)) {
 					principal = current
+					ok = write("event: %s\ndata: {}\n\n", events.Account)
 				}
 			case <-client.Behind:
 				for len(client.Events) > 0 {

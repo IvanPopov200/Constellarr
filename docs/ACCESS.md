@@ -165,6 +165,11 @@ with the bearer token. Changing or resetting the password revokes every device
 token, as disabling or deleting the account revokes every token. A manually
 created API token still works in the app's token field.
 
+An open `GET /api/v1/events` stream sends `account` when a recheck finds the
+account's roles or permissions changed, granted or removed, and a final
+`signed-out` before it closes for a revoked token or disabled account (see
+[Operations](OPERATIONS.md#client-event-stream)).
+
 `GET /api/v1/home/jellyfin` returns the signed-in account's Jellyfin
 **Continue watching** and **Next up** rows as `{continueWatching, nextUp}`,
 read with the server's Jellyfin API key for the account's linked Jellyfin
