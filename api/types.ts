@@ -1964,6 +1964,7 @@ export type OperationsUpdatesView = {
     channel: string;
     currentVersion: string;
     install: string;
+    arch: string;
     latest?: OperationsRelease;
     updateAvailable: boolean;
     manualSteps?: OperationsRelease[];
