@@ -214,7 +214,6 @@ func TestEventStreamFiltersTopicsAndClosesOnRevocation(t *testing.T) {
 	next(t, admin, about(events.Movies, "after-revoke"))
 }
 
-// A recheck that cannot read the credential keeps the stream open instead of signing the client out.
 // signedOut waits for the stream's final signed-out event and its close.
 func signedOut(t *testing.T, received <-chan streamEvent) {
 	t.Helper()
@@ -279,6 +278,7 @@ func TestEventStreamReportsAccountChanges(t *testing.T) {
 	signedOut(t, received)
 }
 
+// A recheck that cannot read the credential keeps the stream open instead of signing the client out.
 func TestEventStreamSurvivesAFailedCredentialLookup(t *testing.T) {
 	env := newEventEnv(t)
 	*api.Recheck = 20 * time.Millisecond
