@@ -71,7 +71,7 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Permissions: perms,
 	}
 	view.Card.IMDbID = details.IMDbID
-	s.exploreState(ctx, actor)(&view.Card)
+	s.titleState(ctx, actor, &view.Card)
 	for _, logo := range details.Images.Logos {
 		if strings.HasSuffix(logo.FilePath, ".png") && (logo.Language == "en" || logo.Language == "") {
 			view.Logo = metadata.TMDBImageLink("w500", logo.FilePath)

@@ -326,8 +326,29 @@ func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permis
 	}
 	// Caching the reverse lookup lets other pages match this title right away.
 	_, _ = client.Find(ctx, card.IMDbID)
-	s.exploreState(ctx, actor)(&card)
+	s.titleState(ctx, actor, &card)
 	return card, nil
+}
+
+// titleState marks one card whose IMDb ID is known, looking up only that title instead of scanning the libraries.
+func (s *Service) titleState(ctx context.Context, actor string, card *ExploreCard) {
+	if card.IMDbID == "" {
+		return
+	}
+	if card.MediaType == MediaMovie {
+		if found, err := s.movies.Store.FindIMDb(ctx, card.IMDbID); err == nil {
+			if movie, err := s.movies.Get(ctx, found.ID); err == nil {
+				card.LibraryID, card.LibraryStatus, card.Progress = movie.ID, movie.Status, movie.Progress
+			}
+		}
+	} else if found, err := s.tv.Store.FindIMDb(ctx, card.IMDbID); err == nil {
+		if series, err := s.tv.Get(ctx, found.ID); err == nil {
+			card.LibraryID, card.LibraryStatus = series.ID, series.Status
+		}
+	}
+	_ = s.pool.QueryRow(ctx, `SELECT id, status FROM discovery_requests
+		WHERE user_id = ?1 AND media_type = ?2 AND provider_id = ?3 AND status IN ('pending', 'approving', 'approved')`,
+		actor, card.MediaType, card.IMDbID).Scan(&card.RequestID, &card.RequestStatus)
 }
 
 // RefreshExplore renews cached lists for every region viewed since startup, resolves their IMDb IDs, and matches unmatched library titles.
