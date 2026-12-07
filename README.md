@@ -438,9 +438,13 @@ built application. Dependency notices are in `THIRD_PARTY_NOTICES.md`.
 ```text
 frontend/         React, TypeScript, Vite, shadcn/ui, Tailwind
 backend/          Go API, queue, migrations, indexer, Usenet, media processing
+api/              Generated TypeScript types for the API's JSON bodies
 scripts/          Local environment setup and development runner
 compose.yaml      Single-container Constellarr distribution
 ```
+
+[API types](docs/API-TYPES.md) describes the generated request and response types that
+the web and phone apps check against, and how the phone app pulls them for a release.
 
 `GET /api/v1/health` reports SQLite readiness; `GET /healthz` reports process
 liveness. `GET` and `PUT /api/v1/settings` read and save the indexer and news server lists;
