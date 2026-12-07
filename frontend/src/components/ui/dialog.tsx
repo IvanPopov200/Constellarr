@@ -62,7 +62,10 @@ function DialogShell({
         <Dialog.Content
           onCloseAutoFocus={(event) => {
             event.preventDefault()
-            returnTarget(opener.element)?.focus({ preventScroll: true })
+            const target = returnTarget(opener.element)
+            target?.focus({ preventScroll: true })
+            // A replacement for a remounted opener can sit far from where the list was scrolled.
+            if (target !== opener.element) target?.scrollIntoView({ block: "nearest" })
           }}
           className={cn(
             "fixed z-50 flex flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-overlay outline-none motion-reduce:animate-none",
