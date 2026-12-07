@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { cardKey, useExploreCards } from '@/components/explore-card'
 import { ExploreTitle } from '@/components/explore-title'
 import { Rail, RailSkeleton } from '@/components/home-rails'
@@ -19,8 +19,8 @@ function browserRegion() {
   }
 }
 
-// Scroll positions by Explore history entry; they outlive the page, so Back from a library page returns to the same place.
-const scrolls = new Map<string, number>()
+// Page and rail scroll positions by Explore history entry; they outlive the page, so Back from a library page returns to the same place.
+const positions = new Map<string, { y: number; rails: Record<string, number> }>()
 
 function entryKey() {
   const state = window.history.state as { explore?: string } | null
@@ -42,14 +42,28 @@ export function ExplorePage() {
   const [region] = useState(browserRegion)
   const live = useLive(`explore-${region}`, (signal) => discoveryApi.explore(region, signal), 60_000)
   const ready = live.data !== null
-  // The list's position is restored once its rows have rendered, and only recorded from then on.
+  const list = useRef<HTMLDivElement>(null)
+  // The list's positions are restored once its rows have rendered, and only recorded from then on.
   useLayoutEffect(() => {
-    if (showing || !ready) return
+    const node = list.current
+    if (showing || !ready || !node) return
     const key = entryKey()
-    window.scrollTo(0, scrolls.get(key) ?? window.scrollY)
-    const remember = () => scrolls.set(key, window.scrollY)
-    window.addEventListener('scroll', remember, { passive: true })
-    return () => window.removeEventListener('scroll', remember)
+    const saved = positions.get(key) ?? { y: window.scrollY, rails: {} }
+    positions.set(key, saved)
+    for (const section of node.querySelectorAll('section[aria-label]')) {
+      const left = saved.rails[section.getAttribute('aria-label') ?? '']
+      const rail = section.querySelector('.overflow-x-auto')
+      if (rail && left !== undefined) rail.scrollLeft = left
+    }
+    window.scrollTo(0, saved.y)
+    // Rail scrolls do not bubble, so they are caught on the way down; the page's own scroll targets the document.
+    const remember = (event: Event) => {
+      const label = event.target instanceof HTMLElement && node.contains(event.target) ? event.target.closest('section')?.getAttribute('aria-label') : null
+      if (label) saved.rails[label] = (event.target as HTMLElement).scrollLeft
+      else if (event.target === document) saved.y = window.scrollY
+    }
+    document.addEventListener('scroll', remember, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', remember, { capture: true })
   }, [showing, ready])
   const permissions = live.data?.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false }
   const replaceCard = (updated: ExploreCard) =>
@@ -90,7 +104,7 @@ export function ExplorePage() {
   return (
     <>
       {title && <ExploreTitle key={`${title.kind}-${title.tmdbId}`} kind={title.kind} tmdbId={title.tmdbId} onUpdated={replaceCard} />}
-      <div hidden={showing} className="flex flex-col gap-8">
+      <div ref={list} hidden={showing} className="flex flex-col gap-8">
         <PageHeader title="Explore" description="What’s trending, popular, and top on streaming services, plus upcoming releases. Add or request a title and Constellarr downloads it for you." />
         {live.error && live.data && <ErrorNote onRetry={live.reload}>{live.error}</ErrorNote>}
         {content}

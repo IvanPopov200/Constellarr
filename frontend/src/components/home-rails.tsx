@@ -66,16 +66,15 @@ export function Rail({ title, description, action, count, children }: { title: s
         className="items-center"
         action={
           <>
-            {(edges.start || edges.end) && (
-              <div className="hidden items-center sm:flex">
-                <Button variant="ghost" size="icon-sm" aria-label={`Scroll ${title} back`} disabled={!edges.start} onClick={() => page(-1)}>
-                  <ChevronLeftIcon />
-                </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={`Scroll ${title} forward`} disabled={!edges.end} onClick={() => page(1)}>
-                  <ChevronRightIcon />
-                </Button>
-              </div>
-            )}
+            {/* The arrows keep their space while hidden so the header height never shifts the page. */}
+            <div className={cn('hidden items-center sm:flex', !edges.start && !edges.end && 'invisible')}>
+              <Button variant="ghost" size="icon-sm" aria-label={`Scroll ${title} back`} disabled={!edges.start} onClick={() => page(-1)}>
+                <ChevronLeftIcon />
+              </Button>
+              <Button variant="ghost" size="icon-sm" aria-label={`Scroll ${title} forward`} disabled={!edges.end} onClick={() => page(1)}>
+                <ChevronRightIcon />
+              </Button>
+            </div>
             {action}
           </>
         }
