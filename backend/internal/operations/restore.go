@@ -95,6 +95,13 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 		return RestoreResult{}, ConflictError("another restore is already running")
 	}
 	defer s.maintenance.Store(false)
+	// Jobs drain before the backup and collector locks are taken, since the backup and health jobs wait on them.
+	drainCtx, cancelDrain := context.WithTimeout(ctx, quiesceTimeout)
+	err = s.drainJobs(drainCtx)
+	cancelDrain()
+	if err != nil {
+		return RestoreResult{}, errors.New("operations: running jobs did not stop: " + err.Error())
+	}
 	s.backupMu.Lock()
 	defer s.backupMu.Unlock()
 	s.collectMu.Lock()

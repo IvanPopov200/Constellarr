@@ -101,19 +101,51 @@ func (s *Service) RunJob(name string) error {
 	}
 	s.jobsMu.Lock()
 	defer s.jobsMu.Unlock()
+	if s.maintenance.Load() {
+		return ConflictError("a restore is running; run jobs after it finishes")
+	}
 	if s.running[name] > 0 {
 		return ConflictError(job.Title + " is already running")
 	}
+	if s.manualJobs == 0 {
+		s.jobsIdle = make(chan struct{})
+		s.jobsCtx, s.stopJobs = context.WithCancel(s.runCtx)
+	}
+	s.manualJobs++
 	s.running[name]++
+	ctx := s.jobsCtx
 	s.workers.Go(func() {
 		defer func() {
 			s.jobsMu.Lock()
 			s.running[name]--
+			if s.manualJobs--; s.manualJobs == 0 {
+				s.stopJobs()
+				close(s.jobsIdle)
+			}
 			s.jobsMu.Unlock()
 		}()
-		_ = s.track(name, "manual", func() error { return job.Run(s.runCtx) })
+		_ = s.track(name, "manual", func() error { return job.Run(ctx) })
 	})
 	return nil
+}
+
+// drainJobs cancels what running jobs have not committed and waits for them up to ctx; maintenance already stops new ones.
+func (s *Service) drainJobs(ctx context.Context) error {
+	s.jobsMu.Lock()
+	active, idle := s.manualJobs > 0, s.jobsIdle
+	if active {
+		s.stopJobs()
+	}
+	s.jobsMu.Unlock()
+	if !active {
+		return nil
+	}
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Service) jobViews(ctx context.Context) ([]jobView, error) {
