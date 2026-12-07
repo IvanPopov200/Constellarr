@@ -26,6 +26,7 @@ import {
   type DownloadPolicySnapshot,
   type DownloadWindow,
   type DownloadWindowAction,
+  type Filled,
 } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -68,7 +69,7 @@ const unlimited: DownloadLimit = { mode: 'unlimited', value: 0 }
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/
 
 // The editor's copy always holds lists; cloneConfig fills in any the server sent as null.
-type Window = Omit<DownloadWindow, 'days'> & { days: number[] }
+type Window = Filled<DownloadWindow, 'days'>
 type Draft = Omit<DownloadPolicyConfig, 'windows'> & { windows: Window[] }
 
 type LimitFields = { speedMib: number | null; percent: number | null }

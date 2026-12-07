@@ -1,10 +1,10 @@
 import type * as Types from '@api/types'
-import { request, type Job, type RequestOptions } from '@/lib/api'
+import { request, type Filled, type Job, type RequestOptions } from '@/lib/api'
 
 const basePath = '/api/v1'
 
 export type RootFolder = Types.MusicRootFolder
-export type QualityProfile = Omit<Types.MusicQualityProfile, 'formats'> & { formats: string[] }
+export type QualityProfile = Filled<Types.MusicQualityProfile, 'formats'>
 // The client fills in the lists the server may send as null.
 export type MusicConfig = Omit<Types.MusicConfig, 'rootFolders' | 'qualityProfiles'> & { rootFolders: RootFolder[]; qualityProfiles: QualityProfile[] }
 export type TrackFile = Types.MusicTrackFile
@@ -20,7 +20,7 @@ export type ArtistResult = Types.MusicArtistResult
 export type AlbumResult = Types.MusicAlbumResult
 export type DiscoverResult = Types.MusicDiscoverResult
 export type MusicSyncResult = Types.MusicSyncResult
-export type RenameResult = Omit<Types.MusicRenameResult, 'files'> & { files: Types.MusicRenameFile[] }
+export type RenameResult = Filled<Types.MusicRenameResult, 'files'>
 export type MusicConnectionTests = Types.MusicConnectionTests
 export type AddArtistInput = Types.MusicAddArtistInput
 export type AddAlbumInput = Types.MusicAddAlbumInput

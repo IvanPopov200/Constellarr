@@ -1,4 +1,4 @@
-import { ApiError, type ErrorBody } from '@/lib/api'
+import { ApiError, type ErrorBody, type Filled } from '@/lib/api'
 import type * as Types from '@api/types'
 
 // Client for the /api/v1 auth, user, role, permission, token, and audit endpoints.
@@ -9,8 +9,8 @@ export class ForbiddenError extends ApiError {}
 export class ContractError extends ApiError {}
 
 // The decoders below fill absent lists, so decoded values always carry arrays.
-export type AuthUser = Omit<Types.AuthUser, 'roles' | 'permissions'> & { roles: string[]; permissions: string[] }
-export type JellyfinSync = Omit<Types.AuthJellyfinStatus, 'notes'> & { notes: string[] }
+export type AuthUser = Filled<Types.AuthUser, 'roles' | 'permissions'>
+export type JellyfinSync = Filled<Types.AuthJellyfinStatus, 'notes'>
 
 export type Session = { user: AuthUser; permissions: string[] }
 
@@ -28,11 +28,11 @@ export type PasswordChangeInput = { currentPassword: string; newPassword: string
 export type UserCreateInput = { name: string; password: string; active: boolean; roles: string[] }
 export type UserUpdateInput = { name?: string; active?: boolean; roles?: string[] }
 
-export type Role = Omit<Types.AuthRole, 'permissions'> & { permissions: string[] }
+export type Role = Filled<Types.AuthRole, 'permissions'>
 
 export type RoleInput = { name: string; permissions: string[] }
 
-export type ApiToken = Omit<Types.AuthToken, 'permissions'> & { permissions: string[] }
+export type ApiToken = Filled<Types.AuthToken, 'permissions'>
 
 export type Pairing = { code: string; expiresAt: string }
 

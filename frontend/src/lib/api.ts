@@ -28,6 +28,9 @@ export type DownloadPolicySnapshot = Types.TransferpolicySnapshot
 export type DownloadStorageSettings = Types.DownloadsStorageSettings
 export type DownloadStorage = Types.DownloadsStorage
 
+// Lists the contract types as nullable but that a caller fills in, so code past that point works with arrays.
+export type Filled<T, K extends keyof T> = Omit<T, K> & { [P in K]-?: NonNullable<T[P]> }
+
 export type JobStatus = Job['status']
 
 // Every unfinished job comes back on each call; finished history arrives a page at a time, latest finished first, before the `before` job.
