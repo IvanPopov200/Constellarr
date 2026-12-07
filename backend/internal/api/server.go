@@ -25,7 +25,7 @@ type Services struct {
 	Modules   []Module
 	Guard     func(http.Handler) http.Handler
 	// Authenticate re-checks a request's credential so an open event stream ends once it is revoked.
-	Authenticate func(*http.Request) (auth.Principal, bool)
+	Authenticate func(*http.Request) (auth.Principal, error)
 }
 
 type Module interface {

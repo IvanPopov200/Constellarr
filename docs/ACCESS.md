@@ -127,6 +127,11 @@ edited, or deleted, and a role still assigned to users cannot be deleted.
 - Sign-in returns 400 for bad credentials, 401 for a missing or invalid session
   on protected routes, 403 for a missing permission or a bearer token on an
   account-credential route, and 429 with `Retry-After` after 8 failed attempts.
+- 401 always means the credential was rejected: unknown, revoked, or expired, or
+  its account is disabled. When the session or token cannot be looked up, for
+  example while the database is locked, protected routes answer 503 with a
+  generic message instead, so clients keep the credential and retry. Public
+  routes treat such a request as signed out.
 - Rate limits are tracked per account name and per client address in two bounded
   maps. At capacity the limiter drops expired entries first and then the newest
   entry, so rotating usernames or addresses cannot flush an existing block or

@@ -223,6 +223,24 @@ func TestEventStreamFiltersTopicsAndClosesOnRevocation(t *testing.T) {
 	next(t, admin, about(events.Movies, "after-revoke"))
 }
 
+// A recheck that cannot read the credential keeps the stream open instead of signing the client out.
+func TestEventStreamSurvivesAFailedCredentialLookup(t *testing.T) {
+	env := newEventEnv(t)
+	*api.Recheck = 20 * time.Millisecond
+	t.Cleanup(func() { *api.Recheck = 5 * time.Second })
+	received := env.stream(t, nil)
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `ALTER TABLE auth_sessions RENAME TO broken_sessions`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := env.pool.Exec(ctx, `ALTER TABLE broken_sessions RENAME TO auth_sessions`); err != nil {
+		t.Fatal(err)
+	}
+	events.Publish(events.Movies, "after-outage")
+	next(t, received, about(events.Movies, "after-outage"))
+}
+
 func TestEventStreamAsksALaggingClientToResync(t *testing.T) {
 	env := newEventEnv(t)
 	received := env.stream(t, nil)

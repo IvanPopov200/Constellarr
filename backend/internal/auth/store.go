@@ -24,11 +24,12 @@ var (
 	ErrForbidden     = errors.New("auth: forbidden")
 	ErrLastAdmin     = errors.New("auth: the last active administrator cannot be removed")
 	ErrSetupComplete = errors.New("auth: setup has already been completed")
+	// ErrUnauthenticated means the credential was rejected, unlike a lookup that failed.
+	ErrUnauthenticated = errors.New("auth: invalid credentials")
 )
 
 var (
-	errDatabase         = errors.New("database operation failed")
-	errNotAuthenticated = errors.New("auth: invalid credentials")
+	errDatabase = errors.New("database operation failed")
 )
 
 // apiError carries a client-safe status and message; anything else becomes a 500.
@@ -598,13 +599,13 @@ func (s *Service) sessionPrincipal(ctx context.Context, secret string) (Principa
 		WHERE s.token_hash = ?1 AND s.expires_at > ?2`, tokenHash(secret), now).Scan(
 		&principal.SessionID, &principal.UserID, &principal.Name, &active, (*textList)(&principal.Roles), (*textList)(&principal.Permissions))
 	if errors.Is(err, db.ErrNoRows) {
-		return Principal{}, errNotAuthenticated
+		return Principal{}, ErrUnauthenticated
 	}
 	if err != nil {
 		return Principal{}, dbFailure("load session", err)
 	}
 	if !active {
-		return Principal{}, errNotAuthenticated
+		return Principal{}, ErrUnauthenticated
 	}
 	principal.Roles = nonNil(principal.Roles)
 	principal.Permissions = orderPermissions(nonNil(principal.Permissions))
@@ -785,13 +786,13 @@ func (s *Service) tokenPrincipal(ctx context.Context, secret string) (Principal,
 		WHERE t.token_hash = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2)`, tokenHash(secret), now).Scan(
 		&principal.TokenID, &principal.UserID, &principal.Name, &active, &scope, &device, (*textList)(&principal.Roles), (*textList)(&principal.Permissions))
 	if errors.Is(err, db.ErrNoRows) {
-		return Principal{}, errNotAuthenticated
+		return Principal{}, ErrUnauthenticated
 	}
 	if err != nil {
 		return Principal{}, dbFailure("load token", err)
 	}
 	if !active {
-		return Principal{}, errNotAuthenticated
+		return Principal{}, ErrUnauthenticated
 	}
 	principal.Roles, principal.Device = nonNil(principal.Roles), device
 	// Device tokens carry whatever the account currently holds; other tokens keep their scope.

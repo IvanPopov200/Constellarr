@@ -804,6 +804,44 @@ func TestUnauthenticatedAndUnknownRoutes(t *testing.T) {
 	env.check(t, admin, http.MethodGet, "/api/v1/auth/status", http.StatusOK)
 }
 
+// A lookup that cannot run answers 503, because clients forget a saved credential on 401.
+func TestCredentialLookupFailuresAreNotRejections(t *testing.T) {
+	env := newEnv(t)
+	admin, _ := env.setupAdmin(t)
+	token := credentials{bearer: env.createToken(t, admin, map[string]any{"name": "phone"}).Secret}
+	breakTable := func(table string) func() {
+		if _, err := env.pool.Exec(context.Background(), `ALTER TABLE `+table+` RENAME TO broken_`+table); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if _, err := env.pool.Exec(context.Background(), `ALTER TABLE broken_`+table+` RENAME TO `+table); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	restore := breakTable("auth_tokens")
+	for _, target := range []string{"/api/v1/auth/me", "/api/v1/movies"} {
+		recorder := env.do(t, http.MethodGet, target, nil, token)
+		if recorder.Code != http.StatusServiceUnavailable || strings.Contains(recorder.Body.String(), "auth_tokens") {
+			t.Fatalf("%s with an unreadable token table: status %d, body %s", target, recorder.Code, recorder.Body.String())
+		}
+	}
+	restore()
+	env.check(t, token, http.MethodGet, "/api/v1/auth/me", http.StatusOK)
+	env.check(t, credentials{bearer: "ctlr_unknown"}, http.MethodGet, "/api/v1/auth/me", http.StatusUnauthorized)
+
+	restore = breakTable("auth_sessions")
+	env.check(t, admin, http.MethodGet, "/api/v1/auth/me", http.StatusServiceUnavailable)
+	// Public routes still treat a failed lookup as signed out.
+	if status := decode[statusResponse](t, env.do(t, http.MethodGet, "/api/v1/auth/status", nil, admin)); status.Authenticated {
+		t.Fatalf("status with an unreadable session table = %+v", status)
+	}
+	restore()
+	env.check(t, admin, http.MethodGet, "/api/v1/auth/me", http.StatusOK)
+	env.check(t, credentials{cookie: "not-a-real-session"}, http.MethodGet, "/api/v1/auth/me", http.StatusUnauthorized)
+}
+
 func TestSecureCookieModes(t *testing.T) {
 	plain := newEnv(t)
 	_, setup := plain.setupAdmin(t)

@@ -169,7 +169,8 @@ second ends and is dropped once the transfer changes state.
 
 A connection receives only the topics its account or token may read. It rechecks its
 credential every 5 seconds, picking up permission changes and closing once the session or
-token is revoked, deactivated, or expired. Each connection has a 64-event buffer; a client
+token is revoked, deactivated, or expired. A recheck that cannot read the credential keeps
+the stream open with its last permissions. Each connection has a 64-event buffer; a client
 that falls behind gets a single `resync` and should refetch everything it shows. Streams
 close when the server shuts down or a restore begins, and clients reconnect.
 

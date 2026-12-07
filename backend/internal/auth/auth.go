@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -142,19 +143,25 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		principal, authenticated := Principal{}, false
+		principal, err := Principal{}, ErrUnauthenticated
 		if credentialsPresent(r) {
-			principal, authenticated = s.authenticate(r.Context(), r)
+			principal, err = s.authenticate(r.Context(), r)
 		}
 		if publicRoute(r.Method, r.URL.Path) {
-			if authenticated {
+			if err == nil {
 				r = r.WithContext(withPrincipal(r.Context(), principal))
 			}
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !authenticated {
+		if errors.Is(err, ErrUnauthenticated) {
 			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		// Clients sign out on 401, so a lookup that could not run must not look like a rejected credential.
+		if err != nil {
+			slog.Warn("auth: credential check failed", "error", err)
+			writeError(w, http.StatusServiceUnavailable, "the server could not check your sign-in; try again shortly")
 			return
 		}
 		match, pathKnown, methodKnown := routePermission(r.Method, r.URL.Path)
@@ -289,31 +296,24 @@ func credentialsPresent(r *http.Request) bool {
 	return err == nil && cookie.Value != ""
 }
 
-func (s *Service) authenticate(ctx context.Context, r *http.Request) (Principal, bool) {
+// authenticate returns ErrUnauthenticated for rejected credentials and another error when the lookup itself failed.
+func (s *Service) authenticate(ctx context.Context, r *http.Request) (Principal, error) {
 	if header := r.Header.Get("Authorization"); header != "" {
 		secret, ok := bearerToken(header)
 		if !ok {
-			return Principal{}, false
+			return Principal{}, ErrUnauthenticated
 		}
-		principal, err := s.tokenPrincipal(ctx, secret)
-		if err != nil {
-			return Principal{}, false
-		}
-		return principal, true
+		return s.tokenPrincipal(ctx, secret)
 	}
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil || cookie.Value == "" {
-		return Principal{}, false
+		return Principal{}, ErrUnauthenticated
 	}
-	principal, err := s.sessionPrincipal(ctx, cookie.Value)
-	if err != nil {
-		return Principal{}, false
-	}
-	return principal, true
+	return s.sessionPrincipal(ctx, cookie.Value)
 }
 
 // Authenticate re-checks the request's session or token and returns its current permissions.
-func (s *Service) Authenticate(r *http.Request) (Principal, bool) {
+func (s *Service) Authenticate(r *http.Request) (Principal, error) {
 	return s.authenticate(r.Context(), r)
 }
 

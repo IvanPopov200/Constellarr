@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -20,7 +21,7 @@ var (
 	hinted = []string{events.Downloads, events.Torrents, events.Movies, events.TV, events.Music, events.Subtitles}
 )
 
-func registerEvents(mux *http.ServeMux, authenticate func(*http.Request) (auth.Principal, bool)) {
+func registerEvents(mux *http.ServeMux, authenticate func(*http.Request) (auth.Principal, error)) {
 	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
 		principal, ok := auth.FromContext(r.Context())
 		if !ok {
@@ -52,7 +53,14 @@ func registerEvents(mux *http.ServeMux, authenticate func(*http.Request) (auth.P
 			case <-ping.C:
 				ok = write(": keep-alive\n\n")
 			case <-check.C:
-				principal, ok = authenticate(r)
+				current, err := authenticate(r)
+				if errors.Is(err, auth.ErrUnauthenticated) {
+					return
+				}
+				// A lookup that could not run says nothing about the credential, so the stream keeps its last permissions.
+				if err == nil {
+					principal = current
+				}
 			case <-client.Behind:
 				for len(client.Events) > 0 {
 					<-client.Events
