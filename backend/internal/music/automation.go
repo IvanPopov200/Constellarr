@@ -3,10 +3,14 @@ package music
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
@@ -251,6 +255,51 @@ func (s *Service) syncFeed(ctx context.Context, cfg Config, force bool, result *
 		}
 	}
 	return nil
+}
+
+// AutomaticResult is the release an automatic album search grabbed, or why it grabbed none.
+type AutomaticResult struct {
+	Grabbed    *Release       `json:"grabbed"`
+	Job        *downloads.Job `json:"job,omitempty"`
+	Considered int            `json:"considered"`
+	Reason     string         `json:"reason,omitempty"`
+}
+
+// HTTPStatus answers 202 when a download was queued and 200 when the result explains why none was.
+func (r AutomaticResult) HTTPStatus() int {
+	if r.Job != nil {
+		return http.StatusAccepted
+	}
+	return http.StatusOK
+}
+
+// SearchAutomatic searches once for one album and grabs the release the scheduled search would pick, even when it is unmonitored.
+func (s *Service) SearchAutomatic(ctx context.Context, albumID string) (AutomaticResult, error) {
+	acquisitions, err := s.Store.AcquisitionsFor(ctx, albumID)
+	if err != nil {
+		return AutomaticResult{}, err
+	}
+	if pendingAcquisition(acquisitions) != nil {
+		return AutomaticResult{}, fmt.Errorf("%w: a download for this album is already in progress", ErrConflict)
+	}
+	releases, err := s.Search(ctx, albumID)
+	if err != nil {
+		return AutomaticResult{}, err
+	}
+	for _, release := range releases {
+		if release.Decision.Allowed {
+			job, err := s.grab(ctx, albumID, release.ID, &release, false)
+			if err != nil {
+				return AutomaticResult{}, err
+			}
+			return AutomaticResult{Grabbed: &release, Job: &job, Considered: len(releases)}, nil
+		}
+	}
+	reason := "No releases were found."
+	if len(releases) > 0 {
+		reason = fmt.Sprintf("No release qualifies among the %d found; the best was rejected: %s.", len(releases), strings.Join(releases[0].Decision.Reasons, "; "))
+	}
+	return AutomaticResult{Considered: len(releases), Reason: reason}, nil
 }
 
 // runScheduledSearches retries wanted albums and upgrades files below their cutoff.

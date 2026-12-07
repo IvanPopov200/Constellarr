@@ -254,6 +254,7 @@ var routeRules = []routeRule{
 		"/api/v1/music/albums/{id}/refresh",
 		"/api/v1/music/albums/{id}/rename",
 		"/api/v1/music/albums/{id}/search",
+		"/api/v1/music/albums/{id}/search/automatic",
 		"/api/v1/music/artists",
 		"/api/v1/music/artists/{id}",
 		"/api/v1/music/artists/{id}/monitor",

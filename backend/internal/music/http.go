@@ -110,6 +110,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/music/albums/{id}/search", downloads.ReportIndexerFailures(bodyHandler(http.StatusOK, false, func(ctx context.Context, id string, _ struct{}) (any, error) {
 		return s.Search(ctx, id)
 	})))
+	mux.HandleFunc("POST /api/v1/music/albums/{id}/search/automatic", downloads.ReportIndexerFailures(bodyHandler(http.StatusOK, false, func(ctx context.Context, id string, _ struct{}) (any, error) {
+		return s.SearchAutomatic(ctx, id)
+	})))
 	mux.HandleFunc("POST /api/v1/music/albums/{id}/grab", bodyHandler(http.StatusAccepted, true, func(ctx context.Context, id string, input struct {
 		ReleaseID string `json:"releaseId"`
 		Override  bool   `json:"override"`
@@ -280,6 +283,10 @@ func intQuery(w http.ResponseWriter, r *http.Request, name string, min, max int)
 
 func respond(w http.ResponseWriter, status int, body any, err error) {
 	if err == nil {
+		// A result that knows its outcome, such as an automatic search that queued nothing, chooses the status.
+		if outcome, ok := body.(interface{ HTTPStatus() int }); ok {
+			status = outcome.HTTPStatus()
+		}
 		writeJSON(w, status, body)
 		return
 	}

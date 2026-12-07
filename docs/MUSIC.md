@@ -53,6 +53,7 @@ when a provider is not configured.
 | POST | `/music/albums/{id}/monitor` | Set `{monitored, profileId}` |
 | POST | `/music/albums/{id}/search` | Scored release candidates with quality decisions |
 | POST | `/music/albums/{id}/grab` | `{releaseId, override}` queues the download and records ownership |
+| POST | `/music/albums/{id}/search/automatic` | Searches once and grabs the release scheduled searches would pick: `202` with `{grabbed: Release, job: Job, considered}`, `200` with `{grabbed: null, considered, reason}` when none fits, `409` while the album has a download in progress |
 | POST | `/music/albums/{id}/refresh` | Re-read release metadata and the tracklist |
 | POST | `/music/albums/{id}/rename` | `{preview}` renders or applies the naming templates |
 | GET | `/music/albums/{id}/history` | Album events |
@@ -138,7 +139,7 @@ the source of truth and the UI hides what it cannot do.
 | Permission | Music capability |
 | --- | --- |
 | `library.read` | Browse artists, albums, tracks, wanted, calendar, history, and read-only release search (`GET /music/search`) |
-| `library.write` | Add, edit, monitor, refresh, rename, delete, scan, import, sync, the album release search (`POST /music/albums/{id}/search`), and grabbing a release (`POST /music/albums/{id}/grab`) |
+| `library.write` | Add, edit, monitor, refresh, rename, delete, scan, import, sync, the album release search (`POST /music/albums/{id}/search`), grabbing a release (`POST /music/albums/{id}/grab`), and the automatic album search (`POST /music/albums/{id}/search/automatic`) |
 | `settings.read` | Read `/music/config`, see the Settings tab, and open Discover/Scan (they need profile and root lists) |
 | `settings.write` | Save configuration and run `/music/config/test` |
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -44,6 +45,7 @@ type env struct {
 	dir        string
 	indexer    *httptest.Server
 	musicBrain string
+	searches   *atomic.Int32
 }
 
 // searchGate holds one album search open so a test can overlap it with other work.
@@ -88,6 +90,7 @@ func newEnv(t *testing.T, releases []fakeRelease, artist, album string, gates ..
 	}
 	t.Cleanup(pool.Close)
 
+	searches := &atomic.Int32{}
 	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		switch query.Get("t") {
@@ -95,6 +98,9 @@ func newEnv(t *testing.T, releases []fakeRelease, artist, album string, gates ..
 			w.Header().Set("Content-Type", "application/x-nzb")
 			_, _ = w.Write([]byte(testNZB))
 		default:
+			if query.Get("album") != "" {
+				searches.Add(1)
+			}
 			// Only the album search is gated; feeds and category searches pass through.
 			if len(gates) > 0 && gates[0] != nil && gates[0].holding() && query.Get("album") != "" {
 				gates[0].enter()
@@ -116,7 +122,7 @@ func newEnv(t *testing.T, releases []fakeRelease, artist, album string, gates ..
 	if err != nil {
 		t.Fatalf("music.New: %v", err)
 	}
-	return &env{pool: pool, manager: manager, service: service, dir: dir, indexer: indexer}
+	return &env{pool: pool, manager: manager, service: service, dir: dir, indexer: indexer, searches: searches}
 }
 
 func feedFor(releases []fakeRelease, artist, album string) string {
@@ -465,6 +471,44 @@ func TestMusicAutomationSearchesAndUpgrades(t *testing.T) {
 	}
 	if acquisitions[0].ReleaseID != "rel-flac-1" && acquisitions[0].ReleaseID != "rel-mp3-1" {
 		t.Fatalf("unexpected release %q", acquisitions[0].ReleaseID)
+	}
+}
+
+// One request searches once and grabs the release the scheduled search would pick, or says why none fits.
+func TestMusicAutomaticAlbumSearch(t *testing.T) {
+	env := newEnv(t, []fakeRelease{
+		{ID: "rel-mp3-1", Title: "Muse - Absolution (2003) [MP3 320]", Size: 120 << 20},
+		{ID: "rel-flac-1", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20},
+	}, "Muse", "Absolution")
+	env.libraryConfig(t)
+	// Unmonitored albums are not searched on schedule, but a search by hand still grabs.
+	album := env.addAlbum(t, "Muse", "Absolution", false)
+	other := env.addAlbum(t, "Muse", "Origin of Symmetry", true)
+	mux := http.NewServeMux()
+	env.service.Register(mux)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	post := func(albumID string) (int, music.AutomaticResult) {
+		t.Helper()
+		resp, err := http.Post(server.URL+"/api/v1/music/albums/"+albumID+"/search/automatic", "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatalf("POST automatic search: %v", err)
+		}
+		defer resp.Body.Close()
+		var result music.AutomaticResult
+		_ = json.NewDecoder(resp.Body).Decode(&result)
+		return resp.StatusCode, result
+	}
+	status, result := post(album.ID)
+	if status != http.StatusAccepted || result.Grabbed == nil || result.Grabbed.ID != "rel-flac-1" || result.Job == nil || result.Considered != 2 || env.searches.Load() != 1 {
+		t.Fatalf("automatic search: status %d, result %+v after %d searches; want the FLAC release queued from one search", status, result, env.searches.Load())
+	}
+	if status, _ := post(album.ID); status != http.StatusConflict || env.searches.Load() != 1 {
+		t.Fatalf("second automatic search: status %d after %d searches; want 409 without searching", status, env.searches.Load())
+	}
+	status, result = post(other.ID)
+	if status != http.StatusOK || result.Grabbed != nil || result.Considered != 2 || !strings.Contains(result.Reason, "among the 2 found") || !strings.Contains(result.Reason, "does not match this album") {
+		t.Fatalf("automatic search without a match: status %d, result %+v; want 200 naming the two releases and why", status, result)
 	}
 }
 
