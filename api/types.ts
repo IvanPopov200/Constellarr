@@ -2801,8 +2801,10 @@ export type TvSeries = {
     wanted: number;
     // Missing counts aired regular-season episodes without a usable file, monitored or not.
     missing: number;
-    // SeasonModes are approved per-season policies that monitor episodes in addition to MonitorMode, including ones that load later.
-    seasonModes?: Record<number, string>;
+    // MonitoredSeasons are seasons approved through requests: all their episodes are monitored in addition to MonitorMode, including ones that load later.
+    monitoredSeasons?: number[];
+    // AutoDownloadSeasons are approved seasons that download automatically even while AutoDownload is off.
+    autoDownloadSeasons?: number[];
 };
 
 // From tv/types.go

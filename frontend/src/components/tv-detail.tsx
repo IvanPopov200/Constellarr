@@ -21,6 +21,7 @@ import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { TitlePage, type TitleTab } from '@/components/title-page'
 import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
+import { seasonsLabel } from '@/lib/discovery-api'
 import { formatAge, formatBytes } from '@/lib/format'
 import {
   airDateValue,
@@ -56,7 +57,7 @@ import {
 } from '@/lib/tv-api'
 import { cn } from 'cn'
 
-type Settings = Partial<Pick<Series, 'monitored' | 'monitorMode' | 'autoDownload' | 'profileId' | 'rootId' | 'tags'>>
+type Settings = Partial<Pick<Series, 'monitored' | 'monitorMode' | 'monitoredSeasons' | 'autoDownload' | 'profileId' | 'rootId' | 'tags'>>
 
 function MonitorToggle({ state, label, disabled, onToggle }: { state: boolean | 'mixed'; label: string; disabled: boolean; onToggle: () => void }) {
   return (
@@ -347,8 +348,9 @@ export function SeriesDetail({
   const [pending, setPending] = useState<Settings>({})
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({})
-  // A link with &releases=1, such as Interactive search from Explore, opens the release picker for the whole series, or for &season=N.
-  const [release, showRelease, hideRelease] = useDialog<Target>(canWrite && readRouteQuery().has('releases') ? { season: Number(readRouteQuery().get('season') || -1), episode: 0 } : undefined)
+  // A link with &releases=1, such as Interactive search, opens the release picker for the whole series, or for requested &seasons=2,3.
+  const [requested] = useState(() => (readRouteQuery().get('seasons') ?? '').split(',').filter(Boolean).map(Number))
+  const [release, showRelease, hideRelease] = useDialog<Target>(canWrite && readRouteQuery().has('releases') ? { season: requested[0] ?? -1, episode: 0 } : undefined)
   const [rename, showRename, hideRename] = useDialog<true>()
   const [refreshing, setRefreshing] = useState(false)
   const [deleteFiles, setDeleteFiles] = useState(false)
@@ -446,6 +448,9 @@ export function SeriesDetail({
   const seasonCount = metadata.totalSeasons && metadata.totalSeasons > 0 ? metadata.totalSeasons : seasons.filter((season) => season > 0).length
   const state = seriesStates[seriesStateKey(series)]
   const mode = monitorValue(series)
+  // Seasons approved through requests are part of what the series monitors, on top of its mode.
+  const approved = mode === 'off' ? [] : (series.monitoredSeasons ?? [])
+  const scope = !approved.length ? monitorLabel(mode) : mode === 'none' ? seasonsLabel(approved) : `${monitorLabel(mode)} and ${seasonsLabel(approved).toLowerCase()}`
   const shownHistory = historyAll ? (history ?? []) : (history ?? []).slice(0, 5)
 
   const primary = canWrite ? (
@@ -574,12 +579,14 @@ export function SeriesDetail({
                 <Select
                   aria-label="Monitoring"
                   className="w-full max-w-64"
-                  value={mode}
+                  value={approved.length ? 'seasons' : mode}
                   onChange={(event) => {
                     const value = event.target.value
-                    void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`, 'monitoring')
+                    // A chosen mode replaces the approved seasons, as a bulk edit does.
+                    void save(value === 'off' ? { monitored: false } : { monitored: true, monitorMode: value, monitoredSeasons: [] }, value === 'off' ? 'Monitoring turned off' : `Monitoring ${monitorLabel(value).toLowerCase()}`, 'monitoring')
                   }}
                 >
+                  {approved.length > 0 && <option value="seasons" hidden>Monitor {scope.toLowerCase()}</option>}
                   <option value="off">Unmonitored</option>
                   {monitorModes.filter((item) => item.value !== 'none' || mode === 'none').map((item) => (
                     <option key={item.value} value={item.value}>
@@ -590,7 +597,7 @@ export function SeriesDetail({
               ) : mode === 'off' ? (
                 'Unmonitored'
               ) : (
-                `Monitoring ${monitorLabel(mode).toLowerCase()}`
+                `Monitoring ${scope.toLowerCase()}`
               )}
             </MetaRow>
             <MetaRow label="Download automatically" className={cn(canWrite && 'items-center')}>
@@ -755,6 +762,7 @@ export function SeriesDetail({
           seriesId={stored.id}
           seriesTitle={title}
           target={release.value}
+          seasons={requested.includes(release.value.season) ? requested : undefined}
           episodes={stored.episodes}
           onClose={hideRelease}
           onGrabbed={(id) => {

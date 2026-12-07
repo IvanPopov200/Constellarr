@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
 import { Select } from '@/components/ui/select'
-import { discoveryApi, useLive } from '@/lib/discovery-api'
+import { discoveryApi, seasonsLabel, useLive } from '@/lib/discovery-api'
 
 export type AddKind = 'movie' | 'tv'
 export type AddMode = 'add' | 'search' | 'pick'
@@ -48,10 +48,10 @@ export function useAddChoices(kind: AddKind, enabled = true) {
   }
   const id = `add-${kind}`
 
-  const summary = (
+  const summaryAs = (scope: string) => (
     <>
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        {[choice.label, profiles.find((profile) => profile.id === profileId)?.name ?? 'Default profile', roots.find((root) => root.id === rootId)?.path ?? 'Default folder'].join(' · ')}
+        {[scope, profiles.find((profile) => profile.id === profileId)?.name ?? 'Default profile', roots.find((root) => root.id === rootId)?.path ?? 'Default folder'].join(' · ')}
       </span>
       <Button variant="link" size="xs" className="h-auto px-0 text-foreground" onClick={() => setChoosing(true)}>
         Change<span className="sr-only"> {kind === 'movie' ? 'movie' : 'series'} add options</span>
@@ -63,7 +63,7 @@ export function useAddChoices(kind: AddKind, enabled = true) {
       open={choosing}
       onClose={() => setChoosing(false)}
       title={kind === 'movie' ? 'Movie add options' : 'Series add options'}
-      description="Used by Add, Add and search, and Interactive search, and remembered for the next title."
+      description={`Used by Add, Add and search, and Interactive search, and remembered for the next title.${kind === 'tv' ? ' A season request always adds every episode of its seasons.' : ''}`}
       size="sm"
       footer={<Button onClick={() => setChoosing(false)}>Done</Button>}
     >
@@ -91,9 +91,17 @@ export function useAddChoices(kind: AddKind, enabled = true) {
     choice: choice.value,
     monitored,
     options: { monitored, monitorMode: kind === 'tv' ? choice.value : undefined, profileId, rootId },
-    summary,
+    summary: summaryAs(choice.label),
+    summaryAs,
     editor,
   }
+}
+
+export type AddChoices = ReturnType<typeof useAddChoices>
+
+// A season request is added as every episode of its seasons, so only the profile and folder choices apply to it.
+export function seasonChoices(choices: AddChoices, seasons: number[]): AddChoices {
+  return { ...choices, choice: 'all', monitored: true, options: { ...choices.options, monitored: true, monitorMode: undefined }, summary: choices.summaryAs(`${seasonsLabel(seasons)}, every episode`) }
 }
 
 // Add and search, Add, and Interactive search, in that order; busy names the mode that is running.
@@ -115,13 +123,13 @@ export function addButtons(busy: string, monitored: boolean, onRun: (mode: AddMo
   )
 }
 
-// Where a finished add leads, opening the release list for Interactive search, for one season when given, and what to tell the adder.
-export function addOutcome(kind: AddKind, libraryId: string, mode: AddMode, choice: string, title: string, season?: number) {
+// Where a finished add leads, opening the release list for Interactive search, for the requested seasons when given, and what to tell the adder.
+export function addOutcome(kind: AddKind, libraryId: string, mode: AddMode, choice: string, title: string, seasons?: number[]) {
   const base = libraryHref(kind, libraryId) || (kind === 'movie' ? '#movies' : '#tv-shows')
   // Future episodes have nothing to search for yet; automation picks them up as they air.
   const searching = choice === 'future' ? `Added ${title}; Constellarr will search as new episodes air.` : `Added ${title}; Constellarr is searching for a release.`
   return {
-    href: mode === 'pick' && libraryId ? `${base}&releases=1${season ? `&season=${season}` : ''}` : base,
+    href: mode === 'pick' && libraryId ? `${base}&releases=1${seasons?.length ? `&seasons=${seasons.join(',')}` : ''}` : base,
     message: mode === 'search' ? searching : mode === 'pick' ? `Added ${title}. Choose a release.` : `Added ${title}.`,
   }
 }

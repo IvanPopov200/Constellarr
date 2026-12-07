@@ -46,7 +46,8 @@ export function ReleaseDialog({
   active,
   seriesId,
   seriesTitle,
-  target,
+  target: initial,
+  seasons,
   episodes,
   onClose,
   onGrabbed,
@@ -56,11 +57,14 @@ export function ReleaseDialog({
   seriesId: string
   seriesTitle: string
   target: Target
+  // Requested seasons the picker switches between.
+  seasons?: number[]
   // The series' current episodes, so an import of a grabbed release refreshes the list.
   episodes?: Episode[] | null
   onClose: () => void
   onGrabbed?: (seriesId: string) => void
 }) {
+  const [target, setTarget] = useState(initial)
   const [releases, setReleases] = useState<TvRelease[] | null>(null)
   const [searching, setSearching] = useState(true)
   const [error, setError] = useState('')
@@ -154,6 +158,21 @@ export function ReleaseDialog({
         </>
       }
     >
+      {seasons && seasons.length > 1 && (
+        <Segmented
+          size="sm"
+          label="Requested season"
+          value={String(season)}
+          onChange={(value) => {
+            setTarget({ season: Number(value), episode: 0 })
+            setReleases(null)
+            setSearching(true)
+            setError('')
+          }}
+          options={seasons.map((number) => ({ value: String(number), label: `Season ${number}` }))}
+          className="my-2"
+        />
+      )}
       {error ? (
         <ErrorNote onRetry={search} className="my-3">{error}</ErrorNote>
       ) : releases === null ? (

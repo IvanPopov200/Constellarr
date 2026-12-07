@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { cn } from 'cn'
-import { addButtons, addOutcome, useAddChoices, type AddMode } from '@/components/add-controls'
+import { addButtons, addOutcome, seasonChoices, useAddChoices, type AddMode } from '@/components/add-controls'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
@@ -88,7 +88,7 @@ export function RequestsPage() {
     })
   }, [requests, active, typeFilter, query])
 
-  const addFor = (request: MediaRequest) => (request.mediaType === 'tv' ? tvAdd : movieAdd)
+  const addFor = (request: MediaRequest) => (request.mediaType !== 'tv' ? movieAdd : request.seasons?.length ? seasonChoices(tvAdd, request.seasons) : tvAdd)
   // Approves a request as an add from Explore would, with the remembered add choices; Interactive search opens the release list.
   async function approveAs(request: MediaRequest, mode: AddMode | 'approve', note?: string) {
     const add = addFor(request)
@@ -101,8 +101,8 @@ export function RequestsPage() {
       toast(`Approved ${request.title}`, { tone: 'success' })
       return
     }
-    // Interactive search for a season request opens its first season's releases.
-    const outcome = addOutcome(request.mediaType, approved.libraryId, mode, add.choice, request.title, request.seasons?.[0])
+    // Interactive search for a season request opens the releases of its seasons.
+    const outcome = addOutcome(request.mediaType, approved.libraryId, mode, add.choice, request.title, request.seasons)
     if (mode === 'pick' && approved.libraryId) window.location.assign(outcome.href)
     toast(outcome.message, { tone: 'success', action: mode === 'pick' ? undefined : { label: 'Open', run: () => window.location.assign(outcome.href) } })
   }
