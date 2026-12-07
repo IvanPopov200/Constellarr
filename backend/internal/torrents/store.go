@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
@@ -41,17 +42,17 @@ func jsonList(values []string) string {
 }
 
 // scanJob reads a job and resolves its effective seed rule.
-func (s *Service) scanJob(row interface{ Scan(...any) error }) (Job, error) {
+func (s *Service) scanJob(row interface{ Scan(...any) error }, extra ...any) (Job, error) {
 	var (
 		job            Job
 		filesJSON      []byte
 		seedingStarted *time.Time
 		completedAt    *time.Time
 	)
-	err := row.Scan(&job.ID, &job.InfoHash, &job.Name, &job.Title, &job.ReleaseID, &job.SourceID, &job.Source,
+	err := row.Scan(append([]any{&job.ID, &job.InfoHash, &job.Name, &job.Title, &job.ReleaseID, &job.SourceID, &job.Source,
 		&job.Status, &job.Private, &job.BytesDone, &job.Uploaded, &job.BytesTotal, &job.PiecesTotal,
 		&job.PiecesDone, &filesJSON, &job.ratioOverride, &job.minutesOverride, &seedingStarted,
-		&job.SeedingElapsed, &job.Error, &job.AddedAt, &job.UpdatedAt, &completedAt)
+		&job.SeedingElapsed, &job.Error, &job.AddedAt, &job.UpdatedAt, &completedAt}, extra...)...)
 	if err != nil {
 		return Job{}, err
 	}
@@ -129,16 +130,34 @@ func (s *Service) storedByID(ctx context.Context, q querier, id string) (storedJ
 }
 
 func (s *Service) listJobs(ctx context.Context, q querier, statuses ...string) ([]Job, error) {
-	rows, err := q.Query(ctx, `SELECT `+listColumns+` FROM torrent_jobs
-		WHERE (?1 = '[]' OR status IN (SELECT value FROM json_each(?1))) ORDER BY added_at DESC, id DESC LIMIT ?2`,
-		jsonList(statuses), listLimit)
+	return s.queryJobs(ctx, q, false, `SELECT `+listColumns+` FROM torrent_jobs WHERE status IN (SELECT value FROM json_each(?1))
+		ORDER BY added_at DESC, id DESC LIMIT ?2`, jsonList(statuses), listLimit)
+}
+
+// linkedJobs returns the jobs matching where, newest first, each with the library item it was grabbed for.
+func (s *Service) linkedJobs(ctx context.Context, where string, args ...any) ([]Job, error) {
+	return s.queryJobs(ctx, s.pool, true, `SELECT `+listColumns+`, `+downloads.LinkColumns+` FROM torrent_jobs `+
+		downloads.LinkJoin("torrent_jobs.id")+` WHERE `+where+` ORDER BY added_at DESC, id DESC`, args...)
+}
+
+// queryJobs reads the jobs a query selects; linked queries also select downloads.LinkColumns.
+func (s *Service) queryJobs(ctx context.Context, q querier, linked bool, query string, args ...any) ([]Job, error) {
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, storeError("list jobs", err)
 	}
 	defer rows.Close()
 	jobs := make([]Job, 0)
 	for rows.Next() {
-		job, err := s.scanJob(rows)
+		var link downloads.LinkScan
+		var extra []any
+		if linked {
+			extra = link.Dest()
+		}
+		job, err := s.scanJob(rows, extra...)
+		if err == nil {
+			job.Link, err = link.Link()
+		}
 		if err != nil {
 			return nil, storeError("list jobs", err)
 		}

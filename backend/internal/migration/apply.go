@@ -1493,14 +1493,11 @@ func (s *Service) applyTorrentJob(ctx context.Context, plan *Plan, item PlanItem
 		magnet = magnetFor(transfer.Hash, transfer.Name)
 	}
 	redownload := containsString(input.Redownload, transfer.Hash)
-	jobs, err := s.torrents.List(ctx)
-	if err != nil {
+	existing, err := s.torrents.JobByInfoHash(ctx, transfer.Hash)
+	if err != nil && !errors.Is(err, torrents.ErrNotFound) {
 		return itemFailed, "the torrent list could not be read"
 	}
-	for _, existing := range jobs {
-		if !strings.EqualFold(existing.InfoHash, transfer.Hash) {
-			continue
-		}
+	if err == nil {
 		if _, err := s.torrents.Pause(ctx, existing.ID); err != nil && !errors.Is(err, torrents.ErrConflict) {
 			return itemFailed, err.Error()
 		}

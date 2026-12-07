@@ -1,6 +1,7 @@
 package torrents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -47,7 +49,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 }
 
 func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
-	jobs, err := s.List(r.Context())
+	limit, _ := strconv.Atoi(cmp.Or(r.URL.Query().Get("limit"), strconv.Itoa(historyLimit)))
+	jobs, err := s.List(r.Context(), limit)
 	respond(w, http.StatusOK, struct {
 		Jobs []Job `json:"jobs"`
 	}{Jobs: jobs}, err)

@@ -1,4 +1,4 @@
-import { request } from '@/lib/api'
+import { request, type JobLink } from '@/lib/api'
 import type { StreamData } from '@/lib/events'
 
 export type TorrentStatus =
@@ -60,6 +60,8 @@ export type TorrentJob = {
   error?: string
   files: TorrentFile[]
   processing?: TorrentProcessing
+  // The movie, episodes or album the torrent was grabbed for; absent for one added by hand.
+  link?: JobLink
 }
 
 export type TorrentPeer = {
@@ -202,7 +204,7 @@ export function isActiveTorrent(job: TorrentJob) {
 }
 
 export const torrentsApi = {
-  list: (signal?: AbortSignal) => request<{ jobs: TorrentJob[] }>('/torrents', { signal }).then((data) => data.jobs),
+  list: (signal?: AbortSignal) => request<{ jobs: TorrentJob[] }>('/torrents?limit=100', { signal }).then((data) => data.jobs),
   detail: (id: string, signal?: AbortSignal) =>
     request<TorrentDetail>(`/torrents/${encodeURIComponent(id)}`, { signal }),
   add: (input: TorrentAddInput) => request<TorrentJob>('/torrents', { method: 'POST', body: input }),

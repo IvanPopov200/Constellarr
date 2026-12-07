@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -390,8 +391,16 @@ func sanitizeDisplayName(name string) string {
 	return name
 }
 
-func (s *Service) List(ctx context.Context) ([]Job, error) {
-	jobs, err := s.listJobs(ctx, s.pool)
+// List returns every unfinished torrent, including finished ones the library has yet to import, plus the latest limit finished ones.
+func (s *Service) List(ctx context.Context, limit int) ([]Job, error) {
+	if limit < 1 || limit > maxHistoryLimit {
+		return nil, invalid("limit must be between 1 and " + strconv.Itoa(maxHistoryLimit))
+	}
+	jobs, err := s.linkedJobs(ctx, `status NOT IN ('completed', 'failed', 'cancelled')
+		OR (status = 'completed' AND link_status NOT IN ('imported', 'superseded', 'import-failed'))
+		OR torrent_jobs.id IN (SELECT job_id FROM torrent_processing WHERE state IN ('pending', 'running'))
+		OR torrent_jobs.id IN (SELECT id FROM torrent_jobs WHERE status IN ('completed', 'failed', 'cancelled')
+			ORDER BY coalesce(completed_at, updated_at) DESC, id DESC LIMIT ?1)`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -408,12 +417,20 @@ func (s *Service) List(ctx context.Context) ([]Job, error) {
 	return jobs, nil
 }
 
+// JobByInfoHash finds the job for a torrent wherever it sits in the list.
+func (s *Service) JobByInfoHash(ctx context.Context, hash string) (Job, error) {
+	return s.jobByInfoHash(ctx, s.pool, strings.ToLower(hash))
+}
+
 func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
-	job, err := s.jobByID(ctx, s.pool, id)
+	jobs, err := s.linkedJobs(ctx, `torrent_jobs.id = ?1`, id)
 	if err != nil {
 		return Detail{}, err
 	}
-	job = s.liveJob(job)
+	if len(jobs) == 0 {
+		return Detail{}, ErrNotFound
+	}
+	job := s.liveJob(jobs[0])
 	detail := Detail{Job: job, Peers: []Peer{}}
 	if row, err := s.loadProcessing(ctx, s.pool, id); err == nil {
 		detail.Job.Processing = row.public()

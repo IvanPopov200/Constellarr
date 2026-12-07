@@ -320,7 +320,7 @@ func TestPathEscapeAndSymlinkAreRefused(t *testing.T) {
 	if _, err := service.Add(ctx, torrents.AddInput{Torrent: writeTorrent(t, malicious), Source: "file"}); !errors.Is(err, torrents.ErrInvalid) {
 		t.Fatalf("traversal torrent must be rejected, got %v", err)
 	}
-	jobs, err := service.List(ctx)
+	jobs, err := service.List(ctx, 25)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestDuplicateAndInvalidInputs(t *testing.T) {
 	if first.ID != second.ID {
 		t.Fatalf("duplicate torrent created a second job: %s %s", first.ID, second.ID)
 	}
-	jobs, err := service.List(ctx)
+	jobs, err := service.List(ctx, 25)
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("expected one job, got %+v (%v)", jobs, err)
 	}

@@ -720,7 +720,7 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 		t.Fatalf("torrent settings: %+v", torrentSettings)
 	}
 
-	jobs, err := env.torrents.List(ctx)
+	jobs, err := env.torrents.List(ctx, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,7 +816,7 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	}
 	repeatMovies, _ := env.movies.List(ctx)
 	repeatAlbums, _ := env.music.Albums(ctx)
-	repeatJobs, _ := env.torrents.List(ctx)
+	repeatJobs, _ := env.torrents.List(ctx, 200)
 	if len(repeatMovies) != 2 || len(repeatAlbums) != 1 || len(repeatJobs) != 2 {
 		t.Fatalf("repeat duplicated data: movies=%d albums=%d jobs=%d", len(repeatMovies), len(repeatAlbums), len(repeatJobs))
 	}
@@ -1270,7 +1270,7 @@ func TestMigrationTorrentReuseNeedsVerifiedDataOrExplicitRedownload(t *testing.T
 	if item := itemFor(t, env, view.ID, itemTorrentJob, completeHash); item.Status != itemSkipped || !strings.Contains(item.Message, "redownload") {
 		t.Fatalf("reuse without a mapping must require a choice: %+v", item)
 	}
-	jobs, err := env.torrents.List(context.Background())
+	jobs, err := env.torrents.List(context.Background(), 200)
 	if err != nil {
 		t.Fatal(err)
 	}

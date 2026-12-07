@@ -90,8 +90,8 @@ func (m *Manager) jobByRelease(ctx context.Context, q querier, releaseID string)
 	return job, nil
 }
 
-// linkColumns name the movie, series episodes, or album each job was grabbed for.
-const linkColumns = `coalesce(link_type, ''), coalesce(link_id, ''), coalesce(link_title, ''),
+// LinkColumns name the movie, series episodes, or album each job was grabbed for; a LinkScan receives them.
+const LinkColumns = `coalesce(link_type, ''), coalesce(link_id, ''), coalesce(link_title, ''),
 	coalesce(link_artist, ''), coalesce(link_year, 0), coalesce(link_poster, ''), coalesce(link_episodes, '[]'),
 	CASE WHEN link_status IN ('imported', 'superseded') THEN 'imported' WHEN link_status = 'import-failed' THEN 'failed' ELSE 'pending' END`
 
@@ -112,7 +112,31 @@ const linkJoin = `LEFT JOIN (SELECT * FROM (
 	SELECT a.job_id, 'music', al.id, al.title, ar.name, NULL,
 		CASE WHEN al.musicbrainz_id IS NOT NULL OR al.data->>'$.coverPath' <> '' THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL, a.status
 	FROM music_acquisitions a JOIN music_albums al ON al.id = a.album_id JOIN music_artists ar ON ar.id = al.artist_id))
-	WHERE link_rank = 1) link ON link.link_job = downloads.id`
+	WHERE link_rank = 1) link ON link.link_job = `
+
+// LinkJoin joins, as link, the library item that the job whose ID is in jobColumn was grabbed for.
+func LinkJoin(jobColumn string) string { return linkJoin + jobColumn }
+
+// LinkScan receives LinkColumns from one row.
+type LinkScan struct {
+	link     Link
+	episodes []byte
+}
+
+func (l *LinkScan) Dest() []any {
+	return []any{&l.link.MediaType, &l.link.LibraryID, &l.link.Title, &l.link.Artist, &l.link.Year, &l.link.Poster, &l.episodes, &l.link.Import}
+}
+
+// Link returns the scanned item, or nil for a job the library did not grab.
+func (l *LinkScan) Link() (*Link, error) {
+	if l.link.MediaType == "" {
+		return nil, nil
+	}
+	if err := json.Unmarshal(l.episodes, &l.link.Episodes); err != nil {
+		return nil, err
+	}
+	return &l.link, nil
+}
 
 // replaced is true for a failure whose movie, album, or episodes were grabbed again later; the newer download speaks for them.
 const replaced = `(downloads.status = 'failed' AND EXISTS (
@@ -139,7 +163,7 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 			return nil, fmt.Errorf("%w: before must be the ID of a finished download", ErrInvalid)
 		}
 	}
-	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+replaced+`, `+linkColumns+` FROM downloads `+linkJoin+`
+	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+replaced+`, `+LinkColumns+` FROM downloads `+LinkJoin("downloads.id")+`
 		WHERE downloads.id IN (
 			SELECT id FROM downloads WHERE protocol = ?1 AND (finished_at IS NULL OR (status = 'failed' AND NOT `+replaced+`)) AND ?3 = '')
 		OR downloads.id IN (
@@ -153,18 +177,14 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 	defer rows.Close()
 	jobs := []Job{}
 	for rows.Next() {
-		var link Link
-		var episodes []byte
+		var link LinkScan
 		var replaced bool
-		job, err := scanJob(rows, &replaced, &link.MediaType, &link.LibraryID, &link.Title, &link.Artist, &link.Year, &link.Poster, &episodes, &link.Import)
+		job, err := scanJob(rows, append([]any{&replaced}, link.Dest()...)...)
 		if err == nil {
-			err = json.Unmarshal(episodes, &link.Episodes)
+			job.Link, err = link.Link()
 		}
 		if err != nil {
 			return nil, dbError("list downloads", err)
-		}
-		if link.MediaType != "" {
-			job.Link = &link
 		}
 		job.Replaced = replaced
 		jobs = append(jobs, job)

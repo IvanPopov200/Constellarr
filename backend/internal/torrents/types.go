@@ -3,6 +3,8 @@ package torrents
 import (
 	"errors"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 )
 
 var (
@@ -38,6 +40,9 @@ const (
 	sourceTorznab = "torznab"
 
 	listLimit = 100
+	// The torrent list returns every unfinished job plus this many finished ones by default, like /downloads.
+	historyLimit    = 25
+	maxHistoryLimit = 200
 )
 
 type File struct {
@@ -81,6 +86,8 @@ type Job struct {
 	Error          string      `json:"error,omitempty"`
 	Files          []File      `json:"files"`
 	Processing     *Processing `json:"processing,omitempty"`
+	// Link is the library item the job was grabbed for; nil for a torrent added by hand.
+	Link *downloads.Link `json:"link,omitempty"`
 
 	// The job's own seed limits; nil follows its source and then the defaults.
 	ratioOverride   *float64
