@@ -70,7 +70,7 @@ export function useExploreCards(permissions: Permissions, onUpdated: (card: Expl
         kind={card.mediaType}
         badge={state && <Badge variant={state.variant}>{state.label}</Badge>}
         progress={card.libraryStatus === 'downloading' ? { value: card.progress ?? null, label: `Downloading ${card.title}` } : undefined}
-        meta={[card.year, mediaTypeLabel(card.mediaType)].filter(Boolean).join(' · ')}
+        meta={card.requestStatus === 'rejected' && card.requestNote ? <span className="truncate" title={card.requestNote}>Declined: {card.requestNote}</span> : [card.year, mediaTypeLabel(card.mediaType)].filter(Boolean).join(' · ')}
         footer={
           action && (
             <Button size="xs" variant="outline" busy={busy === cardKey(card)} disabled={busy !== ''} onClick={() => void acquire(card, action)} aria-label={`${action === 'add' ? 'Add' : 'Request'} ${card.title}`}>

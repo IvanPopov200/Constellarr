@@ -25,6 +25,7 @@ import {
   relativeAge,
   requestState,
   useLive,
+  type ApproveInput,
   type MediaRequest,
 } from '@/lib/discovery-api'
 
@@ -85,7 +86,9 @@ export function RequestsPage() {
   // Approves a request as an add from Explore would, with the remembered add choices; Interactive search opens the release list.
   async function approveAs(request: MediaRequest, mode: AddMode | 'approve', note?: string) {
     const add = addFor(request)
-    const approved = await discoveryApi.approveRequest(request.id, mode === 'approve' ? { monitored: true, note } : { ...add.options, search: mode === 'search' ? 'auto' : 'manual', note })
+    // A retry sends nothing, so the stalled attempt resumes exactly as it was decided.
+    const input: ApproveInput = request.status === 'approving' ? {} : mode === 'approve' ? { note } : { ...add.options, search: mode === 'search' ? 'auto' : 'manual', note }
+    const approved = await discoveryApi.approveRequest(request.id, input)
     update((list) => ({ ...list, requests: (list.requests ?? []).map((item) => (item.id === approved.id ? approved : item)) }))
     reload()
     if (mode === 'approve' || request.mediaType === 'music') {
@@ -109,7 +112,7 @@ export function RequestsPage() {
     }
   }
 
-  const waiting = (type: string) => canApprove && requests.some((request) => request.mediaType === type && request.status === 'pending')
+  const waiting = (type: string) => canApprove && permissions.libraryWrite && requests.some((request) => request.mediaType === type && request.status === 'pending')
 
   const empty = !loading && !error && requests.length === 0
   const filtersActive = active !== 'all' || typeFilter !== '' || query !== ''
@@ -204,6 +207,7 @@ export function RequestsPage() {
                   request={request}
                   requester={displayName(request.userId, request.userName, currentUserId, 'Unknown user')}
                   canApprove={canApprove}
+                  canAdd={permissions.libraryWrite}
                   running={running[request.id] ?? ''}
                   monitored={addFor(request).monitored}
                   quiet={(active === 'review' && request.status === 'pending') || (active === 'available' && request.status === 'available')}
@@ -245,10 +249,11 @@ export function RequestsPage() {
   )
 }
 
-function RequestRow({ request, requester, canApprove, running, monitored, quiet, onOpen, onRun, onDecline }: {
+function RequestRow({ request, requester, canApprove, canAdd, running, monitored, quiet, onOpen, onRun, onDecline }: {
   request: MediaRequest
   requester: string
   canApprove: boolean
+  canAdd: boolean
   running: string
   monitored: boolean
   quiet: boolean
@@ -259,8 +264,8 @@ function RequestRow({ request, requester, canApprove, running, monitored, quiet,
   const state = running ? { label: 'Approving', tone: 'signal' as const, live: true } : requestState(request, canApprove)
   // The status is left out where the tab already says it, such as Needs review in the review queue.
   const status = !quiet && <StatusLabel state={state} className="pointer-events-none text-[12.5px] font-medium" />
-  // Music has no add choices, and a stalled approval resumes with the choices it started with.
-  const plain = request.mediaType === 'music' || request.status === 'approving'
+  // Music has no add choices, a stalled approval resumes with the choices it started with, and only library writers can search.
+  const plain = !canAdd || request.mediaType === 'music' || request.status === 'approving'
   const actions = canApprove && (request.status === 'pending' || request.status === 'approving') && (
     <div className="pointer-events-auto relative z-10 mt-2.5 flex flex-wrap gap-2">
       {plain ? (

@@ -8,6 +8,7 @@ import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, useLive, type ExploreCard } from '@/lib/discovery-api'
+import { useEvents } from '@/lib/events'
 import { exploreTitleOf } from '@/lib/navigation'
 
 // Streaming availability differs by country, so rows follow the browser's region.
@@ -40,7 +41,13 @@ export function ExplorePage() {
   const title = exploreTitleOf(useSyncExternalStore(subscribeHash, () => window.location.hash))
   const showing = title !== null
   const [region] = useState(browserRegion)
-  const live = useLive(`explore-${region}`, (signal) => discoveryApi.explore(region, signal), 60_000)
+  const [streaming, setStreaming] = useState(false)
+  // Request decisions and library changes reload the cards; polling covers only a closed event stream.
+  const live = useLive(`explore-${region}`, (signal) => discoveryApi.explore(region, signal), streaming ? 0 : 60_000)
+  const connected = useEvents((topic) => {
+    if (['requests', 'movies', 'tv', 'resync'].includes(topic)) live.reload()
+  })
+  if (connected !== streaming) setStreaming(connected)
   const ready = live.data !== null
   const list = useRef<HTMLDivElement>(null)
   // The list's positions are restored once its rows have rendered, and only recorded from then on.

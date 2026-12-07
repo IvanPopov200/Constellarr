@@ -14,6 +14,7 @@ import { AddMusicDialog } from '@/components/music-add-dialog'
 import { ArtistSheet } from '@/components/music-artist'
 import { ImportDialog } from '@/components/music-import-dialog'
 import { MusicLibrary } from '@/components/music-library'
+import { MusicRequestDialog } from '@/components/music-request-dialog'
 import { MusicSettingsPanel } from '@/components/music-settings'
 import { isActive, usePoll } from '@/components/music-shared'
 
@@ -42,6 +43,7 @@ export function MusicPage() {
   const { can } = useAuth()
   const canRead = can(accessPermissions.libraryRead)
   const canWrite = can(accessPermissions.libraryWrite)
+  const canRequest = !canWrite && can('requests.write')
   const canReadSettings = can(accessPermissions.settingsRead)
   const [place, setPlace] = useState(readPlace)
   const [artists, setArtists] = useState<Artist[]>([])
@@ -54,7 +56,7 @@ export function MusicPage() {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
   const [tabError, setTabError] = useState('')
-  const [dialog, setDialog] = useState<{ kind: 'add'; query?: string; fromImport?: boolean } | { kind: 'import' } | null>(null)
+  const [dialog, setDialog] = useState<{ kind: 'add'; query?: string; fromImport?: boolean } | { kind: 'import' } | { kind: 'request' } | null>(null)
 
   // Opening an artist or album adds a history entry, so Back closes the album, then the sheet.
   const go = (next: Partial<Place>) => {
@@ -153,7 +155,7 @@ export function MusicPage() {
       <PageHeader
         title="Music"
         actions={
-          canWrite && (
+          canWrite ? (
             <>
               {config && (
                 <Button variant="outline" onClick={() => setDialog({ kind: 'import' })}>
@@ -165,6 +167,13 @@ export function MusicPage() {
                 Add music
               </Button>
             </>
+          ) : (
+            canRequest && (
+              <Button onClick={() => setDialog({ kind: 'request' })}>
+                <PlusIcon data-icon="inline-start" />
+                Request an album
+              </Button>
+            )
           )
         }
       />
@@ -252,6 +261,7 @@ export function MusicPage() {
           }}
         />
       )}
+      {dialog?.kind === 'request' && <MusicRequestDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'import' && config && <ImportDialog config={config} onClose={() => setDialog(null)} onChanged={refresh} onFind={(query) => setDialog({ kind: 'add', query, fromImport: true })} />}
     </div>
   )

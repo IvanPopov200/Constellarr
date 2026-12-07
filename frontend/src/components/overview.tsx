@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
-import { libraryHref } from '@/components/requests-media'
+import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
@@ -19,7 +19,7 @@ import { useEvents } from '@/lib/events'
 import { formatAge, formatBytes } from '@/lib/format'
 import { jellyfinRowCount, moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { exploreHref, itemLink, jobLinkHref } from '@/lib/navigation'
+import { itemLink, jobLinkHref } from '@/lib/navigation'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
@@ -285,7 +285,9 @@ function RailPlaceholder() {
 const closedRequest = new Set(['available', 'rejected', 'cancelled'])
 
 // Open requests lead; finished and declined ones follow, each group keeping the server's order.
+// A card opens the request, where its requester can follow it, comment, cancel it, or open the title.
 function RequestsRail({ live }: { live: Live<RequestList> }) {
+  const [open, setOpen] = useState<string | null>(null)
   useEvents((topic) => {
     if (topic === 'requests' || topic === 'resync') live.retry()
   })
@@ -293,11 +295,23 @@ function RequestsRail({ live }: { live: Live<RequestList> }) {
   if (live.loading) return <Rail title="Your requests" count={0}><RailSkeleton count={6} className={libraryCard} /></Rail>
   if (mine.length === 0) return <EmptyState title="No requests yet" description="Ask for a movie, series, or album and follow it here until it is ready to watch." />
   return (
-    <Rail title="Your requests" count={mine.length}>
-      {mine.slice(0, 16).map((request) => (
-        <PosterCard key={request.id} className={libraryCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => (window.location.hash = libraryHref(request.mediaType, request.libraryId) || (request.mediaType === 'music' ? '#music' : exploreHref(request.mediaType, request.providerId)))} />
-      ))}
-    </Rail>
+    <>
+      <Rail title="Your requests" count={mine.length}>
+        {mine.slice(0, 16).map((request) => (
+          <PosterCard key={request.id} className={libraryCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => setOpen(request.id)} />
+        ))}
+      </Rail>
+      {open && (
+        <RequestDetailDialog
+          id={open}
+          initial={mine.find((request) => request.id === open)}
+          canApprove={false}
+          permissions={live.data?.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false }}
+          onClose={() => setOpen(null)}
+          onChanged={live.retry}
+        />
+      )}
+    </>
   )
 }
 

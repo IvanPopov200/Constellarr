@@ -81,6 +81,17 @@ export type RequestDetail = {
   permissions: Permissions | null
 }
 
+export type CreateRequestInput = {
+  mediaType: MediaType
+  providerId: string
+  title: string
+  year: number
+  poster?: string
+  message?: string
+}
+
+export type DiscoverResult = { mediaType: MediaType; provider: string; providerId: string; title: string; year: number; poster: string }
+
 export type ApproveInput = {
   profileId?: string
   rootId?: string
@@ -232,6 +243,9 @@ export const discoveryApi = {
       events: listValue(detail.events),
       permissions: permissionValue(detail.permissions),
     })),
+  createRequest: (input: CreateRequestInput) => request<MediaRequest>('/requests', { method: 'POST', body: input }),
+  discover: (mediaType: MediaType, query: string, signal?: AbortSignal) =>
+    request<{ results: DiscoverResult[] | null }>(`/requests/discover?type=${encodeURIComponent(mediaType)}&q=${encodeURIComponent(query)}`, { signal }),
   cancelRequest: (id: string) =>
     request<MediaRequest>(`/requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
   approveRequest: (id: string, input: ApproveInput) =>

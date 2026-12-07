@@ -3,7 +3,6 @@ import { ArrowUpRight } from 'lucide-react'
 import { cn } from 'cn'
 import { addButtons, type AddMode, type useAddChoices } from '@/components/add-controls'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
 import { Callout, ErrorNote, Skeleton } from '@/components/ui/feedback'
@@ -17,6 +16,7 @@ import { StatusLabel } from '@/components/ui/status'
 import { libraryHref, providerLink } from '@/components/requests-media'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
+import { exploreHref } from '@/lib/navigation'
 import {
   discoveryApi,
   displayName,
@@ -36,8 +36,9 @@ type Props = {
   initial?: MediaRequest
   canApprove: boolean
   permissions: Permissions
-  add: (request: MediaRequest) => ReturnType<typeof useAddChoices>
-  onApprove: (request: MediaRequest, mode: AddMode | 'approve', note?: string) => Promise<void>
+  // The Requests page passes its add choices and approval; Home opens the dialog to follow, comment on, or cancel a request.
+  add?: (request: MediaRequest) => ReturnType<typeof useAddChoices>
+  onApprove?: (request: MediaRequest, mode: AddMode | 'approve', note?: string) => Promise<void>
   onClose: () => void
   onChanged: () => void
 }
@@ -65,7 +66,6 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
   const [sending, setSending] = useState<RequestComment | null>(null)
   const [actionError, setActionError] = useState('')
   const [commentError, setCommentError] = useState('')
-  const [monitored, setMonitored] = useState(true)
   const [note, setNote] = useState('')
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
@@ -93,18 +93,14 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
     return () => window.removeEventListener('keydown', back, true)
   }, [rejecting])
 
-  // Music approves with the Monitor switch; movies and series approve as an add with the page's add choices.
   async function decide(kind: AddMode | 'approve' | 'reject') {
-    if (!request || (kind === 'reject' && !reason.trim())) return
+    if (!request || !onApprove || (kind === 'reject' && !reason.trim())) return
     setBusy(kind)
     setActionError('')
     try {
       if (kind === 'reject') {
         await discoveryApi.rejectRequest(id, reason.trim())
         toast(`Declined ${request.title}`, { tone: 'success' })
-      } else if (kind === 'approve' && request.mediaType === 'music') {
-        await discoveryApi.approveRequest(id, { monitored, note: note.trim() || undefined })
-        toast(`Approved ${request.title}`, { tone: 'success' })
       } else {
         await onApprove(request, kind, note.trim() || undefined)
       }
@@ -161,9 +157,10 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
   const canDecide = canApprove && (request.status === 'pending' || request.status === 'approving')
   const requester = displayName(request.userId, request.userName, currentUserId, 'Unknown user')
   const requesterInline = requester === 'You' ? 'you' : requester
-  const choices = add(request)
-  // A stalled approval resumes with the choices it started with.
-  const plain = request.mediaType === 'music' || request.status === 'approving'
+  const choices = add?.(request)
+  // Music has no add choices, a stalled approval resumes with the choices it started with, and only library writers can search.
+  const plain = !choices || request.mediaType === 'music' || request.status === 'approving' || !permissions.libraryWrite
+  const titleHref = library || (request.mediaType === 'music' ? '' : exploreHref(request.mediaType, request.providerId))
   const delivered = request.delivery.done ?? 0
 
   const footer = canDecide && (
@@ -225,15 +222,15 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
           }
           badges={<StatusLabel state={state} className="text-[13px] font-medium" />}
           actions={
-            (library || external || canCancel) && (
+            (titleHref || external || canCancel) && (
               <>
-                {library && (
+                {titleHref && (
                   <Button asChild size="sm" variant="outline">
-                    <a href={library}>View in library</a>
+                    <a href={titleHref}>{library ? 'View in library' : 'Open title'}</a>
                   </Button>
                 )}
                 {external && (
-                  <Button asChild size="sm" variant="ghost" className={cn(!library && '-ml-2.5')}>
+                  <Button asChild size="sm" variant="ghost" className={cn(!titleHref && '-ml-2.5')}>
                     <a href={external.href} target="_blank" rel="noreferrer">
                       {external.label}
                       <ArrowUpRight data-icon="inline-end" />
@@ -305,9 +302,6 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
             <Field label="Note to the requester">
               <Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} placeholder="Optional" />
             </Field>
-            {request.mediaType === 'music' && (
-              <Switch id="approve-monitored" label="Monitor" description={monitored ? 'Monitored albums wait in Wanted until you choose a release or turn on automatic downloads.' : 'The album is added but nothing is searched.'} checked={monitored} onChange={setMonitored} />
-            )}
           </section>
         )}
 
