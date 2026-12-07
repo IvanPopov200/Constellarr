@@ -1,258 +1,32 @@
-import { request } from '@/lib/api'
+import { request, type Filled } from '@/lib/api'
 import { formatAge } from '@/lib/format'
+import type * as Types from '@api/types'
 
 const basePath = '/api/v1'
 
-export type SubtitleJob = {
-  id: string
-  kind: string
-  videoKind: string
-  videoId: string
-  language: string
-  status: string
-  progress: number
-  detail: string
-  error: string
-  createdAt: string
-  updatedAt: string
-}
-
-export type SubtitleLanguagePreference = { code: string; forced: boolean; hi: boolean }
-
-export type SubtitleProfile = {
-  id: string
-  name: string
-  languages: SubtitleLanguagePreference[]
-  cutoff: number
-}
-
-export type SubtitleProvider = {
-  id: string
-  name: string
-  type: string
-  endpoint: string
-  username: string
-  password?: string
-  apiKey?: string
-  enabled: boolean
-  passwordSet?: boolean
-  apiKeySet?: boolean
-}
-
-export type SubtitleSyncConfig = {
-  helperPath: string
-  ffmpegPath: string
-  timeoutSeconds: number
-  maxOffsetSeconds: number
-  minScore: number
-  qualityMaxOffsetSeconds: number
-  maxFramerateDeviation: number
-  vad: string
-  audioReferenceSeconds: number
-  maxEmbeddedStreamIndex: number
-}
-
-export type SubtitleAIConfig = {
-  enabled: boolean
-  timeoutSeconds: number
-  maxTokens: number
-  maxRequests: number
-  maxTotalTokens: number
-  maxCharacters: number
-  temperature: number
-}
-
-export type SubtitleConfig = {
-  enabled: boolean
-  autoSearch: boolean
-  autoDownload: boolean
-  scanMinutes: number
-  searchIntervalHours: number
-  retryMinutes: number
-  cutoffScore: number
-  providerTimeoutSeconds: number
-  defaultProfileId: string
-  providers: SubtitleProvider[]
-  sync: SubtitleSyncConfig
-  ai: SubtitleAIConfig
-}
-
-export type SubtitleProviderStatus = {
-  providerId: string
-  name: string
-  type: string
-  configured: boolean
-  enabled: boolean
-  lastError?: string
-  quotaRemaining?: number
-  quotaReset?: string
-}
-
-export type SubtitleProviderTest = {
-  providerId: string
-  name: string
-  ok: boolean
-  error?: string
-  message?: string
-}
-
-export type SubtitleVideo = {
-  kind: string
-  id: string
-  title: string
-  seriesTitle?: string
-  year: number
-  imdbId: string
-  seriesImdbId?: string
-  season?: number
-  episode?: number
-  rootId: string
-  path: string
-  size: number
-}
-
-export type SubtitleSidecar = {
-  kind: string
-  videoId: string
-  path: string
-  language: string
-  format: string
-  forced: boolean
-  hi: boolean
-  source: string
-  size: number
-  updatedAt: string
-}
-
-export type SubtitleWanted = {
-  kind: string
-  videoId: string
-  language: string
-  forced: boolean
-  hi: boolean
-  status: string
-  attempts: number
-  lastAttemptAt: string | null
-  nextAttemptAt: string | null
-  error: string
-}
-
-export type SubtitleOutput = {
-  id: string
-  jobId: string
-  videoKind: string
-  videoId: string
-  language: string
-  forced: boolean
-  hi: boolean
-  format: string
-  originPath: string
-  targetPath: string
-  payload?: string
-  status: string
-  detail: string
-  createdAt: string
-  appliedAt: string | null
-}
-
-export type SubtitleLibraryItem = {
-  video: SubtitleVideo
-  sidecars: SubtitleSidecar[]
-  wanted: SubtitleWanted[]
-  outputs: SubtitleOutput[]
-  profileId: string
-  monitored: boolean
-  missing: number
-}
-
-export type SubtitleHistoryEntry = {
-  id: number
-  kind: string
-  videoId: string
-  action: string
-  language: string
-  message: string
-  createdAt: string
-}
-
-export type SubtitleResult = {
-  providerId: string
-  providerName: string
-  fileId: string
-  subtitleId: string
-  language: string
-  format: string
-  forced: boolean
-  hi: boolean
-  fps: number
-  downloads: number
-  rating: number
-  release: string
-  fileName: string
-  matchedBy: string
-  score: number
-}
-
-export type SubtitleSearchOutcome = {
-  results: SubtitleResult[] | null
-  warnings: string[] | null
-}
-
-export type SubtitleStream = {
-  index: number
-  type: string
-  codec: string
-  language: string
-  title: string
-  forced: boolean
-  hi: boolean
-  default: boolean
-  channels?: number
-}
-
-export type SubtitleDetail = {
-  video: SubtitleVideo
-  sidecars: SubtitleSidecar[]
-  wanted: SubtitleWanted[]
-  outputs: SubtitleOutput[]
-  history: SubtitleHistoryEntry[]
-  profileId: string
-  monitored: boolean
-}
-
-export type SubtitleDownloadInput = {
-  providerId: string
-  fileId: string
-  language: string
-  forced: boolean
-  hi: boolean
-  fileName?: string
-}
-
-export type SubtitleSyncInput = {
-  path: string
-  mode: 'offset' | 'fps' | 'audio' | 'reference'
-  offsetSeconds?: number
-  fpsFrom?: number
-  fpsTo?: number
-  referencePath?: string
-  audioStream?: number
-  maxOffsetSeconds?: number
-  minScore?: number
-  noFixFramerate?: boolean
-  goldenSectionSearch?: boolean
-  vad?: string
-  preview?: boolean
-}
-
-export type SubtitleTranslateInput = { path: string; language: string; sourceLanguage?: string }
-export type SubtitleExtractInput = {
-  streamIndex: number
-  language?: string
-  preview?: boolean
-  forced?: boolean
-  hi?: boolean
-}
+export type SubtitleJob = Types.SubtitlesJob
+export type SubtitleLanguagePreference = Types.SubtitlesLanguagePreference
+export type SubtitleProfile = Filled<Types.SubtitlesProfile, 'languages'>
+export type SubtitleProvider = Types.SubtitlesProvider
+export type SubtitleSyncConfig = Types.SubtitlesSyncConfig
+export type SubtitleAIConfig = Types.SubtitlesAIConfig
+export type SubtitleConfig = Filled<Types.SubtitlesConfig, 'providers'>
+export type SubtitleProviderStatus = Types.SubtitlesProviderStatus
+export type SubtitleProviderTest = Types.SubtitlesProviderTest
+export type SubtitleVideo = Types.SubtitlesVideo
+export type SubtitleSidecar = Types.SubtitlesSidecar
+export type SubtitleWanted = Types.SubtitlesWanted
+export type SubtitleOutput = Types.SubtitlesOutput
+export type SubtitleLibraryItem = Filled<Types.SubtitlesLibraryItem, 'sidecars' | 'wanted' | 'outputs'>
+export type SubtitleHistoryEntry = Types.SubtitlesHistoryEntry
+export type SubtitleResult = Types.SubtitlesResult
+export type SubtitleStream = Types.SubtitlesStream
+export type SubtitleDetail = Filled<Types.SubtitlesVideoDetail, 'sidecars' | 'wanted' | 'outputs' | 'history'>
+export type SubtitleDownloadInput = Types.SubtitlesDownloadRequest
+// The server accepts these modes as literals rather than named constants.
+export type SubtitleSyncInput = Types.SubtitlesSyncRequest & { mode: 'offset' | 'fps' | 'audio' | 'reference' }
+export type SubtitleTranslateInput = Types.SubtitlesTranslateRequest
+export type SubtitleExtractInput = Types.SubtitlesExtractRequest
 
 // Past times read "5m ago"; future ones "in 3h".
 export function relativeTime(value: string | null | undefined) {
@@ -287,15 +61,15 @@ function list<T>(value: T[] | null | undefined): T[] {
   return Array.isArray(value) ? value : []
 }
 
-function normalizeProfile(profile: SubtitleProfile): SubtitleProfile {
+function normalizeProfile(profile: Types.SubtitlesProfile): SubtitleProfile {
   return { ...profile, languages: list(profile.languages) }
 }
 
-function normalizeConfig(config: SubtitleConfig): SubtitleConfig {
+function normalizeConfig(config: Types.SubtitlesConfig): SubtitleConfig {
   return { ...config, providers: list(config.providers) }
 }
 
-function normalizeDetail(detail: SubtitleDetail): SubtitleDetail {
+function normalizeDetail(detail: Types.SubtitlesVideoDetail): SubtitleDetail {
   return {
     ...detail,
     sidecars: list(detail.sidecars),
@@ -313,7 +87,7 @@ export const subtitlesApi = {
     if (params.status) query.set('status', params.status)
     if (params.limit) query.set('limit', String(params.limit))
     const qs = query.toString()
-    const items = await request<SubtitleLibraryItem[] | null>(`/subtitles${qs ? `?${qs}` : ''}`, { signal })
+    const items = await request<Types.SubtitlesLibraryItem[] | null>(`/subtitles${qs ? `?${qs}` : ''}`, { signal })
     return list(items).map((item) => ({
       ...item,
       sidecars: list(item.sidecars),
@@ -322,7 +96,7 @@ export const subtitlesApi = {
     }))
   },
   detail: async (kind: string, id: string, signal?: AbortSignal) =>
-    normalizeDetail(await request<SubtitleDetail>(videoPath(kind, id), { signal })),
+    normalizeDetail(await request<Types.SubtitlesVideoDetail>(videoPath(kind, id), { signal })),
   scan: () => request<{ started: boolean }>('/subtitles/scan', { method: 'POST', body: {} }),
   jobs: async (activeOnly: boolean, signal?: AbortSignal) =>
     list(await request<SubtitleJob[] | null>(`/subtitles/jobs${activeOnly ? '?active=1' : ''}`, { signal })),
@@ -340,17 +114,17 @@ export const subtitlesApi = {
     list(await request<SubtitleProviderStatus[] | null>('/subtitles/providers', { signal })),
   testProviders: async () =>
     list(await request<SubtitleProviderTest[] | null>('/subtitles/providers/test', { method: 'POST', body: {} })),
-  config: async (signal?: AbortSignal) => normalizeConfig(await request<SubtitleConfig>('/subtitle-config', { signal })),
+  config: async (signal?: AbortSignal) => normalizeConfig(await request<Types.SubtitlesConfig>('/subtitle-config', { signal })),
   saveConfig: async (config: SubtitleConfig) =>
-    normalizeConfig(await request<SubtitleConfig>('/subtitle-config', { method: 'PUT', body: config })),
+    normalizeConfig(await request<Types.SubtitlesConfig>('/subtitle-config', { method: 'PUT', body: config })),
   profiles: async (signal?: AbortSignal) =>
-    list(await request<SubtitleProfile[] | null>('/subtitle-profiles', { signal })).map(normalizeProfile),
+    list(await request<Types.SubtitlesProfile[] | null>('/subtitle-profiles', { signal })).map(normalizeProfile),
   saveProfile: async (profile: SubtitleProfile) =>
-    normalizeProfile(await request<SubtitleProfile>('/subtitle-profiles', { method: 'PUT', body: profile })),
+    normalizeProfile(await request<Types.SubtitlesProfile>('/subtitle-profiles', { method: 'PUT', body: profile })),
   deleteProfile: (id: string) =>
     request<{ ok: boolean }>(`/subtitle-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   search: async (kind: string, id: string, languages: SubtitleLanguagePreference[], signal?: AbortSignal) => {
-    const outcome = await request<SubtitleSearchOutcome>(videoPath(kind, id, '/search'), {
+    const outcome = await request<Types.SubtitlesSearchOutcome>(videoPath(kind, id, '/search'), {
       method: 'POST',
       body: { languages },
       signal,
@@ -368,7 +142,7 @@ export const subtitlesApi = {
   streams: async (kind: string, id: string, signal?: AbortSignal) =>
     list(await request<SubtitleStream[] | null>(videoPath(kind, id, '/streams'), { signal })),
   setAssignment: (kind: string, id: string, profileId: string, monitored: boolean) =>
-    request<{ kind: string; videoId: string; profileId: string; monitored: boolean }>(videoPath(kind, id, '/assignment'), {
+    request<Types.SubtitlesAssignment>(videoPath(kind, id, '/assignment'), {
       method: 'POST',
       body: { profileId, monitored },
     }),
