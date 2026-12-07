@@ -402,21 +402,26 @@ func (s *Service) Artist(ctx context.Context, id string) (Artist, error) {
 
 // Albums lists the whole album library.
 func (s *Service) Albums(ctx context.Context) ([]Album, error) {
+	albums, _, err := s.albums(ctx)
+	return albums, err
+}
+
+func (s *Service) albums(ctx context.Context) ([]Album, []Acquisition, error) {
 	cfg, err := s.Store.Config(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	albums, err := s.Store.Albums(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	acquisitions, err := s.Store.Acquisitions(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.decorateAlbums(cfg, albums, acquisitions)
 	sortAlbums(albums)
-	return albums, nil
+	return albums, acquisitions, nil
 }
 
 // Album loads one album with its tracklist and files.
@@ -1349,9 +1354,13 @@ func (s *Service) Wanted(ctx context.Context) ([]Album, error) {
 
 // Calendar lists albums released from one day through another, inclusive.
 func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
-	albums, err := s.Albums(ctx)
+	albums, acquisitions, err := s.albums(ctx)
 	if err != nil {
 		return nil, err
+	}
+	byAlbum := map[string][]Acquisition{}
+	for _, acquisition := range acquisitions {
+		byAlbum[acquisition.AlbumID] = append(byAlbum[acquisition.AlbumID], acquisition)
 	}
 	entries := make([]CalendarEntry, 0, 16)
 	for _, album := range albums {
@@ -1361,6 +1370,10 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarE
 		}
 		cover, reason := "", ""
 		if album.Status == "failed" {
+			// Albums show both stages as failed; the calendar keeps an import failure, including one out of retries, apart from a failed download.
+			if failed := failedAcquisition(byAlbum[album.ID]); failed != nil && (failed.Status == "import-failed" || failed.Attempts > 0) {
+				album.Status = "import-failed"
+			}
 			reason = apierr.FailureReason(album.Status, album.Error)
 		}
 		if album.CoverPath != "" || album.MusicBrainzID != "" {

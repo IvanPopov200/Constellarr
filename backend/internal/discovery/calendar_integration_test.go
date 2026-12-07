@@ -137,8 +137,7 @@ func TestCalendarEntriesCarryEpisodeTimesFailuresAndTruncation(t *testing.T) {
 	env, today := calendarEnvironment(t, true)
 	day := today.AddDate(0, 0, 10).Format("2006-01-02")
 	env.music.releases = []discovery.MusicRelease{
-		{ID: "failed-album", Title: "Failed Album", ReleaseDate: day, Status: "failed", Error: "usenet: create download dir: mkdir /srv/private/downloads/job-1:\npermission denied"},
-		{ID: "recovered-album", Title: "Recovered Album", ReleaseDate: day, Status: "wanted", Error: "an old failure"},
+		{ID: "failed-album", Title: "Failed Album", ReleaseDate: day, Status: "import-failed", Error: "The files do not identify one album"},
 	}
 	status, raw := env.call(t, http.MethodGet, "/api/v1/calendar", "", callOptions{user: testUserA})
 	if status != http.StatusOK {
@@ -157,11 +156,9 @@ func TestCalendarEntriesCarryEpisodeTimesFailuresAndTruncation(t *testing.T) {
 	if episode.EpisodeID != episodes[0].ID || episode.AirsAt != today.AddDate(0, 0, 3).Add(22*time.Hour).Format(time.RFC3339) {
 		t.Fatalf("episode entry = %+v; want its episode ID and air time", episode)
 	}
-	if failed := byLibrary["failed-album"]; failed.Status != "failed" || failed.Error != "The download failed; the history has the details" {
-		t.Fatalf("failed album = %+v; want its reason on one line without the server path", failed)
-	}
-	if recovered := byLibrary["recovered-album"]; recovered.Error != "" || view.Truncated {
-		t.Fatalf("recovered album error %q, truncated %v; want neither", recovered.Error, view.Truncated)
+	// The music service already made the reason public, so a second pass must not reduce it to the fallback.
+	if failed := byLibrary["failed-album"]; failed.Status != "import-failed" || failed.Error != "The files do not identify one album" || view.Truncated {
+		t.Fatalf("failed album = %+v, truncated %v; want its stage and reason unchanged", failed, view.Truncated)
 	}
 
 	env.music.releases = make([]discovery.MusicRelease, 1001)

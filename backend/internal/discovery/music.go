@@ -40,7 +40,8 @@ type MusicRelease struct {
 	Year        int    `json:"year"`
 	Poster      string `json:"poster"`
 	Status      string `json:"status"`
-	Error       string `json:"error"`
+	// Error is already a public reason from the music service and is passed on unchanged.
+	Error string `json:"error"`
 }
 
 type MusicAddInput struct {

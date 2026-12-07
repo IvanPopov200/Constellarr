@@ -129,7 +129,7 @@ maximum span 730 days, at most 1000 entries), `types` (`movie,tv,music`) and `so
 (`movies,tv,music`). Dates stay date-only; no time zone shifting is applied.
 `truncated` is true when the range held more than 1000 entries and later ones were left out.
 TV entries carry `episodeId` and, when TVmaze lists an air time, `airsAt` as an RFC 3339
-instant. Music entries carry the album `status` and, when it has a cover file or a MusicBrainz ID, its cover as `poster`. Failed entries
+instant. Music entries carry the album `status` (`import-failed` when the latest failure was the import) and, when it has a cover file or a MusicBrainz ID, its cover as `poster`. Failed entries
 carry `error`: the failure itself only when it is one of Constellarr's fixed public
 sentences (such as "The download contains no movie video"), otherwise "The download
 failed" or "The import failed" with a pointer to the history, so paths and hosts never leak.

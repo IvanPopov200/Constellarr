@@ -252,7 +252,7 @@ func (s *Service) musicCalendar(ctx context.Context, from, to time.Time) ([]Cale
 			ID: "music-" + release.ID, MediaType: MediaMusic, Source: "music", Title: title,
 			Subtitle: strings.TrimSpace(release.Type), Artist: strings.TrimSpace(release.Artist),
 			Date: date, Year: release.Year, Poster: release.Poster, LibraryID: release.ID,
-			Status: release.Status, Error: failure(release.Status, release.Error),
+			Status: release.Status, Error: release.Error,
 		})
 	}
 	return items, nil
