@@ -302,9 +302,18 @@ func (s *Service) revokeJellyfinTokens(ctx context.Context) {
 	}
 	rows.Close()
 	for _, entry := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		err := (jellyfin{url: entry[1]}).call(ctx, http.MethodPost, "/Sessions/Logout", entry[0], nil, nil)
+		switch {
+		case ctx.Err() != nil:
+			return
 		// A server Constellarr no longer connects to gets one attempt, so an unreachable old address never piles up.
-		if (jellyfin{url: entry[1]}).logout(ctx, entry[0]) || entry[1] != current.url {
+		case err == nil || errors.Is(err, errJellyfinRejected) || entry[1] != current.url:
 			_, _ = s.pool.Exec(ctx, `DELETE FROM auth_jellyfin_tokens WHERE token = ?1 AND user_id IS NULL`, entry[0])
+		case errors.Is(err, errJellyfinUnreachable):
+			return
 		}
 	}
 }

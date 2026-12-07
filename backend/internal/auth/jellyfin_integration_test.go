@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,8 +38,11 @@ type fakeJellyfin struct {
 	// approving, when set, is signalled as Quick Connect approval starts, which then waits for release.
 	approving, release chan struct{}
 	// logoutGate, when set, holds every logout until it closes; logoutDown then fails it.
-	logoutGate chan struct{}
-	logoutDown bool
+	logoutGate  chan struct{}
+	logoutDown  bool
+	logoutsHeld atomic.Int32
+	// meGate, when set, holds /Users/Me after signalling meIn.
+	meGate, meIn chan struct{}
 }
 
 type fakeToken struct{ user, device string }
@@ -151,6 +155,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	})
 	mux.HandleFunc("POST /Sessions/Logout", func(w http.ResponseWriter, r *http.Request) {
 		if fake.logoutGate != nil {
+			fake.logoutsHeld.Add(1)
 			<-fake.logoutGate
 		}
 		fake.mu.Lock()
@@ -168,6 +173,10 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /Users/Me", func(w http.ResponseWriter, r *http.Request) {
+		if fake.meGate != nil {
+			fake.meIn <- struct{}{}
+			<-fake.meGate
+		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		if held, ok := fake.tokens[headerToken(r)]; ok {

@@ -189,10 +189,15 @@ func (s *Store) jellyfinItems(ctx context.Context, cfg Config) (map[string][]str
 	if usable {
 		// A failed background refresh keeps serving the previous index of the same server.
 		if due && index.rebuild.TryLock() {
-			go func() {
-				defer index.rebuild.Unlock()
-				_ = s.indexJellyfin(context.WithoutCancel(ctx), cfg)
-			}()
+			// A rebuild may have finished between the snapshot and the lock.
+			if _, _, due = snapshot(); due {
+				go func() {
+					defer index.rebuild.Unlock()
+					_ = s.indexJellyfin(context.WithoutCancel(ctx), cfg)
+				}()
+			} else {
+				index.rebuild.Unlock()
+			}
 		}
 		return items, nil
 	}

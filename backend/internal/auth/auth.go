@@ -221,6 +221,8 @@ func (s *Service) Start(ctx context.Context) {
 	done := make(chan struct{})
 	s.backgroundCancel = cancel
 	s.backgroundDone = done
+	// Tokens queued before a restart or restore are tried even when Jellyfin is no longer connected.
+	s.endJellyfinTokens()
 	go func() {
 		defer close(done)
 		cleanup := time.NewTicker(CleanupInterval)

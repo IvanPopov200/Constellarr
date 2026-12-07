@@ -121,7 +121,7 @@ func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 	e.playback(t, adminPhone, "", http.StatusConflict)
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID+"/jellyfin", http.StatusConflict)
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID, http.StatusNoContent)
-	if !fake.ended(access.User.JellyfinID) || e.tokenRows(t) != 0 {
+	if !fake.ended(access.User.JellyfinID) || !eventually(func() bool { return e.tokenRows(t) == 0 }) {
 		t.Fatal("deleting the account must end its Jellyfin token")
 	}
 }
@@ -243,5 +243,77 @@ func TestPlaybackFailuresNameTheirCause(t *testing.T) {
 	e.playback(t, phone, "jf-dave", http.StatusTooManyRequests)
 	if recorder := e.login(t, "admin", adminPassword); recorder.Code != http.StatusOK {
 		t.Fatalf("playback password attempts must not lock out sign-in: %d", recorder.Code)
+	}
+}
+
+func TestPlaybackRefusesATokenRetiredDuringItsCheck(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	e, admin, dave, phone := playbackEnv(t, fake.option())
+	e.playback(t, phone, "", http.StatusOK)
+	fake.meGate, fake.meIn = make(chan struct{}), make(chan struct{})
+	checked := make(chan playbackResponse, 1)
+	go func() { checked <- e.playback(t, phone, "", http.StatusConflict) }()
+	<-fake.meIn
+	if recorder := e.do(t, http.MethodPut, "/api/v1/users/"+dave.ID, map[string]bool{"active": false}, admin); recorder.Code != http.StatusOK {
+		t.Fatalf("disable dave: %d", recorder.Code)
+	}
+	close(fake.meGate)
+	if got := <-checked; got.AccessToken != "" || !fake.ended(daveJellyfinID) {
+		t.Fatalf("a token retired while Jellyfin checked it must not be handed out: %+v", got)
+	}
+}
+
+// queuedTokens prepares a database holding tokens that wait to be ended on server, as after a restore without a Jellyfin connection.
+func queuedTokens(t *testing.T, server string, tokens ...string) (*auth.Service, func() int) {
+	t.Helper()
+	pool := authSchemaPool(t)
+	applyAuthMigration(t, pool)
+	for _, token := range tokens {
+		if _, err := pool.Exec(context.Background(), `INSERT INTO auth_jellyfin_tokens (token, server) VALUES (?1, ?2)`, token, server); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service, err := auth.New(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service, func() int {
+		var rows int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM auth_jellyfin_tokens`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+}
+
+func TestQueuedTokensAreEndedAfterARestart(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	fake.mu.Lock()
+	fake.tokens["carried"] = fakeToken{daveJellyfinID, "constellarr-" + daveJellyfinID}
+	fake.mu.Unlock()
+	service, rows := queuedTokens(t, fake.URL, "carried")
+	service.Start(context.Background())
+	t.Cleanup(service.Close)
+	if !fake.ended(daveJellyfinID) || !eventually(func() bool { return rows() == 0 }) {
+		t.Fatal("a token queued before a restart must be ended without waiting for an unrelated action")
+	}
+}
+
+func TestRevocationNeverHoldsUpShutdown(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	fake.logoutGate = make(chan struct{})
+	defer close(fake.logoutGate)
+	service, rows := queuedTokens(t, fake.URL, "hung-1", "hung-2", "hung-3")
+	service.Start(context.Background())
+	if !eventually(func() bool { return fake.logoutsHeld.Load() == 1 }) {
+		t.Fatal("the worker must try the queued tokens")
+	}
+	started := time.Now()
+	service.Close()
+	if elapsed := time.Since(started); elapsed > 2*time.Second || fake.logoutsHeld.Load() != 1 {
+		t.Fatalf("shutdown must cancel a pending logout at once, took %v after %d attempts", elapsed, fake.logoutsHeld.Load())
+	}
+	if rows() != 3 {
+		t.Fatal("a logout cut short by shutdown is not the one attempt an old server gets")
 	}
 }

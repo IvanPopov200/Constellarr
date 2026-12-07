@@ -232,8 +232,10 @@ Jellyfin disables or deletes the user; the account's other phones obtain a new
 token on their next session request. Tokens are ended in the background, so these
 actions never wait on Jellyfin. When the connected server cannot be reached, the
 token is kept only for revocation and the Jellyfin user sync retries every 15
-minutes; a server Constellarr is no longer connected to gets one attempt. Successful token handouts and wrong Jellyfin
-passwords are audited as `playback.jellyfin`.
+minutes and at startup; a server Constellarr is no longer connected to gets one
+attempt. Shutdown cancels a logout in progress and keeps its token queued.
+Successful token handouts and wrong Jellyfin passwords are audited as
+`playback.jellyfin`.
 
 ## Setup
 
