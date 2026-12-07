@@ -35,6 +35,13 @@ func TestFailureReasonExposesOnlyFixedSentences(t *testing.T) {
 		{"failed", "Vault/Private Album/cover.png: no such file or directory", "The download failed; the history has the details"},
 		{"import-failed", "movies: the download contains no movie video in /srv/Vault/Private Album", "The import failed; the history has the details"},
 		{"failed", "", "The download failed; the history has the details"},
+		{"failed", "Usenet source is not configured", "Usenet source is not configured"},
+		{"failed", "archive is incomplete or damaged and could not be extracted", "Archive is incomplete or damaged and could not be extracted"},
+		{"failed", "download has 12 missing segment(s) and PAR2 recovery could not repair the payload: PAR2 recovery data is unreadable",
+			"Download has 12 missing segment(s) and PAR2 recovery could not repair the payload: PAR2 recovery data is unreadable"},
+		{"failed", "download has 3 missing segment(s) and PAR2 recovery could not repair the payload: PAR2 repair failed (exit code 2): /srv/Vault/a.rar damaged",
+			"The download failed; the history has the details"},
+		{"failed", "usenet: news.example.net: authentication failed (check the username and password)", "The download failed; the history has the details"},
 	} {
 		if got := FailureReason(test.status, test.stored); got != test.want {
 			t.Errorf("FailureReason(%q, %q) = %q, want %q", test.status, test.stored, got, test.want)
