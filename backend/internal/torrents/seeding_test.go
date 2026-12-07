@@ -143,7 +143,7 @@ func TestPauseWaitsForTheEngineStep(t *testing.T) {
 		paused <- err
 	case <-time.After(200 * time.Millisecond):
 	}
-	err = service.finishDownload(ctx, run, time.Now(), run.uploaded(run.tor))
+	err = service.finishDownload(ctx, run, time.Now(), run.uploaded(run.tor.Stats()))
 	run.step.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func TestSeedingNeverHoldsDownloadSlots(t *testing.T) {
 	})
 }
 
-// TestSeedingReportsUploadProgress streams a seeding torrent's upload figures when they change, and nothing while idle.
+// TestSeedingReportsUploadProgress streams a seeding torrent's upload figures when they change, paced per torrent, and nothing while idle.
 func TestSeedingReportsUploadProgress(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -268,14 +268,26 @@ func TestSeedingReportsUploadProgress(t *testing.T) {
 		t.Fatalf("an idle seed reported progress: %+v", idle)
 	}
 
+	// Uploading changes the figures every tick, yet a seed reports once per interval.
 	run := service.run(job.ID)
-	run.mu.Lock()
-	run.uploadBase += 4096
-	run.mu.Unlock()
-	reported := progress(2500 * time.Millisecond)
-	if len(reported) == 0 || reported[0].State != statusSeeding || reported[0].TorrentFigures == nil ||
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(250 * time.Millisecond):
+				run.mu.Lock()
+				run.uploadBase += 4096
+				run.mu.Unlock()
+			}
+		}
+	}()
+	reported := progress(seedReportInterval - time.Second)
+	if len(reported) != 1 || reported[0].State != statusSeeding || reported[0].TorrentFigures == nil ||
 		reported[0].Uploaded < 4096 || reported[0].Percent != 100 {
-		t.Fatalf("seeding progress = %+v, want the new upload reported", reported)
+		t.Fatalf("seeding progress = %+v, want one report with the new upload", reported)
 	}
 	encoded, _ := json.Marshal(reported[0])
 	for _, field := range []string{"uploadBytesPerSecond", "uploaded", "peers", "seeds", "seedingSeconds"} {

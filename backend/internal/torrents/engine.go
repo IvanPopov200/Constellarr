@@ -17,7 +17,6 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
-	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 var discardLogger = slog.New(slog.DiscardHandler)
@@ -25,11 +24,13 @@ var discardLogger = slog.New(slog.DiscardHandler)
 func count(value torrent.Count) int64 { return value.Int64() }
 
 const (
-	tickInterval     = time.Second
-	progressInterval = time.Second
-	metadataTimeout  = 30 * time.Minute
-	flushFailureMax  = 5
-	persistTimeout   = 3 * time.Second
+	tickInterval = time.Second
+	// A seeding torrent reports progress at most this often, so many seeds cannot overflow client event buffers.
+	seedReportInterval = 5 * time.Second
+	progressInterval   = time.Second
+	metadataTimeout    = 30 * time.Minute
+	flushFailureMax    = 5
+	persistTimeout     = 3 * time.Second
 )
 
 // jobRun is one torrent attached to an engine client.
@@ -62,8 +63,9 @@ type jobRun struct {
 	rateAt                  time.Time
 	rateBytes, rateUploaded int64
 	downRate, upRate        float64
-	// reported holds the last streamed figures, without seeding time, so an idle seed is not reported every tick.
-	reported events.TorrentFigures
+	// seedReported and seedReportedAt pace a seeding torrent's progress events.
+	seedReported   seedFigures
+	seedReportedAt time.Time
 }
 
 func (r *jobRun) snapshot() storedJob {
@@ -73,10 +75,10 @@ func (r *jobRun) snapshot() storedJob {
 }
 
 // uploaded reports the job's cumulative upload, including earlier sessions.
-func (r *jobRun) uploaded(tor *torrent.Torrent) int64 {
+func (r *jobRun) uploaded(stats torrent.TorrentStats) int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.uploadBase + count(tor.Stats().BytesWrittenData)
+	return r.uploadBase + count(stats.BytesWrittenData)
 }
 
 // seedSeconds reports the time spent seeding, including earlier sessions.
@@ -620,9 +622,10 @@ func (s *Service) advance(ctx context.Context, run *jobRun) {
 		return
 	}
 	bytesDone := run.tor.BytesCompleted()
-	uploaded := run.uploaded(run.tor)
+	stats := run.tor.Stats()
+	uploaded := run.uploaded(stats)
 	updateRates(run, bytesDone, uploaded)
-	s.reportProgress(run, bytesDone, uploaded)
+	s.reportProgress(run, stats, bytesDone, uploaded)
 	run.mu.Lock()
 	paused, completed, saved, cancelled := run.paused, run.completed, run.saved, run.cancelled
 	seeding := run.job.Status == statusSeeding
@@ -716,7 +719,7 @@ func (s *Service) persistRunNow(run *jobRun) {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	piecesDone, bits := run.store.completed()
-	if err := s.saveProgress(ctx, s.pool, run.job.ID, tor.BytesCompleted(), run.uploaded(tor), piecesDone, bits,
+	if err := s.saveProgress(ctx, s.pool, run.job.ID, tor.BytesCompleted(), run.uploaded(tor.Stats()), piecesDone, bits,
 		run.seedSeconds(time.Now())); err != nil {
 		s.setEngineError(safeRunError(err))
 	}

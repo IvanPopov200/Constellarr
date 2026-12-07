@@ -171,9 +171,9 @@ to the effective transfer policy (`GET /api/v1/downloads/policy`: paused, reason
 disk-space hold), whether from a request, a schedule window, or the disk hold, publishes one
 `downloads` event without an id. Active Usenet and torrent transfers send `progress` at most
 once a second per transfer; the newest update is held until the second ends and is dropped
-once the transfer changes state. A seeding torrent sends `progress` only when its upload or
-swarm figures change, so idle seeds stay quiet; per-file progress stays on
-`GET /api/v1/torrents/{id}`.
+once the transfer changes state. A seeding torrent sends `progress` at most every 5 seconds,
+and only when its upload or connected peers and seeds change, so idle seeds stay quiet;
+per-file progress stays on `GET /api/v1/torrents/{id}`.
 
 A connection receives only the topics its account or token may read. It rechecks its
 credential every 5 seconds. When the account's roles or effective permissions changed,
