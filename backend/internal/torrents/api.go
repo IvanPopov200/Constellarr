@@ -56,17 +56,20 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 	}{Jobs: jobs}, err)
 }
 
+// addBody adds a torrent from a magnet link, a base64 .torrent file, or a Torznab search result.
+type addBody struct {
+	Magnet    string `json:"magnet"`
+	Torrent   string `json:"torrent"`
+	Filename  string `json:"filename"`
+	SourceID  string `json:"sourceId"`
+	ResultID  string `json:"resultId"`
+	Source    string `json:"source"`
+	ReleaseID string `json:"releaseId"`
+	Title     string `json:"title"`
+}
+
 func (s *Service) handleAdd(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Magnet    string `json:"magnet"`
-		Torrent   string `json:"torrent"`
-		Filename  string `json:"filename"`
-		SourceID  string `json:"sourceId"`
-		ResultID  string `json:"resultId"`
-		Source    string `json:"source"`
-		ReleaseID string `json:"releaseId"`
-		Title     string `json:"title"`
-	}
+	var input addBody
 	if !decodeBody(w, r, maxAddBodyBytes, &input) {
 		return
 	}
@@ -181,20 +184,22 @@ func (s *Service) handleSettings(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, s.Settings(), nil)
 }
 
+type settingsBody struct {
+	ListenPort           int     `json:"listenPort"`
+	DHTEnabled           bool    `json:"dhtEnabled"`
+	PEXEnabled           bool    `json:"pexEnabled"`
+	MaxActiveJobs        int     `json:"maxActiveJobs"`
+	DownloadLimitKBps    int     `json:"downloadLimitKBps"`
+	UploadLimitKBps      int     `json:"uploadLimitKBps"`
+	SeedRatioLimit       float64 `json:"seedRatioLimit"`
+	SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
+	// Omitted private limits keep the stored private-tracker rule.
+	PrivateSeedRatio   *float64 `json:"privateSeedRatioLimit"`
+	PrivateSeedMinutes *int     `json:"privateSeedTimeLimitMinutes"`
+}
+
 func (s *Service) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		ListenPort           int     `json:"listenPort"`
-		DHTEnabled           bool    `json:"dhtEnabled"`
-		PEXEnabled           bool    `json:"pexEnabled"`
-		MaxActiveJobs        int     `json:"maxActiveJobs"`
-		DownloadLimitKBps    int     `json:"downloadLimitKBps"`
-		UploadLimitKBps      int     `json:"uploadLimitKBps"`
-		SeedRatioLimit       float64 `json:"seedRatioLimit"`
-		SeedTimeLimitMinutes int     `json:"seedTimeLimitMinutes"`
-		// Omitted private limits keep the stored private-tracker rule.
-		PrivateSeedRatio   *float64 `json:"privateSeedRatioLimit"`
-		PrivateSeedMinutes *int     `json:"privateSeedTimeLimitMinutes"`
-	}
+	var input settingsBody
 	if !decodeBody(w, r, maxSmallBodyBytes, &input) {
 		return
 	}

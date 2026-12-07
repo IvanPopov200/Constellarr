@@ -397,10 +397,7 @@ func (s *Service) jellyfinAccount(ctx context.Context, remote jellyfinUser) (Use
 }
 
 func (s *Service) handleJellyfinLogin(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name     string `json:"name"`
-		Password string `json:"password"`
-	}
+	var input signIn
 	if !decode(w, r, &input) {
 		return
 	}

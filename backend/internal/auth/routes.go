@@ -78,11 +78,14 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+// signIn is the account name and password that setup, login and Jellyfin login read.
+type signIn struct {
+	Name     string `json:"name"`
+	Password string `json:"password"`
+}
+
 func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name     string `json:"name"`
-		Password string `json:"password"`
-	}
+	var input signIn
 	if !decode(w, r, &input) {
 		return
 	}
@@ -96,10 +99,7 @@ func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name     string `json:"name"`
-		Password string `json:"password"`
-	}
+	var input signIn
 	if !decode(w, r, &input) {
 		return
 	}
