@@ -306,25 +306,25 @@ build time into `operations.Install`: `docker` for images built by the release w
 `native` for release archives, and `source` for anything else. Only release builds
 compare versions; a source build's `git describe` version does not order against
 releases, so it always shows how to update from source instead. Docker installs see
-the release notes link, a backup button, and Compose commands that pin
-`CONSTELLARR_VERSION` to the shown release; Constellarr has no Docker socket access
-and never updates a container itself.
+the release notes link, a backup button, and a command that pins `CONSTELLARR_VERSION`
+to the shown release in `.env`, then pulls and restarts; Constellarr has no Docker
+socket access and never updates a container itself.
 
 A release whose notes contain a Markdown heading of any level that starts with
 "Manual step" (for example `### Manual step before updating`) is flagged. Other
 headings, such as "Upgrade from alpha.8", are not. Every flagged release newer than the
 running version, up to the newest on the channel, is listed above the commands, so
-skipping several releases still surfaces each step.
+skipping several releases still surfaces each step. The check follows GitHub's release
+pages until it reaches the running version, for at most ten pages.
 
-The release workflow pushes the version tag for linux/amd64 and linux/arm64 when a
-`v*` tag is pushed, tests the pushed image from a fresh Compose installation while
-signed out of the registry, and attaches `compose.yaml`, the amd64 image archive for
-offline installs, and `SHA256SUMS` (uploaded last) to the release draft. Publishing
-the release moves `nightly` to it, and `latest` too when it is not a pre-release, so an
-unpublished draft never reaches Docker installs. Promotion runs one at a time and
-fails without moving anything until the release has `SHA256SUMS`; re-running it is safe.
-A channel tag only moves forward, compared with the version annotation on the image
-it currently names, so publishing an older release later leaves it in place.
+A `v*` tag builds linux/amd64 and linux/arm64 and pushes the image by digest only. The
+workflow tests that digest from a fresh Compose installation while signed out of the
+registry, then tags it with the version and attaches `compose.yaml` (which defaults
+to that version), the amd64 image archive for offline installs, and `SHA256SUMS` to
+the release draft. A version tag therefore only ever names a tested image; re-running
+the workflow reuses the image the tag already names. There are no moving `latest` or
+`nightly` tags: the Updates tab channels choose which release to offer, and the update
+command pins that release's version in `.env`.
 The first push creates the GHCR package as private; make it public in its package
 settings and re-run the workflow, since the signed-out smoke test cannot pull it before then.
 

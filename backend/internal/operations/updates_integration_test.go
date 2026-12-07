@@ -96,3 +96,36 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 		t.Fatalf("stable build default = %+v", view)
 	}
 }
+
+// A manual step on an older page still reaches installs that skipped it, and pages past the running version are never fetched.
+func TestUpdateChecksFollowPagesToTheRunningVersion(t *testing.T) {
+	var requests atomic.Int32
+	var github *httptest.Server
+	github = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Query().Get("page") {
+		case "":
+			w.Header().Set("Link", `<`+github.URL+`/?page=2>; rel="next", <`+github.URL+`/?page=3>; rel="last"`)
+			_, _ = w.Write([]byte(`[{"tag_name":"v0.3.0","body":"Fixes"}]`))
+		case "2":
+			w.Header().Set("Link", `<`+github.URL+`/?page=3>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"tag_name":"v0.2.0","body":"## Manual step\r\nMove the data."},{"tag_name":"v0.1.0","body":""}]`))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer github.Close()
+	defer func(version, install string) { Version, Install = version, install }(Version, Install)
+	Version, Install = "v0.1.0", "docker"
+
+	service := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: github.URL})
+	mux := http.NewServeMux()
+	service.Register(mux)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/operations/updates/check", nil))
+	var view updatesView
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || view.Message != "" || view.Latest == nil || view.Latest.Version != "v0.3.0" ||
+		len(view.ManualSteps) != 1 || view.ManualSteps[0].Version != "v0.2.0" || requests.Load() != 2 {
+		t.Fatalf("paged check = %s after %d requests", response.Body.String(), requests.Load())
+	}
+}

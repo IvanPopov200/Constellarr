@@ -2,19 +2,15 @@ name: Publish container image
 on:
   push:
     tags: ['v*']
-  release:
-    types: [published]
-permissions: {}
+permissions:
+  contents: write
+  packages: write
 defaults:
   run:
     shell: bash
 jobs:
   publish:
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
@@ -25,28 +21,33 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push the linux/amd64 and linux/arm64 image
+      - name: Push the linux/amd64 and linux/arm64 image by digest
         env:
           OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          docker buildx build --push --platform linux/amd64,linux/arm64 --build-arg OMDB_PROXY_URL --build-arg INSTALL=docker --build-arg VERSION="$GITHUB_REF_NAME" --build-arg COMMIT="$GITHUB_SHA" --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --label "org.opencontainers.image.source=$source" --label "org.opencontainers.image.revision=$GITHUB_SHA" --annotation "index:org.opencontainers.image.source=$source" --annotation "index:org.opencontainers.image.version=$GITHUB_REF_NAME" -t "$image:$GITHUB_REF_NAME" .
-          # Fresh installs from a pre-release follow nightly until a full release exists.
-          case "$GITHUB_REF_NAME" in *-*) channel=nightly ;; *) channel=latest ;; esac
+          # A re-run tests and attaches the image the version tag already names instead of replacing it.
+          if digest=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --format '{{json .Manifest}}' | jq -er .digest); then
+            echo "Reusing $image:$GITHUB_REF_NAME ($digest)."
+          else
+            docker buildx build --platform linux/amd64,linux/arm64 --build-arg OMDB_PROXY_URL --build-arg INSTALL=docker --build-arg VERSION="$GITHUB_REF_NAME" --build-arg COMMIT="$GITHUB_SHA" --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --label "org.opencontainers.image.source=$source" --label "org.opencontainers.image.revision=$GITHUB_SHA" --annotation "index:org.opencontainers.image.source=$source" --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" --metadata-file "$RUNNER_TEMP/build.json" .
+            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")
+          fi
           mkdir -p "$RUNNER_TEMP/release"
-          sed "s|^    build: [.]$|    image: $image:\${CONSTELLARR_VERSION:-$channel}|" compose.yaml > "$RUNNER_TEMP/release/compose.yaml"
+          sed "s|^    build: [.]$|    image: $image:\${CONSTELLARR_VERSION:-$GITHUB_REF_NAME}|" compose.yaml > "$RUNNER_TEMP/release/compose.yaml"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
 
-      - name: Test the pushed image from a fresh installation
+      - name: Test that exact image from a fresh installation
         env:
           EXPECTED_URL: ${{ vars.OMDB_PROXY_URL }}
         run: |
-          # Signed out, the pull proves fresh installs can fetch the image without credentials.
-          docker logout ghcr.io
-          export APP_UID="$(id -u)" APP_GID="$(id -g)" CONSTELLARR_VERSION="$GITHUB_REF_NAME"
+          # An empty Docker configuration pulls signed out, as fresh installs do.
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG APP_UID="$(id -u)" APP_GID="$(id -g)"
           mkdir -p data config
-          cp "$RUNNER_TEMP/release/compose.yaml" smoke.yaml
+          sed "s|^    image: .*|    image: $IMAGE@$DIGEST|" "$RUNNER_TEMP/release/compose.yaml" > smoke.yaml
           trap 'docker compose -f smoke.yaml down -v' EXIT
           docker compose -f smoke.yaml pull
           docker compose -f smoke.yaml up -d --wait --wait-timeout 120
@@ -66,17 +67,21 @@ jobs:
           curl -fsS -b "$cookie" "$api/movie-poster?imdbId=tt0133093&w=192" -o "$RUNNER_TEMP/poster"
           file --mime-type -b "$RUNNER_TEMP/poster" | grep -Eq '^image/(jpeg|png|webp)$'
 
+      - name: Tag the tested image with its version
+        run: docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" "$IMAGE@$DIGEST"
+
       - name: Attach installable files to the release draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           dest="$RUNNER_TEMP/release"
-          # The offline archive loads as the registry tag, so CONSTELLARR_VERSION selects it without a pull.
+          # The offline archive loads as the version tag that the release compose.yaml names.
+          docker tag "$IMAGE@$DIGEST" "$IMAGE:$GITHUB_REF_NAME"
           docker save --platform linux/amd64 "$IMAGE:$GITHUB_REF_NAME" | gzip -1 > "$dest/constellarr-linux-amd64.tar.gz"
           (cd "$dest" && sha256sum constellarr-linux-amd64.tar.gz compose.yaml > SHA256SUMS)
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             case "$GITHUB_REF_NAME" in *-*) prerelease=true ;; *) prerelease=false ;; esac
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease="$prerelease" --title "Constellarr $GITHUB_REF_NAME" --generate-notes --notes "$(cat <<'EOF'
+            notes=$(sed "s/@VERSION@/$GITHUB_REF_NAME/g" <<'EOF'
           ### Install or update with Docker
 
           Fresh install: put the attached `compose.yaml` in a new directory and run
@@ -87,66 +92,18 @@ jobs:
           docker compose up -d --wait
           ```
 
-          Update an existing Docker install from the directory that holds its `compose.yaml` by setting `CONSTELLARR_VERSION` in `.env` to this release's tag, then running:
+          Update an existing Docker install from the directory that holds its `compose.yaml`:
 
           ```sh
-          docker compose pull
-          docker compose up -d --wait
+          (umask 077; { grep -v '^CONSTELLARR_VERSION=' .env 2>/dev/null; echo CONSTELLARR_VERSION=@VERSION@; } > .env.new) &&
+            mv .env.new .env && docker compose pull && docker compose up -d --wait
           ```
 
           Installs whose `compose.yaml` still names a locally loaded `constellarr:<version>` image switch to the attached `compose.yaml` once, as described in the README.
 
-          Offline: download all three assets, run `sha256sum -c SHA256SUMS` and `docker load -i constellarr-linux-amd64.tar.gz`, then set `CONSTELLARR_VERSION` in `.env` to this release's tag before `docker compose up -d --wait`.
+          Offline: download `compose.yaml`, `constellarr-linux-amd64.tar.gz`, and `SHA256SUMS`, run `sha256sum --ignore-missing -c SHA256SUMS` and `docker load -i constellarr-linux-amd64.tar.gz`, then start Compose without pulling.
           EOF
-          )"
+            )
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease="$prerelease" --title "Constellarr $GITHUB_REF_NAME" --generate-notes --notes "$notes"
           fi
           gh release upload "$GITHUB_REF_NAME" "$dest/constellarr-linux-amd64.tar.gz" "$dest/compose.yaml" "$dest/SHA256SUMS" --clobber
-
-  # Channel tags move only when a release is published, so an unpublished draft never reaches Docker installs.
-  promote:
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    concurrency:
-      group: promote-channel-tags
-      cancel-in-progress: false
-    steps:
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Move the channel tags forward to the published release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          # The publish job uploads SHA256SUMS last, after the pushed image passed its smoke test.
-          if [ "$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq 'any(.assets[]; .name == "SHA256SUMS")')" != true ]; then
-            echo "::error::$TAG has no SHA256SUMS yet. Re-run this job once the publish job for $TAG has succeeded."
-            exit 1
-          fi
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          channels=(nightly)
-          if [ "$PRERELEASE" != true ]; then channels+=(latest); fi
-          for channel in "${channels[@]}"; do
-            if raw=$(docker buildx imagetools inspect --raw "$image:$channel" 2>&1); then
-              current=$(jq -r '.annotations["org.opencontainers.image.version"] // empty' <<< "$raw")
-            elif grep -q 'not found' <<< "$raw"; then
-              current=
-            else
-              echo "$raw" >&2
-              exit 1
-            fi
-            # sort -V puts a full release after its pre-releases once it carries a suffix that sorts last.
-            newest=$(printf '%s\n' "$TAG" "$current" | sed '/-/!s/$/-zzzz/' | sort -V | tail -n 1 | sed 's/-zzzz$//')
-            if [ -z "$current" ] || [ "$newest" = "$TAG" ]; then
-              docker buildx imagetools create -t "$image:$channel" "$image:$TAG"
-            else
-              echo "$image:$channel stays at $current, which is newer than $TAG."
-            fi
-          done

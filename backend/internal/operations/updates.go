@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -21,10 +22,14 @@ const (
 	GitHubReleasesURL   = "https://api.github.com/repos/IvanPopov200/Constellarr/releases?per_page=30"
 	updateCheckInterval = 6 * time.Hour
 	maxReleasesBody     = 4 << 20
+	maxReleasePages     = 10
 )
 
 // manualStepHeading marks release notes that need an operator step before the update, such as an offline database conversion.
 var manualStepHeading = regexp.MustCompile(`(?im)^ {0,3}#{1,6}[ \t]+manual step`)
+
+// nextReleasePage finds the following page in GitHub's Link header.
+var nextReleasePage = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
 // Release is one published GitHub release.
 type Release struct {
@@ -93,65 +98,80 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 	if time.Now().Before(retryAt) {
 		return fail(limited)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.options.ReleasesURL, nil)
-	if err != nil {
-		return fail("The release address is invalid.")
-	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "Constellarr")
-	if etag != "" {
-		request.Header.Set("If-None-Match", etag)
-	}
-	response, err := s.options.HTTPClient.Do(request)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	releases, firstETag := []Release{}, ""
+	// Older pages are read only until the running version appears, so a long-skipped release still shows its manual step.
+	for page, next := 0, s.options.ReleasesURL; next != "" && page < maxReleasePages && !reaches(releases, Version); page++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
+		if err != nil {
+			return fail("The release address is invalid.")
 		}
-		return fail("GitHub could not be reached, so updates could not be checked. Constellarr will try again later.")
-	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusNotModified:
-		u.mu.Lock()
-		u.checkedAt, u.message = time.Now(), ""
-		u.mu.Unlock()
-		return nil
-	case response.StatusCode == http.StatusTooManyRequests || (response.StatusCode == http.StatusForbidden && response.Header.Get("X-RateLimit-Remaining") == "0"):
-		reset, err := strconv.ParseInt(response.Header.Get("X-RateLimit-Reset"), 10, 64)
-		u.mu.Lock()
-		u.retryAt = time.Unix(reset, 0)
-		if err != nil || u.retryAt.Before(time.Now()) {
-			u.retryAt = time.Now().Add(time.Hour)
+		request.Header.Set("Accept", "application/vnd.github+json")
+		request.Header.Set("User-Agent", "Constellarr")
+		if page == 0 && etag != "" {
+			request.Header.Set("If-None-Match", etag)
 		}
-		u.mu.Unlock()
-		return fail(limited)
-	case response.StatusCode != http.StatusOK:
-		return fail(fmt.Sprintf("GitHub answered the update check with HTTP %d.", response.StatusCode))
-	}
-	var found []struct {
-		TagName     string    `json:"tag_name"`
-		Name        string    `json:"name"`
-		Body        string    `json:"body"`
-		HTMLURL     string    `json:"html_url"`
-		Draft       bool      `json:"draft"`
-		Prerelease  bool      `json:"prerelease"`
-		PublishedAt time.Time `json:"published_at"`
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxReleasesBody))
-	if err != nil || json.Unmarshal(body, &found) != nil {
-		return fail("GitHub's release list could not be read.")
-	}
-	releases := []Release{}
-	for _, release := range found {
-		if !release.Draft && semver.IsValid(release.TagName) {
-			releases = append(releases, Release{Version: release.TagName, Name: release.Name, PublishedAt: release.PublishedAt,
-				Notes: truncate(release.Body, 20000), URL: release.HTMLURL, Prerelease: release.Prerelease, ManualStep: manualStepHeading.MatchString(release.Body)})
+		response, err := s.options.HTTPClient.Do(request)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fail("GitHub could not be reached, so updates could not be checked. Constellarr will try again later.")
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxReleasesBody))
+		response.Body.Close()
+		switch {
+		case response.StatusCode == http.StatusNotModified:
+			u.mu.Lock()
+			u.checkedAt, u.message = time.Now(), ""
+			u.mu.Unlock()
+			return nil
+		case response.StatusCode == http.StatusTooManyRequests || (response.StatusCode == http.StatusForbidden && response.Header.Get("X-RateLimit-Remaining") == "0"):
+			reset, err := strconv.ParseInt(response.Header.Get("X-RateLimit-Reset"), 10, 64)
+			u.mu.Lock()
+			u.retryAt = time.Unix(reset, 0)
+			if err != nil || u.retryAt.Before(time.Now()) {
+				u.retryAt = time.Now().Add(time.Hour)
+			}
+			u.mu.Unlock()
+			return fail(limited)
+		case response.StatusCode != http.StatusOK:
+			return fail(fmt.Sprintf("GitHub answered the update check with HTTP %d.", response.StatusCode))
+		}
+		var found []struct {
+			TagName     string    `json:"tag_name"`
+			Name        string    `json:"name"`
+			Body        string    `json:"body"`
+			HTMLURL     string    `json:"html_url"`
+			Draft       bool      `json:"draft"`
+			Prerelease  bool      `json:"prerelease"`
+			PublishedAt time.Time `json:"published_at"`
+		}
+		if readErr != nil || json.Unmarshal(body, &found) != nil {
+			return fail("GitHub's release list could not be read.")
+		}
+		for _, release := range found {
+			if !release.Draft && semver.IsValid(release.TagName) {
+				releases = append(releases, Release{Version: release.TagName, Name: release.Name, PublishedAt: release.PublishedAt,
+					Notes: truncate(release.Body, 20000), URL: release.HTMLURL, Prerelease: release.Prerelease, ManualStep: manualStepHeading.MatchString(release.Body)})
+			}
+		}
+		if page == 0 {
+			firstETag = response.Header.Get("ETag")
+		}
+		next = ""
+		if link := nextReleasePage.FindStringSubmatch(response.Header.Get("Link")); link != nil {
+			next = link[1]
 		}
 	}
 	u.mu.Lock()
-	u.etag, u.releases, u.checkedAt, u.message = response.Header.Get("ETag"), releases, time.Now(), ""
+	u.etag, u.releases, u.checkedAt, u.message = firstETag, releases, time.Now(), ""
 	u.mu.Unlock()
 	return nil
+}
+
+// reaches reports whether the list already includes the running version or an older one; source builds never page further.
+func reaches(releases []Release, version string) bool {
+	return !semver.IsValid(version) || slices.ContainsFunc(releases, func(release Release) bool { return semver.Compare(release.Version, version) <= 0 })
 }
 
 func (s *Service) updatesView(ctx context.Context) updatesView {

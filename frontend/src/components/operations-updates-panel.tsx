@@ -16,9 +16,9 @@ const channels: { value: UpdateChannel; label: string }[] = [
   { value: 'nightly', label: 'Nightly' },
 ]
 
-// Pinning the shown release keeps Compose from pulling whatever its channel tag or an older pin points at.
+// Same as the README: pins the release in a still-private .env, then pulls and restarts only if every step succeeded.
 const dockerCommands = (version: string) =>
-  `sed -i '/^CONSTELLARR_VERSION=/d' .env\necho CONSTELLARR_VERSION=${version} >> .env\ndocker compose pull\ndocker compose up -d --wait`
+  `(umask 077; { grep -v '^CONSTELLARR_VERSION=' .env 2>/dev/null; echo CONSTELLARR_VERSION=${version}; } > .env.new) &&\n  mv .env.new .env && docker compose pull && docker compose up -d --wait`
 
 const linkClass = 'inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline'
 
@@ -48,17 +48,6 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
     }
   }
 
-  if (updates.install !== 'docker') {
-    return (
-      <section className="space-y-3">
-        <SectionHeader title="How to update" />
-        <p className="text-[13px] text-muted-foreground">
-          This copy was built from source, so Constellarr can’t compare it with releases. Update it the way it was built, for example with{' '}
-          <code>git pull</code> and <code>make up</code>.
-        </p>
-      </section>
-    )
-  }
   return (
     <section className="space-y-3">
       <SectionHeader title="How to update" description="Docker installations update by pulling the published image on the server." />
@@ -178,7 +167,16 @@ export function UpdatesPanel() {
           </Callout>
         )}
       </section>
-      {latest && (updates.updateAvailable || updates.install === 'source') && <UpdateSteps updates={updates} latest={latest} />}
+      {updates.install === 'source' && (
+        <section className="space-y-3">
+          <SectionHeader title="How to update" />
+          <p className="text-[13px] text-muted-foreground">
+            This copy was built from source, so Constellarr can’t compare it with releases. Update it the way it was built, for example with{' '}
+            <code>git pull</code> and <code>make up</code>.
+          </p>
+        </section>
+      )}
+      {latest && updates.updateAvailable && updates.install === 'docker' && <UpdateSteps updates={updates} latest={latest} />}
       {latest && (
         <section className="space-y-3">
           <SectionHeader

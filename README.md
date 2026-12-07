@@ -352,10 +352,9 @@ Add UI components from `frontend/` with `npx shadcn@latest add <component>`.
 ## Install with Docker
 
 Each release publishes `ghcr.io/ivanpopov200/constellarr` for linux/amd64 and
-linux/arm64 under its version tag. `latest` follows stable releases and `nightly`
-also follows pre-releases, matching the release channels in **System → Updates**.
-Download `compose.yaml` from a [release](https://github.com/IvanPopov200/Constellarr/releases)
-into a new directory and run:
+linux/arm64, tagged with its version. Download `compose.yaml` from a
+[release](https://github.com/IvanPopov200/Constellarr/releases) into a new directory
+and run:
 
 ```sh
 mkdir -p config data
@@ -363,22 +362,20 @@ mkdir -p config data
 docker compose up -d --wait
 ```
 
-`CONSTELLARR_VERSION` in `.env` chooses the image tag: `latest`, `nightly`, or an exact
-version such as `v0.1.0`. A release's `compose.yaml` defaults to its own channel. The
-other settings in `.env.example` apply as well.
+A release's `compose.yaml` runs that release; `CONSTELLARR_VERSION` in `.env`
+selects another. The other settings in `.env.example` apply as well.
 
-To update, create a backup in **Settings → Backups**, then pin the new release and
-pull it next to `compose.yaml`:
+To update, create a backup in **Settings → Backups**, then pin the new version in
+`.env` and pull it, next to `compose.yaml`:
 
 ```sh
-sed -i '/^CONSTELLARR_VERSION=/d' .env
-echo CONSTELLARR_VERSION=v0.2.0 >> .env
-docker compose pull
-docker compose up -d --wait
+(umask 077; { grep -v '^CONSTELLARR_VERSION=' .env 2>/dev/null; echo CONSTELLARR_VERSION=v0.2.0; } > .env.new) &&
+  mv .env.new .env && docker compose pull && docker compose up -d --wait
 ```
 
-When a release is available, **System → Updates** shows these commands for that
-release and warns when a release needs a manual step first. Constellarr never
+When a release is available, **System → Updates** shows this command for that
+release and warns when a release needs a manual step first. A `CONSTELLARR_VERSION`
+exported in your shell overrides `.env`, so unset it first. Constellarr never
 controls Docker itself.
 
 ### Switch from a loaded image
@@ -387,19 +384,20 @@ Releases up to v0.1.0-alpha.9 were installed with `docker load`, and their
 `compose.yaml` names the local `constellarr:<version>` image, which
 `docker compose pull` cannot fetch. Switch once to the registry:
 
-1. Create a backup in **Settings → Backups** and save the current configuration
-   with `docker compose config > before.yaml`.
+1. Create a backup in **Settings → Backups** and save the current configuration,
+   which includes secrets from `.env`, privately:
+   `(umask 077; docker compose config > before.yaml)`.
 2. Replace `compose.yaml` with the one attached to the new release. Keep `.env` and
    any `compose.override.yaml`; they apply unchanged. Copy over any edits you made
    to the old `compose.yaml`, such as extra volumes.
-3. Pin the release and compare: run the two `.env` commands above, then
-   `docker compose config | diff before.yaml -`. Check that the volumes, ports, and
-   settings still match; the `image` line is expected to change.
-4. Run `docker compose pull` and `docker compose up -d --wait`.
+3. Compare with `docker compose config | diff before.yaml -`. Check that the volumes,
+   ports, and settings still match; the `image` line is expected to change. Then
+   remove `before.yaml`.
+4. Run the update command above with the new release's version.
 
 For an offline installation, also download `constellarr-linux-amd64.tar.gz` and
-`SHA256SUMS`, run `sha256sum -c SHA256SUMS` and `docker load -i constellarr-linux-amd64.tar.gz`,
-and set `CONSTELLARR_VERSION` to that release's tag before starting Compose.
+`SHA256SUMS`, run `sha256sum --ignore-missing -c SHA256SUMS` and
+`docker load -i constellarr-linux-amd64.tar.gz`, then start Compose without pulling.
 
 ## Production build
 
