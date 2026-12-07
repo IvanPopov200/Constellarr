@@ -147,19 +147,37 @@ func TestBrainzRateLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newBrainz: %v", err)
 	}
+	var released []time.Time
+	recordReleases(client, &released)
 	for i := 0; i < 3; i++ {
 		if _, err := client.searchArtists(context.Background(), "q", 1, 0); err != nil {
 			t.Fatalf("search %d: %v", i, err)
 		}
 	}
-	if len(calls) != 3 {
-		t.Fatalf("calls = %d, want 3", len(calls))
+	if len(calls) != 3 || len(released) != 3 {
+		t.Fatalf("calls = %d, released = %d, want 3", len(calls), len(released))
 	}
-	// Server-side arrival times jitter by a few milliseconds around the client's 40 ms gate.
-	if spacing := calls[2].Sub(calls[1]); spacing < 35*time.Millisecond {
-		t.Fatalf("requests were not rate limited: %s apart", spacing)
+	for i := 1; i < len(released); i++ {
+		if spacing := released[i].Sub(released[i-1]); spacing < 40*time.Millisecond {
+			t.Fatalf("requests were not rate limited: %s apart", spacing)
+		}
 	}
 }
+
+// recordReleases notes when the shared gate let each request go, because arrival times at a busy fixture bunch together.
+func recordReleases(client *brainzClient, released *[]time.Time) {
+	client.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		// wait() stamps the gate's next opening one interval after the release it just granted.
+		client.gate.mu.Lock()
+		*released = append(*released, client.gate.next.Add(-client.interval))
+		client.gate.mu.Unlock()
+		return http.DefaultTransport.RoundTrip(r)
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // Every operation builds its own client and MusicBrainz answers bursts with 503, so pacing is shared and busy answers are retried.
 func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
@@ -181,20 +199,22 @@ func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
 	// Fresh connections keep net/http from silently retrying the dropped one itself.
 	server.Config.SetKeepAlivesEnabled(false)
 	defer server.Close()
+	var released []time.Time
 	for i := 0; i < 3; i++ {
 		client, err := newBrainz(server.URL, 40*time.Millisecond)
 		if err != nil {
 			t.Fatalf("newBrainz: %v", err)
 		}
+		recordReleases(client, &released)
 		if _, err := client.searchArtists(context.Background(), "q", 1, 0); err != nil {
 			t.Fatalf("search %d: %v", i, err)
 		}
 	}
-	if len(calls) != 5 {
-		t.Fatalf("calls = %d, want the busy answer and the dropped connection each retried once", len(calls))
+	if len(calls) != 5 || len(released) != 5 {
+		t.Fatalf("calls = %d, released = %d, want the busy answer and the dropped connection each retried once", len(calls), len(released))
 	}
-	for i := 1; i < len(calls); i++ {
-		if spacing := calls[i].Sub(calls[i-1]); spacing < 35*time.Millisecond {
+	for i := 1; i < len(released); i++ {
+		if spacing := released[i].Sub(released[i-1]); spacing < 40*time.Millisecond {
 			t.Fatalf("request %d followed %s after the previous one", i, spacing)
 		}
 	}
