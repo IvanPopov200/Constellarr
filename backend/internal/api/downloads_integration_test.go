@@ -126,14 +126,15 @@ func TestDownloadQueueLinksJobsAndRecordsFailures(t *testing.T) {
 	}
 }
 
-// A Newznab GUID that starts with the torrent prefix still downloads its NZB through the shared download endpoint.
+// The longest Newznab GUID, even one that starts with the torrent prefix, downloads its NZB through the shared download endpoint.
 func TestTorrentPrefixedNewznabGUIDDownloadsItsNZB(t *testing.T) {
-	indexer := newIndexerServer(t, downloads.TorrentPrefix+"spoof")
+	guid := downloads.TorrentPrefix + strings.Repeat("a", 128-len(downloads.TorrentPrefix))
+	indexer := newIndexerServer(t, guid)
 	pool := testSchema(t)
 	handler := api.New(pool, api.Services{Downloads: settingsManager(t, pool, downloads.Config{
 		IndexerURL: indexer.URL + "/api", APIKey: "key", Directory: t.TempDir(),
 	})})
-	status, raw := request(t, handler, http.MethodGet, "/api/v1/releases?q=spoof", "", nil)
+	status, raw := request(t, handler, http.MethodGet, "/api/v1/releases?q=long", "", nil)
 	var releases []struct{ ID, Title, Protocol string }
 	if status != http.StatusOK || json.Unmarshal(raw, &releases) != nil || len(releases) != 1 || releases[0].Protocol != "usenet" ||
 		strings.HasPrefix(releases[0].ID, downloads.TorrentPrefix) {
@@ -144,5 +145,10 @@ func TestTorrentPrefixedNewznabGUIDDownloadsItsNZB(t *testing.T) {
 	var job downloads.Job
 	if status != http.StatusCreated || json.Unmarshal(raw, &job) != nil || job.Protocol != "usenet" || job.ReleaseID != releases[0].ID {
 		t.Fatalf("grab = %d %s; want a Usenet job fetched by the original GUID", status, raw)
+	}
+	// A namespaced ID whose GUID exceeds the Newznab limit is refused before the indexer is asked.
+	status, raw = request(t, handler, http.MethodPost, "/api/v1/downloads", `{"releaseId":"nzb_default_`+strings.Repeat("a", 129)+`","title":"Too long"}`, nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("oversized GUID grab = %d %s; want 400", status, raw)
 	}
 }

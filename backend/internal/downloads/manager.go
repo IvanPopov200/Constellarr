@@ -36,8 +36,10 @@ const (
 	statusFailed      = "failed"
 	statusCompleted   = "completed"
 
-	maxListLimit      = 200
-	maxReleaseIDBytes = 128
+	maxListLimit = 200
+	maxGUIDBytes = 128
+	// maxReleaseIDBytes leaves room for the nzb_<indexer ID>_ namespace around the longest GUID.
+	maxReleaseIDBytes = maxGUIDBytes + 32
 	maxTitleRunes     = 300
 	maxErrorRunes     = 300
 	maxOutputNameLen  = 1024

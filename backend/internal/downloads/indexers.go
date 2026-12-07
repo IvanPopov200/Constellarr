@@ -357,6 +357,9 @@ func (m *Manager) fetchNZB(ctx context.Context, releaseID string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
+	if len(guid) > maxGUIDBytes {
+		return nil, ErrInvalid
+	}
 	if err := m.skipped(src, true); err != nil {
 		return nil, fmt.Errorf("downloads: fetch NZB: %w", err)
 	}
