@@ -30,9 +30,12 @@ export type TorrentSourceSettingsProps = {
   onSourcesChanged: () => void
 }
 
+// The form always holds every field the server reads, with a minimum seeder count.
+type Draft = TorrentSourceInput & Required<Pick<TorrentSourceInput, 'name' | 'url' | 'enabled' | 'seedRatioLimit' | 'seedTimeLimitMinutes'>> & { minSeeders: number }
+
 function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: TorrentSource | null; bridge?: PublicIndexer; open: boolean; onClose: () => void; onSaved: () => void }) {
   const builtIn = Boolean(source?.definitionId)
-  const [draft, setDraft] = useState<TorrentSourceInput>({
+  const [draft, setDraft] = useState<Draft>({
     definitionId: source?.definitionId,
     name: source?.name ?? bridge?.name ?? '',
     url: source?.url ?? '',
@@ -43,7 +46,7 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
     seedTimeLimitMinutes: source?.seedTimeLimitMinutes ?? null,
     minSeeders: source?.minSeeders ?? 1,
   })
-  const [categories, setCategories] = useState(source?.categories.join(', ') ?? '')
+  const [categories, setCategories] = useState(source?.categories?.join(', ') ?? '')
   const [errors, setErrors] = useState<{ name?: string; url?: string; apiKey?: string; categories?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
 
@@ -143,7 +146,7 @@ function SourceRow({ source, canWrite, onEdit, onReconnect, onChanged }: { sourc
     void run('test', async () => {
       setResult(null)
       const outcome = await torrentsApi.testSource(source.id)
-      setResult(outcome.ok ? { ok: true, text: outcome.caps.length ? `Responding · ${outcome.caps.join(', ')}` : 'Responding' } : { ok: false, text: sentence(outcome.error || 'The source did not return a response.') })
+      setResult(outcome.ok ? { ok: true, text: outcome.caps?.length ? `Responding · ${outcome.caps.join(', ')}` : 'Responding' } : { ok: false, text: sentence(outcome.error || 'The source did not return a response.') })
       if (outcome.ok) onChanged()
     })
 
@@ -157,7 +160,7 @@ function SourceRow({ source, canWrite, onEdit, onReconnect, onChanged }: { sourc
         {!source.managed && <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{source.url}</p>}
         <p className="mt-1 text-[12.5px] text-muted-foreground">
           {[
-            source.managed ? 'Private tracker' : source.definitionId ? 'Built in' : source.categories.length > 0 ? `Categories ${source.categories.join(', ')}` : 'All categories',
+            source.managed ? 'Private tracker' : source.definitionId ? 'Built in' : source.categories?.length ? `Categories ${source.categories.join(', ')}` : 'All categories',
             `${source.minSeeders === 1 ? '1 seeder' : `${source.minSeeders} seeders`} minimum`,
             overrides.length > 0 && `Seeds to ${overrides.join(' and ')}`,
             !source.managed && source.apiKeyConfigured && 'API key saved',

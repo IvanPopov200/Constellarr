@@ -2606,8 +2606,8 @@ export type TorrentsJob = {
     name: string;
     title?: string;
     releaseId?: string;
-    source: string;
-    status: string;
+    source: "magnet" | "file" | "torznab";
+    status: "cancelled" | "checking" | "completed" | "downloading" | "failed" | "metadata" | "paused" | "queued" | "seeding";
     private: boolean;
     bytesDone: number;
     bytesTotal: number;
@@ -2623,7 +2623,7 @@ export type TorrentsJob = {
     sourceId?: string;
     seedRatioLimit: number;
     seedTimeLimitMinutes: number;
-    seedRule: string;
+    seedRule: "both" | "either";
     /**
      * Where each limit comes from: torrent, source or default.
      */
@@ -2675,7 +2675,7 @@ export type TorrentsPrivateEntry = {
  * Processing reports archive extraction state for a completed torrent.
  */
 export type TorrentsProcessing = {
-    state: string;
+    state: "pending" | "running" | "completed" | "failed" | "skipped";
     error?: string;
 };
 
@@ -2736,23 +2736,6 @@ export type TorrentsSettings = {
     privateSeedRatioLimit: number;
     privateSeedTimeLimitMinutes: number;
     restartRequired?: boolean;
-};
-
-// From torrents/types.go
-export type TorrentsSettingsUpdate = {
-    ListenPort?: number;
-    DHTEnabled?: boolean;
-    PEXEnabled?: boolean;
-    MaxActiveJobs?: number;
-    DownloadLimitKBps?: number;
-    UploadLimitKBps?: number;
-    SeedRatioLimit?: number;
-    SeedTimeLimitMinutes?: number;
-    /**
-     * Nil keeps the stored private-tracker rule so callers unaware of it never weaken it.
-     */
-    PrivateSeedRatio?: number | null;
-    PrivateSeedMinutes?: number | null;
 };
 
 // From torrents/types.go

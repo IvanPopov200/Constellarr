@@ -32,10 +32,10 @@ export function PublicIndexerPicker({ sources, onSaved, onConnect, onClose }: {
   const entries = data?.entries ?? []
   const languages = [...new Set(entries.map(item => item.language).filter(Boolean))]
     .sort((a, b) => languageName(a).localeCompare(languageName(b)))
-  const categories = [...new Set(entries.flatMap(item => item.categories))].sort()
+  const categories = [...new Set(entries.flatMap(item => item.categories ?? []))].sort()
   const term = query.trim().toLowerCase()
   const results = entries.filter(item => (!language || item.language === language)
-    && (!category || item.categories.includes(category))
+    && (!category || !!item.categories?.includes(category))
     && [item.name, item.id, item.description].some(value => value.toLowerCase().includes(term)))
 
   const add = async (item: PublicIndexer) => {
@@ -88,7 +88,7 @@ export function PublicIndexerPicker({ sources, onSaved, onConnect, onClose }: {
                       <div className="min-w-0 flex-1 basis-44">
                         <p className="text-sm font-medium [overflow-wrap:anywhere]">{item.name}</p>
                         {item.description && <p className="mt-0.5 line-clamp-2 text-[13px] text-muted-foreground">{item.description}</p>}
-                        <p className="mt-1 text-xs text-faint-foreground">{[languageName(item.language), ...item.categories].filter(Boolean).join(' · ')}</p>
+                        <p className="mt-1 text-xs text-faint-foreground">{[languageName(item.language), ...(item.categories ?? [])].filter(Boolean).join(' · ')}</p>
                         {failure?.id === item.id && <p role="alert" className="mt-1 text-xs text-destructive">{failure.message}</p>}
                       </div>
                       <Button type="button" size="sm" variant="outline" aria-label={configured ? `Added ${item.name}` : direct ? `Add ${item.name}` : `Connect ${item.name} via Prowlarr`}

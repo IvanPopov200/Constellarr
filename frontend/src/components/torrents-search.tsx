@@ -121,7 +121,7 @@ export function TorrentSearch({ sources, canAdd, canReadSources, onAdded, onView
     )
   }
 
-  const results = response && [...response.results].sort(compare[sort])
+  const results = response && [...(response.results ?? [])].sort(compare[sort])
 
   return (
     <div className="flex flex-col gap-5">

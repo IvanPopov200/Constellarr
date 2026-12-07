@@ -51,7 +51,7 @@ var requests = map[string][]string{
 	"music":      {"AddAlbumInput", "AddArtistInput", "AlbumMonitorInput", "ImportInput", "MonitorInput"},
 	"operations": {"alertsConfigInput"},
 	"subtitles":  {"DownloadRequest", "ExtractRequest", "SyncRequest", "TranslateRequest"},
-	"torrents":   {"SettingsUpdate", "sourceBody"},
+	"torrents":   {"sourceBody"},
 	"tv":         {"AddInput", "BulkInput", "GrabInput", "ImportInput", "MonitorInput"},
 }
 
@@ -80,6 +80,10 @@ var constants = map[string][]string{
 	"OperationsAlertStateView.severity":         {"operations.severity"},
 	"OperationsAlertsConfigInputRules.severity": {"operations.severity"},
 	"OperationsEventRecord.severity":            {"operations.severity"},
+	"TorrentsJob.seedRule":                      {"torrents.seed"},
+	"TorrentsJob.source":                        {"torrents.sourceMagnet", "torrents.sourceFile", "torrents.sourceTorznab"},
+	"TorrentsJob.status":                        {"torrents.status"},
+	"TorrentsProcessing.state":                  {"torrents.processPending", "torrents.processRunning", "torrents.processCompleted", "torrents.processFailed", "torrents.processSkipped"},
 	"TransferpolicyConfig.outsideSchedule":      {"transferpolicy.Outside"},
 	"TransferpolicyLimit.mode":                  {"transferpolicy.Mode"},
 	"TransferpolicyWindow.action":               {"transferpolicy.Action"},

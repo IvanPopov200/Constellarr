@@ -1,22 +1,11 @@
-import { request, type JobLink } from '@/lib/api'
+import { request, type Filled } from '@/lib/api'
 import type { StreamData } from '@/lib/events'
+import type * as Types from '@api/types'
 
-export type TorrentStatus =
-  | 'queued'
-  | 'metadata'
-  | 'checking'
-  | 'downloading'
-  | 'seeding'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
-
-export type TorrentProcessingState = 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
-
-export type TorrentProcessing = { state: TorrentProcessingState; error?: string }
-
-export type TorrentFile = { name: string; size: number; done: number; url?: string }
+export type TorrentStatus = TorrentJob['status']
+export type TorrentProcessing = Types.TorrentsProcessing
+export type TorrentProcessingState = TorrentProcessing['state']
+export type TorrentFile = Types.TorrentsFile
 
 export const torrentTopics = ['torrents']
 
@@ -37,82 +26,18 @@ export const patchTorrent = (job: TorrentJob, data: StreamData): TorrentJob | nu
       }
     : null
 
-export type TorrentJob = {
-  id: string
-  infoHash: string
-  name: string
-  title?: string
-  releaseId?: string
-  source: 'magnet' | 'file' | 'torznab'
-  status: TorrentStatus
-  private: boolean
-  bytesDone: number
-  bytesTotal: number
-  uploaded: number
-  downloadRate: number
-  uploadRate: number
-  ratio: number
-  peers: number
-  seeds: number
-  piecesDone: number
-  piecesTotal: number
-  etaSeconds: number
-  sourceId?: string
-  // Effective seed limits: private torrents need both, public ones stop at either.
-  seedRatioLimit: number
-  seedTimeLimitMinutes: number
-  seedRule: 'both' | 'either'
-  seedRatioFrom: SeedLimitOrigin
-  seedTimeFrom: SeedLimitOrigin
-  seedingElapsedSeconds: number
-  addedAt: string
-  updatedAt: string
-  completedAt?: string
-  error?: string
-  files: TorrentFile[]
-  processing?: TorrentProcessing
-  // The movie, episodes or album the torrent was grabbed for; absent for one added by hand.
-  link?: JobLink
-}
-
-export type TorrentPeer = {
-  address: string
-  client?: string
-  direction: 'incoming' | 'outgoing'
-  progress: number
-}
-
-export type TorrentDetail = { job: TorrentJob; peers: TorrentPeer[]; extracted?: TorrentFile[] }
-
-export type TorrentSearchResult = {
-  id: string
-  sourceId: string
-  source: string
-  title: string
-  size: number
-  seeders: number
-  leechers: number
-  published?: string
-  category?: string
-  magnet?: string
-}
-
-export type TorrentSearchResponse = {
-  results: TorrentSearchResult[]
-  errors?: { source: string; error: string }[]
-}
-
-export type PublicIndexer = {
-  id: string
-  name: string
-  description: string
-  language: string
-  website: string
-  categories: string[]
-  direct: boolean
-}
-
-export type PrivateIndexer = Pick<PublicIndexer, 'id' | 'name' | 'description' | 'language'> & { privacy: string }
+// The server writes the seed limit origins and peer directions as literals rather than named constants.
+export type SeedLimitOrigin = 'torrent' | 'source' | 'default'
+// Effective seed limits: private torrents need both, public ones stop at either.
+export type TorrentJob = Omit<Types.TorrentsJob, 'seedRatioFrom' | 'seedTimeFrom'> & { seedRatioFrom: SeedLimitOrigin; seedTimeFrom: SeedLimitOrigin }
+export type TorrentPeer = Omit<Types.TorrentsPeer, 'direction'> & { direction: 'incoming' | 'outgoing' }
+type Detail = Omit<Types.TorrentsDetail, 'job' | 'peers'> & { job: TorrentJob; peers: TorrentPeer[] | null }
+export type TorrentDetail = Filled<Detail, 'peers'>
+export type TorrentSearchResult = Types.TorrentsSearchResult
+export type TorrentSearchResponse = Types.TorrentsSearchResponse
+export type PublicIndexer = Types.TorrentsPublicCatalogEntry
+export type PrivateIndexer = Types.TorrentsPrivateEntry
+// Hand-written: the server's login field carries an untyped value that depends on its type.
 export type TrackerOption = { value: string | number; name: string }
 export type TrackerField = { name: string; label: string; helpText?: string } & (
   | { type: 'textbox' | 'password'; value?: string }
@@ -121,58 +46,14 @@ export type TrackerField = { name: string; label: string; helpText?: string } & 
   | { type: 'select'; options?: TrackerOption[]; value?: string | number }
 )
 
-export type TorrentSource = {
-  managed?: boolean
-  id: string
-  definitionId?: string
-  name: string
-  url: string
-  categories: number[]
-  enabled: boolean
-  apiKeyConfigured: boolean
-  caps?: string[]
-  // Null follows the default seed limits.
-  seedRatioLimit: number | null
-  seedTimeLimitMinutes: number | null
-  minSeeders: number
-  rssCheckedAt?: string
-  rssRetryAt?: string
-  rssError?: string
-}
-
-export type SeedLimitOrigin = 'torrent' | 'source' | 'default'
+export type TorrentSource = Types.TorrentsSource
 
 // An omitted limit stays as it is; null follows the torrent's source and then the defaults.
 export type TorrentLimits = { seedRatioLimit?: number | null; seedTimeLimitMinutes?: number | null }
 
-export type TorrentSourceInput = {
-  definitionId?: string
-  name: string
-  url: string
-  apiKey?: string
-  categories: number[]
-  enabled: boolean
-  seedRatioLimit: number | null
-  seedTimeLimitMinutes: number | null
-  minSeeders: number
-}
-
-export type TorrentSourceTest = { ok: boolean; caps: string[]; error?: string }
-
-export type TorrentSettings = {
-  directory: string
-  listenPort: number
-  dhtEnabled: boolean
-  pexEnabled: boolean
-  maxActiveJobs: number
-  downloadLimitKBps: number
-  uploadLimitKBps: number
-  seedRatioLimit: number
-  seedTimeLimitMinutes: number
-  privateSeedRatioLimit: number
-  privateSeedTimeLimitMinutes: number
-  restartRequired?: boolean
-}
+export type TorrentSourceInput = Types.TorrentsSourceBody
+export type TorrentSourceTest = Types.TorrentsSourceTest
+export type TorrentSettings = Types.TorrentsSettings
 
 export type TorrentSettingsUpdate = {
   listenPort: number
@@ -187,18 +68,7 @@ export type TorrentSettingsUpdate = {
   privateSeedTimeLimitMinutes: number
 }
 
-export type TorrentHealth = {
-  ok: boolean
-  started: boolean
-  listenPort: number
-  dhtEnabled: boolean
-  pexEnabled: boolean
-  activeJobs: number
-  queuedJobs: number
-  failedJobs: number
-  processingJobs: number
-  error?: string
-}
+export type TorrentHealth = Types.TorrentsHealth
 
 export type TorrentAddInput =
   | { magnet: string }
@@ -217,7 +87,7 @@ export function isActiveTorrent(job: TorrentJob) {
 export const torrentsApi = {
   list: (signal?: AbortSignal) => request<{ jobs: TorrentJob[] }>('/torrents?limit=100', { signal }).then((data) => data.jobs),
   detail: (id: string, signal?: AbortSignal) =>
-    request<TorrentDetail>(`/torrents/${encodeURIComponent(id)}`, { signal }),
+    request<Detail>(`/torrents/${encodeURIComponent(id)}`, { signal }).then((detail): TorrentDetail => ({ ...detail, peers: detail.peers ?? [] })),
   add: (input: TorrentAddInput) => request<TorrentJob>('/torrents', { method: 'POST', body: input }),
   pause: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
   resume: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
@@ -235,7 +105,7 @@ export const torrentsApi = {
     return request<TorrentSearchResponse>(`/torrents/search?${params.toString()}`, { signal })
   },
   publicIndexers: (signal?: AbortSignal) =>
-    request<{ entries: PublicIndexer[]; stale: boolean }>('/torrent-sources/catalog', { signal }),
+    request<Types.TorrentsPublicCatalog>('/torrent-sources/catalog', { signal }),
   privateIndexers: (signal?: AbortSignal) =>
     request<{ entries: PrivateIndexer[] }>('/torrent-sources/private-catalog', { signal }),
   privateIndexer: (id: string, signal?: AbortSignal) =>
