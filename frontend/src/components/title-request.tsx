@@ -46,7 +46,8 @@ export function RequestAction<Card extends RequestCard>({ kind, title, year, car
       setBusy(false)
     }
   }
-  const more = allowed && requested.length > 0 && card.requestStatus !== 'approving' && listed.some((season) => !requested.includes(season.number))
+  // Every listed season is not the whole series, so a season request can always widen to it.
+  const more = allowed && requested.length > 0 && listed.length > 0 && card.requestStatus !== 'approving'
 
   return (
     <>
@@ -56,7 +57,7 @@ export function RequestAction<Card extends RequestCard>({ kind, title, year, car
           {card.requestStatus === 'rejected' ? 'Request again' : 'Request'}
         </Button>
       )}
-      {more && <Button variant="outline" disabled={busy} onClick={() => setPicking(true)}>Request more seasons</Button>}
+      {more && <Button variant="outline" disabled={busy} onClick={() => setPicking(true)}>Request more</Button>}
       {note && <p className="order-last basis-full text-[13px] text-foreground/75">{note}</p>}
       {picking && <SeasonPicker title={title} seasons={listed} requested={requested} busy={busy} onClose={() => setPicking(false)} onSend={(chosen) => void send(chosen)} />}
     </>
@@ -72,9 +73,9 @@ function SeasonPicker({ title, seasons, requested, busy, onClose, onSend }: {
   onClose: () => void
   onSend: (seasons?: number[]) => void
 }) {
-  const [scope, setScope] = useState<'whole' | 'seasons'>(requested.length > 0 ? 'seasons' : 'whole')
-  const [chosen, setChosen] = useState<number[]>(requested)
   const all = seasons.map((season) => season.number)
+  const [scope, setScope] = useState<'whole' | 'seasons'>(requested.length > 0 && all.some((number) => !requested.includes(number)) ? 'seasons' : 'whole')
+  const [chosen, setChosen] = useState<number[]>(requested)
   const allChosen = all.every((number) => chosen.includes(number))
   const adds = chosen.some((number) => !requested.includes(number))
   const toggle = (number: number, on: boolean) => setChosen(on ? [...chosen, number].sort((a, b) => a - b) : chosen.filter((item) => item !== number))
