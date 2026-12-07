@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
-import { ComingUp, HomeHero, JellyfinHome, libraryCard, Rail, RecentlyAdded, RailSkeleton, SeeAll, type Feature, type Live } from '@/components/home-rails'
-import { bestFile } from '@/components/movies-model'
+import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
@@ -23,6 +22,12 @@ import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
 import { cn } from 'cn'
+
+// Starts loading with Home's code so the library cards are ready when the lists arrive, without joining the first-paint bundle.
+const homeLibrary = import('@/components/home-library')
+const HomeHero = lazy(() => homeLibrary.then((module) => ({ default: module.HomeHero })))
+const JellyfinHome = lazy(() => homeLibrary.then((module) => ({ default: module.JellyfinHome })))
+const RecentlyAdded = lazy(() => homeLibrary.then((module) => ({ default: module.RecentlyAdded })))
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const plural = (count: number, word: string, many = `${word}s`) => `${count.toLocaleString()} ${count === 1 ? word : many}`
@@ -286,16 +291,6 @@ const torrentActive = (torrent: TorrentJob) =>
   torrent.processing?.state !== 'failed' &&
   (torrentPreparing(torrent) || isExtracting(torrent) || ['queued', 'metadata', 'checking', 'downloading', 'paused'].includes(torrent.status))
 
-// The newest title ready to watch leads Home; with nothing on disk yet, the newest addition does.
-function featured(movies: Movie[], series: Series[]): Feature | null {
-  const candidates = [
-    ...movies.map((movie) => ({ kind: 'movie' as const, id: movie.id, metadata: movie.metadata, owned: bestFile(movie) !== null, addedAt: movie.addedAt })),
-    ...series.map((show) => ({ kind: 'tv' as const, id: show.id, metadata: show.metadata, owned: show.downloaded > 0, addedAt: show.addedAt })),
-  ].filter((candidate) => candidate.metadata.imdbId && candidate.metadata.poster)
-  candidates.sort((left, right) => Number(right.owned) - Number(left.owned) || Date.parse(right.addedAt) - Date.parse(left.addedAt))
-  return candidates[0] ?? null
-}
-
 export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | null; torrents: TorrentJob[] | null; error: string | null; onRetry: (job: Job) => Promise<void> }) {
   const { can } = useAuth()
   const canLibrary = can('library.read')
@@ -401,7 +396,6 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
     </span>
   )
 
-  const feature = emptyLibrary ? null : featured(movieList, seriesList)
   const operational = attention.length > 0 || transfers.length > 0
 
   return (
@@ -415,8 +409,10 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
           <Downloading transfers={transfers} held={!effective?.paused ? '' : effective.held ? 'Waiting for disk space' : 'Downloads paused'} movies={movieList} series={seriesList} />
         </div>
       )}
-      {feature && <HomeHero key={`${feature.kind}-${feature.id}`} feature={feature} />}
-      {canLibrary && <JellyfinHome live={watching} movies={movieList} series={seriesList} />}
+      <Suspense>
+        {!emptyLibrary && <HomeHero movies={movieList} series={seriesList} />}
+        {canLibrary && <JellyfinHome live={watching} movies={movieList} series={seriesList} />}
+      </Suspense>
       {myRequests && <RequestsRail live={requests} />}
       {emptyLibrary ? (
         <EmptyState
@@ -431,7 +427,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
           )}
         />
       ) : (
-        canLibrary && <RecentlyAdded movies={movies} series={series} />
+        canLibrary && <Suspense><RecentlyAdded movies={movies} series={series} /></Suspense>
       )}
       {canLibrary && <ComingUp live={upcoming} />}
       {transfers.length === 0 && lastFinished && <QueueIdle last={lastFinished} movies={movieList} series={seriesList} />}

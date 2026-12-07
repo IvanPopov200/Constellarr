@@ -87,8 +87,8 @@ function PosterCard({
             />
           </div>
         )}
-        {owned && !progress && (
-          <span role="img" aria-label="In library" className="absolute right-2 bottom-2 z-20 grid size-6 place-items-center rounded-full bg-success text-background shadow-sm">
+        {owned && (
+          <span role="img" aria-label="In library" className={cn("absolute right-2 z-20 grid size-6 place-items-center rounded-full bg-success text-background shadow-sm", progress ? "bottom-6" : "bottom-2")}>
             <CheckIcon aria-hidden="true" className="size-3.5" strokeWidth={3} />
           </span>
         )}
