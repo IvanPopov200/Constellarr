@@ -36,6 +36,8 @@ var watchlistIMDbPattern = regexp.MustCompile(`\btt\d{7,12}\b`)
 
 var errJellyfinNotFound = errors.New("Jellyfin returned HTTP status 404")
 
+var jellyfinTransport = &jellyfin.Transport{}
+
 func (s *Service) notifyImport(ctx context.Context, cfg Config, movie Movie, paths []string) {
 	if cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != "" {
 		if err := jellyfinRefresh(ctx, cfg); err != nil {
@@ -292,9 +294,16 @@ func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string, q
 		return errors.New("Jellyfin URL is not usable")
 	}
 	req.Header.Set("X-Emby-Token", cfg.JellyfinAPIKey)
-	client := &http.Client{Timeout: providerTimeout, CheckRedirect: sameOriginRedirect(cfg.JellyfinURL)}
+	client := &http.Client{
+		Timeout:       providerTimeout,
+		Transport:     jellyfinTransport,
+		CheckRedirect: jellyfin.CheckRedirect(sameOriginRedirect(cfg.JellyfinURL)),
+	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, jellyfin.ErrCleartext) {
+			return jellyfin.ErrCleartext
+		}
 		if requestCtx.Err() != nil {
 			return errors.New("Jellyfin request timed out")
 		}
@@ -447,6 +456,9 @@ func (s *Service) TestConnections(ctx context.Context) (ConnectionTests, error) 
 		tests.Jellyfin.Error = "Jellyfin URL and API key are not configured"
 	} else if err := jellyfinCheck(ctx, cfg); err != nil {
 		tests.Jellyfin.Error = sanitizeMessage(cfg, err.Error())
+		if errors.Is(err, jellyfin.ErrCleartext) {
+			tests.Jellyfin.Code = jellyfin.CleartextCode
+		}
 	} else {
 		tests.Jellyfin.OK = true
 	}

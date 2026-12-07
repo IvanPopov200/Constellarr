@@ -1,7 +1,13 @@
 package jellyfin
 
 import (
+	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"sync/atomic"
 	"testing"
 )
 
@@ -50,9 +56,6 @@ func TestCheckCredentialURL(t *testing.T) {
 		if err := CheckCredentialURL(raw); err != nil {
 			t.Errorf("CheckCredentialURL(%q) = %v, want nil", raw, err)
 		}
-		if !AllowsCredentials(raw) {
-			t.Errorf("AllowsCredentials(%q) = false, want true", raw)
-		}
 	}
 
 	cleartext := []string{
@@ -99,9 +102,6 @@ func TestCheckCredentialURL(t *testing.T) {
 		if !errors.Is(err, ErrCleartext) {
 			t.Errorf("CheckCredentialURL(%q) = %v, want ErrCleartext", raw, err)
 		}
-		if AllowsCredentials(raw) {
-			t.Errorf("AllowsCredentials(%q) = true, want false", raw)
-		}
 	}
 
 	unusable := []string{
@@ -119,8 +119,126 @@ func TestCheckCredentialURL(t *testing.T) {
 		if err == nil || errors.Is(err, ErrCleartext) {
 			t.Errorf("CheckCredentialURL(%q) = %v, want non-cleartext error", raw, err)
 		}
-		if AllowsCredentials(raw) {
-			t.Errorf("AllowsCredentials(%q) = true, want false", raw)
-		}
+	}
+}
+
+func TestTransportRefusesLocalHostnameResolvingToPublicIP(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+		ips  []netip.Addr
+	}{
+		{"single-label IPv4", "http://jellyfin:8096/System/Info", []netip.Addr{netip.MustParseAddr("203.0.113.10")}},
+		{"single-label IPv4-mapped IPv6", "http://jellyfin:8096/System/Info", []netip.Addr{netip.MustParseAddr("::ffff:203.0.113.10")}},
+		{"dot-local public IPv6", "http://jellyfin.local:8096/System/Info", []netip.Addr{netip.MustParseAddr("2001:db8::10")}},
+		{"tailscale suffix public IP", "http://jellyfin.tail1234.ts.net:8096/System/Info", []netip.Addr{netip.MustParseAddr("198.51.100.7")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var dialCalls atomic.Int32
+			client := &http.Client{
+				Transport: &Transport{
+					Base: &http.Transport{},
+					LookupIP: func(context.Context, string, string) ([]netip.Addr, error) {
+						return tc.ips, nil
+					},
+					Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+						dialCalls.Add(1)
+						return nil, errors.New("unexpected dial")
+					},
+				},
+			}
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, tc.url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Emby-Token", "secret-token")
+			resp, err := client.Do(req)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if !errors.Is(err, ErrCleartext) {
+				t.Fatalf("Do(%s) err = %v, want ErrCleartext", tc.url, err)
+			}
+			if got := dialCalls.Load(); got != 0 {
+				t.Fatalf("public resolved IP must never be dialed, got %d dial(s)", got)
+			}
+		})
+	}
+}
+
+func TestTransportDialsVerifiedPrivateIPsOnly(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialed []string
+	baseDialer := &net.Dialer{}
+	client := &http.Client{
+		Transport: &Transport{
+			Base: &http.Transport{},
+			LookupIP: func(context.Context, string, string) ([]netip.Addr, error) {
+				// Return a public IP first and loopback second; only the verified private IP may be dialed.
+				return []netip.Addr{netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("127.0.0.1")}, nil
+			},
+			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dialed = append(dialed, addr)
+				return baseDialer.DialContext(ctx, network, addr)
+			},
+		},
+	}
+	resp, err := client.Get("http://jellyfin:" + port + "/System/Info")
+	if err != nil {
+		t.Fatalf("GET private resolved single-label host: %v", err)
+	}
+	resp.Body.Close()
+	if hits.Load() != 1 || len(dialed) != 1 || dialed[0] != "127.0.0.1:"+port {
+		t.Fatalf("hits=%d dialed=%v, want 1 hit to 127.0.0.1:%s", hits.Load(), dialed, port)
+	}
+}
+
+func TestCheckRedirectRefusesPublicHTTPAndDowngrades(t *testing.T) {
+	var plainHits atomic.Int32
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer plain.Close()
+
+	// Private HTTP redirecting to a public HTTP host must fail with ErrCleartext.
+	pubRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://jellyfin.example.com:8096/System/Info", http.StatusFound)
+	}))
+	defer pubRedirect.Close()
+	client := NewClient(pubRedirect.Client(), nil)
+	resp, err := client.Get(pubRedirect.URL + "/System/Info")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, ErrCleartext) {
+		t.Fatalf("redirect to public HTTP err = %v, want ErrCleartext", err)
+	}
+
+	// HTTPS redirecting to plain HTTP (even on loopback) must fail with ErrCleartext.
+	downgrade := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/System/Info", http.StatusFound)
+	}))
+	defer downgrade.Close()
+	tlsClient := NewClient(downgrade.Client(), nil)
+	resp, err = tlsClient.Get(downgrade.URL + "/System/Info")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, ErrCleartext) {
+		t.Fatalf("HTTPS downgrade redirect err = %v, want ErrCleartext", err)
+	}
+	if plainHits.Load() != 0 {
+		t.Fatalf("downgraded plain HTTP server received %d request(s)", plainHits.Load())
 	}
 }

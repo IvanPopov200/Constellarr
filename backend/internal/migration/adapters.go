@@ -27,9 +27,11 @@ type upstreamError struct {
 	app    App
 	status int
 	reason string
+	cause  error
 }
 
 func (e *upstreamError) Error() string { return e.app.label() + ": " + e.reason }
+func (e *upstreamError) Unwrap() error { return e.cause }
 
 func (e *upstreamError) retryable() bool {
 	return e.status == http.StatusTooManyRequests || e.status >= 500
@@ -69,8 +71,19 @@ func (s *Service) request(ctx context.Context, connection Connection, method, ta
 		if connection.Username != "" || connection.Password != "" {
 			req.SetBasicAuth(connection.Username, connection.Password)
 		}
-		resp, err := s.http.Do(req)
+		client := s.http
+		if connection.App == AppJellyfin {
+			if s.jellyfinHTTP != nil {
+				client = s.jellyfinHTTP
+			} else {
+				client = jellyfin.NewClient(s.http, checkRedirect)
+			}
+		}
+		resp, err := client.Do(req)
 		if err != nil {
+			if errors.Is(err, jellyfin.ErrCleartext) {
+				return &upstreamError{app: connection.App, reason: jellyfin.ErrCleartext.Error(), cause: jellyfin.ErrCleartext}
+			}
 			lastErr = &upstreamError{app: connection.App, reason: requestFailure(err)}
 			if ctx.Err() != nil || redirectRefused(err) {
 				return lastErr
@@ -1143,7 +1156,7 @@ func (s *Service) transmissionCall(ctx context.Context, connection Connection, p
 
 func (s *Service) discoverJellyfin(ctx context.Context, connection Connection) (*JellyfinPlan, error) {
 	if err := jellyfin.CheckCredentialURL(connection.URL); err != nil {
-		return nil, &upstreamError{app: AppJellyfin, reason: err.Error()}
+		return nil, &upstreamError{app: AppJellyfin, reason: err.Error(), cause: err}
 	}
 	headers := map[string]string{"X-Emby-Token": connection.APIKey}
 	var info struct {
@@ -1250,10 +1263,13 @@ func (s *Service) discoverAll(ctx context.Context, connections []Connection) (sn
 		})
 	}
 	group.Wait()
-	merged := snapshot{Failed: map[App]string{}}
+	merged := snapshot{Failed: map[App]string{}, FailedCodes: map[App]string{}}
 	for i, result := range results {
 		if failures[i] != nil {
 			merged.Failed[connections[i].App] = appError(failures[i], connections[i].secrets())
+			if errors.Is(failures[i], jellyfin.ErrCleartext) {
+				merged.FailedCodes[connections[i].App] = jellyfin.CleartextCode
+			}
 			continue
 		}
 		mergeSnapshot(&merged, result)

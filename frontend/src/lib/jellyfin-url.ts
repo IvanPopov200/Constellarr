@@ -1,15 +1,32 @@
-// Matches the backend's Jellyfin credential URL rule: HTTPS is always allowed; plain HTTP is allowed only on private addresses and single-label local hostnames.
+// Matches the backend's Jellyfin credential URL rule using the raw authority host before browser URL normalization rewrites shorthand/octal/hex IPs.
 export function isPublicCleartextHTTP(raw: string): boolean {
   const trimmed = raw.trim()
-  if (!trimmed) return false
-  let parsed: URL
-  try {
-    parsed = new URL(trimmed)
-  } catch {
-    return false
+  if (!trimmed || /\s/.test(trimmed)) return false
+  const host = extractRawHTTPHost(trimmed)
+  if (!host) return false
+  return !isPrivateHost(host)
+}
+
+function extractRawHTTPHost(raw: string): string | null {
+  const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(raw)
+  if (!match || match[1].toLowerCase() !== 'http') return null
+  let authority = match[2]
+  const at = authority.lastIndexOf('@')
+  if (at >= 0) authority = authority.slice(at + 1)
+  if (!authority) return null
+  if (authority.startsWith('[')) {
+    const end = authority.indexOf(']')
+    if (end <= 1) return null
+    const rest = authority.slice(end + 1)
+    if (rest && !/^:\d*$/.test(rest)) return null
+    return authority.slice(0, end + 1)
   }
-  if (parsed.protocol !== 'http:' || !parsed.hostname) return false
-  return !isPrivateHost(parsed.hostname)
+  const colon = authority.indexOf(':')
+  if (colon >= 0) {
+    if (!/^\d*$/.test(authority.slice(colon + 1))) return null
+    authority = authority.slice(0, colon)
+  }
+  return authority || null
 }
 
 function isPrivateHost(rawHost: string): boolean {

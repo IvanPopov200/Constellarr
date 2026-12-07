@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
+	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -189,10 +190,27 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tvService.Close)
-	handler := api.New(pool, api.Services{Downloads: manager, Movies: movieService, TV: tvService})
+	access, err := auth.New(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := api.New(pool, api.Services{Downloads: manager, Movies: movieService, TV: tvService, Modules: []api.Module{access}, Guard: access.Middleware})
+	setupReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(`{"name":"admin","password":"correct horse battery"}`))
+	setupReq.Host = "localhost"
+	setupReq.Header.Set("Content-Type", "application/json")
+	setupRec := httptest.NewRecorder()
+	handler.ServeHTTP(setupRec, setupReq)
+	if setupRec.Code != http.StatusCreated {
+		t.Fatalf("setup admin: %d %s", setupRec.Code, setupRec.Body.String())
+	}
+	cookie := setupRec.Header().Get("Set-Cookie")
+	if _, err := pool.Exec(ctx, `UPDATE auth_users SET jellyfin_id = 'jf-linked' WHERE name = 'admin'`); err != nil {
+		t.Fatal(err)
+	}
+	authed := map[string]string{"Cookie": cookie}
 
 	add := func(path, body string) string {
-		status, raw := request(t, handler, http.MethodPost, path, body, nil)
+		status, raw := request(t, handler, http.MethodPost, path, body, authed)
 		var created struct{ ID string }
 		if status != http.StatusCreated || json.Unmarshal(raw, &created) != nil {
 			t.Fatalf("POST %s: %d %s", path, status, raw)
@@ -221,9 +239,9 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 	})
 	t.Cleanup(func() { http.DefaultTransport = base })
 
-	status, raw := request(t, handler, http.MethodPost, "/api/v1/movie-config/test", "", nil)
+	status, raw := request(t, handler, http.MethodPost, "/api/v1/movie-config/test", "", authed)
 	var tests movies.ConnectionTests
-	if status != http.StatusOK || json.Unmarshal(raw, &tests) != nil || tests.Jellyfin.OK || !strings.Contains(tests.Jellyfin.Error, "unencrypted HTTP") || strings.Contains(tests.Jellyfin.Error, key) {
+	if status != http.StatusOK || json.Unmarshal(raw, &tests) != nil || tests.Jellyfin.OK || tests.Jellyfin.Code != jellyfin.CleartextCode || !strings.Contains(tests.Jellyfin.Error, "unencrypted HTTP") || strings.Contains(tests.Jellyfin.Error, key) || tests.Metadata.Error == "" {
 		t.Fatalf("POST /api/v1/movie-config/test = %d %s", status, raw)
 	}
 	if _, err := movieService.RefreshJellyfin(ctx); !errors.Is(err, jellyfin.ErrCleartext) {
@@ -236,11 +254,12 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 		t.Fatalf("JellyfinRows = %+v, %v, want ErrCleartext", rows, err)
 	}
 	for _, endpoint := range []string{
+		"/api/v1/home/jellyfin",
 		"/api/v1/movies/" + movie + "/playback",
 		"/api/v1/movies/" + movie + "/jellyfin",
 		"/api/v1/tv/" + series + "/episodes/" + episode + "/playback",
 	} {
-		code, body := request(t, handler, http.MethodGet, endpoint, "", nil)
+		code, body := request(t, handler, http.MethodGet, endpoint, "", authed)
 		var resp struct{ Code, Error string }
 		if code != http.StatusConflict || json.Unmarshal(body, &resp) != nil || resp.Code != jellyfin.CleartextCode {
 			t.Fatalf("GET %s = %d %s, want 409 %s", endpoint, code, body, jellyfin.CleartextCode)

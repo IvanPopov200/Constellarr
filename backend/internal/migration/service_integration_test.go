@@ -16,6 +16,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -1380,6 +1381,63 @@ func TestMigrationAppliesInBoundedBatches(t *testing.T) {
 	if final.Status != statusApplied || final.Remaining != 0 {
 		t.Fatalf("batched apply: %+v", final)
 	}
+}
+
+func TestMigrationReportsJellyfinCleartextCode(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	var radarr Connection
+	for _, conn := range env.connections {
+		if conn.App == AppRadarr {
+			radarr = conn
+			break
+		}
+	}
+	publicJF := Connection{App: AppJellyfin, URL: "http://jellyfin.example.com:8096", APIKey: jellyfinKey}
+
+	// Single-source Jellyfin preview on public plain HTTP must return 409 with jellyfin_cleartext.
+	status, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/preview", connectionsJSON(t, []Connection{publicJF}))
+	var errBody struct{ Code, Error string }
+	if status != http.StatusConflict || json.Unmarshal(raw, &errBody) != nil || errBody.Code != jellyfin.CleartextCode {
+		t.Fatalf("single-source Jellyfin preview = %d %s, want 409 %s", status, raw, jellyfin.CleartextCode)
+	}
+	assertNoSecrets(t, raw)
+
+	// Multi-source connection test keeps unrelated sources working and tags Jellyfin with jellyfin_cleartext.
+	status, raw = migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/connections/test", connectionsJSON(t, []Connection{radarr, publicJF}))
+	var testResp struct {
+		Results []connectionTest `json:"results"`
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &testResp) != nil || len(testResp.Results) != 2 {
+		t.Fatalf("multi-source connections test = %d %s", status, raw)
+	}
+	byApp := map[App]connectionTest{}
+	for _, res := range testResp.Results {
+		byApp[res.App] = res
+	}
+	if !byApp[AppRadarr].OK || byApp[AppRadarr].Code != "" {
+		t.Fatalf("radarr result must succeed cleanly: %+v", byApp[AppRadarr])
+	}
+	if byApp[AppJellyfin].OK || byApp[AppJellyfin].Code != jellyfin.CleartextCode || !strings.Contains(byApp[AppJellyfin].Error, "unencrypted HTTP") {
+		t.Fatalf("jellyfin result must carry cleartext code: %+v", byApp[AppJellyfin])
+	}
+	assertNoSecrets(t, raw)
+
+	// Multi-source preview keeps Radarr results available and tags the failed Jellyfin source with jellyfin_cleartext.
+	status, raw = migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/preview", connectionsJSON(t, []Connection{radarr, publicJF}))
+	var view PlanView
+	if status != http.StatusCreated || json.Unmarshal(raw, &view) != nil || view.Counts.Movies == 0 {
+		t.Fatalf("multi-source preview = %d %s", status, raw)
+	}
+	var jfSource SourcePlan
+	for _, src := range view.Sources {
+		if src.App == AppJellyfin {
+			jfSource = src
+		}
+	}
+	if jfSource.Code != jellyfin.CleartextCode || !strings.Contains(jfSource.Error, "unencrypted HTTP") {
+		t.Fatalf("jellyfin source plan must carry cleartext code: %+v", jfSource)
+	}
+	assertNoSecrets(t, raw)
 }
 
 func assertNoSecrets(t *testing.T, raw []byte) {

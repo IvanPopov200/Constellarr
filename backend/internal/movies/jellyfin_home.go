@@ -74,7 +74,13 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 		return rows, err
 	}
 	var problems []error
-	fail := func(err error) { problems = append(problems, errors.New(sanitizeMessage(cfg, err.Error()))) }
+	fail := func(err error) {
+		if errors.Is(err, jellyfin.ErrCleartext) {
+			problems = append(problems, jellyfin.ErrCleartext)
+			return
+		}
+		problems = append(problems, errors.New(sanitizeMessage(cfg, err.Error())))
+	}
 	query := url.Values{"userId": {user}, "Limit": {jellyfinRowLimit}, "Fields": {"ProviderIds"}, "EnableTotalRecordCount": {"false"}}
 	var resume, next struct{ Items []jellyfinEntry }
 	resumeQuery := url.Values{"MediaTypes": {"Video"}}

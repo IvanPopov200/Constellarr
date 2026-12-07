@@ -18,6 +18,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
@@ -44,6 +45,7 @@ var (
 		subtitles.ErrInvalid, subtitles.ErrNotFound, subtitles.ErrConflict,
 		torrents.ErrInvalid, torrents.ErrNotFound, torrents.ErrConflict,
 		library.ErrSource, library.ErrUnsafe,
+		jellyfin.ErrCleartext,
 	}
 )
 
@@ -91,9 +93,10 @@ type Service struct {
 	torrents  *torrents.Service
 	downloads *downloads.Manager
 
-	client      *http.Client
-	http        *http.Client
-	retries     int
+	client       *http.Client
+	http         *http.Client
+	jellyfinHTTP *http.Client
+	retries      int
 	retryDelay  time.Duration
 	callTimeout time.Duration
 	maxResponse int64
@@ -137,6 +140,7 @@ func (s *Service) withDefaults() {
 	guarded := *s.client
 	guarded.CheckRedirect = checkRedirect
 	s.http = &guarded
+	s.jellyfinHTTP = jellyfin.NewClient(s.client, checkRedirect)
 	if s.retries == 0 {
 		s.retries = defaultRetries
 	}
@@ -212,6 +216,10 @@ func (s *Service) applyLock(planID string) *sync.Mutex {
 func respond(w http.ResponseWriter, status int, body any, err error) {
 	if err == nil {
 		writeJSON(w, status, body)
+		return
+	}
+	if errors.Is(err, jellyfin.ErrCleartext) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": jellyfin.ErrCleartext.Error(), "code": jellyfin.CleartextCode})
 		return
 	}
 	status = http.StatusBadGateway

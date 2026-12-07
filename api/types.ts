@@ -821,6 +821,7 @@ export type MigrationConnectionTest = {
     ok: boolean;
     version?: string;
     error?: string;
+    code?: string;
 };
 
 // From migration/plan.go
@@ -987,6 +988,7 @@ export type MigrationSourcePlan = {
     app: MigrationApp;
     version: string;
     error?: string;
+    code?: string;
 };
 
 // From migration/cutover.go
@@ -1329,6 +1331,7 @@ export type MoviesSyncResult = {
 export type MoviesTestResult = {
     ok: boolean;
     error?: string;
+    code?: string;
 };
 
 // From movies/types.go

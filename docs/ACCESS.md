@@ -65,7 +65,7 @@ tokens can still call any other route their scopes and roles allow, including
 | `POST /api/v1/auth/devices/pair/start` | authenticated cookie session; returns `{code, expiresAt}`, single-use for ten minutes |
 | `POST /api/v1/auth/devices/pair` | public; `{code, device}` returns `{user, token, id}` for the account that started pairing; 400 for a used, expired, or unknown code, 429 when rate limited |
 | `DELETE /api/v1/auth/devices/current` | bearer token; revokes that token only |
-| `GET /api/v1/playback/session` | `library.read`, device token only; returns `{serverURL, userId, accessToken}` for the account's Jellyfin user; 409 `jellyfin_cleartext` when Jellyfin's server or public URL uses plain HTTP on a public address |
+| `GET /api/v1/playback/session` | `library.read`, device token only; returns `{serverURL, userId, accessToken}` for the account's Jellyfin user; 409 `jellyfin_cleartext` when Jellyfin's server URL uses plain HTTP on a public address |
 | `POST /api/v1/playback/session` | `library.read`, device token only; `{password}` with the person's Jellyfin password when Quick Connect is off; 400 for a wrong password, 409 `jellyfin_cleartext` for public plain HTTP, 429 when rate limited |
 | `GET /api/v1/movies/{id}/playback`, `GET /api/v1/tv/{id}/episodes/{episodeId}/playback` | `library.read`; returns `{itemId}`, 404 when Jellyfin does not have the title, 409 when Jellyfin is not connected |
 | `GET /api/v1/auth/me`, `GET /api/v1/permissions` | authenticated |
@@ -115,7 +115,7 @@ missing permission, so clients can explain a refusal without parsing `error`:
 | `device_token_required` | Jellyfin playback is only given to a phone's device token; sign in on the phone with a password or pairing code |
 | `account_disabled` | the Constellarr account is disabled |
 | `jellyfin_user_disabled` | Jellyfin refused the user as disabled |
-| `jellyfin_cleartext` | (409) the configured Jellyfin URL (or public URL for playback) uses unencrypted HTTP on a public address; configure HTTPS in Settings → Connections |
+| `jellyfin_cleartext` | (409) the configured Jellyfin server URL uses unencrypted HTTP on a public address; configure HTTPS in Settings → Connections |
 | `builtin_role` | built-in roles cannot be changed or deleted |
 | `admin_required` | only administrators may browse server folders |
 | `host_not_allowed`, `cross_site_request`, `origin_not_allowed` | the request's host, `Sec-Fetch-Site`, or `Origin` was refused |
@@ -211,7 +211,7 @@ use only the configured public Jellyfin URL and are empty without one; the
 server URL is never sent to clients. Matched cards still open their library
 title without a public URL. The response arrives within a few seconds even when
 Jellyfin or TMDB is slow. Both rows are empty when Jellyfin is not
-connected or the account has no linked Jellyfin user. A Jellyfin failure keeps
+connected or the account has no linked Jellyfin user. When Jellyfin's server URL uses plain HTTP on a public address, the route answers 409 `jellyfin_cleartext`; any other Jellyfin failure keeps
 whatever rows still answered and still returns 200; administrators also
 receive an `error` explaining it.
 
@@ -241,7 +241,7 @@ is ended there and the next session obtains one from the new server. Only device
 tokens receive it: a browser session gets 403, and so does a manually created API
 token. The session answers 409 with a reason when Jellyfin is not connected, has no
 public URL, or the account has no linked Jellyfin user, 409 with
-`code: "jellyfin_cleartext"` when Jellyfin's server or public URL uses plain
+`code: "jellyfin_cleartext"` when Jellyfin's server URL uses plain
 HTTP on a public address, and 502 when Jellyfin cannot be reached. Constellarr
 never sends a Jellyfin password, user token, or API key over plain `http://` to
 a public address: `https://` is always allowed, while plain `http://` is

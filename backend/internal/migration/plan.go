@@ -82,7 +82,8 @@ type snapshot struct {
 	Warnings      []string
 	Unsupported   []Unsupported
 	// Failed maps a source that could not be read to its error so the preview can continue without it.
-	Failed map[App]string
+	Failed      map[App]string
+	FailedCodes map[App]string
 }
 
 // musicSnapshot carries the Lidarr discovery for the music module.
@@ -102,6 +103,7 @@ type SourcePlan struct {
 	App     App    `json:"app"`
 	Version string `json:"version"`
 	Error   string `json:"error,omitempty"`
+	Code    string `json:"code,omitempty"`
 }
 
 type RootPlan struct {
@@ -511,7 +513,7 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 		} else if connection.App == AppJellyfin {
 			continue
 		}
-		plan.Sources = append(plan.Sources, SourcePlan{App: connection.App, Version: found.Versions[connection.App], Error: failure})
+		plan.Sources = append(plan.Sources, SourcePlan{App: connection.App, Version: found.Versions[connection.App], Error: failure, Code: found.FailedCodes[connection.App]})
 	}
 	sort.Slice(plan.Sources, func(i, j int) bool { return plan.Sources[i].App < plan.Sources[j].App })
 	plan.Movies = make([]MoviePlan, 0, len(found.Movies))

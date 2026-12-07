@@ -14,6 +14,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
@@ -42,6 +43,10 @@ func registerHome(mux *http.ServeMux, pool *db.Pool, movieService *movies.Servic
 		jellyfinCtx, cancel := context.WithTimeout(ctx, homeJellyfinTimeout)
 		defer cancel()
 		rows, err := movieService.Store.JellyfinRows(jellyfinCtx, user)
+		if errors.Is(err, jellyfin.ErrCleartext) {
+			respond(w, 0, nil, err)
+			return
+		}
 		body := struct {
 			movies.JellyfinRows
 			Error string `json:"error,omitempty"`

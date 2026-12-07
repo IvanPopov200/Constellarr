@@ -2,11 +2,14 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 )
 
 const (
@@ -22,6 +25,7 @@ type connectionTest struct {
 	OK      bool   `json:"ok"`
 	Version string `json:"version,omitempty"`
 	Error   string `json:"error,omitempty"`
+	Code    string `json:"code,omitempty"`
 }
 
 // Register adds the migration wizard routes; the API layer's origin and content-type checks run first.
@@ -70,6 +74,9 @@ func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) {
 			results[i].Version = version
 			if err != nil {
 				results[i].Error = appError(err, connection.secrets())
+				if errors.Is(err, jellyfin.ErrCleartext) {
+					results[i].Code = jellyfin.CleartextCode
+				}
 			} else {
 				results[i].OK = true
 			}

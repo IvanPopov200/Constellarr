@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -573,8 +574,8 @@ func TestDiscoverJellyfinRefusesPublicCleartextHTTP(t *testing.T) {
 		http:        &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) { calls.Add(1); return nil, errors.New("unexpected call") })},
 		callTimeout: time.Second,
 	}
-	if _, err := service.discoverJellyfin(context.Background(), Connection{App: AppJellyfin, URL: "http://jellyfin.example.com:8096", APIKey: "jellyfin-key"}); err == nil || !strings.Contains(err.Error(), "unencrypted HTTP") {
-		t.Fatalf("discoverJellyfin public HTTP err = %v", err)
+	if _, err := service.discoverJellyfin(context.Background(), Connection{App: AppJellyfin, URL: "http://jellyfin.example.com:8096", APIKey: "jellyfin-key"}); !errors.Is(err, jellyfin.ErrCleartext) {
+		t.Fatalf("discoverJellyfin public HTTP err = %v, want ErrCleartext", err)
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("public plain HTTP must make zero outbound requests, made %d", calls.Load())

@@ -1,10 +1,15 @@
 package jellyfin
 
 import (
+	"context"
 	"errors"
+	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 )
 
 const CleartextCode = "jellyfin_cleartext"
@@ -41,8 +46,144 @@ func CheckCredentialURL(raw string) error {
 	}
 }
 
-func AllowsCredentials(raw string) bool {
-	return CheckCredentialURL(raw) == nil
+// Transport enforces CheckCredentialURL and private-IP dialing on plain HTTP Jellyfin requests.
+type Transport struct {
+	Base     http.RoundTripper
+	LookupIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
+
+	mu            sync.Mutex
+	cachedBase    http.RoundTripper
+	cachedPrivate *http.Transport
+}
+
+// NewClient copies base and enforces Jellyfin credential URL, private-IP dial, and redirect checks.
+func NewClient(base *http.Client, checkRedirect func(*http.Request, []*http.Request) error) *http.Client {
+	var client http.Client
+	if base != nil {
+		client = *base
+	}
+	client.Transport = &Transport{Base: client.Transport}
+	client.CheckRedirect = CheckRedirect(checkRedirect)
+	return &client
+}
+
+// CheckRedirect refuses redirects to public plain HTTP and HTTPS downgrades before delegating to next.
+func CheckRedirect(next func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if err := CheckCredentialURL(req.URL.String()); err != nil {
+			return err
+		}
+		if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			return ErrCleartext
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		return nil
+	}
+}
+
+func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := CheckCredentialURL(req.URL.String()); err != nil {
+		return nil, err
+	}
+	base := t.Base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	if strings.EqualFold(req.URL.Scheme, "https") {
+		return base.RoundTrip(req)
+	}
+	if tr, ok := base.(*http.Transport); ok {
+		return t.privateTransport(tr).RoundTrip(req)
+	}
+	return base.RoundTrip(req)
+}
+
+func (t *Transport) privateTransport(base *http.Transport) *http.Transport {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cachedBase == base && t.cachedPrivate != nil {
+		return t.cachedPrivate
+	}
+	dial := t.Dial
+	if dial == nil {
+		dial = base.DialContext
+	}
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	cloned := base.Clone()
+	// Plain HTTP Jellyfin traffic must never route through an HTTP proxy that bypasses destination IP checks.
+	cloned.Proxy = nil
+	cloned.Dial = nil
+	cloned.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return t.dialPrivate(ctx, network, addr, dial)
+	}
+	t.cachedBase = base
+	t.cachedPrivate = cloned
+	return cloned
+}
+
+func (t *Transport) dialPrivate(ctx context.Context, network, addr string, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, ErrCleartext
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !isPrivateAddr(ip) {
+			return nil, ErrCleartext
+		}
+		return dial(ctx, network, addr)
+	}
+	lookup := t.LookupIP
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
+	}
+	ipNet := "ip"
+	switch network {
+	case "tcp4":
+		ipNet = "ip4"
+	case "tcp6":
+		ipNet = "ip6"
+	}
+	ips, err := lookup(ctx, ipNet, host)
+	if err != nil {
+		return nil, err
+	}
+	var allowed []netip.Addr
+	for _, ip := range ips {
+		if isPrivateAddr(ip) {
+			allowed = append(allowed, ip)
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, ErrCleartext
+	}
+	var lastErr error
+	for _, ip := range allowed {
+		conn, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func isPrivateAddr(addr netip.Addr) bool {
+	// Zones only apply to link-local IPv6; clear before prefix matching and unmap IPv4-mapped IPv6.
+	addr = addr.WithZone("")
+	if addr.Is4In6() {
+		addr = addr.Unmap()
+	}
+	for _, prefix := range privatePrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func isPrivateHost(rawHost string) bool {
@@ -51,17 +192,7 @@ func isPrivateHost(rawHost string) bool {
 		return false
 	}
 	if addr, err := netip.ParseAddr(rawHost); err == nil {
-		// Zones only apply to link-local IPv6; clear before prefix matching and unmap IPv4-mapped IPv6.
-		addr = addr.WithZone("")
-		if addr.Is4In6() {
-			addr = addr.Unmap()
-		}
-		for _, prefix := range privatePrefixes {
-			if prefix.Contains(addr) {
-				return true
-			}
-		}
-		return false
+		return isPrivateAddr(addr)
 	}
 	if !strings.Contains(rawHost, ".") {
 		return isSingleLabelHost(rawHost)

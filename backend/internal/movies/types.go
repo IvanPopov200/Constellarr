@@ -176,6 +176,7 @@ type SyncResult struct {
 type TestResult struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
+	Code  string `json:"code,omitempty"`
 }
 type ConnectionTests struct {
 	Metadata TestResult `json:"metadata"`

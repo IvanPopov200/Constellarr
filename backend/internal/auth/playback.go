@@ -164,10 +164,6 @@ func (s *Service) playbackAccount(w http.ResponseWriter, r *http.Request) (jelly
 		writeError(w, http.StatusConflict, "Jellyfin has no public URL; an administrator can set the address phones reach in Settings → Connections")
 		return jellyfin{}, "", "", false
 	}
-	if err := jf.CheckCredentialURL(server.public); errors.Is(err, jf.ErrCleartext) {
-		writeCodedError(w, http.StatusConflict, jf.CleartextCode, "Jellyfin public URL uses unencrypted HTTP on a public address; configure HTTPS in Settings → Connections")
-		return jellyfin{}, "", "", false
-	}
 	var jellyfinID, token, issuer string
 	if err := s.pool.QueryRow(ctx, `SELECT coalesce(u.jellyfin_id, ''), coalesce(t.token, ''), coalesce(t.server, '') FROM auth_users u
 		LEFT JOIN auth_jellyfin_tokens t ON t.user_id = u.id WHERE u.id = ?1`, principal.UserID).Scan(&jellyfinID, &token, &issuer); err != nil {

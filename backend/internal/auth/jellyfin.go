@@ -58,10 +58,10 @@ type jellyfinUser struct {
 // jellyfin is one configuration snapshot; device names the Jellyfin device a request signs in as.
 type jellyfin struct{ url, key, public, device string }
 
-var jellyfinClient = &http.Client{
-	Timeout:       jellyfinTimeout,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
+var jellyfinClient = jf.NewClient(
+	&http.Client{Timeout: jellyfinTimeout},
+	func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+)
 
 func (s *Service) jellyfin(ctx context.Context) (jellyfin, bool) {
 	if s.jellyfinServer == nil {
@@ -108,6 +108,9 @@ func (j jellyfin) call(ctx context.Context, method, path, token string, body, ou
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := jellyfinClient.Do(req)
 	if err != nil {
+		if errors.Is(err, jf.ErrCleartext) {
+			return jf.ErrCleartext
+		}
 		return errJellyfinUnreachable
 	}
 	defer resp.Body.Close()
@@ -176,6 +179,9 @@ func (s *Service) SyncJellyfin(ctx context.Context) error {
 	}
 	if err != nil {
 		s.pool.Exec(ctx, `UPDATE auth_jellyfin SET error = ?1`, jellyfinProblem(err))
+		if errors.Is(err, jf.ErrCleartext) {
+			return jf.ErrCleartext
+		}
 		return errors.New(jellyfinProblem(err))
 	}
 	s.pool.Exec(ctx, `UPDATE auth_jellyfin SET synced_at = ?1, error = '', notes = ?2`, time.Now(), textList(notes))
@@ -347,10 +353,10 @@ func (s *Service) linkJellyfin(ctx context.Context, id string) (User, error) {
 	if first == id {
 		return User{}, clientError(409, "the first administrator stays a local account", ErrForbidden)
 	}
-	if err := jf.CheckCredentialURL(server.url); errors.Is(err, jf.ErrCleartext) {
+	users, err := server.users(ctx)
+	if errors.Is(err, jf.ErrCleartext) {
 		return User{}, &apiError{status: http.StatusConflict, message: err.Error(), cause: err, code: jf.CleartextCode}
 	}
-	users, err := server.users(ctx)
 	if err != nil {
 		return User{}, clientError(502, jellyfinProblem(err), err)
 	}
@@ -430,10 +436,6 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 		writeError(w, http.StatusBadRequest, "Jellyfin sign-in is not available")
 		return User{}, false
 	}
-	if err := jf.CheckCredentialURL(server.url); errors.Is(err, jf.ErrCleartext) {
-		writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
-		return User{}, false
-	}
 	var result jellyfinSignIn
 	err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": name, "Pw": password}, &result)
 	// Constellarr keeps its own session, so the Jellyfin session ends at once.
@@ -504,7 +506,11 @@ func (s *Service) handleJellyfinSync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "connect Jellyfin in Settings first")
 		return
 	}
-	_ = s.SyncJellyfin(r.Context())
+	if err := s.SyncJellyfin(r.Context()); errors.Is(err, jf.ErrCleartext) {
+		s.auditActor(r, "users.jellyfin.sync", "jellyfin", "failure")
+		writeCodedError(w, http.StatusConflict, jf.CleartextCode, err.Error())
+		return
+	}
 	status, err := s.jellyfinStatus(r.Context())
 	if err != nil {
 		s.fail(w, err)

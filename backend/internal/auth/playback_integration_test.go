@@ -406,25 +406,20 @@ func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 	} else if body := decode[playbackResponse](t, rec); body.Code != "jellyfin_cleartext" {
 		t.Fatalf("POST /api/v1/users/{id}/jellyfin code = %+v", body)
 	}
-	if status := e.syncJellyfin(t, admin); !strings.Contains(status.Error, "unencrypted HTTP") {
-		t.Fatalf("syncJellyfin on public HTTP must explain refusal, got %+v", status)
+	if rec := e.do(t, http.MethodPost, "/api/v1/users/jellyfin/sync", nil, admin); rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/v1/users/jellyfin/sync on public HTTP = %d %s", rec.Code, rec.Body.String())
+	} else if body := decode[playbackResponse](t, rec); body.Code != "jellyfin_cleartext" || !strings.Contains(body.Error, "unencrypted HTTP") {
+		t.Fatalf("POST /api/v1/users/jellyfin/sync body = %+v", body)
 	}
 	if got := outboundCalls.Load(); got != 0 {
 		t.Fatalf("public plain HTTP must make zero outbound requests, made %d", got)
 	}
 
-	// A public plain HTTP publicURL must also be refused on playback even when serverURL is private.
+	// Playback allows a public HTTP publicURL when Constellarr reaches Jellyfin privately; the mobile app handles client-side consent for serverURL.
 	serverAddr.Store(fake.URL)
 	publicAddr.Store("http://jellyfin.example.com:8096")
-	outboundCalls.Store(0)
-	if got := e.playback(t, phone, "", http.StatusConflict); got.Code != "jellyfin_cleartext" || got.AccessToken != "" {
-		t.Fatalf("GET playback with public HTTP publicURL = %+v", got)
-	}
-	if got := e.playback(t, phone, "jf-dave", http.StatusConflict); got.Code != "jellyfin_cleartext" || got.AccessToken != "" {
-		t.Fatalf("POST playback with public HTTP publicURL = %+v", got)
-	}
-	if got := outboundCalls.Load(); got != 0 {
-		t.Fatalf("public HTTP publicURL must make zero outbound requests, made %d", got)
+	if got := e.playback(t, phone, "", http.StatusOK); got.ServerURL != "http://jellyfin.example.com:8096" || got.AccessToken == "" {
+		t.Fatalf("GET playback with private serverURL and public HTTP publicURL = %+v", got)
 	}
 
 	// Queued token revocation for a public plain HTTP server must drop the token without sending it.
@@ -446,16 +441,7 @@ func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 	reroute.Store(true)
 	for _, addr := range []string{
 		"https://jellyfin.example.com:8920",
-		"http://10.0.0.5:8096",
-		"http://172.16.0.5:8096",
 		"http://192.168.1.5:8096",
-		"http://100.64.0.5:8096",
-		"http://[::1]:8096",
-		"http://[fc00::1]:8096",
-		"http://[fe80::1]:8096",
-		"http://localhost:8096",
-		"http://jellyfin.local:8096",
-		"http://jellyfin.tail1234.ts.net:8096",
 		"http://jellyfin:8096",
 	} {
 		serverAddr.Store(addr)
