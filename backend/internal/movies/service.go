@@ -688,9 +688,9 @@ func (s *Service) Search(ctx context.Context, id string) ([]Release, error) {
 		if !matches {
 			reasons = append(reasons, "release does not match this movie")
 		}
-		downloadable := downloads.Downloadable(release.ID, release.Title)
+		downloadable := downloads.Downloadable(release)
 		if !downloadable {
-			reasons = append(reasons, "release title or ID is too long to download")
+			reasons = append(reasons, "release cannot be downloaded: its ID, title, or protocol is unusable")
 		}
 		if blocked[release.ID] {
 			reasons = append(reasons, "release is blocked")
@@ -888,6 +888,9 @@ func (s *Service) grab(ctx context.Context, id, releaseID string, override, feed
 		}
 		if !releaseMatches(movie, chosen) {
 			return fmt.Errorf("%w: release does not match this movie", ErrInvalid)
+		}
+		if !downloads.Downloadable(chosen) {
+			return fmt.Errorf("%w: release cannot be downloaded: its ID, title, or protocol is unusable", ErrInvalid)
 		}
 		decision := quality.Evaluate(profile, chosen.Title, chosen.Size, bestCurrent(profile, presentFiles(cfg, movie.Files)))
 		blocked, err := s.Store.Blocked(ctx, movie.ID, releaseID)
