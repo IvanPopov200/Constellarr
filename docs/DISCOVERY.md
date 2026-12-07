@@ -129,7 +129,7 @@ maximum span 730 days, at most 1000 entries), `types` (`movie,tv,music`) and `so
 (`movies,tv,music`). Dates stay date-only; no time zone shifting is applied.
 `truncated` is true when the range held more than 1000 entries and later ones were left out.
 TV entries carry `episodeId` and, when TVmaze lists an air time, `airsAt` as an RFC 3339
-instant. Music entries carry the album `status` and its cover as `poster`. Failed entries
+instant. Music entries carry the album `status` and, when it has a cover file or a MusicBrainz ID, its cover as `poster`. Failed entries
 carry `error`, the item's failure reason on one line.
 `GET /api/v1/calendar.ics` renders the same selection as an iCalendar feed with
 CRLF folding at 75 octets, escaped text, date-only events, and stable

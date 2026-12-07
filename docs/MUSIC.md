@@ -61,7 +61,7 @@ when a provider is not configured.
 | GET | `/music/discover?q=&page=` | MusicBrainz artist and album search |
 | GET | `/music/search?q=&albumId=` | Manual release search; `albumId` applies the album profile and duplicate checks |
 | GET | `/music/wanted` | Monitored albums missing files or below cutoff |
-| GET | `/music/calendar` | Album releases within a thirty-day window backwards and one year forwards, with each album's `status` |
+| GET | `/music/calendar` | Album releases within a thirty-day window backwards and one year forwards, with each album's `status` and, when one can be served, its `cover` route |
 | POST | `/music/scan` | `{rootId}` lists folder candidates with their catalog match; folders already imported carry `inLibrary` |
 | POST | `/music/import` | `{path, albumId?}` imports a folder or file below a music root, the download directory, or a torrent payload folder |
 | POST | `/music/sync` | `{force}` runs the automation pass on demand |

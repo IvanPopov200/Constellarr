@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -72,7 +71,7 @@ func (m musicSource) Calendar(ctx context.Context, from, to time.Time) ([]discov
 		releases = append(releases, discovery.MusicRelease{
 			ID: entry.AlbumID, Album: entry.Title, Title: entry.Title, Artist: entry.ArtistName,
 			Type: entry.Type, ReleaseDate: entry.ReleaseDate, Year: yearOf(entry.ReleaseDate),
-			Poster: "/api/v1/music/albums/" + url.PathEscape(entry.AlbumID) + "/cover", Status: entry.Status, Error: entry.Error,
+			Poster: entry.Cover, Status: entry.Status, Error: entry.Error,
 		})
 	}
 	return releases, nil

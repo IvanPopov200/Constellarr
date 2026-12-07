@@ -197,6 +197,8 @@ type CalendarEntry struct {
 	Type        string `json:"type"`
 	Status      string `json:"status"`
 	Error       string `json:"error,omitempty"`
+	// Cover is the album cover route, empty when the album has neither a cover file nor a MusicBrainz ID to fetch one.
+	Cover string `json:"cover,omitempty"`
 }
 
 type Candidate struct {

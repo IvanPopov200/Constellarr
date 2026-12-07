@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -1358,10 +1359,14 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarE
 		if !ok || date.Before(from) || date.After(to) {
 			continue
 		}
+		cover := ""
+		if album.CoverPath != "" || album.MusicBrainzID != "" {
+			cover = "/api/v1/music/albums/" + url.PathEscape(album.ID) + "/cover"
+		}
 		entries = append(entries, CalendarEntry{
 			ID: album.ID + "@" + date.Format("2006-01-02"), AlbumID: album.ID, ArtistID: album.ArtistID,
 			Title: album.Title, ArtistName: album.ArtistName, ReleaseDate: date.Format("2006-01-02"), Type: album.Type,
-			Status: album.Status, Error: album.Error,
+			Status: album.Status, Error: album.Error, Cover: cover,
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ReleaseDate < entries[j].ReleaseDate })
