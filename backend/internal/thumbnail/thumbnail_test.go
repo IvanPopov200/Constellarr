@@ -131,10 +131,15 @@ func TestReplacedOriginalWithSameTimeIsRebuilt(t *testing.T) {
 	}
 	defer cache.Close()
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, name := range []string{"cover.w576", "cover.w96.42"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, test := range []struct {
 		width int
 		fill  color.RGBA
-	}{{1200, color.RGBA{R: 255, A: 255}}, {1000, color.RGBA{B: 255, A: 255}}} {
+	}{{1200, color.RGBA{R: 255, A: 255}}, {1000, color.RGBA{B: 255, A: 255}}, {900, color.RGBA{R: 255, A: 255}}} {
 		img := image.NewRGBA(image.Rect(0, 0, test.width, test.width*3/2))
 		draw.Draw(img, img.Bounds(), image.NewUniform(test.fill), image.Point{}, draw.Src)
 		var encoded bytes.Buffer
@@ -155,5 +160,14 @@ func TestReplacedOriginalWithSameTimeIsRebuilt(t *testing.T) {
 		if r, _, b, _ := thumb.At(10, 10).RGBA(); (r>>8 > 128) != (test.fill.R > 128) || (b>>8 > 128) != (test.fill.B > 128) {
 			t.Fatalf("%d px original: thumbnail colour %v; want %v", test.width, thumb.At(10, 10), test.fill)
 		}
+	}
+	// Only the current version of each width stays, so replaced artwork does not accumulate.
+	source, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(dir, "cover.w576."+strconv.FormatInt(source.Size(), 10))
+	if versions, _ := filepath.Glob(filepath.Join(dir, "cover.w*")); len(versions) != 2 || versions[0] != current || versions[1] != filepath.Join(dir, "cover.w96.42") {
+		t.Fatalf("cache entries = %v; want the current w576 and the untouched w96", versions)
 	}
 }

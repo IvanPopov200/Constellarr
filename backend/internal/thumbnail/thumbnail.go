@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	_ "golang.org/x/image/webp"
 )
@@ -83,6 +84,7 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 		return nil, err
 	}
 	// The name carries the source size and the file its modification time, so a replaced original misses the cache.
+	base := name
 	name += "." + strconv.FormatInt(info.Size(), 10)
 	// An empty cache file records that this width serves the original, so warm requests neither re-encode nor keep a copy.
 	fresh := func() (*os.File, error) {
@@ -149,6 +151,9 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 	if err == nil {
 		err = cache.Rename(temporary, name)
 	}
+	if err == nil {
+		prune(cache, base, name)
+	}
 	// The open file is served rather than the name, which a concurrent build may already have replaced.
 	if err == nil && !original {
 		_, err = out.Seek(0, io.SeekStart)
@@ -158,6 +163,22 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 		return nil, cmp.Or(err, errNoThumbnail)
 	}
 	return out, nil
+}
+
+// prune removes this width's entries for earlier versions of the original, including names from before sizes were added; open readers keep their files.
+func prune(cache *os.Root, base, keep string) {
+	dir, err := cache.Open(".")
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	names, _ := dir.Readdirnames(-1)
+	for _, name := range names {
+		size, versioned := strings.CutPrefix(name, base+".")
+		if name != keep && (name == base || versioned && size != "" && strings.Trim(size, "0123456789") == "") {
+			_ = cache.Remove(name)
+		}
+	}
 }
 
 // shrink averages each block of source pixels into one output pixel, converting one band of source rows at a time.
