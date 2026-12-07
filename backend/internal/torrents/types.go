@@ -39,7 +39,6 @@ const (
 	sourceFile    = "file"
 	sourceTorznab = "torznab"
 
-	listLimit = 100
 	// The torrent list returns every unfinished job plus this many finished ones by default, like /downloads.
 	historyLimit    = 25
 	maxHistoryLimit = 200

@@ -472,19 +472,15 @@ func TestBridgeListsOnlyCompleteJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed, err := service.CompletedJobs(ctx)
-	if err != nil || len(completed) != 0 {
-		t.Fatalf("active transfer must not be importable: %+v (%v)", completed, err)
+	entry, err := service.DownloadJob(ctx, job.ID)
+	if err != nil || entry.Status == "completed" || len(entry.Files) != 0 {
+		t.Fatalf("active transfer must not be importable: %+v (%v)", entry, err)
 	}
 	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the transfer to complete", func(current torrents.Job) bool {
 		return current.Status == "completed"
 	})
-	completed, err = service.CompletedJobs(ctx)
-	if err != nil || len(completed) != 1 {
-		t.Fatalf("completed jobs: %+v (%v)", completed, err)
-	}
-	entry := completed[0]
-	if entry.Status != "completed" || entry.ID != job.ID || len(entry.Files) != 1 ||
+	entry, err = service.DownloadJob(ctx, job.ID)
+	if err != nil || entry.Status != "completed" || entry.ID != job.ID || len(entry.Files) != 1 ||
 		entry.Files[0].Size != int64(len(payload)) {
 		t.Fatalf("unexpected bridge job: %+v", entry)
 	}

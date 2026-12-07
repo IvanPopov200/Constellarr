@@ -568,18 +568,18 @@ func (s *Service) startQueued(ctx context.Context) error {
 	if active >= settings.MaxActiveJobs {
 		return nil
 	}
-	jobs, err := s.listJobs(ctx, s.pool, statusQueued)
+	ids, err := s.jobIDs(ctx, statusQueued)
 	if err != nil {
 		return err
 	}
-	for _, job := range jobs {
+	for _, id := range ids {
 		if active >= settings.MaxActiveJobs {
 			return nil
 		}
-		if s.run(job.ID) != nil {
+		if s.run(id) != nil {
 			continue
 		}
-		s.startRun(ctx, job.ID)
+		s.startRun(ctx, id)
 		active++
 	}
 	return nil
@@ -587,15 +587,14 @@ func (s *Service) startQueued(ctx context.Context) error {
 
 // attachSeeding resumes seeding interrupted by a restart; seeding never waits for a download slot.
 func (s *Service) attachSeeding(ctx context.Context) error {
-	jobs, err := s.listJobs(ctx, s.pool, statusSeeding)
+	ids, err := s.jobIDs(ctx, statusSeeding)
 	if err != nil {
 		return err
 	}
-	for _, job := range jobs {
-		if s.run(job.ID) != nil {
-			continue
+	for _, id := range ids {
+		if s.run(id) == nil {
+			s.startRun(ctx, id)
 		}
-		s.startRun(ctx, job.ID)
 	}
 	return nil
 }

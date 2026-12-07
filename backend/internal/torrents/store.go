@@ -129,20 +129,31 @@ func (s *Service) storedByID(ctx context.Context, q querier, id string) (storedJ
 	return job, nil
 }
 
-func (s *Service) listJobs(ctx context.Context, q querier, statuses ...string) ([]Job, error) {
-	return s.queryJobs(ctx, q, false, `SELECT `+listColumns+` FROM torrent_jobs WHERE status IN (SELECT value FROM json_each(?1))
-		ORDER BY added_at DESC, id DESC LIMIT ?2`, jsonList(statuses), listLimit)
+// jobIDs returns the IDs of every job in status, oldest first, so the engine starts jobs in the order they were added.
+func (s *Service) jobIDs(ctx context.Context, status string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM torrent_jobs WHERE status = ?1 ORDER BY added_at, id`, status)
+	if err != nil {
+		return nil, storeError("list jobs", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, storeError("list jobs", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, storeError("list jobs", err)
+	}
+	return ids, nil
 }
 
 // linkedJobs returns the jobs matching where, newest first, each with the library item it was grabbed for; linkFilter limits the items read.
 func (s *Service) linkedJobs(ctx context.Context, linkFilter, where string, args ...any) ([]Job, error) {
-	return s.queryJobs(ctx, s.pool, true, `SELECT `+listColumns+`, `+downloads.LinkColumns+` FROM torrent_jobs `+
+	rows, err := s.pool.Query(ctx, `SELECT `+listColumns+`, `+downloads.LinkColumns+` FROM torrent_jobs `+
 		downloads.LinkJoin("torrent_jobs.id", linkFilter)+` WHERE `+where+` ORDER BY added_at DESC, id DESC`, args...)
-}
-
-// queryJobs reads the jobs a query selects; linked queries also select downloads.LinkColumns.
-func (s *Service) queryJobs(ctx context.Context, q querier, linked bool, query string, args ...any) ([]Job, error) {
-	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, storeError("list jobs", err)
 	}
@@ -150,11 +161,7 @@ func (s *Service) queryJobs(ctx context.Context, q querier, linked bool, query s
 	jobs := make([]Job, 0)
 	for rows.Next() {
 		var link downloads.LinkScan
-		var extra []any
-		if linked {
-			extra = link.Dest()
-		}
-		job, err := s.scanJob(rows, extra...)
+		job, err := s.scanJob(rows, link.Dest()...)
 		if err == nil {
 			job.Link, err = link.Link()
 		}

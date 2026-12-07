@@ -3,6 +3,7 @@ package torrents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +295,42 @@ func TestSeedingReportsUploadProgress(t *testing.T) {
 		if !strings.Contains(string(encoded), `"`+field+`"`) {
 			t.Fatalf("progress event %s lacks %s", encoded, field)
 		}
+	}
+}
+
+// TestEngineReachesJobsBeyondTheNewestHundred covers old seeds after a restart and the oldest queued job starting first.
+func TestEngineReachesJobsBeyondTheNewestHundred(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	if _, err := service.UpdateSettings(ctx, SettingsUpdate{MaxActiveJobs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// The two oldest jobs are queued and the 101 newer ones are seeding.
+	for i := range 103 {
+		hash, status := fmt.Sprintf("%040x", i+1), statusSeeding
+		if i < 2 {
+			status = statusQueued
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO torrent_jobs (id, info_hash, status, magnet_uri, added_at) VALUES (?1, ?2, ?3, ?4, ?5)`,
+			fmt.Sprintf("job%03d", i), hash, status, "magnet:?xt=urn:btih:"+hash, time.Date(2020, 1, 1, 0, 0, i, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := service.attachSeeding(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.startQueued(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if service.run("job002") == nil || len(service.runList()) != 102 {
+		t.Fatalf("the oldest seed was not attached: %d runs", len(service.runList()))
+	}
+	if service.run("job000") == nil || service.run("job001") != nil {
+		t.Fatal("a newer queued job started before the oldest one")
 	}
 }

@@ -14,28 +14,6 @@ func (s *Service) ImportMode() string {
 	return library.ModeLink
 }
 
-// CompletedJobs exposes finished torrents in the downloads job shape used by the shared import pipeline.
-func (s *Service) CompletedJobs(ctx context.Context) ([]downloads.Job, error) {
-	jobs, err := s.listJobs(ctx, s.pool, statusSeeding, statusCompleted)
-	if err != nil {
-		return nil, err
-	}
-	states, err := s.processingByJob(ctx, s.pool)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]downloads.Job, 0, len(jobs))
-	for _, job := range jobs {
-		row, ok := states[job.ID]
-		if !ok {
-			result = append(result, downloadJob(job, nil))
-			continue
-		}
-		result = append(result, downloadJob(job, &row))
-	}
-	return result, nil
-}
-
 // DownloadJob exposes one job for the shared import pipeline; only importable data is reported complete.
 func (s *Service) DownloadJob(ctx context.Context, id string) (downloads.Job, error) {
 	job, err := s.jobByID(ctx, s.pool, id)
