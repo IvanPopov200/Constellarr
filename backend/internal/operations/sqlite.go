@@ -108,13 +108,8 @@ func referencesIntact(ctx context.Context, conn db.Querier, schema string) bool 
 	return !rows.Next() && rows.Err() == nil
 }
 
-// replaceDatabase stages and re-validates the backup beside the live file, then swaps every page in one transaction; a failure leaves the live data untouched.
-func (s *Service) replaceDatabase(ctx context.Context, source string, full bool) error {
-	scratch := s.databasePath + ".restore-" + randomHex(6)
-	if err := copyFile(source, scratch); err != nil {
-		return errors.New("operations: the backup could not be staged next to the database")
-	}
-	defer os.Remove(scratch)
+// replaceDatabase re-validates the staged backup beside the live file, then swaps every page in one transaction; a failure leaves the live data untouched.
+func (s *Service) replaceDatabase(ctx context.Context, scratch string, full bool) error {
 	if _, err := s.inspectDatabase(ctx, scratch, full); err != nil {
 		return err
 	}

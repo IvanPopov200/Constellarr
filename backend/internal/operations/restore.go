@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -95,37 +96,36 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 		return RestoreResult{}, ConflictError("another restore is already running")
 	}
 	defer s.maintenance.Store(false)
-	// A rejected backup must leave running work alone, so it is validated before the drain.
-	s.backupMu.Lock()
-	err = s.restorable(ctx, id, value)
-	s.backupMu.Unlock()
+	// A rejected backup must leave running work alone, so its staged copy is validated before the drain.
+	scratch, err := s.stageRestore(ctx, id, value)
 	if err != nil {
 		return RestoreResult{}, err
 	}
-	// Work drains before the backup and collector locks are taken, since backup and health passes wait on them.
-	drainCtx, cancelDrain := context.WithTimeout(ctx, quiesceTimeout)
-	err = s.drainWork(drainCtx)
-	cancelDrain()
-	if err != nil {
+	defer os.Remove(scratch)
+	// One bound covers the drain and the locks, since a backup can hold them while it waits on the database.
+	waitCtx, cancelWait := context.WithTimeout(ctx, quiesceTimeout)
+	defer cancelWait()
+	if err := s.drainWork(waitCtx); err != nil {
 		return RestoreResult{}, errors.New("operations: running jobs did not stop: " + err.Error())
 	}
-	s.backupMu.Lock()
+	for !s.backupMu.TryLock() {
+		select {
+		case <-waitCtx.Done():
+			return RestoreResult{}, ConflictError("another backup or restore is still running")
+		case <-time.After(maintenanceRetry):
+		}
+	}
 	defer s.backupMu.Unlock()
 	s.collectMu.Lock()
 	defer s.collectMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return RestoreResult{}, ConflictError("the restore request was cancelled")
 	}
-	release, err := s.acquireMaintenanceLock(ctx)
+	release, err := s.acquireMaintenanceLock(waitCtx)
 	if err != nil {
 		return RestoreResult{}, err
 	}
 	defer release()
-	// A backup job that finished during the drain could have pruned or replaced the validated backup.
-	if again, err := loadManifest(s.backupDir(id)); err != nil || again.DatabaseSHA256 != value.DatabaseSHA256 || again.FilesSHA256 != value.FilesSHA256 {
-		return RestoreResult{}, ConflictError("the backup changed while running jobs stopped; the database was not changed")
-	}
-	dumpFile := filepath.Join(s.backupDir(id), backupDatabaseName)
 	quiesceCtx, cancelQuiesce := context.WithTimeout(ctx, quiesceTimeout)
 	pauseErr := s.options.Quiesce(quiesceCtx)
 	cancelQuiesce()
@@ -147,12 +147,13 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 	notes = append(notes, "Rollback copy "+rollback.ID+" holds the database state from before this restore.")
 	restoreCtx, cancelRestore := context.WithTimeout(ctx, s.options.RestoreTimeout)
 	defer cancelRestore()
-	if err := s.replaceDatabase(restoreCtx, dumpFile, !s.options.DisableRestoreVerification); err != nil {
+	if err := s.replaceDatabase(restoreCtx, scratch, !s.options.DisableRestoreVerification); err != nil {
 		message := strings.TrimPrefix(err.Error(), "operations: ")
 		notes = append(notes, "The restore failed inside a single transaction; the previous database state remains in place.")
 		s.recordRestoreFailure(ctx, id, message)
 		return RestoreResult{BackupID: id, RollbackBackupID: rollback.ID, Notes: notes}, errors.New("operations: the database restore failed: " + message)
 	}
+	s.restores.Add(1)
 	if err := s.loadConfig(ctx); err != nil {
 		notes = append(notes, "Restored settings could not be reloaded; restart the server.")
 	}
@@ -170,28 +171,41 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 	}, nil
 }
 
-func (s *Service) restorable(ctx context.Context, id string, value manifest) error {
+// stageRestore copies the backup's database beside the live file and validates that copy, so the bytes checked are the bytes restored.
+func (s *Service) stageRestore(ctx context.Context, id string, value manifest) (scratch string, err error) {
 	if value.FormatVersion != backupFormatVersion {
-		return InvalidError(legacyBackupMessage)
+		return "", InvalidError(legacyBackupMessage)
 	}
 	if err := verifyBackup(s.backupDir(id), value); err != nil {
-		return err
+		return "", err
+	}
+	scratch = s.databasePath + ".restore-" + randomHex(6)
+	if err := copyFile(filepath.Join(s.backupDir(id), backupDatabaseName), scratch); err != nil {
+		return "", errors.New("operations: the backup could not be staged next to the database")
+	}
+	defer func() {
+		if err != nil {
+			os.Remove(scratch)
+		}
+	}()
+	if sum, size, err := hashFile(scratch); err != nil || sum != value.DatabaseSHA256 || size != value.DatabaseBytes {
+		return "", InvalidError("the backup database file does not match its checksum")
 	}
 	current, err := s.schemaVersion(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if value.SchemaVersion > current {
-		return InvalidError("the backup was created by a newer schema version and cannot be restored")
+		return "", InvalidError("the backup was created by a newer schema version and cannot be restored")
 	}
-	stored, err := s.inspectDatabase(ctx, filepath.Join(s.backupDir(id), backupDatabaseName), false)
+	stored, err := s.inspectDatabase(ctx, scratch, false)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if stored > current {
-		return InvalidError("the backup was created by a newer schema version and cannot be restored")
+		return "", InvalidError("the backup was created by a newer schema version and cannot be restored")
 	}
-	return nil
+	return scratch, nil
 }
 
 func (s *Service) restartNote() string {

@@ -122,16 +122,17 @@ func (s *Service) RunJob(name string) error {
 }
 
 // pass runs one pass of the service's own background work unless a restore is running, which cancels and waits for it.
-func (s *Service) pass(run func(context.Context)) {
+func (s *Service) pass(run func(context.Context)) bool {
 	s.jobsMu.Lock()
 	if s.maintenance.Load() {
 		s.jobsMu.Unlock()
-		return
+		return false
 	}
 	ctx := s.startWorkLocked()
 	s.jobsMu.Unlock()
 	defer s.finishWork()
 	run(ctx)
+	return true
 }
 
 // startWorkLocked counts one pass of work under the current batch context; a drained batch is replaced, never rejoined.

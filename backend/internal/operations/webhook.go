@@ -113,6 +113,8 @@ type alertEvent struct {
 	message  string
 	value    float64
 	at       time.Time
+	// restores counts the database restores committed before the alert, whose row id a later restore would reuse.
+	restores uint64
 }
 
 type alertNotification struct {
@@ -138,13 +140,22 @@ func (s *Service) runNotifier(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case event := <-s.notify:
-			// An alert queued before a restore names a row the restore replaces, so the restore drops it.
-			s.pass(func(ctx context.Context) { s.deliver(ctx, event) })
+			// A restore pauses delivery until it ends; deliver then drops alerts whose rows it replaced.
+			for !s.pass(func(ctx context.Context) { s.deliver(ctx, event) }) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
 		}
 	}
 }
 
 func (s *Service) deliver(ctx context.Context, event alertEvent) {
+	if event.restores != s.restores.Load() {
+		return
+	}
 	config := s.webhookConfig()
 	if !config.Enabled || config.URL == "" {
 		return

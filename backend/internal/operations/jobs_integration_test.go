@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
 // Scheduled and manual runs are recorded with their errors, pruned per job, and survive a restart.
@@ -228,26 +230,77 @@ func TestJobsAfterACancelledRestoreStartFresh(t *testing.T) {
 	}
 }
 
-// A job that removes the validated backup while the restore drains it leaves the database unchanged.
-func TestRestoreRechecksTheBackupAfterTheDrain(t *testing.T) {
+// A backup swapped for another valid snapshot while the restore drains still restores the bytes that were verified.
+func TestRestoreAppliesTheBytesItVerified(t *testing.T) {
 	pool := testPool(t, true)
 	ctx := context.Background()
 	service := newTestService(t, pool, Options{AllowLiveRestore: true, MonitorInterval: time.Hour,
-		Quiesce: func(context.Context) error { t.Error("a changed backup must not quiesce automation"); return nil },
-		Resume:  func(context.Context) error { return nil }})
-	backup, err := service.CreateBackup(ctx, "manual")
+		Quiesce: func(context.Context) error { return nil }, Resume: func(context.Context) error { return nil }})
+	if _, err := pool.Exec(ctx, `CREATE TABLE restore_probe (id TEXT PRIMARY KEY); INSERT INTO restore_probe (id) VALUES ('verified')`); err != nil {
+		t.Fatal(err)
+	}
+	verified, err := service.CreateBackup(ctx, "manual")
 	if err != nil {
 		t.Fatalf("create backup: %v", err)
 	}
-	service.RegisterJobs(Job{Name: "prune", Title: "Prune", Run: func(ctx context.Context) error {
+	if _, err := pool.Exec(ctx, `UPDATE restore_probe SET id = 'swapped'`); err != nil {
+		t.Fatal(err)
+	}
+	swapped, err := service.CreateBackup(ctx, "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	service.RegisterJobs(Job{Name: "swap", Title: "Swap", Run: func(ctx context.Context) error {
 		<-ctx.Done()
-		return os.RemoveAll(service.backupDir(backup.ID))
+		return os.Rename(filepath.Join(service.backupDir(swapped.ID), backupDatabaseName), filepath.Join(service.backupDir(verified.ID), backupDatabaseName))
 	}})
-	if err := service.RunJob("prune"); err != nil {
+	if err := service.RunJob("swap"); err != nil {
 		t.Fatalf("run job: %v", err)
 	}
-	if _, err := service.Restore(ctx, backup.ID, backup.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("restore of a backup removed during the drain = %v; want a conflict", err)
+	if _, err := service.Restore(ctx, verified.ID, verified.ID); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	var probe string
+	if err := pool.QueryRow(ctx, `SELECT id FROM restore_probe`).Scan(&probe); err != nil || probe != "verified" {
+		t.Fatalf("restored probe = %q, %v; want the verified snapshot", probe, err)
+	}
+}
+
+// A backup job waiting on a held maintenance lock is cancelled, and the restore gives up within its bound instead of queueing behind it.
+func TestRestoreBoundsABackupHoldingItsLocks(t *testing.T) {
+	pool := testPool(t, true)
+	service := newTestService(t, pool, Options{AllowLiveRestore: true, MonitorInterval: time.Hour,
+		Quiesce: func(context.Context) error { return nil }, Resume: func(context.Context) error { return nil }})
+	backup, err := service.CreateBackup(context.Background(), "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	unlock, held, err := db.TryLock(context.Background(), pool, "maintenance")
+	if err != nil || !held {
+		t.Fatalf("hold the maintenance lock: %v", err)
+	}
+	t.Cleanup(unlock)
+	if err := service.RunJob("backups"); err != nil {
+		t.Fatalf("run backup job: %v", err)
+	}
+	for service.backupMu.TryLock() {
+		service.backupMu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	restored := make(chan error, 1)
+	go func() { _, err := service.Restore(ctx, backup.ID, backup.ID); restored <- err }()
+	select {
+	case err := <-restored:
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("restore behind a held maintenance lock = %v; want a conflict", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restore waited past its bound for the backup job")
+	}
+	if err := service.RunJob("health"); err != nil {
+		t.Fatalf("a job after the bounded restore: %v", err)
 	}
 }
 
@@ -315,5 +368,87 @@ func TestRestoreDrainsScheduledWork(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM operations_job_runs WHERE job = 'updates'),
 		(SELECT count(*) FROM operations_alert_events WHERE notified_at IS NOT NULL)`).Scan(&runs, &notified); err != nil || runs != 0 || notified != 0 {
 		t.Fatalf("restored database has %d update runs and %d notified alerts (%v); want neither", runs, notified, err)
+	}
+}
+
+// Alerts queued during a restore wait for it: a failed restore delivers them, a committed one drops those naming replaced rows.
+func TestQueuedAlertsWaitOutARestore(t *testing.T) {
+	pool := testPool(t, true)
+	ctx := context.Background()
+	delivered := make(chan string, 16)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body alertNotification
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		delivered <- body.Alert
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(endpoint.Close)
+	var service *Service
+	var held string
+	var quiesceErr error
+	queue := func(name string, id int64) {
+		service.notify <- alertEvent{id: id, name: name, firing: true, severity: "warning", restores: service.restores.Load()}
+	}
+	service = newTestService(t, pool, Options{AllowLiveRestore: true, MonitorInterval: time.Hour, ReleasesURL: "http://127.0.0.1:1/",
+		Quiesce: func(context.Context) error { queue(held, 1); return quiesceErr },
+		Resume:  func(context.Context) error { return nil }})
+	config := defaultWebhook()
+	config.Enabled, config.URL = true, endpoint.URL
+	body, _ := json.Marshal(config)
+	if err := service.saveConfigData(ctx, "webhook", body); err != nil {
+		t.Fatal(err)
+	}
+	service.webhook = config
+	if _, err := pool.Exec(ctx, `INSERT INTO operations_alert_events (id, name, firing, severity) VALUES (1, 'saved-alert', 1, 'warning')`); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := service.CreateBackup(ctx, "manual")
+	if err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	service.Start(ctx)
+	await := func(want string) {
+		t.Helper()
+		for {
+			select {
+			case name := <-delivered:
+				if name == "stale-alert" {
+					t.Fatal("an alert whose row a committed restore replaced was delivered")
+				}
+				if name == want {
+					return
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s was not delivered", want)
+			}
+		}
+	}
+	notified := func() (notified bool) {
+		if err := pool.QueryRow(ctx, `SELECT notified_at IS NOT NULL FROM operations_alert_events WHERE id = 1`).Scan(&notified); err != nil {
+			t.Fatal(err)
+		}
+		return notified
+	}
+
+	held, quiesceErr = "kept-alert", errors.New("a worker is stuck")
+	if _, err := service.Restore(ctx, backup.ID, backup.ID); err == nil {
+		t.Fatal("a restore whose quiesce fails must fail")
+	}
+	await("kept-alert")
+	for deadline := time.Now().Add(5 * time.Second); !notified() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !notified() {
+		t.Fatal("the alert kept through a failed restore was not recorded as notified")
+	}
+
+	held, quiesceErr = "stale-alert", nil
+	if _, err := service.Restore(ctx, backup.ID, backup.ID); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	queue("fresh-alert", 0)
+	await("fresh-alert")
+	if notified() {
+		t.Fatal("a pre-restore alert marked the restored row as notified")
 	}
 }

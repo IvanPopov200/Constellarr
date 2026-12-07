@@ -89,6 +89,7 @@ type Service struct {
 	metrics metricsState
 
 	maintenance atomic.Bool
+	restores    atomic.Uint64
 	backupMu    sync.Mutex
 	scheduleMu  sync.Mutex
 	// collectMu keeps the collector from writing while a restore replaces the database.

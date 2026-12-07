@@ -346,7 +346,7 @@ func (s *Service) recordAlertTransition(ctx context.Context, rule alertRule, res
 	select {
 	case s.notify <- alertEvent{
 		id: id, name: rule.name, firing: result.firing, severity: rule.severity,
-		message: result.message, value: result.value, at: time.Now(),
+		message: result.message, value: result.value, at: time.Now(), restores: s.restores.Load(),
 	}:
 	default:
 		s.logger.Warn("operations: alert notification queue is full", "alert", rule.name)
