@@ -324,6 +324,10 @@ func (s *Service) widen(ctx context.Context, actor, id string, seasons []int) (R
 	if err != nil {
 		return Request{}, false, err
 	}
+	// A request declined or cancelled since it was looked up is not reopened by a widening.
+	if current.Status == StatusRejected || current.Status == StatusCancelled {
+		return Request{}, false, fmt.Errorf("%w: this request was closed meanwhile; send it again", ErrConflict)
+	}
 	if seasonsCover(current.Seasons, seasons) {
 		return current, false, nil
 	}
@@ -346,7 +350,9 @@ func (s *Service) widen(ctx context.Context, actor, id string, seasons []int) (R
 	if err != nil {
 		return Request{}, false, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE discovery_requests SET status = 'pending', seasons = ?2, delivery = ?3, updated_at = ?4 WHERE id = ?1`,
+	// The earlier decision stays in the request's history only.
+	if _, err := tx.Exec(ctx, `UPDATE discovery_requests SET status = 'pending', seasons = ?2, delivery = ?3, updated_at = ?4,
+		decided_by = '', decided_at = NULL, decision_note = '', library_id = '' WHERE id = ?1`,
 		id, encodedSeasons, encodedDelivery, time.Now().UTC()); err != nil {
 		return Request{}, false, errors.New("discovery: the request could not be updated")
 	}

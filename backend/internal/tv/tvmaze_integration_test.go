@@ -85,6 +85,12 @@ func TestTVmazeSuppliesSpecialsAndUpcomingEpisodesWithoutOMDbSeasons(t *testing.
 	if calls := fixtures.seasonCallsFor("tt7000001", 1) + fixtures.seasonCallsFor("tt7000001", 2); calls != 0 {
 		t.Fatalf("OMDb season calls = %d, want none when TVmaze knows the show", calls)
 	}
+	// Each season TVmaze lists has a complete catalogue; one it does not list has none yet.
+	for season, want := range map[int]bool{2: true, 3: false} {
+		if _, complete, err := env.service.GetSeasons(ctx, series.ID, []int{season}); err != nil || complete != want {
+			t.Fatalf("season %d catalogue complete = %v, %v; want %v", season, complete, err, want)
+		}
+	}
 	special := tvEpisodeByNumber(t, series.Episodes, 0, 1)
 	if special.Title != "Holiday Special" || special.AirDate != "2020-12-24" || special.Monitored {
 		t.Fatalf("special = %+v, want S00E01 kept unmonitored", special)

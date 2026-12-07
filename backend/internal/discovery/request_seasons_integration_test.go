@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -23,10 +24,18 @@ import (
 const seasonSeries = "tt2234567"
 
 // seasonCatalog serves a three-season synthetic series: TMDB lists every season, and OMDb returns only the seasons it has loaded.
+// Its indexer finds nothing and records the season of each TV search.
 type seasonCatalog struct {
-	mu     sync.Mutex
-	listed []int
-	loaded map[int]bool
+	mu       sync.Mutex
+	listed   []int
+	loaded   map[int]bool
+	searched []string
+}
+
+func (c *seasonCatalog) searches() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.searched)
 }
 
 func (c *seasonCatalog) load(seasons ...int) {
@@ -78,7 +87,18 @@ func newSeasonEnv(t *testing.T) *seasonEnv {
 		}
 	}))
 	t.Cleanup(server.Close)
-	return &seasonEnv{newEnvironment(t, envOptions{metadata: &omdbFixture{Server: server}, withActor: true}), catalog, t}
+	indexer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") == "caps" {
+			fmt.Fprint(w, `<caps><searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,season,ep,imdbid"/></searching></caps>`)
+			return
+		}
+		catalog.mu.Lock()
+		catalog.searched = append(catalog.searched, r.URL.Query().Get("season"))
+		catalog.mu.Unlock()
+		fmt.Fprint(w, `<rss version="2.0"><channel></channel></rss>`)
+	}))
+	t.Cleanup(indexer.Close)
+	return &seasonEnv{newEnvironment(t, envOptions{metadata: &omdbFixture{Server: server}, indexer: indexer, withActor: true}), catalog, t}
 }
 
 var seasonApprover = callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryWrite}}
@@ -99,8 +119,12 @@ func (e *seasonEnv) ask(user string, seasons []int) (int, discovery.Request) {
 }
 
 func (e *seasonEnv) approve(id, mode string) discovery.Request {
+	return e.approveWith(id, mode, "manual")
+}
+
+func (e *seasonEnv) approveWith(id, mode, search string) discovery.Request {
 	e.t.Helper()
-	status, raw := e.call(e.t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(id)+"/approve", `{"monitorMode":"`+mode+`","search":"manual"}`, seasonApprover)
+	status, raw := e.call(e.t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(id)+"/approve", `{"monitorMode":"`+mode+`","search":"`+search+`"}`, seasonApprover)
 	if status != http.StatusOK {
 		e.t.Fatalf("approve %s: status %d, body %s", id, status, raw)
 	}
@@ -160,6 +184,38 @@ func (e *seasonEnv) refresh() {
 	}
 }
 
+// list makes TMDB list more seasons without OMDb having loaded them.
+func (e *seasonEnv) list(seasons ...int) {
+	e.catalog.mu.Lock()
+	defer e.catalog.mu.Unlock()
+	e.catalog.listed = append(e.catalog.listed, seasons...)
+}
+
+// files returns a helper that puts an episode's file on disk in a new root folder.
+func (e *seasonEnv) files() func(tv.Episode) {
+	e.t.Helper()
+	ctx := e.t.Context()
+	cfg, err := e.tv.Config(ctx)
+	if err != nil {
+		e.t.Fatalf("Config: %v", err)
+	}
+	root := e.t.TempDir()
+	cfg.RootFolders = append(cfg.RootFolders, movies.RootFolder{ID: "tv-files", Path: root})
+	if _, err := e.tv.SetConfig(ctx, cfg); err != nil {
+		e.t.Fatalf("SetConfig: %v", err)
+	}
+	return func(episode tv.Episode) {
+		e.t.Helper()
+		path := fmt.Sprintf("Synthetic Series - S%02dE%02d.mkv", episode.Season, episode.Number)
+		if err := os.WriteFile(filepath.Join(root, path), []byte("synthetic video"), 0o600); err != nil {
+			e.t.Fatal(err)
+		}
+		if _, err := e.tv.Store.PatchEpisode(ctx, episode.ID, map[string]any{"files": []movies.File{{RootID: "tv-files", Path: path, Size: 15}}}); err != nil {
+			e.t.Fatalf("PatchEpisode: %v", err)
+		}
+	}
+}
+
 // Approving one season fulfils only the requests that season covers, credited to the approver; the sync loop leaves
 // requests for unmonitored seasons and the whole series pending, and a whole-series approval clears the season restriction.
 func TestSeasonApprovalFulfilsOnlyCoveredRequests(t *testing.T) {
@@ -184,8 +240,8 @@ func TestSeasonApprovalFulfilsOnlyCoveredRequests(t *testing.T) {
 		}
 	}
 	// Interactive search adds without downloading automatically, so the approver picks season 1's release.
-	if series := env.series(); series.MonitorMode != "none" || !series.Monitored || series.SeasonModes[1] != "all" || len(series.SeasonModes) != 1 || *series.AutoDownload {
-		t.Fatalf("series after a season approval = mode %q, seasons %v, automatic %v; want only season 1 monitored for a manual pick", series.MonitorMode, series.SeasonModes, *series.AutoDownload)
+	if series := env.series(); series.MonitorMode != "none" || !series.Monitored || !slices.Equal(series.MonitoredSeasons, []int{1}) || *series.AutoDownload {
+		t.Fatalf("series after a season approval = mode %q, seasons %v, automatic %v; want only season 1 monitored for a manual pick", series.MonitorMode, series.MonitoredSeasons, *series.AutoDownload)
 	}
 	if got := env.monitoredSeasons(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("monitored seasons = %v; want [1]", got)
@@ -202,8 +258,8 @@ func TestSeasonApprovalFulfilsOnlyCoveredRequests(t *testing.T) {
 	if got := env.request(other.ID); got.Status != discovery.StatusApproved || got.DecidedBy != testApprover {
 		t.Fatalf("season 2 request after a whole-series approval = %+v; want approved by the approver", got)
 	}
-	if series := env.series(); series.MonitorMode != "all" || len(series.SeasonModes) != 0 {
-		t.Fatalf("series after a whole-series approval = mode %q, seasons %v; want every season", series.MonitorMode, series.SeasonModes)
+	if series := env.series(); series.MonitorMode != "all" || len(series.MonitoredSeasons) != 0 {
+		t.Fatalf("series after a whole-series approval = mode %q, seasons %v; want every season", series.MonitorMode, series.MonitoredSeasons)
 	}
 	if got := env.monitoredSeasons(); !slices.Equal(got, []int{1, 2, 3}) {
 		t.Fatalf("monitored seasons = %v; want [1 2 3]", got)
@@ -228,15 +284,22 @@ func TestConcurrentSeasonRequestsKeepEverySeason(t *testing.T) {
 	}
 
 	env.approve(request.ID, "all")
-	if status, got := env.ask(testUserA, nil); status != http.StatusOK || got.ID != request.ID || got.Status != discovery.StatusPending || len(got.Seasons) != 0 {
+	status, got := env.ask(testUserA, nil)
+	if status != http.StatusOK || got.ID != request.ID || got.Status != discovery.StatusPending || len(got.Seasons) != 0 {
 		t.Fatalf("whole-series ask on an approved season request = %d %+v; want the same request back in review for the whole series", status, got)
+	}
+	if got.DecidedBy != "" || got.DecidedAt != nil || got.LibraryID != "" {
+		t.Fatalf("reopened request = %+v; want the earlier decision cleared", got)
+	}
+	if _, raw := env.call(t, http.MethodGet, "/api/v1/requests/"+url.PathEscape(request.ID), "", seasonApprover); !strings.Contains(string(raw), `"approved"`) {
+		t.Fatalf("reopened request history = %s; want the earlier approval kept", raw)
 	}
 	if status, got := env.ask(testUserA, []int{2}); status != http.StatusOK || len(got.Seasons) != 0 || got.Status != discovery.StatusPending {
 		t.Fatalf("season ask on a whole-series request = %d %+v; want it unchanged", status, got)
 	}
 }
 
-// Seasons that load after the approval keep the approved policy instead of the series' own mode.
+// Seasons that load after the approval stay monitored whatever the series' own mode, until a chosen series-wide mode replaces them.
 func TestUnloadedSeasonKeepsApprovedPolicy(t *testing.T) {
 	env := newSeasonEnv(t)
 	ctx := context.Background()
@@ -248,17 +311,40 @@ func TestUnloadedSeasonKeepsApprovedPolicy(t *testing.T) {
 		t.Fatalf("future-only series monitors %v with %d episodes; want season 1 loaded and nothing aired monitored", got, len(added.Episodes))
 	}
 	_, request := env.ask(testUserA, []int{2})
+	// A future-only series does not monitor aired season 2, so the library does not fulfil the request.
+	env.sync()
+	if got := env.request(request.ID); got.Status != discovery.StatusPending {
+		t.Fatalf("season 2 request on a future-only series = %+v; want pending", got)
+	}
 	env.approve(request.ID, "all")
 	env.catalog.load(2, 3)
 	env.refresh()
 	series := env.series()
-	if got := env.monitoredSeasons(); !slices.Equal(got, []int{2}) || series.MonitorMode != "future" || series.SeasonModes[2] != "all" {
-		t.Fatalf("after season 2 loaded: monitored %v, mode %q, seasons %v; want only season 2 with the approved policy", got, series.MonitorMode, series.SeasonModes)
+	if got := env.monitoredSeasons(); !slices.Equal(got, []int{2}) || series.MonitorMode != "future" || !slices.Equal(series.MonitoredSeasons, []int{2}) {
+		t.Fatalf("after season 2 loaded: monitored %v, mode %q, seasons %v; want only season 2 approved", got, series.MonitorMode, series.MonitoredSeasons)
 	}
-	// Episodes added by hand follow the approved season policy too.
+	// Episodes added by hand to an approved season are monitored too, even after a second approval of it with another mode.
+	_, again := env.ask(testUserB, []int{2})
+	env.approve(again.ID, "future")
 	episode, err := env.tv.AddEpisode(ctx, series.ID, tv.Episode{Season: 2, Number: 3, Title: "Part three", AirDate: "2020-02-15"})
 	if err != nil || !episode.Monitored {
 		t.Fatalf("episode added to season 2 = %+v, %v; want it monitored", episode, err)
+	}
+
+	// A whole-series approval that keeps the future mode still replaces the approved season.
+	_, whole := env.ask("user-c", nil)
+	env.approve(whole.ID, "future")
+	if series := env.series(); len(series.MonitoredSeasons) != 0 || len(env.monitoredSeasons()) != 0 {
+		t.Fatalf("after a future whole-series approval: seasons %v, monitored %v; want no approved seasons and nothing aired monitored", series.MonitoredSeasons, env.monitoredSeasons())
+	}
+	// So does a bulk edit that chooses the same mode.
+	_, third := env.ask("user-d", []int{3})
+	env.approve(third.ID, "all")
+	if _, err := env.tv.Bulk(ctx, tv.BulkInput{IDs: []string{series.ID}, MonitorMode: new("future")}); err != nil {
+		t.Fatalf("Bulk: %v", err)
+	}
+	if series := env.series(); len(series.MonitoredSeasons) != 0 || len(env.monitoredSeasons()) != 0 {
+		t.Fatalf("after a future bulk edit: seasons %v, monitored %v; want no approved seasons and nothing aired monitored", series.MonitoredSeasons, env.monitoredSeasons())
 	}
 }
 
@@ -271,25 +357,7 @@ func TestSeasonRequestAvailabilityNeedsEveryEpisode(t *testing.T) {
 	_, single := env.ask(testUserB, []int{1})
 	env.approve(request.ID, "all")
 	series := env.series()
-	cfg, err := env.tv.Config(ctx)
-	if err != nil {
-		t.Fatalf("Config: %v", err)
-	}
-	root := t.TempDir()
-	cfg.RootFolders = append(cfg.RootFolders, movies.RootFolder{ID: "tv-files", Path: root})
-	if _, err := env.tv.SetConfig(ctx, cfg); err != nil {
-		t.Fatalf("SetConfig: %v", err)
-	}
-	file := func(episode tv.Episode) {
-		t.Helper()
-		path := fmt.Sprintf("Synthetic Series - S%02dE%02d.mkv", episode.Season, episode.Number)
-		if err := os.WriteFile(filepath.Join(root, path), []byte("synthetic video"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := env.tv.Store.PatchEpisode(ctx, episode.ID, map[string]any{"files": []movies.File{{RootID: "tv-files", Path: path, Size: 15}}}); err != nil {
-			t.Fatalf("PatchEpisode: %v", err)
-		}
-	}
+	file := env.files()
 	// One season 1 file with the other episode unmonitored counts one of two, not done.
 	file(series.Episodes[0])
 	if _, err := env.tv.Store.PatchEpisode(ctx, series.Episodes[1].ID, map[string]any{"monitored": false}); err != nil {
@@ -318,6 +386,32 @@ func TestSeasonRequestAvailabilityNeedsEveryEpisode(t *testing.T) {
 	env.sync()
 	if got := env.request(request.ID); got.Status != discovery.StatusAvailable || got.Delivery.Total != 4 {
 		t.Fatalf("seasons 1 and 2 request with both on disk = %+v; want available with 4 episodes", got)
+	}
+}
+
+// A completed refresh from before a season was listed does not make that season's partial catalogue complete.
+func TestSeasonRequestAvailabilityNeedsTheSeasonCatalogue(t *testing.T) {
+	env := newSeasonEnv(t)
+	env.catalog.load(2, 3)
+	_, whole := env.ask(testUserA, nil)
+	env.approve(whole.ID, "all")
+	for range 5 {
+		env.refresh()
+	}
+	series := env.series()
+	if series.LastRefreshAt == nil {
+		t.Fatal("the three listed seasons never finished loading")
+	}
+	env.list(4)
+	episode, err := env.tv.AddEpisode(t.Context(), series.ID, tv.Episode{Season: 4, Number: 1, Title: "Part one", AirDate: "2020-04-01"})
+	if err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
+	env.files()(episode)
+	_, request := env.ask(testUserB, []int{4})
+	env.sync()
+	if got := env.request(request.ID); got.Status != discovery.StatusApproved {
+		t.Fatalf("season 4 request with only a hand-added episode on disk = %+v; want approved until season 4 loads", got)
 	}
 }
 
@@ -354,12 +448,37 @@ func TestSeasonRequestPickerSemantics(t *testing.T) {
 	}
 }
 
-// First and latest season modes only make sense for the whole series, so a season approval refuses them.
-func TestSeasonApprovalRefusesSeriesWideModes(t *testing.T) {
+// A season approval monitors every episode of its seasons whatever the mode, so a future-only approval of an aired season
+// still serves other requests for it; on a series that already monitors other seasons, it searches only the approved
+// season and leaves the series' automatic-download choice alone.
+func TestSeasonApprovalMonitorsAndSearchesOnlyItsSeasons(t *testing.T) {
 	env := newSeasonEnv(t)
-	_, request := env.ask(testUserA, []int{2})
-	status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(request.ID)+"/approve", `{"monitorMode":"latest","search":"manual"}`, seasonApprover)
-	if status != http.StatusBadRequest || env.request(request.ID).Status != discovery.StatusPending {
-		t.Fatalf("latest-season approval of a season request: status %d, body %s; want 400 and the request still pending", status, raw)
+	env.catalog.load(2, 3)
+	_, first := env.ask(testUserA, []int{1})
+	_, same := env.ask(testUserB, []int{1})
+	env.approve(first.ID, "future")
+	if got := env.monitoredSeasons(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("monitored seasons after a future-only approval of aired season 1 = %v; want [1]", got)
+	}
+	if got := env.request(same.ID); got.Status != discovery.StatusApproved || got.DecidedBy != testApprover {
+		t.Fatalf("other season 1 request = %+v; want approved by the approver", got)
+	}
+
+	series := env.series()
+	off := false
+	if _, err := env.tv.Update(t.Context(), series.ID, tv.Series{Monitored: true, MonitorMode: "all", AutoDownload: &off}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	env.refresh()
+	_, second := env.ask("user-c", []int{2})
+	env.approveWith(second.ID, "latest", "auto")
+	for deadline := time.Now().Add(5 * time.Second); len(env.catalog.searches()) == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	}
+	env.service.Close()
+	if got := env.catalog.searches(); len(got) == 0 || slices.ContainsFunc(got, func(season string) bool { return season != "2" }) {
+		t.Fatalf("indexer searches by season = %v; want season 2 only", got)
+	}
+	if series := env.series(); *series.AutoDownload {
+		t.Fatal("a season approval turned on automatic downloads for the whole series")
 	}
 }

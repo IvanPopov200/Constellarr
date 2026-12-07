@@ -330,7 +330,7 @@ func (s *Service) pendingRequests(ctx context.Context, limit int) ([]Request, er
 				AND t.data->>'monitored' AND (coalesce(t.data->>'monitorMode', 'all') IN ('all', 'missing')
 					OR r.seasons = '[]' AND coalesce(t.data->>'monitorMode', 'all') <> 'none'
 					OR r.seasons <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(r.seasons) n
-						WHERE t.data->'seasonModes'->>CAST(n.value AS text) IS NULL)))))
+						WHERE n.value NOT IN (SELECT value FROM json_each(t.data, '$.monitoredSeasons')))))))
 		ORDER BY r.created_at LIMIT ?1`, limit)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")

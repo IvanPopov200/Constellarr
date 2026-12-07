@@ -514,7 +514,7 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 		}
 		result.LibraryID = libraryID
 		if !input.Manual {
-			s.queueSearch(item.MediaType, libraryID)
+			s.queueSearch(item.MediaType, libraryID, nil)
 		}
 		if state.Monitored {
 			s.fulfilRequests(ctx, actor, item.MediaType, item.ProviderID, libraryID, nil, state.MonitorMode)
