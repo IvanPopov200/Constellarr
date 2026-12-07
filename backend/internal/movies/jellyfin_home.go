@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 const jellyfinRowLimit = "16"
@@ -75,39 +76,52 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 	for key, value := range query {
 		resumeQuery[key] = value
 	}
-	err = jellyfinRequest(ctx, cfg, http.MethodGet, "/UserItems/Resume", resumeQuery, &resume)
-	if errors.Is(err, errJellyfinNotFound) {
-		// Jellyfin before 10.9 serves resume items only under the user's path.
-		resumeQuery.Del("userId")
-		err = jellyfinRequest(ctx, cfg, http.MethodGet, "/Users/"+url.PathEscape(user)+"/Items/Resume", resumeQuery, &resume)
-	}
-	if err != nil {
-		fail(err)
-	}
-	if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Shows/NextUp", query, &next); err != nil {
-		fail(err)
-	}
-	// Episodes carry episode IDs, so their series are read in one request; without it they show unmatched.
-	seriesIDs := map[string]map[string]string{}
-	var wanted []string
-	for _, entry := range append(resume.Items, next.Items...) {
-		if _, seen := seriesIDs[entry.SeriesID]; entry.Type == "Episode" && entry.SeriesID != "" && !seen {
-			seriesIDs[entry.SeriesID] = nil
-			wanted = append(wanted, entry.SeriesID)
+	// Episodes carry episode IDs, so each row reads its series' provider IDs in one request; without it they show unmatched.
+	series := func(entries []jellyfinEntry) (map[string]map[string]string, error) {
+		ids := map[string]map[string]string{}
+		var wanted []string
+		for _, entry := range entries {
+			if _, seen := ids[entry.SeriesID]; entry.Type == "Episode" && entry.SeriesID != "" && !seen {
+				ids[entry.SeriesID] = nil
+				wanted = append(wanted, entry.SeriesID)
+			}
 		}
-	}
-	if len(wanted) > 0 {
-		var series struct{ Items []jellyfinEntry }
+		if len(wanted) == 0 {
+			return ids, nil
+		}
+		var found struct{ Items []jellyfinEntry }
 		seriesQuery := url.Values{"Ids": {strings.Join(wanted, ",")}, "Fields": {"ProviderIds"}, "EnableImages": {"false"}, "EnableUserData": {"false"}}
-		if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Items", seriesQuery, &series); err != nil {
-			fail(err)
+		err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Items", seriesQuery, &found)
+		for _, item := range found.Items {
+			ids[item.ID] = item.ProviderIDs
 		}
-		for _, item := range series.Items {
-			seriesIDs[item.ID] = item.ProviderIDs
+		return ids, err
+	}
+	// Both rows load at once under the same deadline, so a slow row cannot use up the other's time.
+	var resumeSeries, nextSeries map[string]map[string]string
+	var resumeErrs, nextErrs [2]error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		resumeErrs[0] = jellyfinRequest(ctx, cfg, http.MethodGet, "/UserItems/Resume", resumeQuery, &resume)
+		if errors.Is(resumeErrs[0], errJellyfinNotFound) {
+			// Jellyfin before 10.9 serves resume items only under the user's path.
+			resumeQuery.Del("userId")
+			resumeErrs[0] = jellyfinRequest(ctx, cfg, http.MethodGet, "/Users/"+url.PathEscape(user)+"/Items/Resume", resumeQuery, &resume)
+		}
+		resumeSeries, resumeErrs[1] = series(resume.Items)
+	})
+	wg.Go(func() {
+		nextErrs[0] = jellyfinRequest(ctx, cfg, http.MethodGet, "/Shows/NextUp", query, &next)
+		nextSeries, nextErrs[1] = series(next.Items)
+	})
+	wg.Wait()
+	for _, err := range append(resumeErrs[:], nextErrs[:]...) {
+		if err != nil {
+			fail(err)
 		}
 	}
 	base := jellyfinPublicBase(cfg)
-	convert := func(entries []jellyfinEntry) []JellyfinItem {
+	convert := func(entries []jellyfinEntry, seriesIDs map[string]map[string]string) []JellyfinItem {
 		items := []JellyfinItem{}
 		for _, entry := range entries {
 			item := JellyfinItem{ID: entry.ID, Title: entry.Name, Year: entry.ProductionYear, URL: jellyfinPage(base, entry.ID)}
@@ -131,7 +145,7 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 		}
 		return items
 	}
-	rows.ContinueWatching, rows.NextUp = convert(resume.Items), convert(next.Items)
+	rows.ContinueWatching, rows.NextUp = convert(resume.Items, resumeSeries), convert(next.Items, nextSeries)
 	return rows, errors.Join(problems...)
 }
 

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -17,11 +19,12 @@ import (
 )
 
 const (
-	// Home waits for these rows, so a slow Jellyfin or metadata service costs it seconds at most.
 	homeJellyfinTimeout = 3 * time.Second
-	homeLookupBudget    = 2 * time.Second
-	homeLookupLimit     = 4
-	homeLookupRetry     = 5 * time.Minute
+	// Uncached TMDB requests one Home request may make, and how long they may take together.
+	homeLookupLimit  = 4
+	homeLookupBudget = 2 * time.Second
+	homeLookupRetry  = 5 * time.Minute
+	homeFailureLimit = 256
 )
 
 // registerHome serves the caller's Jellyfin rows; a Jellyfin failure still answers 200 so Home keeps working.
@@ -45,20 +48,30 @@ func registerHome(mux *http.ServeMux, pool *db.Pool, movieService *movies.Servic
 		if err != nil && principal.IsAdmin() {
 			body.Error = err.Error()
 		}
-		resolve := imdbResolver(ctx, movieService, failed)
+		resolver := &imdbResolver{ctx: ctx, service: movieService, failed: failed, lookups: homeLookupLimit, deadline: time.Now().Add(homeLookupBudget)}
 		for _, row := range [][]movies.JellyfinItem{body.ContinueWatching, body.NextUp} {
 			for i := range row {
-				matchLibrary(ctx, &row[i], movieService, tvService, resolve)
+				matchLibrary(ctx, &row[i], movieService, tvService, resolver.imdb)
 			}
 		}
 		writeJSON(w, http.StatusOK, body)
 	})
 }
 
-// recentFailures remembers lookups that failed, so later requests skip them for a while.
+// recentFailures remembers failed TMDB requests for the TMDB configuration they were made with, keeping only the newest few.
 type recentFailures struct {
 	mu    sync.Mutex
+	scope string
 	until map[string]time.Time
+}
+
+// use forgets every failure when the TMDB address or key has changed.
+func (f *recentFailures) use(scope string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.scope != scope {
+		f.scope, f.until = scope, map[string]time.Time{}
+	}
 }
 
 func (f *recentFailures) recent(key string) bool {
@@ -76,63 +89,100 @@ func (f *recentFailures) add(key string) {
 			delete(f.until, old)
 		}
 	}
+	for len(f.until) >= homeFailureLimit {
+		var oldest string
+		for old, until := range f.until {
+			if oldest == "" || until.Before(f.until[oldest]) {
+				oldest = old
+			}
+		}
+		delete(f.until, oldest)
+	}
 	f.until[key] = now.Add(homeLookupRetry)
 }
 
-// imdbResolver maps a TMDB or TVDB ID to an IMDb ID from the cache, plus a few bounded uncached lookups per request; failures pause further asks.
-func imdbResolver(ctx context.Context, movieService *movies.Service, failed *recentFailures) func(*movies.JellyfinItem) string {
-	var client *metadata.TMDB
-	var unavailable bool
-	lookups, deadline := homeLookupLimit, time.Now().Add(homeLookupBudget)
-	return func(item *movies.JellyfinItem) string {
-		if item.TMDBID == "" && (item.TVDBID == "" || item.MediaType != "tv") || unavailable {
-			return ""
-		}
-		if client == nil {
-			var err error
-			if client, err = movieService.TMDB(ctx); err != nil {
-				unavailable = true
-				return ""
-			}
-		}
-		if id, err := resolveIMDb(ctx, client.Offline(), item); err == nil {
-			return id
-		}
-		key := item.MediaType + "/" + item.TMDBID + "/" + item.TVDBID
-		if lookups == 0 || time.Now().After(deadline) || failed.recent("tmdb") || failed.recent(key) {
-			return ""
-		}
-		lookups--
-		lookupCtx, cancel := context.WithDeadline(ctx, deadline)
-		defer cancel()
-		id, err := resolveIMDb(lookupCtx, client, item)
-		if providerErr, ok := errors.AsType[*metadata.Error](err); err != nil && (!ok || providerErr.Kind != "not found") {
-			failed.add("tmdb")
-		} else if err != nil {
-			failed.add(key)
-		}
-		return id
-	}
+const providerFailure = "provider"
+
+// imdbResolver maps a Jellyfin item's TMDB or TVDB ID to an IMDb ID for one request.
+type imdbResolver struct {
+	ctx      context.Context
+	service  *movies.Service
+	failed   *recentFailures
+	client   *metadata.TMDB
+	started  bool
+	lookups  int
+	deadline time.Time
 }
 
-func resolveIMDb(ctx context.Context, client *metadata.TMDB, item *movies.JellyfinItem) (string, error) {
-	notFound := &metadata.Error{Op: "lookup", Kind: "not found", Source: "TMDB"}
+func (r *imdbResolver) imdb(item *movies.JellyfinItem) string {
 	id, _ := strconv.Atoi(item.TMDBID)
-	if id == 0 && item.MediaType == "tv" && item.TVDBID != "" {
-		found, err := client.FindExternal(ctx, "tvdb_id", item.TVDBID)
-		if err != nil {
-			return "", err
+	if tvdb, _ := strconv.Atoi(item.TVDBID); id <= 0 && tvdb > 0 && item.MediaType == "tv" {
+		var found metadata.TMDBTitle
+		if !r.call("find tvdb "+strconv.Itoa(tvdb), func(ctx context.Context, client *metadata.TMDB) (err error) {
+			found, err = client.FindExternal(ctx, "tvdb_id", strconv.Itoa(tvdb))
+			return err
+		}) {
+			return ""
 		}
 		id = found.ID
 	}
-	if id == 0 {
-		return "", notFound
+	if id <= 0 {
+		return ""
 	}
-	details, err := client.Lookup(ctx, item.MediaType, id)
-	if err == nil && details.IMDbID == "" {
-		err = notFound
+	var details metadata.TMDBDetails
+	if !r.call("lookup "+item.MediaType+" "+strconv.Itoa(id), func(ctx context.Context, client *metadata.TMDB) (err error) {
+		details, err = client.Lookup(ctx, item.MediaType, id)
+		return err
+	}) {
+		return ""
 	}
-	return details.IMDbID, err
+	return details.IMDbID
+}
+
+// call answers one TMDB request from the cache, or else spends one of the request's uncached lookups unless TMDB or this request failed recently.
+func (r *imdbResolver) call(key string, run func(context.Context, *metadata.TMDB) error) bool {
+	if !r.started {
+		r.started = true
+		cfg, err := r.service.Store.Config(r.ctx)
+		if err == nil {
+			r.client, err = r.service.TMDB(r.ctx)
+		}
+		if err != nil {
+			return false
+		}
+		base, _ := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+		fingerprint := sha256.Sum256([]byte(cfg.TMDBAPIKey))
+		r.failed.use(base + " " + hex.EncodeToString(fingerprint[:8]))
+	}
+	if r.client == nil {
+		return false
+	}
+	err := run(r.ctx, r.client.Offline())
+	if err == nil || tmdbNotFound(err) {
+		return err == nil
+	}
+	if r.lookups == 0 || time.Now().After(r.deadline) || r.failed.recent(providerFailure) || r.failed.recent(key) {
+		return false
+	}
+	r.lookups--
+	ctx, cancel := context.WithDeadline(r.ctx, r.deadline)
+	defer cancel()
+	switch err = run(ctx, r.client); {
+	case err == nil:
+		return true
+	case r.ctx.Err() != nil:
+		// The caller went away, which says nothing about TMDB.
+	case tmdbNotFound(err):
+		r.failed.add(key)
+	default:
+		r.failed.add(providerFailure)
+	}
+	return false
+}
+
+func tmdbNotFound(err error) bool {
+	providerErr, ok := errors.AsType[*metadata.Error](err)
+	return ok && providerErr.Kind == "not found"
 }
 
 // matchLibrary links a Jellyfin item to the library title sharing its IMDb ID, resolved from TMDB or TVDB when Jellyfin lacks it, and prefers that title's poster.

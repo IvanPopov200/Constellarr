@@ -37,7 +37,7 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		down := failing[r.URL.Path] || failing["/tmdb"] && strings.HasPrefix(r.URL.Path, "/tmdb/")
-		many := failing["many"]
+		many, hang := failing["many"], failing["hang "+r.URL.Path]
 		mu.Unlock()
 		if strings.HasPrefix(r.URL.Path, "/tmdb/3/") {
 			mu.Lock()
@@ -45,6 +45,10 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 			mu.Unlock()
 			if down {
 				<-r.Context().Done()
+				return
+			}
+			if id, ok := strings.CutPrefix(r.URL.Path, "/tmdb/3/find/200"); ok {
+				_, _ = fmt.Fprintf(w, `{"tv_results":[{"id":100%s}]}`, id)
 				return
 			}
 			if id, ok := strings.CutPrefix(r.URL.Path, "/tmdb/3/tv/100"); ok {
@@ -68,11 +72,17 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if hang {
+			<-r.Context().Done()
+			return
+		}
 		if many && (r.URL.Path == "/Shows/NextUp" || r.URL.Path == "/Items") {
-			// Six series known to Jellyfin only by TMDB ID, none of them cached yet.
+			// Six series known to Jellyfin only by TMDB ID (1-3) or TVDB ID (4-6), none of them cached yet.
 			var items []string
 			for i := 1; i <= 6; i++ {
-				if r.URL.Path == "/Items" {
+				if r.URL.Path == "/Items" && i > 3 {
+					items = append(items, fmt.Sprintf(`{"Id":"many-%d","Type":"Series","ProviderIds":{"Tvdb":"200%d"}}`, i, i))
+				} else if r.URL.Path == "/Items" {
 					items = append(items, fmt.Sprintf(`{"Id":"many-%d","Type":"Series","ProviderIds":{"Tmdb":"100%d"}}`, i, i))
 				} else {
 					items = append(items, fmt.Sprintf(`{"Id":"many-episode-%d","Name":"Pilot","Type":"Episode","SeriesName":"Series %d","SeriesId":"many-%d"}`, i, i, i))
@@ -233,6 +243,9 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 	expect("next up down", admin, resume, nil, "HTTP status 503")
 	fail("/UserItems/Resume")
 	expect("resume down", admin, nil, next, "HTTP status 503")
+	// A hung row keeps the other one, series matches included.
+	fail("hang /UserItems/Resume")
+	expect("resume hangs", admin, nil, next, "timed out")
 
 	if _, err := pool.Exec(ctx, `UPDATE auth_users SET jellyfin_id = 'jf-viewer' WHERE name = 'viewer'`); err != nil {
 		t.Fatal(err)
@@ -262,14 +275,36 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 			t.Fatalf("%s: %d TMDB requests in %s, want %d\n%s", label, got, time.Since(started), want, strings.Join(next, "\n"))
 		}
 	}
-	lookups("cold cache", 4, 4, "many")
-	lookups("rest of the cold cache", 2, 6, "many")
+	clearCache := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM tmdb_cache`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Every uncached request counts: a TVDB-only series needs a find and a lookup.
+	lookups("cold cache", 4, 3, "many")
+	lookups("rest of the cold cache", 4, 5, "many")
+	lookups("last uncached lookup", 1, 6, "many")
 	lookups("warm cache", 0, 6, "many")
-	if _, err := pool.Exec(ctx, `DELETE FROM tmdb_cache`); err != nil {
+
+	clearCache()
+	fail("many", "/tmdb")
+	cancelled, stop := context.WithCancel(ctx)
+	time.AfterFunc(200*time.Millisecond, stop)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/home/jellyfin", nil).WithContext(cancelled)
+	req.Host = "localhost"
+	req.Header.Set("Cookie", admin)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	lookups("after another caller left mid-lookup", 4, 3, "many")
+
+	clearCache()
+	lookups("metadata service hangs", 1, 0, "many", "/tmdb")
+	lookups("metadata service paused after a failure", 0, 0, "many")
+	// A new TMDB configuration starts without the old failures.
+	cfg.MetadataURL = strings.Replace(jellyfin.URL, "127.0.0.1", "localhost", 1)
+	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	lookups("metadata service hangs", 1, 0, "many", "/tmdb")
-	lookups("metadata service paused after a failure", 0, 0, "many", "/tmdb")
+	lookups("new metadata address", 4, 3, "many")
 
 	fail()
 	cfg.JellyfinAPIKey = "rejected-fixture-key"
