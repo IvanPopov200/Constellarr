@@ -187,10 +187,22 @@ export type About = {
 
 export type UpdateChannel = 'stable' | 'nightly'
 
-export type Release = { version: string; name: string; publishedAt: string; notes: string; url: string; prerelease: boolean }
+export type Release = { version: string; name: string; publishedAt: string; notes: string; url: string; prerelease: boolean; manualStep: boolean }
 
-// message explains a failed check; the last good answer stays in latest.
-export type Updates = { channel: UpdateChannel; currentVersion: string; latest?: Release; updateAvailable: boolean; checkedAt?: string; message?: string }
+// How this copy is updated: docker pulls published images, native uses release archives, source builds are updated by hand.
+export type Install = 'docker' | 'native' | 'source'
+
+// message explains a failed check; the last good answer stays in latest. manualSteps lists releases being skipped over whose notes need an operator step.
+export type Updates = {
+  channel: UpdateChannel
+  currentVersion: string
+  install: Install
+  latest?: Release
+  updateAvailable: boolean
+  manualSteps?: Release[]
+  checkedAt?: string
+  message?: string
+}
 
 // Fired with the new updateAvailable value whenever the Updates tab learns of a change.
 export const updatesChanged = 'constellarr:updates'

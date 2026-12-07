@@ -11,11 +11,13 @@ import (
 	"time"
 )
 
-// Version, Commit and BuildDate are stamped at build time with -ldflags -X; local builds fall back to Go's VCS stamp.
+// Version, Commit, BuildDate and Install are stamped at build time with -ldflags -X; local builds fall back to Go's VCS stamp.
 var (
 	Version   = "dev"
 	Commit    = ""
 	BuildDate = ""
+	// Install names how a release build is distributed and updated: docker for published images, native for release archives.
+	Install = ""
 )
 
 type aboutView struct {

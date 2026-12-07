@@ -1,12 +1,14 @@
 package operations
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -21,6 +23,9 @@ const (
 	maxReleasesBody     = 4 << 20
 )
 
+// manualStepHeading marks release notes that need an operator step before the update, such as an offline database conversion.
+var manualStepHeading = regexp.MustCompile(`(?im)^#{1,6}[ \t]+manual step`)
+
 // Release is one published GitHub release.
 type Release struct {
 	Version     string    `json:"version"`
@@ -29,6 +34,7 @@ type Release struct {
 	Notes       string    `json:"notes"`
 	URL         string    `json:"url"`
 	Prerelease  bool      `json:"prerelease"`
+	ManualStep  bool      `json:"manualStep"`
 }
 
 // updateState caches the last answer and its ETag; conditional requests answered 304 do not count against GitHub's rate limit.
@@ -44,8 +50,10 @@ type updateState struct {
 type updatesView struct {
 	Channel         string     `json:"channel"`
 	CurrentVersion  string     `json:"currentVersion"`
+	Install         string     `json:"install"`
 	Latest          *Release   `json:"latest,omitempty"`
 	UpdateAvailable bool       `json:"updateAvailable"`
+	ManualSteps     []Release  `json:"manualSteps,omitempty"`
 	CheckedAt       *time.Time `json:"checkedAt,omitempty"`
 	Message         string     `json:"message,omitempty"`
 }
@@ -137,7 +145,7 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 	for _, release := range found {
 		if !release.Draft && semver.IsValid(release.TagName) {
 			releases = append(releases, Release{Version: release.TagName, Name: release.Name, PublishedAt: release.PublishedAt,
-				Notes: truncate(release.Body, 20000), URL: release.HTMLURL, Prerelease: release.Prerelease})
+				Notes: truncate(release.Body, 20000), URL: release.HTMLURL, Prerelease: release.Prerelease, ManualStep: manualStepHeading.MatchString(release.Body)})
 		}
 	}
 	u.mu.Lock()
@@ -147,7 +155,7 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 }
 
 func (s *Service) updatesView(ctx context.Context) updatesView {
-	view := updatesView{Channel: s.updateChannel(ctx), CurrentVersion: Version}
+	view := updatesView{Channel: s.updateChannel(ctx), CurrentVersion: Version, Install: cmp.Or(Install, "source")}
 	u := &s.updates
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -163,6 +171,12 @@ func (s *Service) updatesView(ctx context.Context) updatesView {
 		}
 	}
 	view.UpdateAvailable = view.Latest != nil && semver.IsValid(Version) && semver.Compare(view.Latest.Version, Version) > 0
+	// Any release being skipped over, on either channel, may carry a step the newest one assumes was done.
+	for _, release := range u.releases {
+		if view.UpdateAvailable && release.ManualStep && semver.Compare(release.Version, Version) > 0 && semver.Compare(release.Version, view.Latest.Version) <= 0 {
+			view.ManualSteps = append(view.ManualSteps, release)
+		}
+	}
 	return view
 }
 

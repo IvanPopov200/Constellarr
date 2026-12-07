@@ -35,8 +35,8 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 		}
 	}))
 	defer github.Close()
-	defer func(version string) { Version = version }(Version)
-	Version = "v0.1.0-alpha.10"
+	defer func(version, install string) { Version, Install = version, install }(Version, Install)
+	Version, Install = "v0.1.0-alpha.10", ""
 
 	service := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: github.URL})
 	mux := http.NewServeMux()
@@ -52,15 +52,16 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 		return view
 	}
 
-	if view := call(http.MethodGet, "/api/v1/operations/updates", ""); view.Channel != "nightly" || view.Latest != nil || view.CheckedAt != nil {
+	if view := call(http.MethodGet, "/api/v1/operations/updates", ""); view.Channel != "nightly" || view.Latest != nil || view.CheckedAt != nil || view.Install != "source" {
 		t.Fatalf("before any check = %+v", view)
 	}
 	view := call(http.MethodPost, "/api/v1/operations/updates/check", "")
-	if !view.UpdateAvailable || view.Latest.Version != "v0.2.0-alpha.1" || !strings.Contains(view.Latest.Notes, "Nightly feature") || view.Latest.PublishedAt.IsZero() || view.Message != "" {
+	if !view.UpdateAvailable || view.Latest.Version != "v0.2.0-alpha.1" || !strings.Contains(view.Latest.Notes, "Nightly feature") || view.Latest.PublishedAt.IsZero() || view.Message != "" ||
+		view.Latest.ManualStep || len(view.ManualSteps) != 1 || view.ManualSteps[0].Version != "v0.1.0" {
 		t.Fatalf("nightly check = %+v", view)
 	}
 	view = call(http.MethodPut, "/api/v1/operations/updates/config", `{"channel":"stable"}`)
-	if view.Channel != "stable" || !view.UpdateAvailable || view.Latest.Version != "v0.1.0" || view.Latest.URL == "" {
+	if view.Channel != "stable" || !view.UpdateAvailable || view.Latest.Version != "v0.1.0" || view.Latest.URL == "" || !view.Latest.ManualStep || len(view.ManualSteps) != 1 {
 		t.Fatalf("stable channel = %+v", view)
 	}
 	if view = call(http.MethodPost, "/api/v1/operations/updates/check", ""); view.Latest.Version != "v0.1.0" || view.Message != "" || requests.Load() != 2 {
@@ -80,6 +81,10 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 	offline := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: "http://127.0.0.1:1/releases"})
 	if err := offline.checkUpdates(t.Context()); err == nil || !strings.Contains(offline.updatesView(t.Context()).Message, "could not be reached") {
 		t.Fatalf("offline check = %v, %+v", err, offline.updatesView(t.Context()))
+	}
+	Version, Install = "v0.1.0", "docker"
+	if view := call(http.MethodGet, "/api/v1/operations/updates", ""); view.UpdateAvailable || view.ManualSteps != nil || view.Install != "docker" {
+		t.Fatalf("after the manual-step release = %+v", view)
 	}
 	Version = "v1.0.0"
 	if view := offline.updatesView(t.Context()); view.Channel != "stable" || view.UpdateAvailable {

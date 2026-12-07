@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
+import { DatabaseBackupIcon, ExternalLinkIcon, LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
+import { CopyButton } from '@/components/download-row'
 import { Button } from '@/components/ui/button'
 import { Callout, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
@@ -7,13 +8,95 @@ import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { useAuth } from '@/lib/auth-context'
 import { errorMessage } from '@/lib/api'
-import { formatAge } from '@/lib/format'
-import { operationsApi, updatesChanged, type UpdateChannel, type Updates } from '@/lib/operations-api'
+import { formatAge, formatBytes } from '@/lib/format'
+import { operationsApi, updatesChanged, type Release, type UpdateChannel, type Updates } from '@/lib/operations-api'
 
 const channels: { value: UpdateChannel; label: string }[] = [
   { value: 'stable', label: 'Stable' },
   { value: 'nightly', label: 'Nightly' },
 ]
+
+const dockerCommands = 'docker compose pull\ndocker compose up -d --wait'
+
+const linkClass = 'inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline'
+
+function ReleaseLink({ release, children }: { release: Release; children: React.ReactNode }) {
+  return (
+    <a href={release.url} target="_blank" rel="noreferrer" className={linkClass}>
+      {children}
+      <ExternalLinkIcon aria-hidden="true" className="size-3.5" />
+    </a>
+  )
+}
+
+// Docker installs never update themselves; they show the Compose commands to run on the host.
+function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release }) {
+  const { can } = useAuth()
+  const [backingUp, setBackingUp] = useState(false)
+
+  async function backUp() {
+    setBackingUp(true)
+    try {
+      const backup = await operationsApi.createBackup()
+      toast(`Backup created · ${formatBytes(backup.bytes)}`, { tone: 'success' })
+    } catch (cause) {
+      toast(errorMessage(cause), { tone: 'error' })
+    } finally {
+      setBackingUp(false)
+    }
+  }
+
+  if (updates.install !== 'docker') {
+    return (
+      <section className="space-y-3">
+        <SectionHeader title="How to update" />
+        <p className="text-[13px] text-muted-foreground">
+          This copy was built from source. Update it the way it was built, for example with <code>git pull</code> and <code>make up</code>.
+        </p>
+      </section>
+    )
+  }
+  return (
+    <section className="space-y-3">
+      <SectionHeader title="How to update" description="Docker installations update by pulling the published image on the server." />
+      {updates.manualSteps?.map((release) => (
+        <Callout key={release.version} tone="warning" title={`${release.version} needs a manual step`}>
+          Follow the steps in <ReleaseLink release={release}>its release notes</ReleaseLink> before running the commands below.
+        </Callout>
+      ))}
+      <ol className="list-decimal space-y-4 pl-5 text-[13px] marker:text-muted-foreground">
+        <li className="space-y-2">
+          <p>
+            Read the <ReleaseLink release={latest}>{latest.version} release notes</ReleaseLink>.
+          </p>
+        </li>
+        <li className="space-y-2">
+          <p>Create a backup so you can roll back.</p>
+          {can('backups.manage') ? (
+            <Button size="sm" variant="outline" disabled={backingUp} onClick={() => void backUp()}>
+              {backingUp ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <DatabaseBackupIcon data-icon="inline-start" />}
+              Create backup
+            </Button>
+          ) : (
+            <p className="text-muted-foreground">Ask someone who manages backups to create one.</p>
+          )}
+        </li>
+        <li className="space-y-2">
+          <p>In the folder that holds your <code>compose.yaml</code>, run:</p>
+          <div className="flex items-start gap-2 rounded-xl border border-border bg-card p-3">
+            <pre className="figures min-w-0 flex-1 overflow-x-auto text-xs text-foreground">{dockerCommands}</pre>
+            <CopyButton value={dockerCommands} label="Copy commands" />
+          </div>
+          <p className="text-muted-foreground">
+            Compose pulls the image tag set by <code>CONSTELLARR_VERSION</code> in <code>.env</code>: <code>latest</code> (the default) follows stable
+            releases and <code>nightly</code> also follows pre-releases.
+            {updates.channel === 'nightly' && <> Set <code>CONSTELLARR_VERSION=nightly</code> to follow this channel.</>}
+          </p>
+        </li>
+      </ol>
+    </section>
+  )
+}
 
 export function UpdatesPanel() {
   const { can } = useAuth()
@@ -94,6 +177,7 @@ export function UpdatesPanel() {
           </Callout>
         )}
       </section>
+      {latest && updates.updateAvailable && <UpdateSteps updates={updates} latest={latest} />}
       {latest && (
         <section className="space-y-3">
           <SectionHeader

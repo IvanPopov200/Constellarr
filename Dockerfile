@@ -1,4 +1,4 @@
-FROM node:22.23.1-alpine AS frontend
+FROM --platform=$BUILDPLATFORM node:22.23.1-alpine AS frontend
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -15,8 +15,9 @@ COPY --from=frontend /app/frontend/dist ./internal/web/dist
 ARG VERSION=dev
 ARG COMMIT
 ARG BUILD_DATE
+ARG INSTALL
 RUN stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE" -o /constellarr ./cmd/constellarr && \
+    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=$INSTALL" -o /constellarr ./cmd/constellarr && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr-migrate ./cmd/constellarr-migrate
 
 FROM alpine:3.24 AS tracker-worker
