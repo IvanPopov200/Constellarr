@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { cardKey, useExploreCards } from '@/components/explore-card'
 import { ExploreTitle } from '@/components/explore-title'
 import { Rail, RailSkeleton } from '@/components/home-rails'
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
 import { useAuth } from '@/lib/auth-context'
-import { discoveryApi, useLive } from '@/lib/discovery-api'
+import { discoveryApi, useLive, type ExploreCard } from '@/lib/discovery-api'
 import { exploreTitleOf } from '@/lib/navigation'
 
 // Streaming availability differs by country, so rows follow the browser's region.
@@ -19,6 +19,17 @@ function browserRegion() {
   }
 }
 
+// Scroll positions by Explore history entry; they outlive the page, so Back from a library page returns to the same place.
+const scrolls = new Map<string, number>()
+
+function entryKey() {
+  const state = window.history.state as { explore?: string } | null
+  if (state?.explore) return state.explore
+  const key = `${Date.now()}-${Math.random()}`
+  window.history.replaceState({ ...state, explore: key }, '')
+  return key
+}
+
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener('hashchange', onChange)
   return () => window.removeEventListener('hashchange', onChange)
@@ -28,21 +39,22 @@ export function ExplorePage() {
   const { can } = useAuth()
   const title = exploreTitleOf(useSyncExternalStore(subscribeHash, () => window.location.hash))
   const showing = title !== null
-  // The rows stay mounted under a title page, so leaving it returns to where the list was scrolled.
-  const listScroll = useRef(0)
-  useLayoutEffect(() => {
-    if (showing) return
-    window.scrollTo(0, listScroll.current)
-    const remember = () => (listScroll.current = window.scrollY)
-    window.addEventListener('scroll', remember, { passive: true })
-    return () => window.removeEventListener('scroll', remember)
-  }, [showing])
   const [region] = useState(browserRegion)
   const live = useLive(`explore-${region}`, (signal) => discoveryApi.explore(region, signal), 60_000)
+  const ready = live.data !== null
+  // The list's position is restored once its rows have rendered, and only recorded from then on.
+  useLayoutEffect(() => {
+    if (showing || !ready) return
+    const key = entryKey()
+    window.scrollTo(0, scrolls.get(key) ?? window.scrollY)
+    const remember = () => scrolls.set(key, window.scrollY)
+    window.addEventListener('scroll', remember, { passive: true })
+    return () => window.removeEventListener('scroll', remember)
+  }, [showing, ready])
   const permissions = live.data?.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false }
-  const cards = useExploreCards(permissions, (updated) =>
-    live.update((view) => ({ ...view, rows: view.rows.map((row) => ({ ...row, cards: row.cards.map((item) => (cardKey(item) === cardKey(updated) ? updated : item)) })) })),
-  )
+  const replaceCard = (updated: ExploreCard) =>
+    live.update((view) => ({ ...view, rows: view.rows.map((row) => ({ ...row, cards: row.cards.map((item) => (cardKey(item) === cardKey(updated) ? updated : item)) })) }))
+  const cards = useExploreCards(permissions, replaceCard)
 
   let content
   if (live.error && !live.data) {
@@ -77,7 +89,7 @@ export function ExplorePage() {
 
   return (
     <>
-      {title && <ExploreTitle key={`${title.kind}-${title.tmdbId}`} kind={title.kind} tmdbId={title.tmdbId} />}
+      {title && <ExploreTitle key={`${title.kind}-${title.tmdbId}`} kind={title.kind} tmdbId={title.tmdbId} onUpdated={replaceCard} />}
       <div hidden={showing} className="flex flex-col gap-8">
         <PageHeader title="Explore" description="What’s trending, popular, and top on streaming services, plus upcoming releases. Add or request a title and Constellarr downloads it for you." />
         {live.error && live.data && <ErrorNote onRetry={live.reload}>{live.error}</ErrorNote>}

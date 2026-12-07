@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, FilePenIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { CheckboxInput } from '@/components/ui/checkbox'
+import { CheckboxInput, Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
@@ -56,7 +56,7 @@ import {
 } from '@/lib/tv-api'
 import { cn } from 'cn'
 
-type Settings = Partial<Pick<Series, 'monitored' | 'monitorMode' | 'profileId' | 'rootId' | 'tags'>>
+type Settings = Partial<Pick<Series, 'monitored' | 'monitorMode' | 'autoDownload' | 'profileId' | 'rootId' | 'tags'>>
 
 function MonitorToggle({ state, label, disabled, onToggle }: { state: boolean | 'mixed'; label: string; disabled: boolean; onToggle: () => void }) {
   return (
@@ -591,6 +591,21 @@ export function SeriesDetail({
                 'Unmonitored'
               ) : (
                 `Monitoring ${monitorLabel(mode).toLowerCase()}`
+              )}
+            </MetaRow>
+            <MetaRow label="Download automatically" className={cn(canWrite && 'items-center')}>
+              {canWrite ? (
+                <Switch
+                  label={<span className="sr-only">Download automatically</span>}
+                  className="justify-start"
+                  checked={series.monitored && series.autoDownload !== false}
+                  disabled={!series.monitored}
+                  onChange={(autoDownload) => void save({ autoDownload }, autoDownload ? 'Automatic downloads on' : 'Automatic downloads off', 'automatic downloads')}
+                />
+              ) : series.monitored && series.autoDownload !== false ? (
+                'On'
+              ) : (
+                'Off'
               )}
             </MetaRow>
             {canReadSettings && (

@@ -15,6 +15,7 @@ import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { approverOptions, discoveryApi, useLive, type ExploreCard, type Permissions } from '@/lib/discovery-api'
+import { exploreTitleOf } from '@/lib/navigation'
 
 const monitorChoices = {
   movie: [
@@ -31,7 +32,7 @@ const monitorChoices = {
 type AddOptions = { monitor: string; profileId: string; rootId: string }
 
 // Hero actions for a title outside the library: adders add, requesters request, and requested titles show where their request stands.
-function Acquire({ kind, title, card, permissions, onRequested }: { kind: 'movie' | 'tv'; title: string; card: ExploreCard; permissions: Permissions; onRequested: (card: ExploreCard) => void }) {
+function Acquire({ kind, title, card, permissions, onUpdated }: { kind: 'movie' | 'tv'; title: string; card: ExploreCard; permissions: Permissions; onUpdated: (card: ExploreCard) => void }) {
   const { can } = useAuth()
   const storageKey = `constellarr.explore.add.${kind}`
   const [options, setOptions] = useState<AddOptions>(() => readStored(storageKey, { monitor: monitorChoices[kind][0].value, profileId: '', rootId: '' }))
@@ -56,7 +57,7 @@ function Acquire({ kind, title, card, permissions, onRequested }: { kind: 'movie
     setBusy(mode)
     try {
       if (mode === 'request') {
-        onRequested({ ...card, ...(await discoveryApi.exploreAcquire({ mediaType: kind, tmdbId: card.tmdbId, action: 'request' })) })
+        onUpdated({ ...card, ...(await discoveryApi.exploreAcquire({ mediaType: kind, tmdbId: card.tmdbId, action: 'request' })) })
         toast(`Requested ${title}.`, { tone: 'success' })
         return
       }
@@ -64,10 +65,19 @@ function Acquire({ kind, title, card, permissions, onRequested }: { kind: 'movie
         mediaType: kind, tmdbId: card.tmdbId, action: 'add', search: mode === 'search' ? 'auto' : 'manual',
         monitored, monitorMode: kind === 'tv' ? choice.value : undefined, profileId, rootId,
       })
-      toast(mode === 'search' ? `Added ${title}; Constellarr is searching for a release.` : mode === 'pick' ? `Added ${title}. Choose a release.` : `Added ${title}.`, { tone: 'success' })
+      const base = libraryHref(kind, added.libraryId ?? '') || (kind === 'movie' ? '#movies' : '#tv-shows')
+      const href = mode === 'pick' && added.libraryId ? `${base}&releases=1` : base
+      const message = mode === 'search' ? `Added ${title}; Constellarr is searching for a release.` : mode === 'pick' ? `Added ${title}. Choose a release.` : `Added ${title}.`
+      const here = exploreTitleOf(window.location.hash)
+      // Someone who moved on while the add ran stays where they are and can open the title from the toast.
+      if (here?.kind !== kind || here.tmdbId !== card.tmdbId) {
+        onUpdated({ ...card, ...added })
+        toast(message, { tone: 'success', action: { label: 'Open', run: () => (window.location.hash = href) } })
+        return
+      }
+      toast(message, { tone: 'success' })
       // The library page takes over this history entry, so Back still returns to Explore.
-      const href = libraryHref(kind, added.libraryId ?? '') || (kind === 'movie' ? '#movies' : '#tv-shows')
-      window.location.replace(mode === 'pick' && added.libraryId ? `${href}&releases=1` : href)
+      window.location.replace(href)
     } catch (cause) {
       toast(`${title}: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
@@ -140,7 +150,8 @@ function Acquire({ kind, title, card, permissions, onRequested }: { kind: 'movie
 }
 
 // A TMDB title's page in Explore; one already in the library opens its library page instead.
-export function ExploreTitle({ kind, tmdbId }: { kind: 'movie' | 'tv'; tmdbId: number }) {
+// onUpdated passes changes to the card on to the Explore rows behind the page.
+export function ExploreTitle({ kind, tmdbId, onUpdated }: { kind: 'movie' | 'tv'; tmdbId: number; onUpdated: (card: ExploreCard) => void }) {
   const live = useLive(`explore-title-${kind}-${tmdbId}`, (signal) => discoveryApi.exploreTitle(kind, tmdbId, signal))
   const view = live.data
   const libraryId = view?.card.libraryId
@@ -183,7 +194,18 @@ export function ExploreTitle({ kind, tmdbId }: { kind: 'movie' | 'tv'; tmdbId: n
       loaded={view}
       section="Explore"
       onBack={() => (window.location.hash = '#explore')}
-      primary={<Acquire kind={kind} title={view.metadata.title || view.card.title} card={view.card} permissions={view.permissions} onRequested={(card) => live.update((current) => ({ ...current, card }))} />}
+      primary={
+        <Acquire
+          kind={kind}
+          title={view.metadata.title || view.card.title}
+          card={view.card}
+          permissions={view.permissions}
+          onUpdated={(card) => {
+            live.update((current) => ({ ...current, card }))
+            onUpdated(card)
+          }}
+        />
+      }
     />
   )
 }
