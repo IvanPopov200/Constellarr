@@ -409,11 +409,18 @@ func TestStoreEpisodeUpsertPreservesUserState(t *testing.T) {
 		updated.LastSearchAt == nil || !updated.LastSearchAt.Equal(lastSearch) || updated.Error != "old failure" {
 		t.Fatalf("UpsertEpisode user state = %+v; want preserved monitored, files, search, and error", updated)
 	}
-	// A source without air times keeps the known instant for the same day and drops it once the day moves.
+	// A date-only source keeps the known instant for the same day, TVmaze can withdraw it, and a moved day drops it.
 	refresh.AirsAt = ""
 	if same := upsertEpisode(t, ctx, store, refresh); same.AirsAt != "2020-03-03T02:30:00Z" {
 		t.Fatalf("same-day refresh without a time = %q; want the known instant", same.AirsAt)
 	}
+	withdrawn := refresh
+	withdrawn.TVmazeID = 4952
+	if cleared := upsertEpisode(t, ctx, store, withdrawn); cleared.AirsAt != "" {
+		t.Fatalf("TVmaze refresh without an airtime = %q; want no time", cleared.AirsAt)
+	}
+	withdrawn.AirsAt = "2020-03-03T02:30:00Z"
+	upsertEpisode(t, ctx, store, withdrawn)
 	refresh.AirDate = "2020-03-09"
 	if moved := upsertEpisode(t, ctx, store, refresh); moved.AirsAt != "" {
 		t.Fatalf("moved refresh without a time = %q; want no time", moved.AirsAt)

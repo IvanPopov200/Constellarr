@@ -1117,8 +1117,8 @@ func mergeEpisodeMetadata(current, incoming []byte) ([]byte, error) {
 	if stored == nil {
 		stored = map[string]json.RawMessage{}
 	}
-	// A source without air times, such as OMDb, keeps a known instant while it reports the same day.
-	if string(fresh["airsAt"]) != `""` || string(stored["airDate"]) != string(fresh["airDate"]) {
+	// TVmaze lists air times, so its answer can withdraw one; a date-only source such as OMDb keeps a known instant for the same day.
+	if len(fresh["tvmazeId"]) > 0 || string(fresh["airsAt"]) != `""` || string(stored["airDate"]) != string(fresh["airDate"]) {
 		stored["airsAt"] = fresh["airsAt"]
 	}
 	stored["title"], stored["airDate"] = fresh["title"], fresh["airDate"]
