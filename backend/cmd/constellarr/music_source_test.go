@@ -250,6 +250,20 @@ func TestMusicSourceStatusCalendarAndAvailability(t *testing.T) {
 	if current, err := source.Calendar(ctx, day.AddDate(0, 0, -40), day); err != nil || len(current) != 0 {
 		t.Fatalf("current calendar = %+v, %v; want nothing", current, err)
 	}
+	// A failure reason never carries a server path to clients.
+	album.Error = "usenet: create download dir: mkdir /srv/private/downloads/job-1: permission denied"
+	if _, err := service.Store.SaveAlbum(ctx, album); err != nil {
+		t.Fatalf("save album: %v", err)
+	}
+	may := time.Date(2001, 5, 1, 0, 0, 0, 0, time.UTC)
+	direct, err := service.Calendar(ctx, may, may.AddDate(0, 1, 0))
+	if err != nil || len(direct) != 1 || direct[0].Status != "failed" || direct[0].Error != "usenet: create download dir: mkdir …: permission denied" {
+		t.Fatalf("failed album in the music calendar = %+v, %v; want its reason without the path", direct, err)
+	}
+	album.Error = ""
+	if _, err := service.Store.SaveAlbum(ctx, album); err != nil {
+		t.Fatalf("save album: %v", err)
+	}
 
 	// A real file under the music root flips the album and the request view to available.
 	writeAlbumFile(t, ctx, service, item.ID)

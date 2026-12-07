@@ -26,3 +26,17 @@ func TestMessageReadsAsOneSentence(t *testing.T) {
 		}
 	}
 }
+
+func TestReasonHidesPathsAndCredentials(t *testing.T) {
+	for _, test := range []struct{ in, want string }{
+		{"usenet: create download dir: mkdir /srv/media/downloads/job-1: permission denied", "usenet: create download dir: mkdir …: permission denied"},
+		{"open \"C:\\Media\\Movie.mkv\": access is denied", "open \"…\": access is denied"},
+		{"fetch https://user:secret@indexer.example/api?apikey=k3y failed\nretrying", "fetch https://indexer.example failed retrying"},
+		{"/data/only/a/path", "The download or import failed; its history has the details"},
+		{"", "The download or import failed; its history has the details"},
+	} {
+		if got := Reason(test.in); got != test.want {
+			t.Errorf("Reason(%q) = %q, want %q", test.in, got, test.want)
+		}
+	}
+}

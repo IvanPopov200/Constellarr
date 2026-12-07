@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
 
@@ -257,12 +258,12 @@ func (s *Service) musicCalendar(ctx context.Context, from, to time.Time) ([]Cale
 	return items, nil
 }
 
-// failure keeps a failed entry's reason on one bounded line and drops stale reasons from entries that recovered.
+// failure gives a failed entry its public reason and drops stale reasons from entries that recovered.
 func failure(status, reason string) string {
 	if status != "failed" && status != "import-failed" {
 		return ""
 	}
-	return sanitize(reason)
+	return apierr.Reason(reason)
 }
 
 // proxiedPoster serves IMDb-identified artwork through the server's poster cache so browsers never contact the provider.

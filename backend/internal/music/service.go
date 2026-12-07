@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
@@ -1346,7 +1347,6 @@ func (s *Service) Wanted(ctx context.Context) ([]Album, error) {
 	return wanted, nil
 }
 
-// Calendar lists albums with a known release date in a thirty-day window.
 // Calendar lists albums released from one day through another, inclusive.
 func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarEntry, error) {
 	albums, err := s.Albums(ctx)
@@ -1359,14 +1359,17 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarE
 		if !ok || date.Before(from) || date.After(to) {
 			continue
 		}
-		cover := ""
+		cover, reason := "", ""
+		if album.Status == "failed" {
+			reason = apierr.Reason(album.Error)
+		}
 		if album.CoverPath != "" || album.MusicBrainzID != "" {
 			cover = "/api/v1/music/albums/" + url.PathEscape(album.ID) + "/cover"
 		}
 		entries = append(entries, CalendarEntry{
 			ID: album.ID + "@" + date.Format("2006-01-02"), AlbumID: album.ID, ArtistID: album.ArtistID,
 			Title: album.Title, ArtistName: album.ArtistName, ReleaseDate: date.Format("2006-01-02"), Type: album.Type,
-			Status: album.Status, Error: album.Error, Cover: cover,
+			Status: album.Status, Error: reason, Cover: cover,
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ReleaseDate < entries[j].ReleaseDate })
