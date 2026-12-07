@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
@@ -23,11 +23,14 @@ import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
 import { cn } from 'cn'
 
-// Starts loading with Home's code so the library cards are ready when the lists arrive, without joining the first-paint bundle.
-const homeLibrary = import('@/components/home-library')
-const HomeHero = lazy(() => homeLibrary.then((module) => ({ default: module.HomeHero })))
-const JellyfinHome = lazy(() => homeLibrary.then((module) => ({ default: module.JellyfinHome })))
-const RecentlyAdded = lazy(() => homeLibrary.then((module) => ({ default: module.RecentlyAdded })))
+// Home's library cards load beside its data instead of joining the first-paint bundle; null means the chunk failed to load.
+const homeLibrary = import('@/components/home-library').catch(() => null)
+
+function useHomeLibrary() {
+  const [library, setLibrary] = useState<Awaited<typeof homeLibrary> | undefined>(undefined)
+  useEffect(() => void homeLibrary.then(setLibrary), [])
+  return library
+}
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const plural = (count: number, word: string, many = `${word}s`) => `${count.toLocaleString()} ${count === 1 ? word : many}`
@@ -302,13 +305,14 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const series = useLive(tvApi.list, canLibrary)
   const artists = useLive(musicApi.artists, canLibrary)
   const upcoming = useLive(loadUpcoming, canLibrary, 300_000)
-  // Jellyfin rows fill in after first paint and never hold Home back.
+  // The server answers within a few seconds even when Jellyfin or TMDB is slow, so Home waits for it rather than shifting later.
   const watching = useLive(moviesApi.jellyfinRows, canLibrary, 60_000)
   const sources = useLive(api.getSources, canSettings)
   const torrentSources = useLive(torrentsApi.listSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
-  const libraryKnown = !canLibrary || [movies, series, artists].every(settled)
+  const libraryKnown = !canLibrary || [movies, series, artists, watching].every(settled)
   const effective = usePolicy(canDownloads).snapshot?.effective
+  const library = useHomeLibrary()
 
   if (!canLibrary && !canDownloads && !canSettings) {
     return canRequests
@@ -318,7 +322,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   const sourcesData = sources.data
   const hasTorrentIndexer = torrentSources.data?.some((source) => source.enabled)
-  const ready = libraryKnown && (!canSettings || (settled(sources) && settled(torrentSources))) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
+  const ready = library !== undefined && libraryKnown && (!canSettings || (settled(sources) && settled(torrentSources))) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
   if (!ready) return <HomeSkeleton />
 
   const movieList = canLibrary ? movies.data ?? [] : []
@@ -409,10 +413,9 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
           <Downloading transfers={transfers} held={!effective?.paused ? '' : effective.held ? 'Waiting for disk space' : 'Downloads paused'} movies={movieList} series={seriesList} />
         </div>
       )}
-      <Suspense>
-        {!emptyLibrary && <HomeHero movies={movieList} series={seriesList} />}
-        {canLibrary && <JellyfinHome live={watching} movies={movieList} series={seriesList} />}
-      </Suspense>
+      {library === null && canLibrary && <p role="alert" className="-mt-6 text-[13px] text-destructive">Part of Home could not load. Reload the page to try again.</p>}
+      {library && !emptyLibrary && <library.HomeHero movies={movieList} series={seriesList} />}
+      {library && canLibrary && <library.JellyfinHome live={watching} movies={movieList} series={seriesList} />}
       {myRequests && <RequestsRail live={requests} />}
       {emptyLibrary ? (
         <EmptyState
@@ -427,7 +430,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
           )}
         />
       ) : (
-        canLibrary && <Suspense><RecentlyAdded movies={movies} series={series} /></Suspense>
+        library && canLibrary && <library.RecentlyAdded movies={movies} series={series} />
       )}
       {canLibrary && <ComingUp live={upcoming} />}
       {transfers.length === 0 && lastFinished && <QueueIdle last={lastFinished} movies={movieList} series={seriesList} />}
