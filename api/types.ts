@@ -845,6 +845,7 @@ export type MigrationFinishResult = {
     unmonitored: string[] | null;
     jellyfinRefreshed: boolean;
     jellyfinError?: string;
+    jellyfinErrorCode?: string;
 };
 
 // From migration/plan.go

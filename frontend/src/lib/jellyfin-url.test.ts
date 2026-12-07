@@ -77,6 +77,7 @@ const cleartext = [
   'http://2130706433:8096',
   'http://134744072:8096',
   'http://0x08080808:8096',
+  'http://media.example.com/My Media',
 ]
 
 for (const value of cleartext) {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
@@ -73,6 +74,7 @@ type FinishResult struct {
 	Unmonitored       []string `json:"unmonitored"`
 	JellyfinRefreshed bool     `json:"jellyfinRefreshed"`
 	JellyfinError     string   `json:"jellyfinError,omitempty"`
+	JellyfinErrorCode string   `json:"jellyfinErrorCode,omitempty"`
 }
 
 // ownedGap is something a source app had on disk that Constellarr never registered; searching for it would add a second copy.
@@ -235,6 +237,9 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 		result.JellyfinRefreshed = refreshed
 		if err != nil {
 			result.JellyfinError = sentence(err.Error())
+			if errors.Is(err, jellyfin.ErrCleartext) {
+				result.JellyfinErrorCode = jellyfin.CleartextCode
+			}
 		}
 	}
 	return result, nil

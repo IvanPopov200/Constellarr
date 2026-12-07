@@ -282,6 +282,10 @@ func TestPlaybackRefusesATokenRetiredDuringItsCheck(t *testing.T) {
 
 // queuedTokens prepares a database holding tokens that wait to be ended on server, as after a restore without a Jellyfin connection.
 func queuedTokens(t *testing.T, server string, tokens ...string) (*auth.Service, func() int) {
+	return queuedTokensWithOpts(t, server, nil, tokens...)
+}
+
+func queuedTokensWithOpts(t *testing.T, server string, opts []auth.Option, tokens ...string) (*auth.Service, func() int) {
 	t.Helper()
 	pool := authSchemaPool(t)
 	applyAuthMigration(t, pool)
@@ -290,7 +294,7 @@ func queuedTokens(t *testing.T, server string, tokens ...string) (*auth.Service,
 			t.Fatal(err)
 		}
 	}
-	service, err := auth.New(context.Background(), pool)
+	service, err := auth.New(context.Background(), pool, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,16 +426,29 @@ func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 		t.Fatalf("GET playback with private serverURL and public HTTP publicURL = %+v", got)
 	}
 
-	// Queued token revocation for a public plain HTTP server must drop the token without sending it.
+	// Queued token revocation for a retired public plain HTTP server drops the token without sending it,
+	// whereas a queued token for the current Jellyfin server stays queued when refused as cleartext.
 	outboundCalls.Store(0)
 	revoker, rows := queuedTokens(t, "http://jellyfin.example.com:8096", "cleartext-token")
 	revoker.Start(context.Background())
 	t.Cleanup(revoker.Close)
 	if !eventually(func() bool { return rows() == 0 }) {
-		t.Fatal("queued token for public plain HTTP server must be dropped")
+		t.Fatal("queued token for retired public plain HTTP server must be dropped")
 	}
 	if got := outboundCalls.Load(); got != 0 {
 		t.Fatalf("revoking a public HTTP token must make zero outbound requests, made %d", got)
+	}
+
+	curRevoker, curRows := queuedTokensWithOpts(t, "http://jellyfin.example.com:8096", []auth.Option{
+		auth.WithJellyfin(func(context.Context) (string, string, string, error) {
+			return "http://jellyfin.example.com:8096", "secret-key", "", nil
+		}),
+	}, "current-cleartext-token")
+	curRevoker.Start(context.Background())
+	t.Cleanup(curRevoker.Close)
+	time.Sleep(150 * time.Millisecond)
+	if curRows() != 1 || outboundCalls.Load() != 0 {
+		t.Fatalf("queued token for current refused server = rows:%d calls:%d; want 1, 0", curRows(), outboundCalls.Load())
 	}
 
 	// Public HTTPS and private HTTP addresses must continue to work normally.
@@ -442,7 +459,7 @@ func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 	for _, addr := range []string{
 		"https://jellyfin.example.com:8920",
 		"http://192.168.1.5:8096",
-		"http://jellyfin:8096",
+		"http://localhost:8096",
 	} {
 		serverAddr.Store(addr)
 		publicAddr.Store(addr)

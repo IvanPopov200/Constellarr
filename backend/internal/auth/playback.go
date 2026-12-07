@@ -328,9 +328,11 @@ func (s *Service) revokeJellyfinTokens(ctx context.Context) {
 		switch {
 		case ctx.Err() != nil:
 			return
-		// A server Constellarr no longer connects to (or refuses as public cleartext) is dropped without retrying.
-		case err == nil || errors.Is(err, errJellyfinRejected) || errors.Is(err, jf.ErrCleartext) || entry[1] != current.url:
+		// A retired server is dropped without retrying; a cleartext refusal on the current server stays queued to retry once fixed.
+		case err == nil || errors.Is(err, errJellyfinRejected) || entry[1] != current.url:
 			_, _ = s.pool.Exec(ctx, `DELETE FROM auth_jellyfin_tokens WHERE token = ?1 AND user_id IS NULL`, entry[0])
+		case errors.Is(err, jf.ErrCleartext):
+			continue
 		case errors.Is(err, errJellyfinUnreachable):
 			return
 		}

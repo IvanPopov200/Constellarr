@@ -242,3 +242,29 @@ func TestCheckRedirectRefusesPublicHTTPAndDowngrades(t *testing.T) {
 		t.Fatalf("downgraded plain HTTP server received %d request(s)", plainHits.Load())
 	}
 }
+
+type stubRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTransportCustomRoundTripperRefusesPublicResolution(t *testing.T) {
+	var hits atomic.Int32
+	client := &http.Client{
+		Transport: &Transport{
+			Base: stubRoundTripper(func(*http.Request) (*http.Response, error) {
+				hits.Add(1)
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}),
+			LookupIP: func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.10")}, nil
+			},
+		},
+	}
+	resp, err := client.Get("http://jellyfin:8096/System/Info")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, ErrCleartext) || hits.Load() != 0 {
+		t.Fatalf("custom RoundTripper public resolution = err:%v hits:%d; want ErrCleartext, 0", err, hits.Load())
+	}
+}

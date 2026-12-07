@@ -1,7 +1,7 @@
 // Matches the backend's Jellyfin credential URL rule using the raw authority host before browser URL normalization rewrites shorthand/octal/hex IPs.
 export function isPublicCleartextHTTP(raw: string): boolean {
   const trimmed = raw.trim()
-  if (!trimmed || /\s/.test(trimmed)) return false
+  if (!trimmed) return false
   const host = extractRawHTTPHost(trimmed)
   if (!host) return false
   return !isPrivateHost(host)
@@ -11,6 +11,7 @@ function extractRawHTTPHost(raw: string): string | null {
   const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(raw)
   if (!match || match[1].toLowerCase() !== 'http') return null
   let authority = match[2]
+  if (/\s/.test(authority)) return null
   const at = authority.lastIndexOf('@')
   if (at >= 0) authority = authority.slice(at + 1)
   if (!authority) return null

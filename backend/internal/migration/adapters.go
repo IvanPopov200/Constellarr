@@ -1275,6 +1275,11 @@ func (s *Service) discoverAll(ctx context.Context, connections []Connection) (sn
 		mergeSnapshot(&merged, result)
 	}
 	if len(merged.Failed) == len(connections) {
+		for i, failure := range failures {
+			if errors.Is(failure, jellyfin.ErrCleartext) {
+				return snapshot{}, providerSecrets{}, sanitizeErr(failure, connections[i].secrets())
+			}
+		}
 		return snapshot{}, providerSecrets{}, sanitizeErr(failures[0], connections[0].secrets())
 	}
 	return merged, secrets, nil

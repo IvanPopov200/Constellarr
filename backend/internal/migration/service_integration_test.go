@@ -1438,6 +1438,15 @@ func TestMigrationReportsJellyfinCleartextCode(t *testing.T) {
 		t.Fatalf("jellyfin source plan must carry cleartext code: %+v", jfSource)
 	}
 	assertNoSecrets(t, raw)
+
+	// When every preview source fails and Radarr fails before a refused Jellyfin, the 409 cleartext code is preserved.
+	badRadarr := Connection{App: AppRadarr, URL: "http://127.0.0.1:1", APIKey: radarrKey}
+	status, raw = migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/preview", connectionsJSON(t, []Connection{badRadarr, publicJF}))
+	errBody = struct{ Code, Error string }{}
+	if status != http.StatusConflict || json.Unmarshal(raw, &errBody) != nil || errBody.Code != jellyfin.CleartextCode {
+		t.Fatalf("all-failed preview with Radarr before refused Jellyfin = %d %s, want 409 %s", status, raw, jellyfin.CleartextCode)
+	}
+	assertNoSecrets(t, raw)
 }
 
 func assertNoSecrets(t *testing.T, raw []byte) {
