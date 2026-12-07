@@ -25,3 +25,5 @@ expectEqual(episodeState({ ...undated, airDate: '2999-01-01', status: 'missing' 
 const series = { monitored: true, monitorMode: 'future', status: 'unmonitored', wanted: 0, total: 10 } as Series
 expectEqual(seriesStateKey(series), 'current', 'monitored future-mode series')
 expectEqual(seriesStateKey({ ...series, monitored: false }), 'unmonitored', 'unmonitored series')
+expectEqual(seriesStateKey({ ...series, wanted: 2, autoDownload: false }), 'waiting', 'series with automatic downloads off')
+expectEqual(seriesStateKey({ ...series, wanted: 2, autoDownload: true }), 'missing', 'series that downloads automatically')

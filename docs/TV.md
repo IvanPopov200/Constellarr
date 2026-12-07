@@ -13,6 +13,10 @@ built-in Usenet queue. Jellyfin remains the player.
   its episode, or once on the series for a multi-episode release; a series detail always carries an `episodes` list.
 - Shared quality profiles and scored release rules, interactive episode and season-pack
   searches, clear rejection reasons, and automatic RSS and scheduled acquisition.
+- Automatic RSS grabs and scheduled searches also need the series' `autoDownload`
+  ("Download automatically"). `POST /tv` without it downloads automatically, as series
+  always did; edits without it keep the saved value. A monitored series with it off and
+  wanted episodes reads **Waiting for a release** until one is searched or chosen by hand.
 - Episode-aware imports, season folders, configurable naming, rename previews,
   existing-library scans (files already imported carry `inLibrary`, as do hard links of
   them; importing such a file again is refused), manual episode

@@ -156,12 +156,13 @@ export function isWanted(episode: Episode) {
   return status === 'cutoff-unmet' || availableFiles(episode).length === 0
 }
 
-export type SeriesStateKey = 'downloading' | 'failed' | 'unmonitored' | 'missing' | 'upgrade' | 'empty' | 'current'
+export type SeriesStateKey = 'downloading' | 'failed' | 'unmonitored' | 'missing' | 'waiting' | 'upgrade' | 'empty' | 'current'
 
 export const seriesStates: Record<SeriesStateKey, Status> = {
   downloading: { label: 'Downloading', tone: 'signal', live: true },
   failed: { label: 'Failed', tone: 'destructive' },
   missing: { label: 'Missing', tone: 'signal' },
+  waiting: { label: 'Waiting for a release', tone: 'neutral' },
   upgrade: { label: 'Upgrade wanted', tone: 'info' },
   unmonitored: { label: 'Unmonitored', tone: 'faint' },
   empty: { label: 'No episodes', tone: 'faint' },
@@ -173,7 +174,8 @@ export function seriesStateKey(series: Series): SeriesStateKey {
   if (activeStatuses.has(status)) return 'downloading'
   if (status === 'failed' || status === 'import-failed') return 'failed'
   if (!series.monitored) return 'unmonitored'
-  if (series.wanted > 0) return 'missing'
+  // With automatic downloads off, wanted episodes wait for a release chosen or searched by hand.
+  if (series.wanted > 0) return series.autoDownload === false ? 'waiting' : 'missing'
   if (status === 'cutoff-unmet') return 'upgrade'
   return series.total > 0 ? 'current' : 'empty'
 }

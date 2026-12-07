@@ -15,6 +15,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
@@ -478,6 +479,15 @@ func TestTVAutomationRespectsAutomaticDownloadChoice(t *testing.T) {
 		}
 	}
 	off, on := false, true
+	// A series added monitored with automatic downloads off waits for a search by hand.
+	waiting, err := env.service.Add(ctx, tv.AddInput{
+		Metadata:  metadata.Title{IMDbID: "tt2222222", Title: "Other Show", Year: 2011, Type: "series"},
+		Monitored: true, MonitorMode: "all", AutoDownload: &off, ProfileID: "hd", RootID: "tv",
+	})
+	if err != nil || !waiting.Monitored || *waiting.AutoDownload {
+		t.Fatalf("Add with automatic downloads off = %+v, err %v", waiting, err)
+	}
+	env.addEpisode(t, waiting.ID, 1, 1)
 	edit(&off)
 	// An edit that omits the choice, like an older client's, keeps it off.
 	edit(nil)
