@@ -446,12 +446,13 @@ func (s *Service) liveJob(job Job) Job {
 	job.BytesDone = tor.BytesCompleted()
 	job.Uploaded = run.uploaded(tor)
 	// A magnet has no piece information until its metadata arrives.
-	if tor.Info() != nil {
-		if length := tor.Length(); length > 0 {
+	// Length and NumPieces read the info without its lock, so they come from the locked Info copy.
+	if info := tor.Info(); info != nil {
+		if length := info.TotalLength(); length > 0 {
 			job.BytesTotal = length
 			job.Ratio = ratioOf(job.Uploaded, length)
 		}
-		if pieces := tor.NumPieces(); pieces > 0 {
+		if pieces := info.NumPieces(); pieces > 0 {
 			job.PiecesTotal = pieces
 			job.PiecesDone = stats.PiecesComplete
 		}
@@ -506,8 +507,8 @@ func peersOf(run *jobRun) []Peer {
 	conns := tor.PeerConns()
 	peers := make([]Peer, 0, len(conns))
 	pieces := 0
-	if tor.Info() != nil {
-		pieces = tor.NumPieces()
+	if info := tor.Info(); info != nil {
+		pieces = info.NumPieces()
 	}
 	for _, conn := range conns {
 		peer := Peer{Address: conn.RemoteAddr.String(), Direction: "outgoing", Client: clientName(conn)}
