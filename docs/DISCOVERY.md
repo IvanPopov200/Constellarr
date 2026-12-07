@@ -91,7 +91,7 @@ most 600 newest requests before the in-memory name match.
 | Route | Purpose |
 | --- | --- |
 | `GET /api/v1/requests` | Own requests, newest first; approvers see every request. Filters by `status` (comma-separated), `type`, `provider`, `q`, approvers' `user`, and `limit` (1–200, default 100) with `offset`; `sort=updated` orders by the last status or delivery change. Returns `types`, `canApprove`, and `permissions`. |
-| `POST /api/v1/requests` | Submit a request. `201` on create, `200` with the existing active request on a repeat. |
+| `POST /api/v1/requests` | Submit a request, with optional `seasons` for a series. `201` on create, `200` with the existing active request, widened if needed, on a repeat. |
 | `GET /api/v1/requests/discover` | Metadata search for requests (`type`, `q`, `page`). |
 | `GET /api/v1/requests/{id}` | Request with comments, audit events, and `canApprove`. |
 | `POST /api/v1/requests/{id}/approve` | Approver decision with profile, root, monitoring, and note edits. |
@@ -121,11 +121,33 @@ episode counts, sanitized error) until the media is `available`. When the item i
 removed, `delivery` reads `removed`; once the same title is added again, the request
 follows its new library ID.
 
+Season requests: a series request takes an optional `seasons` list in `POST /requests` and
+`POST /explore` (`action: request`). Leaving it out asks for the whole series, including
+seasons that air later. A list names regular seasons TMDB currently lists for the series;
+it is stored sorted without repeats and returned as `seasons` on requests (`[]` for the
+whole series) and as `requestSeasons` on Explore cards. An empty list, season `0`, a
+season TMDB does not list, seasons on a movie, or seasons without TMDB configured get `400`.
+Every listed season is not the whole series: later seasons need another request.
+Repeating a submission while a request is active widens it to the union of both
+(the whole series absorbs any list) and returns `200` with it; one that adds nothing returns
+it unchanged. Widening an `approved` or `available` request returns it to `pending` for
+review with its decision cleared, keeping the earlier decision in its audit events;
+widening one that is `approving` gets `409`.
+Approving a season request monitors every episode of those seasons, including episodes
+that load later, whatever monitor mode the approver chose; on a series that monitored
+nothing it monitors only those seasons, otherwise it only adds them, and it searches only
+those seasons without changing the series' automatic-download setting. Choosing a
+series-wide monitor mode, through a whole-series approval or a bulk edit, replaces the
+approved seasons. A request is fulfilled by another approval or by the library only when
+each of its seasons is approved or the series monitors every episode (`all` or `missing`),
+and becomes `available` once each requested season's complete episode list has loaded
+and every episode in it has a file.
+
 ## Explore API
 
 Explore reads TMDB through the metadata proxy or a personal key and needs `library.read`.
 Cards carry `tmdbId`, the `imdbId` when known, and the caller's `libraryId`,
-`libraryStatus`, `progress`, `requestId`, `requestStatus`, and `requestNote`.
+`libraryStatus`, `progress`, `requestId`, `requestStatus`, `requestNote`, and `requestSeasons`.
 
 | Route | Purpose |
 | --- | --- |
@@ -133,7 +155,7 @@ Cards carry `tmdbId`, the `imdbId` when known, and the caller's `libraryId`,
 | `GET /api/v1/explore/search` | `{ "cards": [...] }` for `q`, limited to `type=movie` or `type=tv` when given; at most 20 cards. |
 | `GET /api/v1/explore/title` | One title by `type` and `tmdb` (or `imdb`): `card`, `metadata` (runtime in minutes, as on library pages; a series uses its episode length), `seasons` (`number` and `name`, `0` for specials), and TMDB extras. |
 | `GET /api/v1/explore/title/rows` | Related-title rows for `type` and `tmdb`. |
-| `POST /api/v1/explore` | Request a title, or add it with `library.write` (`search`: `auto` or `manual`). |
+| `POST /api/v1/explore` | Request a title (with optional `seasons` for a series), or add it with `library.write` (`search`: `auto` or `manual`). |
 
 ## Calendar API
 
