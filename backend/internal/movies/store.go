@@ -42,7 +42,8 @@ type rowScanner interface {
 type querier = db.Querier
 
 type Store struct {
-	pool *db.Pool
+	pool     *db.Pool
+	jellyfin jellyfinIndex
 }
 
 func NewStore(ctx context.Context, pool *db.Pool, defaults Config) (*Store, error) {

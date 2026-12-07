@@ -168,6 +168,21 @@ func (s *Service) JellyfinLink(ctx context.Context, id string) (string, error) {
 	return s.Shared.JellyfinLink(ctx, "Series", map[string]string{"Imdb": series.Metadata.IMDbID})
 }
 
+// PlaybackItem returns the ID of the Jellyfin item that plays one episode of the series.
+func (s *Service) PlaybackItem(ctx context.Context, seriesID, episodeID string) (string, error) {
+	series, err := s.Store.Get(ctx, seriesID)
+	if err != nil {
+		return "", err
+	}
+	episode, err := s.Store.Episode(ctx, episodeID)
+	if err != nil {
+		return "", err
+	} else if episode.SeriesID != series.ID {
+		return "", ErrNotFound
+	}
+	return s.Shared.JellyfinItem(ctx, "Series", map[string]string{"Imdb": series.Metadata.IMDbID}, episode.Season, episode.Number)
+}
+
 func (s *Service) tvDecorateList(ctx context.Context, series []Series) ([]Series, error) {
 	cfg, profiles, acquisitions, err := s.tvDecorationInputs(ctx)
 	if err != nil {

@@ -10,7 +10,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -21,6 +24,10 @@ const (
 	webhookTimeout    = 5 * time.Second
 	maxWatchlistBytes = 1 << 20
 	maxJellyfinBytes  = 64 << 20
+	jellyfinPageSize  = 2000
+	jellyfinScanTime  = 10 * time.Minute
+	// JellyfinIndexInterval is how often the index of Jellyfin items is rebuilt.
+	JellyfinIndexInterval = 15 * time.Minute
 )
 
 var watchlistIMDbPattern = regexp.MustCompile(`\btt\d{7,12}\b`)
@@ -49,6 +56,15 @@ func (s *Service) JellyfinLink(ctx context.Context, id string) (string, error) {
 	return s.Store.JellyfinLink(ctx, "Movie", map[string]string{"Imdb": movie.Metadata.IMDbID})
 }
 
+// PlaybackItem returns the ID of the Jellyfin item that plays the movie.
+func (s *Service) PlaybackItem(ctx context.Context, id string) (string, error) {
+	movie, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return s.Store.JellyfinItem(ctx, "Movie", map[string]string{"Imdb": movie.Metadata.IMDbID})
+}
+
 // RefreshJellyfin asks Jellyfin for one library scan; it reports false when Jellyfin is not configured.
 func (s *Service) RefreshJellyfin(ctx context.Context) (bool, error) {
 	cfg, err := s.Store.Config(ctx)
@@ -65,6 +81,7 @@ func (s *Service) RefreshJellyfin(ctx context.Context) (bool, error) {
 }
 
 func jellyfinRefresh(ctx context.Context, cfg Config) error {
+	jellyfinScanAt.Store(time.Now().UnixNano())
 	return jellyfinRequest(ctx, cfg, http.MethodPost, "/Library/Refresh", nil, nil)
 }
 
@@ -72,33 +89,132 @@ func jellyfinCheck(ctx context.Context, cfg Config) error {
 	return jellyfinRequest(ctx, cfg, http.MethodGet, "/System/Info", nil, nil)
 }
 
-// JellyfinLink returns the public Jellyfin web page of the item ("Movie" or "Series") sharing a provider ID, or "" when Jellyfin is not connected, has no public address, or lacks it.
-func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs map[string]string) (string, error) {
+type jellyfinIndex struct {
+	mu     sync.Mutex
+	server string
+	at     time.Time
+	items  map[string]string
+}
+
+// jellyfinScanAt is when Constellarr last asked Jellyfin to scan, so lookups refresh the index while that scan may still add items.
+var jellyfinScanAt atomic.Int64
+
+func jellyfinConnected(cfg Config) bool {
+	return cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != ""
+}
+
+func jellyfinKey(scope, provider, id any) string {
+	return strings.ToLower(fmt.Sprintf("%v|%v|%v", scope, provider, strings.TrimSpace(fmt.Sprint(id))))
+}
+
+// RefreshJellyfinIndex rebuilds the index of Jellyfin items by provider ID; it does nothing while Jellyfin is not connected.
+func (s *Store) RefreshJellyfinIndex(ctx context.Context) error {
 	cfg, err := s.Config(ctx)
-	if errors.Is(err, ErrNotFound) || (err == nil && (cfg.JellyfinURL == "" || strings.TrimSpace(cfg.JellyfinAPIKey) == "" || jellyfinPublicBase(cfg) == "")) {
-		return "", nil
+	if errors.Is(err, ErrNotFound) || (err == nil && !jellyfinConnected(cfg)) {
+		return nil
 	} else if err != nil {
-		return "", err
+		return err
 	}
-	var page struct {
-		Items []struct {
-			ID          string            `json:"Id"`
-			ProviderIDs map[string]string `json:"ProviderIds"`
+	s.jellyfin.mu.Lock()
+	defer s.jellyfin.mu.Unlock()
+	return s.indexJellyfin(ctx, cfg)
+}
+
+func (s *Store) indexJellyfin(ctx context.Context, cfg Config) error {
+	items := map[string]string{}
+	for start := 0; ; start += jellyfinPageSize {
+		var page struct {
+			Items []struct {
+				ID                                             string `json:"Id"`
+				Type, SeriesID, LocationType                   string
+				ProviderIDs                                    map[string]string `json:"ProviderIds"`
+				ParentIndexNumber, IndexNumber, IndexNumberEnd *int
+			}
+			TotalRecordCount int
 		}
-	}
-	// Jellyfin ignores provider ID filters, so items are listed with their IDs and matched here.
-	query := url.Values{"Recursive": {"true"}, "IncludeItemTypes": {itemType}, "Fields": {"ProviderIds"}, "EnableImages": {"false"}, "EnableUserData": {"false"}}
-	if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Items", query, &page); err != nil {
-		return "", errors.New(sanitizeMessage(cfg, err.Error()))
-	}
-	for _, item := range page.Items {
-		for provider, id := range providerIDs {
-			if id != "" && item.ID != "" && strings.EqualFold(strings.TrimSpace(item.ProviderIDs[provider]), id) {
-				return jellyfinPage(jellyfinPublicBase(cfg), item.ID), nil
+		query := url.Values{"Recursive": {"true"}, "IncludeItemTypes": {"Movie,Series,Episode"}, "Fields": {"ProviderIds"}, "SortBy": {"DateCreated,SortName"},
+			"EnableImages": {"false"}, "EnableUserData": {"false"}, "StartIndex": {strconv.Itoa(start)}, "Limit": {strconv.Itoa(jellyfinPageSize)}}
+		if err := jellyfinRequest(ctx, cfg, http.MethodGet, "/Items", query, &page); err != nil {
+			return errors.New(sanitizeMessage(cfg, err.Error()))
+		}
+		for _, item := range page.Items {
+			if item.ID == "" || item.LocationType == "Virtual" {
+				continue
+			}
+			if item.Type != "Episode" {
+				for provider, id := range item.ProviderIDs {
+					if strings.TrimSpace(id) != "" {
+						items[jellyfinKey(item.Type, provider, id)] = item.ID
+					}
+				}
+			} else if item.SeriesID != "" && item.ParentIndexNumber != nil && item.IndexNumber != nil {
+				// A file holding several episodes plays for each of them.
+				first, last := *item.IndexNumber, *item.IndexNumber
+				if item.IndexNumberEnd != nil {
+					last = min(max(first, *item.IndexNumberEnd), first+20)
+				}
+				for number := first; number <= last; number++ {
+					items[jellyfinKey(item.SeriesID, *item.ParentIndexNumber, number)] = item.ID
+				}
 			}
 		}
+		if len(page.Items) < jellyfinPageSize || start+len(page.Items) >= page.TotalRecordCount {
+			break
+		}
 	}
-	return "", nil
+	s.jellyfin.items, s.jellyfin.server, s.jellyfin.at = items, cfg.JellyfinURL+"\n"+cfg.JellyfinAPIKey, time.Now()
+	return nil
+}
+
+// jellyfinLookup finds an item ("Movie" or "Series") by provider ID, or the episode of that series when season and number are given.
+func (s *Store) jellyfinLookup(ctx context.Context, itemType string, providerIDs map[string]string, episode ...int) (Config, string, error) {
+	cfg, err := s.Config(ctx)
+	if errors.Is(err, ErrNotFound) || (err == nil && !jellyfinConnected(cfg)) {
+		return Config{}, "", nil
+	} else if err != nil {
+		return Config{}, "", err
+	}
+	index := &s.jellyfin
+	index.mu.Lock()
+	defer index.mu.Unlock()
+	age, scanned := time.Since(index.at), time.Unix(0, jellyfinScanAt.Load()).Add(jellyfinScanTime)
+	if index.server != cfg.JellyfinURL+"\n"+cfg.JellyfinAPIKey || age > JellyfinIndexInterval || (index.at.Before(scanned) && age > time.Minute) {
+		if err := s.indexJellyfin(ctx, cfg); err != nil {
+			return Config{}, "", err
+		}
+	}
+	for provider, id := range providerIDs {
+		if found := index.items[jellyfinKey(itemType, provider, id)]; strings.TrimSpace(id) != "" && found != "" {
+			if len(episode) == 2 {
+				found = index.items[jellyfinKey(found, episode[0], episode[1])]
+			}
+			return cfg, found, nil
+		}
+	}
+	return cfg, "", nil
+}
+
+// JellyfinItem returns the ID of the Jellyfin item that plays a movie, a series, or with season and number one of its episodes.
+func (s *Store) JellyfinItem(ctx context.Context, itemType string, providerIDs map[string]string, episode ...int) (string, error) {
+	cfg, id, err := s.jellyfinLookup(ctx, itemType, providerIDs, episode...)
+	switch {
+	case err != nil:
+		return "", err
+	case !jellyfinConnected(cfg):
+		return "", fmt.Errorf("%w: connect Jellyfin in Settings → Connections", ErrConflict)
+	case id == "":
+		return "", fmt.Errorf("%w: Jellyfin does not have this title yet", ErrNotFound)
+	}
+	return id, nil
+}
+
+// JellyfinLink returns the public Jellyfin web page of the item ("Movie" or "Series") sharing a provider ID, or "" when Jellyfin is not connected, has no public address, or lacks it.
+func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs map[string]string) (string, error) {
+	cfg, id, err := s.jellyfinLookup(ctx, itemType, providerIDs)
+	if err != nil || id == "" || jellyfinPublicBase(cfg) == "" {
+		return "", err
+	}
+	return jellyfinPage(jellyfinPublicBase(cfg), id), nil
 }
 
 func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string, query url.Values, out any) error {

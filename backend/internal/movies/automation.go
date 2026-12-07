@@ -45,6 +45,18 @@ func (s *Service) Start(ctx context.Context) {
 				}
 			}
 		})
+		s.workers.Go(func() {
+			ticker := time.NewTicker(JellyfinIndexInterval)
+			defer ticker.Stop()
+			for {
+				_ = operations.TrackJob("jellyfin-items", func() error { return s.Store.RefreshJellyfinIndex(runCtx) })
+				select {
+				case <-runCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		})
 	})
 }
 

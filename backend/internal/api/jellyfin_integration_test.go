@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
@@ -18,19 +19,33 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 	ctx := context.Background()
 	pool, manager, movieService, _ := movieEnvironment(t, downloads.Config{})
 	key := "jellyfin-fixture-key"
+	var listings atomic.Int32
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
 		if r.URL.Path != "/Items" || r.Header.Get("X-Emby-Token") != key {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		// Same-named decoys prove matching uses provider IDs rather than titles.
-		items := map[string]string{
-			"Movie":  `[{"Name":"Fixture Movie","Id":"decoy-movie","ProviderIds":{"Imdb":"tt7654321"}},{"Name":"Renamed","Id":"movie-item","ProviderIds":{"Tmdb":"42","Imdb":"TT1234560"}}]`,
-			"Series": `[{"Name":"Fixture Series","Id":"decoy-series","ProviderIds":{"Tvdb":"73244"}},{"Name":"Other","Id":"series-item","ProviderIds":{"Imdb":"tt1234567"}}]`,
-		}[r.URL.Query().Get("IncludeItemTypes")]
-		fmt.Fprintf(w, `{"Items":%s,"TotalRecordCount":2}`, items)
+		listings.Add(1)
+		// Same-named decoys prove matching uses provider IDs rather than titles; the second page proves paging.
+		items := `[{"Name":"Fixture Movie","Id":"decoy-movie","Type":"Movie","ProviderIds":{"Imdb":"tt7654321"}},
+			{"Name":"Renamed","Id":"movie-item","Type":"Movie","ProviderIds":{"Tmdb":"42","Imdb":"TT1234560"}},
+			{"Name":"Fixture Series","Id":"decoy-series","Type":"Series","ProviderIds":{"Tvdb":"73244"}},
+			{"Name":"Other","Id":"series-item","Type":"Series","ProviderIds":{"Imdb":"tt1234567"}},
+			{"Name":"Missing","Id":"virtual-episode","Type":"Episode","SeriesId":"series-item","ParentIndexNumber":1,"IndexNumber":1,"LocationType":"Virtual"}` +
+			strings.Repeat(`,{"Id":""}`, 1995) + "]"
+		if query.Get("StartIndex") == "2000" {
+			items = `[{"Name":"Double","Id":"episode-item","Type":"Episode","SeriesId":"series-item","ParentIndexNumber":1,"IndexNumber":2,"IndexNumberEnd":3}]`
+		} else if query.Get("StartIndex") != "0" || query.Get("Limit") != "2000" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if query.Get("IncludeItemTypes") != "Movie,Series,Episode" || query.Get("Fields") != "ProviderIds" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprintf(w, `{"Items":%s,"TotalRecordCount":2001}`, items)
 	}))
-	defer jellyfin.Close()
 	service, err := tv.New(ctx, pool, manager, movieService.Store)
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +75,9 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 	if got := link("/api/v1/movies/"+movie, http.StatusOK); got != "" {
 		t.Fatalf("an unconnected Jellyfin must not offer a link, got %q", got)
 	}
+	if status, raw := request(t, handler, http.MethodGet, "/api/v1/movies/"+movie+"/playback", "", nil); status != http.StatusConflict || !strings.Contains(string(raw), "Connect Jellyfin") {
+		t.Fatalf("playback without Jellyfin must explain what is missing: %d %s", status, raw)
+	}
 	cfg, err := movieService.Store.Config(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +104,38 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 		t.Fatalf("a title Jellyfin lacks must not match by name, got %q", got)
 	}
 	link("/api/v1/movies/unknown", http.StatusNotFound)
+	playback := func(path string, wantStatus int) string {
+		t.Helper()
+		status, raw := request(t, handler, http.MethodGet, path+"/playback", "", nil)
+		var body struct{ ItemID, Error string }
+		if status != wantStatus || json.Unmarshal(raw, &body) != nil {
+			t.Fatalf("GET %s/playback: %d %s", path, status, raw)
+		}
+		return body.ItemID + body.Error
+	}
+	if got := playback("/api/v1/movies/"+movie, http.StatusOK); got != "movie-item" {
+		t.Fatalf("movie playback item = %q", got)
+	}
+	if got := playback("/api/v1/movies/"+missing, http.StatusNotFound); !strings.Contains(got, "Jellyfin does not have this title") {
+		t.Fatalf("a title Jellyfin lacks must explain itself, got %q", got)
+	}
+	episode := func(season, number int) string {
+		t.Helper()
+		status, raw := request(t, handler, http.MethodPost, "/api/v1/tv/"+series+"/episodes", fmt.Sprintf(`{"season":%d,"number":%d,"title":"Fixture"}`, season, number), nil)
+		var created struct{ ID string }
+		if status != http.StatusCreated || json.Unmarshal(raw, &created) != nil {
+			t.Fatalf("add episode: %d %s", status, raw)
+		}
+		return "/api/v1/tv/" + series + "/episodes/" + created.ID
+	}
+	if got := playback(episode(1, 3), http.StatusOK); got != "episode-item" {
+		t.Fatalf("the second episode of a double-episode file must play that file, got %q", got)
+	}
+	playback(episode(1, 1), http.StatusNotFound)
+	playback("/api/v1/tv/"+missing+"/episodes/unknown", http.StatusNotFound)
+	if got := listings.Load(); got != 2 {
+		t.Fatalf("lookups must share one paged index listing, got %d requests", got)
+	}
 	cfg.JellyfinAPIKey = "rejected-fixture-key"
 	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
