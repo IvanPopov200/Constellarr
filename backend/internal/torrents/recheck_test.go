@@ -97,6 +97,51 @@ func TestDropWaitsForAttach(t *testing.T) {
 	}
 }
 
+// TestPauseDuringAttachIsKept covers a pause that reaches a registered run before the attach reads the pending intents.
+func TestPauseDuringAttachIsKept(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	torrentBytes, _, _ := processingTorrent(t, map[string]string{"movie.mkv": "payload"})
+	job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Holding the intents lock parks the attach just after it registers the run, and the pause just before it reaches it.
+	service.intentsMu.Lock()
+	attached := make(chan struct{})
+	go func() {
+		defer close(attached)
+		service.startRun(ctx, job.ID)
+	}()
+	waitParked(t, "(*Service).pausedByIntent(", nil)
+	paused := make(chan error, 1)
+	go func() {
+		_, err := service.Pause(ctx, job.ID)
+		paused <- err
+	}()
+	waitParked(t, "(*Service).cancelledByIntent(", paused)
+	service.intentsMu.Unlock()
+	<-attached
+	if err := <-paused; err != nil {
+		t.Fatalf("cannot pause: %v", err)
+	}
+	run := service.run(job.ID)
+	if run == nil {
+		t.Fatal("the paused run was dropped")
+	}
+	run.mu.Lock()
+	kept := run.paused
+	run.mu.Unlock()
+	if current := loadJob(t, service, job.ID); !kept || current.Status != statusPaused {
+		t.Fatalf("the attach overwrote the pause: run paused %v, job %s", kept, current.Status)
+	}
+}
+
 // waitParked waits until a goroutine blocks on a mutex directly inside fn, or until done is ready.
 func waitParked(t *testing.T, fn string, done chan error) {
 	pattern := regexp.MustCompile(`\(\*Mutex\)\.Lock\(.*\)\n\t.*\n.*` + regexp.QuoteMeta(fn))

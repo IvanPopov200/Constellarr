@@ -301,21 +301,22 @@ func (s *Service) startRun(ctx context.Context, id string) {
 	s.runs[job.ID] = run
 	s.runsMu.Unlock()
 	// A pause, cancel or policy hold may have arrived while the torrent was being attached.
-	run.paused = s.pausedByIntent(job.ID)
-	run.cancelled = s.cancelledByIntent(job.ID)
+	paused, cancelled := s.pausedByIntent(job.ID), s.cancelledByIntent(job.ID)
 	if fresh, err := s.jobByID(ctx, s.pool, job.ID); err == nil {
-		switch fresh.Status {
-		case statusPaused:
-			run.paused = true
-		case statusCancelled:
-			run.cancelled = true
-		}
+		paused = paused || fresh.Status == statusPaused
+		cancelled = cancelled || fresh.Status == statusCancelled
 	}
-	if run.paused {
+	// Control calls can reach the registered run meanwhile, so their flags are merged rather than overwritten.
+	run.mu.Lock()
+	run.paused = run.paused || paused
+	run.cancelled = run.cancelled || cancelled
+	paused, cancelled = run.paused, run.cancelled
+	run.mu.Unlock()
+	if paused {
 		run.tor.DisallowDataDownload()
 		run.tor.DisallowDataUpload()
 	}
-	if run.cancelled {
+	if cancelled {
 		s.dropRun(run)
 		if s.cancelledByIntent(job.ID) {
 			s.persistCancelled(ctx, job.ID)
@@ -324,7 +325,7 @@ func (s *Service) startRun(ctx context.Context, id string) {
 	}
 	// A hold that started during the attach must not fetch metadata or data.
 	seeding := job.Status == statusSeeding
-	if !run.paused && !seeding && !s.policyAllowed() && !(infoKnown && tor.Complete().Bool()) {
+	if !paused && !seeding && !s.policyAllowed() && !(infoKnown && tor.Complete().Bool()) {
 		s.dropRun(run)
 		if err := s.setQueuedState(ctx, s.pool, job.ID, s.holdReason()); err != nil {
 			s.setEngineError(err.Error())
@@ -333,7 +334,7 @@ func (s *Service) startRun(ctx context.Context, id string) {
 	}
 	status := statusDownloading
 	switch {
-	case run.paused:
+	case paused:
 		status = statusPaused
 	case seeding:
 		status = statusSeeding
@@ -342,7 +343,7 @@ func (s *Service) startRun(ctx context.Context, id string) {
 	case directoryHasData(dir):
 		status = statusChecking
 	}
-	if run.paused {
+	if paused {
 		s.setRunStatus(ctx, run, statusPaused, "")
 	} else {
 		s.setEngineStatus(ctx, run, status, "")
