@@ -2,6 +2,7 @@ import { useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowLeftIcon, ArrowUpRightIcon, EllipsisIcon, PauseIcon, PlayIcon, Volume2Icon, VolumeXIcon } from 'lucide-react'
 import { cardAction, useExploreCards } from '@/components/explore-card'
+import { HeroArtwork } from '@/components/hero-artwork'
 import { Rail } from '@/components/home-rails'
 import { TMDBAttribution } from '@/components/tmdb-attribution'
 import { OpenInJellyfin } from '@/components/open-in-jellyfin'
@@ -10,7 +11,6 @@ import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { Menu } from '@/components/ui/menu'
 import { MetaRow } from '@/components/ui/page'
-import { thumbnailSrc } from '@/components/ui/poster'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { discoveryApi, useLive, type ExploreRow, type Permissions, type TitleView } from '@/lib/discovery-api'
@@ -127,26 +127,21 @@ export function TitlePage({
   return (
     <article className="flex flex-col gap-6">
       <header className="relative isolate -mx-4 overflow-hidden bg-black [container-type:size] max-sm:h-[min(78svh,560px)] sm:mx-0 sm:aspect-[16/8] sm:max-h-[75svh] sm:rounded-2xl lg:aspect-[21/9]">
-        {view?.backdrop ? (
-          <img src={view.backdrop} alt="" className="absolute inset-0 -z-10 size-full object-cover object-top" />
-        ) : (
-          metadata.poster && <img src={thumbnailSrc(metadata.poster, 48) ?? undefined} alt="" className="absolute inset-0 -z-10 size-full scale-110 object-cover opacity-50 blur-3xl" />
-        )}
-        {showTrailer && trailer && (
-          <iframe
-            ref={frame}
-            key={trailer.key}
-            title={`${title} trailer`}
-            tabIndex={-1}
-            aria-hidden="true"
-            src={youtube(trailer.key, `autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(trailer.key)}&controls=0&playsinline=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`)}
-            allow="autoplay; encrypted-media"
-            onLoad={() => window.setTimeout(() => setReady(true), 1500)}
-            className={cn('pointer-events-none absolute top-1/2 left-1/2 -z-10 h-[max(100cqh,56.25cqw)] w-[max(100cqw,177.78cqh)] -translate-1/2 scale-110 transition-opacity duration-1000', ready ? 'opacity-100' : 'opacity-0')}
-          />
-        )}
-        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-t from-black via-black/30 to-black/20 sm:bg-gradient-to-r sm:from-black/85 sm:via-black/35 sm:to-transparent" />
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 -z-10 h-1/3 bg-gradient-to-t from-black/80 to-transparent" />
+        <HeroArtwork backdrop={view?.backdrop} poster={metadata.poster}>
+          {showTrailer && trailer && (
+            <iframe
+              ref={frame}
+              key={trailer.key}
+              title={`${title} trailer`}
+              tabIndex={-1}
+              aria-hidden="true"
+              src={youtube(trailer.key, `autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(trailer.key)}&controls=0&playsinline=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`)}
+              allow="autoplay; encrypted-media"
+              onLoad={() => window.setTimeout(() => setReady(true), 1500)}
+              className={cn('pointer-events-none absolute top-1/2 left-1/2 -z-10 h-[max(100cqh,56.25cqw)] w-[max(100cqw,177.78cqh)] -translate-1/2 scale-110 transition-opacity duration-1000', ready ? 'opacity-100' : 'opacity-0')}
+            />
+          )}
+        </HeroArtwork>
         <nav aria-label="Breadcrumb" className="absolute top-3 left-3 flex items-center gap-2 sm:top-4 sm:left-4">
           <Button variant="ghost" size="sm" onClick={onBack} className="rounded-full bg-black/45 text-foreground backdrop-blur-sm hover:bg-black/65">
             <ArrowLeftIcon data-icon="inline-start" />

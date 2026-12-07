@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { InfoIcon, PlayIcon } from 'lucide-react'
+import { HeroArtwork } from '@/components/hero-artwork'
 import { libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { bestFile, movieStatus } from '@/components/movies-model'
 import { OpenInJellyfin } from '@/components/open-in-jellyfin'
@@ -8,7 +9,6 @@ import { Button } from '@/components/ui/button'
 import { ErrorNote } from '@/components/ui/feedback'
 import { PosterCard } from '@/components/ui/media'
 import { SectionHeader } from '@/components/ui/page'
-import { thumbnailSrc } from '@/components/ui/poster'
 import type { Status } from '@/components/ui/status'
 import { discoveryApi, useLive } from '@/lib/discovery-api'
 import type { JellyfinItem, JellyfinRows, Movie, Title } from '@/lib/movies-api'
@@ -86,13 +86,7 @@ function FeaturedTitle({ feature }: { feature: Feature }) {
   const facts = [metadata.year > 0 && String(metadata.year), ...(metadata.genres ?? []).filter(Boolean).slice(0, 2)].filter(Boolean)
   return (
     <section aria-label={`Featured: ${title}`} className="relative isolate -mx-4 overflow-hidden bg-black max-sm:h-[min(56svh,440px)] sm:mx-0 sm:aspect-[2/1] sm:max-h-[60svh] sm:rounded-2xl lg:aspect-[3/1]">
-      {view?.backdrop ? (
-        <img src={view.backdrop} alt="" className="absolute inset-0 -z-10 size-full object-cover object-top" />
-      ) : (
-        metadata.poster && <img src={thumbnailSrc(metadata.poster, 48) ?? undefined} alt="" className="absolute inset-0 -z-10 size-full scale-110 object-cover opacity-50 blur-3xl" />
-      )}
-      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-t from-black via-black/30 to-black/20 sm:bg-gradient-to-r sm:from-black/85 sm:via-black/35 sm:to-transparent" />
-      <div aria-hidden="true" className="absolute inset-x-0 bottom-0 -z-10 h-1/3 bg-gradient-to-t from-black/80 to-transparent" />
+      <HeroArtwork backdrop={view?.backdrop} poster={metadata.poster} />
       <div className="absolute inset-x-0 bottom-0 flex flex-col gap-3 p-4 sm:max-w-[min(40rem,70%)] sm:p-8">
         <p className="eyebrow text-foreground/70">{feature.owned ? 'New in your library' : 'Recently added'}</p>
         <h2 className="font-display text-[28px] leading-tight sm:text-[40px]">
