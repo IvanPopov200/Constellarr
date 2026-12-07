@@ -120,7 +120,7 @@ func (s *Store) JellyfinRows(ctx context.Context, user string) (JellyfinRows, er
 			fail(err)
 		}
 	}
-	base := jellyfinPublicBase(cfg)
+	base := JellyfinPublicBase(cfg)
 	convert := func(entries []jellyfinEntry, seriesIDs map[string]map[string]string) []JellyfinItem {
 		items := []JellyfinItem{}
 		for _, entry := range entries {
@@ -159,7 +159,7 @@ func providerID(ids map[string]string, provider string) string {
 }
 
 // Browser-facing links use only the configured public address, without credentials or a query that could carry a key.
-func jellyfinPublicBase(cfg Config) string {
+func JellyfinPublicBase(cfg Config) string {
 	parsed, err := url.Parse(strings.TrimSpace(cfg.JellyfinPublicURL))
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return ""

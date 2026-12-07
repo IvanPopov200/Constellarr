@@ -227,6 +227,7 @@ func (j jellyfin) logout(ctx context.Context, token string) bool {
 
 // keepSignInToken signs in again as the account's own device so its phones can play without Quick Connect; it skips accounts that already hold a token.
 func (s *Service) keepSignInToken(ctx context.Context, server jellyfin, user User, name, password string) {
+	defer s.playbackLock(user.ID)()
 	var held bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_jellyfin_tokens WHERE user_id = ?1 AND server = ?2)`, user.ID, server.url).Scan(&held); err != nil || held {
 		return
@@ -245,8 +246,7 @@ func (s *Service) keepSignInToken(ctx context.Context, server jellyfin, user Use
 	}
 }
 
-// keepJellyfinToken stores a token for the account only while it is active and linked to the Jellyfin user that received it.
-// Otherwise the token is queued for revocation, so a disable or unlink during issuance always wins.
+// keepJellyfinToken stores a token only while the account is active and linked to the Jellyfin user that received it, else queues it for revocation so a disable or unlink during issuance wins.
 func (s *Service) keepJellyfinToken(ctx context.Context, userID, jellyfinID, server, token string) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

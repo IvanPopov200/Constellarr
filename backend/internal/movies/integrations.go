@@ -259,10 +259,10 @@ func (s *Store) JellyfinItem(ctx context.Context, itemType string, providerIDs m
 // JellyfinLink returns the public Jellyfin web page of the item ("Movie" or "Series") sharing a provider ID, or "" when Jellyfin is not connected, has no public address, or lacks it.
 func (s *Store) JellyfinLink(ctx context.Context, itemType string, providerIDs map[string]string) (string, error) {
 	cfg, id, err := s.jellyfinLookup(ctx, itemType, providerIDs)
-	if err != nil || id == "" || jellyfinPublicBase(cfg) == "" {
+	if err != nil || id == "" || JellyfinPublicBase(cfg) == "" {
 		return "", err
 	}
-	return jellyfinPage(jellyfinPublicBase(cfg), id), nil
+	return jellyfinPage(JellyfinPublicBase(cfg), id), nil
 }
 
 func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string, query url.Values, out any) error {

@@ -129,7 +129,7 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	manager.SetTorrents(torrentSource{service: transfers})
 	access, err := auth.New(workersCtx, pool, auth.WithJellyfin(func(ctx context.Context) (string, string, string, error) {
 		cfg, err := movieLibrary.Store.Config(ctx)
-		return cfg.JellyfinURL, cfg.JellyfinAPIKey, cfg.JellyfinPublicURL, err
+		return cfg.JellyfinURL, cfg.JellyfinAPIKey, movies.JellyfinPublicBase(cfg), err
 	}))
 	if err != nil {
 		return false, err
