@@ -95,7 +95,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
   }, [rejecting])
 
   async function decide(kind: AddMode | 'approve' | 'reject') {
-    if (!request || !onApprove || (kind === 'reject' && !reason.trim())) return
+    if (!request || !onApprove || (kind === 'reject' && (!reason.trim() || request.status !== 'pending'))) return
     setBusy(kind)
     setActionError('')
     try {
@@ -156,6 +156,8 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
   const external = providerLink(request.mediaType, request.providerId)
   const canCancel = request.status === 'pending' && request.userId === currentUserId && permissions.requestsWrite
   const canDecide = canApprove && (request.status === 'pending' || request.status === 'approving')
+  // An open decline form closes once the request leaves pending, such as when another approver starts adding it.
+  const declining = rejecting && request.status === 'pending'
   const requester = displayName(request.userId, request.userName, currentUserId, 'Unknown user')
   const requesterInline = requester === 'You' ? 'you' : requester
   const choices = add?.(request)
@@ -167,7 +169,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
   const footer = canDecide && (
     <>
       {actionError && <p role="alert" className="mr-auto min-w-0 flex-1 basis-full text-[13px] text-destructive sm:basis-0">{actionError}</p>}
-      {rejecting ? (
+      {declining ? (
         <>
           <Button variant="ghost" disabled={busy !== ''} onClick={() => setRejecting(false)}>
             Back
@@ -281,7 +283,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
           </figure>
         )}
 
-        {canDecide && rejecting && (
+        {canDecide && declining && (
           <form
             onSubmit={(event) => {
               event.preventDefault()
@@ -294,7 +296,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
           </form>
         )}
 
-        {canDecide && !rejecting && (
+        {canDecide && !declining && (
           <section className="space-y-4">
             {!plain && (
               <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">

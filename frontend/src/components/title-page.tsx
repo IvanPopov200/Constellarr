@@ -95,8 +95,10 @@ export function TitlePage({
   const { user } = useAuth()
   // Without TMDB a library title still shows the caller's request, found by the library record's IMDb ID.
   const offline = Boolean(request && imdbId && !view && extras.error)
-  const own = useLive(`title-request-${kind}-${imdbId}-${offline}`, (signal) => (offline ? discoveryApi.listRequests(signal) : Promise.resolve(null)))
-  const mine = own.data?.requests?.find((item) => item.userId === user?.id && item.mediaType === kind && item.providerId === imdbId && item.status !== 'cancelled')
+  const own = useLive(`title-request-${kind}-${imdbId}-${offline}`, (signal) =>
+    offline && imdbId && user ? discoveryApi.listRequests(signal, { user: user.id, type: kind, provider: imdbId }) : Promise.resolve(null),
+  )
+  const mine = own.data?.requests?.find((item) => item.status !== 'cancelled')
   const fallback = offline && own.data && imdbId
     ? {
         permissions: own.data.permissions ?? noPermissions,
