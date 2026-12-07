@@ -572,16 +572,17 @@ func TestSeasonSearchLoadsItsCatalogue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	// The provider lists season 3 only after the series was added, so its earlier lookup missed.
-	env.catalog.load(3)
-	_, request := env.ask(testUserA, []int{3})
+	// The provider lists seasons 2 and 3 only after the series was refreshed, so their earlier lookups missed.
+	env.refresh()
+	env.catalog.load(2, 3)
+	_, request := env.ask(testUserA, []int{2, 3})
 	env.approveWith(request.ID, "all", "auto")
 	env.service.Close()
-	if got := env.catalog.searches(); len(got) == 0 || slices.ContainsFunc(got, func(season string) bool { return season != "3" }) {
-		t.Fatalf("indexer searches by season = %v; want season 3 only", got)
+	if got := env.catalog.searches(); !slices.Contains(got, "3") || slices.ContainsFunc(got, func(season string) bool { return season != "2" && season != "3" }) {
+		t.Fatalf("indexer searches by season = %v; want seasons 2 and 3 only", got)
 	}
-	if series := env.series(); *series.AutoDownload || !slices.Equal(env.monitoredSeasons(), []int{1, 3}) {
-		t.Fatalf("after approval: automatic %v, monitored %v; want manual downloads with seasons 1 and 3 monitored", *series.AutoDownload, env.monitoredSeasons())
+	if series := env.series(); *series.AutoDownload || series.Error != "" || !slices.Equal(env.monitoredSeasons(), []int{1, 2, 3}) {
+		t.Fatalf("after approval: automatic %v, error %q, monitored %v; want manual downloads with every season loaded and monitored", *series.AutoDownload, series.Error, env.monitoredSeasons())
 	}
 	acquisitions, err := env.tv.Store.Acquisitions(ctx)
 	if err != nil || !slices.ContainsFunc(acquisitions, func(acquisition tv.Acquisition) bool { return acquisition.SeriesID == added.ID }) {

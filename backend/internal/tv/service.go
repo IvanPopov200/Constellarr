@@ -237,20 +237,7 @@ func (s *Service) tvLoadSeasons(ctx context.Context, series Series, seasons []in
 	if err != nil {
 		return err
 	}
-	if s.tvmaze != nil {
-		_, err = s.tvLoadEpisodes(ctx, client, series, false)
-		return err
-	}
-	episodes, err := s.Store.Episodes(ctx, series.ID)
-	if err != nil {
-		return err
-	}
-	existing := tvEpisodeKeys(episodes)
-	for _, season := range seasons {
-		if marks[season].IsZero() {
-			err = errors.Join(err, s.tvFetchSeason(ctx, client, series, existing, season))
-		}
-	}
+	_, err = s.tvLoadEpisodes(ctx, client, series, false, seasons...)
 	return err
 }
 
@@ -721,8 +708,8 @@ func (s *Service) tvRefreshIdentity(ctx context.Context, client *metadata.Client
 	return saved, nil
 }
 
-// tvLoadEpisodes stores TVmaze's complete episode list, or OMDb seasons when TVmaze has no match for the IMDb ID.
-func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, series Series, initial bool) (Series, error) {
+// tvLoadEpisodes stores TVmaze's complete episode list, or OMDb seasons when TVmaze has no match: the given ones, else those due.
+func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, series Series, initial bool, seasons ...int) (Series, error) {
 	episodes, err := s.Store.Episodes(ctx, series.ID)
 	if err != nil {
 		return series, err
@@ -764,6 +751,9 @@ func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, s
 	}
 	if !initial {
 		due = tvDueSeasons(loaded, missed, total)
+	}
+	if len(seasons) > 0 {
+		due = slices.DeleteFunc(slices.Clone(seasons), func(season int) bool { return !loaded[season].IsZero() })
 	}
 	for _, season := range due {
 		if ctx.Err() != nil {
