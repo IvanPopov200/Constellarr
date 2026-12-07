@@ -26,7 +26,7 @@ const module = "github.com/IvanPopov200/Constellarr/backend/internal/"
 var responses = map[string][]string{
 	"api":            {"folderListing", "healthResponse", "onboarding", "settingsResponse", "source", "testResult"},
 	"auth":           {"AuditEntry", "JellyfinStatus", "Role", "Token", "User", "deviceAccess", "pairing", "playbackSession"},
-	"discovery":      {"AcceptResult", "AddOptions", "CalendarView", "Comment", "Detail", "Discover", "Explore", "ExploreRow", "ExploreSearch", "List", "MusicItem", "MusicRelease", "Recommendation", "RecommendationList", "Request", "TitleView"},
+	"discovery":      {"AcceptResult", "AddOptions", "CalendarView", "Comment", "Detail", "Discover", "Explore", "ExploreRow", "ExploreSearch", "List", "MusicItem", "MusicRelease", "Recommendation", "RecommendationInput", "RecommendationList", "Request", "TitleView"},
 	"discovery/ai":   {"Config", "TestResult"},
 	"downloads":      {"Indexer", "IndexerFailure", "Job", "Storage", "StorageSettings"},
 	"events":         {"TorrentFigures", "Transfer"},
@@ -45,7 +45,7 @@ var responses = map[string][]string{
 
 // requests names the bodies handlers only read and treat an absent field as not given, so every field is optional.
 var requests = map[string][]string{
-	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "ExploreInput", "MusicAddInput", "RecommendationInput", "RejectInput"},
+	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "ExploreInput", "MusicAddInput", "RejectInput"},
 	"migration":  {"Connection"},
 	"movies":     {"AddInput", "BulkInput", "ImportInput", "UpdateInput", "WatchlistInput"},
 	"music":      {"AddAlbumInput", "AddArtistInput", "AlbumMonitorInput", "ImportInput", "MonitorInput"},
@@ -53,6 +53,28 @@ var requests = map[string][]string{
 	"subtitles":  {"DownloadRequest", "ExtractRequest", "SyncRequest", "TranslateRequest"},
 	"torrents":   {"SettingsUpdate", "sourceBody"},
 	"tv":         {"AddInput", "BulkInput", "GrabInput", "ImportInput", "MonitorInput"},
+}
+
+// constants narrows string fields to the string constants their package declares under the given name prefixes.
+var constants = map[string][]string{
+	"DiscoveryCalendarEntry.mediaType":     {"discovery.Media"},
+	"DiscoveryCalendarSource.mediaType":    {"discovery.Media"},
+	"DiscoveryCandidate.mediaType":         {"discovery.Media"},
+	"DiscoveryCreateInput.mediaType":       {"discovery.Media"},
+	"DiscoveryDiscover.types":              {"discovery.Media"},
+	"DiscoveryDiscoverResult.mediaType":    {"discovery.Media"},
+	"DiscoveryExploreCard.mediaType":       {"discovery.MediaMovie", "discovery.MediaTV"},
+	"DiscoveryExploreCard.requestStatus":   {"discovery.Status"},
+	"DiscoveryExploreInput.mediaType":      {"discovery.MediaMovie", "discovery.MediaTV"},
+	"DiscoveryList.types":                  {"discovery.Media"},
+	"DiscoveryRecommendationList.types":    {"discovery.Media"},
+	"DiscoveryRequest.mediaType":           {"discovery.Media"},
+	"DiscoveryRequest.status":              {"discovery.Status"},
+	"DownloadsJob.status":                  {"downloads.status", "media.stage"},
+	"DownloadsLink.mediaType":              {"discovery.Media"},
+	"TransferpolicyConfig.outsideSchedule": {"transferpolicy.Outside"},
+	"TransferpolicyLimit.mode":             {"transferpolicy.Mode"},
+	"TransferpolicyWindow.action":          {"transferpolicy.Action"},
 }
 
 func main() {
@@ -83,7 +105,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	ts.ApplyMutations(enums(parser), nullSlices, shadowed, config.ExportTypes, config.SimplifyOptional, optionalRequests, config.InterfaceToType, exportNames)
+	ts.ApplyMutations(enums(parser), narrow(parser), nullSlices, shadowed, config.ExportTypes, config.SimplifyOptional, optionalRequests, config.InterfaceToType, exportNames)
 	out, err := ts.SerializeInOrder(func(nodes map[string]bindings.Node) []bindings.Node {
 		delete(nodes, "Contract")
 		// Sort by the exported name, so a capitalised view sits beside its package's other types.
@@ -201,6 +223,49 @@ func optionalRequests(ts *guts.Typescript) {
 			}
 		}
 	}
+}
+
+func narrow(parser *guts.GoParser) guts.MutationFunc {
+	return func(ts *guts.Typescript) {
+		for _, target := range slices.Sorted(maps.Keys(constants)) {
+			var values []bindings.ExpressionType
+			seen := map[string]bool{}
+			for _, ref := range constants[target] {
+				dir, prefix := ref[:strings.LastIndex(ref, ".")], ref[strings.LastIndex(ref, ".")+1:]
+				scope := parser.Pkgs[module+dir].Types.Scope()
+				for _, name := range scope.Names() {
+					if c, ok := scope.Lookup(name).(*types.Const); ok && strings.HasPrefix(name, prefix) && c.Val().Kind() == constant.String && !seen[c.Val().String()] {
+						seen[c.Val().String()] = true
+						values = append(values, &bindings.LiteralType{Value: constant.StringVal(c.Val())})
+					}
+				}
+			}
+			typeName, fieldName, _ := strings.Cut(target, ".")
+			node, _ := ts.Node(typeName)
+			iface, _ := node.(*bindings.Interface)
+			field := slices.IndexFunc(iface.Fields, func(f *bindings.PropertySignature) bool { return f.Name == fieldName })
+			if values == nil || field < 0 {
+				log.Fatalf("constants: %s matches no field or constants", target)
+			}
+			iface.Fields[field].Type = narrowString(iface.Fields[field].Type, bindings.Union(values...))
+		}
+	}
+}
+
+func narrowString(t bindings.ExpressionType, union bindings.ExpressionType) bindings.ExpressionType {
+	switch t := t.(type) {
+	case *bindings.ArrayType:
+		t.Node = narrowString(t.Node, union)
+	case *bindings.UnionType:
+		for i := range t.Types {
+			t.Types[i] = narrowString(t.Types[i], union)
+		}
+	case *bindings.LiteralKeyword:
+		if *t == bindings.KeywordString {
+			return union
+		}
+	}
+	return t
 }
 
 // nullSlices marks slices that are not omitempty as nullable, since encoding/json writes a nil slice as null.

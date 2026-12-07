@@ -233,7 +233,7 @@ export type DiscoveryApproveInput = {
 // From discovery/types.go
 export type DiscoveryCalendarEntry = {
     id: string;
-    mediaType: string;
+    mediaType: "movie" | "music" | "tv";
     source: string;
     title: string;
     subtitle: string;
@@ -257,7 +257,7 @@ export type DiscoveryCalendarEntry = {
 // From discovery/types.go
 export type DiscoveryCalendarSource = {
     id: string;
-    mediaType: string;
+    mediaType: "movie" | "music" | "tv";
     available: boolean;
 };
 
@@ -276,7 +276,7 @@ export type DiscoveryCalendarView = {
 // From discovery/types.go
 export type DiscoveryCandidate = {
     title: string;
-    mediaType: string;
+    mediaType: "movie" | "music" | "tv";
     year: number;
     reason: string;
     provider: string;
@@ -304,7 +304,7 @@ export type DiscoveryCommentInput = {
 
 // From discovery/types.go
 export type DiscoveryCreateInput = {
-    mediaType?: string;
+    mediaType?: "movie" | "music" | "tv";
     provider?: string;
     providerId?: string;
     title?: string;
@@ -338,12 +338,12 @@ export type DiscoveryDetail = {
 // From discovery/types.go
 export type DiscoveryDiscover = {
     results: DiscoveryDiscoverResult[] | null;
-    types: string[] | null;
+    types: ("movie" | "music" | "tv")[] | null;
 };
 
 // From discovery/types.go
 export type DiscoveryDiscoverResult = {
-    mediaType: string;
+    mediaType: "movie" | "music" | "tv";
     provider: string;
     providerId: string;
     title: string;
@@ -373,7 +373,7 @@ export type DiscoveryExplore = {
 
 // From discovery/explore.go
 export type DiscoveryExploreCard = {
-    mediaType: string;
+    mediaType: "movie" | "tv";
     tmdbId: number;
     imdbId?: string;
     title: string;
@@ -386,7 +386,7 @@ export type DiscoveryExploreCard = {
     libraryStatus?: string;
     progress?: number;
     requestId?: string;
-    requestStatus?: string;
+    requestStatus?: "approved" | "approving" | "available" | "cancelled" | "pending" | "rejected";
     /**
      * RequestNote is the reason a declined request gave, or why adding an approved one last failed.
      */
@@ -398,7 +398,7 @@ export type DiscoveryExploreCard = {
  * ExploreInput adds or requests a title; an add follows the library defaults unless it names a profile, folder, or monitoring.
  */
 export type DiscoveryExploreInput = {
-    mediaType?: string;
+    mediaType?: "movie" | "tv";
     tmdbId?: number;
     action?: string;
     profileId?: string;
@@ -429,7 +429,7 @@ export type DiscoveryExploreSearch = {
 // From discovery/types.go
 export type DiscoveryList = {
     requests: DiscoveryRequest[] | null;
-    types: string[] | null;
+    types: ("movie" | "music" | "tv")[] | null;
     canApprove: boolean;
     permissions: DiscoveryPermissions;
 };
@@ -499,17 +499,17 @@ export type DiscoveryRecommendation = {
 
 // From discovery/types.go
 export type DiscoveryRecommendationInput = {
-    mediaType?: string;
-    useHistory?: boolean;
-    titles?: string[] | null;
-    genres?: string[] | null;
-    count?: number;
+    mediaType: string;
+    useHistory: boolean;
+    titles: string[] | null;
+    genres: string[] | null;
+    count: number;
 };
 
 // From discovery/types.go
 export type DiscoveryRecommendationList = {
     recommendations: DiscoveryRecommendation[] | null;
-    types: string[] | null;
+    types: ("movie" | "music" | "tv")[] | null;
     canApprove: boolean;
     permissions: DiscoveryPermissions;
 };
@@ -524,13 +524,13 @@ export type DiscoveryRequest = {
     id: string;
     userId: string;
     userName: string;
-    mediaType: string;
+    mediaType: "movie" | "music" | "tv";
     provider: string;
     providerId: string;
     title: string;
     year: number;
     poster: string;
-    status: string;
+    status: "approved" | "approving" | "available" | "cancelled" | "pending" | "rejected";
     message: string;
     decisionNote: string;
     decidedBy: string;
@@ -628,7 +628,7 @@ export type DownloadsJob = {
     protocol: string;
     releaseId: string;
     title: string;
-    status: string;
+    status: "cancelled" | "completed" | "downloading" | "failed" | "paused" | "queued" | "extracting" | "repairing" | "verifying";
     pauseReason?: string;
     bytesDone: number;
     bytesTotal: number;
@@ -656,7 +656,7 @@ export type DownloadsJob = {
  * Link is the library item a job was grabbed for; Poster is a local artwork URL when one exists.
  */
 export type DownloadsLink = {
-    mediaType: string;
+    mediaType: "movie" | "music" | "tv";
     libraryId: string;
     title: string;
     artist?: string;
@@ -2807,7 +2807,7 @@ export type TransferpolicyConfig = {
     connectionMbps: number;
     limit: TransferpolicyLimit;
     scheduleEnabled: boolean;
-    outsideSchedule: string;
+    outsideSchedule: "normal" | "paused";
     windows: TransferpolicyWindow[] | null;
 };
 
@@ -2828,7 +2828,7 @@ export type TransferpolicyEffective = {
  * Limit caps transfer speed; kbps is KiB/s and percent is of the entered connection speed.
  */
 export type TransferpolicyLimit = {
-    mode: string;
+    mode: "kbps" | "percent" | "unlimited";
     value: number;
 };
 
@@ -2845,7 +2845,7 @@ export type TransferpolicyWindow = {
     days: number[] | null;
     start: string;
     end: string;
-    action: string;
+    action: "full" | "limited" | "paused";
     limit: TransferpolicyLimit;
 };
 

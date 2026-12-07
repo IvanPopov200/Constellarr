@@ -19,8 +19,8 @@ export type ServerInput = Types.UsenetServer
 export type SettingsUpdate = { indexers: IndexerInput[]; servers: ServerInput[]; revision: string }
 export type Release = Types.IndexerRelease
 export type OutputFile = Types.DownloadsOutputFile
-export type Job = Types.DownloadsJob & { status: JobStatus; link?: JobLink }
-export type JobLink = Types.DownloadsLink & { mediaType: 'movie' | 'tv' | 'music' }
+export type Job = Types.DownloadsJob
+export type JobLink = Types.DownloadsLink
 export type DownloadLimit = Types.TransferpolicyLimit
 export type DownloadWindow = Types.TransferpolicyWindow
 export type DownloadPolicyConfig = Types.TransferpolicyConfig
@@ -28,23 +28,14 @@ export type DownloadPolicySnapshot = Types.TransferpolicySnapshot
 export type DownloadStorageSettings = Types.DownloadsStorageSettings
 export type DownloadStorage = Types.DownloadsStorage
 
-export type JobStatus =
-  | 'queued'
-  | 'downloading'
-  | 'verifying'
-  | 'repairing'
-  | 'extracting'
-  | 'paused'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
+export type JobStatus = Job['status']
 
 // Every unfinished job comes back on each call; finished history arrives a page at a time, latest finished first, before the `before` job.
 export const downloadPage = 50
 
-export type DownloadLimitMode = 'unlimited' | 'kbps' | 'percent'
+export type DownloadLimitMode = DownloadLimit['mode']
 
-export type DownloadWindowAction = 'full' | 'limited' | 'paused'
+export type DownloadWindowAction = DownloadWindow['action']
 
 // Every 403 carries a code, such as session_required or permission_denied with the missing permission.
 export type ErrorBody = { error?: unknown; code?: unknown; permission?: unknown }

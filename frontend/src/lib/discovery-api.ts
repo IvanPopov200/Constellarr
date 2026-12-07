@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useState } from 'react'
+import type * as Types from '@api/types'
 import { errorMessage, request } from '@/lib/api'
-import { moviesApi, type MovieProfile, type RootFolder, type Title } from '@/lib/movies-api'
+import { moviesApi, type MovieProfile, type RootFolder } from '@/lib/movies-api'
 import { tvApi } from '@/lib/tv-api'
 import type { Status } from '@/components/ui/status'
 
@@ -8,199 +9,28 @@ const basePath = '/api/v1'
 
 export type MediaType = 'movie' | 'tv' | 'music'
 
-export type Permissions = { approve: boolean; requestsWrite: boolean; libraryWrite: boolean }
-
+export type Permissions = Types.DiscoveryPermissions
 export type RequestStatus = 'pending' | 'approving' | 'approved' | 'rejected' | 'cancelled' | 'available'
-
-export type Delivery = {
-  phase: string
-  available: boolean
-  progress?: number
-  done?: number
-  total?: number
-  jobId?: string
-  message?: string
-  attempts?: number
-}
-
-export type MediaRequest = {
-  id: string
-  userId: string
-  userName: string
-  mediaType: MediaType
-  provider: string
-  providerId: string
-  title: string
-  year: number
-  poster: string
-  status: RequestStatus
-  message: string
-  decisionNote: string
-  decidedBy: string
-  decidedByName: string
-  decidedAt: string | null
-  libraryId: string
-  delivery: Delivery
-  createdAt: string
-  updatedAt: string
-}
-
-export type RequestEvent = {
-  id: number
-  requestId: string
-  actor: string
-  actorName: string
-  action: string
-  fromStatus: string
-  toStatus: string
-  message: string
-  createdAt: string
-}
-
-export type RequestComment = {
-  id: number
-  requestId: string
-  userId: string
-  userName: string
-  body: string
-  createdAt: string
-}
-
-export type RequestList = {
-  requests: MediaRequest[] | null
-  types: MediaType[] | null
-  canApprove: boolean
-  permissions: Permissions | null
-}
-
-export type RequestDetail = {
-  request: MediaRequest
-  comments: RequestComment[] | null
-  events: RequestEvent[] | null
-  canApprove: boolean
-  permissions: Permissions | null
-}
-
-export type CreateRequestInput = {
-  mediaType: MediaType
-  providerId: string
-  title: string
-  year: number
-  poster?: string
-  message?: string
-}
-
-export type DiscoverResult = { mediaType: MediaType; provider: string; providerId: string; title: string; year: number; poster: string }
-
-export type ApproveInput = {
-  profileId?: string
-  rootId?: string
-  monitored?: boolean
-  monitorMode?: string
-  note?: string
-  search?: 'auto' | 'manual'
-}
-
-export type CalendarSourceKind = { id: string; mediaType: MediaType; available: boolean }
-
-export type CalendarEntry = {
-  id: string
-  mediaType: MediaType
-  source: string
-  title: string
-  subtitle: string
-  date: string
-  year: number
-  poster: string
-  libraryId: string
-  status: string
-  imdbId?: string
-  season?: number
-  episode?: number
-  artist?: string
-  episodeId?: string
-  airsAt?: string
-  error?: string
-}
-
-export type CalendarView = {
-  entries: CalendarEntry[] | null
-  sources: CalendarSourceKind[] | null
-  from: string
-  to: string
-  truncated?: boolean
-}
-
-export type AISettingsView = {
-  baseURL: string
-  apiKey?: string
-  model: string
-  maxTokens: number
-  temperature: number
-  apiKeyConfigured: boolean
-}
-
-export type AITestResult = { ok: boolean; error?: string; models?: string[] }
-
-export type RecommendationCandidate = {
-  title: string
-  mediaType: MediaType
-  year: number
-  reason: string
-  provider: string
-  providerId: string
-  poster: string
-  verified: boolean
-  verification: string
-  accepted: boolean
-}
-
-export type Recommendation = {
-  id: string
-  userId: string
-  model: string
-  mediaType: string
-  input: { mediaType: string; useHistory: boolean; titles: string[] | null; genres: string[] | null; count: number }
-  candidates: RecommendationCandidate[] | null
-  warnings: string[] | null
-  acceptedAt: string | null
-  acceptedAction: string
-  acceptedId: string
-  createdAt: string
-}
-
-export type RecommendationList = {
-  recommendations: Recommendation[] | null
-  types: MediaType[] | null
-  canApprove: boolean
-  permissions: Permissions | null
-}
-
-export type RecommendationInput = {
-  mediaType: string
-  useHistory: boolean
-  titles: string[]
-  genres: string[]
-  count: number
-}
-
-export type AcceptInput = {
-  candidate: number
-  action: 'request' | 'add'
-  message?: string
-  profileId?: string
-  rootId?: string
-  monitored?: boolean
-  monitorMode?: string
-}
-
-export type AcceptResult = {
-  action: string
-  request?: MediaRequest
-  libraryId?: string
-  recommendation: Recommendation
-}
-
+export type Delivery = Types.DiscoveryDelivery
+export type MediaRequest = Types.DiscoveryRequest
+export type RequestEvent = Types.DiscoveryEvent
+export type RequestComment = Types.DiscoveryComment
+export type RequestList = Types.DiscoveryList
+export type RequestDetail = Types.DiscoveryDetail
+export type CreateRequestInput = Types.DiscoveryCreateInput
+export type DiscoverResult = Types.DiscoveryDiscoverResult
+export type ApproveInput = Types.DiscoveryApproveInput
+export type CalendarSourceKind = Types.DiscoveryCalendarSource
+export type CalendarEntry = Types.DiscoveryCalendarEntry
+export type CalendarView = Types.DiscoveryCalendarView
+export type AISettingsView = Types.AiConfig
+export type AITestResult = Types.AiTestResult
+export type RecommendationCandidate = Types.DiscoveryCandidate
+export type Recommendation = Types.DiscoveryRecommendation
+export type RecommendationList = Types.DiscoveryRecommendationList
+export type RecommendationInput = Types.DiscoveryRecommendationInput
+export type AcceptInput = Types.DiscoveryAcceptInput
+export type AcceptResult = Types.DiscoveryAcceptResult
 export type CalendarQuery = {
   from?: string
   to?: string
@@ -249,7 +79,7 @@ export const discoveryApi = {
     })),
   createRequest: (input: CreateRequestInput) => request<MediaRequest>('/requests', { method: 'POST', body: input }),
   discover: (mediaType: MediaType, query: string, signal?: AbortSignal) =>
-    request<{ results: DiscoverResult[] | null }>(`/requests/discover?type=${encodeURIComponent(mediaType)}&q=${encodeURIComponent(query)}`, { signal }),
+    request<Types.DiscoveryDiscover>(`/requests/discover?type=${encodeURIComponent(mediaType)}&q=${encodeURIComponent(query)}`, { signal }),
   cancelRequest: (id: string) =>
     request<MediaRequest>(`/requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
   approveRequest: (id: string, input: ApproveInput) =>
@@ -293,60 +123,15 @@ export const discoveryApi = {
     request<AcceptResult>(`/recommendations/${encodeURIComponent(id)}/accept`, { method: 'POST', body: input }),
 }
 
-// Approvers pick a profile and root from the movie and TV configuration, which stay owned by those pages.
-export type ExploreCard = {
-  mediaType: 'movie' | 'tv'
-  tmdbId: number
-  imdbId?: string
-  title: string
-  year?: number
-  overview: string
-  poster: string
-  backdrop: string
-  rating: number
-  libraryId?: string
-  libraryStatus?: string
-  progress?: number
-  requestId?: string
-  requestStatus?: RequestStatus
-  requestNote?: string
-}
-
-export type ExploreRow = { id: string; title: string; cards: ExploreCard[] }
-
+export type ExploreCard = Types.DiscoveryExploreCard
+export type ExploreRow = Types.DiscoveryExploreRow
 // Adds follow the library defaults unless they name a profile, folder, or monitoring; manual adds leave the release to the caller.
-export type ExploreAcquireInput = {
-  mediaType: 'movie' | 'tv'
-  tmdbId: number
-  action: 'add' | 'request'
-  profileId?: string
-  rootId?: string
-  monitored?: boolean
-  monitorMode?: string
-  search?: 'auto' | 'manual'
-}
-
+export type ExploreAcquireInput = Types.DiscoveryExploreInput
 // TMDB extras for a title page; its related-title rows load separately, and rows TMDB could not fill are absent.
-// metadata and card describe the title itself for Explore title pages, which have no library entry.
-export type TitleView = {
-  tmdbId: number
-  metadata: Title
-  card: ExploreCard
-  tagline: string
-  logo: string
-  backdrop: string
-  studio: string
-  keywords: string[]
-  trailers: { key: string; name: string; type: string }[]
-  people: { id: number; name: string; role: string; photo: string }[]
-  seasons: { number: number; name: string }[]
-  permissions: Permissions
-}
-
-export type Explore = { rows: ExploreRow[]; region: string; permissions: Permissions }
-
-export type AddOptions = { profiles: Pick<MovieProfile, 'id' | 'name'>[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }
-
+export type TitleView = Types.DiscoveryTitleView
+export type Explore = Types.DiscoveryExplore
+export type AddOptions = Types.DiscoveryAddOptions
+// Approvers pick a profile and root from the movie and TV configuration, which stay owned by those pages.
 export type ApproverOptions = { profiles: MovieProfile[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }
 
 export async function approverOptions(signal?: AbortSignal): Promise<ApproverOptions> {

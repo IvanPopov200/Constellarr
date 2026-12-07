@@ -74,7 +74,7 @@ export function ExplorePage() {
   }, [showing, ready])
   const permissions = live.data?.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false }
   const replaceCard = (updated: ExploreCard) =>
-    live.update((view) => ({ ...view, rows: view.rows.map((row) => ({ ...row, cards: row.cards.map((item) => (cardKey(item) === cardKey(updated) ? updated : item)) })) }))
+    live.update((view) => ({ ...view, rows: (view.rows ?? []).map((row) => ({ ...row, cards: (row.cards ?? []).map((item) => (cardKey(item) === cardKey(updated) ? updated : item)) })) }))
   const cards = useExploreCards(permissions, replaceCard)
 
   let content
@@ -98,12 +98,12 @@ export function ExplorePage() {
         <RailSkeleton />
       </Rail>
     ))
-  } else if (live.data?.rows.length === 0) {
+  } else if (live.data && !live.data.rows?.length) {
     content = <EmptyState compact title="Nothing to explore yet" description="TMDB returned no titles. Try again later." />
   } else {
-    content = live.data?.rows.map((row) => (
-      <Rail key={row.id} title={row.title} count={row.cards.length}>
-        {row.cards.map(cards.tile)}
+    content = live.data?.rows?.map((row) => (
+      <Rail key={row.id} title={row.title} count={row.cards?.length ?? 0}>
+        {row.cards?.map(cards.tile)}
       </Rail>
     ))
   }

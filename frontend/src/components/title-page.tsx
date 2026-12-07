@@ -118,11 +118,11 @@ export function TitlePage({
   const related = useLive(`title-rows-${kind}-${tmdbId}`, (signal) => (tmdbId ? discoveryApi.titleRows(kind, tmdbId, signal) : Promise.resolve([])))
   const rows = (!related.stale && related.data) || []
   const cards = useExploreCards(permissions, (updated) => {
-    related.update((current) => current.map((row) => ({ ...row, cards: row.cards.map((card) => (card.mediaType === updated.mediaType && card.tmdbId === updated.tmdbId ? updated : card)) })))
+    related.update((current) => current.map((row) => ({ ...row, cards: (row.cards ?? []).map((card) => (card.mediaType === updated.mediaType && card.tmdbId === updated.tmdbId ? updated : card)) })))
     window.dispatchEvent(new Event(updated.mediaType === 'movie' ? 'movies-changed' : 'tv-changed'))
   })
   const still = useStillHero()
-  const trailer = view?.trailers[0]
+  const trailer = view?.trailers?.[0]
   const [playing, setPlaying] = useState(true)
   const [muted, setMuted] = useState(true)
   const [ready, setReady] = useState(false)
@@ -135,7 +135,7 @@ export function TitlePage({
   const addAll = async (row: ExploreRow) => {
     setAddingAll(true)
     let added = 0
-    for (const card of row.cards.filter((item) => cardAction(item, permissions) === 'add')) {
+    for (const card of (row.cards ?? []).filter((item) => cardAction(item, permissions) === 'add')) {
       if (await cards.acquire(card, 'add', true)) added += 1
     }
     setAddingAll(false)
@@ -269,9 +269,9 @@ export function TitlePage({
               </div>
             )}
             {metadata.plot && <p className="max-w-3xl text-[15px] leading-relaxed text-foreground/90">{metadata.plot}</p>}
-            {(view?.keywords.length ?? 0) > 0 && (
+            {(view?.keywords?.length ?? 0) > 0 && (
               <ul aria-label="Keywords" className="flex flex-wrap gap-1.5">
-                {view?.keywords.slice(0, 12).map((keyword) => (
+                {view?.keywords?.slice(0, 12).map((keyword) => (
                   <li key={keyword} className="rounded-full border border-border px-2.5 py-0.5 text-[12px] text-muted-foreground">{keyword}</li>
                 ))}
               </ul>
@@ -285,7 +285,7 @@ export function TitlePage({
           </dl>
         </section>
 
-        {view && view.trailers.length > 0 && (
+        {view?.trailers?.length ? (
           <Rail title="Trailers" count={view.trailers.length}>
             {view.trailers.map((video) => (
               <button key={video.key} type="button" onClick={() => setWatching(video)} className="group w-60 shrink-0 snap-start rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-72">
@@ -298,9 +298,9 @@ export function TitlePage({
               </button>
             ))}
           </Rail>
-        )}
+        ) : null}
 
-        {view && view.people.length > 0 && (
+        {view?.people?.length ? (
           <Rail title="Cast and crew" count={view.people.length}>
             {view.people.map((person) => (
               <a key={`${person.id}-${person.role}`} href={`https://www.themoviedb.org/person/${person.id}`} target="_blank" rel="noreferrer" className="w-24 shrink-0 snap-start rounded-lg text-center outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-28">
@@ -310,23 +310,23 @@ export function TitlePage({
               </a>
             ))}
           </Rail>
-        )}
+        ) : null}
 
         {rows.map((row) => (
           <Rail
             key={row.id}
             title={row.title}
-            count={row.cards.length}
+            count={row.cards?.length ?? 0}
             action={
               row.id === 'collection' &&
-              row.cards.some((card) => cardAction(card, permissions) === 'add') && (
+              row.cards?.some((card) => cardAction(card, permissions) === 'add') && (
                 <Button variant="outline" size="sm" busy={addingAll} disabled={cards.busy !== ''} onClick={() => void addAll(row)}>
                   Add all
                 </Button>
               )
             }
           >
-            {row.cards.map(cards.tile)}
+            {row.cards?.map(cards.tile)}
           </Rail>
         ))}
         {view && <TMDBAttribution className="border-t border-border pt-6" />}
