@@ -1299,7 +1299,8 @@ func (s *Service) grab(ctx context.Context, albumID, releaseID string, known *Re
 			return err
 		}
 		// The download is committed now, so its retry and library link must outlive a client that went away.
-		ctx = context.WithoutCancel(ctx)
+		ctx, cancel := downloads.AfterCommit(ctx)
+		defer cancel()
 		if job.Status == "failed" || job.Status == "cancelled" {
 			if job.Status == "failed" && !override {
 				return fmt.Errorf("%w: the download failed before; retry it with override", ErrConflict)

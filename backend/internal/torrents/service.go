@@ -19,6 +19,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 )
@@ -354,7 +355,9 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Job, error) {
 	}
 	if !s.policyAllowed() {
 		reason := s.holdReason()
-		if err := s.setQueuedReason(ctx, s.pool, created.ID, reason); err != nil {
+		committed, cancel := downloads.AfterCommit(ctx)
+		defer cancel()
+		if err := s.setQueuedReason(committed, s.pool, created.ID, reason); err != nil {
 			s.setEngineError(err.Error())
 		} else {
 			created.Error = reason

@@ -14,11 +14,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -560,5 +562,62 @@ func TestTorznabRSSFeedsMovieAutomation(t *testing.T) {
 	movie, err = pipeline.library.Get(ctx, movie.ID)
 	if err != nil || movie.JobProtocol != "torrent" || movie.JobID != acquisitions[0].JobID {
 		t.Fatalf("missing torrent queue link: %s %s (%v)", movie.JobProtocol, movie.JobID, err)
+	}
+}
+
+// leaveAtCommit reads as cancelled once a torrent is recorded, like a client that leaves right as its grab commits one.
+type leaveAtCommit struct {
+	context.Context
+	committed *events.Client
+	once      sync.Once
+	done      chan struct{}
+}
+
+func (c *leaveAtCommit) Done() <-chan struct{} {
+	for {
+		select {
+		case event := <-c.committed.Events:
+			if item, ok := event.Data.(events.Item); ok && event.Topic == events.Torrents && item.ID != "" {
+				c.once.Do(func() { close(c.done) })
+			}
+		default:
+			return c.done
+		}
+	}
+}
+
+func (c *leaveAtCommit) Err() error {
+	select {
+	case <-c.Done():
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+func TestTorrentGrabReachesTheSharedQueueWhenTheClientLeavesAtTheTorrentCommit(t *testing.T) {
+	pipeline := newTorrentPipeline(t)
+	payload := make([]byte, 16<<10)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	torrentBytes, _ := fileTorrent(t, t.TempDir(), "left.mkv", payload)
+	fixture := newIndexerFixture(t)
+	fixture.add("left", "Left Film", torrentBytes, payload)
+	pipeline.addIndexer(t, fixture.server.URL+"/api")
+	releases, err := pipeline.manager.SearchTorrents(context.Background(), "Left Film")
+	if err != nil || len(releases) == 0 {
+		t.Fatalf("torrent search = %+v (%v)", releases, err)
+	}
+	committed := events.Subscribe()
+	t.Cleanup(committed.Close)
+	ctx := &leaveAtCommit{Context: context.Background(), committed: committed, done: make(chan struct{})}
+	job, err := pipeline.manager.Add(ctx, releases[0].ID, releases[0].Title)
+	if err != nil || ctx.Err() == nil {
+		t.Fatalf("grab whose client left at the torrent commit = %+v, %v (client gone: %v); want the queued torrent", job, err, ctx.Err())
+	}
+	var shared int
+	if err := pipeline.pool.QueryRow(context.Background(), `SELECT count(*) FROM downloads WHERE id = ?1 AND protocol = 'torrent'`, job.ID).Scan(&shared); err != nil || shared != 1 {
+		t.Fatalf("shared download rows for the torrent = %d, %v; want 1", shared, err)
 	}
 }

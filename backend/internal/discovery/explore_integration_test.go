@@ -2,6 +2,7 @@ package discovery_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -254,6 +255,38 @@ func TestConcurrentColdExploreSearchesMarkEveryResultWithinTMDBLimits(t *testing
 	}
 	if len(found) != 3 || found["one"].Cards[0].LibraryID != movie.ID {
 		t.Fatalf("searches %+v; want the library movie marked in the first", found)
+	}
+}
+
+func TestExploreSearchJoiningASlowLookupStopsAtItsOwnDeadline(t *testing.T) {
+	fixture := newOMDbFixture(t)
+	env := newEnvironment(t, envOptions{metadata: fixture, withActor: true})
+	asked := make(chan struct{}, 1)
+	fixture.mu.Lock()
+	fixture.tmdb = func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/search/movie") {
+			_, _ = w.Write([]byte(`{"page":1,"results":[{"id":4242,"title":"Slow Title","release_date":"2020-01-01"}]}`))
+			return
+		}
+		asked <- struct{}{}
+		time.Sleep(600 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"id":4242,"imdb_id":"tt0004242"}`))
+	}
+	fixture.mu.Unlock()
+	first := make(chan discovery.ExploreSearch)
+	go func() {
+		result, _ := env.service.Search(context.Background(), testUserA, "movie", "slow")
+		first <- result
+	}()
+	<-asked
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if _, err := env.service.Search(ctx, testUserA, "movie", "slow"); time.Since(started) > 400*time.Millisecond {
+		t.Fatalf("search sharing a slow lookup answered after %v (err %v); want it back near its 150 ms deadline", time.Since(started), err)
+	}
+	if result := <-first; len(result.Cards) != 1 || result.Cards[0].IMDbID != "tt0004242" {
+		t.Fatalf("search that led the lookup = %+v; want the resolved title", result)
 	}
 }
 

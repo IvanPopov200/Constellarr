@@ -59,6 +59,11 @@ func SearchAndGrab(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, SearchAndGrabTimeout)
 }
 
+// AfterCommit returns the context for work that must follow a committed download, such as its library link, even after the client has gone away; the bound keeps that work from holding up shutdown.
+func AfterCommit(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
 // coordinatorLock names the per-database lock that lets one manager at a time run the Usenet queue.
 const coordinatorLock = "downloads-coordinator"
 
@@ -265,14 +270,14 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 		if err != nil {
 			return Job{}, err
 		}
-		return m.saveTorrent(context.WithoutCancel(ctx), job, releaseID)
+		committed, cancel := AfterCommit(ctx)
+		defer cancel()
+		return m.saveTorrent(committed, job, releaseID)
 	}
 	nzb, err := m.fetchNZB(ctx, releaseID)
 	if err != nil {
 		return Job{}, err
 	}
-	// Once the NZB is in hand the job is recorded even if the caller went away, so its grab can still link it.
-	ctx = context.WithoutCancel(ctx)
 	job, err := m.insertJob(ctx, m.pool, rand.Text(), releaseID, title, nzb)
 	if errors.Is(err, ErrConflict) {
 		return m.jobByRelease(ctx, m.pool, releaseID)

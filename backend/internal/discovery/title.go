@@ -269,7 +269,7 @@ var identityCalls singleflight.Group
 
 // lookupIMDb resolves a title's IMDb ID, waiting out TMDB rate limits until ctx ends, and returns "" when it cannot.
 func lookupIMDb(ctx context.Context, client *metadata.TMDB, mediaType string, id int) string {
-	imdbID, _, _ := identityCalls.Do(mediaType+"/"+strconv.Itoa(id), func() (any, error) {
+	shared := identityCalls.DoChan(mediaType+"/"+strconv.Itoa(id), func() (any, error) {
 		select {
 		case identityLookups <- struct{}{}:
 			defer func() { <-identityLookups }()
@@ -289,7 +289,13 @@ func lookupIMDb(ctx context.Context, client *metadata.TMDB, mediaType string, id
 			}
 		}
 	})
-	return imdbID.(string)
+	// A search that joined another's lookup still stops at its own deadline.
+	select {
+	case result := <-shared:
+		return result.Val.(string)
+	case <-ctx.Done():
+		return ""
+	}
 }
 
 // ExploreSearch is a TMDB title search, marked with library and request state like Explore rows.

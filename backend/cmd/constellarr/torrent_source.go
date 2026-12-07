@@ -52,7 +52,10 @@ func (s torrentSource) Add(ctx context.Context, releaseID, title string) (downlo
 	if err != nil {
 		return downloads.Job{}, torrentError(err)
 	}
-	return s.Get(ctx, job.ID)
+	// The torrent is committed, so reading it back for the shared queue must finish even if the client went away.
+	committed, cancel := downloads.AfterCommit(ctx)
+	defer cancel()
+	return s.Get(committed, job.ID)
 }
 
 func (s torrentSource) Get(ctx context.Context, id string) (downloads.Job, error) {
