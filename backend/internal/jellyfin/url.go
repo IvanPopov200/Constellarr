@@ -98,37 +98,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if tr, ok := base.(*http.Transport); ok {
 		return t.privateTransport(tr).RoundTrip(req)
 	}
-	if err := t.verifyPrivateHost(req.Context(), req.URL.Hostname()); err != nil {
-		return nil, err
-	}
-	return base.RoundTrip(req)
-}
-
-func (t *Transport) verifyPrivateHost(ctx context.Context, host string) error {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if !isPrivateAddr(ip) {
-			return ErrCleartext
-		}
-		return nil
-	}
-	lookup := t.LookupIP
-	if lookup == nil {
-		lookup = net.DefaultResolver.LookupNetIP
-	}
-	ips, err := lookup(ctx, "ip", host)
-	if err != nil {
-		return err
-	}
-	if len(ips) == 0 {
-		return ErrCleartext
-	}
-	// A custom RoundTripper dials on its own, so every resolved address must stay private.
-	for _, ip := range ips {
-		if !isPrivateAddr(ip) {
-			return ErrCleartext
-		}
-	}
-	return nil
+	// Plain HTTP requires *http.Transport so Proxy is disabled and every dial is pinned to a verified private IP.
+	return nil, ErrCleartext
 }
 
 func (t *Transport) privateTransport(base *http.Transport) *http.Transport {

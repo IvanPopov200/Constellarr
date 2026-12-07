@@ -3,8 +3,10 @@ package auth_test
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
+	"net"
 	"net/http"
-	"net/url"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -339,16 +341,10 @@ func TestRevocationNeverHoldsUpShutdown(t *testing.T) {
 	}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 	fake := newFakeJellyfin(t)
-	fakeURL, err := url.Parse(fake.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fakeTLS := httptest.NewTLSServer(fake.Config.Handler)
+	t.Cleanup(fakeTLS.Close)
 	var serverAddr, publicAddr atomic.Value
 	serverAddr.Store(fake.URL)
 	publicAddr.Store(fake.URL)
@@ -356,16 +352,20 @@ func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 	base := http.DefaultTransport
 	var outboundCalls atomic.Int32
 	var reroute atomic.Bool
-	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	dialer := &net.Dialer{}
+	tr := base.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		outboundCalls.Add(1)
 		if reroute.Load() {
-			cloned := r.Clone(r.Context())
-			cloned.URL.Scheme = fakeURL.Scheme
-			cloned.URL.Host = fakeURL.Host
-			return base.RoundTrip(cloned)
+			if _, port, _ := net.SplitHostPort(addr); port == "8920" {
+				return dialer.DialContext(ctx, network, fakeTLS.Listener.Addr().String())
+			}
+			return dialer.DialContext(ctx, network, fake.Listener.Addr().String())
 		}
-		return base.RoundTrip(r)
-	})
+		return dialer.DialContext(ctx, network, addr)
+	}
+	http.DefaultTransport = tr
 	t.Cleanup(func() { http.DefaultTransport = base })
 
 	e, admin, _, phone := playbackEnv(t, auth.WithJellyfin(func(context.Context) (string, string, string, error) {

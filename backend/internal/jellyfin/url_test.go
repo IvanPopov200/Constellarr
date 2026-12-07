@@ -247,7 +247,7 @@ type stubRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestTransportCustomRoundTripperRefusesPublicResolution(t *testing.T) {
+func TestTransportRefusesCustomRoundTripperOnPlainHTTP(t *testing.T) {
 	var hits atomic.Int32
 	client := &http.Client{
 		Transport: &Transport{
@@ -255,16 +255,26 @@ func TestTransportCustomRoundTripperRefusesPublicResolution(t *testing.T) {
 				hits.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 			}),
-			LookupIP: func(context.Context, string, string) ([]netip.Addr, error) {
-				return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.10")}, nil
-			},
 		},
 	}
-	resp, err := client.Get("http://jellyfin:8096/System/Info")
-	if resp != nil {
-		resp.Body.Close()
+	for _, target := range []string{"http://127.0.0.1:8096/System/Info", "http://jellyfin:8096/System/Info"} {
+		resp, err := client.Get(target)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		if !errors.Is(err, ErrCleartext) {
+			t.Fatalf("custom RoundTripper GET %s = %v; want ErrCleartext", target, err)
+		}
 	}
-	if !errors.Is(err, ErrCleartext) || hits.Load() != 0 {
-		t.Fatalf("custom RoundTripper public resolution = err:%v hits:%d; want ErrCleartext, 0", err, hits.Load())
+	if hits.Load() != 0 {
+		t.Fatalf("custom RoundTripper received %d plain HTTP call(s), want 0", hits.Load())
+	}
+	resp, err := client.Get("https://jellyfin.example.com:8920/System/Info")
+	if err != nil {
+		t.Fatalf("custom RoundTripper HTTPS GET: %v", err)
+	}
+	resp.Body.Close()
+	if hits.Load() != 1 {
+		t.Fatalf("custom RoundTripper HTTPS hits = %d, want 1", hits.Load())
 	}
 }
