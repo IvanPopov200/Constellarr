@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,9 +98,17 @@ func infoHashOf(t *testing.T, torrentBytes []byte) string {
 	return meta.HashInfoBytes().HexString()
 }
 
-// seeder starts a local-only client serving torrentBytes from dir and returns its port.
-func seeder(t *testing.T, dir string, torrentBytes []byte) int {
+// testSeeder is a local-only client serving one torrent; accepted counts the peer connections it completed.
+type testSeeder struct {
+	Addr     string
+	client   *torrent.Client
+	accepted atomic.Int32
+}
+
+// seeder starts a local-only client serving torrentBytes from dir.
+func seeder(t *testing.T, dir string, torrentBytes []byte) *testSeeder {
 	t.Helper()
+	seed := &testSeeder{}
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = dir
 	cfg.NoDHT = true
@@ -110,6 +119,7 @@ func seeder(t *testing.T, dir string, torrentBytes []byte) int {
 	cfg.ListenHost = torrent.LoopbackListenHost
 	cfg.DisableIPv6 = true
 	cfg.NoDefaultPortForwarding = true
+	cfg.Callbacks.PeerConnAdded = append(cfg.Callbacks.PeerConnAdded, func(*torrent.PeerConn) { seed.accepted.Add(1) })
 	client, err := torrent.NewClient(cfg)
 	if err != nil {
 		t.Fatalf("cannot create the seeder client: %v", err)
@@ -132,7 +142,25 @@ func seeder(t *testing.T, dir string, torrentBytes []byte) int {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	return client.LocalPort()
+	seed.client = client
+	seed.Addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(client.LocalPort())).String()
+	return seed
+}
+
+// waitForSeeder offers the seeder to a job until done holds, and reports where the transfer stood if it never does.
+func waitForSeeder(t *testing.T, service *torrents.Service, id string, seed *testSeeder, timeout time.Duration, description string, done func(torrents.Job) bool) {
+	t.Helper()
+	var current torrents.Job
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		_ = service.AddPeers(context.Background(), id, []string{seed.Addr})
+		if current = jobByID(t, service, id); done(current) {
+			return
+		}
+	}
+	stats := seed.client.Stats()
+	t.Fatalf("timed out waiting for %s: job %s %q, %d of %d bytes, %d peers; the seeder accepted %d connections, %d still open",
+		description, current.Status, current.Error, current.BytesDone, current.BytesTotal, current.Peers,
+		seed.accepted.Load(), stats.ActivePeers)
 }
 
 func waitFor(t *testing.T, timeout time.Duration, description string, condition func() bool) {
@@ -165,7 +193,7 @@ func TestTwoPeerTransferSeedingAndRestart(t *testing.T) {
 
 	seedDir := t.TempDir()
 	torrentBytes, payload := buildTorrent(t, seedDir, "tiny.bin", 128<<10)
-	port := seeder(t, seedDir, torrentBytes)
+	seed := seeder(t, seedDir, torrentBytes)
 
 	job, err := service.Add(ctx, torrents.AddInput{Torrent: torrentBytes, Source: "file"})
 	if err != nil {
@@ -174,10 +202,7 @@ func TestTwoPeerTransferSeedingAndRestart(t *testing.T) {
 	if job.InfoHash != infoHashOf(t, torrentBytes) {
 		t.Fatalf("unexpected info hash %q", job.InfoHash)
 	}
-	peer := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
-	waitFor(t, 60*time.Second, "the transfer to complete", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the transfer to complete", func(current torrents.Job) bool {
 		switch current.Status {
 		case "failed":
 			t.Fatalf("transfer failed: %s", current.Error)
@@ -423,7 +448,7 @@ func TestBridgeListsOnlyCompleteJobs(t *testing.T) {
 
 	seedDir := t.TempDir()
 	torrentBytes, payload := buildTorrent(t, seedDir, "tiny.bin", 16<<10)
-	port := seeder(t, seedDir, torrentBytes)
+	seed := seeder(t, seedDir, torrentBytes)
 	job, err := service.Add(ctx, torrents.AddInput{Torrent: torrentBytes, Source: "file"})
 	if err != nil {
 		t.Fatal(err)
@@ -432,10 +457,8 @@ func TestBridgeListsOnlyCompleteJobs(t *testing.T) {
 	if err != nil || len(completed) != 0 {
 		t.Fatalf("active transfer must not be importable: %+v (%v)", completed, err)
 	}
-	peer := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
-	waitFor(t, 60*time.Second, "the transfer to complete", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		return jobByID(t, service, job.ID).Status == "completed"
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the transfer to complete", func(current torrents.Job) bool {
+		return current.Status == "completed"
 	})
 	completed, err = service.CompletedJobs(ctx)
 	if err != nil || len(completed) != 1 {
@@ -520,7 +543,7 @@ func TestPrivateMagnetMovesToPrivateClient(t *testing.T) {
 	private := true
 	info.Private = &private
 	torrentBytes := writeTorrent(t, info)
-	port := seeder(t, seedDir, torrentBytes)
+	seed := seeder(t, seedDir, torrentBytes)
 	hash := infoHashOf(t, torrentBytes)
 
 	magnet := "magnet:?xt=urn:btih:" + hash + "&dn=private.bin"
@@ -528,10 +551,7 @@ func TestPrivateMagnetMovesToPrivateClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
-	waitFor(t, 60*time.Second, "the private magnet to download", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the private magnet to download", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("private magnet failed: %s", current.Error)
 		}

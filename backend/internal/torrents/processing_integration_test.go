@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,10 +47,6 @@ func torrentFromDir(t *testing.T, dir string) []byte {
 	return writeTorrent(t, info)
 }
 
-func peerAddr(port int) string {
-	return netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
-}
-
 func TestArchivedPayloadExtractsForImport(t *testing.T) {
 	pool := testSchema(t)
 	ctx := context.Background()
@@ -77,15 +72,13 @@ func TestArchivedPayloadExtractsForImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	torrentBytes := torrentFromDir(t, seedDir)
-	port := seeder(t, seedParent, torrentBytes)
+	seed := seeder(t, seedParent, torrentBytes)
 
 	job, err := service.Add(ctx, torrents.AddInput{Torrent: torrentBytes, Source: "file"})
 	if err != nil {
 		t.Fatalf("cannot add torrent: %v", err)
 	}
-	waitFor(t, 60*time.Second, "the archived payload to be extracted", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peerAddr(port)})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the archived payload to be extracted", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("transfer failed: %s", current.Error)
 		}
@@ -128,14 +121,13 @@ func TestLoosePayloadSkipsExtraction(t *testing.T) {
 
 	seedDir := t.TempDir()
 	torrentBytes, payload := buildTorrent(t, seedDir, "loose.mkv", 32<<10)
-	port := seeder(t, seedDir, torrentBytes)
+	seed := seeder(t, seedDir, torrentBytes)
 	job, err := service.Add(ctx, torrents.AddInput{Torrent: torrentBytes, Source: "file"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 60*time.Second, "the loose payload to complete", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peerAddr(port)})
-		return jobByID(t, service, job.ID).Status == "completed"
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the loose payload to complete", func(current torrents.Job) bool {
+		return current.Status == "completed"
 	})
 	waitFor(t, 15*time.Second, "the processing decision", func() bool {
 		current := jobByID(t, service, job.ID)

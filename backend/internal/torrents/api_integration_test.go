@@ -2,7 +2,6 @@ package torrents_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -207,10 +206,8 @@ func TestTorrentAPI(t *testing.T) {
 	}
 
 	// A peer fixture drives the API-created job to completion.
-	port := seeder(t, seedDir, torrentBytes)
-	waitFor(t, 60*time.Second, "the API job to complete", func() bool {
-		_ = service.AddPeers(context.Background(), added.ID, []string{fmt.Sprintf("127.0.0.1:%d", port)})
-		current := jobByID(t, service, added.ID)
+	seed := seeder(t, seedDir, torrentBytes)
+	waitForSeeder(t, service, added.ID, seed, 60*time.Second, "the API job to complete", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("transfer failed: %s", current.Error)
 		}

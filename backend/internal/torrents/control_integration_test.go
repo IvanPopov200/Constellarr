@@ -2,7 +2,6 @@ package torrents_test
 
 import (
 	"context"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,11 +85,6 @@ func assertHeld(t *testing.T, service *torrents.Service, id string) {
 	}
 }
 
-func peerFor(t *testing.T, port int) string {
-	t.Helper()
-	return netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
-}
-
 // TestPolicyHoldQueuesAndReleases covers a hold from queueing through a mid-transfer detach to seeding.
 func TestPolicyHoldQueuesAndReleases(t *testing.T) {
 	pool := testSchema(t)
@@ -101,8 +95,7 @@ func TestPolicyHoldQueuesAndReleases(t *testing.T) {
 
 	seedDir := t.TempDir()
 	torrentBytes, payload := buildTorrent(t, seedDir, "tiny.bin", 512<<10)
-	port := seeder(t, seedDir, torrentBytes)
-	peer := peerFor(t, port)
+	seed := seeder(t, seedDir, torrentBytes)
 
 	job, err := service.Add(ctx, torrents.AddInput{Torrent: torrentBytes, Source: "file"})
 	if err != nil {
@@ -118,9 +111,7 @@ func TestPolicyHoldQueuesAndReleases(t *testing.T) {
 	}
 
 	policy.setAllowed(true)
-	waitFor(t, 60*time.Second, "a partial download", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "a partial download", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("released transfer failed: %s", current.Error)
 		}
@@ -146,9 +137,7 @@ func TestPolicyHoldQueuesAndReleases(t *testing.T) {
 
 	// Releasing the policy finishes the transfer and clears the hold reason.
 	policy.setAllowed(true)
-	waitFor(t, 60*time.Second, "the released transfer to seed", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the released transfer to seed", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("released transfer failed: %s", current.Error)
 		}
@@ -190,15 +179,13 @@ func TestManualPauseSurvivesPolicyAndKeepsCapacity(t *testing.T) {
 	seedDir := t.TempDir()
 	first, _ := buildTorrent(t, seedDir, "first.bin", 128<<10)
 	second, _ := buildTorrent(t, seedDir, "second.bin", 128<<10)
-	port := seeder(t, seedDir, first)
-	firstPeer := peerFor(t, port)
+	seed := seeder(t, seedDir, first)
 
 	paused, err := service.Add(ctx, torrents.AddInput{Torrent: first, Source: "file"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 30*time.Second, "the first job to attach", func() bool {
-		_ = service.AddPeers(ctx, paused.ID, []string{firstPeer})
+	waitForSeeder(t, service, paused.ID, seed, 30*time.Second, "the first job to attach", func(torrents.Job) bool {
 		return service.Health(ctx).ActiveJobs == 1
 	})
 	if _, err := service.Pause(ctx, paused.ID); err != nil {
@@ -239,9 +226,7 @@ func TestManualPauseSurvivesPolicyAndKeepsCapacity(t *testing.T) {
 	if resumed.Status != "downloading" && resumed.Status != "metadata" && resumed.Status != "checking" {
 		t.Fatalf("unexpected resumed status %s", resumed.Status)
 	}
-	waitFor(t, 60*time.Second, "the resumed job to finish", func() bool {
-		_ = service.AddPeers(ctx, paused.ID, []string{firstPeer})
-		current := jobByID(t, service, paused.ID)
+	waitForSeeder(t, service, paused.ID, seed, 60*time.Second, "the resumed job to finish", func(current torrents.Job) bool {
 		return current.Status == "seeding" || current.Status == "completed"
 	})
 }
@@ -257,15 +242,12 @@ func TestCancelStopsTransferAndSurvivesRestart(t *testing.T) {
 
 	seedDir := t.TempDir()
 	torrentBytes, payload := buildTorrent(t, seedDir, "tiny.bin", 1<<20)
-	port := seeder(t, seedDir, torrentBytes)
+	seed := seeder(t, seedDir, torrentBytes)
 	job, err := service.Add(ctx, torrents.AddInput{Torrent: torrentBytes, Source: "file"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := peerFor(t, port)
-	waitFor(t, 60*time.Second, "a partial download", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "a partial download", func(current torrents.Job) bool {
 		return current.BytesDone > 0 && current.BytesDone < current.BytesTotal
 	})
 
@@ -322,9 +304,7 @@ func TestCancelStopsTransferAndSurvivesRestart(t *testing.T) {
 	if resumed.Status != "queued" {
 		t.Fatalf("resume must requeue, got %s", resumed.Status)
 	}
-	waitFor(t, 60*time.Second, "the resumed job to complete", func() bool {
-		_ = restarted.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, restarted, job.ID)
+	waitForSeeder(t, restarted, job.ID, seed, 60*time.Second, "the resumed job to complete", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("resumed job failed: %s", current.Error)
 		}
@@ -345,7 +325,7 @@ func TestRealPolicyControllerHoldsDownloads(t *testing.T) {
 
 	seedDir := t.TempDir()
 	torrentBytes, payload := buildTorrent(t, seedDir, "tiny.bin", 64<<10)
-	port := seeder(t, seedDir, torrentBytes)
+	seed := seeder(t, seedDir, torrentBytes)
 	service := newPolicyService(t, pool, t.TempDir(), controller)
 	updateSeedPolicy(t, service, 0, 0)
 
@@ -362,10 +342,7 @@ func TestRealPolicyControllerHoldsDownloads(t *testing.T) {
 	if _, err := controller.SetPaused(ctx, false); err != nil {
 		t.Fatalf("cannot release the policy: %v", err)
 	}
-	peer := peerFor(t, port)
-	waitFor(t, 60*time.Second, "the released transfer to finish", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the released transfer to finish", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("released transfer failed: %s", current.Error)
 		}
@@ -386,7 +363,7 @@ func TestRealPolicyPausedStartKeepsEngineReady(t *testing.T) {
 
 	seedDir := t.TempDir()
 	torrentBytes, payload := buildTorrent(t, seedDir, "tiny.bin", 64<<10)
-	port := seeder(t, seedDir, torrentBytes)
+	seed := seeder(t, seedDir, torrentBytes)
 	service := newPolicyService(t, pool, t.TempDir(), controller)
 	updateSeedPolicy(t, service, 1, 0)
 
@@ -410,10 +387,7 @@ func TestRealPolicyPausedStartKeepsEngineReady(t *testing.T) {
 	if _, err := controller.SetPaused(ctx, false); err != nil {
 		t.Fatalf("cannot release the policy: %v", err)
 	}
-	peer := peerFor(t, port)
-	waitFor(t, 60*time.Second, "the released transfer to seed", func() bool {
-		_ = service.AddPeers(ctx, job.ID, []string{peer})
-		current := jobByID(t, service, job.ID)
+	waitForSeeder(t, service, job.ID, seed, 60*time.Second, "the released transfer to seed", func(current torrents.Job) bool {
 		if current.Status == "failed" {
 			t.Fatalf("released transfer failed: %s", current.Error)
 		}
@@ -489,13 +463,12 @@ func TestCancelRacesAttach(t *testing.T) {
 	ids := make([]string, 0, 4)
 	for index := 0; index < 4; index++ {
 		torrentBytes, _ := buildTorrent(t, seedDir, "race"+string(rune('a'+index))+".bin", 64<<10)
-		port := seeder(t, seedDir, torrentBytes)
+		seed := seeder(t, seedDir, torrentBytes)
 		job, err := service.Add(ctx, torrents.AddInput{Torrent: torrentBytes, Source: "file"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, job.ID)
-		peer := peerFor(t, port)
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func(id string) {
@@ -507,7 +480,7 @@ func TestCancelRacesAttach(t *testing.T) {
 		go func(id, peer string) {
 			defer wg.Done()
 			_ = service.AddPeers(ctx, id, []string{peer})
-		}(job.ID, peer)
+		}(job.ID, seed.Addr)
 		wg.Wait()
 	}
 
