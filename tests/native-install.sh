@@ -25,7 +25,7 @@ on curl -fsS -b /root/session "$api/operations/updates" | jq -e '.install == "na
 on stat -c '%a %U' /var/lib/constellarr /var/lib/constellarr/constellarr.db /srv/constellarr
 on runuser -u constellarr -- env PATH=/opt/constellarr/current/subtitle-tools/bin:/usr/bin:/bin sh -c 'par2 --version | head -n 1; ffmpeg -version | head -n 1; ffprobe -version | head -n 1; ffsubsync --version'
 # The catalog comes from the bundled glibc Prowlarr worker, which needs ICU and OpenSSL from the system.
-on curl -fsS --retry 12 --retry-all-errors --retry-delay 3 --max-time 50 -b /root/session "$api/torrent-sources/private-catalog" |
+on curl -fsS --retry 60 --retry-all-errors --retry-delay 5 --max-time 50 -b /root/session "$api/torrent-sources/private-catalog" |
   jq -e 'any(.entries[]; .name == "AnimeBytes")' >/dev/null
 on curl -fsS -b /root/session "$api/torrent-sources/private-catalog/animebytes" | jq -e 'any(.fields[]; .type == "password")' >/dev/null
 
