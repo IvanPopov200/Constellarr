@@ -5,8 +5,7 @@ import { DialogShell } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { errorMessage, request } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-
-type Listing = { path: string; parent: string; folders: string[]; truncated: boolean }
+import type { ApiFolderListing as Listing } from '@api/types'
 type Result = { kind: 'ready'; listing: Listing } | { kind: 'error'; message: string }
 
 type Props = Omit<ComponentProps<typeof Input>, 'value' | 'onChange' | 'type'> & {
@@ -59,7 +58,7 @@ function Directory({ path, navigate, choose }: { path: string; navigate: (path: 
         {listing.parent && <Button type="button" size="icon-sm" variant="outline" aria-label="Parent folder" onClick={() => navigate(listing.parent)}><ArrowUpIcon /></Button>}
         <p aria-live="polite" className="min-w-0 break-all font-mono text-sm">{listing.path}</p>
       </div>
-      {listing.folders.length > 0 ? (
+      {listing.folders?.length ? (
         <ul className="max-h-[40dvh] divide-y divide-border overflow-y-auto rounded-lg border">
           {listing.folders.map(folder => (
             <li key={folder}><button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted" onClick={() => navigate(`${listing.path.endsWith('/') ? listing.path : listing.path + '/'}${folder}`)}>
