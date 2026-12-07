@@ -328,6 +328,17 @@ func TestGrabOverrideSupersedesStuckImport(t *testing.T) {
 		t.Fatalf("SaveAcquisition: %v", err)
 	}
 
+	releases, err := env.service.Search(ctx, movie.ID)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	overridable := map[string]bool{}
+	for _, release := range releases {
+		overridable[release.ID] = release.Overridable
+	}
+	if !overridable["rel-fresh"] || overridable["rel-stuck"] {
+		t.Fatalf("overridable = %+v; want only the replacement for the stuck import", overridable)
+	}
 	if _, err := env.service.Grab(ctx, movie.ID, "rel-fresh", false); !errors.Is(err, movies.ErrConflict) {
 		t.Fatalf("grab without override error = %v, want ErrConflict", err)
 	}

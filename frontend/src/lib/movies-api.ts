@@ -141,6 +141,7 @@ export type MovieRelease = {
   published: string
   imdbId?: string
   decision: ReleaseDecision
+  overridable: boolean
   protocol?: 'usenet' | 'torrent'
   source?: string
   seeders?: number

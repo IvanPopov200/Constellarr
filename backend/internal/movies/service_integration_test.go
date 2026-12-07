@@ -451,6 +451,9 @@ func TestGrabRejectsWrongFilmAndDuplicates(t *testing.T) {
 	for _, release := range releases {
 		byID[release.ID] = release
 	}
+	if byID["rel-wrong"].Overridable || byID["rel-right"].Overridable {
+		t.Fatalf("overridable wrong film %v, allowed release %v; want neither", byID["rel-wrong"].Overridable, byID["rel-right"].Overridable)
+	}
 	if byID["rel-wrong"].Decision.Allowed || !containsReason(byID["rel-wrong"].Decision.Reasons, "does not match") {
 		t.Fatalf("wrong film was not rejected: %+v", byID["rel-wrong"].Decision)
 	}
@@ -476,6 +479,16 @@ func TestGrabRejectsWrongFilmAndDuplicates(t *testing.T) {
 	}
 	if _, err := env.service.Grab(ctx, movie.ID, "rel-web", false); !errors.Is(err, movies.ErrConflict) {
 		t.Fatalf("duplicate grab error = %v, want ErrConflict", err)
+	}
+	// While a download runs, grab refuses every other release even with override, so search must not offer one.
+	releases, err = env.service.Search(ctx, movie.ID)
+	if err != nil {
+		t.Fatalf("Search during download: %v", err)
+	}
+	for _, release := range releases {
+		if release.Decision.Allowed || release.Overridable {
+			t.Fatalf("%s during a download = allowed %v overridable %v; want neither", release.ID, release.Decision.Allowed, release.Overridable)
+		}
 	}
 	acquisitions, err := env.service.Store.Acquisitions(ctx)
 	if err != nil || len(acquisitions) != 1 || acquisitions[0].JobID != job.ID {

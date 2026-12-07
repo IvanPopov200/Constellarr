@@ -684,7 +684,8 @@ func (s *Service) Search(ctx context.Context, id string) ([]Release, error) {
 	for _, release := range releases {
 		item := Release{Release: release, Decision: quality.Evaluate(profile, release.Title, release.Size, current)}
 		reasons := make([]string, 0, 2)
-		if !releaseMatches(movie, release) {
+		matches := releaseMatches(movie, release)
+		if !matches {
 			reasons = append(reasons, "release does not match this movie")
 		}
 		if blocked[release.ID] {
@@ -699,6 +700,7 @@ func (s *Service) Search(ctx context.Context, id string) ([]Release, error) {
 			item.Decision.Allowed = false
 			item.Decision.Reasons = append(item.Decision.Reasons, reasons...)
 		}
+		item.Overridable = !item.Decision.Allowed && matches && acquisitionConflict(acquisitions, release.ID, true) == nil
 		results = append(results, item)
 	}
 	sortReleases(results)
@@ -739,6 +741,38 @@ func duplicateReason(acquisitions []Acquisition, releaseID string) string {
 		}
 	}
 	return ""
+}
+
+// acquisitionConflict reports why grab refuses the release because of this movie's other downloads.
+func acquisitionConflict(acquisitions []Acquisition, releaseID string, override bool) error {
+	for _, acquisition := range acquisitions {
+		if acquisition.ReleaseID == releaseID {
+			continue
+		}
+		switch acquisition.Status {
+		case "queued", "downloading", "paused", "importing", "":
+			return fmt.Errorf("%w: another release for this movie is already being processed", ErrConflict)
+		case "import-failed":
+			if !override {
+				return fmt.Errorf("%w: another release for this movie is already being processed", ErrConflict)
+			}
+		}
+	}
+	for _, acquisition := range acquisitions {
+		if acquisition.ReleaseID != releaseID {
+			continue
+		}
+		switch acquisition.Status {
+		case "superseded", "cancelled":
+			continue
+		case "failed":
+			if override {
+				continue
+			}
+		}
+		return fmt.Errorf("%w: this release is already being processed", ErrConflict)
+	}
+	return nil
 }
 
 func pendingAcquisition(acquisitions []Acquisition) *Acquisition {
@@ -860,34 +894,14 @@ func (s *Service) grab(ctx context.Context, id, releaseID string, override, feed
 		if err != nil {
 			return err
 		}
+		if err := acquisitionConflict(acquisitions, releaseID, override); err != nil {
+			return err
+		}
 		var abandoned []Acquisition
 		for _, acquisition := range acquisitions {
-			if acquisition.ReleaseID == releaseID {
-				continue
-			}
-			switch acquisition.Status {
-			case "queued", "downloading", "paused", "importing", "":
-				return fmt.Errorf("%w: another release for this movie is already being processed", ErrConflict)
-			case "import-failed":
-				if !override {
-					return fmt.Errorf("%w: another release for this movie is already being processed", ErrConflict)
-				}
+			if acquisition.ReleaseID != releaseID && acquisition.Status == "import-failed" {
 				abandoned = append(abandoned, acquisition)
 			}
-		}
-		for _, acquisition := range acquisitions {
-			if acquisition.ReleaseID != releaseID {
-				continue
-			}
-			switch acquisition.Status {
-			case "superseded", "cancelled":
-				continue
-			case "failed":
-				if override {
-					continue
-				}
-			}
-			return fmt.Errorf("%w: this release is already being processed", ErrConflict)
 		}
 		if blocked && !override {
 			return fmt.Errorf("%w: this release is blocked", ErrConflict)

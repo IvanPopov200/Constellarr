@@ -23,6 +23,8 @@ type Service struct {
 type Release struct {
 	indexer.Release
 	Decision quality.Decision `json:"decision"`
+	// Overridable is false when Grab refuses the release even with override.
+	Overridable bool `json:"overridable"`
 }
 type Candidate struct {
 	library.Candidate
