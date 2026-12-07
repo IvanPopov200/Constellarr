@@ -135,7 +135,7 @@ func TestTitlePageKeepsLibraryAndRequestStateWhenTMDBOmitsTheIMDbID(t *testing.T
 			_, _ = w.Write([]byte(`{"tv_results":[{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01"}]}`))
 		// The full details answer lists no IMDb ID, while the lighter lookup used for adds and requests still has one.
 		case path == "tv/1399" && strings.Contains(r.URL.Query().Get("append_to_response"), "videos"):
-			_, _ = w.Write([]byte(`{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01","external_ids":{"imdb_id":null}}`))
+			_, _ = w.Write([]byte(`{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01","external_ids":{"imdb_id":null},"seasons":[{"season_number":0,"name":"Specials"},{"season_number":1,"name":"Season 1"}]}`))
 		default:
 			explore(w, r)
 		}
@@ -156,9 +156,13 @@ func TestTitlePageKeepsLibraryAndRequestStateWhenTMDBOmitsTheIMDbID(t *testing.T
 	for _, path := range []string{"/api/v1/explore/title?type=tv&tmdb=1399", "/api/v1/explore/title?type=tv&imdb=tt2234567"} {
 		for _, caller := range []callOptions{admin, requester} {
 			status, raw := env.call(t, http.MethodGet, path, "", caller)
-			card := decode[discovery.TitleView](t, raw).Card
+			view := decode[discovery.TitleView](t, raw)
+			card := view.Card
 			if status != http.StatusOK || card.IMDbID != "tt2234567" || card.LibraryID != added.LibraryID || caller.user == requester.user && card.RequestID == "" {
 				t.Fatalf("GET %s as %s: status %d, card %+v; want the library entry and the open request", path, caller.user, status, card)
+			}
+			if !slices.Equal(view.Seasons, []discovery.TitleSeason{{0, "Specials"}, {1, "Season 1"}}) {
+				t.Fatalf("seasons = %+v; want each season's number and name", view.Seasons)
 			}
 		}
 	}

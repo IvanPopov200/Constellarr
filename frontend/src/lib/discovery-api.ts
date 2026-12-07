@@ -339,6 +339,7 @@ export type TitleView = {
   keywords: string[]
   trailers: { key: string; name: string; type: string }[]
   people: { id: number; name: string; role: string; photo: string }[]
+  seasons: { number: number; name: string }[]
   permissions: Permissions
 }
 

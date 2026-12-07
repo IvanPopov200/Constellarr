@@ -98,17 +98,21 @@ type TMDBImage struct {
 // TMDBDetails is a movie or series with the appended trailers, credits, artwork, and related titles.
 type TMDBDetails struct {
 	TMDBTitle
-	IMDbID         string      `json:"imdb_id"`
-	Tagline        string      `json:"tagline"`
-	Runtime        int         `json:"runtime"`
-	EpisodeRunTime []int       `json:"episode_run_time"`
-	Seasons        int         `json:"number_of_seasons"`
-	CreatedBy      []TMDBNamed `json:"created_by"`
-	Genres         []TMDBNamed `json:"genres"`
-	Companies      []TMDBNamed `json:"production_companies"`
-	Networks       []TMDBNamed `json:"networks"`
-	Collection     *TMDBNamed  `json:"belongs_to_collection"`
-	ExternalIDs    struct {
+	IMDbID         string `json:"imdb_id"`
+	Tagline        string `json:"tagline"`
+	Runtime        int    `json:"runtime"`
+	EpisodeRunTime []int  `json:"episode_run_time"`
+	Seasons        int    `json:"number_of_seasons"`
+	SeasonList     []struct {
+		Number int    `json:"season_number"`
+		Name   string `json:"name"`
+	} `json:"seasons"`
+	CreatedBy   []TMDBNamed `json:"created_by"`
+	Genres      []TMDBNamed `json:"genres"`
+	Companies   []TMDBNamed `json:"production_companies"`
+	Networks    []TMDBNamed `json:"networks"`
+	Collection  *TMDBNamed  `json:"belongs_to_collection"`
+	ExternalIDs struct {
 		IMDbID string `json:"imdb_id"`
 	} `json:"external_ids"`
 	Videos  struct{ Results []TMDBVideo } `json:"videos"`

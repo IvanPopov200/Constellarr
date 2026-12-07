@@ -121,6 +121,20 @@ episode counts, sanitized error) until the media is `available`. When the item i
 removed, `delivery` reads `removed`; once the same title is added again, the request
 follows its new library ID.
 
+## Explore API
+
+Explore reads TMDB through the metadata proxy or a personal key and needs `library.read`.
+Cards carry `tmdbId`, the `imdbId` when known, and the caller's `libraryId`,
+`libraryStatus`, `progress`, `requestId`, `requestStatus`, and `requestNote`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/explore` | Cached rows of cards for a `region`. |
+| `GET /api/v1/explore/search` | `{ "cards": [...] }` for `q`, limited to `type=movie` or `type=tv` when given; at most 20 cards. |
+| `GET /api/v1/explore/title` | One title by `type` and `tmdb` (or `imdb`): `card`, `metadata` (runtime in minutes, as on library pages; a series uses its episode length), `seasons` (`number` and `name`, `0` for specials), and TMDB extras. |
+| `GET /api/v1/explore/title/rows` | Related-title rows for `type` and `tmdb`. |
+| `POST /api/v1/explore` | Request a title, or add it with `library.write` (`search`: `auto` or `manual`). |
+
 ## Calendar API
 
 `GET /api/v1/calendar` merges the movie, TV, and optional music calendars sorted by

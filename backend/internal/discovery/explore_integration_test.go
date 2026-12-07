@@ -39,9 +39,9 @@ func serveTMDB(t *testing.T, fixture *omdbFixture) *atomic.Int64 {
 			_, _ = w.Write(series)
 		case strings.HasPrefix(path, "discover/") && r.URL.Query().Get("with_watch_providers") != "8":
 			_, _ = w.Write([]byte(`{"page":1,"results":[]}`))
-		case strings.HasPrefix(path, "trending/"):
+		case strings.HasPrefix(path, "trending/") || path == "search/multi":
 			_, _ = w.Write(trending)
-		case strings.HasPrefix(path, "discover/") || strings.Contains(path, "/popular") || path == "movie/upcoming":
+		case strings.HasPrefix(path, "discover/") || strings.Contains(path, "/popular") || path == "movie/upcoming" || path == "search/movie":
 			_, _ = w.Write(list)
 		default:
 			http.Error(w, `{"status_message":"Unknown endpoint"}`, http.StatusNotFound)
@@ -113,6 +113,22 @@ func TestExploreRowsStateAndOutages(t *testing.T) {
 	}
 	if series, err := env.tv.Get(t.Context(), added.LibraryID); err != nil || !series.Monitored || series.MonitorMode != "future" || !*series.AutoDownload {
 		t.Fatalf("series after a second add = %+v, err %v; want its settings unchanged", series, err)
+	}
+
+	// Search results carry TMDB IDs with the same library and request state, without people.
+	status, raw = env.call(t, http.MethodGet, "/api/v1/explore/search?q=matrix", "", requester)
+	found := decode[discovery.ExploreSearch](t, raw)
+	if status != http.StatusOK || len(found.Cards) != 2 || found.Cards[0].RequestStatus != discovery.StatusPending || found.Cards[1].MediaType != "tv" || found.Cards[1].LibraryID != added.LibraryID {
+		t.Fatalf("search: status %d, cards %+v; want the requested movie and the added series", status, found.Cards)
+	}
+	status, raw = env.call(t, http.MethodGet, "/api/v1/explore/search?type=movie&q=matrix", "", requester)
+	if found = decode[discovery.ExploreSearch](t, raw); status != http.StatusOK || len(found.Cards) != 2 || found.Cards[1].MediaType != "movie" || found.Cards[1].LibraryID != "" {
+		t.Fatalf("movie search: status %d, cards %+v; want movies only", status, found.Cards)
+	}
+	for _, path := range []string{"/api/v1/explore/search?q=", "/api/v1/explore/search?type=music&q=matrix"} {
+		if status, raw := env.call(t, http.MethodGet, path, "", requester); status != http.StatusBadRequest {
+			t.Fatalf("GET %s: status %d, body %s; want 400", path, status, raw)
+		}
 	}
 
 	// The metadata proxy and TMDB go down: Explore answers from SQLite without calling them.

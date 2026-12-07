@@ -5,10 +5,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
@@ -26,6 +28,7 @@ type TitleView struct {
 	Keywords    []string       `json:"keywords"`
 	Trailers    []TitleVideo   `json:"trailers"`
 	People      []TitlePerson  `json:"people"`
+	Seasons     []TitleSeason  `json:"seasons"`
 	Permissions Permissions    `json:"permissions"`
 }
 
@@ -33,6 +36,11 @@ type TitleVideo struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
 	Type string `json:"type"`
+}
+
+type TitleSeason struct {
+	Number int    `json:"number"`
+	Name   string `json:"name"`
 }
 
 type TitlePerson struct {
@@ -73,7 +81,10 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 	view := TitleView{
 		TMDBID: details.ID, Metadata: titleMetadata(details), Card: exploreCard(details.TMDBTitle),
 		Tagline: details.Tagline, Backdrop: metadata.TMDBImageLink("w1280", details.BackdropPath),
-		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Permissions: perms,
+		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Seasons: []TitleSeason{}, Permissions: perms,
+	}
+	for _, season := range details.SeasonList {
+		view.Seasons = append(view.Seasons, TitleSeason{season.Number, season.Name})
 	}
 	// TMDB sometimes omits the IMDb ID; the ID the page was opened by, or a cached lookup, still links the title to the library.
 	view.Card.IMDbID = cmp.Or(details.IMDbID, opened)
@@ -242,6 +253,45 @@ func (s *Service) handleTitle(w http.ResponseWriter, r *http.Request) {
 	tmdbID, _ := strconv.Atoi(query.Get("tmdb"))
 	view, err := s.Title(r.Context(), actor, s.permissions(r, canApprove), query.Get("type"), query.Get("imdb"), tmdbID)
 	s.respond(w, http.StatusOK, view, err)
+}
+
+// ExploreSearch is a TMDB title search, marked with library and request state like Explore rows.
+type ExploreSearch struct {
+	Cards []ExploreCard `json:"cards"`
+}
+
+// Search finds movies, series, or both by name; people in TMDB's mixed results are dropped.
+func (s *Service) Search(ctx context.Context, actor, mediaType, query string) (ExploreSearch, error) {
+	query = strings.TrimSpace(query)
+	if mediaType != "" && mediaType != MediaMovie && mediaType != MediaTV || query == "" || utf8.RuneCountInString(query) > maxQueryRunes {
+		return ExploreSearch{}, fmt.Errorf("%w: enter a title up to %d characters and, optionally, the movie or tv type", ErrInvalid, maxQueryRunes)
+	}
+	client, err := s.movies.TMDB(ctx)
+	if err != nil {
+		return ExploreSearch{}, err
+	}
+	titles, err := client.List(ctx, "search/"+cmp.Or(mediaType, "multi"), url.Values{"query": {query}})
+	if err != nil {
+		return ExploreSearch{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
+	}
+	cards := titleRow("search", "", titles, mediaType, 0).Cards
+	mark := s.exploreState(ctx, actor)
+	for i := range cards {
+		if details, err := client.Offline().Lookup(ctx, cards[i].MediaType, cards[i].TMDBID); err == nil {
+			cards[i].IMDbID = details.IMDbID
+		}
+		mark(&cards[i])
+	}
+	return ExploreSearch{Cards: cards}, nil
+}
+
+func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
+	actor, _, ok := s.caller(w, r)
+	if !ok {
+		return
+	}
+	results, err := s.Search(r.Context(), actor, r.URL.Query().Get("type"), r.URL.Query().Get("q"))
+	s.respond(w, http.StatusOK, results, err)
 }
 
 func (s *Service) handleTitleRows(w http.ResponseWriter, r *http.Request) {
