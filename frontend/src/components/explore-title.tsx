@@ -13,6 +13,12 @@ import { exploreTitleOf } from '@/lib/navigation'
 
 // Hero actions for a title outside the library: adders add, requesters request, and requested titles show where their request stands.
 function Acquire({ kind, title, card, seasons, permissions, onUpdated }: { kind: AddKind; title: string; card: ExploreCard; seasons: TitleSeason[] | null; permissions: Permissions; onUpdated: (card: ExploreCard) => void }) {
+  if (!permissions.libraryWrite) return <RequestAction kind={kind} title={title} card={card} seasons={seasons} allowed={permissions.requestsWrite} onUpdated={onUpdated} />
+  if (!card.imdbId) return <p className="text-[13px] text-foreground/75">TMDB does not list an IMDb ID for this title yet, so it cannot be added.</p>
+  return <AddActions kind={kind} title={title} card={card} onUpdated={onUpdated} />
+}
+
+function AddActions({ kind, title, card, onUpdated }: { kind: AddKind; title: string; card: ExploreCard; onUpdated: (card: ExploreCard) => void }) {
   const add = useAddChoices(kind)
   const [busy, setBusy] = useState('')
 
@@ -38,8 +44,6 @@ function Acquire({ kind, title, card, seasons, permissions, onUpdated }: { kind:
     }
   }
 
-  if (!permissions.libraryWrite) return <RequestAction kind={kind} title={title} card={card} seasons={seasons} allowed={permissions.requestsWrite} onUpdated={onUpdated} />
-  if (!card.imdbId) return <p className="text-[13px] text-foreground/75">TMDB does not list an IMDb ID for this title yet, so it cannot be added.</p>
   return (
     <>
       {addButtons(busy, add.monitored, (mode) => void run(mode))}

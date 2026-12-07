@@ -350,10 +350,12 @@ export async function approverOptions(signal?: AbortSignal): Promise<ApproverOpt
   }
 }
 
-// Season lists read as "Seasons 1, 2"; an empty list is the whole series.
+// Season lists read as "Seasons 1, 2 and specials"; an empty list is the whole series.
 export function seasonsLabel(seasons: number[] | null | undefined) {
   if (!seasons?.length) return 'All seasons'
-  return `${seasons.length === 1 ? 'Season' : 'Seasons'} ${seasons.map((season) => (season === 0 ? 'specials' : season)).join(', ')}`
+  const numbered = seasons.filter((season) => season > 0)
+  const label = numbered.length ? `${numbered.length === 1 ? 'Season' : 'Seasons'} ${numbered.join(', ')}` : ''
+  return seasons.includes(0) ? (label ? `${label} and specials` : 'Specials') : label
 }
 
 const requestBadges: Partial<Record<RequestStatus, { label: string; variant: 'success' | 'info' | 'warning' | 'neutral' }>> = {

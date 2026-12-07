@@ -69,12 +69,15 @@ export function SeasonRequestDialog({ title, tmdbId, seasons, taken = () => null
           )}
           {list.map((season) => {
             const reason = taken(season.number)
+            const label = season.number === 0 ? 'Specials' : `Season ${season.number}`
+            // TMDB names some seasons after their story, which the number alone would hide.
+            const details = [season.name !== label && season.name, season.episodes > 0 && `${season.episodes} ${season.episodes === 1 ? 'episode' : 'episodes'}`].filter(Boolean).join(' · ')
             return (
               <Checkbox
                 key={season.number}
                 id={`request-season-${season.number}`}
-                label={season.name || (season.number === 0 ? 'Specials' : `Season ${season.number}`)}
-                description={reason ?? (season.episodes > 0 ? `${season.episodes} ${season.episodes === 1 ? 'episode' : 'episodes'}` : undefined)}
+                label={label}
+                description={reason ?? (details || undefined)}
                 checked={Boolean(reason) || picked.has(season.number)}
                 disabled={Boolean(reason)}
                 onChange={(on) => toggle(season.number, on)}
@@ -131,7 +134,7 @@ export function RequestAction({ kind, title, card, seasons, covered, allowed = t
           {active ? 'Request more seasons' : 'Request'}
         </Button>
       )}
-      {card.requestStatus === 'rejected' && card.requestNote && <p className="basis-full text-[13px] text-foreground/75">Declined: {card.requestNote}</p>}
+      {card.requestStatus === 'rejected' && card.requestNote && <p className="order-last basis-full text-[13px] text-foreground/75">Declined: {card.requestNote}</p>}
       {picking && <SeasonRequestDialog title={title} tmdbId={card.tmdbId} seasons={seasons} taken={taken} busy={busy} onClose={() => setPicking(false)} onRequest={(list) => void send(list)} />}
     </>
   )
