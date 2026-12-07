@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -143,35 +144,37 @@ func TestBrainzRateLimit(t *testing.T) {
 		writeJSONBody(t, w, `{"artists":[]}`)
 	}))
 	defer server.Close()
-	client, err := newBrainz(server.URL, 40*time.Millisecond)
-	if err != nil {
-		t.Fatalf("newBrainz: %v", err)
-	}
-	var released []time.Time
-	recordReleases(client, &released)
-	for i := 0; i < 3; i++ {
-		if _, err := client.searchArtists(context.Background(), "q", 1, 0); err != nil {
-			t.Fatalf("search %d: %v", i, err)
+	var sent []time.Time
+	synctest.Test(t, func(t *testing.T) {
+		client, err := newBrainz(server.URL, 40*time.Millisecond)
+		if err != nil {
+			t.Fatalf("newBrainz: %v", err)
 		}
+		recordSends(client, &sent)
+		for i := 0; i < 3; i++ {
+			if _, err := client.searchArtists(context.Background(), "q", 1, 0); err != nil {
+				t.Fatalf("search %d: %v", i, err)
+			}
+		}
+	})
+	if len(calls) != 3 || len(sent) != 3 {
+		t.Fatalf("calls = %d, sent = %d, want 3", len(calls), len(sent))
 	}
-	if len(calls) != 3 || len(released) != 3 {
-		t.Fatalf("calls = %d, released = %d, want 3", len(calls), len(released))
-	}
-	for i := 1; i < len(released); i++ {
-		if spacing := released[i].Sub(released[i-1]); spacing < 40*time.Millisecond {
+	for i := 1; i < len(sent); i++ {
+		if spacing := sent[i].Sub(sent[i-1]); spacing < 40*time.Millisecond {
 			t.Fatalf("requests were not rate limited: %s apart", spacing)
 		}
 	}
 }
 
-// recordReleases notes when the shared gate let each request go, because arrival times at a busy fixture bunch together.
-func recordReleases(client *brainzClient, released *[]time.Time) {
+// recordSends notes when each request reaches the transport; inside a synctest bubble the clock moves only while the client waits.
+func recordSends(client *brainzClient, sent *[]time.Time) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// An idle connection's reader never blocks durably, which would stop the bubble's clock.
+	transport.DisableKeepAlives = true
 	client.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		// wait() stamps the gate's next opening one interval after the release it just granted.
-		client.gate.mu.Lock()
-		*released = append(*released, client.gate.next.Add(-client.interval))
-		client.gate.mu.Unlock()
-		return http.DefaultTransport.RoundTrip(r)
+		*sent = append(*sent, time.Now())
+		return transport.RoundTrip(r)
 	})
 }
 
@@ -199,22 +202,24 @@ func TestBrainzClientsSharePacingAndRetryBusyAnswers(t *testing.T) {
 	// Fresh connections keep net/http from silently retrying the dropped one itself.
 	server.Config.SetKeepAlivesEnabled(false)
 	defer server.Close()
-	var released []time.Time
-	for i := 0; i < 3; i++ {
-		client, err := newBrainz(server.URL, 40*time.Millisecond)
-		if err != nil {
-			t.Fatalf("newBrainz: %v", err)
+	var sent []time.Time
+	synctest.Test(t, func(t *testing.T) {
+		for i := 0; i < 3; i++ {
+			client, err := newBrainz(server.URL, 40*time.Millisecond)
+			if err != nil {
+				t.Fatalf("newBrainz: %v", err)
+			}
+			recordSends(client, &sent)
+			if _, err := client.searchArtists(context.Background(), "q", 1, 0); err != nil {
+				t.Fatalf("search %d: %v", i, err)
+			}
 		}
-		recordReleases(client, &released)
-		if _, err := client.searchArtists(context.Background(), "q", 1, 0); err != nil {
-			t.Fatalf("search %d: %v", i, err)
-		}
+	})
+	if len(calls) != 5 || len(sent) != 5 {
+		t.Fatalf("calls = %d, sent = %d, want the busy answer and the dropped connection each retried once", len(calls), len(sent))
 	}
-	if len(calls) != 5 || len(released) != 5 {
-		t.Fatalf("calls = %d, released = %d, want the busy answer and the dropped connection each retried once", len(calls), len(released))
-	}
-	for i := 1; i < len(released); i++ {
-		if spacing := released[i].Sub(released[i-1]); spacing < 40*time.Millisecond {
+	for i := 1; i < len(sent); i++ {
+		if spacing := sent[i].Sub(sent[i-1]); spacing < 40*time.Millisecond {
 			t.Fatalf("request %d followed %s after the previous one", i, spacing)
 		}
 	}
