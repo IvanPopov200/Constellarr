@@ -23,7 +23,7 @@ func folderBrowser(start string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, ok := auth.FromContext(r.Context())
 		if !ok || !user.IsAdmin() {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Only administrators can browse server folders"})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "Only administrators can browse server folders", "code": "admin_required"})
 			return
 		}
 		path := r.URL.Query().Get("path")

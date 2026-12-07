@@ -1,4 +1,4 @@
-import { ApiError } from '@/lib/api'
+import { ApiError, type ErrorBody } from '@/lib/api'
 
 // Client for the /api/v1 auth, user, role, permission, token, and audit endpoints.
 const basePath = '/api/v1'
@@ -122,11 +122,11 @@ async function http(path: string, options: HttpOptions = {}): Promise<unknown> {
   }
 
   if (response.status === 401) throw new UnauthorizedError('Your session expired. Sign in again.')
-  if (response.status === 403) {
-    throw new ForbiddenError((await errorDetail(response)) ?? 'You do not have permission to do that.')
-  }
   if (!response.ok) {
-    throw new ApiError((await errorDetail(response)) ?? `The server returned HTTP ${response.status}.`)
+    const detail = (await response.json().catch(() => null)) as ErrorBody | null
+    const message = typeof detail?.error === 'string' && detail.error.trim() ? detail.error : null
+    if (response.status === 403) throw new ForbiddenError(message ?? 'You do not have permission to do that.', detail)
+    throw new ApiError(message ?? `The server returned HTTP ${response.status}.`, detail)
   }
   if (response.status === 204) return null
 
@@ -137,12 +137,6 @@ async function http(path: string, options: HttpOptions = {}): Promise<unknown> {
   } catch {
     throw new ContractError('The server returned an unreadable response.')
   }
-}
-
-async function errorDetail(response: Response) {
-  const detail = (await response.json().catch(() => null)) as { error?: unknown } | null
-  const message = detail?.error
-  return typeof message === 'string' && message.trim() ? message : null
 }
 
 function record(value: unknown, what: string) {

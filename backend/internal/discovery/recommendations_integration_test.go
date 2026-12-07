@@ -288,8 +288,9 @@ func TestRecommendationPermissions(t *testing.T) {
 		callOptions{user: testUserA}); status != http.StatusForbidden {
 		t.Fatalf("generate without library.read: status %d, body %s; want 403", status, raw)
 	}
-	if status, raw := env.call(t, http.MethodGet, "/api/v1/recommendations", "", callOptions{user: testUserA}); status != http.StatusForbidden {
-		t.Fatalf("list without library.read: status %d, body %s; want 403", status, raw)
+	if status, raw := env.call(t, http.MethodGet, "/api/v1/recommendations", "", callOptions{user: testUserA}); status != http.StatusForbidden ||
+		!bytes.Contains(raw, []byte(`"code":"permission_denied"`)) || !bytes.Contains(raw, []byte(`"permission":"library.read"`)) {
+		t.Fatalf("list without library.read: status %d, body %s; want 403 naming library.read", status, raw)
 	}
 	if _, _, requests := fixture.snapshot(); requests != 0 {
 		t.Fatalf("the AI provider was called %d times without library.read", requests)

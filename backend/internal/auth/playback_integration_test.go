@@ -18,6 +18,8 @@ type playbackResponse struct {
 	UserID           string `json:"userId"`
 	AccessToken      string `json:"accessToken"`
 	Error            string `json:"error"`
+	Code             string `json:"code"`
+	Permission       string `json:"permission"`
 	PasswordRequired bool   `json:"passwordRequired"`
 }
 
@@ -71,8 +73,13 @@ func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 		t.Fatalf("an unlinked account must explain itself: %+v", got)
 	}
 	e.check(t, admin, http.MethodPost, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusOK)
-	if got := e.playback(t, admin, "", http.StatusForbidden); got.AccessToken != "" {
-		t.Fatal("the web app must never receive a Jellyfin token")
+	if got := e.playback(t, admin, "", http.StatusForbidden); got.AccessToken != "" || got.Code != "device_token_required" {
+		t.Fatalf("the web app must never receive a Jellyfin token: %+v", got)
+	}
+	// The phone tells a token it cannot use apart from an account the owner has to grant access.
+	queueOnly := credentials{bearer: e.createToken(t, admin, map[string]any{"name": "queue", "permissions": []string{"downloads.read"}}).Secret}
+	if got := e.playback(t, queueOnly, "", http.StatusForbidden); got.Code != "permission_denied" || got.Permission != "library.read" {
+		t.Fatalf("a token without library.read = %+v", got)
 	}
 
 	// A local account gets its token through Quick Connect approved with the API key, as its own Jellyfin device.

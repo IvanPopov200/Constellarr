@@ -438,7 +438,7 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 		s.limiter.fail(name, ip)
 		s.recordAudit(ctx, "", name, "login.jellyfin", name, "failure")
 		if errors.Is(err, errJellyfinForbidden) {
-			writeError(w, http.StatusForbidden, "this Jellyfin account is disabled")
+			forbid(w, "jellyfin_user_disabled", "this Jellyfin account is disabled", "")
 		} else {
 			writeError(w, http.StatusBadRequest, "the Jellyfin name or password is incorrect")
 		}
@@ -454,7 +454,7 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 	}
 	if !user.Active {
 		s.recordAudit(ctx, user.ID, user.Name, "login.jellyfin", user.Name, "failure")
-		writeError(w, http.StatusForbidden, "your Constellarr account is disabled; ask an administrator to enable it")
+		forbid(w, "account_disabled", "your Constellarr account is disabled; ask an administrator to enable it", "")
 		return User{}, false
 	}
 	s.limiter.reset(name, ip)

@@ -3,7 +3,6 @@ package discovery
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -125,7 +124,7 @@ func (s *Service) handleRequestApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.canApproveRequest(r, canApprove) {
-		s.respond(w, 0, nil, ErrForbidden)
+		s.respond(w, 0, nil, missingPermission{PermissionRequestsApprove, "deciding requests needs the requests.approve permission"})
 		return
 	}
 	id, ok := boundedID(w, r, "request")
@@ -138,7 +137,7 @@ func (s *Service) handleRequestApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	// Choosing how the title is added and searched is library work; a plain approval keeps the stored choices.
 	if (input.Search != "" || input.ProfileID != "" || input.RootID != "" || input.Monitored != nil || input.MonitorMode != "") && !s.permits(r, PermissionLibraryWrite) {
-		s.respond(w, 0, nil, fmt.Errorf("%w: choosing add and search options needs the library.write permission", ErrForbidden))
+		s.respond(w, 0, nil, missingPermission{PermissionLibraryWrite, "choosing add and search options needs the library.write permission"})
 		return
 	}
 	request, err := s.Approve(r.Context(), actor, id, input)
@@ -151,7 +150,7 @@ func (s *Service) handleRequestReject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.canApproveRequest(r, canApprove) {
-		s.respond(w, 0, nil, ErrForbidden)
+		s.respond(w, 0, nil, missingPermission{PermissionRequestsApprove, "deciding requests needs the requests.approve permission"})
 		return
 	}
 	id, ok := boundedID(w, r, "request")
@@ -362,7 +361,7 @@ func (s *Service) requireLibraryRead(w http.ResponseWriter, r *http.Request) boo
 	if s.permits(r, PermissionLibraryRead) {
 		return true
 	}
-	s.respond(w, 0, nil, fmt.Errorf("%w: reading recommendations needs the library.read permission", ErrForbidden))
+	s.respond(w, 0, nil, missingPermission{PermissionLibraryRead, "reading recommendations needs the library.read permission"})
 	return false
 }
 
@@ -419,7 +418,10 @@ func (s *Service) respond(w http.ResponseWriter, status int, body any, err error
 	case errors.Is(err, ErrUnauthenticated):
 		code = http.StatusUnauthorized
 	case errors.Is(err, ErrForbidden):
-		code = http.StatusForbidden
+		var refusal missingPermission
+		errors.As(err, &refusal)
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": publicMessage(err), "code": "permission_denied", "permission": refusal.permission})
+		return
 	case errors.Is(err, ErrNotFound):
 		code = http.StatusNotFound
 	case errors.Is(err, ErrInvalid), isAIConfigError(err):

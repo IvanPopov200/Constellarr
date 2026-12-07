@@ -17,6 +17,12 @@ var (
 	ErrUpstream        = errors.New("discovery: an upstream provider failed")
 )
 
+// missingPermission is a refusal for a permission the caller lacks; responses name the permission.
+type missingPermission struct{ permission, reason string }
+
+func (e missingPermission) Error() string { return ErrForbidden.Error() + ": " + e.reason }
+func (e missingPermission) Unwrap() error { return ErrForbidden }
+
 const (
 	MediaMovie = "movie"
 	MediaTV    = "tv"

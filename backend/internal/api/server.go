@@ -71,19 +71,19 @@ func New(pool *db.Pool, services ...Services) http.Handler {
 	hosts := allowedHosts()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hosts.permits(r.Host) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "request host is not allowed"})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "request host is not allowed", "code": "host_not_allowed"})
 			return
 		}
 		// Cross-site browser requests must not reach the API, including read-only poster and metadata reads.
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site requests are not allowed"})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site requests are not allowed", "code": "cross_site_request"})
 			return
 		}
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				parsed, err := url.Parse(origin)
 				if err != nil || !allowedOrigin(parsed, r.Host) {
-					writeJSON(w, http.StatusForbidden, map[string]string{"error": "request origin is not allowed"})
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "request origin is not allowed", "code": "origin_not_allowed"})
 					return
 				}
 			}

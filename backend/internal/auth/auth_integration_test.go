@@ -842,6 +842,30 @@ func TestCredentialLookupFailuresAreNotRejections(t *testing.T) {
 	env.check(t, credentials{cookie: "not-a-real-session"}, http.MethodGet, "/api/v1/auth/me", http.StatusUnauthorized)
 }
 
+func TestForbiddenResponsesCarryAReason(t *testing.T) {
+	env := newEnv(t)
+	admin, _ := env.setupAdmin(t)
+	env.createUser(t, admin, "viewer", viewerPassword, []string{"viewer"})
+	viewer := credentials{cookie: sessionCookie(t, env.login(t, "viewer", viewerPassword))}
+	token := credentials{bearer: env.createToken(t, admin, map[string]any{"name": "script"}).Secret}
+	for _, refusal := range []struct {
+		creds                    credentials
+		method, target           string
+		code, permission, phrase string
+	}{
+		{viewer, http.MethodGet, "/api/v1/users", "permission_denied", "users.manage", "permission denied"},
+		{viewer, http.MethodPost, "/api/v1/movies", "permission_denied", "library.write", "permission denied"},
+		{token, http.MethodGet, "/api/v1/auth/tokens", "session_required", "", "sign in"},
+		{admin, http.MethodDelete, "/api/v1/roles/admin", "builtin_role", "", "built-in roles"},
+	} {
+		recorder := env.do(t, refusal.method, refusal.target, nil, refusal.creds)
+		body := decode[map[string]string](t, recorder)
+		if recorder.Code != http.StatusForbidden || body["code"] != refusal.code || body["permission"] != refusal.permission || !strings.Contains(body["error"], refusal.phrase) {
+			t.Fatalf("%s %s = %d %v", refusal.method, refusal.target, recorder.Code, body)
+		}
+	}
+}
+
 func TestSecureCookieModes(t *testing.T) {
 	plain := newEnv(t)
 	_, setup := plain.setupAdmin(t)

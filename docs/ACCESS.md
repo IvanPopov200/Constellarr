@@ -98,6 +98,26 @@ routes, `/api/v1/torrents/sources*` (renamed to `/api/v1/torrent-sources`),
 `/api/v1/subtitles/{kind}` without an id, and any `/api/v1/system` or
 `/api/v1/metrics` alias of the operations routes.
 
+## Refusals
+
+Every 403 answers `{error, code}`, and `permission_denied` also names the
+missing permission, so clients can explain a refusal without parsing `error`:
+
+```json
+{"error": "permission denied", "code": "permission_denied", "permission": "library.read"}
+```
+
+| `code` | Meaning |
+| --- | --- |
+| `permission_denied` | the account or token lacks `permission`; only an administrator can grant it |
+| `session_required` | the route manages account credentials and needs a browser session, not a bearer token |
+| `device_token_required` | Jellyfin playback is only given to a phone's device token; sign in on the phone with a password or pairing code |
+| `account_disabled` | the Constellarr account is disabled |
+| `jellyfin_user_disabled` | Jellyfin refused the user as disabled |
+| `builtin_role` | built-in roles cannot be changed or deleted |
+| `admin_required` | only administrators may browse server folders |
+| `host_not_allowed`, `cross_site_request`, `origin_not_allowed` | the request's host, `Sec-Fetch-Site`, or `Origin` was refused |
+
 ## Permissions and roles
 
 `library.read`, `library.write`, `downloads.read`, `downloads.write`,

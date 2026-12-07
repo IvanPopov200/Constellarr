@@ -174,12 +174,14 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		if match.sessionOnly && !principal.sessionCredential() {
-			writeError(w, http.StatusForbidden, "sign in to use this endpoint")
+			forbid(w, "session_required", "sign in to use this endpoint", "")
 			return
 		}
-		if (match.permission != "" && !principal.Can(match.permission)) || (match.requires != "" && !principal.Can(match.requires)) {
-			writeError(w, http.StatusForbidden, "permission denied")
-			return
+		for _, needed := range []string{match.permission, match.requires} {
+			if needed != "" && !principal.Can(needed) {
+				forbid(w, "permission_denied", "permission denied", needed)
+				return
+			}
 		}
 		ctx := withPrincipal(r.Context(), principal)
 		if match.selfAudited || !mutating(r.Method) {
@@ -204,7 +206,7 @@ func (s *Service) Require(permission string) func(http.Handler) http.Handler {
 				return
 			}
 			if permission != "" && !principal.Can(permission) {
-				writeError(w, http.StatusForbidden, "permission denied")
+				forbid(w, "permission_denied", "permission denied", permission)
 				return
 			}
 			next.ServeHTTP(w, r)

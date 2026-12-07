@@ -37,6 +37,8 @@ type apiError struct {
 	status  int
 	message string
 	cause   error
+	// code is the machine-readable reason a 403 carries.
+	code string
 }
 
 func (e *apiError) Error() string { return e.message }
@@ -884,7 +886,7 @@ func (s *Service) updateRole(ctx context.Context, id string, name *string, permi
 		return Role{}, err
 	}
 	if role.Builtin {
-		return Role{}, clientError(403, "built-in roles cannot be changed", ErrForbidden)
+		return Role{}, &apiError{status: 403, message: "built-in roles cannot be changed", cause: ErrForbidden, code: "builtin_role"}
 	}
 	nextName := role.Name
 	if name != nil {
@@ -933,7 +935,7 @@ func (s *Service) deleteRole(ctx context.Context, id string) error {
 		return err
 	}
 	if role.Builtin {
-		return clientError(403, "built-in roles cannot be deleted", ErrForbidden)
+		return &apiError{status: 403, message: "built-in roles cannot be deleted", cause: ErrForbidden, code: "builtin_role"}
 	}
 	var assigned bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_user_roles WHERE role_id = ?1)`, id).Scan(&assigned); err != nil {

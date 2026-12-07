@@ -164,12 +164,24 @@ export type DownloadStorage = DownloadStorageSettings & {
   hold?: string
 }
 
-export class ApiError extends Error {}
+// Every 403 carries a code, such as session_required or permission_denied with the missing permission.
+export type ErrorBody = { error?: unknown; code?: unknown; permission?: unknown }
+
+export class ApiError extends Error {
+  code: string
+  permission: string
+  constructor(message: string, body?: ErrorBody | null) {
+    super(message)
+    this.code = typeof body?.code === 'string' ? body.code : ''
+    this.permission = typeof body?.permission === 'string' ? body.permission : ''
+  }
+}
 
 export function errorMessage(cause: unknown) {
   if (!(cause instanceof Error) || !cause.message) return 'Something went wrong.'
   // Most server errors arrive as sentences; capitalise the rest.
-  return cause.message.charAt(0).toUpperCase() + cause.message.slice(1)
+  const message = cause.message.charAt(0).toUpperCase() + cause.message.slice(1)
+  return cause instanceof ApiError && cause.permission && !message.includes(cause.permission) ? `${message}: this needs ${cause.permission}.` : message
 }
 
 export function isActiveJob(job: Job) {
@@ -253,10 +265,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('constellarr:unauthorized'))
-    const detail = (await response.json().catch(() => null)) as { error?: unknown } | null
+    const detail = (await response.json().catch(() => null)) as ErrorBody | null
     const message = typeof detail?.error === 'string' ? detail.error : `The backend returned HTTP ${response.status}.`
     // The server's text lists one indexer per line; the header gives the same failures on one line with local retry times.
-    throw new ApiError(failures?.length && /^no indexer answered/i.test(message) ? `No indexer answered. ${describeFailures(failures)}` : message)
+    throw new ApiError(failures?.length && /^no indexer answered/i.test(message) ? `No indexer answered. ${describeFailures(failures)}` : message, detail)
   }
 
   if (failures && noticed.length > 0) indexerNotice = toast(`Not searched. ${describeFailures(noticed)}`, { id: indexerNotice, tone: 'error', action: { label: 'Connections', run: () => (window.location.hash = 'connections') } })

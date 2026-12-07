@@ -499,13 +499,26 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
+// forbid gives every 403 a code clients can act on; permission_denied also names the missing permission.
+func forbid(w http.ResponseWriter, code, message, permission string) {
+	body := map[string]string{"error": message, "code": code}
+	if permission != "" {
+		body["permission"] = permission
+	}
+	writeJSON(w, http.StatusForbidden, body)
+}
+
 // fail maps expected errors to client responses and hides internal failures.
 func (s *Service) fail(w http.ResponseWriter, err error) {
 	var failure *apiError
-	if errors.As(err, &failure) {
-		writeError(w, failure.status, failure.message)
+	if !errors.As(err, &failure) {
+		slog.Warn("auth: request failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "auth request failed")
 		return
 	}
-	slog.Warn("auth: request failed", "error", err)
-	writeError(w, http.StatusInternalServerError, "auth request failed")
+	if failure.status == http.StatusForbidden {
+		forbid(w, failure.code, failure.message, "")
+		return
+	}
+	writeError(w, failure.status, failure.message)
 }

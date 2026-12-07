@@ -96,7 +96,7 @@ func (s *Service) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !user.Active {
-		writeError(w, http.StatusForbidden, "your Constellarr account is disabled; ask an administrator to enable it")
+		forbid(w, "account_disabled", "your Constellarr account is disabled; ask an administrator to enable it", "")
 		return
 	}
 	s.issueDevice(w, r, user, device)

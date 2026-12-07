@@ -116,7 +116,7 @@ func (s *Service) handlePlaybackPassword(w http.ResponseWriter, r *http.Request)
 		s.playbackLimiter.fail(principal.UserID, ip)
 		s.auditActor(r, "playback.jellyfin", principal.Name, "failure")
 		if errors.Is(err, errJellyfinForbidden) {
-			writeError(w, http.StatusForbidden, "your Jellyfin user is disabled")
+			forbid(w, "jellyfin_user_disabled", "your Jellyfin user is disabled", "")
 		} else {
 			writeError(w, http.StatusBadRequest, "the Jellyfin password is incorrect")
 		}
@@ -133,7 +133,7 @@ func (s *Service) playbackAccount(w http.ResponseWriter, r *http.Request) (jelly
 	ctx := r.Context()
 	principal, _ := FromContext(ctx)
 	if !principal.Device {
-		writeError(w, http.StatusForbidden, "Jellyfin playback access is only given to the phone app")
+		forbid(w, "device_token_required", "Jellyfin playback access is only given to the phone app", "")
 		return jellyfin{}, "", "", false
 	}
 	server, connected := s.jellyfin(ctx)

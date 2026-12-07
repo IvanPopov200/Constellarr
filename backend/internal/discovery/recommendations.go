@@ -481,7 +481,7 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 	switch action {
 	case "request":
 		if !perms.RequestsWrite {
-			return AcceptResult{}, fmt.Errorf("%w: requesting media needs the requests.write permission", ErrForbidden)
+			return AcceptResult{}, missingPermission{PermissionRequestsWrite, "requesting media needs the requests.write permission"}
 		}
 		request, _, err := s.Create(ctx, actor, item)
 		if err != nil {
@@ -491,7 +491,7 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 		result.LibraryID = request.LibraryID
 	case "add":
 		if !perms.LibraryWrite {
-			return AcceptResult{}, fmt.Errorf("%w: adding to the library needs the library.write permission", ErrForbidden)
+			return AcceptResult{}, missingPermission{PermissionLibraryWrite, "adding to the library needs the library.write permission"}
 		}
 		if !s.typeAvailable(item.MediaType) {
 			return AcceptResult{}, fmt.Errorf("%w: %s is not configured on this server", ErrNotConfigured, item.MediaType)
