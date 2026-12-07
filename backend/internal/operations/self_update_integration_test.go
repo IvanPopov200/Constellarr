@@ -272,7 +272,7 @@ doneStages:
 		t.Fatalf("mismatch installStatus = %+v, want failed", mismatch)
 	}
 
-	// Simulate the restarted v0.2.0 process confirming startup.
+	// A failing readiness notification must keep .pending-update on disk so systemd rollback can run.
 	Version = "v0.2.0"
 	nextSvc := newTestService(t, pool, Options{
 		DataDir:         dataDir,
@@ -280,6 +280,14 @@ doneStages:
 		ReleasesURL:     server.URL + "/releases",
 		AppDir:          appDir,
 	})
+	if err := nextSvc.ConfirmNativeUpdate(t.Context(), func() error { return errors.New("notify failed") }); err == nil {
+		t.Fatal("ConfirmNativeUpdate must fail when readiness notification fails")
+	}
+	if _, err := os.Stat(filepath.Join(appDir, pendingUpdateFile)); err != nil {
+		t.Fatalf("pending update marker was cleared despite notify failure: %v", err)
+	}
+
+	// Simulate the restarted v0.2.0 process confirming startup.
 	if err := nextSvc.ConfirmNativeUpdate(t.Context()); err != nil {
 		t.Fatalf("ConfirmNativeUpdate: %v", err)
 	}
@@ -882,6 +890,42 @@ func TestUpdateGuardRestoresDatabaseAfterSchemaBump(t *testing.T) {
 	view := restoredSvc.updatesView(t.Context())
 	if view.InstallStatus == nil || !strings.Contains(view.InstallStatus.Message, "timed out") || !strings.Contains(view.InstallStatus.Message, "restored automatically") {
 		t.Fatalf("restored status = %+v, want timeout + automatic DB restore notice", view.InstallStatus)
+	}
+
+	// A corrupted backup checksum must fail Python restore and record db_restore_error instead of masking exit status.
+	corruptDir := setupNativeAppDir(t, "v0.1.0", "v0.2.0")
+	if err := swapCurrentSymlink(corruptDir, "releases/v0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backupDBPath, []byte("corrupted-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.Exec(t.Context(), `INSERT INTO schema_migrations (version) VALUES (?1)`, bumpedSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(corruptDir, pendingUpdateFile), []byte(pendingBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd2 := exec.Command("/bin/sh", guardPath)
+	cmd2.Env = append(os.Environ(), "CONSTELLARR_APP_DIR="+corruptDir, "EXIT_CODE=exited", "EXIT_STATUS=1", "SERVICE_RESULT=exit-code")
+	if out, err := cmd2.CombinedOutput(); err != nil {
+		t.Fatalf("update-guard on corrupt backup failed: %v (%s)", err, out)
+	}
+	lastErr, err := readKeyValues(filepath.Join(corruptDir, lastUpdateErrorFile))
+	if err != nil || lastErr["db_restored"] != "false" || !strings.Contains(lastErr["db_restore_error"], "checksum mismatch") {
+		t.Fatalf("corrupt backup .last-update-error = %+v (%v), want db_restored=false and checksum mismatch error", lastErr, err)
+	}
+
+	// validateStagedRelease must reject missing or blank VERSION files.
+	stagedNoVer := t.TempDir()
+	if err := validateStagedRelease(t.Context(), stagedNoVer, "v0.2.0"); err == nil {
+		t.Fatal("validateStagedRelease accepted missing VERSION file")
+	}
+	if err := os.WriteFile(filepath.Join(stagedNoVer, "VERSION"), []byte("   \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateStagedRelease(t.Context(), stagedNoVer, "v0.2.0"); err == nil {
+		t.Fatal("validateStagedRelease accepted blank VERSION file")
 	}
 }
 

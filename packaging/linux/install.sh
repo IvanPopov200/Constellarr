@@ -76,8 +76,11 @@ install -d -m 750 -g constellarr "$config"
 
 echo "Installing Constellarr $version"
 [ ! -L "$app" ] || fail "$app must not be a symlink"
-[ ! -L "$app/releases" ] || fail "$app/releases must not be a symlink"
-install -d -m 755 -o constellarr -g constellarr "$app" "$app/releases"
+if [ ! -e "$app" ]; then
+	install -d -m 755 -o constellarr -g constellarr "$app"
+elif [ ! -d "$app" ]; then
+	fail "$app must be a directory"
+fi
 
 # Copy the unpacked archive into a root-owned temp dir readable by constellarr so staging runs unprivileged.
 src_stage=$(mktemp -d /tmp/constellarr-install.XXXXXX)
@@ -94,6 +97,8 @@ fi
 # Always stage into a new directory as constellarr so root never writes or runs pip inside a constellarr-owned parent.
 release=$(runuser -u constellarr -- sh -eu -c '
 app=$1; version=$2; src=$3
+[ ! -L "$app/releases" ] || { echo "install.sh: $app/releases must not be a symlink" >&2; exit 1; }
+mkdir -p -m 755 "$app/releases"
 if [ -e "$app/releases/$version" ]; then
 	release=$(mktemp -d "$app/releases/$version.XXXXXX")
 	chmod 755 "$release"
@@ -101,9 +106,11 @@ else
 	release="$app/releases/$version"
 	mkdir -m 755 "$release"
 fi
+trap '\''rm -rf "$release"'\'' EXIT
 cp -R "$src/." "$release/" >&2
 python3 -m venv "$release/subtitle-tools" >&2
 "$release/subtitle-tools/bin/python3" -m pip install -q --disable-pip-version-check --no-cache-dir -r "$release/requirements-subtitles.txt" >&2
+trap - EXIT
 printf "%s" "$release"
 ' sh "$app" "$version" "$src_stage")
 staged=$release

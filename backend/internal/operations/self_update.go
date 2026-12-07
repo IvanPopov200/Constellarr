@@ -719,10 +719,12 @@ func validateStagedRelease(ctx context.Context, stagedDir, targetVersion string)
 			return fmt.Errorf("The release archive is for %s, but this server is %s.", arch, runtime.GOARCH)
 		}
 	}
-	if rawVersion, err := os.ReadFile(filepath.Join(stagedDir, "VERSION")); err == nil {
-		if ver := strings.TrimSpace(string(rawVersion)); ver != "" && ver != targetVersion {
-			return fmt.Errorf("The release archive VERSION file reports %s instead of %s.", ver, targetVersion)
-		}
+	rawVersion, err := os.ReadFile(filepath.Join(stagedDir, "VERSION"))
+	if err != nil {
+		return errors.New("The release archive is missing its VERSION file.")
+	}
+	if ver := strings.TrimSpace(string(rawVersion)); ver != targetVersion {
+		return fmt.Errorf("The release archive VERSION file reports %q instead of %s.", ver, targetVersion)
 	}
 	binPath := filepath.Join(stagedDir, "bin", "constellarr")
 	info, err := os.Lstat(binPath)
@@ -845,10 +847,20 @@ func readKeyValues(path string) (map[string]string, error) {
 	return values, nil
 }
 
-// ConfirmNativeUpdate verifies the running version against any pending update marker, prunes older releases, or loads any rollback error.
-func (s *Service) ConfirmNativeUpdate(ctx context.Context) error {
-	if Install != "native" {
+// ConfirmNativeUpdate verifies the running version against any pending update marker, prunes older releases, runs readiness callbacks, and clears the marker last.
+func (s *Service) ConfirmNativeUpdate(ctx context.Context, onReady ...func() error) error {
+	notify := func() error {
+		for _, fn := range onReady {
+			if fn != nil {
+				if err := fn(); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
+	}
+	if Install != "native" {
+		return notify()
 	}
 	appDir := s.options.AppDir
 	pendingPath := filepath.Join(appDir, pendingUpdateFile)
@@ -877,10 +889,6 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context) error {
 			return errors.New(message)
 		}
 
-		_ = os.Remove(pendingPath)
-		_ = os.Remove(filepath.Join(appDir, updateHandoffFile))
-		_ = os.Remove(filepath.Join(appDir, lastUpdateErrorFile))
-
 		if validReleaseRel(currentRel) {
 			pruneOldReleases(appDir, currentRel, previousRel)
 		} else if validReleaseRel(targetRel) {
@@ -899,6 +907,14 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context) error {
 			Kind: KindUpdate, Severity: severityInfo, Source: "updates",
 			Message: message, Ref: targetVersion,
 		})
+
+		// Keep the pending marker on disk until readiness notification succeeds so a timeout or notify failure still rolls back.
+		if err := notify(); err != nil {
+			return err
+		}
+		_ = os.Remove(pendingPath)
+		_ = os.Remove(filepath.Join(appDir, updateHandoffFile))
+		_ = os.Remove(filepath.Join(appDir, lastUpdateErrorFile))
 		return nil
 	}
 	if status := s.loadLastUpdateError(); status != nil {
@@ -917,7 +933,7 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context) error {
 			})
 		}
 	}
-	return nil
+	return notify()
 }
 
 func (s *Service) loadLastUpdateError() *updateInstallView {

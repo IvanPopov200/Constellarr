@@ -59,7 +59,7 @@ fi
 db_restored="false"
 db_restore_error=""
 if [ -n "$db_path" ] && [ -n "$backup_path" ] && [ -n "$schema_version" ] && [ -e "$db_path" ]; then
-	if restore_out=$(python3 - "$db_path" "$backup_path" "$schema_version" <<'PY'
+	if restore_out=$(python3 - "$db_path" "$backup_path" "$schema_version" 2>&1 <<'PY'
 import hashlib, json, os, shutil, sqlite3, sys, tarfile, tempfile, zipfile
 
 db_path, backup_path, expected_raw = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -187,7 +187,7 @@ except Exception as exc:
     print(f"error:{exc}", file=sys.stderr)
     sys.exit(1)
 PY
-	2>&1); then
+	); then
 		if [ "$restore_out" = "restored" ]; then
 			db_restored="true"
 		fi

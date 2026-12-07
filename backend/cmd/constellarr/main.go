@@ -269,16 +269,13 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 		return false, fmt.Errorf("listen on %s: %w", addr, err)
 	}
 	defer listener.Close()
+	// Confirm any pending update and notify systemd before serving HTTP so no restore can race startup rollback.
+	if err := ops.ConfirmNativeUpdate(shutdown, func() error { return notifySystemd("READY=1") }); err != nil {
+		return false, err
+	}
 	slog.Info("constellarr listening", "addr", listener.Addr().String())
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
-	if err := ops.ConfirmNativeUpdate(shutdown); err != nil {
-		_ = shutdownServer(server)
-		return false, err
-	}
-	if err := notifySystemd("READY=1"); err != nil {
-		slog.Warn("systemd readiness notification failed", "error", err)
-	}
 	return waitForStop(server, serveErr, automation.fatal, reload, updateRestart, shutdown)
 }
 
