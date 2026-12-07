@@ -296,7 +296,7 @@ func TestStoreSeriesLifecycle(t *testing.T) {
 		t.Fatalf("List = %d series, %v; want 2", len(list), err)
 	}
 	for _, item := range list {
-		if len(item.Episodes) != 0 || item.Status != "" || item.Downloaded != 0 || item.Total != 0 || item.Wanted != 0 {
+		if len(item.Episodes) != 0 || item.Status != "" || item.Downloaded != 0 || item.Total != 0 || item.Wanted != 0 || item.WantedMissing != 0 || item.Missing != 0 {
 			t.Fatalf("List returned derived fields for %s: %+v", item.ID, item)
 		}
 	}

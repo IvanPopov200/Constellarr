@@ -50,6 +50,8 @@ type Series struct {
 	Downloaded    int        `json:"downloaded"`
 	Total         int        `json:"total"`
 	Wanted        int        `json:"wanted"`
+	// WantedMissing counts wanted episodes without a usable file, including monitored specials, so wanted - wantedMissing is the upgrade count.
+	WantedMissing int `json:"wantedMissing"`
 	// Missing counts aired regular-season episodes without a usable file, monitored or not.
 	Missing int `json:"missing"`
 	// MonitoredSeasons are seasons approved through requests: all their episodes are monitored in addition to MonitorMode, including ones that load later.

@@ -9,7 +9,10 @@ built-in Usenet queue. Jellyfin remains the player.
 - Poster library, metadata filters and sorting, bulk edits, wanted episodes,
   an air-date calendar for any date range with each episode's status, and acquisition history.
   A series reads unmonitored only when the series itself is; one whose mode covers no
-  current episode is still monitored. A failed download is recorded on
+  current episode is still monitored. On series responses, `wantedMissing` counts wanted
+  episodes without a usable file (including monitored specials), so `wanted - wantedMissing`
+  is the upgrade count, while `missing` keeps counting all aired regular-season episodes
+  without a file. A failed download is recorded on
   its episode, or once on the series for a multi-episode release; a series detail always carries an `episodes` list.
 - Shared quality profiles and scored release rules, interactive episode and season-pack
   searches, clear rejection reasons, and automatic RSS and scheduled acquisition.

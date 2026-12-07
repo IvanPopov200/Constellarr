@@ -2801,6 +2801,8 @@ export type TvSeries = {
     downloaded: number;
     total: number;
     wanted: number;
+    // WantedMissing counts wanted episodes without a usable file, including monitored specials, so wanted - wantedMissing is the upgrade count.
+    wantedMissing: number;
     // Missing counts aired regular-season episodes without a usable file, monitored or not.
     missing: number;
     // MonitoredSeasons are seasons approved through requests: all their episodes are monitored in addition to MonitorMode, including ones that load later.
