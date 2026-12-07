@@ -52,4 +52,12 @@ func TestCalendarKeepsImportStageAndPublicReasons(t *testing.T) {
 	if got := entry(); got.Status != "import-failed" || got.Error != "The import failed; the history has the details" {
 		t.Fatalf("exhausted import = %+v; want the import fallback without the path", got)
 	}
+	// A later transfer failure keeps earlier import attempts but is still a download failure.
+	acquisition.Attempts, acquisition.Error = 1, "the download failed"
+	if err := env.service.Store.SaveAcquisition(ctx, acquisition); err != nil {
+		t.Fatalf("SaveAcquisition: %v", err)
+	}
+	if got := entry(); got.Status != "failed" {
+		t.Fatalf("transfer failure after an import attempt = %+v; want the download stage", got)
+	}
 }

@@ -1371,7 +1371,7 @@ func (s *Service) Calendar(ctx context.Context, from, to time.Time) ([]CalendarE
 		cover, reason := "", ""
 		if album.Status == "failed" {
 			// Albums show both stages as failed; the calendar keeps an import failure, including one out of retries, apart from a failed download.
-			if failed := failedAcquisition(byAlbum[album.ID]); failed != nil && (failed.Status == "import-failed" || failed.Attempts > 0) {
+			if failed := failedAcquisition(byAlbum[album.ID]); failed != nil && (failed.Status == "import-failed" || failed.Attempts >= maxImportAttempts) {
 				album.Status = "import-failed"
 			}
 			reason = apierr.FailureReason(album.Status, album.Error)
