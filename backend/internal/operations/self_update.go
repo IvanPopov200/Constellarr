@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,7 +42,7 @@ const (
 	pendingUpdateFile      = ".pending-update"
 	updateHandoffFile      = ".update-handoff"
 	lastUpdateErrorFile    = ".last-update-error"
-	updateGuardFile        = "update-guard.sh"
+	githubReleaseRepoPath  = "/IvanPopov200/Constellarr"
 	maxChecksumsBytes      = 1 << 20
 	maxReleaseArchiveBytes = 512 << 20
 	maxExtractedBytes      = 1 << 30
@@ -74,7 +75,6 @@ type nativeUpdatePlan struct {
 	checksumsURL  string
 	appDir        string
 	previousRel   string
-	currentDir    string
 	startedAt     time.Time
 }
 
@@ -114,9 +114,6 @@ func (s *Service) StartNativeUpdate(ctx context.Context, requestedVersion string
 		}
 		return ConflictError("source builds cannot update themselves; update from source instead")
 	}
-	if s.maintenance.Load() {
-		return ConflictError("a database restore is in progress; try again after it finishes")
-	}
 	channel := s.updateChannel(ctx)
 
 	u := &s.updates
@@ -143,17 +140,21 @@ func (s *Service) StartNativeUpdate(ctx context.Context, requestedVersion string
 		u.mu.Unlock()
 		return err
 	}
-	if err := s.validateAssetURL(checksumsURL); err != nil {
+	if err := s.validateInitialAssetURL(checksumsURL, latest.Version, "SHA256SUMS"); err != nil {
 		u.mu.Unlock()
 		return err
 	}
-	if err := s.validateAssetURL(archiveURL); err != nil {
+	if err := s.validateInitialAssetURL(archiveURL, latest.Version, archiveName); err != nil {
 		u.mu.Unlock()
 		return err
 	}
 	appDir := s.options.AppDir
-	previousRel, currentDir, err := preflightAppDir(appDir)
+	previousRel, err := preflightAppDir(appDir)
 	if err != nil {
+		u.mu.Unlock()
+		return err
+	}
+	if err := s.acquireMaintenance(maintenanceUpdate); err != nil {
 		u.mu.Unlock()
 		return err
 	}
@@ -173,7 +174,7 @@ func (s *Service) StartNativeUpdate(ctx context.Context, requestedVersion string
 		fromVersion: Version, targetVersion: latest.Version,
 		archiveName: archiveName, archiveStem: archiveStem,
 		archiveURL: archiveURL, checksumsURL: checksumsURL,
-		appDir: appDir, previousRel: previousRel, currentDir: currentDir, startedAt: now,
+		appDir: appDir, previousRel: previousRel, startedAt: now,
 	}
 	go s.runNativeUpdate(plan)
 	return nil
@@ -182,54 +183,61 @@ func (s *Service) StartNativeUpdate(ctx context.Context, requestedVersion string
 func (s *Service) resolveReleaseAssetsLocked(latest *Release) (archiveName, archiveStem, archiveURL, checksumsURL string, err error) {
 	archiveStem = fmt.Sprintf("constellarr-%s-linux-%s", latest.Version, runtime.GOARCH)
 	archiveName = archiveStem + ".tar.gz"
-	if s.updates.hasAssets[latest.Version] {
-		byName := s.updates.assets[latest.Version]
-		archiveURL = byName[archiveName]
-		checksumsURL = byName["SHA256SUMS"]
-		if archiveURL == "" || checksumsURL == "" {
-			return "", "", "", "", ConflictError("this release does not include a Linux " + runtime.GOARCH + " archive and SHA256SUMS")
-		}
-		return archiveName, archiveStem, archiveURL, checksumsURL, nil
+	if !s.updates.hasAssets[latest.Version] {
+		return "", "", "", "", ConflictError("this release does not include downloadable Linux " + runtime.GOARCH + " assets")
 	}
-	if strings.Contains(latest.URL, "/releases/tag/") {
-		base := strings.Replace(latest.URL, "/releases/tag/", "/releases/download/", 1)
-		return archiveName, archiveStem, base + "/" + archiveName, base + "/SHA256SUMS", nil
+	byName := s.updates.assets[latest.Version]
+	archiveURL = byName[archiveName]
+	checksumsURL = byName["SHA256SUMS"]
+	if archiveURL == "" || checksumsURL == "" {
+		return "", "", "", "", ConflictError("this release does not include a Linux " + runtime.GOARCH + " archive and SHA256SUMS")
 	}
-	return "", "", "", "", ConflictError("this release does not include downloadable Linux " + runtime.GOARCH + " assets")
+	return archiveName, archiveStem, archiveURL, checksumsURL, nil
 }
 
-func (s *Service) validateAssetURL(raw string) error {
+func (s *Service) validateInitialAssetURL(raw, tag, assetName string) error {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" || parsed.User != nil {
 		return ConflictError("the release asset URL is not valid")
 	}
-	releasesURL, err := url.Parse(s.options.ReleasesURL)
+	releasesURL, err := parseReleasesOrigin(s.options.ReleasesURL)
 	if err != nil {
 		return ConflictError("the configured release source URL is not valid")
 	}
-	host := strings.ToLower(parsed.Hostname())
-	if s.options.ReleasesURL == GitHubReleasesURL {
-		if parsed.Scheme != "https" || !isTrustedGitHubHost(host) {
+	if s.options.ReleasesURL == GitHubReleasesURL || strings.EqualFold(releasesURL.Hostname(), "api.github.com") {
+		expectedPath := githubReleaseRepoPath + "/releases/download/" + tag + "/" + assetName
+		if parsed.Scheme != "https" || !strings.EqualFold(parsed.Host, "github.com") ||
+			parsed.RawQuery != "" || parsed.Fragment != "" ||
+			parsed.Path != expectedPath || parsed.EscapedPath() != expectedPath {
+			return ConflictError("the release asset URL does not match the expected GitHub release asset")
+		}
+		return nil
+	}
+	if !sameURLOrigin(parsed, releasesURL) {
+		return ConflictError("the release asset URL does not match the trusted release host")
+	}
+	return nil
+}
+
+func (s *Service) validateRedirectAssetURL(raw string) error {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return ConflictError("the release asset URL is not valid")
+	}
+	releasesURL, err := parseReleasesOrigin(s.options.ReleasesURL)
+	if err != nil {
+		return ConflictError("the configured release source URL is not valid")
+	}
+	if s.options.ReleasesURL == GitHubReleasesURL || strings.EqualFold(releasesURL.Hostname(), "api.github.com") {
+		if parsed.Scheme != "https" || !isTrustedGitHubHost(strings.ToLower(parsed.Hostname())) {
 			return ConflictError("the release asset URL does not point to a trusted HTTPS GitHub host")
 		}
 		return nil
 	}
-	if parsed.Scheme == "http" {
-		if releasesURL.Scheme != "http" || !isLoopbackHost(host) || !strings.EqualFold(parsed.Host, releasesURL.Host) {
-			return ConflictError("release assets must use HTTPS")
-		}
-		return nil
+	if !sameURLOrigin(parsed, releasesURL) {
+		return ConflictError("the release asset URL does not match the trusted release host")
 	}
-	if parsed.Scheme != "https" {
-		return ConflictError("release assets must use HTTPS")
-	}
-	if strings.EqualFold(parsed.Host, releasesURL.Host) {
-		return nil
-	}
-	if strings.EqualFold(releasesURL.Hostname(), "api.github.com") && isTrustedGitHubHost(host) {
-		return nil
-	}
-	return ConflictError("the release asset URL does not match the trusted release host")
+	return nil
 }
 
 func isTrustedGitHubHost(host string) bool {
@@ -248,24 +256,23 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func preflightAppDir(appDir string) (previousRel, currentDir string, err error) {
+func preflightAppDir(appDir string) (previousRel string, err error) {
 	releasesDir := filepath.Join(appDir, "releases")
 	if err := checkWritableDir(appDir); err != nil {
-		return "", "", ConflictError("Constellarr cannot write to its install directory; run the new release's install.sh once to enable in-app updates")
+		return "", ConflictError("Constellarr cannot write to its install directory; run the new release's install.sh once to enable in-app updates")
 	}
 	if err := checkWritableDir(releasesDir); err != nil {
-		return "", "", ConflictError("Constellarr cannot write to its releases directory; run the new release's install.sh once to enable in-app updates")
+		return "", ConflictError("Constellarr cannot write to its releases directory; run the new release's install.sh once to enable in-app updates")
 	}
 	target, err := os.Readlink(filepath.Join(appDir, "current"))
 	if err != nil || !validReleaseRel(target) {
-		return "", "", ConflictError("this installation does not have a managed current release symlink; update using install.sh")
+		return "", ConflictError("this installation does not have a managed current release symlink; update using install.sh")
 	}
-	resolved := filepath.Join(appDir, target)
-	info, err := os.Stat(resolved)
+	info, err := os.Stat(filepath.Join(appDir, target))
 	if err != nil || !info.IsDir() {
-		return "", "", ConflictError("the active release directory could not be verified; update using install.sh")
+		return "", ConflictError("the active release directory could not be verified; update using install.sh")
 	}
-	return target, resolved, nil
+	return target, nil
 }
 
 func checkWritableDir(dir string) error {
@@ -320,9 +327,25 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 	ctx, cancel := context.WithTimeout(baseCtx, updateDownloadTimeout)
 	defer cancel()
 
+	committed := false
+	released := false
+	releaseMaint := func() {
+		if !released {
+			released = true
+			s.releaseMaintenance()
+		}
+	}
+	// Hold maintenance through process handoff once swapped; only pre-swap aborts release it.
+	defer func() {
+		if !committed {
+			releaseMaint()
+		}
+	}()
+
 	var backupID string
 	fail := func(message string) {
 		s.logger.Warn("operations: native self-update failed", "target", plan.targetVersion, "error", message)
+		releaseMaint()
 		s.setUpdateStage(updateStageFailed, plan.targetVersion, plan.fromVersion, backupID, message, plan.startedAt, true)
 		evCtx, evCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer evCancel()
@@ -363,7 +386,6 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 		fail("Could not prepare the staging directory for " + plan.targetVersion + ".")
 		return
 	}
-	committed := false
 	defer func() {
 		if !committed {
 			_ = os.RemoveAll(stagedDir)
@@ -375,7 +397,7 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 	}
 	_ = os.Remove(archiveTemp)
 
-	if err := validateStagedRelease(ctx, stagedDir); err != nil {
+	if err := validateStagedRelease(ctx, stagedDir, plan.targetVersion); err != nil {
 		fail(err.Error())
 		return
 	}
@@ -383,7 +405,7 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 	if prepare == nil {
 		prepare = defaultPrepareSubtitleTools
 	}
-	if err := prepare(ctx, plan.currentDir, stagedDir); err != nil {
+	if err := prepare(ctx, stagedDir); err != nil {
 		fail(err.Error())
 		return
 	}
@@ -405,6 +427,9 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 		{"from_version", plan.fromVersion},
 		{"target_version", plan.targetVersion},
 		{"backup_id", backupID},
+		{"db_path", s.databasePath},
+		{"backup_path", filepath.Join(s.backupDir(backupID), backupDatabaseName)},
+		{"schema_version", strconv.Itoa(backup.SchemaVersion)},
 		{"started_at", plan.startedAt.Format(time.RFC3339)},
 	})
 	if err := writeFileAtomic(pendingPath, []byte(pendingBody), 0o644); err != nil {
@@ -450,7 +475,7 @@ func (s *Service) updateDownloadClient() *http.Client {
 			if len(via) >= 10 {
 				return errors.New("too many redirects")
 			}
-			return s.validateAssetURL(req.URL.String())
+			return s.validateRedirectAssetURL(req.URL.String())
 		},
 	}
 }
@@ -479,7 +504,7 @@ func downloadChecksums(ctx context.Context, client *http.Client, rawURL string) 
 	return string(body), nil
 }
 
-func downloadArchive(ctx context.Context, client *http.Client, rawURL, destDir string) (tempPath, digest string, err error) {
+func downloadArchive(ctx context.Context, client *http.Client, rawURL, destDir string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", "", errors.New("Could not prepare the release archive download request.")
@@ -497,12 +522,12 @@ func downloadArchive(ctx context.Context, client *http.Client, rawURL, destDir s
 	if err != nil {
 		return "", "", errors.New("Could not create a temporary file for the release archive.")
 	}
-	tempPath = file.Name()
+	tempFile := file.Name()
 	cleanup := true
 	defer func() {
 		_ = file.Close()
 		if cleanup {
-			_ = os.Remove(tempPath)
+			_ = os.Remove(tempFile)
 		}
 	}()
 	hash := sha256.New()
@@ -517,7 +542,7 @@ func downloadArchive(ctx context.Context, client *http.Client, rawURL, destDir s
 		return "", "", errors.New("Could not finish writing the release archive.")
 	}
 	cleanup = false
-	return tempPath, hex.EncodeToString(hash.Sum(nil)), nil
+	return tempFile, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func parseSHA256Sums(content, archiveName string) (string, error) {
@@ -649,18 +674,8 @@ func unpackReleaseArchive(archivePath, stagedDir, expectedRoot string) error {
 			if totalBytes > maxExtractedBytes {
 				return errors.New("The unpacked release archive exceeded the maximum allowed size.")
 			}
-		case tar.TypeSymlink:
-			if err := validateRelativeSymlink(rel, hdr.Linkname); err != nil {
-				return err
-			}
-			if parent := filepath.Dir(rel); parent != "." {
-				if err := root.MkdirAll(parent, 0o755); err != nil {
-					return errors.New("Could not prepare a folder while unpacking the release archive.")
-				}
-			}
-			if err := root.Symlink(hdr.Linkname, rel); err != nil {
-				return errors.New("Could not create a symlink while unpacking the release archive.")
-			}
+		case tar.TypeSymlink, tar.TypeLink:
+			return errors.New("The release archive contains an unsupported link entry.")
 		default:
 			return errors.New("The release archive contains an unsupported entry type.")
 		}
@@ -698,21 +713,15 @@ func safeArchiveEntryPath(raw, expectedRoot, prefix string) (rel string, skip bo
 	return clean, false, nil
 }
 
-func validateRelativeSymlink(rel, target string) error {
-	if target == "" || strings.ContainsRune(target, 0) || filepath.IsAbs(target) || strings.ContainsRune(target, '\\') {
-		return errors.New("The release archive contains a symlink pointing outside the release directory.")
-	}
-	resolved := filepath.Clean(filepath.Join(filepath.Dir(rel), target))
-	if resolved == ".." || strings.HasPrefix(resolved, "../") || filepath.IsAbs(resolved) {
-		return errors.New("The release archive contains a symlink escaping the release directory.")
-	}
-	return nil
-}
-
-func validateStagedRelease(ctx context.Context, stagedDir string) error {
+func validateStagedRelease(ctx context.Context, stagedDir, targetVersion string) error {
 	if rawArch, err := os.ReadFile(filepath.Join(stagedDir, "ARCH")); err == nil {
 		if arch := strings.TrimSpace(string(rawArch)); arch != "" && arch != runtime.GOARCH {
 			return fmt.Errorf("The release archive is for %s, but this server is %s.", arch, runtime.GOARCH)
+		}
+	}
+	if rawVersion, err := os.ReadFile(filepath.Join(stagedDir, "VERSION")); err == nil {
+		if ver := strings.TrimSpace(string(rawVersion)); ver != "" && ver != targetVersion {
+			return fmt.Errorf("The release archive VERSION file reports %s instead of %s.", ver, targetVersion)
 		}
 	}
 	binPath := filepath.Join(stagedDir, "bin", "constellarr")
@@ -725,164 +734,30 @@ func validateStagedRelease(ctx context.Context, stagedDir string) error {
 	cmd := exec.CommandContext(checkCtx, binPath, "-version")
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + stagedDir}
 	output, err := cmd.Output()
-	if err != nil || strings.TrimSpace(string(output)) == "" {
+	if err != nil {
 		return errors.New("The unpacked constellarr binary failed its version sanity check.")
+	}
+	gotVersion := strings.TrimSpace(string(output))
+	if gotVersion != targetVersion {
+		return fmt.Errorf("The unpacked constellarr binary reported version %q instead of %s.", gotVersion, targetVersion)
 	}
 	return nil
 }
 
-func defaultPrepareSubtitleTools(ctx context.Context, currentDir, stagedDir string) error {
+func defaultPrepareSubtitleTools(ctx context.Context, stagedDir string) error {
 	stagedReqPath := filepath.Join(stagedDir, "requirements-subtitles.txt")
-	stagedReq, err := os.ReadFile(stagedReqPath)
-	if err != nil {
+	if _, err := os.Stat(stagedReqPath); err != nil {
 		return errors.New("The unpacked release is missing requirements-subtitles.txt.")
-	}
-	if currentDir != "" {
-		if currentReq, err := os.ReadFile(filepath.Join(currentDir, "requirements-subtitles.txt")); err == nil &&
-			bytes.Equal(bytes.TrimSpace(currentReq), bytes.TrimSpace(stagedReq)) {
-			if err := reuseSubtitleTools(ctx, currentDir, stagedDir); err == nil {
-				return nil
-			}
-			_ = os.RemoveAll(filepath.Join(stagedDir, "subtitle-tools"))
-		}
 	}
 	venvDir := filepath.Join(stagedDir, "subtitle-tools")
 	if out, err := exec.CommandContext(ctx, "python3", "-m", "venv", venvDir).CombinedOutput(); err != nil {
 		return fmt.Errorf("Could not create the subtitle-tools Python environment: %s", truncate(string(out), 160))
 	}
-	pipPath := filepath.Join(venvDir, "bin", "pip")
-	if out, err := exec.CommandContext(ctx, pipPath, "install", "-q", "--disable-pip-version-check", "--no-cache-dir", "-r", stagedReqPath).CombinedOutput(); err != nil {
+	venvPython := filepath.Join(venvDir, "bin", "python3")
+	if out, err := exec.CommandContext(ctx, venvPython, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-cache-dir", "-r", stagedReqPath).CombinedOutput(); err != nil {
 		return fmt.Errorf("Could not install subtitle-tools dependencies: %s", truncate(string(out), 160))
 	}
-	if err := verifyFFSubsync(ctx, venvDir); err != nil {
-		return err
-	}
-	return nil
-}
-
-// reuseSubtitleTools builds a fresh venv at the final staged path and copies site-packages and rewritten console scripts so pruning the old release never breaks shebangs.
-func reuseSubtitleTools(ctx context.Context, currentDir, stagedDir string) error {
-	oldVenv := filepath.Join(currentDir, "subtitle-tools")
-	if _, err := os.Stat(filepath.Join(oldVenv, "bin", "ffsubsync")); err != nil {
-		return err
-	}
-	newVenv := filepath.Join(stagedDir, "subtitle-tools")
-	if err := exec.CommandContext(ctx, "python3", "-m", "venv", newVenv).Run(); err != nil {
-		return err
-	}
-	oldSite, err := findSitePackages(oldVenv)
-	if err != nil {
-		return err
-	}
-	newSite, err := findSitePackages(newVenv)
-	if err != nil {
-		return err
-	}
-	// Only reuse site-packages when the Python minor version matches.
-	if filepath.Base(filepath.Dir(oldSite)) != filepath.Base(filepath.Dir(newSite)) {
-		return errors.New("python version changed")
-	}
-	if err := copyDirContents(oldSite, newSite); err != nil {
-		return err
-	}
-	newPython := filepath.Join(newVenv, "bin", "python3")
-	if abs, err := filepath.Abs(newPython); err == nil {
-		newPython = abs
-	}
-	entries, err := os.ReadDir(filepath.Join(oldVenv, "bin"))
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		dst := filepath.Join(newVenv, "bin", name)
-		if _, err := os.Lstat(dst); err == nil {
-			continue
-		}
-		src := filepath.Join(oldVenv, "bin", name)
-		info, err := os.Lstat(src)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return err
-		}
-		data = rewriteVenvShebang(data, newPython)
-		if err := os.WriteFile(dst, data, info.Mode()&0o777); err != nil {
-			return err
-		}
-	}
-	return verifyFFSubsync(ctx, newVenv)
-}
-
-func findSitePackages(venvDir string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(venvDir, "lib", "python*", "site-packages"))
-	if err != nil || len(matches) != 1 {
-		return "", errors.New("site-packages not found")
-	}
-	return matches[0], nil
-}
-
-func rewriteVenvShebang(content []byte, newPython string) []byte {
-	if !bytes.HasPrefix(content, []byte("#!")) {
-		return content
-	}
-	newline := bytes.IndexByte(content, '\n')
-	if newline < 0 {
-		return content
-	}
-	firstLine := string(content[:newline])
-	if !strings.Contains(firstLine, "/subtitle-tools/bin/python") {
-		return content
-	}
-	return append([]byte("#!"+newPython), content[newline:]...)
-}
-
-func copyDirContents(srcDir, dstDir string) error {
-	return filepath.WalkDir(srcDir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(srcDir, path)
-		if err != nil || rel == "." {
-			return err
-		}
-		dst := filepath.Join(dstDir, rel)
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			_ = os.Remove(dst)
-			return os.Symlink(target, dst)
-		}
-		if entry.IsDir() {
-			return os.MkdirAll(dst, info.Mode()&0o777|0o700)
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		in, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode()&0o777)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(out, in)
-		closeErr := out.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
-	})
+	return verifyFFSubsync(ctx, venvDir)
 }
 
 func verifyFFSubsync(ctx context.Context, venvDir string) error {
@@ -970,10 +845,10 @@ func readKeyValues(path string) (map[string]string, error) {
 	return values, nil
 }
 
-// ConfirmNativeUpdate clears a pending self-update marker once the new process is serving, prunes older releases, or loads any rollback error.
-func (s *Service) ConfirmNativeUpdate(ctx context.Context) {
+// ConfirmNativeUpdate verifies the running version against any pending update marker, prunes older releases, or loads any rollback error.
+func (s *Service) ConfirmNativeUpdate(ctx context.Context) error {
 	if Install != "native" {
-		return
+		return nil
 	}
 	appDir := s.options.AppDir
 	pendingPath := filepath.Join(appDir, pendingUpdateFile)
@@ -989,11 +864,17 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context) {
 			startedAt = time.Now().UTC()
 		}
 
-		// Keep the top-level rollback guard in sync with the newly confirmed release.
-		if guardSrc := filepath.Join(appDir, "current", updateGuardFile); guardSrc != "" {
-			if body, err := os.ReadFile(guardSrc); err == nil {
-				_ = writeFileAtomic(filepath.Join(appDir, updateGuardFile), body, 0o755)
-			}
+		if targetVersion == "" || Version != targetVersion {
+			message := fmt.Sprintf("Update to %s did not activate; Constellarr %s started instead.", firstNonEmpty(targetVersion, "unknown version"), Version)
+			s.setUpdateStage(updateStageFailed, targetVersion, fromVersion, backupID, message, startedAt, true)
+			s.logger.Warn("operations: native self-update version mismatch", "expected", targetVersion, "running", Version)
+			evCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			_ = s.insertEvent(evCtx, Event{
+				Kind: KindUpdate, Severity: severityWarning, Source: "updates",
+				Message: message, Ref: firstNonEmpty(targetVersion, Version),
+			})
+			return errors.New(message)
 		}
 
 		_ = os.Remove(pendingPath)
@@ -1018,7 +899,7 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context) {
 			Kind: KindUpdate, Severity: severityInfo, Source: "updates",
 			Message: message, Ref: targetVersion,
 		})
-		return
+		return nil
 	}
 	if status := s.loadLastUpdateError(); status != nil {
 		evCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1036,6 +917,7 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context) {
 			})
 		}
 	}
+	return nil
 }
 
 func (s *Service) loadLastUpdateError() *updateInstallView {
@@ -1052,8 +934,12 @@ func (s *Service) loadLastUpdateError() *updateInstallView {
 	exitCode := values["exit_code"]
 	exitStatus := values["exit_status"]
 	serviceResult := values["service_result"]
+	dbRestored := values["db_restored"]
+	dbRestoreError := values["db_restore_error"]
 	reason := "failed to start"
 	switch {
+	case serviceResult == "timeout":
+		reason = "timed out before becoming ready"
 	case exitCode == "exited" && exitStatus != "":
 		reason = "exited with status " + exitStatus + " before becoming ready"
 	case exitCode == "killed" || exitCode == "dumped":
@@ -1063,8 +949,13 @@ func (s *Service) loadLastUpdateError() *updateInstallView {
 	}
 	message := fmt.Sprintf("Update to %s %s; Constellarr automatically rolled back to %s.",
 		targetVersion, reason, firstNonEmpty(fromVersion, Version))
-	if backupID != "" {
-		message += " Pre-update backup: " + backupID + " (restore it from Settings → Backups if the failed release changed the database)."
+	switch {
+	case dbRestored == "true":
+		message += " The database schema had changed during the failed startup, so pre-update backup " + backupID + " was restored automatically."
+	case dbRestoreError != "":
+		message += " Automatic database rollback failed (" + dbRestoreError + "); restore backup " + backupID + " manually from Settings → Backups."
+	case backupID != "":
+		message += " Pre-update backup: " + backupID + "."
 	}
 	status := updateInstallView{
 		Stage: updateStageFailed, TargetVersion: targetVersion, FromVersion: fromVersion,

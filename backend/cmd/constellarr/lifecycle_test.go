@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -247,5 +249,31 @@ func TestWaitForStopRestartsOnlyAfterReload(t *testing.T) {
 	serveErr <- errors.New("boom")
 	if _, err := waitForStop(&http.Server{}, serveErr, make(chan error), make(chan struct{}), make(chan struct{}), context.Background()); err == nil {
 		t.Fatal("waitForStop must report a serving failure")
+	}
+}
+
+func TestNotifySystemdReady(t *testing.T) {
+	t.Setenv("NOTIFY_SOCKET", "")
+	if err := notifySystemd("READY=1"); err != nil {
+		t.Fatalf("empty NOTIFY_SOCKET: %v", err)
+	}
+	sockPath := filepath.Join(t.TempDir(), "notify.sock")
+	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: sockPath, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	t.Setenv("NOTIFY_SOCKET", sockPath)
+	if err := notifySystemd("READY=1"); err != nil {
+		t.Fatalf("notifySystemd: %v", err)
+	}
+	buf := make([]byte, 32)
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatalf("read notify datagram: %v", err)
+	}
+	if string(buf[:n]) != "READY=1" {
+		t.Fatalf("datagram = %q, want READY=1", string(buf[:n]))
 	}
 }

@@ -91,11 +91,11 @@ func (s *Service) Restore(ctx context.Context, id, confirm string) (RestoreResul
 	if s.options.Quiesce == nil {
 		return RestoreResult{}, ConflictError("live restores need a Quiesce callback that stops automation")
 	}
-	// Admission happens before any blocking lock so a queued request cannot start a second restore.
-	if !s.maintenance.CompareAndSwap(false, true) {
-		return RestoreResult{}, ConflictError("another restore is already running")
+	// Admission happens before any blocking lock so a queued request cannot start a second restore or race an active update.
+	if err := s.acquireMaintenance(maintenanceRestore); err != nil {
+		return RestoreResult{}, err
 	}
-	defer s.maintenance.Store(false)
+	defer s.releaseMaintenance()
 	// A rejected backup must leave running work alone, so its staged copy is validated before the drain.
 	scratch, err := s.stageRestore(ctx, id, value)
 	if err != nil {

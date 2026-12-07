@@ -335,19 +335,23 @@ install on both the backend and UI. Progress (`downloading`, `verifying`, `unpac
 topic on `GET /api/v1/events`.
 
 The self-update runs completely rootless as the `constellarr` user, which owns only
-`/opt/constellarr` (while `/etc/constellarr` and the systemd unit stay root-owned):
+`/opt/constellarr` (while `/etc/constellarr`, `/usr/local/libexec/constellarr-update-guard`,
+and the systemd unit stay root-owned):
 Constellarr downloads `SHA256SUMS` and `constellarr-<version>-linux-<arch>.tar.gz` from
 trusted HTTPS release hosts, verifies the SHA-256 digest, safely unpacks into a fresh
-release folder under `/opt/constellarr/releases`, validates `bin/constellarr -version`,
-prepares `subtitle-tools` with final paths, creates a pre-update `rollback` backup,
+release folder under `/opt/constellarr/releases` (rejecting links and path escapes),
+validates `bin/constellarr -version` against the exact target version,
+prepares `subtitle-tools` cleanly in a fresh venv, creates a pre-update `rollback` backup,
 writes `.pending-update` and `.update-handoff`, atomically swaps
 `/opt/constellarr/current`, and exits with status `75` so systemd restarts into the new
-binary (`RestartForceExitStatus=75`, `SuccessExitStatus=75`). Once the new process has
-SQLite ready and its HTTP listener bound, `ConfirmNativeUpdate` clears `.pending-update`
-and prunes releases older than current + 1 previous. If the new binary fails before
-becoming ready, `ExecStopPost=/opt/constellarr/update-guard.sh` automatically restores
-`/opt/constellarr/current` to the previous release, removes the broken release folder,
-records `.last-update-error` (including the pre-update backup ID), and lets systemd
+binary (`Type=notify`, `TimeoutStartSec=90`, `RestartForceExitStatus=75`, `SuccessExitStatus=75`).
+Once the new process has SQLite ready, its HTTP listener bound, and `ConfirmNativeUpdate`
+confirms the running version matches `target_version`, it clears `.pending-update`, prunes
+releases older than current + 1 previous, and notifies systemd `READY=1`. If the new binary
+crashes or times out before becoming ready, `ExecStopPost=/usr/local/libexec/constellarr-update-guard`
+automatically restores `/opt/constellarr/current` to the previous release, removes the broken
+release folder, restores the pre-update database offline if the failed startup migrated its
+schema, records `.last-update-error` (including the pre-update backup ID), and lets systemd
 restart the previous version cleanly. Manual CLI commands remain available as a fallback.
 
 A release whose notes contain a Markdown heading of any level that starts with

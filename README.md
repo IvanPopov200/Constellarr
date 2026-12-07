@@ -386,17 +386,19 @@ for the server's architecture, verifies the checksum, stages the release and its
 subtitle tools under `/opt/constellarr/releases`, creates a pre-update rollback
 backup in **Settings → Backups**, atomically swaps `/opt/constellarr/current`,
 and restarts through systemd without root privileges. If the new release fails
-before becoming ready, `/opt/constellarr/update-guard.sh` automatically rolls
-`/opt/constellarr/current` back to the previous release and records the reason
-(including the pre-update backup ID) in **System → Updates**. Releases whose
-notes include a `### Manual step` heading skip automatic install and show the
-manual steps instead. You can also update from the server command line by
+or times out before becoming ready, `/usr/local/libexec/constellarr-update-guard`
+automatically rolls `/opt/constellarr/current` back to the previous release,
+restores the pre-update database offline if the failed startup changed the schema,
+and records the reason (including the pre-update backup ID) in **System → Updates**.
+Releases whose notes include a `### Manual step` heading skip automatic install and
+show the manual steps instead. You can also update from the server command line by
 creating a backup in **Settings → Backups** and running the newer release's
-`install.sh`; it keeps settings and data, checks readiness before finishing, and
-keeps the previous release in `/opt/constellarr/releases` for rollback. To roll
-back manually, point `/opt/constellarr/current` at the previous release
-directory, copy its `constellarr.service` to
-`/etc/systemd/system/constellarr.service`, run
+`install.sh`; it keeps settings and data, checks readiness before finishing, saves
+the previous unit to `/etc/constellarr/constellarr.service.prev`, and keeps the
+previous release in `/opt/constellarr/releases` for rollback. To roll back
+manually, point `/opt/constellarr/current` at the previous release directory,
+restore `/etc/constellarr/constellarr.service.prev` to
+`/etc/systemd/system/constellarr.service` if it changed, run
 `sudo systemctl daemon-reload && sudo systemctl restart constellarr`, and restore
 your pre-upgrade backup in `/var/lib/constellarr` if the newer release changed the
 database schema. Logs are in `journalctl -u constellarr`.

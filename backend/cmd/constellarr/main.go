@@ -272,8 +272,34 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	slog.Info("constellarr listening", "addr", listener.Addr().String())
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
-	ops.ConfirmNativeUpdate(shutdown)
+	if err := ops.ConfirmNativeUpdate(shutdown); err != nil {
+		_ = shutdownServer(server)
+		return false, err
+	}
+	if err := notifySystemd("READY=1"); err != nil {
+		slog.Warn("systemd readiness notification failed", "error", err)
+	}
 	return waitForStop(server, serveErr, automation.fatal, reload, updateRestart, shutdown)
+}
+
+// notifySystemd sends a readiness datagram to systemd when NOTIFY_SOCKET is configured.
+func notifySystemd(state string) error {
+	socket := os.Getenv("NOTIFY_SOCKET")
+	if socket == "" {
+		return nil
+	}
+	if socket[0] == '@' {
+		socket = "\x00" + socket[1:]
+	} else if socket[0] != '/' {
+		return fmt.Errorf("unsupported NOTIFY_SOCKET %q", socket)
+	}
+	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: socket, Net: "unixgram"})
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_, err = conn.Write([]byte(state))
+	return err
 }
 
 // waitForStop reports whether services should restart; a failed drain ends the process instead.

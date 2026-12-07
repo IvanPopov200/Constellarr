@@ -261,6 +261,7 @@ export function UpdatesPanel() {
     if (unmounted.current) return next
     setUpdates(next)
     setError('')
+    setReconnectError('')
     window.dispatchEvent(new CustomEvent(updatesChanged, { detail: next.updateAvailable }))
     return next
   }, [])
@@ -336,6 +337,12 @@ export function UpdatesPanel() {
     },
     updates !== null,
   )
+
+  // Refresh updates status on every SSE stream open or reconnect and clear stale reconnect warnings once fetched.
+  useEffect(() => {
+    if (!live) return
+    void refreshUpdates().catch(() => undefined)
+  }, [live, refreshUpdates])
 
   // Resume restart polling if the page loaded mid-restart or the event stream dropped during an active update.
   useEffect(() => {

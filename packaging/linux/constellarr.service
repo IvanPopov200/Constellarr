@@ -5,6 +5,9 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=90
 User=constellarr
 Group=constellarr
 WorkingDirectory=/var/lib/constellarr
@@ -14,7 +17,7 @@ Environment=OMDB_PROXY_URL=
 # Settings in this file override the defaults above and survive upgrades.
 EnvironmentFile=/etc/constellarr/constellarr.env
 ExecStart=/opt/constellarr/current/bin/constellarr
-ExecStopPost=/opt/constellarr/update-guard.sh
+ExecStopPost=/usr/local/libexec/constellarr-update-guard
 Restart=on-failure
 RestartForceExitStatus=75
 SuccessExitStatus=75

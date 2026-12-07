@@ -50,6 +50,12 @@ const (
 	backupFormatVersion   = 2
 )
 
+const (
+	maintenanceNone = iota
+	maintenanceRestore
+	maintenanceUpdate
+)
+
 type Options struct {
 	DataDir string
 	// Quiesce pauses every automation worker before a live restore; Resume makes them reconnect afterwards.
@@ -73,8 +79,8 @@ type Options struct {
 	AppDir string
 	// RequestProcessRestart stops the server cleanly so systemd restarts into the newly installed native release.
 	RequestProcessRestart func()
-	// PrepareSubtitleTools prepares subtitle-tools inside a staged native release; defaults to venv reuse or pip install.
-	PrepareSubtitleTools func(ctx context.Context, currentDir, stagedDir string) error
+	// PrepareSubtitleTools prepares subtitle-tools inside a staged native release; defaults to creating a fresh venv with pip.
+	PrepareSubtitleTools func(ctx context.Context, stagedDir string) error
 	Logger               *slog.Logger
 }
 
@@ -95,8 +101,10 @@ type Service struct {
 
 	metrics metricsState
 
-	maintenance atomic.Bool
-	restores    atomic.Uint64
+	maintenanceMu   sync.Mutex
+	maintenanceKind int
+	maintenance     atomic.Bool
+	restores        atomic.Uint64
 	backupMu    sync.Mutex
 	scheduleMu  sync.Mutex
 	// collectMu keeps the collector from writing while a restore replaces the database.
@@ -201,6 +209,40 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	}
 	service.loadLastUpdateError()
 	return service, nil
+}
+
+func (s *Service) acquireMaintenance(kind int) error {
+	s.maintenanceMu.Lock()
+	defer s.maintenanceMu.Unlock()
+	if s.maintenanceKind != maintenanceNone {
+		if s.maintenanceKind == maintenanceUpdate {
+			return ConflictError("an update is in progress; try again after it finishes")
+		}
+		if kind == maintenanceRestore {
+			return ConflictError("another restore is already running")
+		}
+		return ConflictError("a database restore is in progress; try again after it finishes")
+	}
+	s.maintenanceKind = kind
+	s.maintenance.Store(true)
+	return nil
+}
+
+func (s *Service) releaseMaintenance() {
+	s.maintenanceMu.Lock()
+	s.maintenanceKind = maintenanceNone
+	s.maintenance.Store(false)
+	s.maintenanceMu.Unlock()
+}
+
+func (s *Service) maintenanceConflict(action string) error {
+	s.maintenanceMu.Lock()
+	kind := s.maintenanceKind
+	s.maintenanceMu.Unlock()
+	if kind == maintenanceUpdate {
+		return ConflictError("an update is in progress; " + action)
+	}
+	return ConflictError("a restore is running; " + action)
 }
 
 func (s *Service) requireSchema(ctx context.Context) error {

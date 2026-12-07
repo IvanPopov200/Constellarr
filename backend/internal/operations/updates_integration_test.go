@@ -134,3 +134,41 @@ func TestUpdateChecksFollowPagesToTheRunningVersion(t *testing.T) {
 		t.Fatalf("source check = %s after %d requests", response.Body.String(), requests.Load())
 	}
 }
+
+func TestUpdateChecksPinOriginOnRedirectAndPagination(t *testing.T) {
+	defer func(version, install string) { Version, Install = version, install }(Version, Install)
+	Version, Install = "v0.1.0", "native"
+
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"tag_name":"v9.9.9","body":"evil"}]`))
+	}))
+	defer other.Close()
+
+	var redirectHits atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectHits.Add(1)
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, other.URL+"/releases", http.StatusFound)
+		case "/bad-link":
+			w.Header().Set("Link", `<`+other.URL+`/?page=2>; rel="next"`)
+			_, _ = w.Write([]byte(`[{"tag_name":"v0.2.0","body":"page 1"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer primary.Close()
+
+	svcRedirect := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: primary.URL + "/redirect"})
+	if err := svcRedirect.checkUpdates(t.Context()); err == nil || !strings.Contains(err.Error(), "untrusted host") {
+		t.Fatalf("cross-origin redirect = %v, want untrusted host error", err)
+	}
+
+	svcLink := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: primary.URL + "/bad-link"})
+	if err := svcLink.checkUpdates(t.Context()); err == nil || !strings.Contains(err.Error(), "untrusted host") {
+		t.Fatalf("cross-origin Link pagination = %v, want untrusted host error", err)
+	}
+	if view := svcLink.updatesView(t.Context()); view.Latest != nil {
+		t.Fatalf("untrusted pagination must not commit partial releases: %+v", view)
+	}
+}

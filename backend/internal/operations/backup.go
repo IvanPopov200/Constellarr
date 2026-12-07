@@ -244,7 +244,7 @@ func (s *Service) DeleteBackup(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	if s.maintenance.Load() {
-		return ConflictError("a restore is running; delete backups after it finishes")
+		return s.maintenanceConflict("delete backups after it finishes")
 	}
 	dir := s.backupDir(id)
 	if _, err := os.Stat(dir); err != nil {

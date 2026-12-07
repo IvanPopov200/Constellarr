@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,6 +90,48 @@ func (s *Service) updateChannel(ctx context.Context) string {
 	return defaultChannel()
 }
 
+var errUntrustedReleaseOrigin = errors.New("untrusted release metadata origin")
+
+func parseReleasesOrigin(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return nil, errors.New("invalid release URL")
+	}
+	switch parsed.Scheme {
+	case "https":
+		return parsed, nil
+	case "http":
+		if isLoopbackHost(strings.ToLower(parsed.Hostname())) {
+			return parsed, nil
+		}
+	}
+	return nil, errors.New("release metadata must use HTTPS")
+}
+
+func sameURLOrigin(a, b *url.URL) bool {
+	return a != nil && b != nil && a.User == nil && b.User == nil && a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host)
+}
+
+func (s *Service) releasesHTTPClient(origin *url.URL) *http.Client {
+	client := &http.Client{Timeout: 10 * time.Second}
+	if s.options.HTTPClient != nil {
+		client.Transport = s.options.HTTPClient.Transport
+		if s.options.HTTPClient.Timeout > 0 {
+			client.Timeout = s.options.HTTPClient.Timeout
+		}
+	}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("too many redirects")
+		}
+		if !sameURLOrigin(req.URL, origin) {
+			return errUntrustedReleaseOrigin
+		}
+		return nil
+	}
+	return client
+}
+
 // checkUpdates asks GitHub for releases; a failure keeps the last answer and explains itself in the view.
 func (s *Service) checkUpdates(ctx context.Context) error {
 	u := &s.updates
@@ -104,21 +148,29 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 	if time.Now().Before(retryAt) {
 		return fail(limited)
 	}
+	origin, err := parseReleasesOrigin(s.options.ReleasesURL)
+	if err != nil {
+		return fail("The release address is invalid.")
+	}
+	client := s.releasesHTTPClient(origin)
 	releases := []Release{}
 	assets := map[string]map[string]string{}
 	hasAssets := map[string]bool{}
 	// Release builds read older pages until the running version appears, so a long-skipped release still shows its manual step.
-	for page, next := 0, s.options.ReleasesURL; next != "" && page < maxReleasePages; page++ {
+	for page, next := 0, origin.String(); next != "" && page < maxReleasePages; page++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
 		if err != nil {
 			return fail("The release address is invalid.")
 		}
 		request.Header.Set("Accept", "application/vnd.github+json")
 		request.Header.Set("User-Agent", "Constellarr")
-		response, err := s.options.HTTPClient.Do(request)
+		response, err := client.Do(request)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if errors.Is(err, errUntrustedReleaseOrigin) {
+				return fail("GitHub redirected the update check to an untrusted host.")
 			}
 			return fail("GitHub could not be reached, so updates could not be checked. Constellarr will try again later.")
 		}
@@ -174,7 +226,11 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 		}
 		next = ""
 		if link := nextReleasePage.FindStringSubmatch(response.Header.Get("Link")); link != nil {
-			next = link[1]
+			nextURL, err := url.Parse(strings.TrimSpace(link[1]))
+			if err != nil || !sameURLOrigin(nextURL, origin) {
+				return fail("GitHub returned a release page on an untrusted host.")
+			}
+			next = nextURL.String()
 		}
 	}
 	u.mu.Lock()

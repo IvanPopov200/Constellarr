@@ -5,34 +5,54 @@ set -eu
 app=/opt/constellarr
 data=/var/lib/constellarr
 config=/etc/constellarr
+unit=/etc/systemd/system/constellarr.service
+guard=/usr/local/libexec/constellarr-update-guard
 here=$(cd "$(dirname "$0")" && pwd)
 version=$(cat "$here/VERSION")
 arch=$(cat "$here/ARCH")
+src_stage=""
 staged=""
 previous=""
 switched=0
+had_prev_unit=0
+had_prev_guard=0
 
 fail() {
 	echo "install.sh: $*" >&2
 	exit 1
 }
 
+valid_rel() {
+	case "$1" in
+		releases/*)
+			case "$1" in *..*|releases/*/*) return 1 ;; esac
+			return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 cleanup() {
 	if [ "$switched" -eq 1 ]; then
-		if [ -n "$previous" ] && [ -d "$app/$previous" ]; then
-			ln -sfn "$previous" "$app/current.new" && chown -h constellarr:constellarr "$app/current.new" && mv -T "$app/current.new" "$app/current" || true
-			[ -f "$app/$previous/update-guard.sh" ] && install -m 755 -o constellarr -g constellarr "$app/$previous/update-guard.sh" "$app/update-guard.sh" || true
-			[ -f "$app/$previous/constellarr.service" ] && install -m 644 "$app/$previous/constellarr.service" /etc/systemd/system/constellarr.service || true
+		if [ -n "$previous" ] && valid_rel "$previous"; then
+			runuser -u constellarr -- sh -eu -c 'if [ -d "$1/$2" ]; then ln -sfn "$2" "$1/current.new" && mv -T "$1/current.new" "$1/current"; fi' sh "$app" "$previous" >/dev/null 2>&1 || true
+			if [ "$had_prev_guard" -eq 1 ] && [ -f "$config/update-guard.sh.prev" ]; then
+				install -m 755 -o root -g root "$config/update-guard.sh.prev" "$guard" || true
+			fi
+			if [ "$had_prev_unit" -eq 1 ] && [ -f "$config/constellarr.service.prev" ]; then
+				install -m 644 -o root -g root "$config/constellarr.service.prev" "$unit" || true
+			fi
 			systemctl daemon-reload >/dev/null 2>&1 || true
 			systemctl restart constellarr >/dev/null 2>&1 || true
 		else
 			systemctl stop constellarr >/dev/null 2>&1 || true
 			systemctl disable -q constellarr >/dev/null 2>&1 || true
-			rm -f "$app/current" "$app/update-guard.sh" /etc/systemd/system/constellarr.service || true
+			runuser -u constellarr -- rm -f "$app/current" >/dev/null 2>&1 || true
+			rm -f "$unit" "$guard" || true
 			systemctl daemon-reload >/dev/null 2>&1 || true
 		fi
 	fi
-	[ -z "$staged" ] || rm -rf "$staged"
+	[ -z "$staged" ] || runuser -u constellarr -- rm -rf "$staged" >/dev/null 2>&1 || true
+	[ -z "$src_stage" ] || rm -rf "$src_stage" || true
 }
 trap cleanup EXIT
 
@@ -55,27 +75,39 @@ install -d -m 750 -g constellarr "$config"
 [ -e /srv/constellarr ] || install -d -m 755 -o constellarr -g constellarr /srv/constellarr
 
 echo "Installing Constellarr $version"
+[ ! -L "$app" ] || fail "$app must not be a symlink"
+[ ! -L "$app/releases" ] || fail "$app/releases must not be a symlink"
 install -d -m 755 -o constellarr -g constellarr "$app" "$app/releases"
-chown constellarr:constellarr "$app" "$app/releases"
-previous=$(readlink "$app/current" || true)
-# Always stage into a non-existing directory so neither the active release nor the rollback release is deleted before readiness passes.
+
+# Copy the unpacked archive into a root-owned temp dir readable by constellarr so staging runs unprivileged.
+src_stage=$(mktemp -d /tmp/constellarr-install.XXXXXX)
+cp -R "$here/." "$src_stage/"
+chgrp -R constellarr "$src_stage"
+chmod 750 "$src_stage"
+chmod -R g+rX "$src_stage"
+
+previous=$(runuser -u constellarr -- sh -c 'readlink "$1/current" 2>/dev/null || true' sh "$app")
+if [ -n "$previous" ] && ! valid_rel "$previous"; then
+	previous=""
+fi
+
+# Always stage into a new directory as constellarr so root never writes or runs pip inside a constellarr-owned parent.
+release=$(runuser -u constellarr -- sh -eu -c '
+app=$1; version=$2; src=$3
 if [ -e "$app/releases/$version" ]; then
 	release=$(mktemp -d "$app/releases/$version.XXXXXX")
 	chmod 755 "$release"
-	slot=${release##*/}
 else
-	slot=$version
-	release="$app/releases/$slot"
-	install -d -m 755 "$release"
+	release="$app/releases/$version"
+	mkdir -m 755 "$release"
 fi
+cp -R "$src/." "$release/" >&2
+python3 -m venv "$release/subtitle-tools" >&2
+"$release/subtitle-tools/bin/python3" -m pip install -q --disable-pip-version-check --no-cache-dir -r "$release/requirements-subtitles.txt" >&2
+printf "%s" "$release"
+' sh "$app" "$version" "$src_stage")
 staged=$release
-cp -R "$here/." "$release/"
-python3 -m venv "$release/subtitle-tools"
-"$release/subtitle-tools/bin/pip" install -q --disable-pip-version-check --no-cache-dir -r "$release/requirements-subtitles.txt"
-chown -R constellarr:constellarr "$release"
-if [ -n "$previous" ] && [ -d "$app/$previous" ]; then
-	chown -R constellarr:constellarr "$app/$previous"
-fi
+slot=${release##*/}
 
 health_url() {
 	addr=$(sed -n 's/^HTTP_ADDR=//p' "$config/constellarr.env" | tail -n 1 | tr -d "\"' ")
@@ -101,33 +133,48 @@ wait_ready() {
 	return 1
 }
 
+# Save the previous root-owned unit and rollback guard before installing the new ones directly from $here.
+if [ -f "$unit" ]; then
+	install -m 644 -o root -g root "$unit" "$config/constellarr.service.prev"
+	had_prev_unit=1
+fi
+if [ -f "$guard" ]; then
+	install -m 755 -o root -g root "$guard" "$config/update-guard.sh.prev"
+	had_prev_guard=1
+fi
+
 switched=1
-rm -f "$app/.pending-update" "$app/.update-handoff"
-install -m 755 -o constellarr -g constellarr "$release/update-guard.sh" "$app/update-guard.sh"
+install -d -m 755 -o root -g root /usr/local/libexec
+install -m 755 -o root -g root "$here/update-guard.sh" "$guard"
+install -m 644 -o root -g root "$here/constellarr.service" "$unit"
+runuser -u constellarr -- sh -eu -c '
+app=$1; slot=$2
+rm -f "$app/.pending-update" "$app/.update-handoff" "$app/update-guard.sh"
 ln -sfn "releases/$slot" "$app/current.new"
-chown -h constellarr:constellarr "$app/current.new"
 mv -T "$app/current.new" "$app/current"
-install -m 644 "$release/constellarr.service" /etc/systemd/system/constellarr.service
+' sh "$app" "$slot"
 systemctl daemon-reload
 systemctl enable -q constellarr
-systemctl restart constellarr
 
-if ! wait_ready; then
+if ! systemctl restart constellarr || ! wait_ready; then
 	journalctl -u constellarr -n 20 --no-pager >&2 || true
 	if [ -n "$previous" ] && [ -d "$app/$previous" ]; then
 		fail "Constellarr $version did not become ready; rolling back to $previous (restore your pre-upgrade backup if the database schema changed)"
 	fi
 	fail "Constellarr $version did not become ready; the log above explains why"
 fi
-rm -f "$app/.last-update-error"
 switched=0
 staged=""
 
-# The release it replaced stays for rollback; older ones are removed.
+# Remove stale update errors and prune releases older than current and its rollback predecessor as constellarr.
+runuser -u constellarr -- sh -eu -c '
+app=$1; slot=$2; previous=$3
+rm -f "$app/.last-update-error"
 for old in "$app"/releases/*; do
 	[ -e "$old" ] || continue
 	case "releases/${old##*/}" in "releases/$slot" | "$previous") ;; *) rm -rf "$old" ;; esac
 done
+' sh "$app" "$slot" "$previous"
 
 address=$(sed -n 's/^HTTP_ADDR=//p' "$config/constellarr.env" | tail -n 1 | tr -d "\"'")
 echo "Constellarr $version is running on ${address:-127.0.0.1:8080}. Settings: $config/constellarr.env"

@@ -2,11 +2,14 @@ package operations
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,11 +17,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
@@ -173,7 +178,7 @@ func TestNativeSelfUpdateHappyPathAndConfirm(t *testing.T) {
 		ReleasesURL:           server.URL + "/releases",
 		AppDir:                appDir,
 		RequestProcessRestart: func() { restarted.Store(true) },
-		PrepareSubtitleTools:  func(context.Context, string, string) error { return nil },
+		PrepareSubtitleTools:  func(context.Context, string) error { return nil },
 	})
 	mux := http.NewServeMux()
 	svc.Register(mux)
@@ -235,8 +240,12 @@ doneStages:
 	if _, err := os.Stat(filepath.Join(appDir, "releases", "v0.1.0")); err != nil {
 		t.Fatalf("previous release missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(appDir, pendingUpdateFile)); err != nil {
+	pending, err := readKeyValues(filepath.Join(appDir, pendingUpdateFile))
+	if err != nil {
 		t.Fatalf("pending update marker missing: %v", err)
+	}
+	if pending["db_path"] != pool.Path() || pending["backup_path"] == "" || pending["schema_version"] == "" {
+		t.Fatalf("pending update missing database rollback metadata: %+v", pending)
 	}
 	if _, err := os.Stat(filepath.Join(appDir, updateHandoffFile)); err != nil {
 		t.Fatalf("handoff marker missing: %v", err)
@@ -244,6 +253,23 @@ doneStages:
 	backups, err := svc.ListBackups(t.Context())
 	if err != nil || len(backups) != 1 || backups[0].ID != status.BackupID || backups[0].Origin != "rollback" {
 		t.Fatalf("backups = %+v (%v), want one rollback backup %s", backups, err, status.BackupID)
+	}
+
+	// A mismatched running version must not mark the update completed or clear .pending-update.
+	wrongSvc := newTestService(t, pool, Options{
+		DataDir:         dataDir,
+		MonitorInterval: time.Hour,
+		ReleasesURL:     server.URL + "/releases",
+		AppDir:          appDir,
+	})
+	if err := wrongSvc.ConfirmNativeUpdate(t.Context()); err == nil {
+		t.Fatal("ConfirmNativeUpdate must fail when running Version does not match target_version")
+	}
+	if _, err := os.Stat(filepath.Join(appDir, pendingUpdateFile)); err != nil {
+		t.Fatalf("pending update marker was cleared despite version mismatch: %v", err)
+	}
+	if mismatch := wrongSvc.updatesView(t.Context()).InstallStatus; mismatch == nil || mismatch.Stage != updateStageFailed {
+		t.Fatalf("mismatch installStatus = %+v, want failed", mismatch)
 	}
 
 	// Simulate the restarted v0.2.0 process confirming startup.
@@ -254,7 +280,9 @@ doneStages:
 		ReleasesURL:     server.URL + "/releases",
 		AppDir:          appDir,
 	})
-	nextSvc.ConfirmNativeUpdate(t.Context())
+	if err := nextSvc.ConfirmNativeUpdate(t.Context()); err != nil {
+		t.Fatalf("ConfirmNativeUpdate: %v", err)
+	}
 
 	if _, err := os.Stat(filepath.Join(appDir, pendingUpdateFile)); !os.IsNotExist(err) {
 		t.Fatalf("pending update marker still exists after confirm: %v", err)
@@ -265,8 +293,8 @@ doneStages:
 	if _, err := os.Stat(filepath.Join(appDir, "releases", "v0.1.0")); err != nil {
 		t.Fatalf("previous release v0.1.0 should remain for rollback: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(appDir, updateGuardFile)); err != nil {
-		t.Fatalf("top-level update-guard.sh missing after confirm: %v", err)
+	if _, err := os.Stat(filepath.Join(appDir, "update-guard.sh")); !os.IsNotExist(err) {
+		t.Fatalf("ConfirmNativeUpdate must not write update-guard.sh into appDir: %v", err)
 	}
 	confirmed := nextSvc.updatesView(t.Context())
 	if confirmed.InstallStatus == nil || confirmed.InstallStatus.Stage != updateStageCompleted || confirmed.InstallStatus.TargetVersion != "v0.2.0" {
@@ -297,6 +325,10 @@ func TestNativeSelfUpdateRefusals(t *testing.T) {
 					{"name": "SHA256SUMS", "browser_download_url": server.URL + "/slow"},
 					{"name": archiveName, "browser_download_url": server.URL + "/download/" + archiveName},
 				},
+			}})
+		case "/no-assets":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"tag_name": "v0.3.0", "body": "Fixes", "html_url": server.URL + "/releases/tag/v0.3.0",
 			}})
 		case "/slow":
 			select {
@@ -343,12 +375,21 @@ func TestNativeSelfUpdateRefusals(t *testing.T) {
 		t.Fatalf("manual step refusal = %d %s, want 409 mentioning manual step", resp.Code, resp.Body.String())
 	}
 
+	// Release without explicit asset metadata must be refused (no URL-inference fallback).
+	noAssetsSvc := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: server.URL + "/no-assets", AppDir: appDir})
+	if err := noAssetsSvc.checkUpdates(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := noAssetsSvc.StartNativeUpdate(t.Context(), "v0.3.0"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("missing assets = %v, want conflict", err)
+	}
+
 	// Concurrent update must be refused with 409, and unchecked version must be refused.
 	cleanSvc := newTestService(t, testPool(t, true), Options{
 		MonitorInterval:      time.Hour,
 		ReleasesURL:          server.URL + "/clean",
 		AppDir:               appDir,
-		PrepareSubtitleTools: func(context.Context, string, string) error { return nil },
+		PrepareSubtitleTools: func(context.Context, string) error { return nil },
 	})
 	if err := cleanSvc.checkUpdates(t.Context()); err != nil {
 		t.Fatal(err)
@@ -373,6 +414,120 @@ func TestNativeSelfUpdateRefusals(t *testing.T) {
 	}
 }
 
+func TestNativeSelfUpdateAndRestoreMutuallyExclusive(t *testing.T) {
+	defer func(version, install string) { Version, Install = version, install }(Version, Install)
+	Version, Install = "v0.1.0", "native"
+	arch := runtime.GOARCH
+	targetVersion := "v0.2.0"
+	archiveName := fmt.Sprintf("constellarr-%s-linux-%s.tar.gz", targetVersion, arch)
+	archiveBytes := buildTestTarGz(t, validReleaseEntries(targetVersion, arch, "#!/bin/sh\necho v0.2.0\n"))
+	checksums := fmt.Sprintf("%s  %s\n", sha256Hex(archiveBytes), archiveName)
+
+	releaseDownload := make(chan struct{})
+	downloadHit := make(chan struct{}, 1)
+	var gateDownload atomic.Bool
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"tag_name": targetVersion, "body": "Notes", "html_url": server.URL + "/releases/tag/" + targetVersion,
+				"assets": []map[string]any{
+					{"name": "SHA256SUMS", "browser_download_url": server.URL + "/SHA256SUMS"},
+					{"name": archiveName, "browser_download_url": server.URL + "/" + archiveName},
+				},
+			}})
+		case "/SHA256SUMS":
+			if gateDownload.Load() {
+				select {
+				case downloadHit <- struct{}{}:
+				default:
+				}
+				<-releaseDownload
+			}
+			_, _ = w.Write([]byte(checksums))
+		case "/" + archiveName:
+			_, _ = w.Write(archiveBytes)
+		}
+	}))
+	defer server.Close()
+
+	// 1. Active restore blocks StartNativeUpdate with 409, and releases admission once done.
+	quiesceEntered := make(chan struct{})
+	quiesceRelease := make(chan struct{})
+	appDir1 := setupNativeAppDir(t, "v0.1.0")
+	svc1 := newTestService(t, testPool(t, true), Options{
+		DataDir:              t.TempDir(),
+		AllowLiveRestore:     true,
+		MonitorInterval:      time.Hour,
+		ReleasesURL:          server.URL + "/releases",
+		AppDir:               appDir1,
+		PrepareSubtitleTools: func(context.Context, string) error { return nil },
+		Quiesce: func(context.Context) error {
+			close(quiesceEntered)
+			<-quiesceRelease
+			return nil
+		},
+		Resume: func(context.Context) error { return nil },
+	})
+	if err := svc1.checkUpdates(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	backup1, err := svc1.CreateBackup(t.Context(), "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreDone := make(chan error, 1)
+	go func() {
+		_, err := svc1.Restore(context.Background(), backup1.ID, backup1.ID)
+		restoreDone <- err
+	}()
+	<-quiesceEntered
+	if err := svc1.StartNativeUpdate(t.Context(), targetVersion); !errors.Is(err, ErrConflict) {
+		t.Fatalf("StartNativeUpdate during active restore = %v, want ErrConflict", err)
+	}
+	close(quiesceRelease)
+	if err := <-restoreDone; err != nil {
+		t.Fatalf("restore failed: %v", err)
+	}
+
+	// 2. Active update blocks Restore with 409 both while downloading AND after swapping through handoff.
+	gateDownload.Store(true)
+	appDir2 := setupNativeAppDir(t, "v0.1.0")
+	svc2 := newTestService(t, testPool(t, true), Options{
+		DataDir:              t.TempDir(),
+		AllowLiveRestore:     true,
+		MonitorInterval:      time.Hour,
+		ReleasesURL:          server.URL + "/releases",
+		AppDir:               appDir2,
+		PrepareSubtitleTools: func(context.Context, string) error { return nil },
+		Quiesce:              func(context.Context) error { return nil },
+		Resume:               func(context.Context) error { return nil },
+	})
+	if err := svc2.checkUpdates(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	backup2, err := svc2.CreateBackup(t.Context(), "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc2.StartNativeUpdate(t.Context(), targetVersion); err != nil {
+		t.Fatalf("StartNativeUpdate: %v", err)
+	}
+	<-downloadHit
+	if _, err := svc2.Restore(t.Context(), backup2.ID, backup2.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("Restore during downloading update = %v, want ErrConflict", err)
+	}
+	close(releaseDownload)
+	status := waitForUpdateStage(t, svc2, updateStageRestarting, updateStageFailed)
+	if status.Stage != updateStageRestarting {
+		t.Fatalf("update status = %+v, want restarting", status)
+	}
+	if _, err := svc2.Restore(t.Context(), backup2.ID, backup2.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("Restore during update handoff = %v, want ErrConflict", err)
+	}
+}
+
 func TestNativeSelfUpdateRejectsBrokenAssets(t *testing.T) {
 	defer func(version, install string) { Version, Install = version, install }(Version, Install)
 	Version, Install = "v0.1.0", "native"
@@ -388,7 +543,14 @@ func TestNativeSelfUpdateRejectsBrokenAssets(t *testing.T) {
 	symlinkEscapeArchive := buildTestTarGz(t, append(validReleaseEntries(targetVersion, arch, "#!/bin/sh\necho v0.2.0\n"), tarEntry{
 		name: root + "/bin/escape", typeflag: tar.TypeSymlink, linkname: "../../../etc/passwd",
 	}))
+	symlinkChainArchive := buildTestTarGz(t, append(validReleaseEntries(targetVersion, arch, "#!/bin/sh\necho v0.2.0\n"),
+		tarEntry{name: root + "/a", typeflag: tar.TypeDir},
+		tarEntry{name: root + "/a/hop", typeflag: tar.TypeSymlink, linkname: ".."},
+		tarEntry{name: root + "/b", typeflag: tar.TypeSymlink, linkname: "a/hop"},
+		tarEntry{name: root + "/b/../outside.txt", body: "escaped"},
+	))
 	badBinaryArchive := buildTestTarGz(t, validReleaseEntries(targetVersion, arch, "#!/bin/sh\nexit 1\n"))
+	wrongVersionBinaryArchive := buildTestTarGz(t, validReleaseEntries(targetVersion, arch, "#!/bin/sh\necho v0.1.0\n"))
 
 	cases := []struct {
 		name      string
@@ -418,13 +580,25 @@ func TestNativeSelfUpdateRejectsBrokenAssets(t *testing.T) {
 			name:      "escaping symlink tarball",
 			archive:   symlinkEscapeArchive,
 			checksums: sha256Hex(symlinkEscapeArchive) + "  " + archiveName + "\n",
-			wantError: "symlink escaping",
+			wantError: "unsupported link",
+		},
+		{
+			name:      "symlink chain escape tarball",
+			archive:   symlinkChainArchive,
+			checksums: sha256Hex(symlinkChainArchive) + "  " + archiveName + "\n",
+			wantError: "unsupported link",
 		},
 		{
 			name:      "broken binary failing version check",
 			archive:   badBinaryArchive,
 			checksums: sha256Hex(badBinaryArchive) + "  " + archiveName + "\n",
 			wantError: "version sanity check",
+		},
+		{
+			name:      "binary reporting wrong target version",
+			archive:   wrongVersionBinaryArchive,
+			checksums: sha256Hex(wrongVersionBinaryArchive) + "  " + archiveName + "\n",
+			wantError: "reported version",
 		},
 	}
 
@@ -458,7 +632,7 @@ func TestNativeSelfUpdateRejectsBrokenAssets(t *testing.T) {
 				ReleasesURL:           server.URL + "/releases",
 				AppDir:                appDir,
 				RequestProcessRestart: func() { restarted.Store(true) },
-				PrepareSubtitleTools:  func(context.Context, string, string) error { return nil },
+				PrepareSubtitleTools:  func(context.Context, string) error { return nil },
 			})
 			if err := svc.checkUpdates(t.Context()); err != nil {
 				t.Fatal(err)
@@ -473,6 +647,9 @@ func TestNativeSelfUpdateRejectsBrokenAssets(t *testing.T) {
 			if restarted.Load() {
 				t.Fatal("broken asset triggered a restart")
 			}
+			if svc.maintenance.Load() {
+				t.Fatal("failed pre-swap update must release maintenance admission")
+			}
 			link, err := os.Readlink(filepath.Join(appDir, "current"))
 			if err != nil || link != "releases/v0.1.0" {
 				t.Fatalf("current symlink changed to %q (%v), want releases/v0.1.0", link, err)
@@ -480,7 +657,67 @@ func TestNativeSelfUpdateRejectsBrokenAssets(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(appDir, "releases", "escaped.txt")); !os.IsNotExist(err) {
 				t.Fatal("path traversal file escaped staging directory")
 			}
+			matches, _ := filepath.Glob(filepath.Join(appDir, "releases", ".download-*"))
+			if len(matches) != 0 {
+				t.Fatalf("leaked temp download files: %v", matches)
+			}
 		})
+	}
+}
+
+func TestDownloadArchiveCleansTempFileOnFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1048576")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("partial-body"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+	}))
+	defer server.Close()
+
+	destDir := t.TempDir()
+	if _, _, err := downloadArchive(t.Context(), server.Client(), server.URL+"/archive.tar.gz", destDir); err == nil {
+		t.Fatal("expected interrupted download to fail")
+	}
+	entries, err := os.ReadDir(destDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("temp archive leaked after failed download: %d entries remain", len(entries))
+	}
+}
+
+func TestValidateGitHubAssetURLs(t *testing.T) {
+	svc := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, ReleasesURL: GitHubReleasesURL})
+	good := "https://github.com/IvanPopov200/Constellarr/releases/download/v0.2.0/constellarr-v0.2.0-linux-amd64.tar.gz"
+	if err := svc.validateInitialAssetURL(good, "v0.2.0", "constellarr-v0.2.0-linux-amd64.tar.gz"); err != nil {
+		t.Fatalf("valid GitHub asset rejected: %v", err)
+	}
+	badInitial := []string{
+		"https://github.com/OtherUser/Constellarr/releases/download/v0.2.0/constellarr-v0.2.0-linux-amd64.tar.gz",
+		"https://github.com/IvanPopov200/Constellarr/releases/download/v0.1.0/constellarr-v0.2.0-linux-amd64.tar.gz",
+		"https://github.com/IvanPopov200/Constellarr/releases/download/v0.2.0/other.tar.gz",
+		"https://objects.githubusercontent.com/IvanPopov200/Constellarr/releases/download/v0.2.0/constellarr-v0.2.0-linux-amd64.tar.gz",
+		"http://github.com/IvanPopov200/Constellarr/releases/download/v0.2.0/constellarr-v0.2.0-linux-amd64.tar.gz",
+		good + "?extra=1",
+	}
+	for _, raw := range badInitial {
+		if err := svc.validateInitialAssetURL(raw, "v0.2.0", "constellarr-v0.2.0-linux-amd64.tar.gz"); err == nil {
+			t.Fatalf("expected invalid initial GitHub asset URL %q to be rejected", raw)
+		}
+	}
+	if err := svc.validateRedirectAssetURL("https://objects.githubusercontent.com/github-production-release-asset/123"); err != nil {
+		t.Fatalf("valid GitHub redirect rejected: %v", err)
+	}
+	if err := svc.validateRedirectAssetURL("https://evil.example/archive.tar.gz"); err == nil {
+		t.Fatal("untrusted redirect host must be rejected")
 	}
 }
 
@@ -543,7 +780,9 @@ func TestUpdateGuardRollsBackBrokenStartup(t *testing.T) {
 
 	// Step 3: restored v0.1.0 starts up and reports the rollback error and pre-update backup ID.
 	svc := newTestService(t, testPool(t, true), Options{MonitorInterval: time.Hour, AppDir: appDir})
-	svc.ConfirmNativeUpdate(t.Context())
+	if err := svc.ConfirmNativeUpdate(t.Context()); err != nil {
+		t.Fatalf("ConfirmNativeUpdate: %v", err)
+	}
 	view := svc.updatesView(t.Context())
 	if view.InstallStatus == nil || view.InstallStatus.Stage != updateStageFailed ||
 		!strings.Contains(view.InstallStatus.Message, "rolled back") ||
@@ -571,15 +810,129 @@ func TestUpdateGuardRollsBackBrokenStartup(t *testing.T) {
 	}
 }
 
-func TestRewriteVenvShebang(t *testing.T) {
-	in := []byte("#!/opt/constellarr/releases/v0.1.0/subtitle-tools/bin/python3\nimport sys\n")
-	got := string(rewriteVenvShebang(in, "/opt/constellarr/releases/v0.2.0/subtitle-tools/bin/python3"))
-	want := "#!/opt/constellarr/releases/v0.2.0/subtitle-tools/bin/python3\nimport sys\n"
-	if got != want {
-		t.Fatalf("rewriteVenvShebang = %q, want %q", got, want)
+func TestUpdateGuardRestoresDatabaseAfterSchemaBump(t *testing.T) {
+	defer func(version, install string) { Version, Install = version, install }(Version, Install)
+	Version, Install = "v0.1.0", "native"
+
+	guardPath, err := filepath.Abs("../../../packaging/linux/update-guard.sh")
+	if err != nil {
+		t.Fatal(err)
 	}
-	other := []byte("#!/bin/sh\necho hi\n")
-	if string(rewriteVenvShebang(other, "/opt/constellarr/releases/v0.2.0/subtitle-tools/bin/python3")) != string(other) {
-		t.Fatal("non-venv shebang was modified")
+	dataDir := t.TempDir()
+	appDir := setupNativeAppDir(t, "v0.1.0", "v0.2.0")
+	pool := testPool(t, true)
+	dbPath := pool.Path()
+	svc := newTestService(t, pool, Options{DataDir: dataDir, MonitorInterval: time.Hour, AppDir: appDir})
+
+	backup, err := svc.createUpdateBackup(t.Context(), "v0.2.0")
+	if err != nil {
+		t.Fatalf("createUpdateBackup: %v", err)
+	}
+	origSchema := backup.SchemaVersion
+	backupDBPath := filepath.Join(svc.backupDir(backup.ID), backupDatabaseName)
+
+	// Simulate the failed v0.2.0 binary applying a newer schema migration before crashing.
+	bumpedSchema := origSchema + 10
+	if _, err := pool.Exec(t.Context(), `INSERT INTO schema_migrations (version) VALUES (?1)`, bumpedSchema); err != nil {
+		t.Fatalf("bump schema: %v", err)
+	}
+	pool.Close()
+
+	if err := swapCurrentSymlink(appDir, "releases/v0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	pendingBody := formatKeyValues([][2]string{
+		{"previous", "releases/v0.1.0"},
+		{"target", "releases/v0.2.0"},
+		{"from_version", "v0.1.0"},
+		{"target_version", "v0.2.0"},
+		{"backup_id", backup.ID},
+		{"db_path", dbPath},
+		{"backup_path", backupDBPath},
+		{"schema_version", strconv.Itoa(origSchema)},
+		{"started_at", time.Now().UTC().Format(time.RFC3339)},
+	})
+	if err := writeFileAtomic(filepath.Join(appDir, pendingUpdateFile), []byte(pendingBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("/bin/sh", guardPath)
+	cmd.Env = append(os.Environ(), "CONSTELLARR_APP_DIR="+appDir, "EXIT_CODE=killed", "EXIT_STATUS=TERM", "SERVICE_RESULT=timeout")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("update-guard failed: %v (%s)", err, out)
+	}
+
+	reopened, err := db.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatalf("reopen restored db: %v", err)
+	}
+	defer reopened.Close()
+	var gotSchema int
+	if err := reopened.QueryRow(t.Context(), `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&gotSchema); err != nil {
+		t.Fatalf("query schema_migrations: %v", err)
+	}
+	if gotSchema != origSchema {
+		t.Fatalf("schema version after rollback = %d, want pre-update %d", gotSchema, origSchema)
+	}
+
+	restoredSvc := newTestService(t, reopened, Options{DataDir: dataDir, MonitorInterval: time.Hour, AppDir: appDir})
+	if err := restoredSvc.ConfirmNativeUpdate(t.Context()); err != nil {
+		t.Fatalf("ConfirmNativeUpdate: %v", err)
+	}
+	view := restoredSvc.updatesView(t.Context())
+	if view.InstallStatus == nil || !strings.Contains(view.InstallStatus.Message, "timed out") || !strings.Contains(view.InstallStatus.Message, "restored automatically") {
+		t.Fatalf("restored status = %+v, want timeout + automatic DB restore notice", view.InstallStatus)
+	}
+}
+
+func TestDefaultPrepareSubtitleToolsLongPath(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	// Build a minimal offline ffsubsync wheel so defaultPrepareSubtitleTools exercises real pip console-script generation.
+	wheelDir := t.TempDir()
+	wheelPath := filepath.Join(wheelDir, "ffsubsync-0.5.1-py3-none-any.whl")
+	writeMinimalWheel(t, wheelPath)
+
+	longBase := filepath.Join(t.TempDir(), strings.Repeat("constellarr-long-install-path-", 5))
+	if err := os.MkdirAll(longBase, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(longBase, "requirements-subtitles.txt"), []byte(wheelPath+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultPrepareSubtitleTools(t.Context(), longBase); err != nil {
+		t.Fatalf("defaultPrepareSubtitleTools under long path (%d bytes): %v", len(longBase), err)
+	}
+}
+
+func writeMinimalWheel(t *testing.T, dest string) {
+	t.Helper()
+	file, err := os.Create(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(file)
+	entries := map[string]string{
+		"ffsubsync.py":                               "def main():\n    print('ffsubsync 0.5.1')\n",
+		"ffsubsync-0.5.1.dist-info/METADATA":         "Metadata-Version: 2.1\nName: ffsubsync\nVersion: 0.5.1\n",
+		"ffsubsync-0.5.1.dist-info/WHEEL":            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+		"ffsubsync-0.5.1.dist-info/entry_points.txt": "[console_scripts]\nffsubsync = ffsubsync:main\n",
+		"ffsubsync-0.5.1.dist-info/RECORD":           "",
+	}
+	for name, body := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -102,7 +102,7 @@ func (s *Service) RunJob(name string) error {
 	s.jobsMu.Lock()
 	defer s.jobsMu.Unlock()
 	if s.maintenance.Load() {
-		return ConflictError("a restore is running; run jobs after it finishes")
+		return s.maintenanceConflict("run jobs after it finishes")
 	}
 	if s.running[name] > 0 {
 		return ConflictError(job.Title + " is already running")
