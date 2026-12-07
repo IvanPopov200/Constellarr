@@ -144,11 +144,12 @@ module sources.
 | `go.opentelemetry.io/otel/trace` | v1.45.0 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.45.0 |
 | `golang.org/x/crypto` | v0.57.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/crypto@v0.57.0 |
 | `golang.org/x/exp` | v0.0.0-20251113190631-e25ba8c21ef6 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/exp@v0.0.0-20251113190631-e25ba8c21ef6 |
+| `golang.org/x/image` | v0.48.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/image@v0.48.0 |
 | `golang.org/x/mod` | v0.42.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/mod@v0.42.0 |
 | `golang.org/x/net` | v0.60.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/net@v0.60.0 |
-| `golang.org/x/sync` | v0.24.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sync@v0.24.0 |
-| `golang.org/x/sys` | v0.49.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sys@v0.49.0 |
-| `golang.org/x/text` | v0.42.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/text@v0.42.0 |
+| `golang.org/x/sync` | v0.25.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sync@v0.25.0 |
+| `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sys@v0.50.0 |
+| `golang.org/x/text` | v0.44.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/text@v0.44.0 |
 | `golang.org/x/time` | v0.14.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/time@v0.14.0 |
 | `lukechampine.com/blake3` | v1.1.6 | MIT | https://pkg.go.dev/lukechampine.com/blake3@v1.1.6 |
 | `modernc.org/libc` | v1.80.1 | BSD-3-Clause | https://pkg.go.dev/modernc.org/libc@v1.80.1 |
@@ -181,7 +182,7 @@ Notes on the Go module table:
 - `github.com/go-llsqlite/crawshaw` bundles the SQLite amalgamation
   (`c/sqlite3.c`); SQLite is in the public domain ("blessing"). The module's
   ISC license covers the Go code.
-- The eight `golang.org/x/*` modules also ship an upstream `PATENTS`
+- The nine `golang.org/x/*` modules also ship an upstream `PATENTS`
   additional-IP-rights grant file, preserved next to each module's `LICENSE`.
 
 ### rapidyenc bundled C library
