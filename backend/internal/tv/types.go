@@ -54,9 +54,7 @@ type Series struct {
 	Missing int `json:"missing"`
 }
 
-// Complete reports whether the whole series is on disk: its episode list has loaded in full at least once, it has files,
-// and no aired regular-season episode it knows lacks one. A later failed metadata refresh does not change the answer.
-// Specials and episodes still to air do not count.
+// Complete reports whether every aired regular-season episode of a once fully loaded episode list has a file.
 func (series Series) Complete() bool {
 	return series.Downloaded > 0 && series.Missing == 0 && series.LastRefreshAt != nil
 }

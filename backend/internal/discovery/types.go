@@ -168,11 +168,12 @@ type CommentInput struct {
 }
 
 type ListFilter struct {
-	Status    string
-	MediaType string
-	UserID    string
-	Query     string
-	Limit     int
+	Status     string
+	MediaType  string
+	ProviderID string
+	UserID     string
+	Query      string
+	Limit      int
 }
 
 type Detail struct {

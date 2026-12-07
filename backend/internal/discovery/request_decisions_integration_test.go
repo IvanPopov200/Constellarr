@@ -405,6 +405,12 @@ func TestMonitoringALibraryTitleFulfilsItsRequest(t *testing.T) {
 		t.Fatalf("add unmonitored movie = %+v, %v", movie, err)
 	}
 	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	addMovieRequest(t, env, testUserA, "tt4000000", "Unrelated title", 2024)
+	// A title page finds the caller's request for one title however many newer requests the account has.
+	status, raw := env.call(t, http.MethodGet, "/api/v1/requests?type=movie&provider=tt0133093", "", callOptions{user: testUserA})
+	if list := decode[discovery.List](t, raw); status != http.StatusOK || len(list.Requests) != 1 || list.Requests[0].ID != request.ID {
+		t.Fatalf("requests for one title = %d %s; want only %s", status, raw, request.ID)
+	}
 	if _, err := env.service.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -483,5 +489,33 @@ func TestDeliveryChangesPublishOneEvent(t *testing.T) {
 	detail, err := env.service.Detail(ctx, testUserA, discovery.Permissions{}, request.ID)
 	if got := requestEvents(client, request.ID); err != nil || detail.Request.LibraryID != readded.ID || got != 1 {
 		t.Fatalf("relink to %s = %+v, %v with %d events; want it linked and published once", readded.ID, detail.Request, err, got)
+	}
+}
+
+// Fulfilling a request for a monitored title whose download already failed reports that failure once.
+func TestLibraryFulfilmentReportsAnExistingFailureOnce(t *testing.T) {
+	ctx := t.Context()
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	movie, err := env.movies.Add(ctx, movies.AddInput{IMDbID: "tt0133093", Monitored: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, env, `INSERT INTO downloads (id, release_id, title, nzb) VALUES (?1, ?1, 'The Matrix 1999', '')`, "failed-job")
+	if err := env.movies.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: "failed-job", Status: "import-failed", Error: "no video file in the download"}); err != nil {
+		t.Fatal(err)
+	}
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	client := events.Subscribe()
+	defer client.Close()
+	notified := env.notified.count()
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := env.service.Detail(ctx, testUserA, discovery.Permissions{}, request.ID)
+	if got := requestEvents(client, request.ID); err != nil || got != 1 || env.notified.count() != notified+1 {
+		t.Fatalf("fulfilment of a failed download published %d events and %d notifications; want one of each", got, env.notified.count()-notified)
+	}
+	if detail.Request.Status != discovery.StatusApproved || detail.Request.Delivery.Phase != discovery.PhaseFailed {
+		t.Fatalf("request = %+v; want approved by the library with the failed delivery", detail.Request)
 	}
 }

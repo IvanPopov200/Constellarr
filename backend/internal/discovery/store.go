@@ -144,6 +144,9 @@ func (s *Service) requestList(ctx context.Context, filter ListFilter, actor stri
 	if filter.MediaType != "" {
 		add("media_type", filter.MediaType)
 	}
+	if filter.ProviderID != "" {
+		add("provider_id", filter.ProviderID)
+	}
 	sql += " ORDER BY created_at DESC LIMIT " + strconv.Itoa(filter.Limit)
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {

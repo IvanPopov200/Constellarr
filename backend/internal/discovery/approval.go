@@ -391,12 +391,21 @@ func (s *Service) fulfilRequests(ctx context.Context, actor, mediaType, provider
 }
 
 func (s *Service) fulfilRequest(ctx context.Context, actor, id, libraryID string) error {
+	request, err := s.requestByID(ctx, s.pool, id)
+	if err != nil || request.Status != StatusPending {
+		return err
+	}
+	// The title's current delivery is saved with the fulfilment, so a download that already failed is reported once.
+	delivery, available, err := s.deliveryState(ctx, Request{MediaType: request.MediaType, LibraryID: libraryID})
+	if err != nil {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	request, err := s.lockRequest(ctx, tx, id)
+	request, err = s.lockRequest(ctx, tx, id)
 	if err != nil || request.Status != StatusPending {
 		return err
 	}
@@ -405,7 +414,7 @@ func (s *Service) fulfilRequest(ctx context.Context, actor, id, libraryID string
 	if actor == "" {
 		note, action = "The library is already monitoring this title", "library-added"
 	}
-	if err := s.setDecision(ctx, tx, id, StatusApproved, actor, note, libraryID, Delivery{Phase: PhaseSearching}); err != nil {
+	if err := s.setDecision(ctx, tx, id, StatusApproved, actor, note, libraryID, delivery); err != nil {
 		return err
 	}
 	if err := s.addEvent(ctx, tx, id, actor, action, StatusPending, StatusApproved, note); err != nil {
@@ -414,7 +423,12 @@ func (s *Service) fulfilRequest(ctx context.Context, actor, id, libraryID string
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	updated, err := s.refreshDelivery(ctx, id)
+	// A title already on disk moves straight on to available, which notifies by itself.
+	if available {
+		_, err := s.refreshDelivery(ctx, id)
+		return err
+	}
+	updated, err := s.refresh(ctx, id)
 	if err != nil {
 		return err
 	}

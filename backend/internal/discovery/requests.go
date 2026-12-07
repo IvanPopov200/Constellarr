@@ -289,6 +289,9 @@ func (s *Service) List(ctx context.Context, actor string, perms Permissions, fil
 		}
 		filter.Query = query
 	}
+	if len(filter.ProviderID) > 128 {
+		return List{}, fmt.Errorf("%w: provider IDs are at most 128 characters", ErrInvalid)
+	}
 	if filter.UserID != "" {
 		if _, err := plainText(filter.UserID, identifierBytes, true); err != nil {
 			return List{}, err

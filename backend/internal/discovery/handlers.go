@@ -61,11 +61,12 @@ func (s *Service) handleRequestList(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 	list, err := s.List(r.Context(), actor, s.permissions(r, canApprove), ListFilter{
-		Status:    r.URL.Query().Get("status"),
-		MediaType: r.URL.Query().Get("type"),
-		UserID:    r.URL.Query().Get("user"),
-		Query:     r.URL.Query().Get("q"),
-		Limit:     limit,
+		Status:     r.URL.Query().Get("status"),
+		MediaType:  r.URL.Query().Get("type"),
+		ProviderID: strings.TrimSpace(r.URL.Query().Get("provider")),
+		UserID:     r.URL.Query().Get("user"),
+		Query:      r.URL.Query().Get("q"),
+		Limit:      limit,
 	})
 	s.respond(w, http.StatusOK, list, err)
 }
