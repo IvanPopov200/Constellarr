@@ -98,6 +98,8 @@ type Request struct {
 	Delivery      Delivery   `json:"delivery"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	UpdatedAt     time.Time  `json:"updatedAt"`
+	// Seasons names the requested seasons of a series; empty asks for the whole series, including seasons that air later.
+	Seasons []int `json:"seasons"`
 }
 
 type Delivery struct {
@@ -153,6 +155,8 @@ type CreateInput struct {
 	Year       int    `json:"year"`
 	Poster     string `json:"poster"`
 	Message    string `json:"message"`
+	// Seasons left out ask for the whole series; a list asks for those seasons only.
+	Seasons []int `json:"seasons"`
 }
 
 type ApproveInput struct {

@@ -210,7 +210,23 @@ func (s *Service) tvDecorateList(ctx context.Context, series []Series) ([]Series
 	return series, nil
 }
 
-func (s *Service) tvDecorateOne(ctx context.Context, series Series) (Series, error) {
+// GetSeasons reads a series counted over some seasons only, and whether the provider's episode lists of all of them have loaded.
+func (s *Service) GetSeasons(ctx context.Context, id string, seasons []int) (Series, bool, error) {
+	series, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return Series{}, false, err
+	}
+	loaded, _, err := s.tvSeasonMarks(ctx, series.ID, slices.Max(seasons))
+	if err != nil {
+		return Series{}, false, err
+	}
+	complete := series.LastRefreshAt != nil || !slices.ContainsFunc(seasons, func(season int) bool { return loaded[season].IsZero() })
+	series, err = s.tvDecorateOne(ctx, series, seasons...)
+	return series, complete, err
+}
+
+// tvDecorateOne summarizes the series from its episodes, or from those in some seasons only.
+func (s *Service) tvDecorateOne(ctx context.Context, series Series, seasons ...int) (Series, error) {
 	cfg, profiles, acquisitions, err := s.tvDecorationInputs(ctx)
 	if err != nil {
 		return Series{}, err
@@ -218,6 +234,9 @@ func (s *Service) tvDecorateOne(ctx context.Context, series Series) (Series, err
 	episodes, err := s.Store.Episodes(ctx, series.ID)
 	if err != nil {
 		return Series{}, err
+	}
+	if len(seasons) > 0 {
+		episodes = slices.DeleteFunc(episodes, func(episode Episode) bool { return !slices.Contains(seasons, episode.Season) })
 	}
 	seriesAcquisitions := make([]Acquisition, 0, 4)
 	for _, acquisition := range acquisitions {
@@ -755,7 +774,7 @@ func (s *Service) tvStoreEpisodes(ctx context.Context, series Series, existing m
 		}
 		existing[key] = true
 		// Provider special numbering can differ from indexers' S00 numbering, so new specials wait for an explicit monitor.
-		want := stored.Season > 0 && tvMonitorModeWants(series.MonitorMode, stored, false, first, latest)
+		want := stored.Season > 0 && tvWants(series, stored, false, first, latest)
 		if want != stored.Monitored {
 			if _, err := s.Store.PatchEpisode(ctx, stored.ID, map[string]any{"monitored": want}); err != nil {
 				return err
@@ -1023,13 +1042,21 @@ func tvMonitorModeWants(mode string, episode Episode, hasFile bool, first, lates
 	}
 }
 
-// tvMonitorFlags recomputes every episode flag for one explicit mode from fresh catalog state.
-func (s *Service) tvMonitorFlags(ctx context.Context, cfg Config, series Series, mode string) (map[string]bool, error) {
+// tvWants applies the series policy and the approved policy of the episode's season; specials follow only the series policy.
+func tvWants(series Series, episode Episode, hasFile bool, first, latest int) bool {
+	mode, approved := series.SeasonModes[episode.Season]
+	return tvMonitorModeWants(series.MonitorMode, episode, hasFile, first, latest) ||
+		approved && episode.Season > 0 && tvMonitorModeWants(mode, episode, hasFile, first, latest)
+}
+
+// tvMonitorFlags recomputes every episode flag for the series' policies from fresh catalog state.
+func (s *Service) tvMonitorFlags(ctx context.Context, cfg Config, series Series) (map[string]bool, error) {
 	episodes, err := s.Store.Episodes(ctx, series.ID)
 	if err != nil {
 		return nil, err
 	}
-	if mode == "existing" || mode == "missing" {
+	modes := append(slices.Collect(maps.Values(series.SeasonModes)), series.MonitorMode)
+	if slices.Contains(modes, "existing") || slices.Contains(modes, "missing") {
 		episodes = tvAnnotateEpisodes(cfg, episodes)
 	}
 	first, latest := tvCatalogBoundaries(tvEpisodeKeys(episodes), 0)
@@ -1038,7 +1065,7 @@ func (s *Service) tvMonitorFlags(ctx context.Context, cfg Config, series Series,
 	}
 	flags := make(map[string]bool, len(episodes))
 	for _, episode := range episodes {
-		flags[episode.ID] = tvMonitorModeWants(mode, episode, len(tvUsableFiles(episode.Files)) > 0, first, latest)
+		flags[episode.ID] = tvWants(series, episode, len(tvUsableFiles(episode.Files)) > 0, first, latest)
 	}
 	return flags, nil
 }
@@ -1103,12 +1130,14 @@ func (s *Service) Update(ctx context.Context, id string, input Series) (Series, 
 		fields := tvEditFields(input, profileID, rootID)
 		monitors := map[string]bool{}
 		if changed {
-			fields["monitorMode"] = mode
+			// A series-wide mode replaces the per-season policies of earlier season approvals.
+			fields["monitorMode"], fields["seasonModes"] = mode, nil
+			current.MonitorMode, current.SeasonModes = mode, nil
 			cfg, err := s.Store.Config(ctx)
 			if err != nil {
 				return err
 			}
-			if monitors, err = s.tvMonitorFlags(ctx, cfg, current, mode); err != nil {
+			if monitors, err = s.tvMonitorFlags(ctx, cfg, current); err != nil {
 				return err
 			}
 		}
@@ -1118,6 +1147,60 @@ func (s *Service) Update(ctx context.Context, id string, input Series) (Series, 
 		}
 		if len(edited) != 1 {
 			return errors.New("tv: series edit returned an unexpected result")
+		}
+		saved = edited[0]
+		return nil
+	})
+	if err != nil {
+		return Series{}, err
+	}
+	return s.tvDecorateOne(ctx, saved)
+}
+
+// MonitorSeasons monitors some seasons with an approved policy that also covers their episodes loading later.
+// A series that monitored nothing before monitors only these seasons; otherwise monitoring only widens.
+func (s *Service) MonitorSeasons(ctx context.Context, id string, seasons []int, mode string) (Series, error) {
+	mode = tvNormalizeMode(mode)
+	if !monitorModes[mode] || len(seasons) == 0 || slices.ContainsFunc(seasons, func(season int) bool { return season < 1 || season > maxSeason }) {
+		return Series{}, fmt.Errorf("%w: choose a monitor mode and seasons between 1 and %d", ErrInvalid, maxSeason)
+	}
+	var saved Series
+	err := s.withSeriesLock(ctx, strings.TrimSpace(id), func(ctx context.Context) error {
+		current, err := s.Store.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		cfg, err := s.Store.Config(ctx)
+		if err != nil {
+			return err
+		}
+		next := current
+		next.SeasonModes = map[int]string{}
+		maps.Copy(next.SeasonModes, current.SeasonModes)
+		for _, season := range seasons {
+			next.SeasonModes[season] = mode
+		}
+		fields := map[string]any{"monitored": true, "seasonModes": next.SeasonModes}
+		if !current.Monitored {
+			next.MonitorMode, fields["monitorMode"] = "none", "none"
+		}
+		flags, err := s.tvMonitorFlags(ctx, cfg, next)
+		if err != nil {
+			return err
+		}
+		episodes, err := s.Store.Episodes(ctx, current.ID)
+		if err != nil {
+			return err
+		}
+		monitors := map[string]bool{}
+		for _, episode := range episodes {
+			if want := flags[episode.ID]; want != episode.Monitored && (!current.Monitored || want && slices.Contains(seasons, episode.Season)) {
+				monitors[episode.ID] = want
+			}
+		}
+		edited, err := s.Store.Edit(ctx, map[string]map[string]any{current.ID: fields}, monitors)
+		if err != nil {
+			return err
 		}
 		saved = edited[0]
 		return nil
@@ -1199,8 +1282,9 @@ func (s *Service) bulkLocked(ctx context.Context, input BulkInput) ([]Series, er
 		if changed, err := tvModeChanged(mode, series); err != nil {
 			return nil, err
 		} else if changed {
-			fields["monitorMode"] = mode
-			flags, err := s.tvMonitorFlags(ctx, cfg, series, mode)
+			fields["monitorMode"], fields["seasonModes"] = mode, nil
+			series.MonitorMode, series.SeasonModes = mode, nil
+			flags, err := s.tvMonitorFlags(ctx, cfg, series)
 			if err != nil {
 				return nil, err
 			}
@@ -1264,7 +1348,7 @@ func (s *Service) addEpisode(ctx context.Context, seriesID string, input Episode
 	}
 	if !existing[episodeKey{season: stored.Season, number: stored.Number}] {
 		first, latest := tvCatalogBoundaries(existing, stored.Season)
-		want := tvMonitorModeWants(series.MonitorMode, stored, false, first, latest)
+		want := tvWants(series, stored, false, first, latest)
 		if want != stored.Monitored {
 			stored, err = s.Store.PatchEpisode(ctx, stored.ID, map[string]any{"monitored": want})
 			if err != nil {

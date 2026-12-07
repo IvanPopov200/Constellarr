@@ -52,6 +52,8 @@ type Series struct {
 	Wanted        int        `json:"wanted"`
 	// Missing counts aired regular-season episodes without a usable file, monitored or not.
 	Missing int `json:"missing"`
+	// SeasonModes are approved per-season policies that monitor episodes in addition to MonitorMode, including ones that load later.
+	SeasonModes map[int]string `json:"seasonModes,omitempty"`
 }
 
 // Complete reports whether every aired regular-season episode of a once fully loaded episode list has a file.

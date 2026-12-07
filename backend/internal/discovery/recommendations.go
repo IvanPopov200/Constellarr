@@ -517,7 +517,7 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 			s.queueSearch(item.MediaType, libraryID)
 		}
 		if state.Monitored {
-			s.fulfilRequests(ctx, actor, item.MediaType, item.ProviderID, libraryID)
+			s.fulfilRequests(ctx, actor, item.MediaType, item.ProviderID, libraryID, nil, state.MonitorMode)
 		}
 	default:
 		return AcceptResult{}, fmt.Errorf("%w: action must be request or add", ErrInvalid)

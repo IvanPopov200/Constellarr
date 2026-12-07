@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -110,7 +111,8 @@ func (s *Service) Sync(ctx context.Context) (SyncResult, error) {
 	}
 	for _, request := range pending {
 		if libraryID, ok := s.monitoredInLibrary(ctx, request); ok && ctx.Err() == nil {
-			if err := s.fulfilRequest(ctx, "", request.ID, libraryID); err != nil {
+			same := func(current Request) bool { return slices.Equal(current.Seasons, request.Seasons) }
+			if err := s.fulfilRequest(ctx, "", request.ID, libraryID, same); err != nil {
 				result.Failed++
 				continue
 			}
@@ -335,7 +337,12 @@ func (s *Service) movieProgress(ctx context.Context, movieID string) (string, *f
 }
 
 func (s *Service) tvDelivery(ctx context.Context, request Request) (Delivery, bool, error) {
-	series, err := s.tv.Get(ctx, request.LibraryID)
+	series, loaded, err := tv.Series{}, false, error(nil)
+	if len(request.Seasons) > 0 {
+		series, loaded, err = s.tv.GetSeasons(ctx, request.LibraryID, request.Seasons)
+	} else {
+		series, err = s.tv.Get(ctx, request.LibraryID)
+	}
 	if err != nil {
 		if errors.Is(err, tv.ErrNotFound) {
 			return Delivery{Phase: PhaseRemoved, Message: "The library item was removed"}, false, nil
@@ -347,7 +354,14 @@ func (s *Service) tvDelivery(ctx context.Context, request Request) (Delivery, bo
 		progress := float64(series.Downloaded) / float64(series.Total)
 		delivery.Progress = &progress
 	}
-	if series.Complete() {
+	complete := series.Complete()
+	if len(request.Seasons) > 0 {
+		// Requested seasons are complete once loaded and every episode listed in each has a file, monitored or not.
+		complete = loaded && series.Downloaded == series.Total && !slices.ContainsFunc(request.Seasons, func(season int) bool {
+			return !slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool { return episode.Season == season })
+		})
+	}
+	if complete {
 		return Delivery{Phase: PhaseAvailable, Available: true, Message: "In the library",
 			Done: series.Downloaded, Total: series.Total, Progress: delivery.Progress}, true, nil
 	}
