@@ -182,7 +182,7 @@ export function TitlePage({
           </div>
         </div>
         {trailer && !still && (
-          <div className="absolute right-3 bottom-4 flex gap-2 sm:right-6 sm:bottom-8">
+          <div className="absolute top-3 right-3 flex gap-2 sm:top-auto sm:right-6 sm:bottom-8">
             {playing && (
               <Button
                 variant="outline"

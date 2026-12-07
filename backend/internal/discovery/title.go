@@ -119,11 +119,12 @@ func titleMetadata(details metadata.TMDBDetails) metadata.Title {
 	for _, genre := range details.Genres {
 		title.Genres = append(title.Genres, genre.Name)
 	}
+	// Series list their creators where movies list directors; a creator often directs too.
 	for _, creator := range details.CreatedBy {
 		title.Directors = append(title.Directors, creator.Name)
 	}
 	for _, credit := range details.Credits.Crew {
-		if credit.Job == "Director" {
+		if credit.Job == "Director" && !slices.Contains(title.Directors, credit.Name) {
 			title.Directors = append(title.Directors, credit.Name)
 		}
 	}

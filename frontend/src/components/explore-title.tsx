@@ -145,7 +145,9 @@ export function ExploreTitle({ kind, tmdbId }: { kind: 'movie' | 'tv'; tmdbId: n
   const view = live.data
   const libraryId = view?.card.libraryId
 
-  useEffect(() => window.scrollTo(0, 0), [])
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
   useEffect(() => {
     if (libraryId) window.location.replace(libraryHref(kind, libraryId))
   }, [kind, libraryId])
