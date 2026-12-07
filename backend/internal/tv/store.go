@@ -1117,7 +1117,11 @@ func mergeEpisodeMetadata(current, incoming []byte) ([]byte, error) {
 	if stored == nil {
 		stored = map[string]json.RawMessage{}
 	}
-	stored["title"], stored["airDate"], stored["airsAt"] = fresh["title"], fresh["airDate"], fresh["airsAt"]
+	// A source without air times, such as OMDb, keeps a known instant while it reports the same day.
+	if string(fresh["airsAt"]) != `""` || string(stored["airDate"]) != string(fresh["airDate"]) {
+		stored["airsAt"] = fresh["airsAt"]
+	}
+	stored["title"], stored["airDate"] = fresh["title"], fresh["airDate"]
 	stored["manual"] = json.RawMessage(strconv.FormatBool(string(stored["manual"]) == "true" && string(fresh["manual"]) == "true"))
 	for _, key := range []string{"imdbId", "rating", "tvmazeId"} {
 		if value := string(fresh[key]); value != "" && value != "null" && value != `""` {

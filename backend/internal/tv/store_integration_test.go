@@ -409,6 +409,15 @@ func TestStoreEpisodeUpsertPreservesUserState(t *testing.T) {
 		updated.LastSearchAt == nil || !updated.LastSearchAt.Equal(lastSearch) || updated.Error != "old failure" {
 		t.Fatalf("UpsertEpisode user state = %+v; want preserved monitored, files, search, and error", updated)
 	}
+	// A source without air times keeps the known instant for the same day and drops it once the day moves.
+	refresh.AirsAt = ""
+	if same := upsertEpisode(t, ctx, store, refresh); same.AirsAt != "2020-03-03T02:30:00Z" {
+		t.Fatalf("same-day refresh without a time = %q; want the known instant", same.AirsAt)
+	}
+	refresh.AirDate = "2020-03-09"
+	if moved := upsertEpisode(t, ctx, store, refresh); moved.AirsAt != "" {
+		t.Fatalf("moved refresh without a time = %q; want no time", moved.AirsAt)
+	}
 	conflict := created
 	conflict.Season = 2
 	if _, err := store.UpsertEpisode(ctx, conflict); !errors.Is(err, tv.ErrConflict) {
