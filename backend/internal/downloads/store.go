@@ -90,10 +90,13 @@ func (m *Manager) jobByRelease(ctx context.Context, q querier, releaseID string)
 	return job, nil
 }
 
+// LinkPending is true while the library still expects to import the job's files; failed and cancelled acquisitions never will.
+const LinkPending = `link_status IN ('queued', 'grabbed', 'downloading', 'paused', 'verifying', 'repairing', 'extracting', 'importing', 'completed')`
+
 // LinkColumns name the movie, series episodes, or album each job was grabbed for; a LinkScan receives them.
 const LinkColumns = `coalesce(link_type, ''), coalesce(link_id, ''), coalesce(link_title, ''),
 	coalesce(link_artist, ''), coalesce(link_year, 0), coalesce(link_poster, ''), coalesce(link_episodes, '[]'),
-	CASE WHEN link_status IN ('imported', 'superseded') THEN 'imported' WHEN link_status = 'import-failed' THEN 'failed' ELSE 'pending' END`
+	CASE WHEN link_status IN ('imported', 'superseded') THEN 'imported' WHEN ` + LinkPending + ` THEN 'pending' ELSE 'failed' END`
 
 const linkJoin = `LEFT JOIN (SELECT * FROM (
 	SELECT *, row_number() OVER (PARTITION BY link_job) AS link_rank FROM (
@@ -112,10 +115,13 @@ const linkJoin = `LEFT JOIN (SELECT * FROM (
 	SELECT a.job_id, 'music', al.id, al.title, ar.name, NULL,
 		CASE WHEN al.musicbrainz_id IS NOT NULL OR al.data->>'$.coverPath' <> '' THEN '/api/v1/music/albums/' || al.id || '/cover' END, NULL, a.status
 	FROM music_acquisitions a JOIN music_albums al ON al.id = a.album_id JOIN music_artists ar ON ar.id = al.artist_id))
-	WHERE link_rank = 1) link ON link.link_job = `
+	WHERE link_rank = 1 AND `
 
 // LinkJoin joins, as link, the library item that the job whose ID is in jobColumn was grabbed for.
-func LinkJoin(jobColumn string) string { return linkJoin + jobColumn }
+// The filter limits the items read, such as "link_job = ?1" for one job, so a single lookup skips every other acquisition.
+func LinkJoin(jobColumn, filter string) string {
+	return linkJoin + filter + `) link ON link.link_job = ` + jobColumn
+}
 
 // LinkScan receives LinkColumns from one row.
 type LinkScan struct {
@@ -139,7 +145,10 @@ func (l *LinkScan) Link() (*Link, error) {
 }
 
 // replaced is true for a failure whose movie, album, or episodes were grabbed again later; the newer download speaks for them.
-const replaced = `(downloads.status = 'failed' AND EXISTS (
+const replaced = `(downloads.status = 'failed' AND ` + Regrabbed + `)`
+
+// Regrabbed is true when the downloads row's movie, album, or episodes were grabbed again later.
+const Regrabbed = `EXISTS (
 	SELECT 1 FROM movie_acquisitions a JOIN movie_acquisitions b ON b.movie_id = a.movie_id JOIN downloads n ON n.id = b.job_id
 	WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at
 	UNION ALL
@@ -149,7 +158,7 @@ const replaced = `(downloads.status = 'failed' AND EXISTS (
 	SELECT 1 FROM tv_acquisitions a JOIN tv_acquisitions b ON b.series_id = a.series_id
 	JOIN downloads n ON n.id = b.job_id WHERE a.job_id = downloads.id AND n.created_at > downloads.created_at
 	AND NOT EXISTS (SELECT 1 FROM json_each(a.release, '$.episodeIds') x
-		WHERE x.value NOT IN (SELECT value FROM json_each(b.release, '$.episodeIds')))))`
+		WHERE x.value NOT IN (SELECT value FROM json_each(b.release, '$.episodeIds'))))`
 
 // listJobs returns every unfinished or unresolved failed job of the protocol and one page of finished ones, latest finished first.
 // A failure stays until it is retried, dismissed, or replaced; a before cursor pages further back through finished jobs only.
@@ -163,7 +172,7 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 			return nil, fmt.Errorf("%w: before must be the ID of a finished download", ErrInvalid)
 		}
 	}
-	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+replaced+`, `+LinkColumns+` FROM downloads `+LinkJoin("downloads.id")+`
+	rows, err := q.Query(ctx, `SELECT `+jobColumns+`, `+replaced+`, `+LinkColumns+` FROM downloads `+LinkJoin("downloads.id", "true")+`
 		WHERE downloads.id IN (
 			SELECT id FROM downloads WHERE protocol = ?1 AND (finished_at IS NULL OR (status = 'failed' AND NOT `+replaced+`)) AND ?3 = '')
 		OR downloads.id IN (

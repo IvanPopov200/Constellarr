@@ -134,10 +134,10 @@ func (s *Service) listJobs(ctx context.Context, q querier, statuses ...string) (
 		ORDER BY added_at DESC, id DESC LIMIT ?2`, jsonList(statuses), listLimit)
 }
 
-// linkedJobs returns the jobs matching where, newest first, each with the library item it was grabbed for.
-func (s *Service) linkedJobs(ctx context.Context, where string, args ...any) ([]Job, error) {
+// linkedJobs returns the jobs matching where, newest first, each with the library item it was grabbed for; linkFilter limits the items read.
+func (s *Service) linkedJobs(ctx context.Context, linkFilter, where string, args ...any) ([]Job, error) {
 	return s.queryJobs(ctx, s.pool, true, `SELECT `+listColumns+`, `+downloads.LinkColumns+` FROM torrent_jobs `+
-		downloads.LinkJoin("torrent_jobs.id")+` WHERE `+where+` ORDER BY added_at DESC, id DESC`, args...)
+		downloads.LinkJoin("torrent_jobs.id", linkFilter)+` WHERE `+where+` ORDER BY added_at DESC, id DESC`, args...)
 }
 
 // queryJobs reads the jobs a query selects; linked queries also select downloads.LinkColumns.

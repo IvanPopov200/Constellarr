@@ -107,7 +107,7 @@ export type JobLink = {
   year?: number
   poster?: string
   episodes?: { season: number; episode: number }[]
-  // Pending until the library has taken the finished files.
+  // Pending until the library has taken the finished files; failed once it cannot, including a failed or cancelled grab.
   import: 'pending' | 'imported' | 'failed'
 }
 

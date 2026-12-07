@@ -34,9 +34,10 @@ local fixtures use it, production does not.
 All responses are JSON; errors use `{"error": string}`. Secrets (magnet URIs, torrent
 metadata, piece bitmaps and indexer API keys) are never returned.
 
-- `GET /api/v1/torrents?limit=` – queue with live transfer state: every unfinished torrent
-  (including finished ones whose extraction or library import is pending) plus the `limit`
-  latest finished ones (default 25, at most 200). A torrent the library grabbed carries
+- `GET /api/v1/torrents?limit=` – queue with live transfer state, on the `/downloads` contract:
+  every unfinished torrent, finished ones whose extraction or library import is still pending,
+  and failures whose library item was not grabbed again, plus the `limit` latest finished
+  ones (default 25, at most 200). A torrent the library grabbed carries
   `link`, the same `{mediaType, libraryId, title, artist, year, poster, episodes, import}`
   as a download; torrents added by hand have none.
 - `POST /api/v1/torrents` – add by `{magnet}`, `{torrent: <base64>, filename}`, or

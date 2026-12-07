@@ -231,7 +231,7 @@ func (s *Service) Close() {
 			s.setEngineError(safeRunError(err))
 		}
 		piecesDone, bits := run.store.completed()
-		_ = s.saveProgress(ctx, s.pool, run.job.ID, run.tor.BytesCompleted(), run.uploaded(run.tor),
+		_ = s.saveProgress(ctx, s.pool, run.job.ID, run.tor.BytesCompleted(), run.uploaded(run.tor.Stats()),
 			piecesDone, bits, run.seedSeconds(time.Now()))
 		run.tor.Drop()
 	}
@@ -391,13 +391,15 @@ func sanitizeDisplayName(name string) string {
 	return name
 }
 
-// List returns every unfinished torrent, including finished ones the library has yet to import, plus the latest limit finished ones.
+// List returns every unfinished torrent plus the latest limit finished ones, like /downloads: a completed torrent the library
+// has yet to import or extract, and a failure nobody grabbed again for its library item, count as unfinished.
 func (s *Service) List(ctx context.Context, limit int) ([]Job, error) {
 	if limit < 1 || limit > maxHistoryLimit {
 		return nil, invalid("limit must be between 1 and " + strconv.Itoa(maxHistoryLimit))
 	}
-	jobs, err := s.linkedJobs(ctx, `status NOT IN ('completed', 'failed', 'cancelled')
-		OR (status = 'completed' AND link_status NOT IN ('imported', 'superseded', 'import-failed'))
+	jobs, err := s.linkedJobs(ctx, "true", `status NOT IN ('completed', 'failed', 'cancelled')
+		OR (status = 'completed' AND `+downloads.LinkPending+`)
+		OR (status = 'failed' AND NOT EXISTS (SELECT 1 FROM downloads WHERE downloads.id = torrent_jobs.id AND `+downloads.Regrabbed+`))
 		OR torrent_jobs.id IN (SELECT job_id FROM torrent_processing WHERE state IN ('pending', 'running'))
 		OR torrent_jobs.id IN (SELECT id FROM torrent_jobs WHERE status IN ('completed', 'failed', 'cancelled')
 			ORDER BY coalesce(completed_at, updated_at) DESC, id DESC LIMIT ?1)`, limit)
@@ -423,7 +425,7 @@ func (s *Service) JobByInfoHash(ctx context.Context, hash string) (Job, error) {
 }
 
 func (s *Service) Get(ctx context.Context, id string) (Detail, error) {
-	jobs, err := s.linkedJobs(ctx, `torrent_jobs.id = ?1`, id)
+	jobs, err := s.linkedJobs(ctx, "link_job = ?1", `torrent_jobs.id = ?1`, id)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -468,7 +470,7 @@ func (s *Service) liveJob(job Job) Job {
 	}
 	stats := tor.Stats()
 	job.BytesDone = tor.BytesCompleted()
-	job.Uploaded = run.uploaded(tor)
+	job.Uploaded = run.uploaded(stats)
 	// A magnet has no piece information until its metadata arrives.
 	// Length and NumPieces read the info without its lock, so they come from the locked Info copy.
 	if info := tor.Info(); info != nil {
