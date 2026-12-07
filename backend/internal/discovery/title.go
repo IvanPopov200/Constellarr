@@ -54,7 +54,9 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 	if err != nil {
 		return TitleView{}, err
 	}
+	opened := ""
 	if tmdbID <= 0 {
+		opened = imdbID
 		found, err := client.Find(ctx, imdbID)
 		if err != nil {
 			return TitleView{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
@@ -70,7 +72,12 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 		Tagline: details.Tagline, Backdrop: metadata.TMDBImageLink("w1280", details.BackdropPath),
 		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Permissions: perms,
 	}
-	view.Card.IMDbID = details.IMDbID
+	// TMDB sometimes omits the IMDb ID; the ID the page was opened by, or a cached lookup, still links the title to the library.
+	view.Card.IMDbID = cmp.Or(details.IMDbID, opened)
+	if view.Card.IMDbID == "" {
+		view.Card.IMDbID = client.CachedIMDb(ctx, mediaType, details.ID)
+	}
+	view.Metadata.IMDbID = view.Card.IMDbID
 	s.titleState(ctx, actor, &view.Card)
 	for _, logo := range details.Images.Logos {
 		if strings.HasSuffix(logo.FilePath, ".png") && (logo.Language == "en" || logo.Language == "") {

@@ -122,3 +122,44 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 		}
 	}
 }
+
+func TestTitlePageKeepsLibraryAndRequestStateWhenTMDBOmitsTheIMDbID(t *testing.T) {
+	fixture := newOMDbFixture(t)
+	serveTMDB(t, fixture)
+	fixture.mu.Lock()
+	explore := fixture.tmdb
+	fixture.tmdb = func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/tmdb/3/")
+		switch {
+		case path == "find/tt2234567":
+			_, _ = w.Write([]byte(`{"movie_results":[],"tv_results":[{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01"}]}`))
+		// The full details answer lists no IMDb ID, while the lighter lookup used for adds and requests still has one.
+		case path == "tv/1399" && strings.Contains(r.URL.Query().Get("append_to_response"), "videos"):
+			_, _ = w.Write([]byte(`{"id":1399,"name":"Synthetic Series","first_air_date":"2026-01-01","external_ids":{"imdb_id":null}}`))
+		default:
+			explore(w, r)
+		}
+	}
+	fixture.mu.Unlock()
+	env := newEnvironment(t, envOptions{metadata: fixture, withActor: true})
+	requester := callOptions{user: testUserA, perms: []string{discovery.PermissionLibraryRead, discovery.PermissionRequestsWrite}}
+	admin := callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryRead, discovery.PermissionLibraryWrite}}
+	status, raw := env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"tv","tmdbId":1399,"action":"request"}`, requester)
+	if requested := decode[discovery.ExploreCard](t, raw); status != http.StatusOK || requested.RequestStatus != discovery.StatusPending {
+		t.Fatalf("request: status %d, card %+v", status, requested)
+	}
+	status, raw = env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"tv","tmdbId":1399,"action":"add","search":"manual"}`, admin)
+	added := decode[discovery.ExploreCard](t, raw)
+	if status != http.StatusOK || added.LibraryID == "" {
+		t.Fatalf("add: status %d, card %+v", status, added)
+	}
+	for _, path := range []string{"/api/v1/explore/title?type=tv&tmdb=1399", "/api/v1/explore/title?type=tv&imdb=tt2234567"} {
+		for _, caller := range []callOptions{admin, requester} {
+			status, raw := env.call(t, http.MethodGet, path, "", caller)
+			card := decode[discovery.TitleView](t, raw).Card
+			if status != http.StatusOK || card.IMDbID != "tt2234567" || card.LibraryID != added.LibraryID || caller.user == requester.user && card.RequestID == "" {
+				t.Fatalf("GET %s as %s: status %d, card %+v; want the library entry and the open request", path, caller.user, status, card)
+			}
+		}
+	}
+}

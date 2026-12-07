@@ -258,6 +258,26 @@ func (c *TMDB) Find(ctx context.Context, imdbID string) (TMDBTitle, error) {
 	return TMDBTitle{}, &Error{Op: "find", Kind: "not found", Source: "TMDB"}
 }
 
+// CachedIMDb returns the IMDb ID whose cached Find answer resolves to this TMDB title, or "" when none does.
+func (c *TMDB) CachedIMDb(ctx context.Context, mediaType string, id int) string {
+	results := "$.movie_results[0].id"
+	if tmdbKind(mediaType) == "tv" {
+		// Find prefers a movie match, so a series only counts when the answer has none.
+		results = "$.tv_results[0].id"
+	}
+	var key string
+	err := c.pool.QueryRow(ctx, `SELECT key FROM tmdb_cache WHERE key >= 'find/' AND key < 'find0' AND json_extract(body, ?1) = ?2
+		AND (?1 = '$.movie_results[0].id' OR json_array_length(body, '$.movie_results') = 0) ORDER BY fetched_at DESC LIMIT 1`, results, id).Scan(&key)
+	if err != nil {
+		return ""
+	}
+	imdbID, _, _ := strings.Cut(strings.TrimPrefix(key, "find/"), "?")
+	if imdbID, err = url.PathUnescape(imdbID); err != nil || !ValidIMDbID(imdbID) {
+		return ""
+	}
+	return imdbID
+}
+
 func (c *TMDB) Collection(ctx context.Context, id int) (TMDBCollection, error) {
 	var collection TMDBCollection
 	err := c.get(ctx, "collection", "collection/"+strconv.Itoa(id), nil, 7*24*time.Hour, &collection)
