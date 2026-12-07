@@ -400,10 +400,10 @@ func (s *Service) fulfilRequest(ctx context.Context, actor, id, libraryID string
 	if err != nil || request.Status != StatusPending {
 		return err
 	}
-	// Without an actor the title was added outside Requests, so the library, not a person, fulfilled it.
+	// Without an actor the title was added or monitored outside Requests, so the library, not a person, fulfilled it.
 	note, action := "Added to the library", "approved"
 	if actor == "" {
-		note, action = "The title was added to the library outside Requests", "library-added"
+		note, action = "The library is already monitoring this title", "library-added"
 	}
 	if err := s.setDecision(ctx, tx, id, StatusApproved, actor, note, libraryID, Delivery{Phase: PhaseSearching}); err != nil {
 		return err
@@ -422,15 +422,15 @@ func (s *Service) fulfilRequest(ctx context.Context, actor, id, libraryID string
 	return nil
 }
 
-// addedSince finds a monitored library entry added after the request, as when an adder used the library's own add dialog.
-func (s *Service) addedSince(ctx context.Context, request Request) (string, bool) {
+// monitoredInLibrary finds the request's title monitored in the library, however and whenever that happened.
+func (s *Service) monitoredInLibrary(ctx context.Context, request Request) (string, bool) {
 	switch request.MediaType {
 	case MediaMovie:
 		movie, err := s.movies.Store.FindIMDb(ctx, request.ProviderID)
-		return movie.ID, err == nil && movie.Monitored && movie.AddedAt.After(request.CreatedAt)
+		return movie.ID, err == nil && movie.Monitored
 	case MediaTV:
 		series, err := s.tv.Store.FindIMDb(ctx, request.ProviderID)
-		return series.ID, err == nil && series.Monitored && series.AddedAt.After(request.CreatedAt)
+		return series.ID, err == nil && series.Monitored
 	}
 	return "", false
 }

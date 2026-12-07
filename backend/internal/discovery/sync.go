@@ -109,7 +109,7 @@ func (s *Service) Sync(ctx context.Context) (SyncResult, error) {
 		return result, err
 	}
 	for _, request := range pending {
-		if libraryID, ok := s.addedSince(ctx, request); ok && ctx.Err() == nil {
+		if libraryID, ok := s.monitoredInLibrary(ctx, request); ok && ctx.Err() == nil {
 			if err := s.fulfilRequest(ctx, "", request.ID, libraryID); err != nil {
 				result.Failed++
 				continue
@@ -157,12 +157,13 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 		return Request{}, err
 	}
 	// A title removed and added again has a new library ID; follow it so delivery keeps being tracked.
+	relinked := false
 	if delivery.Phase == PhaseRemoved {
 		if libraryID, ok := s.libraryIdentity(ctx, request.MediaType, request.ProviderID); ok && libraryID != request.LibraryID {
 			if _, err := s.pool.Exec(ctx, `UPDATE discovery_requests SET library_id = ?2 WHERE id = ?1`, id, libraryID); err != nil {
 				return Request{}, errors.New("discovery: request state could not be saved")
 			}
-			request.LibraryID = libraryID
+			request.LibraryID, relinked = libraryID, true
 			if delivery, available, err = s.deliveryState(ctx, request); err != nil {
 				return Request{}, err
 			}
@@ -195,6 +196,11 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 			delivery.Available = true
 			delivery.Message = "In the library"
 		}
+		// Only the first arrival notifies; a title that comes back after a gap just updates.
+		var notified bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM discovery_request_events WHERE request_id = ?1 AND action = 'available')`, id).Scan(&notified); err != nil {
+			return Request{}, errors.New("discovery: request state could not be saved")
+		}
 		if err := s.setStatus(ctx, tx, current.ID, to, delivery); err != nil {
 			return Request{}, err
 		}
@@ -208,27 +214,31 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 		if err != nil {
 			return Request{}, err
 		}
-		if available {
+		if available && !notified {
 			s.notify(ctx, updated)
 		} else {
 			s.publish(id)
 		}
 		return updated, nil
 	}
-	if !equalDelivery(delivery, request.Delivery) {
-		if err := s.setDelivery(ctx, s.pool, id, delivery); err != nil {
-			return Request{}, err
+	if equalDelivery(delivery, request.Delivery) {
+		if relinked {
+			s.publish(id)
 		}
-		request.Delivery = delivery
-		s.publish(id)
-		// Report one failure per transition so a failing download is not reported on every pass.
-		if delivery.Phase == PhaseFailed && previousPhase != PhaseFailed {
-			updated, err := s.refresh(ctx, id)
-			if err == nil {
-				s.notify(ctx, updated)
-			}
+		return request, nil
+	}
+	if err := s.setDelivery(ctx, s.pool, id, delivery); err != nil {
+		return Request{}, err
+	}
+	request.Delivery = delivery
+	// Report one failure per transition so a failing download is not reported on every pass; notify publishes too.
+	if delivery.Phase == PhaseFailed && previousPhase != PhaseFailed {
+		if updated, err := s.refresh(ctx, id); err == nil {
+			s.notify(ctx, updated)
+			return updated, nil
 		}
 	}
+	s.publish(id)
 	return request, nil
 }
 

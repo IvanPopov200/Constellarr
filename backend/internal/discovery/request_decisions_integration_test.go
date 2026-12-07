@@ -192,6 +192,34 @@ func TestSeriesRequestAvailableOnlyWhenEveryAiredEpisodeHasAFile(t *testing.T) {
 	if env.notified.count() != notified {
 		t.Fatal("a series becoming incomplete notified the requester")
 	}
+
+	// Its file arrives: the request is available again without a second notification.
+	series, err = env.tv.Get(ctx, seriesID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	for _, episode := range series.Episodes {
+		if episode.Title == "Newly aired" {
+			path := "Synthetic Series - S02E01.mkv"
+			if err := os.WriteFile(filepath.Join(root, path), []byte("synthetic video"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.tv.Store.PatchEpisode(ctx, episode.ID, map[string]any{"files": []movies.File{{RootID: "tv-files", Path: path, Size: 15}}}); err != nil {
+				t.Fatalf("PatchEpisode: %v", err)
+			}
+		}
+	}
+	if got := state(); got.Status != discovery.StatusAvailable || env.notified.count() != notified {
+		t.Fatalf("request back to complete = %+v, notifications %d; want available without a new notification", got, env.notified.count()-notified)
+	}
+
+	// A failed metadata refresh says nothing about the files on disk, so the request stays available.
+	if _, err := env.tv.Store.Patch(ctx, seriesID, map[string]any{"error": "Episode metadata is still loading: the provider is unavailable"}); err != nil {
+		t.Fatalf("Patch: %v", err)
+	}
+	if got := state(); got.Status != discovery.StatusAvailable {
+		t.Fatalf("request during a metadata outage = %+v; want it still available", got)
+	}
 }
 
 // Every change to a request tells event-stream clients, including creating, cancelling, commenting, and a failed approval.
@@ -365,5 +393,95 @@ func TestApprovalSearchChoiceNeedsLibraryWrite(t *testing.T) {
 	}
 	if status, raw := env.call(t, http.MethodPost, path, `{"note":"Enjoy"}`, approver); status != http.StatusOK || decode[discovery.Request](t, raw).Status != discovery.StatusApproved {
 		t.Fatalf("plain approval without library.write = %d %s; want approved", status, raw)
+	}
+}
+
+// Turning monitoring on for a title already in the library fulfils its pending requests, credited to the library.
+func TestMonitoringALibraryTitleFulfilsItsRequest(t *testing.T) {
+	ctx := t.Context()
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	movie, err := env.movies.Add(ctx, movies.AddInput{IMDbID: "tt0133093"})
+	if err != nil || movie.Monitored {
+		t.Fatalf("add unmonitored movie = %+v, %v", movie, err)
+	}
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if detail, err := env.service.Detail(ctx, testUserA, discovery.Permissions{}, request.ID); err != nil || detail.Request.Status != discovery.StatusPending {
+		t.Fatalf("request for an unmonitored library title = %+v, %v; want pending", detail.Request, err)
+	}
+	if _, err := env.movies.Update(ctx, movie.ID, movies.UpdateInput{Movie: movies.Movie{Monitored: true, Tags: movie.Tags}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := env.service.Detail(ctx, testUserA, discovery.Permissions{}, request.ID)
+	if err != nil || detail.Request.Status != discovery.StatusApproved || detail.Request.DecidedBy != "" || detail.Request.LibraryID != movie.ID {
+		t.Fatalf("request after monitoring was turned on = %+v, %v; want approved by the library", detail.Request, err)
+	}
+}
+
+// requestEvents counts the stream events about one request that arrive within a short quiet period.
+func requestEvents(client *events.Client, id string) int {
+	count := 0
+	for quiet := time.After(300 * time.Millisecond); ; {
+		select {
+		case event := <-client.Events:
+			if item, ok := event.Data.(events.Item); ok && event.Topic == events.Requests && item.ID == id {
+				count++
+			}
+			continue
+		case <-quiet:
+		}
+		return count
+	}
+}
+
+// A failed download and a relinked library item each reach the stream exactly once.
+func TestDeliveryChangesPublishOneEvent(t *testing.T) {
+	ctx := t.Context()
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t)})
+	request := addMovieRequest(t, env, testUserA, "tt0133093", "The Matrix", 1999)
+	approved, err := env.service.Approve(ctx, testApprover, request.ID, discovery.ApproveInput{Search: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client := events.Subscribe()
+	defer client.Close()
+
+	notified := env.notified.count()
+	execSQL(t, env, `INSERT INTO downloads (id, release_id, title, nzb) VALUES (?1, ?1, 'The Matrix 1999', '')`, "import-job")
+	if err := env.movies.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: approved.LibraryID, JobID: "import-job", Status: "import-failed", Error: "no video file in the download"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestEvents(client, request.ID); got != 1 || env.notified.count() != notified+1 {
+		t.Fatalf("failed download published %d events and %d notifications; want one of each", got, env.notified.count()-notified)
+	}
+
+	if err := env.movies.Remove(ctx, approved.LibraryID, false); err != nil {
+		t.Fatal(err)
+	}
+	readded, err := env.movies.Add(ctx, movies.AddInput{IMDbID: "tt0133093", Monitored: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, env, `INSERT INTO downloads (id, release_id, title, nzb) VALUES (?1, ?1, 'The Matrix 1999', '')`, "import-job-2")
+	if err := env.movies.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: readded.ID, JobID: "import-job-2", Status: "import-failed", Error: "no video file in the download"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := env.service.Detail(ctx, testUserA, discovery.Permissions{}, request.ID)
+	if got := requestEvents(client, request.ID); err != nil || detail.Request.LibraryID != readded.ID || got != 1 {
+		t.Fatalf("relink to %s = %+v, %v with %d events; want it linked and published once", readded.ID, detail.Request, err, got)
 	}
 }
