@@ -22,21 +22,28 @@ import (
 const jellyfinKey = "fixture-api-key"
 
 // fakeJellyfin serves the sanitized /Users fixture and checks the request contract of Jellyfin 10.10.
-// Like Jellyfin, it keeps one token per user for Constellarr's device ID, so a new sign-in ends the previous token.
+// Like Jellyfin, it keeps one token per user and device ID, so a new sign-in from the same device ends the previous token.
 type fakeJellyfin struct {
 	*httptest.Server
 	mu          sync.Mutex
 	key         string
 	users       []map[string]any
 	logouts     int
-	tokens      map[string]string
+	tokens      map[string]fakeToken
 	issued      int
 	quickOff    bool
 	quickStarts int
 	approved    map[string]string
+	// approving, when set, is signalled as Quick Connect approval starts, which then waits for release.
+	approving, release chan struct{}
 }
 
-var tokenHeader = regexp.MustCompile(`Token="([^"]*)"`)
+type fakeToken struct{ user, device string }
+
+var (
+	tokenHeader  = regexp.MustCompile(`Token="([^"]*)"`)
+	deviceHeader = regexp.MustCompile(`DeviceId="([^"]*)"`)
+)
 
 func headerToken(r *http.Request) string {
 	if match := tokenHeader.FindStringSubmatch(r.Header.Get("Authorization")); match != nil {
@@ -45,17 +52,25 @@ func headerToken(r *http.Request) string {
 	return ""
 }
 
-// signIn issues a token for the user, ending the user's earlier one; callers hold mu.
-func (f *fakeJellyfin) signIn(w http.ResponseWriter, user map[string]any) {
-	for token, id := range f.tokens {
-		if id == user["Id"] {
+// signIn issues a token for the user on the request's device, ending the user's earlier token there; callers hold mu.
+func (f *fakeJellyfin) signIn(w http.ResponseWriter, r *http.Request, user map[string]any) {
+	device := deviceHeader.FindStringSubmatch(r.Header.Get("Authorization"))[1]
+	for token, held := range f.tokens {
+		if held == (fakeToken{user["Id"].(string), device}) {
 			delete(f.tokens, token)
 		}
 	}
 	f.issued++
-	token := fmt.Sprintf("jellyfin-token-%d", f.issued)
-	f.tokens[token] = user["Id"].(string)
+	token := fmt.Sprintf("jellyfin-token-%p-%d", f, f.issued)
+	f.tokens[token] = fakeToken{user["Id"].(string), device}
 	_ = json.NewEncoder(w).Encode(map[string]any{"User": user, "AccessToken": token, "ServerId": user["ServerId"]})
+}
+
+// device returns the device ID a live token was issued for.
+func (f *fakeJellyfin) device(token string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tokens[token].device
 }
 
 func (f *fakeJellyfin) userByID(id string) map[string]any {
@@ -71,7 +86,7 @@ func (f *fakeJellyfin) userByID(id string) map[string]any {
 func (f *fakeJellyfin) live(userID string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.Contains(slices.Collect(maps.Values(f.tokens)), userID)
+	return slices.ContainsFunc(slices.Collect(maps.Values(f.tokens)), func(held fakeToken) bool { return held.user == userID })
 }
 
 func newFakeJellyfin(t *testing.T) *fakeJellyfin {
@@ -80,7 +95,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := &fakeJellyfin{key: jellyfinKey, tokens: map[string]string{}, approved: map[string]string{}}
+	fake := &fakeJellyfin{key: jellyfinKey, tokens: map[string]fakeToken{}, approved: map[string]string{}}
 	if err := json.Unmarshal(raw, &fake.users); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +126,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 				return
 			}
 			if input.Pw == "jf-"+strings.ToLower(input.Username) {
-				fake.signIn(w, user)
+				fake.signIn(w, r, user)
 				return
 			}
 		}
@@ -131,8 +146,8 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	mux.HandleFunc("GET /Users/Me", func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
-		if id, ok := fake.tokens[headerToken(r)]; ok {
-			_ = json.NewEncoder(w).Encode(fake.userByID(id))
+		if held, ok := fake.tokens[headerToken(r)]; ok {
+			_ = json.NewEncoder(w).Encode(fake.userByID(held.user))
 			return
 		}
 		w.WriteHeader(http.StatusUnauthorized)
@@ -140,11 +155,13 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	mux.HandleFunc("GET /Users/{id}", func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
-		if user := fake.userByID(r.PathValue("id")); user != nil && headerToken(r) == fake.key {
+		if headerToken(r) != fake.key {
+			w.WriteHeader(http.StatusUnauthorized)
+		} else if user := fake.userByID(r.PathValue("id")); user != nil {
 			_ = json.NewEncoder(w).Encode(user)
-			return
+		} else {
+			w.WriteHeader(http.StatusNotFound)
 		}
-		w.WriteHeader(http.StatusNotFound)
 	})
 	mux.HandleFunc("POST /QuickConnect/Initiate", func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
@@ -157,6 +174,10 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		_ = json.NewEncoder(w).Encode(map[string]any{"Secret": fmt.Sprint("secret-", fake.quickStarts), "Code": fmt.Sprint(100000 + fake.quickStarts)})
 	})
 	mux.HandleFunc("POST /QuickConnect/Authorize", func(w http.ResponseWriter, r *http.Request) {
+		if fake.approving != nil {
+			fake.approving <- struct{}{}
+			<-fake.release
+		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		code, _ := strconv.Atoi(r.URL.Query().Get("code"))
@@ -178,7 +199,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 			return
 		}
 		delete(fake.approved, input.Secret)
-		fake.signIn(w, fake.userByID(id))
+		fake.signIn(w, r, fake.userByID(id))
 	})
 	fake.Server = httptest.NewServer(mux)
 	t.Cleanup(fake.Close)
@@ -186,7 +207,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 }
 
 func (f *fakeJellyfin) option() auth.Option {
-	return auth.WithJellyfin(func(context.Context) (string, string, error) { return f.URL, jellyfinKey, nil })
+	return auth.WithJellyfin(func(context.Context) (string, string, string, error) { return f.URL, jellyfinKey, "", nil })
 }
 
 func (f *fakeJellyfin) edit(change func(users []map[string]any) []map[string]any) {
@@ -347,8 +368,8 @@ func TestJellyfinSignIn(t *testing.T) {
 	if recorder.Code != http.StatusOK || sessionCookie(t, recorder) == "" || user.Name != "Alice" || user.HasPassword || !slices.Equal(user.Roles, []string{"viewer"}) {
 		t.Fatalf("sign-in: %d %s", recorder.Code, recorder.Body.String())
 	}
-	if !fake.live(user.JellyfinID) || fake.logouts != 0 {
-		t.Fatalf("the Jellyfin token must be kept for the account's phones, logouts = %d", fake.logouts)
+	if !fake.live(user.JellyfinID) || fake.logouts != 1 {
+		t.Fatalf("sign-in must end its own Jellyfin session and keep a token for the account's phones, logouts = %d", fake.logouts)
 	}
 	if again := decode[auth.User](t, e.jellyfinLogin(t, "Alice", "jf-alice")); again.ID != user.ID {
 		t.Fatal("a second sign-in must reuse the linked account")

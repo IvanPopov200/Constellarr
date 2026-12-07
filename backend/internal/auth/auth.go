@@ -34,10 +34,10 @@ type Service struct {
 	secureCookies bool
 	dummyHash     string
 
-	jellyfinServer    JellyfinServer
-	jellyfinPublicURL func(context.Context) string
-	syncMu            sync.Mutex
-	playbackMu        sync.Mutex
+	jellyfinServer  JellyfinServer
+	syncMu          sync.Mutex
+	playbackLocks   sync.Map
+	playbackLimiter *loginLimiter
 
 	pairMu   sync.Mutex
 	pairings map[string]pairing
@@ -59,7 +59,7 @@ func New(ctx context.Context, pool *db.Pool, options ...Option) (*Service, error
 	if pool == nil {
 		return nil, errors.New("auth: a database pool is required")
 	}
-	service := &Service{pool: pool, limiter: newLoginLimiter(), pairings: map[string]pairing{}, secureCookies: envFlag("AUTH_SECURE_COOKIES")}
+	service := &Service{pool: pool, limiter: newLoginLimiter(), playbackLimiter: newLoginLimiter(), pairings: map[string]pairing{}, secureCookies: envFlag("AUTH_SECURE_COOKIES")}
 	for _, option := range options {
 		option(service)
 	}

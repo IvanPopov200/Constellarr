@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -20,6 +21,8 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 	pool, manager, movieService, _ := movieEnvironment(t, downloads.Config{})
 	key := "jellyfin-fixture-key"
 	var listings atomic.Int32
+	var held atomic.Pointer[chan struct{}]
+	listing := make(chan struct{}, 1)
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		if r.URL.Path != "/Items" || r.Header.Get("X-Emby-Token") != key {
@@ -27,13 +30,18 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 			return
 		}
 		listings.Add(1)
+		if gate := held.Load(); gate != nil {
+			listing <- struct{}{}
+			<-*gate
+		}
 		// Same-named decoys prove matching uses provider IDs rather than titles; the second page proves paging.
 		items := `[{"Name":"Fixture Movie","Id":"decoy-movie","Type":"Movie","ProviderIds":{"Imdb":"tt7654321"}},
 			{"Name":"Renamed","Id":"movie-item","Type":"Movie","ProviderIds":{"Tmdb":"42","Imdb":"TT1234560"}},
 			{"Name":"Fixture Series","Id":"decoy-series","Type":"Series","ProviderIds":{"Tvdb":"73244"}},
 			{"Name":"Other","Id":"series-item","Type":"Series","ProviderIds":{"Imdb":"tt1234567"}},
-			{"Name":"Missing","Id":"virtual-episode","Type":"Episode","SeriesId":"series-item","ParentIndexNumber":1,"IndexNumber":1,"LocationType":"Virtual"}` +
-			strings.Repeat(`,{"Id":""}`, 1995) + "]"
+			{"Name":"Missing","Id":"virtual-episode","Type":"Episode","SeriesId":"series-item","ParentIndexNumber":1,"IndexNumber":1,"LocationType":"Virtual"},
+			{"Name":"Copy in another library","Id":"series-copy","Type":"Series","ProviderIds":{"Imdb":"tt1234567"}}` +
+			strings.Repeat(`,{"Id":""}`, 1994) + "]"
 		if query.Get("StartIndex") == "2000" {
 			items = `[{"Name":"Double","Id":"episode-item","Type":"Episode","SeriesId":"series-item","ParentIndexNumber":1,"IndexNumber":2,"IndexNumberEnd":3}]`
 		} else if query.Get("StartIndex") != "0" || query.Get("Limit") != "2000" {
@@ -135,6 +143,27 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 	playback("/api/v1/tv/"+missing+"/episodes/unknown", http.StatusNotFound)
 	if got := listings.Load(); got != 2 {
 		t.Fatalf("lookups must share one paged index listing, got %d requests", got)
+	}
+	// A rebuild in progress must not hold up lookups that the current index answers.
+	gate := make(chan struct{})
+	held.Store(&gate)
+	rebuilt := make(chan error, 1)
+	go func() { rebuilt <- movieService.Store.RefreshJellyfinIndex(ctx) }()
+	<-listing
+	answered := make(chan string, 1)
+	go func() { answered <- playback("/api/v1/movies/"+movie, http.StatusOK) }()
+	select {
+	case got := <-answered:
+		if got != "movie-item" {
+			t.Fatalf("movie playback item during a rebuild = %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a lookup waited for the index rebuild")
+	}
+	held.Store(nil)
+	close(gate)
+	if err := <-rebuilt; err != nil {
+		t.Fatal(err)
 	}
 	cfg.JellyfinAPIKey = "rejected-fixture-key"
 	if _, err := movieService.SetConfig(ctx, cfg); err != nil {

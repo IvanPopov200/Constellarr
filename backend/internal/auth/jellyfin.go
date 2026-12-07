@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -20,7 +21,7 @@ import (
 const (
 	JellyfinSyncInterval = 15 * time.Minute
 	jellyfinTimeout      = 10 * time.Second
-	jellyfinDevice       = `MediaBrowser Client="Constellarr", Device="Constellarr", DeviceId="constellarr-server", Version="1.0"`
+	jellyfinDevice       = "constellarr-server"
 )
 
 var (
@@ -29,8 +30,8 @@ var (
 	errJellyfinForbidden   = errors.New("Jellyfin refused access")
 )
 
-// JellyfinServer returns the connected server's URL and API key; empty values mean Jellyfin is not connected.
-type JellyfinServer func(context.Context) (url, apiKey string, err error)
+// JellyfinServer returns the connected server's URL, API key, and the address people reach it at; an empty URL or key means Jellyfin is not connected.
+type JellyfinServer func(context.Context) (url, apiKey, publicURL string, err error)
 
 // WithJellyfin lets the service mirror Jellyfin users and sign people in with Jellyfin credentials.
 func WithJellyfin(server JellyfinServer) Option {
@@ -53,7 +54,8 @@ type jellyfinUser struct {
 	} `json:"Policy"`
 }
 
-type jellyfin struct{ url, key string }
+// jellyfin is one configuration snapshot; device names the Jellyfin device a request signs in as.
+type jellyfin struct{ url, key, public, device string }
 
 var jellyfinClient = &http.Client{
 	Timeout:       jellyfinTimeout,
@@ -64,12 +66,12 @@ func (s *Service) jellyfin(ctx context.Context) (jellyfin, bool) {
 	if s.jellyfinServer == nil {
 		return jellyfin{}, false
 	}
-	address, key, err := s.jellyfinServer(ctx)
+	address, key, public, err := s.jellyfinServer(ctx)
 	if err != nil {
 		return jellyfin{}, false
 	}
 	address, key = strings.TrimSpace(address), strings.TrimSpace(key)
-	return jellyfin{address, key}, address != "" && key != ""
+	return jellyfin{address, key, strings.TrimSpace(public), jellyfinDevice}, address != "" && key != ""
 }
 
 // call sends one request; redirects are refused so passwords never leave the configured origin.
@@ -94,7 +96,7 @@ func (j jellyfin) call(ctx context.Context, method, path, token string, body, ou
 	if err != nil {
 		return errJellyfinUnreachable
 	}
-	authorization := jellyfinDevice
+	authorization := fmt.Sprintf(`MediaBrowser Client="Constellarr", Device="Constellarr", DeviceId=%q, Version="1.0"`, cmp.Or(j.device, jellyfinDevice))
 	if token != "" {
 		authorization += `, Token="` + token + `"`
 	}
@@ -426,13 +428,8 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 	}
 	var result jellyfinSignIn
 	err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": name, "Pw": password}, &result)
-	// The token is kept for the account's phones; one that cannot be kept ends at once.
-	kept := false
-	defer func() {
-		if !kept {
-			server.logout(ctx, result.AccessToken)
-		}
-	}()
+	// Constellarr keeps its own session, so the Jellyfin session ends at once.
+	defer server.logout(ctx, result.AccessToken)
 	if err == nil && (result.User.ID == "" || result.User.Policy.IsDisabled) {
 		err = errJellyfinForbidden
 	}
@@ -462,7 +459,7 @@ func (s *Service) checkJellyfin(w http.ResponseWriter, r *http.Request, name, pa
 	}
 	s.limiter.reset(name, ip)
 	s.recordAudit(ctx, user.ID, user.Name, "login.jellyfin", user.Name, "success")
-	kept = s.keepJellyfinToken(ctx, user.ID, result.AccessToken) == nil
+	s.keepSignInToken(ctx, server, user, name, password)
 	return user, true
 }
 

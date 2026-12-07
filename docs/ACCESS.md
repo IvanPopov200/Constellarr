@@ -194,27 +194,36 @@ account. It needs three things, all from Constellarr:
   `GET {serverURL}/Items/{itemId}/PlaybackInfo?userId={userId}`.
 
 Constellarr keeps one Jellyfin access token per account, stored in SQLite like the
-server's other secrets and never written to logs or the audit trail. Only device
+server's other secrets, never written to logs or the audit trail, and left out of
+backups; after a restore the next session simply obtains a new one. Each account
+plays as its own Jellyfin device, `constellarr-<Jellyfin user ID>`, so progress
+always lands on the right Jellyfin user. A token belongs to the server URL that
+issued it: after the Jellyfin connection moves to another server, the old token
+is ended there and the next session obtains one from the new server. Only device
 tokens receive it: a browser session gets 403, and so does a manually created API
 token. The session answers 409 with a reason when Jellyfin is not connected or the
 account has no linked Jellyfin user, and 502 when Jellyfin cannot be reached.
 
 The token comes from one of three places:
 
-1. A Jellyfin sign-in, in the browser or on the phone, keeps the token Jellyfin
-   issued instead of ending it.
+1. A Jellyfin sign-in, in the browser or on the phone, obtains one when the account
+   has none for the connected server.
 2. Otherwise Constellarr starts a Quick Connect request and approves it for the
    linked Jellyfin user with the server's API key (checked against Jellyfin
    10.10), so a local account linked to Jellyfin needs no second sign-in.
 3. When Jellyfin's Quick Connect is off, the session answers 409 with
    `passwordRequired: true`. The app then sends the person's Jellyfin password
    once with `POST /api/v1/playback/session`. The password is never stored, and
-   failures count in the sign-in limiter.
+   wrong passwords count in a playback limiter of their own, per account and
+   address, so they never block signing in. When Jellyfin refuses the API key,
+   the session answers 502 saying so rather than asking for a password.
 
 Each session request checks the stored token with Jellyfin and replaces it when
-Jellyfin no longer accepts it. Jellyfin keeps one Constellarr token per user, so
-every new Jellyfin sign-in or Quick Connect for that user ends the previous token;
-the app should ask for the session again when Jellyfin answers 401.
+Jellyfin no longer accepts it. Jellyfin keeps one token per device, so a
+replacement ends the previous token; the app should ask for the session again
+when Jellyfin answers 401. Requests for one account run one at a time, and a token
+is kept only if the account is still active and linked to the same Jellyfin user
+when it arrives; otherwise it is ended and the session answers 409.
 
 Disabling, deleting, or unlinking an account ends its token in Jellyfin, as does
 the user sync when Jellyfin disables or deletes the user. When Jellyfin cannot be

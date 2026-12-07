@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,10 +91,11 @@ func jellyfinCheck(ctx context.Context, cfg Config) error {
 }
 
 type jellyfinIndex struct {
-	mu     sync.Mutex
-	server string
-	at     time.Time
-	items  map[string]string
+	rebuild sync.Mutex // one listing at a time
+	mu      sync.Mutex // guards the fields below and is never held across a request
+	server  string
+	at      time.Time
+	items   map[string][]string
 }
 
 // jellyfinScanAt is when Constellarr last asked Jellyfin to scan, so lookups refresh the index while that scan may still add items.
@@ -115,13 +117,19 @@ func (s *Store) RefreshJellyfinIndex(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	s.jellyfin.mu.Lock()
-	defer s.jellyfin.mu.Unlock()
+	s.jellyfin.rebuild.Lock()
+	defer s.jellyfin.rebuild.Unlock()
 	return s.indexJellyfin(ctx, cfg)
 }
 
+// indexJellyfin lists Jellyfin without holding the index, then swaps the new index in; callers hold rebuild.
 func (s *Store) indexJellyfin(ctx context.Context, cfg Config) error {
-	items := map[string]string{}
+	items := map[string][]string{}
+	add := func(key, id string) {
+		if !slices.Contains(items[key], id) {
+			items[key] = append(items[key], id)
+		}
+	}
 	for start := 0; ; start += jellyfinPageSize {
 		var page struct {
 			Items []struct {
@@ -144,7 +152,7 @@ func (s *Store) indexJellyfin(ctx context.Context, cfg Config) error {
 			if item.Type != "Episode" {
 				for provider, id := range item.ProviderIDs {
 					if strings.TrimSpace(id) != "" {
-						items[jellyfinKey(item.Type, provider, id)] = item.ID
+						add(jellyfinKey(item.Type, provider, id), item.ID)
 					}
 				}
 			} else if item.SeriesID != "" && item.ParentIndexNumber != nil && item.IndexNumber != nil {
@@ -154,7 +162,7 @@ func (s *Store) indexJellyfin(ctx context.Context, cfg Config) error {
 					last = min(max(first, *item.IndexNumberEnd), first+20)
 				}
 				for number := first; number <= last; number++ {
-					items[jellyfinKey(item.SeriesID, *item.ParentIndexNumber, number)] = item.ID
+					add(jellyfinKey(item.SeriesID, *item.ParentIndexNumber, number), item.ID)
 				}
 			}
 		}
@@ -162,11 +170,43 @@ func (s *Store) indexJellyfin(ctx context.Context, cfg Config) error {
 			break
 		}
 	}
+	s.jellyfin.mu.Lock()
+	defer s.jellyfin.mu.Unlock()
 	s.jellyfin.items, s.jellyfin.server, s.jellyfin.at = items, cfg.JellyfinURL+"\n"+cfg.JellyfinAPIKey, time.Now()
 	return nil
 }
 
-// jellyfinLookup finds an item ("Movie" or "Series") by provider ID, or the episode of that series when season and number are given.
+// jellyfinItems returns the index, waiting for a rebuild only when the current one belongs to another server; a due rebuild runs in one request while others read the old index.
+func (s *Store) jellyfinItems(ctx context.Context, cfg Config) (map[string][]string, error) {
+	index := &s.jellyfin
+	snapshot := func() (map[string][]string, bool, bool) {
+		index.mu.Lock()
+		defer index.mu.Unlock()
+		age, scanned := time.Since(index.at), time.Unix(0, jellyfinScanAt.Load()).Add(jellyfinScanTime)
+		return index.items, index.server == cfg.JellyfinURL+"\n"+cfg.JellyfinAPIKey, age > JellyfinIndexInterval || (index.at.Before(scanned) && age > time.Minute)
+	}
+	items, usable, due := snapshot()
+	switch {
+	case !usable:
+		index.rebuild.Lock()
+		defer index.rebuild.Unlock()
+		if items, usable, _ = snapshot(); usable {
+			return items, nil
+		}
+	case due && index.rebuild.TryLock():
+		defer index.rebuild.Unlock()
+	default:
+		return items, nil
+	}
+	// A failed refresh keeps serving the previous index of the same server.
+	if err := s.indexJellyfin(ctx, cfg); err != nil && !usable {
+		return nil, err
+	}
+	items, _, _ = snapshot()
+	return items, nil
+}
+
+// jellyfinLookup finds an item ("Movie" or "Series") by provider ID, or the episode of a matching series when season and number are given.
 func (s *Store) jellyfinLookup(ctx context.Context, itemType string, providerIDs map[string]string, episode ...int) (Config, string, error) {
 	cfg, err := s.Config(ctx)
 	if errors.Is(err, ErrNotFound) || (err == nil && !jellyfinConnected(cfg)) {
@@ -174,21 +214,22 @@ func (s *Store) jellyfinLookup(ctx context.Context, itemType string, providerIDs
 	} else if err != nil {
 		return Config{}, "", err
 	}
-	index := &s.jellyfin
-	index.mu.Lock()
-	defer index.mu.Unlock()
-	age, scanned := time.Since(index.at), time.Unix(0, jellyfinScanAt.Load()).Add(jellyfinScanTime)
-	if index.server != cfg.JellyfinURL+"\n"+cfg.JellyfinAPIKey || age > JellyfinIndexInterval || (index.at.Before(scanned) && age > time.Minute) {
-		if err := s.indexJellyfin(ctx, cfg); err != nil {
-			return Config{}, "", err
-		}
+	items, err := s.jellyfinItems(ctx, cfg)
+	if err != nil {
+		return Config{}, "", err
 	}
 	for provider, id := range providerIDs {
-		if found := index.items[jellyfinKey(itemType, provider, id)]; strings.TrimSpace(id) != "" && found != "" {
-			if len(episode) == 2 {
-				found = index.items[jellyfinKey(found, episode[0], episode[1])]
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		// Jellyfin may hold the same title twice, for example in two libraries, so every match is tried.
+		for _, found := range items[jellyfinKey(itemType, provider, id)] {
+			if len(episode) != 2 {
+				return cfg, found, nil
 			}
-			return cfg, found, nil
+			if episodes := items[jellyfinKey(found, episode[0], episode[1])]; len(episodes) > 0 {
+				return cfg, episodes[0], nil
+			}
 		}
 	}
 	return cfg, "", nil

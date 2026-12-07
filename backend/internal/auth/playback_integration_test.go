@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
@@ -17,6 +18,8 @@ type playbackResponse struct {
 	PasswordRequired bool   `json:"passwordRequired"`
 }
 
+const daveJellyfinID = "d4000000000000000000000000000004"
+
 func (e *env) playback(t *testing.T, creds credentials, password string, want int) playbackResponse {
 	t.Helper()
 	method, body := http.MethodGet, any(nil)
@@ -25,18 +28,37 @@ func (e *env) playback(t *testing.T, creds credentials, password string, want in
 	}
 	recorder := e.do(t, method, "/api/v1/playback/session", body, creds)
 	if recorder.Code != want {
-		t.Fatalf("%s playback session: %d, want %d (%s)", method, recorder.Code, want, recorder.Body.String())
+		t.Errorf("%s playback session: %d, want %d (%s)", method, recorder.Code, want, recorder.Body.String())
 	}
 	if want == http.StatusOK && recorder.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("a playback session carries a token and must not be cached")
+		t.Error("a playback session carries a token and must not be cached")
 	}
 	return decode[playbackResponse](t, recorder)
 }
 
+// jellyfinTarget connects the service to whichever fake is current, so a test can move it to another server.
+func jellyfinTarget(current *atomic.Pointer[fakeJellyfin], public string) auth.Option {
+	return auth.WithJellyfin(func(context.Context) (string, string, string, error) {
+		return current.Load().URL, jellyfinKey, public, nil
+	})
+}
+
+// playbackEnv links a local account "dave" to the Jellyfin user Dave and signs a phone in as dave.
+func playbackEnv(t *testing.T, options ...auth.Option) (*env, credentials, auth.User, credentials) {
+	t.Helper()
+	e := newEnv(t, options...)
+	admin, _ := e.setupAdmin(t)
+	dave := e.createUser(t, admin, "dave", "dave-lantern-42", []string{"viewer"})
+	e.check(t, admin, http.MethodPost, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusOK)
+	_, phone := e.device(t, e.deviceSignIn(t, "local", "dave", "dave-lantern-42"))
+	return e, admin, dave, phone
+}
+
 func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 	fake := newFakeJellyfin(t)
-	public := "https://media.example.com/jellyfin/"
-	e := newEnv(t, fake.option(), auth.WithJellyfinPublicURL(func(context.Context) string { return public }))
+	var current atomic.Pointer[fakeJellyfin]
+	current.Store(fake)
+	e := newEnv(t, jellyfinTarget(&current, "https://media.example.com/jellyfin/"))
 	admin, _ := e.setupAdmin(t)
 	dave := e.createUser(t, admin, "dave", "dave-lantern-42", []string{"viewer"})
 	_, adminPhone := e.device(t, e.deviceSignIn(t, "local", "admin", adminPassword))
@@ -50,14 +72,15 @@ func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 		t.Fatal("the web app must never receive a Jellyfin token")
 	}
 
-	// A local account gets its token through Quick Connect approved with the API key.
+	// A local account gets its token through Quick Connect approved with the API key, as its own Jellyfin device.
 	first := e.playback(t, phone, "", http.StatusOK)
-	if first.ServerURL != "https://media.example.com/jellyfin" || first.UserID != "d4000000000000000000000000000004" || first.AccessToken == "" || !fake.live(first.UserID) {
+	if first.ServerURL != "https://media.example.com/jellyfin" || first.UserID != daveJellyfinID || first.AccessToken == "" || !fake.live(first.UserID) {
 		t.Fatalf("session = %+v", first)
 	}
 	if again := e.playback(t, phone, "", http.StatusOK); again.AccessToken != first.AccessToken || fake.quickStarts != 1 {
 		t.Fatalf("a working token must be reused: %+v after %d Quick Connect requests", again, fake.quickStarts)
 	}
+	daveDevice := fake.device(first.AccessToken)
 
 	// A token revoked in Jellyfin is replaced; with Quick Connect off the person's Jellyfin password is asked once.
 	fake.mu.Lock()
@@ -73,23 +96,106 @@ func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 	if second.AccessToken == "" || second.AccessToken == first.AccessToken || e.playback(t, phone, "", http.StatusOK).AccessToken != second.AccessToken {
 		t.Fatalf("the password must obtain a token that later sessions reuse: %+v", second)
 	}
+	if fake.device(second.AccessToken) != daveDevice {
+		t.Fatalf("an account must keep one Jellyfin device ID, got %q then %q", daveDevice, fake.device(second.AccessToken))
+	}
 
-	// Unlinking ends the token in Jellyfin.
+	// A Jellyfin sign-in on the phone keeps a token for that account under its own device ID.
+	access, alicePhone := e.device(t, e.deviceSignIn(t, "jellyfin", "alice", "jf-alice"))
+	alice := e.playback(t, alicePhone, "", http.StatusOK)
+	if alice.AccessToken == "" || fake.quickStarts != 1 || !fake.live(daveJellyfinID) {
+		t.Fatal("the sign-in token must serve playback without Quick Connect or ending another account's token")
+	}
+	if aliceDevice := fake.device(alice.AccessToken); aliceDevice == "" || aliceDevice == daveDevice {
+		t.Fatalf("two accounts must play as different Jellyfin devices, got %q and %q", aliceDevice, daveDevice)
+	}
+
+	// Unlinking and deleting end the tokens in Jellyfin.
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusOK)
-	if fake.live(second.UserID) {
+	if fake.live(daveJellyfinID) {
 		t.Fatal("unlinking must end the Jellyfin token")
 	}
 	e.playback(t, phone, "", http.StatusConflict)
 	e.playback(t, adminPhone, "", http.StatusConflict)
-
-	// A Jellyfin sign-in on the phone keeps that token; deleting the account ends it.
-	access, alicePhone := e.device(t, e.deviceSignIn(t, "jellyfin", "alice", "jf-alice"))
-	if e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID+"/jellyfin", http.StatusConflict); e.playback(t, alicePhone, "", http.StatusOK).AccessToken == "" || fake.quickStarts != 1 {
-		t.Fatal("the sign-in token must serve playback without Quick Connect")
-	}
+	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID+"/jellyfin", http.StatusConflict)
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID, http.StatusNoContent)
 	var pending int
 	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM auth_jellyfin_tokens`).Scan(&pending); err != nil || pending != 0 || fake.live(access.User.JellyfinID) {
 		t.Fatalf("deleting the account must end its Jellyfin token: %d rows left, %v", pending, err)
+	}
+}
+
+func TestPlaybackIssuanceLosesToDisable(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	e, admin, dave, phone := playbackEnv(t, fake.option())
+	_, alicePhone := e.device(t, e.deviceSignIn(t, "jellyfin", "alice", "jf-alice"))
+	fake.approving, fake.release = make(chan struct{}), make(chan struct{})
+	issued := make(chan playbackResponse, 1)
+	go func() { issued <- e.playback(t, phone, "", http.StatusConflict) }()
+	<-fake.approving
+
+	// Another account's session does not wait for dave's issuance.
+	if got := e.playback(t, alicePhone, "", http.StatusOK); got.AccessToken == "" {
+		t.Fatal("another account's session must be answered while dave's waits on Jellyfin")
+	}
+	if recorder := e.do(t, http.MethodPut, "/api/v1/users/"+dave.ID, map[string]bool{"active": false}, admin); recorder.Code != http.StatusOK {
+		t.Fatalf("disable dave: %d", recorder.Code)
+	}
+	close(fake.release)
+	if got := <-issued; got.AccessToken != "" || fake.live(daveJellyfinID) {
+		t.Fatalf("a token issued while the account was disabled must be ended, not returned: %+v", got)
+	}
+	var pending int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM auth_jellyfin_tokens t JOIN auth_users u ON u.id = t.user_id WHERE u.name = 'dave'`).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("the disabled account must hold no token: %d, %v", pending, err)
+	}
+}
+
+func TestPlaybackTokensStayBoundToTheirServer(t *testing.T) {
+	first, second := newFakeJellyfin(t), newFakeJellyfin(t)
+	var current atomic.Pointer[fakeJellyfin]
+	current.Store(first)
+	e, _, _, phone := playbackEnv(t, jellyfinTarget(&current, ""))
+	old := e.playback(t, phone, "", http.StatusOK)
+	if old.ServerURL != first.URL || !first.live(daveJellyfinID) {
+		t.Fatalf("session = %+v", old)
+	}
+	current.Store(second)
+	fresh := e.playback(t, phone, "", http.StatusOK)
+	if fresh.ServerURL != second.URL || !second.live(daveJellyfinID) || fresh.AccessToken == old.AccessToken {
+		t.Fatalf("a new server must issue a new token: %+v", fresh)
+	}
+	if first.live(daveJellyfinID) || first.logouts != 1 {
+		t.Fatalf("the old server's token must be ended there, logouts = %d", first.logouts)
+	}
+}
+
+func TestPlaybackFailuresNameTheirCause(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	e, _, _, phone := playbackEnv(t, fake.option())
+
+	// A rejected API key is reported as such, not as Quick Connect being off or a wrong password, and never counts as a guess.
+	fake.mu.Lock()
+	fake.key = "rotated"
+	fake.mu.Unlock()
+	if got := e.playback(t, phone, "", http.StatusBadGateway); !strings.Contains(got.Error, "API key") || got.PasswordRequired {
+		t.Fatalf("a refused Quick Connect approval must point at the API key: %+v", got)
+	}
+	for attempt := 0; attempt < 9; attempt++ {
+		if got := e.playback(t, phone, "jf-dave", http.StatusBadGateway); !strings.Contains(got.Error, "API key") {
+			t.Fatalf("a refused user lookup must point at the API key: %+v", got)
+		}
+	}
+
+	// Wrong Jellyfin passwords from a phone have their own limit and never block sign-in from that address.
+	fake.mu.Lock()
+	fake.key, fake.quickOff = jellyfinKey, true
+	fake.mu.Unlock()
+	for attempt := 0; attempt < 8; attempt++ {
+		e.playback(t, phone, "wrong", http.StatusBadRequest)
+	}
+	e.playback(t, phone, "jf-dave", http.StatusTooManyRequests)
+	if recorder := e.login(t, "admin", adminPassword); recorder.Code != http.StatusOK {
+		t.Fatalf("playback password attempts must not lock out sign-in: %d", recorder.Code)
 	}
 }

@@ -34,6 +34,12 @@ func (s *Service) snapshotDatabase(ctx context.Context, destination string) erro
 	if _, err := conn.Exec(ctx, `PRAGMA inspected.journal_mode = DELETE`); err != nil {
 		return errors.New("operations: the database snapshot could not be finalized")
 	}
+	// Phone playback tokens stay with the live server; secure_delete keeps them out of the copy's free pages too.
+	for _, statement := range []string{`PRAGMA inspected.secure_delete = ON`, `DELETE FROM inspected.auth_jellyfin_tokens`} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			return errors.New("operations: the database snapshot could not be finalized")
+		}
+	}
 	_, err = inspectAttached(ctx, conn, true)
 	return err
 }

@@ -136,7 +136,11 @@ func (s *Service) checkPassword(w http.ResponseWriter, r *http.Request, name, pa
 }
 
 func (s *Service) limited(w http.ResponseWriter, name, ip string) bool {
-	wait := s.limiter.blocked(name, ip)
+	return tooMany(w, s.limiter, name, ip)
+}
+
+func tooMany(w http.ResponseWriter, limiter *loginLimiter, name, ip string) bool {
+	wait := limiter.blocked(name, ip)
 	if wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "too many attempts; try again later")

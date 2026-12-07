@@ -415,3 +415,35 @@ func TestRestoreKeepsIdentifierSequences(t *testing.T) {
 		t.Fatalf("a restore must not reuse identifiers already issued in the backup, got %d", next)
 	}
 }
+
+func TestBackupsLeaveJellyfinPlaybackTokensBehind(t *testing.T) {
+	pool := testPool(t, true)
+	ctx := context.Background()
+	service := newTestService(t, pool, Options{
+		AllowLiveRestore: true,
+		Quiesce:          func(context.Context) error { return nil },
+		Resume:           func(context.Context) error { return nil },
+	})
+	const token = "playback-token-that-must-not-leave"
+	if _, err := pool.Exec(ctx, `INSERT INTO auth_jellyfin_tokens (token, server) VALUES (?1, 'http://jellyfin.test')`, token); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := service.CreateBackup(ctx, "manual")
+	if err != nil || !backup.Verified {
+		t.Fatalf("create backup: %+v, %v", backup, err)
+	}
+	var archive bytes.Buffer
+	if err := service.DownloadBackup(ctx, backup.ID, &archive); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(archive.Bytes(), []byte(token)) {
+		t.Fatal("a downloadable backup must not carry Jellyfin playback tokens")
+	}
+	if _, err := service.Restore(ctx, backup.ID, backup.ID); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM auth_jellyfin_tokens`).Scan(&kept); err != nil || kept != 0 {
+		t.Fatalf("a restored database holds no playback tokens, got %d (%v)", kept, err)
+	}
+}

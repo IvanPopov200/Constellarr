@@ -35,7 +35,8 @@ The implementation scope is:
   address browsers reach; without it the link is hidden. Matches come from an
   in-memory index of Jellyfin movies, series, and episodes that is rebuilt every 15
   minutes (the Jellyfin item index job), while Jellyfin may still be scanning
-  after an import, and when the Jellyfin connection changes. The phone app's playback
+  after an import, and when the Jellyfin connection changes. When Jellyfin holds the
+  same series twice, each copy is checked for the episode. The phone app's playback
   item routes in [ACCESS.md](ACCESS.md#phone-playback) use the same index.
 
 Metadata and quality parsing are shared backend packages so TV, music, and subtitles
