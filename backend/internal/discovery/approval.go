@@ -235,7 +235,7 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 	}
 	s.notify(ctx, updated)
 	// Queue the owning module's monitor/search pass; automation already polls, this shortens the wait.
-	s.queueDomainSync(current.MediaType)
+	s.queueSearch(current.MediaType, libraryID)
 	if refreshed, err := s.refreshDelivery(ctx, id); err == nil {
 		return refreshed, nil
 	}
@@ -245,9 +245,10 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 func (s *Service) addToLibrary(ctx context.Context, request Request, state ApprovalState) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, approvalTimeout)
 	defer cancel()
+	automatic := !state.Manual
 	switch request.MediaType {
 	case MediaMovie:
-		automatic := state.Monitored && !state.Manual
+		automatic = automatic && state.Monitored
 		movie, err := s.movies.Add(ctx, movies.AddInput{
 			IMDbID: request.ProviderID,
 			Metadata: metadata.Title{
@@ -261,6 +262,9 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		})
 		if err != nil {
 			return "", err
+		}
+		if state.Direct {
+			return movie.ID, nil
 		}
 		// Add returns an existing catalogue entry unchanged, so the approver's choices are applied here.
 		if _, err := s.movies.Update(ctx, movie.ID, movies.UpdateInput{Movie: movies.Movie{
@@ -281,11 +285,14 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 				IMDbID: request.ProviderID, Title: request.Title, Year: request.Year,
 				Type: "series", Poster: request.Poster,
 			},
-			Monitored: state.Monitored, MonitorMode: mode,
+			Monitored: state.Monitored, MonitorMode: mode, AutoDownload: &automatic,
 			ProfileID: state.ProfileID, RootID: state.RootID,
 		})
 		if err != nil {
 			return "", err
+		}
+		if state.Direct {
+			return series.ID, nil
 		}
 		edit := tv.Series{Monitored: series.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID, Tags: series.Tags}
 		if state.Monitored {
@@ -356,8 +363,23 @@ func (s *Service) revertApproval(ctx context.Context, request Request) error {
 	return nil
 }
 
-// queueDomainSync triggers one monitor/search pass in the owning module; overlapping calls collapse.
-func (s *Service) queueDomainSync(mediaType string) {
+// queueSearch searches for one added movie or series in the background, waiting for a running automation pass rather than
+// being dropped by it; music queues one collapsed pass of its module.
+func (s *Service) queueSearch(mediaType, libraryID string) {
+	if mediaType == MediaMovie || mediaType == MediaTV {
+		s.workers.Go(func() {
+			ctx, cancel := context.WithTimeout(s.baseContext(), domainSyncTimeout)
+			defer cancel()
+			search := s.movies.SearchNow
+			if mediaType == MediaTV {
+				search = s.tv.SearchNow
+			}
+			if err := search(ctx, libraryID); err != nil {
+				slog.Debug("discovery search for an added title skipped", "type", mediaType, "id", libraryID, "error", err)
+			}
+		})
+		return
+	}
 	if !s.queueMu.TryLock() {
 		return
 	}
@@ -366,14 +388,6 @@ func (s *Service) queueDomainSync(mediaType string) {
 		ctx, cancel := context.WithTimeout(s.baseContext(), domainSyncTimeout)
 		defer cancel()
 		switch mediaType {
-		case MediaMovie:
-			if _, err := s.movies.Sync(ctx, true); err != nil && !errors.Is(err, movies.ErrConflict) {
-				slog.Debug("discovery movie search queue skipped", "error", err)
-			}
-		case MediaTV:
-			if _, err := s.tv.Sync(ctx, true); err != nil && !errors.Is(err, tv.ErrConflict) {
-				slog.Debug("discovery TV search queue skipped", "error", err)
-			}
 		case MediaMusic:
 			// The music hook opts in through Sync; throttled so a queued pass respects the module's schedule.
 			if syncer, ok := s.music.(musicSyncer); ok {

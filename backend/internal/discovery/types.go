@@ -112,8 +112,10 @@ type ApprovalState struct {
 	RootID      string `json:"rootId,omitempty"`
 	Monitored   bool   `json:"monitored"`
 	MonitorMode string `json:"monitorMode,omitempty"`
-	// Manual turns off a movie's automatic downloads so a release is chosen by hand.
+	// Manual turns off automatic downloads so a release is chosen by hand.
 	Manual bool `json:"-"`
+	// Direct adds leave an existing library entry as it is; approvals apply the approver's choices to it.
+	Direct bool `json:"-"`
 }
 
 type Event struct {

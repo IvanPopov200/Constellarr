@@ -506,7 +506,7 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Series, error) {
 		return Series{}, fmt.Errorf("%w: monitor mode must be all, future, missing, existing, first, latest, or none", ErrInvalid)
 	}
 	series := Series{
-		ID: rand.Text(), Metadata: title, Monitored: input.Monitored, MonitorMode: mode,
+		ID: rand.Text(), Metadata: title, Monitored: input.Monitored, MonitorMode: mode, AutoDownload: input.AutoDownload,
 		ProfileID: profile.ID, RootID: root.ID, Tags: normalizeList(input.Tags),
 	}
 	saved, err := s.Store.Create(ctx, series)
@@ -1035,6 +1035,9 @@ func tvEditFields(input Series, profileID, rootID string) map[string]any {
 	}
 	if rootID != "" {
 		fields["rootId"] = rootID
+	}
+	if input.AutoDownload != nil {
+		fields["autoDownload"] = *input.AutoDownload
 	}
 	return fields
 }

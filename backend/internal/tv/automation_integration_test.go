@@ -10,7 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -446,5 +448,54 @@ func TestTVAutomationNeverSearchesFutureOrUnknownUpgrades(t *testing.T) {
 	result := env.sync(t, false)
 	if result.Searched != 0 || result.Queued != 0 || len(indexer.queries()) != 0 {
 		t.Fatalf("future or unknown upgrades were scheduled: %+v %+v", result, indexer.queries())
+	}
+}
+
+func TestTVAutomationRespectsAutomaticDownloadChoice(t *testing.T) {
+	ctx := context.Background()
+	indexer := newTVFakeIndexer(t, nil, nil)
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	env.addEpisode(t, series.ID, 1, 1)
+	if series.AutoDownload == nil || !*series.AutoDownload {
+		t.Fatalf("series added without a choice = %+v; want automatic downloads", series.AutoDownload)
+	}
+	edit := func(auto *bool) {
+		t.Helper()
+		if _, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, AutoDownload: auto, ProfileID: series.ProfileID, RootID: series.RootID}); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+	}
+	off, on := false, true
+	edit(&off)
+	// An edit that omits the choice, like an older client's, keeps it off.
+	edit(nil)
+	if result := env.sync(t, true); result.Searched != 0 || len(indexer.queries()) != 0 {
+		t.Fatalf("sync with automatic downloads off = %+v, queries %v; want no searches", result, indexer.queries())
+	}
+	edit(&on)
+	if result := env.sync(t, true); result.Searched != 1 {
+		t.Fatalf("sync with automatic downloads back on = %+v; want one search", result)
+	}
+}
+
+func TestTVSearchNowWaitsForARunningPassAndSearchesOnlyThatSeries(t *testing.T) {
+	indexer := newTVFakeIndexer(t, nil, nil)
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	added := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	env.addEpisode(t, added.ID, 1, 1)
+	other := env.addSeries(t, "Other Show", 2011, "tt2222222")
+	env.addEpisode(t, other.ID, 1, 2)
+	// Another automation pass holds the lock; the search must wait for it instead of being dropped.
+	release, held, err := db.TryLock(context.Background(), env.pool, "tv-automation")
+	if err != nil || !held {
+		t.Fatalf("hold automation lock: held %v, err %v", held, err)
+	}
+	time.AfterFunc(1500*time.Millisecond, release)
+	if err := env.service.SearchNow(t.Context(), added.ID); err != nil && !errors.Is(err, downloads.ErrNotConfigured) {
+		t.Fatalf("SearchNow: %v", err)
+	}
+	if queries := indexer.queries(); tvQueriesForEpisode(queries, 1) != 1 || tvQueriesForEpisode(queries, 2) != 0 {
+		t.Fatalf("queries = %v; want only the added series searched, once", queries)
 	}
 }

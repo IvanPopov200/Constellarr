@@ -457,6 +457,7 @@ type storedSeries struct {
 	Metadata      metadata.Title `json:"metadata"`
 	Monitored     bool           `json:"monitored"`
 	MonitorMode   string         `json:"monitorMode"`
+	AutoDownload  *bool          `json:"autoDownload,omitempty"`
 	ProfileID     string         `json:"profileId"`
 	RootID        string         `json:"rootId"`
 	Tags          []string       `json:"tags"`
@@ -469,6 +470,7 @@ func storedSeriesOf(series Series) storedSeries {
 		Metadata:      series.Metadata,
 		Monitored:     series.Monitored,
 		MonitorMode:   series.MonitorMode,
+		AutoDownload:  series.AutoDownload,
 		ProfileID:     series.ProfileID,
 		RootID:        series.RootID,
 		Tags:          series.Tags,
@@ -562,6 +564,9 @@ func scanSeries(row rowScanner) (Series, error) {
 	series.Metadata.IMDbID = imdbID
 	series.Monitored = stored.Monitored
 	series.MonitorMode = stored.MonitorMode
+	// Series saved before the choice existed keep downloading automatically.
+	automatic := stored.AutoDownload == nil || *stored.AutoDownload
+	series.AutoDownload = &automatic
 	series.ProfileID = stored.ProfileID
 	if series.ProfileID == "" {
 		series.ProfileID = profileID
@@ -675,7 +680,7 @@ func (s *Store) Create(ctx context.Context, series Series) (Series, error) {
 
 var seriesPatchFields = map[string]bool{
 	"metadata": true, "monitored": true, "monitorMode": true, "profileId": true,
-	"rootId": true, "tags": true, "lastRefreshAt": true, "error": true,
+	"rootId": true, "tags": true, "lastRefreshAt": true, "error": true, "autoDownload": true,
 }
 
 func (s *Store) Patch(ctx context.Context, id string, fields map[string]any) (Series, error) {

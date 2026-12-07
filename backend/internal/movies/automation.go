@@ -64,6 +64,25 @@ func (s *Service) Close() {
 }
 
 func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
+	return s.sync(ctx, force, "")
+}
+
+// SearchNow runs a forced pass for one movie, waiting out a running pass instead of being skipped by it.
+func (s *Service) SearchNow(ctx context.Context, id string) error {
+	for {
+		if _, err := s.sync(ctx, true, id); !errors.Is(err, ErrConflict) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// sync limits RSS grabs and searches to one movie, and skips watchlists and metadata refreshes, when only is set.
+func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult, error) {
 	result := SyncResult{}
 	if !s.syncMu.TryLock() {
 		return result, ErrConflict
@@ -113,6 +132,9 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		return result, err
 	}
 	for _, list := range watchlists {
+		if only != "" {
+			break
+		}
 		if force || list.LastSyncAt == nil || time.Since(*list.LastSyncAt) >= time.Duration(list.IntervalHours)*time.Hour {
 			if _, err := s.SyncWatchlist(ctx, list.ID); err != nil {
 				backgroundErrors = append(backgroundErrors, err)
@@ -137,7 +159,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 	}
 	eligible := []Movie{}
 	for _, movie := range movies {
-		if automaticCandidate(movie, cfg) && !heldByMigration[movie.Metadata.IMDbID] {
+		if automaticCandidate(movie, cfg) && !heldByMigration[movie.Metadata.IMDbID] && (only == "" || movie.ID == only) {
 			eligible = append(eligible, movie)
 		}
 	}
@@ -197,7 +219,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		if result.Searched >= 10 || ctx.Err() != nil {
 			break
 		}
-		if heldByMigration[movie.Metadata.IMDbID] || !automaticCandidate(movie, cfg) || (!force && movie.LastSearchAt != nil && time.Since(*movie.LastSearchAt) < time.Duration(cfg.SearchHours)*time.Hour) {
+		if heldByMigration[movie.Metadata.IMDbID] || !automaticCandidate(movie, cfg) || (only != "" && movie.ID != only) || (!force && movie.LastSearchAt != nil && time.Since(*movie.LastSearchAt) < time.Duration(cfg.SearchHours)*time.Hour) {
 			continue
 		}
 		if !cfg.RetryFailed && movie.Error != "" {
@@ -226,7 +248,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (SyncResult, error) {
 		}
 	}
 	// While OMDb's daily limit is reached, scheduled refreshes wait instead of spending their turn on failures.
-	if metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero() {
+	if only == "" && metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero() {
 		refreshed := 0
 		for _, movie := range movies {
 			if refreshed >= 5 || ctx.Err() != nil {

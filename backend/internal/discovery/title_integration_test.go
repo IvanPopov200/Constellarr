@@ -38,8 +38,10 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 	fixture.mu.Unlock()
 	env := newEnvironment(t, envOptions{metadata: fixture, withActor: true})
 	admin := callOptions{user: testApprover, canApprove: true, perms: []string{discovery.PermissionLibraryRead, discovery.PermissionLibraryWrite}}
-	if status, raw := env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"tv","tmdbId":1399,"action":"add"}`, admin); status != http.StatusOK {
-		t.Fatalf("add series: status %d, body %s", status, raw)
+	status, raw := env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"tv","tmdbId":1399,"action":"add","monitorMode":"future","search":"manual"}`, admin)
+	series, err := env.tv.Get(t.Context(), decode[discovery.ExploreCard](t, raw).LibraryID)
+	if status != http.StatusOK || err != nil || !series.Monitored || series.MonitorMode != "future" || *series.AutoDownload {
+		t.Fatalf("manual series add: status %d, series %+v, err %v; want future episodes monitored without automatic downloads", status, series, err)
 	}
 
 	get := func(path string) []byte {
@@ -91,7 +93,7 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 		page.Card.IMDbID != "tt0133093" || page.Card.LibraryID != "" || page.Tagline != view.Tagline {
 		t.Fatalf("title by TMDB ID = %+v; want The Matrix described from TMDB and not in the library", page)
 	}
-	status, raw := env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"movie","tmdbId":603,"action":"add","search":"manual"}`, admin)
+	status, raw = env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"movie","tmdbId":603,"action":"add","search":"manual"}`, admin)
 	added := decode[discovery.ExploreCard](t, raw)
 	if movie, err := env.movies.Get(t.Context(), added.LibraryID); status != http.StatusOK || err != nil || !movie.Monitored || movie.AutoDownload {
 		t.Fatalf("manual add: status %d, card %+v, movie %+v, err %v; want monitored without automatic downloads", status, added, movie, err)

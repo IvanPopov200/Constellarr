@@ -32,22 +32,24 @@ type Config struct {
 }
 
 type Series struct {
-	ID            string         `json:"id"`
-	Metadata      metadata.Title `json:"metadata"`
-	Monitored     bool           `json:"monitored"`
-	MonitorMode   string         `json:"monitorMode"`
-	ProfileID     string         `json:"profileId"`
-	RootID        string         `json:"rootId"`
-	Tags          []string       `json:"tags"`
-	AddedAt       time.Time      `json:"addedAt"`
-	UpdatedAt     time.Time      `json:"updatedAt"`
-	LastRefreshAt *time.Time     `json:"lastRefreshAt"`
-	Error         string         `json:"error"`
-	Episodes      []Episode      `json:"episodes,omitzero"`
-	Status        string         `json:"status"`
-	Downloaded    int            `json:"downloaded"`
-	Total         int            `json:"total"`
-	Wanted        int            `json:"wanted"`
+	ID          string         `json:"id"`
+	Metadata    metadata.Title `json:"metadata"`
+	Monitored   bool           `json:"monitored"`
+	MonitorMode string         `json:"monitorMode"`
+	// AutoDownload lets automation search and grab monitored episodes; reads always set it, and an omitted value keeps the saved choice.
+	AutoDownload  *bool      `json:"autoDownload"`
+	ProfileID     string     `json:"profileId"`
+	RootID        string     `json:"rootId"`
+	Tags          []string   `json:"tags"`
+	AddedAt       time.Time  `json:"addedAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	LastRefreshAt *time.Time `json:"lastRefreshAt"`
+	Error         string     `json:"error"`
+	Episodes      []Episode  `json:"episodes,omitzero"`
+	Status        string     `json:"status"`
+	Downloaded    int        `json:"downloaded"`
+	Total         int        `json:"total"`
+	Wanted        int        `json:"wanted"`
 }
 
 type Episode struct {
@@ -73,9 +75,11 @@ type AddInput struct {
 	Metadata    metadata.Title `json:"metadata"`
 	Monitored   bool           `json:"monitored"`
 	MonitorMode string         `json:"monitorMode"`
-	ProfileID   string         `json:"profileId"`
-	RootID      string         `json:"rootId"`
-	Tags        []string       `json:"tags"`
+	// AutoDownload omitted downloads automatically, as series always did before the choice existed.
+	AutoDownload *bool    `json:"autoDownload"`
+	ProfileID    string   `json:"profileId"`
+	RootID       string   `json:"rootId"`
+	Tags         []string `json:"tags"`
 }
 
 type BulkInput struct {

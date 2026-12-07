@@ -106,6 +106,14 @@ func TestExploreRowsStateAndOutages(t *testing.T) {
 	if series, err := env.tv.Get(t.Context(), added.LibraryID); err != nil || !series.Monitored || series.MonitorMode != "future" {
 		t.Fatalf("added series = %+v, err %v; want future episodes monitored", series, err)
 	}
+	// A second add from a stale page returns the existing series without applying its form.
+	status, raw = env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"tv","tmdbId":1399,"action":"add","monitored":true,"monitorMode":"all","search":"manual"}`, admin)
+	if again := decode[discovery.ExploreCard](t, raw); status != http.StatusOK || again.LibraryID != added.LibraryID {
+		t.Fatalf("second add: status %d, card %+v; want library %s", status, again, added.LibraryID)
+	}
+	if series, err := env.tv.Get(t.Context(), added.LibraryID); err != nil || !series.Monitored || series.MonitorMode != "future" || !*series.AutoDownload {
+		t.Fatalf("series after a second add = %+v, err %v; want its settings unchanged", series, err)
+	}
 
 	// The metadata proxy and TMDB go down: Explore answers from SQLite without calling them.
 	fixture.setHealthy(false)

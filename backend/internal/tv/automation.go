@@ -77,6 +77,25 @@ type seriesWork struct {
 
 // Sync imports completed downloads, refreshes metadata, and acquires monitored wanted episodes.
 func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, error) {
+	return s.sync(ctx, force, "")
+}
+
+// SearchNow runs a forced pass for one series, waiting out a running pass instead of being skipped by it.
+func (s *Service) SearchNow(ctx context.Context, id string) error {
+	for {
+		if _, err := s.sync(ctx, true, id); !errors.Is(err, ErrConflict) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// sync limits searching, RSS grabs, and metadata refreshes to one series when only is set.
+func (s *Service) sync(ctx context.Context, force bool, only string) (movies.SyncResult, error) {
 	result := movies.SyncResult{}
 	if !s.syncMu.TryLock() {
 		return result, ErrConflict
@@ -115,10 +134,14 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 		return result, err
 	}
 	active := activeEpisodeIDs(acquisitions)
+	keep := func(list []Series) []Series {
+		return slices.DeleteFunc(list, func(series Series) bool { return only != "" && series.ID != only })
+	}
 	seriesList, err := s.List(ctx)
 	if err != nil {
 		return result, err
 	}
+	seriesList = keep(seriesList)
 	profiles, err := s.Shared.Profiles(ctx)
 	if err != nil {
 		return result, err
@@ -138,6 +161,7 @@ func (s *Service) Sync(ctx context.Context, force bool) (movies.SyncResult, erro
 	if err != nil {
 		return result, err
 	}
+	seriesList = keep(seriesList)
 	heldByMigration, err := holds.Held(ctx, s.pool, holds.Series)
 	if err != nil {
 		return result, err
@@ -362,7 +386,7 @@ func (s *Service) refreshDueSeries(ctx context.Context, seriesList []Series, bac
 func (s *Service) seriesWork(ctx context.Context, cfg Config, seriesList []Series, byProfile map[string]quality.Profile, fallback quality.Profile) ([]seriesWork, error) {
 	work := make([]seriesWork, 0, len(seriesList))
 	for _, series := range seriesList {
-		if !series.Monitored {
+		if !series.Monitored || (series.AutoDownload != nil && !*series.AutoDownload) {
 			continue
 		}
 		profile, ok := byProfile[series.ProfileID]
