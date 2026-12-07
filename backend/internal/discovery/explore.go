@@ -54,10 +54,17 @@ type Explore struct {
 	Permissions Permissions  `json:"permissions"`
 }
 
+// ExploreInput adds or requests a title; an add follows the library defaults unless it names a profile, folder, or monitoring.
 type ExploreInput struct {
-	MediaType string `json:"mediaType"`
-	TMDBID    int    `json:"tmdbId"`
-	Action    string `json:"action"`
+	MediaType   string `json:"mediaType"`
+	TMDBID      int    `json:"tmdbId"`
+	Action      string `json:"action"`
+	ProfileID   string `json:"profileId"`
+	RootID      string `json:"rootId"`
+	Monitored   *bool  `json:"monitored"`
+	MonitorMode string `json:"monitorMode"`
+	// Search is auto, the default, to search right after adding, or manual to leave choosing a release to the caller.
+	Search string `json:"search"`
 }
 
 type exploreList struct {
@@ -292,6 +299,9 @@ func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permis
 	if input.MediaType != MediaMovie && input.MediaType != MediaTV || input.TMDBID <= 0 {
 		return ExploreCard{}, fmt.Errorf("%w: choose a movie or TV title from Explore", ErrInvalid)
 	}
+	if input.Search != "" && input.Search != "auto" && input.Search != "manual" {
+		return ExploreCard{}, fmt.Errorf("%w: search must be auto or manual", ErrInvalid)
+	}
 	client, err := s.movies.TMDB(ctx)
 	if err != nil {
 		return ExploreCard{}, err
@@ -307,7 +317,10 @@ func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permis
 	card.IMDbID = details.IMDbID
 	_, err = s.acquire(ctx, actor, perms, CreateInput{
 		MediaType: card.MediaType, Provider: "omdb", ProviderID: card.IMDbID, Title: card.Title, Year: card.Year, Poster: card.Poster,
-	}, AcceptInput{Action: input.Action})
+	}, AcceptInput{
+		Action: input.Action, ProfileID: input.ProfileID, RootID: input.RootID, Monitored: input.Monitored,
+		MonitorMode: input.MonitorMode, Manual: input.Search == "manual",
+	})
 	if err != nil {
 		return ExploreCard{}, err
 	}

@@ -13,17 +13,20 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
 
-// TitleView is what TMDB adds to a library title page: artwork, trailers, and people; related titles load separately.
+// TitleView is what TMDB adds to a title page: artwork, trailers, and people; related titles load separately.
+// Metadata and Card describe the title itself for an Explore title page that has no library entry.
 type TitleView struct {
-	TMDBID      int           `json:"tmdbId"`
-	Tagline     string        `json:"tagline"`
-	Logo        string        `json:"logo"`
-	Backdrop    string        `json:"backdrop"`
-	Studio      string        `json:"studio"`
-	Keywords    []string      `json:"keywords"`
-	Trailers    []TitleVideo  `json:"trailers"`
-	People      []TitlePerson `json:"people"`
-	Permissions Permissions   `json:"permissions"`
+	TMDBID      int            `json:"tmdbId"`
+	Metadata    metadata.Title `json:"metadata"`
+	Card        ExploreCard    `json:"card"`
+	Tagline     string         `json:"tagline"`
+	Logo        string         `json:"logo"`
+	Backdrop    string         `json:"backdrop"`
+	Studio      string         `json:"studio"`
+	Keywords    []string       `json:"keywords"`
+	Trailers    []TitleVideo   `json:"trailers"`
+	People      []TitlePerson  `json:"people"`
+	Permissions Permissions    `json:"permissions"`
 }
 
 type TitleVideo struct {
@@ -41,28 +44,34 @@ type TitlePerson struct {
 
 var crewJobs = map[string]bool{"Director": true, "Screenplay": true, "Writer": true, "Novel": true, "Original Music Composer": true}
 
-// Title reads a movie or series by IMDb ID.
-func (s *Service) Title(ctx context.Context, actor string, perms Permissions, mediaType, imdbID string) (TitleView, error) {
+// Title reads a movie or series by TMDB ID, or by IMDb ID when tmdbID is zero.
+func (s *Service) Title(ctx context.Context, actor string, perms Permissions, mediaType, imdbID string, tmdbID int) (TitleView, error) {
 	imdbID = strings.ToLower(strings.TrimSpace(imdbID))
-	if mediaType != MediaMovie && mediaType != MediaTV || !metadata.ValidIMDbID(imdbID) {
-		return TitleView{}, fmt.Errorf("%w: choose a movie or series with an IMDb ID", ErrInvalid)
+	if mediaType != MediaMovie && mediaType != MediaTV || tmdbID <= 0 && !metadata.ValidIMDbID(imdbID) {
+		return TitleView{}, fmt.Errorf("%w: choose a movie or series with a TMDB or IMDb ID", ErrInvalid)
 	}
 	client, err := s.movies.TMDB(ctx)
 	if err != nil {
 		return TitleView{}, err
 	}
-	found, err := client.Find(ctx, imdbID)
-	if err != nil {
-		return TitleView{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
+	if tmdbID <= 0 {
+		found, err := client.Find(ctx, imdbID)
+		if err != nil {
+			return TitleView{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
+		}
+		tmdbID = found.ID
 	}
-	details, err := client.Details(ctx, mediaType, found.ID)
+	details, err := client.Details(ctx, mediaType, tmdbID)
 	if err != nil {
 		return TitleView{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
 	}
 	view := TitleView{
-		TMDBID: details.ID, Tagline: details.Tagline, Backdrop: metadata.TMDBImageLink("w1280", details.BackdropPath),
+		TMDBID: details.ID, Metadata: titleMetadata(details), Card: exploreCard(details.TMDBTitle),
+		Tagline: details.Tagline, Backdrop: metadata.TMDBImageLink("w1280", details.BackdropPath),
 		Keywords: []string{}, Trailers: []TitleVideo{}, People: []TitlePerson{}, Permissions: perms,
 	}
+	view.Card.IMDbID = details.IMDbID
+	s.exploreState(ctx, actor)(&view.Card)
 	for _, logo := range details.Images.Logos {
 		if strings.HasSuffix(logo.FilePath, ".png") && (logo.Language == "en" || logo.Language == "") {
 			view.Logo = metadata.TMDBImageLink("w500", logo.FilePath)
@@ -91,6 +100,37 @@ func (s *Service) Title(ctx context.Context, actor string, perms Permissions, me
 		}
 	}
 	return view, nil
+}
+
+// titleMetadata describes a TMDB title the way the library does, with TMDB's score in place of OMDb's ratings.
+func titleMetadata(details metadata.TMDBDetails) metadata.Title {
+	card := exploreCard(details.TMDBTitle)
+	title := metadata.Title{
+		IMDbID: details.IMDbID, Title: card.Title, Year: card.Year, TotalSeasons: details.Seasons,
+		Released: cmp.Or(details.ReleaseDate, details.FirstAirDate), Runtime: details.Runtime,
+		Directors: []string{}, Cast: []string{}, Genres: []string{}, Poster: card.Poster, Plot: details.Overview,
+	}
+	if title.Runtime == 0 && len(details.EpisodeRunTime) > 0 {
+		title.Runtime = details.EpisodeRunTime[0]
+	}
+	if details.VoteCount > 0 {
+		title.Ratings = []metadata.Rating{{Source: "TMDB", Value: strconv.FormatFloat(details.VoteAverage, 'f', 1, 64)}}
+	}
+	for _, genre := range details.Genres {
+		title.Genres = append(title.Genres, genre.Name)
+	}
+	for _, creator := range details.CreatedBy {
+		title.Directors = append(title.Directors, creator.Name)
+	}
+	for _, credit := range details.Credits.Crew {
+		if credit.Job == "Director" {
+			title.Directors = append(title.Directors, credit.Name)
+		}
+	}
+	for _, credit := range details.Credits.Cast[:min(5, len(details.Credits.Cast))] {
+		title.Cast = append(title.Cast, credit.Name)
+	}
+	return title
 }
 
 // TitleRows reads the related titles of a TMDB movie or series, which the page loads after its main content because they take more TMDB calls.
@@ -188,7 +228,8 @@ func (s *Service) handleTitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	view, err := s.Title(r.Context(), actor, s.permissions(r, canApprove), query.Get("type"), query.Get("imdb"))
+	tmdbID, _ := strconv.Atoi(query.Get("tmdb"))
+	view, err := s.Title(r.Context(), actor, s.permissions(r, canApprove), query.Get("type"), query.Get("imdb"), tmdbID)
 	s.respond(w, http.StatusOK, view, err)
 }
 

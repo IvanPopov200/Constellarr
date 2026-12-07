@@ -85,6 +85,21 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 		t.Fatalf("rows %v cards %v; want the collection in release order, directed films by popularity, and acting roles only", ids, cards)
 	}
 
+	// An Explore title page reads the same details by TMDB ID and describes the title itself.
+	page := decode[discovery.TitleView](t, get("/api/v1/explore/title?type=movie&tmdb=603"))
+	if page.Metadata.Title != "The Matrix" || page.Metadata.Year != 1999 || !slices.Equal(page.Metadata.Directors, []string{"Synthetic Director"}) ||
+		page.Card.IMDbID != "tt0133093" || page.Card.LibraryID != "" || page.Tagline != view.Tagline {
+		t.Fatalf("title by TMDB ID = %+v; want The Matrix described from TMDB and not in the library", page)
+	}
+	status, raw := env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"movie","tmdbId":603,"action":"add","search":"manual"}`, admin)
+	added := decode[discovery.ExploreCard](t, raw)
+	if movie, err := env.movies.Get(t.Context(), added.LibraryID); status != http.StatusOK || err != nil || !movie.Monitored || movie.AutoDownload {
+		t.Fatalf("manual add: status %d, card %+v, movie %+v, err %v; want monitored without automatic downloads", status, added, movie, err)
+	}
+	if page = decode[discovery.TitleView](t, get("/api/v1/explore/title?type=movie&tmdb=603")); page.Card.LibraryID != added.LibraryID {
+		t.Fatalf("title card after add = %+v; want library %s", page.Card, added.LibraryID)
+	}
+
 	// TMDB goes down: the page is served from SQLite without calling it.
 	fixture.setHealthy(false)
 	before = calls.Load()

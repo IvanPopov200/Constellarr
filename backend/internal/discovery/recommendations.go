@@ -502,6 +502,7 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 		if err != nil {
 			return AcceptResult{}, err
 		}
+		state.Manual = input.Manual
 		if err := s.validateEdits(ctx, item.MediaType, state); err != nil {
 			return AcceptResult{}, err
 		}
@@ -512,7 +513,9 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 			return AcceptResult{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
 		}
 		result.LibraryID = libraryID
-		s.queueDomainSync(item.MediaType)
+		if !input.Manual {
+			s.queueDomainSync(item.MediaType)
+		}
 	default:
 		return AcceptResult{}, fmt.Errorf("%w: action must be request or add", ErrInvalid)
 	}

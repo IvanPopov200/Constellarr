@@ -98,10 +98,13 @@ func TestExploreRowsStateAndOutages(t *testing.T) {
 	if status != http.StatusOK || requested.IMDbID != "tt0133093" || requested.RequestStatus != discovery.StatusPending {
 		t.Fatalf("request: status %d, card %+v", status, requested)
 	}
-	status, raw = env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"tv","tmdbId":1399,"action":"add"}`, admin)
+	status, raw = env.call(t, http.MethodPost, "/api/v1/explore", `{"mediaType":"tv","tmdbId":1399,"action":"add","monitored":true,"monitorMode":"future"}`, admin)
 	added := decode[discovery.ExploreCard](t, raw)
 	if status != http.StatusOK || added.IMDbID != "tt2234567" || added.LibraryID == "" || added.LibraryStatus == "" {
 		t.Fatalf("add: status %d, card %+v", status, added)
+	}
+	if series, err := env.tv.Get(t.Context(), added.LibraryID); err != nil || !series.Monitored || series.MonitorMode != "future" {
+		t.Fatalf("added series = %+v, err %v; want future episodes monitored", series, err)
 	}
 
 	// The metadata proxy and TMDB go down: Explore answers from SQLite without calling them.

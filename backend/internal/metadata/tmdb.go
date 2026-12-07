@@ -102,6 +102,8 @@ type TMDBDetails struct {
 	Tagline        string      `json:"tagline"`
 	Runtime        int         `json:"runtime"`
 	EpisodeRunTime []int       `json:"episode_run_time"`
+	Seasons        int         `json:"number_of_seasons"`
+	CreatedBy      []TMDBNamed `json:"created_by"`
 	Genres         []TMDBNamed `json:"genres"`
 	Companies      []TMDBNamed `json:"production_companies"`
 	Networks       []TMDBNamed `json:"networks"`

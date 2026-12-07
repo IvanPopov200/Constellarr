@@ -247,15 +247,17 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 	defer cancel()
 	switch request.MediaType {
 	case MediaMovie:
+		automatic := state.Monitored && !state.Manual
 		movie, err := s.movies.Add(ctx, movies.AddInput{
 			IMDbID: request.ProviderID,
 			Metadata: metadata.Title{
 				IMDbID: request.ProviderID, Title: request.Title, Year: request.Year,
 				Type: MediaMovie, Poster: request.Poster,
 			},
-			Monitored: state.Monitored,
-			ProfileID: state.ProfileID,
-			RootID:    state.RootID,
+			Monitored:    state.Monitored,
+			AutoDownload: &automatic,
+			ProfileID:    state.ProfileID,
+			RootID:       state.RootID,
 		})
 		if err != nil {
 			return "", err
