@@ -928,13 +928,14 @@ func (s *Service) grab(ctx context.Context, id, releaseID string, override, feed
 				return err
 			}
 		}
+		// From the download's commit on, its retry and library link finish within one bound even if the client went away.
+		ctx, done := downloads.Grabbing(ctx)
+		defer done()
 		job, err = s.Downloads.Add(ctx, releaseID, chosen.Title)
 		if err != nil {
 			return err
 		}
-		// The download is committed now, so its retry and library link must outlive a client that went away.
-		ctx, cancel := downloads.AfterCommit(ctx)
-		defer cancel()
+		downloads.Committed(ctx)
 		if job.Status == "failed" || job.Status == "cancelled" {
 			if job.Status == "failed" && !override {
 				return fmt.Errorf("%w: the download failed before; retry it with override", ErrConflict)

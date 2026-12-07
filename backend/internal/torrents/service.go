@@ -350,14 +350,16 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Job, error) {
 		}
 		return s.liveJob(existing), nil
 	}
+	// A cancel can land after the insert commits, so a grab carries on whenever the torrent exists.
+	downloads.Committed(ctx)
 	if err != nil {
-		return Job{}, err
+		if created, err = s.jobByID(ctx, s.pool, job.ID); err != nil {
+			return Job{}, err
+		}
 	}
 	if !s.policyAllowed() {
 		reason := s.holdReason()
-		committed, cancel := downloads.AfterCommit(ctx)
-		defer cancel()
-		if err := s.setQueuedReason(committed, s.pool, created.ID, reason); err != nil {
+		if err := s.setQueuedReason(ctx, s.pool, created.ID, reason); err != nil {
 			s.setEngineError(err.Error())
 		} else {
 			created.Error = reason

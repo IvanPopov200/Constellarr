@@ -59,9 +59,60 @@ func SearchAndGrab(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, SearchAndGrabTimeout)
 }
 
-// AfterCommit returns the context for work that must follow a committed download, such as its library link, even after the client has gone away; the bound keeps that work from holding up shutdown.
-func AfterCommit(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+// grabContext lets a grab's client cancel it until its download commits; from then on only one bound, counted from that commit, ends it.
+type grabContext struct {
+	context.Context
+	mu    sync.Mutex
+	after context.Context
+	stop  context.CancelFunc
+}
+
+type grabKey struct{}
+
+// Grabbing returns the context for a grab that may commit a download, or ctx itself when it already belongs to one; done releases it.
+func Grabbing(ctx context.Context) (grab context.Context, done func()) {
+	if _, ok := ctx.Value(grabKey{}).(*grabContext); ok {
+		return ctx, func() {}
+	}
+	g := &grabContext{Context: ctx}
+	return g, func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.stop != nil {
+			g.stop()
+		}
+	}
+}
+
+// Committed detaches a grab from its client once its download is committed, so the queue entry, retry, and library link finish within the first commit's bound.
+func Committed(ctx context.Context) {
+	if g, ok := ctx.Value(grabKey{}).(*grabContext); ok {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.after == nil {
+			g.after, g.stop = context.WithTimeout(context.WithoutCancel(g.Context), 10*time.Second)
+		}
+	}
+}
+
+func (g *grabContext) current() context.Context {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.after != nil {
+		return g.after
+	}
+	return g.Context
+}
+
+func (g *grabContext) Deadline() (time.Time, bool) { return g.current().Deadline() }
+func (g *grabContext) Done() <-chan struct{}       { return g.current().Done() }
+func (g *grabContext) Err() error                  { return g.current().Err() }
+
+func (g *grabContext) Value(key any) any {
+	if key == (grabKey{}) {
+		return g
+	}
+	return g.current().Value(key)
 }
 
 // coordinatorLock names the per-database lock that lets one manager at a time run the Usenet queue.
@@ -237,6 +288,8 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	if !validRelease(releaseID, title) {
 		return Job{}, ErrInvalid
 	}
+	ctx, done := Grabbing(ctx)
+	defer done()
 	if !strings.HasPrefix(releaseID, TorrentPrefix) {
 		// Another indexer's copy of an already downloaded release resolves to that download.
 		known, err := m.downloadedReleases(ctx, []string{strings.ToLower(title)})
@@ -270,19 +323,24 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 		if err != nil {
 			return Job{}, err
 		}
-		committed, cancel := AfterCommit(ctx)
-		defer cancel()
-		return m.saveTorrent(committed, job, releaseID)
+		Committed(ctx)
+		return m.saveTorrent(ctx, job, releaseID)
 	}
 	nzb, err := m.fetchNZB(ctx, releaseID)
 	if err != nil {
 		return Job{}, err
 	}
-	job, err := m.insertJob(ctx, m.pool, rand.Text(), releaseID, title, nzb)
+	id := rand.Text()
+	job, err := m.insertJob(ctx, m.pool, id, releaseID, title, nzb)
 	if errors.Is(err, ErrConflict) {
 		return m.jobByRelease(ctx, m.pool, releaseID)
 	}
+	// A cancel can land after the insert commits, so the grab carries on whenever the job exists.
+	Committed(ctx)
 	if err != nil {
+		if stored, lookupErr := m.jobByID(ctx, m.pool, id); lookupErr == nil {
+			return stored, nil
+		}
 		return Job{}, err
 	}
 	return job, nil
