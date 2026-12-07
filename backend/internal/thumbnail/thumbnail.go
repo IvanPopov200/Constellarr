@@ -16,7 +16,8 @@ import (
 )
 
 // Widths are the cached sizes; a request snaps up to the next one, a narrower original is re-encoded only if that shrinks it, and anything wider gets the original.
-var widths = []int{96, 192, 384}
+// The two larger steps cover phone posters and album covers at 3x.
+var widths = []int{96, 192, 384, 576, 960}
 
 // maxPixels bounds the decoded original (about 100 MB as 8-bit RGBA); larger images are served as they are.
 const maxPixels = 25_000_000

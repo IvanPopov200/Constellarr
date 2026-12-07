@@ -46,7 +46,7 @@ library package. Movie scheduling stays server-side and survives restarts.
 Metadata uses configurable OMDb access over HTTPS. Posters are cached by the server and
 served from `/api/v1/movie-poster`; they come from OMDb's poster API when the key allows
 it and otherwise from the public poster URL in the title lookup, so free keys show artwork.
-`?w=` returns a thumbnail 96, 192, or 384 pixels wide (the next size up from the
+`?w=` returns a thumbnail 96, 192, 384, 576, or 960 pixels wide (the next size up from the
 request; JPEG, or PNG when the artwork has transparency), cached next to the poster and
 rebuilt when the original changes. Wider or malformed widths, and originals above 25
 megapixels, get the original; at most two thumbnails are built at once.
