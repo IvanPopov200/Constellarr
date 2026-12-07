@@ -48,7 +48,7 @@ func registerHome(mux *http.ServeMux, pool *db.Pool, movieService *movies.Servic
 		if err != nil && principal.IsAdmin() {
 			body.Error = err.Error()
 		}
-		resolver := &imdbResolver{ctx: ctx, service: movieService, failed: failed, lookups: homeLookupLimit, deadline: time.Now().Add(homeLookupBudget)}
+		resolver := &imdbResolver{ctx: ctx, pool: pool, service: movieService, failed: failed, lookups: homeLookupLimit, deadline: time.Now().Add(homeLookupBudget)}
 		for _, row := range [][]movies.JellyfinItem{body.ContinueWatching, body.NextUp} {
 			for i := range row {
 				matchLibrary(ctx, &row[i], movieService, tvService, resolver.imdb)
@@ -58,20 +58,10 @@ func registerHome(mux *http.ServeMux, pool *db.Pool, movieService *movies.Servic
 	})
 }
 
-// recentFailures remembers failed TMDB requests for the TMDB configuration they were made with, keeping only the newest few.
+// recentFailures remembers failed TMDB requests, keyed by the TMDB configuration that made them, keeping only the newest few.
 type recentFailures struct {
 	mu    sync.Mutex
-	scope string
 	until map[string]time.Time
-}
-
-// use forgets every failure when the TMDB address or key has changed.
-func (f *recentFailures) use(scope string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.scope != scope {
-		f.scope, f.until = scope, map[string]time.Time{}
-	}
 }
 
 func (f *recentFailures) recent(key string) bool {
@@ -106,9 +96,11 @@ const providerFailure = "provider"
 // imdbResolver maps a Jellyfin item's TMDB or TVDB ID to an IMDb ID for one request.
 type imdbResolver struct {
 	ctx      context.Context
+	pool     *db.Pool
 	service  *movies.Service
 	failed   *recentFailures
 	client   *metadata.TMDB
+	scope    string
 	started  bool
 	lookups  int
 	deadline time.Time
@@ -143,16 +135,17 @@ func (r *imdbResolver) imdb(item *movies.JellyfinItem) string {
 func (r *imdbResolver) call(key string, run func(context.Context, *metadata.TMDB) error) bool {
 	if !r.started {
 		r.started = true
+		// The client and the failure scope come from one configuration read, so a failure is filed under the configuration that caused it.
 		cfg, err := r.service.Store.Config(r.ctx)
-		if err == nil {
-			r.client, err = r.service.TMDB(r.ctx)
-		}
-		if err != nil {
+		base, ok := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+		if err != nil || !ok {
 			return false
 		}
-		base, _ := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+		if r.client, err = metadata.NewTMDB(r.pool, base, cfg.TMDBAPIKey); err != nil {
+			return false
+		}
 		fingerprint := sha256.Sum256([]byte(cfg.TMDBAPIKey))
-		r.failed.use(base + " " + hex.EncodeToString(fingerprint[:8]))
+		r.scope = base + " " + hex.EncodeToString(fingerprint[:8]) + " "
 	}
 	if r.client == nil {
 		return false
@@ -161,7 +154,7 @@ func (r *imdbResolver) call(key string, run func(context.Context, *metadata.TMDB
 	if err == nil || tmdbNotFound(err) {
 		return err == nil
 	}
-	if r.lookups == 0 || time.Now().After(r.deadline) || r.failed.recent(providerFailure) || r.failed.recent(key) {
+	if r.lookups == 0 || time.Now().After(r.deadline) || r.failed.recent(r.scope+providerFailure) || r.failed.recent(r.scope+key) {
 		return false
 	}
 	r.lookups--
@@ -173,9 +166,9 @@ func (r *imdbResolver) call(key string, run func(context.Context, *metadata.TMDB
 	case r.ctx.Err() != nil:
 		// The caller went away, which says nothing about TMDB.
 	case tmdbNotFound(err):
-		r.failed.add(key)
+		r.failed.add(r.scope + key)
 	default:
-		r.failed.add(providerFailure)
+		r.failed.add(r.scope + providerFailure)
 	}
 	return false
 }

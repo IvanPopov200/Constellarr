@@ -26,6 +26,7 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 	var mu sync.Mutex
 	failing := map[string]bool{}
 	tmdbCalls := 0
+	release := make(chan struct{})
 	fail := func(paths ...string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -38,6 +39,7 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		mu.Lock()
 		down := failing[r.URL.Path] || failing["/tmdb"] && strings.HasPrefix(r.URL.Path, "/tmdb/")
 		many, hang := failing["many"], failing["hang "+r.URL.Path]
+		held := failing["hold localhost"] && strings.HasPrefix(r.Host, "localhost")
 		mu.Unlock()
 		if strings.HasPrefix(r.URL.Path, "/tmdb/3/") {
 			mu.Lock()
@@ -45,6 +47,11 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 			mu.Unlock()
 			if down {
 				<-r.Context().Done()
+				return
+			}
+			if held {
+				<-release
+				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
 			if id, ok := strings.CutPrefix(r.URL.Path, "/tmdb/3/find/200"); ok {
@@ -104,6 +111,10 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	defer jellyfin.Close()
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	// A failed step must not leave a held request blocking the server's shutdown.
+	defer unblock()
 	tvService, err := tv.New(ctx, pool, manager, movieService.Store)
 	if err != nil {
 		t.Fatal(err)
@@ -305,6 +316,40 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	lookups("new metadata address", 4, 3, "many")
+
+	// A failure that arrives late from the old configuration is filed under it and does not hold back the new one.
+	clearCache()
+	fail("many", "hold localhost")
+	mu.Lock()
+	tmdbCalls = 0
+	mu.Unlock()
+	late := make(chan struct{})
+	go func() {
+		defer close(late)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/home/jellyfin", nil)
+		req.Host = "localhost"
+		req.Header.Set("Cookie", admin)
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	for started := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		calls := tmdbCalls
+		mu.Unlock()
+		if calls > 0 {
+			break
+		} else if time.Since(started) > time.Second {
+			t.Fatal("the old configuration's lookup never started")
+		}
+	}
+	// Another spelling of the server's address, since an earlier step paused TMDB under the plain one.
+	cfg.MetadataURL = strings.Replace(jellyfin.URL, "127.0.0.1", "LOCALHOST", 1)
+	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	lookups("new address while the old one is still answering", 4, 3, "many", "hold localhost")
+	unblock()
+	<-late
+	lookups("new address after the old one failed", 4, 5, "many", "hold localhost")
 
 	fail()
 	cfg.JellyfinAPIKey = "rejected-fixture-key"
