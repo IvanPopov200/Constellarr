@@ -8,7 +8,7 @@ const kinds = {
   music: { icon: MusicIcon, hue: "var(--hue-music)" },
 }
 
-// Local artwork at double the rendered width, which the server snaps to a cached 96/192/384 px thumbnail.
+// Local artwork at double the rendered width, which the server snaps up to its next cached thumbnail width.
 function thumbnailSrc(src: string | null | undefined, width: number) {
   return src && src.startsWith("/api/") ? `${src}${src.includes("?") ? "&" : "?"}w=${Math.ceil(width * 2)}` : src
 }
