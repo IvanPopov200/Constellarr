@@ -173,21 +173,28 @@ func TestTMDBCachedIMDbSkipsExpiredLookups(t *testing.T) {
 	pool := tmdbPool(t)
 	client, _ := metadata.NewTMDB(pool, "http://127.0.0.1:1/tmdb/3", "")
 	answer := `{"tv_results":[{"id":1399}]}`
-	for key, fetched := range map[string]any{"find/tt0000001": time.Now().In(time.FixedZone("east", 3*3600)), "find/tt0000002": "2000-01-01 00:00:00.000000"} {
+	now := time.Now().UTC()
+	// Offsets make text order disagree with time order: tt0000002 is newer but sorts lower, tt0000003 has expired but sorts higher.
+	seed := map[string]string{
+		"find/tt0000001": now.Add(-2 * time.Hour).Format("2006-01-02 15:04:05.000000Z07:00"),
+		"find/tt0000002": now.Add(-time.Hour).In(time.FixedZone("west", -4*3600)).Format("2006-01-02 15:04:05.000000-07:00"),
+		"find/tt0000003": now.Add(-metadata.TMDBMaxAge - time.Hour).In(time.FixedZone("east", 14*3600)).Format("2006-01-02 15:04:05.000000-07:00"),
+	}
+	for key, fetched := range seed {
 		if _, err := pool.Exec(t.Context(), `INSERT INTO tmdb_cache (key, body, fetched_at) VALUES (?1, ?2, ?3)`, key, answer, fetched); err != nil {
 			t.Fatalf("seed %s: %v", key, err)
 		}
 	}
-	if got := client.CachedIMDb(t.Context(), "tv", 1399); got != "tt0000001" {
-		t.Fatalf("CachedIMDb = %q; want the current lookup", got)
+	if got := client.CachedIMDb(t.Context(), "tv", 1399); got != "tt0000002" {
+		t.Fatalf("CachedIMDb = %q; want the newest current lookup", got)
 	}
 	if got := client.CachedIMDb(t.Context(), "movie", 1399); got != "" {
 		t.Fatalf("CachedIMDb for a movie = %q; want none", got)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE tmdb_cache SET fetched_at = '2000-01-01 00:00:00.000000'`); err != nil {
-		t.Fatalf("age cache: %v", err)
+	if _, err := pool.Exec(t.Context(), `DELETE FROM tmdb_cache WHERE key IN ('find/tt0000001', 'find/tt0000002')`); err != nil {
+		t.Fatalf("drop current lookups: %v", err)
 	}
 	if got := client.CachedIMDb(t.Context(), "tv", 1399); got != "" {
-		t.Fatalf("CachedIMDb after six months = %q; want none", got)
+		t.Fatalf("CachedIMDb with only an expired lookup = %q; want none", got)
 	}
 }

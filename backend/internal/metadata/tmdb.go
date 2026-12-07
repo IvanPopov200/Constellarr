@@ -271,7 +271,7 @@ func (c *TMDB) CachedIMDb(ctx context.Context, mediaType string, id int) string 
 		return ""
 	}
 	defer rows.Close()
-	// Stored times carry the zone they were written in, so compare instants in Go rather than as SQLite text.
+	// Rows written elsewhere may carry other zone offsets, so compare instants in Go rather than as SQLite text.
 	var key string
 	var newest time.Time
 	for rows.Next() {
@@ -281,7 +281,7 @@ func (c *TMDB) CachedIMDb(ctx context.Context, mediaType string, id int) string 
 			key, newest = candidate, fetched
 		}
 	}
-	if key == "" {
+	if rows.Err() != nil || key == "" {
 		return ""
 	}
 	imdbID, _, _ := strings.Cut(strings.TrimPrefix(key, "find/"), "?")
