@@ -26,6 +26,7 @@ cleanup() {
 			systemctl restart constellarr >/dev/null 2>&1 || true
 		else
 			systemctl stop constellarr >/dev/null 2>&1 || true
+			systemctl disable -q constellarr >/dev/null 2>&1 || true
 			rm -f "$app/current" /etc/systemd/system/constellarr.service || true
 			systemctl daemon-reload >/dev/null 2>&1 || true
 		fi
@@ -100,7 +101,7 @@ mv -T "$app/current.new" "$app/current"
 install -m 644 "$release/constellarr.service" /etc/systemd/system/constellarr.service
 systemctl daemon-reload
 systemctl enable -q constellarr
-systemctl restart constellarr || true
+systemctl restart constellarr
 
 if ! wait_ready; then
 	journalctl -u constellarr -n 20 --no-pager >&2 || true
