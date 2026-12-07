@@ -47,6 +47,11 @@ type Service struct {
 	backgroundMu     sync.Mutex
 	backgroundCancel context.CancelFunc
 	backgroundDone   chan struct{}
+
+	warnMu         sync.Mutex
+	warnCause      string
+	warnUntil      time.Time
+	warnSuppressed int
 }
 
 type Option func(*Service)
@@ -132,6 +137,18 @@ func Can(ctx context.Context, permission string) bool {
 	return ok && principal.Can(permission)
 }
 
+// warnCredentialCheck logs a repeated failure at most once a minute so polling clients cannot flood the log during an outage.
+func (s *Service) warnCredentialCheck(err error) {
+	s.warnMu.Lock()
+	defer s.warnMu.Unlock()
+	if err.Error() == s.warnCause && time.Now().Before(s.warnUntil) {
+		s.warnSuppressed++
+		return
+	}
+	slog.Warn("auth: credential check failed", "error", err, "suppressed", s.warnSuppressed)
+	s.warnCause, s.warnUntil, s.warnSuppressed = err.Error(), time.Now().Add(time.Minute), 0
+}
+
 func withPrincipal(ctx context.Context, principal Principal) context.Context {
 	return context.WithValue(ctx, principalKey{}, principal)
 }
@@ -160,7 +177,8 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 		}
 		// Clients sign out on 401, so a lookup that could not run must not look like a rejected credential.
 		if err != nil {
-			slog.Warn("auth: credential check failed", "error", err)
+			s.warnCredentialCheck(err)
+			w.Header().Set("Retry-After", "5")
 			writeError(w, http.StatusServiceUnavailable, "the server could not check your sign-in; try again shortly")
 			return
 		}

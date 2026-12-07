@@ -130,9 +130,9 @@ const (
 		`, coalesce(u.jellyfin_id, ''), u.password_hash <> ''`
 )
 
-// dbFailure keeps database details out of caller-visible errors.
+// dbFailure keeps the cause for logs; handlers answer errDatabase with a generic message.
 func dbFailure(op string, cause error) error {
-	return fmt.Errorf("auth: %s: %w", op, errDatabase)
+	return fmt.Errorf("auth: %s: %w: %w", op, errDatabase, cause)
 }
 
 func scanUser(row rowScanner) (User, error) {

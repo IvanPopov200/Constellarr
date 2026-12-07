@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -806,6 +807,10 @@ func TestUnauthenticatedAndUnknownRoutes(t *testing.T) {
 
 // A lookup that cannot run answers 503, because clients forget a saved credential on 401.
 func TestCredentialLookupFailuresAreNotRejections(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	env := newEnv(t)
 	admin, _ := env.setupAdmin(t)
 	token := credentials{bearer: env.createToken(t, admin, map[string]any{"name": "phone"}).Secret}
@@ -823,9 +828,13 @@ func TestCredentialLookupFailuresAreNotRejections(t *testing.T) {
 	restore := breakTable("auth_tokens")
 	for _, target := range []string{"/api/v1/auth/me", "/api/v1/movies"} {
 		recorder := env.do(t, http.MethodGet, target, nil, token)
-		if recorder.Code != http.StatusServiceUnavailable || strings.Contains(recorder.Body.String(), "auth_tokens") {
-			t.Fatalf("%s with an unreadable token table: status %d, body %s", target, recorder.Code, recorder.Body.String())
+		if recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") == "" || strings.Contains(recorder.Body.String(), "auth_tokens") {
+			t.Fatalf("%s with an unreadable token table: status %d, headers %v, body %s", target, recorder.Code, recorder.Header(), recorder.Body.String())
 		}
+	}
+	// The warning names the cause once per outage and never the credential.
+	if warnings := strings.Count(logs.String(), "credential check failed"); warnings != 1 || !strings.Contains(logs.String(), "no such table: auth_tokens") || strings.Contains(logs.String(), token.bearer) {
+		t.Fatalf("logged %d warnings for a repeated failure:\n%s", warnings, logs.String())
 	}
 	restore()
 	env.check(t, token, http.MethodGet, "/api/v1/auth/me", http.StatusOK)
@@ -833,6 +842,9 @@ func TestCredentialLookupFailuresAreNotRejections(t *testing.T) {
 
 	restore = breakTable("auth_sessions")
 	env.check(t, admin, http.MethodGet, "/api/v1/auth/me", http.StatusServiceUnavailable)
+	if !strings.Contains(logs.String(), "no such table: auth_sessions") || !strings.Contains(logs.String(), "suppressed=1") {
+		t.Fatalf("a new cause was not logged with the skipped repeats:\n%s", logs.String())
+	}
 	// Public routes still treat a failed lookup as signed out.
 	if status := decode[statusResponse](t, env.do(t, http.MethodGet, "/api/v1/auth/status", nil, admin)); status.Authenticated {
 		t.Fatalf("status with an unreadable session table = %+v", status)
