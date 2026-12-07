@@ -889,6 +889,16 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context, onReady ...func() err
 			return errors.New(message)
 		}
 
+		// Notify readiness before clearing the marker or recording completion so a timeout or notify failure rolls back without stale completion events.
+		if err := notify(); err != nil {
+			return err
+		}
+		if err := os.Remove(pendingPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("clear pending update marker: %w", err)
+		}
+		_ = os.Remove(filepath.Join(appDir, updateHandoffFile))
+		_ = os.Remove(filepath.Join(appDir, lastUpdateErrorFile))
+
 		if validReleaseRel(currentRel) {
 			pruneOldReleases(appDir, currentRel, previousRel)
 		} else if validReleaseRel(targetRel) {
@@ -907,14 +917,6 @@ func (s *Service) ConfirmNativeUpdate(ctx context.Context, onReady ...func() err
 			Kind: KindUpdate, Severity: severityInfo, Source: "updates",
 			Message: message, Ref: targetVersion,
 		})
-
-		// Keep the pending marker on disk until readiness notification succeeds so a timeout or notify failure still rolls back.
-		if err := notify(); err != nil {
-			return err
-		}
-		_ = os.Remove(pendingPath)
-		_ = os.Remove(filepath.Join(appDir, updateHandoffFile))
-		_ = os.Remove(filepath.Join(appDir, lastUpdateErrorFile))
 		return nil
 	}
 	if status := s.loadLastUpdateError(); status != nil {

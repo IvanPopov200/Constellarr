@@ -80,6 +80,58 @@ if [ ! -e "$app" ]; then
 	install -d -m 755 -o constellarr -g constellarr "$app"
 elif [ ! -d "$app" ]; then
 	fail "$app must be a directory"
+else
+	# Safely migrate legacy root-owned /opt/constellarr installs to constellarr:constellarr using dir_fd + O_NOFOLLOW/fchown while root still owns the parent.
+	python3 - "$app" <<'PY'
+import errno, os, pwd, stat, sys
+
+app = sys.argv[1]
+pw = pwd.getpwnam("constellarr")
+uid, gid = pw.pw_uid, pw.pw_gid
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+def chown_root_tree(dfd):
+    if os.fstat(dfd).st_uid != 0:
+        return
+    for name in os.listdir(dfd):
+        st = os.lstat(name, dir_fd=dfd)
+        if st.st_uid != 0:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            cfd = os.open(name, dir_flags, dir_fd=dfd)
+            try:
+                chown_root_tree(cfd)
+            finally:
+                os.close(cfd)
+        else:
+            os.chown(name, uid, gid, dir_fd=dfd, follow_symlinks=False)
+    os.fchown(dfd, uid, gid)
+
+app_fd = os.open(app, dir_flags)
+try:
+    if os.fstat(app_fd).st_uid != 0:
+        sys.exit(0)
+    try:
+        rel_fd = os.open("releases", dir_flags, dir_fd=app_fd)
+    except OSError as exc:
+        if exc.errno != errno.ENOENT:
+            raise
+    else:
+        try:
+            chown_root_tree(rel_fd)
+        finally:
+            os.close(rel_fd)
+    try:
+        cur_st = os.lstat("current", dir_fd=app_fd)
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISLNK(cur_st.st_mode) and cur_st.st_uid == 0:
+            os.chown("current", uid, gid, dir_fd=app_fd, follow_symlinks=False)
+    os.fchown(app_fd, uid, gid)
+finally:
+    os.close(app_fd)
+PY
 fi
 
 # Copy the unpacked archive into a root-owned temp dir readable by constellarr so staging runs unprivileged.

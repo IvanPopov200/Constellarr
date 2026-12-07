@@ -286,6 +286,13 @@ doneStages:
 	if _, err := os.Stat(filepath.Join(appDir, pendingUpdateFile)); err != nil {
 		t.Fatalf("pending update marker was cleared despite notify failure: %v", err)
 	}
+	var completedEvents int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM operations_events WHERE kind = ?1 AND message LIKE 'Updated Constellarr%'`, KindUpdate).Scan(&completedEvents); err != nil {
+		t.Fatalf("query update events after notify failure: %v", err)
+	}
+	if completedEvents != 0 {
+		t.Fatalf("completion event count after notify failure = %d, want 0", completedEvents)
+	}
 
 	// Simulate the restarted v0.2.0 process confirming startup.
 	if err := nextSvc.ConfirmNativeUpdate(t.Context()); err != nil {
@@ -916,16 +923,16 @@ func TestUpdateGuardRestoresDatabaseAfterSchemaBump(t *testing.T) {
 		t.Fatalf("corrupt backup .last-update-error = %+v (%v), want db_restored=false and checksum mismatch error", lastErr, err)
 	}
 
-	// validateStagedRelease must reject missing or blank VERSION files.
+	// validateStagedRelease must reject missing or blank VERSION files with a VERSION error.
 	stagedNoVer := t.TempDir()
-	if err := validateStagedRelease(t.Context(), stagedNoVer, "v0.2.0"); err == nil {
-		t.Fatal("validateStagedRelease accepted missing VERSION file")
+	if err := validateStagedRelease(t.Context(), stagedNoVer, "v0.2.0"); err == nil || !strings.Contains(err.Error(), "VERSION") {
+		t.Fatalf("validateStagedRelease missing VERSION = %v, want VERSION error", err)
 	}
 	if err := os.WriteFile(filepath.Join(stagedNoVer, "VERSION"), []byte("   \n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateStagedRelease(t.Context(), stagedNoVer, "v0.2.0"); err == nil {
-		t.Fatal("validateStagedRelease accepted blank VERSION file")
+	if err := validateStagedRelease(t.Context(), stagedNoVer, "v0.2.0"); err == nil || !strings.Contains(err.Error(), "VERSION") {
+		t.Fatalf("validateStagedRelease blank VERSION = %v, want VERSION error", err)
 	}
 }
 
