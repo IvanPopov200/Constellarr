@@ -1,9 +1,7 @@
 // Generated from the backend's Go structs by `make types`; edit the structs, not this file.
 
 // From ai/ai.go
-/**
- * Config holds the provider settings; APIKey is write-only in API responses.
- */
+// Config holds the provider settings; APIKey is write-only in API responses.
 export type AiConfig = {
     baseURL: string;
     apiKey?: string;
@@ -135,9 +133,7 @@ export type AuthRole = {
 };
 
 // From auth/store.go
-/**
- * Token hides the secret, which is only returned at creation.
- */
+// Token hides the secret, which is only returned at creation.
 export type AuthToken = {
     id: string;
     name: string;
@@ -149,9 +145,7 @@ export type AuthToken = {
 };
 
 // From auth/store.go
-/**
- * User permissions are the union of the grants of its roles.
- */
+// User permissions are the union of the grants of its roles.
 export type AuthUser = {
     id: string;
     name: string;
@@ -184,9 +178,7 @@ export type DiscoveryAcceptResult = {
 };
 
 // From discovery/explore.go
-/**
- * AddOptions carries only the profile and root folder choices an adder needs, without the settings behind them.
- */
+// AddOptions carries only the profile and root folder choices an adder needs, without the settings behind them.
 export type DiscoveryAddOptions = {
     profiles: DiscoveryAddProfile[] | null;
     movieRoots: MoviesRootFolder[] | null;
@@ -200,17 +192,13 @@ export type DiscoveryAddProfile = {
 };
 
 // From discovery/types.go
-/**
- * ApprovalState records the approver's edits so an interrupted approval can resume unchanged.
- */
+// ApprovalState records the approver's edits so an interrupted approval can resume unchanged.
 export type DiscoveryApprovalState = {
     profileId?: string;
     rootId?: string;
     monitored: boolean;
     monitorMode?: string;
-    /**
-     * Manual turns off automatic downloads so a release is chosen by hand; it is kept so a resumed approval stays manual.
-     */
+    // Manual turns off automatic downloads so a release is chosen by hand; it is kept so a resumed approval stays manual.
     manual?: boolean;
 };
 
@@ -221,9 +209,7 @@ export type DiscoveryApproveInput = {
     monitored?: boolean | null;
     monitorMode?: string;
     note?: string;
-    /**
-     * Search is "auto" (the default) to search right away or "manual" to leave the release to the approver.
-     */
+    // Search is "auto" (the default) to search right away or "manual" to leave the release to the approver.
     search?: string;
 };
 
@@ -244,9 +230,7 @@ export type DiscoveryCalendarEntry = {
     episode?: number;
     artist?: string;
     episodeId?: string;
-    /**
-     * AirsAt is an RFC 3339 instant, present only when the air time is known.
-     */
+    // AirsAt is an RFC 3339 instant, present only when the air time is known.
     airsAt?: string;
     error?: string;
 };
@@ -264,9 +248,7 @@ export type DiscoveryCalendarView = {
     sources: DiscoveryCalendarSource[] | null;
     from: string;
     to: string;
-    /**
-     * Truncated reports that the range held more than the entry limit, so later entries were left out.
-     */
+    // Truncated reports that the range held more than the entry limit, so later entries were left out.
     truncated: boolean;
 };
 
@@ -384,16 +366,12 @@ export type DiscoveryExploreCard = {
     progress?: number;
     requestId?: string;
     requestStatus?: "approved" | "approving" | "available" | "cancelled" | "pending" | "rejected";
-    /**
-     * RequestNote is the reason a declined request gave, or why adding an approved one last failed.
-     */
+    // RequestNote is the reason a declined request gave, or why adding an approved one last failed.
     requestNote?: string;
 };
 
 // From discovery/explore.go
-/**
- * ExploreInput adds or requests a title; an add follows the library defaults unless it names a profile, folder, or monitoring.
- */
+// ExploreInput adds or requests a title; an add follows the library defaults unless it names a profile, folder, or monitoring.
 export type DiscoveryExploreInput = {
     mediaType?: "movie" | "tv";
     tmdbId?: number;
@@ -402,9 +380,7 @@ export type DiscoveryExploreInput = {
     rootId?: string;
     monitored?: boolean | null;
     monitorMode?: string;
-    /**
-     * Search is auto, the default, to search right after adding, or manual to leave choosing a release to the caller.
-     */
+    // Search is auto, the default, to search right after adding, or manual to leave choosing a release to the caller.
     search?: string;
 };
 
@@ -416,9 +392,7 @@ export type DiscoveryExploreRow = {
 };
 
 // From discovery/title.go
-/**
- * ExploreSearch is a TMDB title search, marked with library and request state like Explore rows.
- */
+// ExploreSearch is a TMDB title search, marked with library and request state like Explore rows.
 export type DiscoveryExploreSearch = {
     cards: DiscoveryExploreCard[] | null;
 };
@@ -463,16 +437,12 @@ export type DiscoveryMusicRelease = {
     year: number;
     poster: string;
     status: string;
-    /**
-     * Error is already a public reason from the music service and is passed on unchanged.
-     */
+    // Error is already a public reason from the music service and is passed on unchanged.
     error: string;
 };
 
 // From discovery/types.go
-/**
- * Permissions carries the caller's operation rights for one request.
- */
+// Permissions carries the caller's operation rights for one request.
 export type DiscoveryPermissions = {
     approve: boolean;
     requestsWrite: boolean;
@@ -561,10 +531,8 @@ export type DiscoveryTitleVideo = {
 };
 
 // From discovery/title.go
-/**
- * TitleView is what TMDB adds to a title page: artwork, trailers, and people; related titles load separately.
- * Metadata and Card describe the title itself for an Explore title page that has no library entry.
- */
+// TitleView is what TMDB adds to a title page: artwork, trailers, and people; related titles load separately.
+// Metadata and Card describe the title itself for an Explore title page that has no library entry.
 export type DiscoveryTitleView = {
     tmdbId: number;
     metadata: MetadataTitle;
@@ -587,9 +555,7 @@ export type DownloadsEpisode = {
 };
 
 // From downloads/config.go
-/**
- * Indexer is one Newznab indexer; list order is search priority and APIKey is write-only in the API.
- */
+// Indexer is one Newznab indexer; list order is search priority and APIKey is write-only in the API.
 export type DownloadsIndexer = {
     id: string;
     name: string;
@@ -600,9 +566,7 @@ export type DownloadsIndexer = {
 };
 
 // From downloads/indexers.go
-/**
- * IndexerFailure says why one indexer gave a search no results; Until is set while it is skipped.
- */
+// IndexerFailure says why one indexer gave a search no results; Until is set while it is skipped.
 export type DownloadsIndexerFailure = {
     indexer: string;
     error: string;
@@ -610,9 +574,7 @@ export type DownloadsIndexerFailure = {
 };
 
 // From downloads/indexers.go
-/**
- * IndexerStatus is healthy, rate-limited until a time, or failing with the last error and the next retry.
- */
+// IndexerStatus is healthy, rate-limited until a time, or failing with the last error and the next retry.
 export type DownloadsIndexerStatus = {
     state: string;
     until?: string;
@@ -632,9 +594,7 @@ export type DownloadsJob = {
     segmentsDone: number;
     segmentsTotal: number;
     missingSegments: number;
-    /**
-     * BytesPerSecond is the recent network speed while downloading, and zero otherwise.
-     */
+    // BytesPerSecond is the recent network speed while downloading, and zero otherwise.
     bytesPerSecond: number;
     createdAt: string;
     updatedAt: string;
@@ -642,16 +602,12 @@ export type DownloadsJob = {
     error?: string;
     files: DownloadsOutputFile[] | null;
     link?: DownloadsLink;
-    /**
-     * Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
-     */
+    // Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
     replaced?: boolean;
 };
 
 // From downloads/manager.go
-/**
- * Link is the library item a job was grabbed for; Poster is a local artwork URL when one exists.
- */
+// Link is the library item a job was grabbed for; Poster is a local artwork URL when one exists.
 export type DownloadsLink = {
     mediaType: "movie" | "music" | "tv";
     libraryId: string;
@@ -660,9 +616,7 @@ export type DownloadsLink = {
     year?: number;
     poster?: string;
     episodes?: DownloadsEpisode[];
-    /**
-     * Import is pending until the library has taken the finished files, then imported or failed.
-     */
+    // Import is pending until the library has taken the finished files, then imported or failed.
     import: string;
 };
 
@@ -678,29 +632,21 @@ export type DownloadsStorage = DownloadsStorageSettings & {
     directory: string;
     freeBytes: number;
     totalBytes: number;
-    /**
-     * UsedBytes covers Usenet workspaces and torrent data as of the last sweep.
-     */
+    // UsedBytes covers Usenet workspaces and torrent data as of the last sweep.
     usedBytes: number;
-    /**
-     * Hold says how much space is free and needed while downloads wait for it.
-     */
+    // Hold says how much space is free and needed while downloads wait for it.
     hold?: string;
 };
 
 // From downloads/storage.go
-/**
- * StorageSettings controls how long finished workspaces stay and how much space downloads leave free.
- */
+// StorageSettings controls how long finished workspaces stay and how much space downloads leave free.
 export type DownloadsStorageSettings = {
     retentionHours: number;
     reserveBytes: number;
 };
 
 // From events/events.go
-/**
- * TorrentFigures are a torrent's swarm and upload figures; Usenet transfers leave them out.
- */
+// TorrentFigures are a torrent's swarm and upload figures; Usenet transfers leave them out.
 export type EventsTorrentFigures = {
     uploadBytesPerSecond: number;
     uploaded: number;
@@ -710,9 +656,7 @@ export type EventsTorrentFigures = {
 };
 
 // From events/events.go
-/**
- * Transfer is the live state of one Usenet download or torrent; Topic names its queue.
- */
+// Transfer is the live state of one Usenet download or torrent; Topic names its queue.
 export type EventsTransfer = EventsTorrentFigures & {
     topic: string;
     id: string;
@@ -742,9 +686,7 @@ export type IndexerRelease = {
 
 // From library/library.go
 export type LibraryCandidate = {
-    /**
-     * Path is relative to the scan root.
-     */
+    // Path is relative to the scan root.
     path: string;
     size: number;
     title: string;
@@ -778,16 +720,12 @@ export type MetadataTitle = {
     certification: string;
     poster: string;
     plot: string;
-    /**
-     * Ratings lists OMDb's critic scores, such as Rotten Tomatoes and Metacritic, as the source prints them.
-     */
+    // Ratings lists OMDb's critic scores, such as Rotten Tomatoes and Metacritic, as the source prints them.
     ratings?: MetadataRating[];
 };
 
 // From migration/cutover.go
-/**
- * ActiveView is cheap enough for every page load: the hold count and the import to resume, if any.
- */
+// ActiveView is cheap enough for every page load: the hold count and the import to resume, if any.
 export type MigrationActiveView = {
     held: number;
     importing: boolean;
@@ -799,9 +737,7 @@ export type MigrationActiveView = {
 export type MigrationApp = "bazarr" | "jellyfin" | "lidarr" | "nzbget" | "prowlarr" | "radarr" | "sabnzbd" | "sonarr" | "transmission";
 
 // From migration/apply.go
-/**
- * ApplyInput carries the explicit mappings and source selections the wizard collected.
- */
+// ApplyInput carries the explicit mappings and source selections the wizard collected.
 export type MigrationApplyInput = {
     movies: boolean;
     tv: boolean;
@@ -851,9 +787,7 @@ export type MigrationAreaStatus = {
 };
 
 // From migration/secrets.go
-/**
- * Connection describes one source application; credentials stay in memory for the live plan.
- */
+// Connection describes one source application; credentials stay in memory for the live plan.
 export type MigrationConnection = {
     app?: MigrationApp;
     url?: string;
@@ -894,9 +828,7 @@ export type MigrationFinishResult = {
 };
 
 // From migration/plan.go
-/**
- * IndexerPlan is one NZB indexer; every one is imported in priority order.
- */
+// IndexerPlan is one NZB indexer; every one is imported in priority order.
 export type MigrationIndexerPlan = {
     key: string;
     source: MigrationApp;
@@ -926,9 +858,7 @@ export type MigrationJellyfinPlan = {
 export type MigrationMedia = "movies" | "music" | "tv";
 
 // From migration/plan.go
-/**
- * MusicPlanView is the client-facing music plan without the full artist list.
- */
+// MusicPlanView is the client-facing music plan without the full artist list.
 export type MigrationMusicPlanView = {
     roots: MigrationRootPlan[] | null;
     profiles: MigrationMusicProfilePlan[] | null;
@@ -961,17 +891,13 @@ export type MigrationNamingPlan = {
 };
 
 // From migration/cutover.go
-/**
- * PathCheck reports what Constellarr can do with one mapped folder before anything is applied.
- */
+// PathCheck reports what Constellarr can do with one mapped folder before anything is applied.
 export type MigrationPathCheck = {
     path: string;
     visible: boolean;
     readable: boolean;
     writable: boolean;
-    /**
-     * Hardlinks is true when the folder shares a mount with the download folder, and absent when that cannot be told.
-     */
+    // Hardlinks is true when the folder shares a mount with the download folder, and absent when that cannot be told.
     hardlinks?: boolean;
     problem?: string;
 };
@@ -987,9 +913,7 @@ export type MigrationPlanItem = {
 };
 
 // From migration/plan.go
-/**
- * PlanView is the client-facing plan with progress instead of the full catalog lists.
- */
+// PlanView is the client-facing plan with progress instead of the full catalog lists.
 export type MigrationPlanView = {
     id: string;
     status: "applied" | "applying" | "finished" | "partial" | "ready";
@@ -1047,20 +971,14 @@ export type MigrationSourcePlan = {
 };
 
 // From migration/cutover.go
-/**
- * StatusView is the verify step: what the migration holds and whether the library folders stayed clean.
- */
+// StatusView is the verify step: what the migration holds and whether the library folders stayed clean.
 export type MigrationStatusView = {
     held: number;
-    /**
-     * Importing is true while a started import still has items left; Finish waits for it.
-     */
+    // Importing is true while a started import still has items left; Finish waits for it.
     importing: boolean;
     areas: MigrationAreaStatus[] | null;
     duplicates: string[] | null;
-    /**
-     * Unregistered names what the old apps had on disk that Constellarr did not register; Finish leaves it unmonitored.
-     */
+    // Unregistered names what the old apps had on disk that Constellarr did not register; Finish leaves it unmonitored.
     unregistered: string[] | null;
 };
 
@@ -1101,9 +1019,7 @@ export type MigrationSubtitleProfilePlan = {
 };
 
 // From migration/plan.go
-/**
- * SubtitleProviderPlan describes one Bazarr provider account mapped onto a Constellarr provider.
- */
+// SubtitleProviderPlan describes one Bazarr provider account mapped onto a Constellarr provider.
 export type MigrationSubtitleProviderPlan = {
     key: string;
     name: string;
@@ -1170,17 +1086,13 @@ export type MigrationTorrentTransfer = {
     addedAt: string;
     finished: boolean;
     private?: boolean;
-    /**
-     * The torrent's own Transmission seed limits, with unlimited as the largest value; nil follows the session settings.
-     */
+    // The torrent's own Transmission seed limits, with unlimited as the largest value; nil follows the session settings.
     seedRatioLimit?: number;
     seedIdleMinutes?: number;
 };
 
 // From migration/plan.go
-/**
- * TorznabPlan is one Prowlarr torrent indexer that the torrent module can search directly.
- */
+// TorznabPlan is one Prowlarr torrent indexer that the torrent module can search directly.
 export type MigrationTorznabPlan = {
     key: string;
     source: MigrationApp;
@@ -1197,9 +1109,7 @@ export type MigrationUnsupported = {
 };
 
 // From migration/plan.go
-/**
- * UsenetPlan is one news server; every one is imported in priority order, keeping its primary or backup role.
- */
+// UsenetPlan is one news server; every one is imported in priority order, keeping its primary or backup role.
 export type MigrationUsenetPlan = {
     key: string;
     source: MigrationApp;
@@ -1218,9 +1128,7 @@ export type MoviesAddInput = {
     imdbId?: string;
     metadata?: MetadataTitle;
     monitored?: boolean;
-    /**
-     * AutoDownload omitted follows Monitored, which is what monitoring meant before the two were separate.
-     */
+    // AutoDownload omitted follows Monitored, which is what monitoring meant before the two were separate.
     autoDownload?: boolean | null;
     profileId?: string;
     rootId?: string;
@@ -1229,9 +1137,7 @@ export type MoviesAddInput = {
 };
 
 // From movies/automation.go
-/**
- * AutoSearchResult is what an automatic search for one title grabbed, or why it grabbed nothing.
- */
+// AutoSearchResult is what an automatic search for one title grabbed, or why it grabbed nothing.
 export type MoviesAutoSearchResult = {
     grabbed: number;
     jobs: DownloadsJob[] | null;
@@ -1319,25 +1225,19 @@ export type MoviesImportInput = {
 };
 
 // From movies/jellyfin_home.go
-/**
- * JellyfinItem is one card of a person's Continue watching or Next up row; the API fills the library fields.
- */
+// JellyfinItem is one card of a person's Continue watching or Next up row; the API fills the library fields.
 export type MoviesJellyfinItem = {
     id: string;
     mediaType: string;
     title: string;
     episodeTitle?: string;
-    /**
-     * Season and Episode are absent when Jellyfin has no numbering; season 0 holds specials.
-     */
+    // Season and Episode are absent when Jellyfin has no numbering; season 0 holds specials.
     season?: number;
     episode?: number;
     year?: number;
     progress?: number;
     minutesLeft?: number;
-    /**
-     * Image and URL use the public Jellyfin address and stay empty without one.
-     */
+    // Image and URL use the public Jellyfin address and stay empty without one.
     image: string;
     url: string;
     libraryId?: string;
@@ -1365,23 +1265,17 @@ export type MoviesMovie = {
     updatedAt: string;
     lastSearchAt: string | null;
     error: string;
-    /**
-     * JobID names the download behind a running, paused, or failed state, for queue actions.
-     */
+    // JobID names the download behind a running, paused, or failed state, for queue actions.
     jobId?: string;
     jobProtocol?: string;
-    /**
-     * Progress is the running transfer's completed percentage, absent while queued or processing.
-     */
+    // Progress is the running transfer's completed percentage, absent while queued or processing.
     progress?: number;
 };
 
 // From movies/service_types.go
 export type MoviesRelease = IndexerRelease & {
     decision: QualityDecision;
-    /**
-     * Overridable is false when Grab refuses the release even with override.
-     */
+    // Overridable is false when Grab refuses the release even with override.
     overridable: boolean;
 };
 
@@ -1417,9 +1311,7 @@ export type MoviesTestResult = {
 };
 
 // From movies/types.go
-/**
- * UpdateInput takes a whole movie; an omitted autoDownload keeps the saved choice for clients that predate it.
- */
+// UpdateInput takes a whole movie; an omitted autoDownload keeps the saved choice for clients that predate it.
 export type MoviesUpdateInput = Omit<MoviesMovie, "autoDownload"> & {
     autoDownload?: boolean | null;
 };
@@ -1440,9 +1332,7 @@ export type MoviesWatchlist = {
 };
 
 // From movies/types.go
-/**
- * WatchlistInput lets a client that predates autoDownload omit it, keeping Monitor's old meaning of downloading.
- */
+// WatchlistInput lets a client that predates autoDownload omit it, keeping Monitor's old meaning of downloading.
 export type MoviesWatchlistInput = Omit<MoviesWatchlist, "autoDownload"> & {
     autoDownload?: boolean | null;
 };
@@ -1547,9 +1437,7 @@ export type MusicArtistResult = {
 };
 
 // From music/automation.go
-/**
- * AutomaticResult is the release an automatic album search grabbed, or why it grabbed none.
- */
+// AutomaticResult is the release an automatic album search grabbed, or why it grabbed none.
 export type MusicAutomaticResult = {
     grabbed: MusicRelease | null;
     job?: DownloadsJob;
@@ -1568,9 +1456,7 @@ export type MusicCalendarEntry = {
     type: string;
     status: string;
     error?: string;
-    /**
-     * Cover is the album cover route, empty when the album has neither a cover file nor a MusicBrainz ID to fetch one.
-     */
+    // Cover is the album cover route, empty when the album has neither a cover file nor a MusicBrainz ID to fetch one.
     cover?: string;
 };
 
@@ -1605,9 +1491,7 @@ export type MusicConfig = {
     retryFailed: boolean;
     qualityProfiles: MusicQualityProfile[] | null;
     defaultProfileId: string;
-    /**
-     * Computed fields describe the running environment; they are not stored.
-     */
+    // Computed fields describe the running environment; they are not stored.
     musicBrainzReady: boolean;
     ffprobeAvailable: boolean;
 };
@@ -1630,9 +1514,7 @@ export type MusicDecision = {
     allowed: boolean;
     upgrade: boolean;
     reasons: string[] | null;
-    /**
-     * Overridable is false when Grab refuses the release even with override.
-     */
+    // Overridable is false when Grab refuses the release even with override.
     overridable: boolean;
 };
 
@@ -1684,9 +1566,7 @@ export type MusicMonitorInput = {
 };
 
 // From music/types.go
-/**
- * QualityProfile lists formats in preference order; the first format is the cutoff origin.
- */
+// QualityProfile lists formats in preference order; the first format is the cutoff origin.
 export type MusicQualityProfile = {
     id: string;
     name: string;
@@ -1891,9 +1771,7 @@ export type OperationsBackupsSummaryView = {
 };
 
 // From operations/operations.go
-/**
- * Connection is the last outcome of calls to one external service since the server started.
- */
+// Connection is the last outcome of calls to one external service since the server started.
 export type OperationsConnection = {
     kind: string;
     name: string;
@@ -1932,9 +1810,7 @@ export type OperationsFailuresView = {
 };
 
 // From operations/api.go
-/**
- * healthView is one overall state, healthy, degraded or failing, with the reasons for it.
- */
+// healthView is one overall state, healthy, degraded or failing, with the reasons for it.
 export type OperationsHealthView = {
     state: string;
     reasons: string[] | null;
@@ -1970,9 +1846,7 @@ export type OperationsLibraryView = {
 };
 
 // From operations/monitor.go
-/**
- * PathStorage is the space on the filesystem holding one folder Constellarr writes to.
- */
+// PathStorage is the space on the filesystem holding one folder Constellarr writes to.
 export type OperationsPathStorage = {
     label: string;
     path: string;
@@ -1984,9 +1858,7 @@ export type OperationsPathStorage = {
 };
 
 // From operations/operations.go
-/**
- * ProviderState is a provider whose last call failed; it stays listed until a call to it succeeds.
- */
+// ProviderState is a provider whose last call failed; it stays listed until a call to it succeeds.
 export type OperationsProviderState = {
     name: string;
     message: string;
@@ -1994,9 +1866,7 @@ export type OperationsProviderState = {
 };
 
 // From operations/updates.go
-/**
- * Release is one published GitHub release.
- */
+// Release is one published GitHub release.
 export type OperationsRelease = {
     version: string;
     name: string;
@@ -2152,9 +2022,7 @@ export type QualityRule = {
 };
 
 // From subtitles/types.go
-/**
- * AIConfig holds the translation switch and budgets; the endpoint fields come from the shared AI provider and are never stored.
- */
+// AIConfig holds the translation switch and budgets; the endpoint fields come from the shared AI provider and are never stored.
 export type SubtitlesAIConfig = {
     enabled: boolean;
     baseURL?: string;
@@ -2170,9 +2038,7 @@ export type SubtitlesAIConfig = {
 };
 
 // From subtitles/types.go
-/**
- * Assignment binds a language profile and monitoring flag to one video.
- */
+// Assignment binds a language profile and monitoring flag to one video.
 export type SubtitlesAssignment = {
     kind: string;
     videoId: string;
@@ -2181,9 +2047,7 @@ export type SubtitlesAssignment = {
 };
 
 // From subtitles/types.go
-/**
- * Config is the persisted subtitle service configuration.
- */
+// Config is the persisted subtitle service configuration.
 export type SubtitlesConfig = {
     enabled: boolean;
     autoSearch: boolean;
@@ -2200,9 +2064,7 @@ export type SubtitlesConfig = {
 };
 
 // From subtitles/types.go
-/**
- * DownloadRequest asks to download one provider result.
- */
+// DownloadRequest asks to download one provider result.
 export type SubtitlesDownloadRequest = {
     providerId?: string;
     fileId?: string;
@@ -2213,9 +2075,7 @@ export type SubtitlesDownloadRequest = {
 };
 
 // From subtitles/types.go
-/**
- * ExtractRequest describes embedded stream extraction; Forced and HI override the stream tags.
- */
+// ExtractRequest describes embedded stream extraction; Forced and HI override the stream tags.
 export type SubtitlesExtractRequest = {
     streamIndex?: number;
     language?: string;
@@ -2225,9 +2085,7 @@ export type SubtitlesExtractRequest = {
 };
 
 // From subtitles/types.go
-/**
- * HistoryEntry is one durable subtitle action record.
- */
+// HistoryEntry is one durable subtitle action record.
 export type SubtitlesHistoryEntry = {
     id: number;
     kind: string;
@@ -2239,9 +2097,7 @@ export type SubtitlesHistoryEntry = {
 };
 
 // From subtitles/types.go
-/**
- * Job is a durable background operation.
- */
+// Job is a durable background operation.
 export type SubtitlesJob = {
     id: string;
     kind: string;
@@ -2257,25 +2113,17 @@ export type SubtitlesJob = {
 };
 
 // From subtitles/types.go
-/**
- * LanguagePreference describes one wanted language variant of a video.
- */
+// LanguagePreference describes one wanted language variant of a video.
 export type SubtitlesLanguagePreference = {
     code: string;
-    /**
-     * Forced also wants a forced-only (foreign parts) sidecar.
-     */
+    // Forced also wants a forced-only (foreign parts) sidecar.
     forced: boolean;
-    /**
-     * HI requires a hearing-impaired sidecar instead of the plain variant.
-     */
+    // HI requires a hearing-impaired sidecar instead of the plain variant.
     hi: boolean;
 };
 
 // From subtitles/types.go
-/**
- * LibraryItem is one catalog video with its subtitle state.
- */
+// LibraryItem is one catalog video with its subtitle state.
 export type SubtitlesLibraryItem = {
     video: SubtitlesVideo;
     sidecars: SubtitlesSidecar[] | null;
@@ -2287,9 +2135,7 @@ export type SubtitlesLibraryItem = {
 };
 
 // From subtitles/types.go
-/**
- * Output is a proposed subtitle awaiting review and application.
- */
+// Output is a proposed subtitle awaiting review and application.
 export type SubtitlesOutput = {
     id: string;
     jobId: string;
@@ -2309,23 +2155,17 @@ export type SubtitlesOutput = {
 };
 
 // From subtitles/types.go
-/**
- * Profile is a reusable set of desired subtitle languages with a cutoff.
- */
+// Profile is a reusable set of desired subtitle languages with a cutoff.
 export type SubtitlesProfile = {
     id: string;
     name: string;
     languages: SubtitlesLanguagePreference[] | null;
-    /**
-     * Cutoff stops automatic searching once this many languages are satisfied; zero means all.
-     */
+    // Cutoff stops automatic searching once this many languages are satisfied; zero means all.
     cutoff: number;
 };
 
 // From subtitles/types.go
-/**
- * Provider is one subtitle provider account. Password and APIKey are write-only.
- */
+// Provider is one subtitle provider account. Password and APIKey are write-only.
 export type SubtitlesProvider = {
     id: string;
     name: string;
@@ -2335,17 +2175,13 @@ export type SubtitlesProvider = {
     password?: string;
     apiKey?: string;
     enabled: boolean;
-    /**
-     * PasswordSet and APIKeySet are computed for responses and ignored on save.
-     */
+    // PasswordSet and APIKeySet are computed for responses and ignored on save.
     passwordSet?: boolean;
     apiKeySet?: boolean;
 };
 
 // From subtitles/types.go
-/**
- * ProviderStatus reports provider health without exposing credentials.
- */
+// ProviderStatus reports provider health without exposing credentials.
 export type SubtitlesProviderStatus = {
     providerId: string;
     name: string;
@@ -2358,9 +2194,7 @@ export type SubtitlesProviderStatus = {
 };
 
 // From subtitles/types.go
-/**
- * ProviderTest is the result of a provider connectivity check.
- */
+// ProviderTest is the result of a provider connectivity check.
 export type SubtitlesProviderTest = {
     providerId: string;
     name: string;
@@ -2370,9 +2204,7 @@ export type SubtitlesProviderTest = {
 };
 
 // From subtitles/types.go
-/**
- * Result is one provider search result.
- */
+// Result is one provider search result.
 export type SubtitlesResult = {
     providerId: string;
     providerName: string;
@@ -2392,18 +2224,14 @@ export type SubtitlesResult = {
 };
 
 // From subtitles/types.go
-/**
- * SearchOutcome is a provider search with per-provider warnings.
- */
+// SearchOutcome is a provider search with per-provider warnings.
 export type SubtitlesSearchOutcome = {
     results: SubtitlesResult[] | null;
     warnings: string[] | null;
 };
 
 // From subtitles/types.go
-/**
- * Sidecar is one subtitle file stored next to a catalog video.
- */
+// Sidecar is one subtitle file stored next to a catalog video.
 export type SubtitlesSidecar = {
     kind: string;
     videoId: string;
@@ -2418,9 +2246,7 @@ export type SubtitlesSidecar = {
 };
 
 // From subtitles/types.go
-/**
- * Stream describes one embedded media stream for the UI.
- */
+// Stream describes one embedded media stream for the UI.
 export type SubtitlesStream = {
     index: number;
     type: string;
@@ -2434,9 +2260,7 @@ export type SubtitlesStream = {
 };
 
 // From subtitles/types.go
-/**
- * SyncConfig bounds helper execution and alignment quality.
- */
+// SyncConfig bounds helper execution and alignment quality.
 export type SubtitlesSyncConfig = {
     helperPath: string;
     ffmpegPath: string;
@@ -2451,9 +2275,7 @@ export type SubtitlesSyncConfig = {
 };
 
 // From subtitles/types.go
-/**
- * SyncRequest describes an offset, frame-rate, audio, or reference synchronization.
- */
+// SyncRequest describes an offset, frame-rate, audio, or reference synchronization.
 export type SubtitlesSyncRequest = {
     path?: string;
     mode?: string;
@@ -2461,9 +2283,7 @@ export type SubtitlesSyncRequest = {
     fpsFrom?: number;
     fpsTo?: number;
     referencePath?: string;
-    /**
-     * AudioStream is an embedded stream index; nil and negative values mean automatic.
-     */
+    // AudioStream is an embedded stream index; nil and negative values mean automatic.
     audioStream?: number | null;
     maxOffsetSeconds?: number;
     minScore?: number;
@@ -2474,9 +2294,7 @@ export type SubtitlesSyncRequest = {
 };
 
 // From subtitles/types.go
-/**
- * SyncResult reports the applied alignment.
- */
+// SyncResult reports the applied alignment.
 export type SubtitlesSyncResult = {
     mode: string;
     offsetSeconds: number;
@@ -2489,9 +2307,7 @@ export type SubtitlesSyncResult = {
 };
 
 // From subtitles/types.go
-/**
- * TranslateRequest describes an AI translation of one sidecar.
- */
+// TranslateRequest describes an AI translation of one sidecar.
 export type SubtitlesTranslateRequest = {
     path?: string;
     language?: string;
@@ -2500,9 +2316,7 @@ export type SubtitlesTranslateRequest = {
 };
 
 // From subtitles/types.go
-/**
- * TranslateResult reports a finished translation.
- */
+// TranslateResult reports a finished translation.
 export type SubtitlesTranslateResult = {
     outputId: string;
     cues: number;
@@ -2514,9 +2328,7 @@ export type SubtitlesTranslateResult = {
 };
 
 // From subtitles/types.go
-/**
- * Video is a catalog-owned video file resolved through the movie or TV services.
- */
+// Video is a catalog-owned video file resolved through the movie or TV services.
 export type SubtitlesVideo = {
     kind: string;
     id: string;
@@ -2533,9 +2345,7 @@ export type SubtitlesVideo = {
 };
 
 // From subtitles/service.go
-/**
- * VideoDetail is one video with its subtitle state and recent history.
- */
+// VideoDetail is one video with its subtitle state and recent history.
 export type SubtitlesVideoDetail = {
     video: SubtitlesVideo;
     sidecars: SubtitlesSidecar[] | null;
@@ -2547,9 +2357,7 @@ export type SubtitlesVideoDetail = {
 };
 
 // From subtitles/types.go
-/**
- * Wanted is the search state of one wanted language variant.
- */
+// Wanted is the search state of one wanted language variant.
 export type SubtitlesWanted = {
     kind: string;
     videoId: string;
@@ -2624,9 +2432,7 @@ export type TorrentsJob = {
     seedRatioLimit: number;
     seedTimeLimitMinutes: number;
     seedRule: "both" | "either";
-    /**
-     * Where each limit comes from: torrent, source or default.
-     */
+    // Where each limit comes from: torrent, source or default.
     seedRatioFrom: string;
     seedTimeFrom: string;
     seedingElapsedSeconds: number;
@@ -2636,9 +2442,7 @@ export type TorrentsJob = {
     error?: string;
     files: TorrentsFile[] | null;
     processing?: TorrentsProcessing;
-    /**
-     * Link is the library item the job was grabbed for; nil for a torrent added by hand.
-     */
+    // Link is the library item the job was grabbed for; nil for a torrent added by hand.
     link?: DownloadsLink;
 };
 
@@ -2671,9 +2475,7 @@ export type TorrentsPrivateEntry = {
 };
 
 // From torrents/processing.go
-/**
- * Processing reports archive extraction state for a completed torrent.
- */
+// Processing reports archive extraction state for a completed torrent.
 export type TorrentsProcessing = {
     state: "pending" | "running" | "completed" | "failed" | "skipped";
     error?: string;
@@ -2749,9 +2551,7 @@ export type TorrentsSource = {
     enabled: boolean;
     apiKeyConfigured: boolean;
     caps?: string[];
-    /**
-     * Seed limit overrides for torrents from this source; nil follows the defaults.
-     */
+    // Seed limit overrides for torrents from this source; nil follows the defaults.
     seedRatioLimit: number | null;
     seedTimeLimitMinutes: number | null;
     minSeeders: number;
@@ -2792,9 +2592,7 @@ export type TransferpolicyConfig = {
 };
 
 // From transferpolicy/policy.go
-/**
- * Effective is the resolved policy at an instant; a zero LimitBytesPerSecond means unlimited and a paused policy holds transfers.
- */
+// Effective is the resolved policy at an instant; a zero LimitBytesPerSecond means unlimited and a paused policy holds transfers.
 export type TransferpolicyEffective = {
     paused: boolean;
     reason: string;
@@ -2804,9 +2602,7 @@ export type TransferpolicyEffective = {
 };
 
 // From transferpolicy/policy.go
-/**
- * Limit caps transfer speed; kbps is KiB/s and percent is of the entered connection speed.
- */
+// Limit caps transfer speed; kbps is KiB/s and percent is of the entered connection speed.
 export type TransferpolicyLimit = {
     mode: "kbps" | "percent" | "unlimited";
     value: number;
@@ -2835,9 +2631,7 @@ export type TvAddInput = {
     metadata?: MetadataTitle;
     monitored?: boolean;
     monitorMode?: string;
-    /**
-     * AutoDownload omitted downloads automatically, as series always did before the choice existed.
-     */
+    // AutoDownload omitted downloads automatically, as series always did before the choice existed.
     autoDownload?: boolean | null;
     profileId?: string;
     rootId?: string;
@@ -2956,9 +2750,7 @@ export type TvSeries = {
     metadata: MetadataTitle;
     monitored: boolean;
     monitorMode: string;
-    /**
-     * AutoDownload lets automation search and grab monitored episodes; reads always set it, and an omitted value keeps the saved choice.
-     */
+    // AutoDownload lets automation search and grab monitored episodes; reads always set it, and an omitted value keeps the saved choice.
     autoDownload: boolean | null;
     profileId: string;
     rootId: string;
@@ -2972,9 +2764,7 @@ export type TvSeries = {
     downloaded: number;
     total: number;
     wanted: number;
-    /**
-     * Missing counts aired regular-season episodes without a usable file, monitored or not.
-     */
+    // Missing counts aired regular-season episodes without a usable file, monitored or not.
     missing: number;
 };
 
@@ -2985,9 +2775,7 @@ export type TvTarget = {
 };
 
 // From usenet/usenet.go
-/**
- * Server is one news server account. Backup accounts get no connections of their own and only serve articles the primaries lack.
- */
+// Server is one news server account. Backup accounts get no connections of their own and only serve articles the primaries lack.
 export type UsenetServer = {
     id: string;
     name: string;
@@ -3000,4 +2788,3 @@ export type UsenetServer = {
     backup: boolean;
     enabled: boolean;
 };
-
