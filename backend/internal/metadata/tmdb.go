@@ -98,16 +98,17 @@ type TMDBImage struct {
 // TMDBDetails is a movie or series with the appended trailers, credits, artwork, and related titles.
 type TMDBDetails struct {
 	TMDBTitle
-	IMDbID         string      `json:"imdb_id"`
-	Tagline        string      `json:"tagline"`
-	Runtime        int         `json:"runtime"`
-	EpisodeRunTime []int       `json:"episode_run_time"`
-	Seasons        int         `json:"number_of_seasons"`
-	CreatedBy      []TMDBNamed `json:"created_by"`
-	Genres         []TMDBNamed `json:"genres"`
-	Companies      []TMDBNamed `json:"production_companies"`
-	Networks       []TMDBNamed `json:"networks"`
-	Collection     *TMDBNamed  `json:"belongs_to_collection"`
+	IMDbID         string       `json:"imdb_id"`
+	Tagline        string       `json:"tagline"`
+	Runtime        int          `json:"runtime"`
+	EpisodeRunTime []int        `json:"episode_run_time"`
+	Seasons        int          `json:"number_of_seasons"`
+	SeasonList     []TMDBSeason `json:"seasons"`
+	CreatedBy      []TMDBNamed  `json:"created_by"`
+	Genres         []TMDBNamed  `json:"genres"`
+	Companies      []TMDBNamed  `json:"production_companies"`
+	Networks       []TMDBNamed  `json:"networks"`
+	Collection     *TMDBNamed   `json:"belongs_to_collection"`
 	ExternalIDs    struct {
 		IMDbID string `json:"imdb_id"`
 	} `json:"external_ids"`
@@ -236,6 +237,14 @@ func (c *TMDB) details(ctx context.Context, op, mediaType string, id int, query 
 		details.IMDbID = ""
 	}
 	return details, nil
+}
+
+// TMDBSeason is one season of a series as TMDB lists it, specials included as season 0.
+type TMDBSeason struct {
+	Number   int    `json:"season_number"`
+	Name     string `json:"name"`
+	Episodes int    `json:"episode_count"`
+	AirDate  string `json:"air_date"`
 }
 
 // Find maps an IMDb ID to its TMDB movie or series.

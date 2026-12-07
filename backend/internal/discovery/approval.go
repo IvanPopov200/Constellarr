@@ -53,6 +53,13 @@ func (s *Service) Approve(ctx context.Context, actor, id string, input ApproveIn
 	if err != nil {
 		return Request{}, err
 	}
+	switch input.Search {
+	case "", "auto":
+	case "manual":
+		state.Manual = true
+	default:
+		return Request{}, fmt.Errorf("%w: search must be auto or manual", ErrInvalid)
+	}
 	if err := s.validateEdits(ctx, request.MediaType, state); err != nil {
 		return Request{}, err
 	}
@@ -235,7 +242,9 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 	}
 	s.notify(ctx, updated)
 	// Queue the owning module's monitor/search pass; automation already polls, this shortens the wait.
-	s.queueSearch(current.MediaType, libraryID)
+	if !state.Manual {
+		s.queueSearch(current.MediaType, libraryID)
+	}
 	if refreshed, err := s.refreshDelivery(ctx, id); err == nil {
 		return refreshed, nil
 	}
@@ -285,7 +294,7 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 				IMDbID: request.ProviderID, Title: request.Title, Year: request.Year,
 				Type: "series", Poster: request.Poster,
 			},
-			Monitored: state.Monitored, MonitorMode: mode, AutoDownload: &automatic,
+			Monitored: state.Monitored, MonitorMode: mode, AutoDownload: &automatic, MonitoredSeasons: request.Seasons,
 			ProfileID: state.ProfileID, RootID: state.RootID,
 		})
 		if err != nil {
@@ -295,11 +304,17 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 			return series.ID, nil
 		}
 		edit := tv.Series{Monitored: series.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID, Tags: series.Tags}
-		if state.Monitored {
+		// Requested seasons are monitored on their own so the rest of a series already in the library keeps its monitoring.
+		if state.Monitored && len(request.Seasons) == 0 {
 			edit.MonitorMode = mode
 		}
 		if _, err := s.tv.Update(ctx, series.ID, edit); err != nil {
 			return "", err
+		}
+		if state.Monitored && len(request.Seasons) > 0 {
+			if _, err := s.tv.MonitorSeasons(ctx, series.ID, request.Seasons, mode); err != nil {
+				return "", err
+			}
 		}
 		return series.ID, nil
 	case MediaMusic:
@@ -322,6 +337,69 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		return request.ProviderID, nil
 	}
 	return "", fmt.Errorf("%w: unknown media type", ErrInvalid)
+}
+
+// fulfilRequests approves everyone's pending requests for media that was just put in the library, crediting whoever added it.
+func (s *Service) fulfilRequests(ctx context.Context, actor, mediaType, providerID, libraryID string) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM discovery_requests WHERE media_type = ?1 AND provider_id = ?2 AND status = 'pending'`, mediaType, providerID)
+	if err != nil {
+		slog.Warn("discovery requests for an added title could not be read", "error", err)
+		return
+	}
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if err := s.fulfilRequest(ctx, actor, id, libraryID); err != nil {
+			slog.Warn("discovery request for an added title stays open", "request", id, "error", err)
+		}
+	}
+}
+
+func (s *Service) fulfilRequest(ctx context.Context, actor, id, libraryID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	request, err := s.lockRequest(ctx, tx, id)
+	if err != nil || request.Status != StatusPending {
+		return err
+	}
+	const note = "Added to the library"
+	if err := s.setDecision(ctx, tx, id, StatusApproved, actor, note, libraryID, Delivery{Phase: PhaseSearching}); err != nil {
+		return err
+	}
+	if err := s.addEvent(ctx, tx, id, actor, "approved", StatusPending, StatusApproved, note); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	updated, err := s.refreshDelivery(ctx, id)
+	if err != nil {
+		return err
+	}
+	s.notify(ctx, updated)
+	return nil
+}
+
+// addedSince finds a monitored library entry added after the request, as when an adder used the library's own add dialog.
+func (s *Service) addedSince(ctx context.Context, request Request) (string, bool) {
+	switch request.MediaType {
+	case MediaMovie:
+		movie, err := s.movies.Store.FindIMDb(ctx, request.ProviderID)
+		return movie.ID, err == nil && movie.Monitored && movie.AddedAt.After(request.CreatedAt)
+	case MediaTV:
+		series, err := s.tv.Store.FindIMDb(ctx, request.ProviderID)
+		return series.ID, err == nil && series.Monitored && series.AddedAt.After(request.CreatedAt)
+	}
+	return "", false
 }
 
 func (s *Service) recordApprovalFailure(ctx context.Context, request Request, detail string) {

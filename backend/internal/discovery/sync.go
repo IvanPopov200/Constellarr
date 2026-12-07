@@ -90,6 +90,19 @@ func (s *Service) Sync(ctx context.Context) (SyncResult, error) {
 		}
 		result.Approved++
 	}
+	pending, err := s.pendingRequests(ctx, trackedBatchSize)
+	if err != nil {
+		return result, err
+	}
+	for _, request := range pending {
+		if libraryID, ok := s.addedSince(ctx, request); ok && ctx.Err() == nil {
+			if err := s.fulfilRequest(ctx, "", request.ID, libraryID); err != nil {
+				result.Failed++
+				continue
+			}
+			result.Approved++
+		}
+	}
 	tracked, err := s.trackedRequests(ctx, trackedBatchSize)
 	if err != nil {
 		return result, err
@@ -285,7 +298,7 @@ func (s *Service) movieProgress(ctx context.Context, movieID string) (string, *f
 }
 
 func (s *Service) tvDelivery(ctx context.Context, request Request) (Delivery, bool, error) {
-	series, err := s.tv.Get(ctx, request.LibraryID)
+	series, err := s.tv.GetSeasons(ctx, request.LibraryID, request.Seasons)
 	if err != nil {
 		if errors.Is(err, tv.ErrNotFound) {
 			return Delivery{Phase: PhaseRemoved, Message: "The library item was removed"}, false, nil

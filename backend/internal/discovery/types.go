@@ -73,15 +73,17 @@ type Options struct {
 }
 
 type Request struct {
-	ID            string     `json:"id"`
-	UserID        string     `json:"userId"`
-	UserName      string     `json:"userName"`
-	MediaType     string     `json:"mediaType"`
-	Provider      string     `json:"provider"`
-	ProviderID    string     `json:"providerId"`
-	Title         string     `json:"title"`
-	Year          int        `json:"year"`
-	Poster        string     `json:"poster"`
+	ID         string `json:"id"`
+	UserID     string `json:"userId"`
+	UserName   string `json:"userName"`
+	MediaType  string `json:"mediaType"`
+	Provider   string `json:"provider"`
+	ProviderID string `json:"providerId"`
+	Title      string `json:"title"`
+	Year       int    `json:"year"`
+	Poster     string `json:"poster"`
+	// Seasons names the requested seasons of a series; empty asks for the whole series.
+	Seasons       []int      `json:"seasons"`
 	Status        string     `json:"status"`
 	Message       string     `json:"message"`
 	DecisionNote  string     `json:"decisionNote"`
@@ -112,8 +114,8 @@ type ApprovalState struct {
 	RootID      string `json:"rootId,omitempty"`
 	Monitored   bool   `json:"monitored"`
 	MonitorMode string `json:"monitorMode,omitempty"`
-	// Manual turns off automatic downloads so a release is chosen by hand.
-	Manual bool `json:"-"`
+	// Manual turns off automatic downloads so a release is chosen by hand; it is kept so a resumed approval stays manual.
+	Manual bool `json:"manual,omitempty"`
 	// Direct adds leave an existing library entry as it is; approvals apply the approver's choices to it.
 	Direct bool `json:"-"`
 }
@@ -147,6 +149,7 @@ type CreateInput struct {
 	Year       int    `json:"year"`
 	Poster     string `json:"poster"`
 	Message    string `json:"message"`
+	Seasons    []int  `json:"seasons"`
 }
 
 type ApproveInput struct {
@@ -155,6 +158,8 @@ type ApproveInput struct {
 	Monitored   *bool  `json:"monitored"`
 	MonitorMode string `json:"monitorMode"`
 	Note        string `json:"note"`
+	// Search is "auto" (the default) to search right away or "manual" to leave the release to the approver.
+	Search string `json:"search"`
 }
 
 type RejectInput struct {
