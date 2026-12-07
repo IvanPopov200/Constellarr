@@ -11,6 +11,9 @@ defaults:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
@@ -27,12 +30,16 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          # A re-run tests and attaches the image the version tag already names instead of replacing it.
-          if digest=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --format '{{json .Manifest}}' | jq -er .digest); then
+          # A re-run tests and attaches the image the version tag already names; only a tag the registry reports missing is built.
+          if found=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --format '{{json .Manifest}}' 2>&1); then
+            digest=$(jq -er .digest <<< "$found")
             echo "Reusing $image:$GITHUB_REF_NAME ($digest)."
-          else
+          elif grep -q ': not found$' <<< "$found"; then
             docker buildx build --platform linux/amd64,linux/arm64 --build-arg OMDB_PROXY_URL --build-arg INSTALL=docker --build-arg VERSION="$GITHUB_REF_NAME" --build-arg COMMIT="$GITHUB_SHA" --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --label "org.opencontainers.image.source=$source" --label "org.opencontainers.image.revision=$GITHUB_SHA" --annotation "index:org.opencontainers.image.source=$source" --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" --metadata-file "$RUNNER_TEMP/build.json" .
             digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")
+          else
+            echo "$found" >&2
+            exit 1
           fi
           mkdir -p "$RUNNER_TEMP/release"
           sed "s|^    build: [.]$|    image: $image:\${CONSTELLARR_VERSION:-$GITHUB_REF_NAME}|" compose.yaml > "$RUNNER_TEMP/release/compose.yaml"
@@ -68,7 +75,16 @@ jobs:
           file --mime-type -b "$RUNNER_TEMP/poster" | grep -Eq '^image/(jpeg|png|webp)$'
 
       - name: Tag the tested image with its version
-        run: docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" "$IMAGE@$DIGEST"
+        run: |
+          # The tag is written only while it is still missing, so it never moves to another image.
+          if found=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" --format '{{json .Manifest}}' 2>&1); then
+            [ "$(jq -r .digest <<< "$found")" = "$DIGEST" ] || { echo "::error::$IMAGE:$GITHUB_REF_NAME already names another image."; exit 1; }
+          elif grep -q ': not found$' <<< "$found"; then
+            docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" "$IMAGE@$DIGEST"
+          else
+            echo "$found" >&2
+            exit 1
+          fi
 
       - name: Attach installable files to the release draft
         env:
@@ -92,11 +108,10 @@ jobs:
           docker compose up -d --wait
           ```
 
-          Update an existing Docker install from the directory that holds its `compose.yaml`:
+          Update an existing Docker install: in the directory that holds its `compose.yaml`, set `CONSTELLARR_VERSION=@VERSION@` in `.env` (add the line if it isn't there), then run
 
           ```sh
-          (umask 077; { grep -v '^CONSTELLARR_VERSION=' .env 2>/dev/null; echo CONSTELLARR_VERSION=@VERSION@; } > .env.new) &&
-            mv .env.new .env && docker compose pull && docker compose up -d --wait
+          docker compose pull && docker compose up -d --wait
           ```
 
           Installs whose `compose.yaml` still names a locally loaded `constellarr:<version>` image switch to the attached `compose.yaml` once, as described in the README.

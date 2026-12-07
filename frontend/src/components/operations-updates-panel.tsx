@@ -16,11 +16,16 @@ const channels: { value: UpdateChannel; label: string }[] = [
   { value: 'nightly', label: 'Nightly' },
 ]
 
-// Same as the README: pins the release in a still-private .env, then pulls and restarts only if every step succeeded.
-const dockerCommands = (version: string) =>
-  `(umask 077; { grep -v '^CONSTELLARR_VERSION=' .env 2>/dev/null; echo CONSTELLARR_VERSION=${version}; } > .env.new) &&\n  mv .env.new .env && docker compose pull && docker compose up -d --wait`
-
 const linkClass = 'inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline'
+
+function CopyBlock({ value, label }: { value: string; label: string }) {
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-border bg-card p-3">
+      <pre className="figures min-w-0 flex-1 overflow-x-auto text-xs text-foreground">{value}</pre>
+      <CopyButton value={value} label={label} />
+    </div>
+  )
+}
 
 function ReleaseLink({ release, children }: { release: Release; children: React.ReactNode }) {
   return (
@@ -53,7 +58,7 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
       <SectionHeader title="How to update" description="Docker installations update by pulling the published image on the server." />
       {updates.manualSteps?.map((release) => (
         <Callout key={release.version} tone="warning" title={`${release.version} needs a manual step`}>
-          Follow the steps in <ReleaseLink release={release}>its release notes</ReleaseLink> before running the commands below.
+          Follow the steps in <ReleaseLink release={release}>its release notes</ReleaseLink> before updating.
         </Callout>
       ))}
       <ol className="list-decimal space-y-4 pl-5 text-[13px] marker:text-muted-foreground">
@@ -74,14 +79,14 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
           )}
         </li>
         <li className="space-y-2">
-          <p>In the folder that holds your <code>compose.yaml</code>, run:</p>
-          <div className="flex items-start gap-2 rounded-xl border border-border bg-card p-3">
-            <pre className="figures min-w-0 flex-1 overflow-x-auto text-xs text-foreground">{dockerCommands(latest.version)}</pre>
-            <CopyButton value={dockerCommands(latest.version)} label="Copy commands" />
-          </div>
-          <p className="text-muted-foreground">
-            These commands pin <code>CONSTELLARR_VERSION</code> in <code>.env</code> to {latest.version}.
+          <p>
+            In the <code>.env</code> next to your <code>compose.yaml</code>, set this line (add it if it isn’t there):
           </p>
+          <CopyBlock value={`CONSTELLARR_VERSION=${latest.version}`} label="Copy line" />
+        </li>
+        <li className="space-y-2">
+          <p>In the same folder, run:</p>
+          <CopyBlock value="docker compose pull && docker compose up -d --wait" label="Copy command" />
         </li>
       </ol>
     </section>

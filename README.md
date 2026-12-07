@@ -365,18 +365,18 @@ docker compose up -d --wait
 A release's `compose.yaml` runs that release; `CONSTELLARR_VERSION` in `.env`
 selects another. The other settings in `.env.example` apply as well.
 
-To update, create a backup in **Settings → Backups**, then pin the new version in
-`.env` and pull it, next to `compose.yaml`:
+To update, create a backup in **Settings → Backups**, then set the new version in
+the `.env` next to `compose.yaml`, for example `CONSTELLARR_VERSION=v0.2.0` (add the
+line if it isn't there), and run:
 
 ```sh
-(umask 077; { grep -v '^CONSTELLARR_VERSION=' .env 2>/dev/null; echo CONSTELLARR_VERSION=v0.2.0; } > .env.new) &&
-  mv .env.new .env && docker compose pull && docker compose up -d --wait
+docker compose pull && docker compose up -d --wait
 ```
 
-When a release is available, **System → Updates** shows this command for that
-release and warns when a release needs a manual step first. A `CONSTELLARR_VERSION`
-exported in your shell overrides `.env`, so unset it first. Constellarr never
-controls Docker itself.
+When a release is available, **System → Updates** shows the line to set and the
+command for that release, and warns when a release needs a manual step first. A
+`CONSTELLARR_VERSION` exported in your shell overrides `.env`, so unset it first.
+Constellarr never controls Docker itself.
 
 ### Switch from a loaded image
 
@@ -385,15 +385,15 @@ Releases up to v0.1.0-alpha.9 were installed with `docker load`, and their
 `docker compose pull` cannot fetch. Switch once to the registry:
 
 1. Create a backup in **Settings → Backups** and save the current configuration,
-   which includes secrets from `.env`, privately:
-   `(umask 077; docker compose config > before.yaml)`.
+   which includes secrets from `.env`, to a private temporary file:
+   `before=$(mktemp) && docker compose config > "$before"`.
 2. Replace `compose.yaml` with the one attached to the new release. Keep `.env` and
    any `compose.override.yaml`; they apply unchanged. Copy over any edits you made
    to the old `compose.yaml`, such as extra volumes.
-3. Compare with `docker compose config | diff before.yaml -`. Check that the volumes,
+3. Compare with `docker compose config | diff "$before" -`. Check that the volumes,
    ports, and settings still match; the `image` line is expected to change. Then
-   remove `before.yaml`.
-4. Run the update command above with the new release's version.
+   run `rm -f "$before"`.
+4. Update as above with the new release's version.
 
 For an offline installation, also download `constellarr-linux-amd64.tar.gz` and
 `SHA256SUMS`, run `sha256sum --ignore-missing -c SHA256SUMS` and

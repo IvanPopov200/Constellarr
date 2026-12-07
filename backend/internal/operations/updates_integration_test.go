@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Update checks follow the channel, reuse GitHub's ETag, and explain rate limits and outages without losing the last answer.
+// Update checks follow the channel and explain rate limits and outages without losing the last answer.
 func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/github_releases.json")
 	if err != nil {
@@ -27,10 +27,7 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", "4102444800")
 			w.WriteHeader(http.StatusForbidden)
-		case r.Header.Get("If-None-Match") == `"releases-1"`:
-			w.WriteHeader(http.StatusNotModified)
 		default:
-			w.Header().Set("ETag", `"releases-1"`)
 			_, _ = w.Write(fixture)
 		}
 	}))
@@ -70,7 +67,7 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 		t.Fatalf("stable channel = %+v", view)
 	}
 	if view = call(http.MethodPost, "/api/v1/operations/updates/check", ""); view.Latest.Version != "v0.1.0" || view.Message != "" || requests.Load() != 2 {
-		t.Fatalf("conditional recheck = %+v after %d requests", view, requests.Load())
+		t.Fatalf("recheck = %+v after %d requests", view, requests.Load())
 	}
 
 	mode.Store("limited")
@@ -97,7 +94,7 @@ func TestUpdateChecksFollowChannelAndSurviveFailures(t *testing.T) {
 	}
 }
 
-// A manual step on an older page still reaches installs that skipped it, and pages past the running version are never fetched.
+// A manual step on an older page still reaches installs that skipped it, past an older backport, and pages beyond the running version are never fetched.
 func TestUpdateChecksFollowPagesToTheRunningVersion(t *testing.T) {
 	var requests atomic.Int32
 	var github *httptest.Server
@@ -106,7 +103,7 @@ func TestUpdateChecksFollowPagesToTheRunningVersion(t *testing.T) {
 		switch r.URL.Query().Get("page") {
 		case "":
 			w.Header().Set("Link", `<`+github.URL+`/?page=2>; rel="next", <`+github.URL+`/?page=3>; rel="last"`)
-			_, _ = w.Write([]byte(`[{"tag_name":"v0.3.0","body":"Fixes"}]`))
+			_, _ = w.Write([]byte(`[{"tag_name":"v0.3.0","body":"Fixes"},{"tag_name":"v0.0.9","body":"Backport"}]`))
 		case "2":
 			w.Header().Set("Link", `<`+github.URL+`/?page=3>; rel="next"`)
 			_, _ = w.Write([]byte(`[{"tag_name":"v0.2.0","body":"## Manual step\r\nMove the data."},{"tag_name":"v0.1.0","body":""}]`))
@@ -127,5 +124,13 @@ func TestUpdateChecksFollowPagesToTheRunningVersion(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || view.Message != "" || view.Latest == nil || view.Latest.Version != "v0.3.0" ||
 		len(view.ManualSteps) != 1 || view.ManualSteps[0].Version != "v0.2.0" || requests.Load() != 2 {
 		t.Fatalf("paged check = %s after %d requests", response.Body.String(), requests.Load())
+	}
+	// Source builds read the first page only, to show the newest release, and never claim to be behind.
+	Version, Install = "v0.1.0-12-gabcdef", ""
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/operations/updates/check", nil))
+	var source updatesView
+	if err := json.Unmarshal(response.Body.Bytes(), &source); err != nil || source.Latest == nil || source.Latest.Version != "v0.3.0" || source.UpdateAvailable || source.ManualSteps != nil || requests.Load() != 3 {
+		t.Fatalf("source check = %s after %d requests", response.Body.String(), requests.Load())
 	}
 }

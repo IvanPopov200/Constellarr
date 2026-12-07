@@ -306,25 +306,29 @@ build time into `operations.Install`: `docker` for images built by the release w
 `native` for release archives, and `source` for anything else. Only release builds
 compare versions; a source build's `git describe` version does not order against
 releases, so it always shows how to update from source instead. Docker installs see
-the release notes link, a backup button, and a command that pins `CONSTELLARR_VERSION`
-to the shown release in `.env`, then pulls and restarts; Constellarr has no Docker
+the release notes link, a backup button, the `CONSTELLARR_VERSION` line to set in `.env`
+for the shown release, and the pull and restart command; Constellarr has no Docker
 socket access and never updates a container itself.
 
 A release whose notes contain a Markdown heading of any level that starts with
 "Manual step" (for example `### Manual step before updating`) is flagged. Other
 headings, such as "Upgrade from alpha.8", are not. Every flagged release newer than the
 running version, up to the newest on the channel, is listed above the commands, so
-skipping several releases still surfaces each step. The check follows GitHub's release
-pages until it reaches the running version, for at most ten pages.
+skipping several releases still surfaces each step. A release build follows GitHub's
+release pages until it sees the running version's tag, for at most ten pages; a source
+build reads the first page only. Checks run every six hours or on demand, well within
+GitHub's 60 unauthenticated requests an hour; a rate-limited answer pauses checks until
+the limit resets.
 
 A `v*` tag builds linux/amd64 and linux/arm64 and pushes the image by digest only. The
 workflow tests that digest from a fresh Compose installation while signed out of the
 registry, then tags it with the version and attaches `compose.yaml` (which defaults
 to that version), the amd64 image archive for offline installs, and `SHA256SUMS` to
-the release draft. A version tag therefore only ever names a tested image; re-running
-the workflow reuses the image the tag already names. There are no moving `latest` or
-`nightly` tags: the Updates tab channels choose which release to offer, and the update
-command pins that release's version in `.env`.
+the release draft. Runs for the same tag queue, the tag is written only while the
+registry reports it missing, and any other registry error fails the run, so a version
+tag only ever names one tested image; re-running the workflow reuses it. There are no
+moving `latest` or `nightly` tags: the Updates tab channels choose which release to
+offer, and updating sets that release's version in `.env`.
 The first push creates the GHCR package as private; make it public in its package
 settings and re-run the workflow, since the signed-out smoke test cannot pull it before then.
 

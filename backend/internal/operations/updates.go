@@ -42,10 +42,9 @@ type Release struct {
 	ManualStep  bool      `json:"manualStep"`
 }
 
-// updateState caches the last answer and its ETag; conditional requests answered 304 do not count against GitHub's rate limit.
+// updateState caches the last answer; checks run every six hours or on demand, well within GitHub's 60 unauthenticated requests an hour.
 type updateState struct {
 	mu        sync.Mutex
-	etag      string
 	releases  []Release
 	checkedAt time.Time
 	message   string
@@ -86,7 +85,7 @@ func (s *Service) updateChannel(ctx context.Context) string {
 func (s *Service) checkUpdates(ctx context.Context) error {
 	u := &s.updates
 	u.mu.Lock()
-	etag, retryAt := u.etag, u.retryAt
+	retryAt := u.retryAt
 	u.mu.Unlock()
 	fail := func(message string) error {
 		u.mu.Lock()
@@ -98,18 +97,15 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 	if time.Now().Before(retryAt) {
 		return fail(limited)
 	}
-	releases, firstETag := []Release{}, ""
-	// Older pages are read only until the running version appears, so a long-skipped release still shows its manual step.
-	for page, next := 0, s.options.ReleasesURL; next != "" && page < maxReleasePages && !reaches(releases, Version); page++ {
+	releases := []Release{}
+	// Release builds read older pages until the running version appears, so a long-skipped release still shows its manual step.
+	for page, next := 0, s.options.ReleasesURL; next != "" && page < maxReleasePages; page++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
 		if err != nil {
 			return fail("The release address is invalid.")
 		}
 		request.Header.Set("Accept", "application/vnd.github+json")
 		request.Header.Set("User-Agent", "Constellarr")
-		if page == 0 && etag != "" {
-			request.Header.Set("If-None-Match", etag)
-		}
 		response, err := s.options.HTTPClient.Do(request)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -120,11 +116,6 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxReleasesBody))
 		response.Body.Close()
 		switch {
-		case response.StatusCode == http.StatusNotModified:
-			u.mu.Lock()
-			u.checkedAt, u.message = time.Now(), ""
-			u.mu.Unlock()
-			return nil
 		case response.StatusCode == http.StatusTooManyRequests || (response.StatusCode == http.StatusForbidden && response.Header.Get("X-RateLimit-Remaining") == "0"):
 			reset, err := strconv.ParseInt(response.Header.Get("X-RateLimit-Reset"), 10, 64)
 			u.mu.Lock()
@@ -155,8 +146,8 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 					Notes: truncate(release.Body, 20000), URL: release.HTMLURL, Prerelease: release.Prerelease, ManualStep: manualStepHeading.MatchString(release.Body)})
 			}
 		}
-		if page == 0 {
-			firstETag = response.Header.Get("ETag")
+		if Install == "" || slices.ContainsFunc(releases, func(release Release) bool { return release.Version == Version }) {
+			break
 		}
 		next = ""
 		if link := nextReleasePage.FindStringSubmatch(response.Header.Get("Link")); link != nil {
@@ -164,14 +155,9 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 		}
 	}
 	u.mu.Lock()
-	u.etag, u.releases, u.checkedAt, u.message = firstETag, releases, time.Now(), ""
+	u.releases, u.checkedAt, u.message = releases, time.Now(), ""
 	u.mu.Unlock()
 	return nil
-}
-
-// reaches reports whether the list already includes the running version or an older one; source builds never page further.
-func reaches(releases []Release, version string) bool {
-	return !semver.IsValid(version) || slices.ContainsFunc(releases, func(release Release) bool { return semver.Compare(release.Version, version) <= 0 })
 }
 
 func (s *Service) updatesView(ctx context.Context) updatesView {
