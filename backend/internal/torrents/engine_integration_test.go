@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
+	"golang.org/x/mod/semver"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -262,6 +264,24 @@ func TestTwoPeerTransferSeedingAndRestart(t *testing.T) {
 		return jobByID(t, restarted, job.ID).Status == "completed"
 	})
 	assertDownloaded(t, restarted, job.ID, "tiny.bin", payload)
+}
+
+// TestTorrentLibraryWakesPeerWriter keeps anacrolix/torrent at or above v1.62.0: earlier peer writers could miss a
+// wakeup and hold a requested chunk until the next keepalive a minute later, stalling the last pieces of a transfer.
+func TestTorrentLibraryWakesPeerWriter(t *testing.T) {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Fatal("the test binary carries no module information")
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == "github.com/anacrolix/torrent" {
+			if semver.Compare(dep.Version, "v1.62.0") < 0 {
+				t.Fatalf("anacrolix/torrent %s can stall uploads for a minute; use v1.62.0 or later", dep.Version)
+			}
+			return
+		}
+	}
+	t.Fatal("anacrolix/torrent is not linked")
 }
 
 func assertDownloaded(t *testing.T, service *torrents.Service, id, name string, payload []byte) {

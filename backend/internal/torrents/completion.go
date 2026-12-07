@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 
@@ -53,7 +54,9 @@ func (p *pieceStore) Get(key metainfo.PieceKey) (storage.Completion, error) {
 	return storage.Completion{}, nil
 }
 
-func (p *pieceStore) Set(key metainfo.PieceKey, complete bool) error {
+// Set stores a piece as complete; an unknown state is kept like an incomplete one, so the piece is verified again.
+func (p *pieceStore) Set(key metainfo.PieceKey, state generics.Option[bool]) error {
+	complete := state.Ok && state.Value
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
