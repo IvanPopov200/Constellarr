@@ -231,7 +231,7 @@ function calendarParams(query: CalendarQuery = {}) {
 }
 
 export const discoveryApi = {
-  listRequests: async (signal?: AbortSignal, filter?: { user: string; type: MediaType; provider: string }): Promise<RequestList> => {
+  listRequests: async (signal?: AbortSignal, filter?: Record<string, string>): Promise<RequestList> => {
     const result = await request<RequestList>(filter ? `/requests?${new URLSearchParams(filter)}` : '/requests', { signal })
     return {
       requests: listValue(result?.requests),

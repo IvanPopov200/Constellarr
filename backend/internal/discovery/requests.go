@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -272,7 +273,7 @@ func (s *Service) Create(ctx context.Context, actor string, input CreateInput) (
 }
 
 func (s *Service) List(ctx context.Context, actor string, perms Permissions, filter ListFilter) (List, error) {
-	if filter.Status != "" && !validStatus(filter.Status) {
+	if filter.Status != "" && slices.ContainsFunc(strings.Split(filter.Status, ","), func(status string) bool { return !validStatus(status) }) {
 		return List{}, fmt.Errorf("%w: unknown request status", ErrInvalid)
 	}
 	if filter.MediaType != "" {

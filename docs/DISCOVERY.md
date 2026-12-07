@@ -90,7 +90,7 @@ most 600 newest requests before the in-memory name match.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/v1/requests` | Own requests; approvers see every request. Returns `types`, `canApprove`, and `permissions`. |
+| `GET /api/v1/requests` | Own requests, newest first; approvers see every request. Filters by `status` (comma-separated), `type`, `provider`, `q`, approvers' `user`, and `limit` (1–200, default 100). Returns `types`, `canApprove`, and `permissions`. |
 | `POST /api/v1/requests` | Submit a request. `201` on create, `200` with the existing active request on a repeat. |
 | `GET /api/v1/requests/discover` | Metadata search for requests (`type`, `q`, `page`). |
 | `GET /api/v1/requests/{id}` | Request with comments, audit events, and `canApprove`. |

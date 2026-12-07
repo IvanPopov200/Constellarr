@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-
+	"strings"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
@@ -139,7 +139,12 @@ func (s *Service) requestList(ctx context.Context, filter ListFilter, actor stri
 		add("user_id", scope)
 	}
 	if filter.Status != "" {
-		add("status", filter.Status)
+		marks := []string{}
+		for _, status := range strings.Split(filter.Status, ",") {
+			args = append(args, status)
+			marks = append(marks, "?"+strconv.Itoa(len(args)))
+		}
+		sql += " AND status IN (" + strings.Join(marks, ", ") + ")"
 	}
 	if filter.MediaType != "" {
 		add("media_type", filter.MediaType)

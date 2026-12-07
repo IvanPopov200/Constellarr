@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -121,6 +122,11 @@ func TestRequestLifecycleOwnershipAndDedupe(t *testing.T) {
 	if third.ID == second.ID {
 		t.Fatalf("rejected media could not be requested again")
 	}
+	// A status list keeps only those statuses, so Home can list every open request however many have closed.
+	status, raw = env.call(t, http.MethodGet, "/api/v1/requests?status=pending,rejected", "", callOptions{user: testUserA})
+	if list := decode[discovery.List](t, raw); status != http.StatusOK || len(list.Requests) != 2 || slices.ContainsFunc(list.Requests, func(r discovery.Request) bool { return r.ID == request.ID }) {
+		t.Fatalf("pending and rejected requests = %s (status %d)", raw, status)
+	}
 
 	// Approval of a rejected request is refused; approvers approve the new one.
 	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(second.ID)+"/approve", "",
@@ -157,6 +163,7 @@ func TestRequestLifecycleOwnershipAndDedupe(t *testing.T) {
 		{"missing title", http.MethodPost, "/api/v1/requests", `{"mediaType":"movie","providerId":"tt0133093"}`},
 		{"oversized body", http.MethodPost, "/api/v1/requests", `{"mediaType":"movie","providerId":"tt0133093","title":"A","message":"` + strings.Repeat("x", 257<<10) + `"}`},
 		{"unknown list status", http.MethodGet, "/api/v1/requests?status=bogus", ""},
+		{"unknown status in a list", http.MethodGet, "/api/v1/requests?status=pending,bogus", ""},
 		{"unknown discover type", http.MethodGet, "/api/v1/requests/discover?type=book&q=matrix", ""},
 		{"discover page zero", http.MethodGet, "/api/v1/requests/discover?type=movie&q=matrix&page=0", ""},
 		{"unknown approve field", http.MethodPost, "/api/v1/requests/" + url.PathEscape(third.ID) + "/approve", `{"unexpected":true}`},

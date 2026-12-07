@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
+import { ArrowRightIcon, CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { RequestSearchDialog } from '@/components/request-search-dialog'
+import { Thumb } from '@/components/requests-shared'
 import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
-import { EmptyState, Skeleton } from '@/components/ui/feedback'
+import { DialogShell } from '@/components/ui/dialog'
+import { EmptyState, ErrorNote, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { List, ListRow } from '@/components/ui/list'
 import { PosterCard } from '@/components/ui/media'
 import { PageHeader, SectionHeader } from '@/components/ui/page'
@@ -15,7 +17,7 @@ import { ProgressBar } from '@/components/ui/progress'
 import { toast } from '@/components/ui/toast'
 import { api, errorMessage, isActiveJob, needsAttention, type Job } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-import { discoveryApi, isoDay, requestState, type RequestList } from '@/lib/discovery-api'
+import { discoveryApi, isoDay, mediaTypeLabel, relativeAge, requestState, type MediaRequest, type RequestList } from '@/lib/discovery-api'
 import { useEvents } from '@/lib/events'
 import { formatAge, formatBytes } from '@/lib/format'
 import { jellyfinRowCount, moviesApi, type Movie } from '@/lib/movies-api'
@@ -285,10 +287,56 @@ function RailPlaceholder() {
 
 const closedRequest = new Set(['available', 'rejected', 'cancelled'])
 
+// Every active request, not just the newest, and the most recently closed ones.
+const loadAllRequests = (signal: AbortSignal) =>
+  Promise.all([
+    discoveryApi.listRequests(signal, { status: 'pending,approving,approved', limit: '200' }),
+    discoveryApi.listRequests(signal, { status: [...closedRequest].join(','), limit: '30' }),
+  ])
+
+// The full list behind the rail, since requesters have no Requests page.
+function AllRequestsDialog({ onOpen, onClose }: { onOpen: (request: MediaRequest) => void; onClose: () => void }) {
+  const live = useLive(loadAllRequests, true)
+  useEvents((topic) => {
+    if (topic === 'requests' || topic === 'resync') live.retry()
+  })
+  const groups = [
+    { title: 'Active', requests: live.data?.[0].requests ?? [] },
+    { title: 'Recently closed', requests: live.data?.[1].requests ?? [] },
+  ].filter((group) => group.requests.length > 0)
+  return (
+    <DialogShell open onClose={onClose} title="Your requests">
+      {live.error && <ErrorNote onRetry={live.retry} className="mb-4">{live.error}</ErrorNote>}
+      {live.loading ? <SkeletonRows label="Loading requests" /> : (
+        <div className="flex flex-col gap-6">
+          {groups.map((group) => (
+            <section key={group.title} aria-label={group.title} className="flex flex-col gap-2">
+              <h3 className="text-[13px] font-medium text-muted-foreground">{group.title}</h3>
+              <List>
+                {group.requests.map((request) => (
+                  <ListRow
+                    key={request.id}
+                    leading={<Thumb src={request.poster} title={request.title} kind={request.mediaType} className="w-9 rounded-[5px]" />}
+                    title={request.title}
+                    subtitle={`${mediaTypeLabel(request.mediaType)} · ${requestState(request, false).label} · ${relativeAge(request.createdAt)}`}
+                    onClick={() => onOpen(request)}
+                    chevron
+                  />
+                ))}
+              </List>
+            </section>
+          ))}
+        </div>
+      )}
+    </DialogShell>
+  )
+}
+
 // Open requests lead; finished and declined ones follow, each group keeping the server's order.
 // A card opens the request, where its requester can follow it, comment, cancel it, or open the title.
 function RequestsRail({ live }: { live: Live<RequestList> }) {
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<MediaRequest | null>(null)
+  const [all, setAll] = useState(false)
   useEvents((topic) => {
     if (topic === 'requests' || topic === 'resync') live.retry()
   })
@@ -297,15 +345,16 @@ function RequestsRail({ live }: { live: Live<RequestList> }) {
   if (mine.length === 0) return <EmptyState title="No requests yet" description="Ask for a movie, series, or album and follow it here until it is ready to watch." />
   return (
     <>
-      <Rail title="Your requests" count={mine.length}>
+      <Rail title="Your requests" count={mine.length} action={<Button variant="ghost" size="sm" className="-mr-3" onClick={() => setAll(true)}>See all<ArrowRightIcon data-icon="inline-end" /></Button>}>
         {mine.slice(0, 16).map((request) => (
-          <PosterCard key={request.id} className={libraryCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => setOpen(request.id)} />
+          <PosterCard key={request.id} className={libraryCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => setOpen(request)} />
         ))}
       </Rail>
+      {all && <AllRequestsDialog onOpen={setOpen} onClose={() => setAll(false)} />}
       {open && (
         <RequestDetailDialog
-          id={open}
-          initial={mine.find((request) => request.id === open)}
+          id={open.id}
+          initial={open}
           canApprove={false}
           permissions={live.data?.permissions ?? { approve: false, requestsWrite: false, libraryWrite: false }}
           onClose={() => setOpen(null)}

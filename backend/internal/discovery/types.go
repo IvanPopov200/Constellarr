@@ -174,6 +174,7 @@ type CommentInput struct {
 }
 
 type ListFilter struct {
+	// Status may name several statuses separated by commas.
 	Status     string
 	MediaType  string
 	ProviderID string
