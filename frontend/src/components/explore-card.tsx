@@ -7,7 +7,7 @@ import { PosterCard } from '@/components/ui/media'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { exploreHref } from '@/lib/navigation'
-import { discoveryApi, mediaTypeLabel, requestBadge, type ExploreCard, type Permissions } from '@/lib/discovery-api'
+import { discoveryApi, mediaTypeLabel, requestBadge, requestNoteLine, type ExploreCard, type Permissions } from '@/lib/discovery-api'
 
 type Variant = 'success' | 'info' | 'warning' | 'destructive' | 'neutral'
 
@@ -25,7 +25,7 @@ export function cardState(card: ExploreCard): { label: string; variant: Variant 
     case 'import-failed':
       return { label: 'Failed', variant: 'destructive' }
   }
-  const request = requestBadge(card.requestStatus)
+  const request = requestBadge(card)
   if (request) return request
   if (!card.libraryStatus) return null
   return { label: card.libraryStatus === 'unmonitored' ? 'Not monitored' : 'Wanted', variant: 'neutral' }
@@ -61,6 +61,7 @@ export function useExploreCards(permissions: Permissions, onUpdated: (card: Expl
   const tile = (card: ExploreCard) => {
     const state = cardState(card)
     const action = cardAction(card, permissions)
+    const note = requestNoteLine(card)
     return (
       <PosterCard
         key={cardKey(card)}
@@ -70,7 +71,7 @@ export function useExploreCards(permissions: Permissions, onUpdated: (card: Expl
         kind={card.mediaType}
         badge={state && <Badge variant={state.variant}>{state.label}</Badge>}
         progress={card.libraryStatus === 'downloading' ? { value: card.progress ?? null, label: `Downloading ${card.title}` } : undefined}
-        meta={card.requestStatus === 'rejected' && card.requestNote ? <span className="truncate" title={card.requestNote}>Declined: {card.requestNote}</span> : [card.year, mediaTypeLabel(card.mediaType)].filter(Boolean).join(' · ')}
+        meta={note ? <span className="truncate" title={note}>{note}</span> : [card.year, mediaTypeLabel(card.mediaType)].filter(Boolean).join(' · ')}
         footer={
           action && (
             <Button size="xs" variant="outline" busy={busy === cardKey(card)} disabled={busy !== ''} onClick={() => void acquire(card, action)} aria-label={`${action === 'add' ? 'Add' : 'Request'} ${card.title}`}>

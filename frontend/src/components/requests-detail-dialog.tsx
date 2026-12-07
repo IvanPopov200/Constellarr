@@ -54,6 +54,7 @@ const events: Record<string, { label: string; dot: string }> = {
   cancelled: { label: 'Cancelled', dot: 'bg-faint-foreground' },
   rejected: { label: 'Declined', dot: 'bg-faint-foreground' },
   available: { label: 'Available', dot: 'bg-success' },
+  incomplete: { label: 'No longer complete', dot: 'bg-warning' },
 }
 
 type TimelineItem = { kind: 'comment'; at: string; entry: RequestComment } | { kind: 'event'; at: string; entry: RequestEvent }

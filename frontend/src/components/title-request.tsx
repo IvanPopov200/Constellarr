@@ -3,9 +3,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
-import { discoveryApi, requestBadge, type ExploreCard } from '@/lib/discovery-api'
+import { discoveryApi, requestBadge, requestNoteLine, type ExploreCard } from '@/lib/discovery-api'
 
-// A requester's hero actions: where their request stands, why it was declined, and a Request button while there is nothing open to wait for.
+// A requester's hero actions: where their request stands, why it was declined or failed to add, and a Request button while there is nothing open to wait for.
 // allowed is false when the title needs no request, such as a movie that already has its file.
 export function RequestAction({ kind, title, card, allowed = true, onUpdated }: {
   kind: 'movie' | 'tv'
@@ -15,7 +15,8 @@ export function RequestAction({ kind, title, card, allowed = true, onUpdated }: 
   onUpdated: (card: ExploreCard) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const badge = requestBadge(card.requestStatus)
+  const badge = requestBadge(card)
+  const note = requestNoteLine(card)
   const open = Boolean(badge) && card.requestStatus !== 'rejected'
   const send = async () => {
     setBusy(true)
@@ -37,7 +38,7 @@ export function RequestAction({ kind, title, card, allowed = true, onUpdated }: 
           {card.requestStatus === 'rejected' ? 'Request again' : 'Request'}
         </Button>
       )}
-      {card.requestStatus === 'rejected' && card.requestNote && <p className="order-last basis-full text-[13px] text-foreground/75">Declined: {card.requestNote}</p>}
+      {note && <p className="order-last basis-full text-[13px] text-foreground/75">{note}</p>}
     </>
   )
 }

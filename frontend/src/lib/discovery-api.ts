@@ -359,14 +359,22 @@ export async function approverOptions(signal?: AbortSignal): Promise<ApproverOpt
 
 const requestBadges: Partial<Record<RequestStatus, { label: string; variant: 'success' | 'info' | 'warning' | 'neutral' }>> = {
   pending: { label: 'Requested', variant: 'warning' },
-  approving: { label: 'Approved', variant: 'info' },
+  approving: { label: 'Being added', variant: 'info' },
   approved: { label: 'Approved', variant: 'info' },
   available: { label: 'Available', variant: 'success' },
   rejected: { label: 'Declined', variant: 'neutral' },
 }
 
-// How the caller's own request for a title reads on its Explore card and title page.
-export const requestBadge = (status?: RequestStatus) => (status ? requestBadges[status] : undefined)
+// How the caller's own request for a title reads on its Explore card and title page; an approving request with a note failed to add.
+export const requestBadge = (card: Pick<ExploreCard, 'requestStatus' | 'requestNote'>) =>
+  card.requestStatus === 'approving' && card.requestNote ? ({ label: 'Adding failed', variant: 'warning' } as const) : card.requestStatus ? requestBadges[card.requestStatus] : undefined
+
+// The line under a requester's title actions or on their card: why it was declined, or why adding it failed.
+export function requestNoteLine(card: Pick<ExploreCard, 'requestStatus' | 'requestNote'>) {
+  if (!card.requestNote) return ''
+  if (card.requestStatus === 'rejected') return `Declined: ${card.requestNote}`
+  return card.requestStatus === 'approving' ? `Adding failed: ${sentence(card.requestNote)}. Retrying automatically.` : ''
+}
 
 export function mediaTypeLabel(type: string) {
   return type === 'movie' ? 'Movie' : type === 'tv' ? 'TV' : type === 'music' ? 'Music' : type

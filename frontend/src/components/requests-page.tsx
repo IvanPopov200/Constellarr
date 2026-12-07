@@ -72,15 +72,14 @@ export function RequestsPage() {
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    const failed = (request: MediaRequest) => requestState(request, canApprove).tone === 'destructive'
-    const matches = requests.filter((request) => {
+    // The server's newest-first order stands; a failed approval is marked on its row rather than moved.
+    return requests.filter((request) => {
       if (active !== 'all' && bucket(request) !== active) return false
       if (typeFilter && request.mediaType !== typeFilter) return false
       if (!needle) return true
       return [request.title, request.userName, request.message, String(request.year)].some((value) => value.toLowerCase().includes(needle))
     })
-    return [...matches.filter(failed), ...matches.filter((request) => !failed(request))]
-  }, [requests, active, typeFilter, query, canApprove])
+  }, [requests, active, typeFilter, query])
 
   const addFor = (request: MediaRequest) => (request.mediaType === 'tv' ? tvAdd : movieAdd)
   // Approves a request as an add from Explore would, with the remembered add choices; Interactive search opens the release list.
