@@ -240,7 +240,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 }
 
 func (f *fakeJellyfin) option() auth.Option {
-	return auth.WithJellyfin(func(context.Context) (string, string, string, error) { return f.URL, jellyfinKey, "", nil })
+	return auth.WithJellyfin(func(context.Context) (string, string, string, error) { return f.URL, jellyfinKey, f.URL, nil })
 }
 
 func (f *fakeJellyfin) edit(change func(users []map[string]any) []map[string]any) {

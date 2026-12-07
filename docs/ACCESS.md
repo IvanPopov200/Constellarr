@@ -185,8 +185,8 @@ is signed in, so resume positions and watched state land on their Jellyfin
 account. It needs three things, all from Constellarr:
 
 - `GET /api/v1/playback/session` returns `{serverURL, userId, accessToken}`.
-  `serverURL` is the Jellyfin public URL from Settings → Connections when one is
-  set, otherwise the server URL, so the phone must be able to reach that address.
+  `serverURL` is the Jellyfin public URL from Settings → Connections, so it must
+  be an address phones reach; like Home, playback never hands out the server URL.
 - `GET /api/v1/movies/{id}/playback` and
   `GET /api/v1/tv/{id}/episodes/{episodeId}/playback` return the Jellyfin
   `{itemId}` to play, or 404 when Jellyfin does not have the title yet.
@@ -202,8 +202,9 @@ always lands on the right Jellyfin user. A token belongs to the server URL that
 issued it: after the Jellyfin connection moves to another server, the old token
 is ended there and the next session obtains one from the new server. Only device
 tokens receive it: a browser session gets 403, and so does a manually created API
-token. The session answers 409 with a reason when Jellyfin is not connected or the
-account has no linked Jellyfin user, and 502 when Jellyfin cannot be reached.
+token. The session answers 409 with a reason when Jellyfin is not connected, has no
+public URL, or the account has no linked Jellyfin user, and 502 when Jellyfin
+cannot be reached.
 
 The token comes from one of three places:
 

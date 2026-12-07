@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -38,10 +39,10 @@ func (e *env) playback(t *testing.T, creds credentials, password string, want in
 	return decode[playbackResponse](t, recorder)
 }
 
-// jellyfinTarget connects the service to whichever fake is current, so a test can move it to another server.
+// jellyfinTarget connects the service to whichever fake is current, so a test can move it to another server; the public URL defaults to the fake's own.
 func jellyfinTarget(current *atomic.Pointer[fakeJellyfin], public string) auth.Option {
 	return auth.WithJellyfin(func(context.Context) (string, string, string, error) {
-		return current.Load().URL, jellyfinKey, public, nil
+		return current.Load().URL, jellyfinKey, cmp.Or(public, current.Load().URL), nil
 	})
 }
 
@@ -123,6 +124,14 @@ func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID, http.StatusNoContent)
 	if !fake.ended(access.User.JellyfinID) || !eventually(func() bool { return e.tokenRows(t) == 0 }) {
 		t.Fatal("deleting the account must end its Jellyfin token")
+	}
+}
+
+func TestPlaybackNeedsAPublicURL(t *testing.T) {
+	fake := newFakeJellyfin(t)
+	e, _, _, phone := playbackEnv(t, auth.WithJellyfin(func(context.Context) (string, string, string, error) { return fake.URL, jellyfinKey, "", nil }))
+	if got := e.playback(t, phone, "", http.StatusConflict); !strings.Contains(got.Error, "public URL") || fake.quickStarts != 0 {
+		t.Fatalf("without a public URL the server address must not be handed out: %+v", got)
 	}
 }
 

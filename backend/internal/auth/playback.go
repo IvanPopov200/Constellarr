@@ -141,6 +141,11 @@ func (s *Service) playbackAccount(w http.ResponseWriter, r *http.Request) (jelly
 		writeError(w, http.StatusConflict, "Jellyfin is not connected; an administrator can connect it in Settings → Connections")
 		return jellyfin{}, "", "", false
 	}
+	// Like every client-facing Jellyfin address, playback uses only the public URL.
+	if server.public == "" {
+		writeError(w, http.StatusConflict, "Jellyfin has no public URL; an administrator can set the address phones reach in Settings → Connections")
+		return jellyfin{}, "", "", false
+	}
 	var jellyfinID, token, issuer string
 	if err := s.pool.QueryRow(ctx, `SELECT coalesce(u.jellyfin_id, ''), coalesce(t.token, ''), coalesce(t.server, '') FROM auth_users u
 		LEFT JOIN auth_jellyfin_tokens t ON t.user_id = u.id WHERE u.id = ?1`, principal.UserID).Scan(&jellyfinID, &token, &issuer); err != nil {
@@ -187,12 +192,8 @@ func (s *Service) keepPlayback(w http.ResponseWriter, r *http.Request, server je
 }
 
 func (s *Service) writePlayback(w http.ResponseWriter, server jellyfin, jellyfinID, token string) {
-	address := server.url
-	if server.public != "" {
-		address = server.public
-	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, playbackSession{strings.TrimRight(address, "/"), jellyfinID, token})
+	writeJSON(w, http.StatusOK, playbackSession{strings.TrimRight(server.public, "/"), jellyfinID, token})
 }
 
 // quickConnect signs the Jellyfin user in by approving a Quick Connect request with the server's API key.
