@@ -349,6 +349,39 @@ browser failure diagnostics to the workflow run.
 
 Add UI components from `frontend/` with `npx shadcn@latest add <component>`.
 
+## Install on Debian or Ubuntu
+
+The native install is the recommended way to run Constellarr on Debian 12 or newer
+and Ubuntu 22.04 or newer, on amd64 or arm64; Docker below is the alternative.
+Download `SHA256SUMS` and `constellarr-<version>-linux-<arch>.tar.gz` from a
+[release](https://github.com/IvanPopov200/Constellarr/releases), then run:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+tar xzf constellarr-*-linux-*.tar.gz
+sudo ./constellarr-*-linux-*/install.sh
+```
+
+`install.sh` installs `par2`, `ffmpeg`, Python, and ICU from apt, creates the
+`constellarr` system user, and sets up a Python environment for the subtitle tools.
+It enables `constellarr.service`, which restarts on failure and starts at boot.
+Open `http://127.0.0.1:8080` to create the administrator.
+
+| Path | Contents |
+| --- | --- |
+| `/opt/constellarr/current` | The running release, a link into `/opt/constellarr/releases` |
+| `/etc/constellarr/constellarr.env` | Settings, including `HTTP_ADDR`, `DOWNLOAD_DIR`, and the variables in `.env.example` |
+| `/var/lib/constellarr` | The database and private configuration (mode 700) |
+| `/srv/constellarr` | Downloads, the default library folders, and backups |
+
+Set `HTTP_ADDR=:8080` to use the web interface from other devices, then run
+`sudo systemctl restart constellarr`. Library folders elsewhere must be writable by
+the `constellarr` user. To update, create a backup in **Settings → Backups** and run
+the newer release's `install.sh` the same way; it keeps settings and data, and keeps
+the previous release in `/opt/constellarr/releases` for rollback.
+**System → Updates** shows these commands when a release is available. Logs are in
+`journalctl -u constellarr`.
+
 ## Install with Docker
 
 Each release publishes `ghcr.io/ivanpopov200/constellarr` for linux/amd64 and

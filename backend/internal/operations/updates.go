@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -55,6 +56,7 @@ type updatesView struct {
 	Channel         string     `json:"channel"`
 	CurrentVersion  string     `json:"currentVersion"`
 	Install         string     `json:"install"`
+	Arch            string     `json:"arch"`
 	Latest          *Release   `json:"latest,omitempty"`
 	UpdateAvailable bool       `json:"updateAvailable"`
 	ManualSteps     []Release  `json:"manualSteps,omitempty"`
@@ -161,7 +163,7 @@ func (s *Service) checkUpdates(ctx context.Context) error {
 }
 
 func (s *Service) updatesView(ctx context.Context) updatesView {
-	view := updatesView{Channel: s.updateChannel(ctx), CurrentVersion: Version, Install: cmp.Or(Install, "source")}
+	view := updatesView{Channel: s.updateChannel(ctx), CurrentVersion: Version, Install: cmp.Or(Install, "source"), Arch: runtime.GOARCH}
 	u := &s.updates
 	u.mu.Lock()
 	defer u.mu.Unlock()

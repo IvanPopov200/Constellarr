@@ -74,6 +74,20 @@ jobs:
           curl -fsS -b "$cookie" "$api/movie-poster?imdbId=tt0133093&w=192" -o "$RUNNER_TEMP/poster"
           file --mime-type -b "$RUNNER_TEMP/poster" | grep -Eq '^image/(jpeg|png|webp)$'
 
+      - name: Build the native Linux archives
+        env:
+          OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 --target native --build-arg OMDB_PROXY_URL --build-arg VERSION="$GITHUB_REF_NAME" --build-arg COMMIT="$GITHUB_SHA" --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --output "type=local,dest=$RUNNER_TEMP/native" .
+          for arch in amd64 arm64; do
+            name="constellarr-$GITHUB_REF_NAME-linux-$arch"
+            mv "$RUNNER_TEMP/native/linux_$arch" "$RUNNER_TEMP/native/$name"
+            tar -C "$RUNNER_TEMP/native" --owner=0 --group=0 -czf "$RUNNER_TEMP/release/$name.tar.gz" "$name"
+          done
+
+      - name: Test the native install on a fresh Debian system
+        run: tests/native-install.sh "$RUNNER_TEMP/release/constellarr-$GITHUB_REF_NAME-linux-amd64.tar.gz"
+
       - name: Tag the tested image with its version
         run: |
           # The tag is written only while it is still missing, so it never moves to another image.
@@ -94,10 +108,22 @@ jobs:
           # The offline archive loads as the version tag that the release compose.yaml names.
           docker tag "$IMAGE@$DIGEST" "$IMAGE:$GITHUB_REF_NAME"
           docker save --platform linux/amd64 "$IMAGE:$GITHUB_REF_NAME" | gzip -1 > "$dest/constellarr-linux-amd64.tar.gz"
-          (cd "$dest" && sha256sum constellarr-linux-amd64.tar.gz compose.yaml > SHA256SUMS)
+          (cd "$dest" && sha256sum constellarr-linux-amd64.tar.gz constellarr-*-linux-*.tar.gz compose.yaml > SHA256SUMS)
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             case "$GITHUB_REF_NAME" in *-*) prerelease=true ;; *) prerelease=false ;; esac
             notes=$(sed "s/@VERSION@/$GITHUB_REF_NAME/g" <<'EOF'
+          ### Install or update on Debian or Ubuntu
+
+          Download `SHA256SUMS` and the `constellarr-@VERSION@-linux-<arch>.tar.gz` archive for your architecture (amd64 or arm64), then run
+
+          ```sh
+          sha256sum --ignore-missing -c SHA256SUMS
+          tar xzf constellarr-@VERSION@-linux-*.tar.gz
+          sudo ./constellarr-@VERSION@-linux-*/install.sh
+          ```
+
+          Running a newer release's `install.sh` upgrades in place and keeps settings and data.
+
           ### Install or update with Docker
 
           Fresh install: put the attached `compose.yaml` in a new directory and run
@@ -123,4 +149,4 @@ jobs:
             )
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease="$prerelease" --title "Constellarr $GITHUB_REF_NAME" --generate-notes --notes "$notes"
           fi
-          gh release upload "$GITHUB_REF_NAME" "$dest/constellarr-linux-amd64.tar.gz" "$dest/compose.yaml" "$dest/SHA256SUMS" --clobber
+          gh release upload "$GITHUB_REF_NAME" "$dest"/*.tar.gz "$dest/compose.yaml" "$dest/SHA256SUMS" --clobber

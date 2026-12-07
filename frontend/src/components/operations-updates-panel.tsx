@@ -16,6 +16,13 @@ const channels: { value: UpdateChannel; label: string }[] = [
   { value: 'nightly', label: 'Nightly' },
 ]
 
+// Native installs run the new release's install script, which keeps settings and data and the previous release for rollback.
+function nativeCommands(latest: Release, arch: string) {
+  const name = `constellarr-${latest.version}-linux-${arch}`
+  const base = latest.url.replace('/releases/tag/', '/releases/download/')
+  return `cd "$(mktemp -d)"\ncurl -fL -O ${base}/SHA256SUMS -O ${base}/${name}.tar.gz\nsha256sum --ignore-missing -c SHA256SUMS\ntar xzf ${name}.tar.gz\nsudo ./${name}/install.sh`
+}
+
 const linkClass = 'inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline'
 
 function CopyBlock({ value, label }: { value: string; label: string }) {
@@ -36,7 +43,7 @@ function ReleaseLink({ release, children }: { release: Release; children: React.
   )
 }
 
-// Docker installs never update themselves; they show the Compose commands to run on the host.
+// Installs never update themselves yet; Docker and native installs show the commands to run on the server.
 function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release }) {
   const { can } = useAuth()
   const [backingUp, setBackingUp] = useState(false)
@@ -53,9 +60,13 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
     }
   }
 
+  const docker = updates.install === 'docker'
   return (
     <section className="space-y-3">
-      <SectionHeader title="How to update" description="Docker installations update by pulling the published image on the server." />
+      <SectionHeader
+        title="How to update"
+        description={docker ? 'Docker installations update by pulling the published image on the server.' : 'Native installations update by running the new release’s install script on the server.'}
+      />
       {updates.manualSteps?.map((release) => (
         <Callout key={release.version} tone="warning" title={`${release.version} needs a manual step`}>
           Follow the steps in <ReleaseLink release={release}>its release notes</ReleaseLink> before updating.
@@ -79,18 +90,29 @@ function UpdateSteps({ updates, latest }: { updates: Updates; latest: Release })
           )}
         </li>
         <li className="space-y-2">
-          <p>
-            In the <code>.env</code> next to your <code>compose.yaml</code>, set this line (add it if it isn’t there):
-          </p>
-          <CopyBlock value={`CONSTELLARR_VERSION=${latest.version}`} label="Copy line" />
-          <p className="text-muted-foreground">
-            A <code>CONSTELLARR_VERSION</code> exported in your shell overrides <code>.env</code>, so unset it first.
-          </p>
+          {docker ? (
+            <>
+              <p>
+                In the <code>.env</code> next to your <code>compose.yaml</code>, set this line (add it if it isn’t there):
+              </p>
+              <CopyBlock value={`CONSTELLARR_VERSION=${latest.version}`} label="Copy line" />
+              <p className="text-muted-foreground">
+                A <code>CONSTELLARR_VERSION</code> exported in your shell overrides <code>.env</code>, so unset it first.
+              </p>
+            </>
+          ) : (
+            <>
+              <p>On the server, run:</p>
+              <CopyBlock value={nativeCommands(latest, updates.arch)} label="Copy commands" />
+            </>
+          )}
         </li>
-        <li className="space-y-2">
-          <p>In the same folder, run:</p>
-          <CopyBlock value="docker compose pull && docker compose up -d --wait" label="Copy command" />
-        </li>
+        {docker && (
+          <li className="space-y-2">
+            <p>In the same folder, run:</p>
+            <CopyBlock value="docker compose pull && docker compose up -d --wait" label="Copy command" />
+          </li>
+        )}
       </ol>
     </section>
   )
@@ -184,7 +206,7 @@ export function UpdatesPanel() {
           </p>
         </section>
       )}
-      {latest && updates.updateAvailable && updates.install === 'docker' && <UpdateSteps updates={updates} latest={latest} />}
+      {latest && updates.updateAvailable && updates.install !== 'source' && <UpdateSteps updates={updates} latest={latest} />}
       {latest && (
         <section className="space-y-3">
           <SectionHeader

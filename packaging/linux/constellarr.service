@@ -1,0 +1,24 @@
+[Unit]
+Description=Constellarr
+Documentation=https://github.com/IvanPopov200/Constellarr
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=constellarr
+Group=constellarr
+WorkingDirectory=/var/lib/constellarr
+Environment=PATH=/opt/constellarr/current/subtitle-tools/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PROWLARR_BINARY=/opt/constellarr/current/tracker-worker/Prowlarr
+Environment=OMDB_PROXY_URL=
+# Settings in this file override the defaults above and survive upgrades.
+EnvironmentFile=/etc/constellarr/constellarr.env
+ExecStart=/opt/constellarr/current/bin/constellarr
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

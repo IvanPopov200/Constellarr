@@ -318,8 +318,9 @@ build time into `operations.Install`: `docker` for images built by the release w
 compare versions; a source build's `git describe` version does not order against
 releases, so it always shows how to update from source instead. Docker installs see
 the release notes link, a backup button, the `CONSTELLARR_VERSION` line to set in `.env`
-for the shown release, and the pull and restart command; Constellarr has no Docker
-socket access and never updates a container itself.
+for the shown release, and the pull and restart command; native installs see the same
+with commands that download, verify, and run the new release's `install.sh` for the
+server's `arch`. Constellarr has no Docker socket access and never updates itself.
 
 A release whose notes contain a Markdown heading of any level that starts with
 "Manual step" (for example `### Manual step before updating`) is flagged. Other

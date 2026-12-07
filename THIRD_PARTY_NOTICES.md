@@ -27,6 +27,13 @@ license are under `third_party/licenses/alpine/main/icu/`.
 The Dockerfile verifies the published binary and the corresponding Prowlarr
 source by SHA-256. A copy of the source ships in each image at
 `/usr/share/constellarr/third_party/prowlarr-source.tar.gz`.
+
+The native Linux archive (`constellarr-<version>-linux-<arch>.tar.gz`) includes the
+same Prowlarr release built for glibc, also verified by SHA-256, with this file,
+`third_party/`, and the Prowlarr source at `third_party/prowlarr-source.tar.gz`. Its
+`install.sh` installs `par2`, `ffmpeg`, Python, ICU, and OpenSSL from the
+distribution's own packages and `ffsubsync` with its Python dependencies from PyPI,
+so the archive does not redistribute them.
 The release, build scripts and dependency versions are available from the
 [upstream release](https://github.com/Prowlarr/Prowlarr/releases/tag/v3.1.0.5799).
 The source of the embedded MPL-2.0 IPAddressRange 6.3.0 component is also
