@@ -347,8 +347,8 @@ export function SeriesDetail({
   const [pending, setPending] = useState<Settings>({})
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({})
-  // A link with &releases=1, such as Interactive search from Explore, opens the whole-series release picker.
-  const [release, showRelease, hideRelease] = useDialog<Target>(canWrite && readRouteQuery().has('releases') ? { season: -1, episode: 0 } : undefined)
+  // A link with &releases=1, such as Interactive search from Explore, opens the release picker for the whole series, or for &season=N.
+  const [release, showRelease, hideRelease] = useDialog<Target>(canWrite && readRouteQuery().has('releases') ? { season: Number(readRouteQuery().get('season') || -1), episode: 0 } : undefined)
   const [rename, showRename, hideRename] = useDialog<true>()
   const [refreshing, setRefreshing] = useState(false)
   const [deleteFiles, setDeleteFiles] = useState(false)

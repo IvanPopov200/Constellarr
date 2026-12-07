@@ -25,6 +25,7 @@ import {
   mediaTypeLabel,
   relativeAge,
   requestState,
+  seasonsLabel,
   useLive,
   type ApproveInput,
   type MediaRequest,
@@ -100,7 +101,8 @@ export function RequestsPage() {
       toast(`Approved ${request.title}`, { tone: 'success' })
       return
     }
-    const outcome = addOutcome(request.mediaType, approved.libraryId, mode, add.choice, request.title)
+    // Interactive search for a season request opens its first season's releases.
+    const outcome = addOutcome(request.mediaType, approved.libraryId, mode, add.choice, request.title, request.seasons?.[0])
     if (mode === 'pick' && approved.libraryId) window.location.assign(outcome.href)
     toast(outcome.message, { tone: 'success', action: mode === 'pick' ? undefined : { label: 'Open', run: () => window.location.assign(outcome.href) } })
   }
@@ -304,6 +306,7 @@ function RequestRow({ request, requester, canApprove, canAdd, running, monitored
         </p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-muted-foreground [&>*+*]:before:mr-1.5 [&>*+*]:before:text-faint-foreground [&>*+*]:before:content-['·']">
           <MediaKind type={request.mediaType} />
+          {request.mediaType === 'tv' && <span>{seasonsLabel(request.seasons)}</span>}
           <span className="truncate">{requester}</span>
           <span>{relativeAge(request.createdAt)}</span>
         </p>

@@ -166,6 +166,10 @@ export function requestNoteLine(card: Pick<ExploreCard, 'requestStatus' | 'reque
   return card.requestStatus === 'approving' ? `Adding failed: ${sentence(card.requestNote)}. Retrying automatically.` : ''
 }
 
+// Names the seasons a series request asks for; no seasons is the whole series.
+export const seasonsLabel = (seasons?: number[] | null) =>
+  !seasons?.length ? 'Whole series' : seasons.length === 1 ? `Season ${seasons[0]}` : `Seasons ${seasons.join(', ')}`
+
 export function mediaTypeLabel(type: string) {
   return type === 'movie' ? 'Movie' : type === 'tv' ? 'TV' : type === 'music' ? 'Music' : type
 }

@@ -23,6 +23,7 @@ import {
   mediaTypeLabel,
   relativeAge,
   requestState,
+  seasonsLabel,
   sentence,
   useLive,
   type MediaRequest,
@@ -222,6 +223,7 @@ export function RequestDetailDialog({ id, initial, canApprove, permissions, add,
           meta={
             <>
               <span>{mediaTypeLabel(request.mediaType)}</span>
+              {request.mediaType === 'tv' && <span>{seasonsLabel(request.seasons)}</span>}
               {request.year > 0 && <span className="figures">{request.year}</span>}
             </>
           }

@@ -297,6 +297,8 @@ export type DiscoveryCreateInput = {
     year?: number;
     poster?: string;
     message?: string;
+    // Seasons left out ask for the whole series; a list asks for those seasons only.
+    seasons?: number[] | null;
 };
 
 // From discovery/types.go
@@ -375,6 +377,8 @@ export type DiscoveryExploreCard = {
     requestStatus?: "approved" | "approving" | "available" | "cancelled" | "pending" | "rejected";
     // RequestNote is the reason a declined request gave, or why adding an approved one last failed.
     requestNote?: string;
+    // RequestSeasons are the seasons the caller's request names; none means the whole series.
+    requestSeasons?: number[];
 };
 
 // From discovery/explore.go
@@ -389,6 +393,8 @@ export type DiscoveryExploreInput = {
     monitorMode?: string;
     // Search is auto, the default, to search right after adding, or manual to leave choosing a release to the caller.
     search?: string;
+    // Seasons limits a series request to these seasons.
+    seasons?: number[] | null;
 };
 
 // From discovery/explore.go
@@ -506,6 +512,8 @@ export type DiscoveryRequest = {
     delivery: DiscoveryDelivery;
     createdAt: string;
     updatedAt: string;
+    // Seasons names the requested seasons of a series; empty asks for the whole series, including seasons that air later.
+    seasons: number[] | null;
 };
 
 // From discovery/title.go
@@ -2793,6 +2801,8 @@ export type TvSeries = {
     wanted: number;
     // Missing counts aired regular-season episodes without a usable file, monitored or not.
     missing: number;
+    // SeasonModes are approved per-season policies that monitor episodes in addition to MonitorMode, including ones that load later.
+    seasonModes?: Record<number, string>;
 };
 
 // From tv/types.go

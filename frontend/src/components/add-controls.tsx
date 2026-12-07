@@ -115,13 +115,13 @@ export function addButtons(busy: string, monitored: boolean, onRun: (mode: AddMo
   )
 }
 
-// Where a finished add leads, opening the release list for Interactive search, and what to tell the adder.
-export function addOutcome(kind: AddKind, libraryId: string, mode: AddMode, choice: string, title: string) {
+// Where a finished add leads, opening the release list for Interactive search, for one season when given, and what to tell the adder.
+export function addOutcome(kind: AddKind, libraryId: string, mode: AddMode, choice: string, title: string, season?: number) {
   const base = libraryHref(kind, libraryId) || (kind === 'movie' ? '#movies' : '#tv-shows')
   // Future episodes have nothing to search for yet; automation picks them up as they air.
   const searching = choice === 'future' ? `Added ${title}; Constellarr will search as new episodes air.` : `Added ${title}; Constellarr is searching for a release.`
   return {
-    href: mode === 'pick' && libraryId ? `${base}&releases=1` : base,
+    href: mode === 'pick' && libraryId ? `${base}&releases=1${season ? `&season=${season}` : ''}` : base,
     message: mode === 'search' ? searching : mode === 'pick' ? `Added ${title}. Choose a release.` : `Added ${title}.`,
   }
 }

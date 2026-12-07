@@ -183,8 +183,9 @@ func TestSeasonApprovalFulfilsOnlyCoveredRequests(t *testing.T) {
 			t.Fatalf("request outside the approved season = %+v; want it still pending", got)
 		}
 	}
-	if series := env.series(); series.MonitorMode != "none" || !series.Monitored || series.SeasonModes[1] != "all" || len(series.SeasonModes) != 1 {
-		t.Fatalf("series after a season approval = mode %q, seasons %v; want only season 1 monitored", series.MonitorMode, series.SeasonModes)
+	// Interactive search adds without downloading automatically, so the approver picks season 1's release.
+	if series := env.series(); series.MonitorMode != "none" || !series.Monitored || series.SeasonModes[1] != "all" || len(series.SeasonModes) != 1 || *series.AutoDownload {
+		t.Fatalf("series after a season approval = mode %q, seasons %v, automatic %v; want only season 1 monitored for a manual pick", series.MonitorMode, series.SeasonModes, *series.AutoDownload)
 	}
 	if got := env.monitoredSeasons(); !slices.Equal(got, []int{1}) {
 		t.Fatalf("monitored seasons = %v; want [1]", got)
