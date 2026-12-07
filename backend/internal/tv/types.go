@@ -118,6 +118,8 @@ type GrabInput struct {
 	Automatic bool `json:"-"`
 	// FromSearch grabs came from a targeted search, so a release missing from the re-check is not looked up in the RSS feed.
 	FromSearch bool `json:"-"`
+	// Found is the release a search just returned, so the grab skips searching the indexers again.
+	Found *indexer.Release `json:"-"`
 }
 
 type Acquisition struct {

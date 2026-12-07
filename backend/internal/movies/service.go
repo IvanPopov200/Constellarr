@@ -849,11 +849,11 @@ func sortReleases(releases []Release) {
 }
 
 func (s *Service) Grab(ctx context.Context, id, releaseID string, override bool) (downloads.Job, error) {
-	return s.grab(ctx, id, releaseID, override, true)
+	return s.grab(ctx, id, releaseID, override, true, nil)
 }
 
-// grab checks the release against a fresh search; feedFallback also accepts it from the RSS feed, for grabs that came from there.
-func (s *Service) grab(ctx context.Context, id, releaseID string, override, feedFallback bool) (downloads.Job, error) {
+// grab checks the release against a fresh search unless known came from one just made; feedFallback also accepts it from the RSS feed, for grabs that came from there.
+func (s *Service) grab(ctx context.Context, id, releaseID string, override, feedFallback bool, known *indexer.Release) (downloads.Job, error) {
 	releaseID = strings.TrimSpace(releaseID)
 	if releaseID == "" || len(releaseID) > releaseIDLimit {
 		return downloads.Job{}, fmt.Errorf("%w: a release ID is required", ErrInvalid)
@@ -872,8 +872,10 @@ func (s *Service) grab(ctx context.Context, id, releaseID string, override, feed
 		if err != nil {
 			return err
 		}
-		releases, err := s.Downloads.SearchMovie(ctx, movie.Metadata.IMDbID, movie.Metadata.Title, movie.Metadata.Year)
-		if err != nil {
+		var releases []indexer.Release
+		if known != nil {
+			releases = []indexer.Release{*known}
+		} else if releases, err = s.Downloads.SearchMovie(ctx, movie.Metadata.IMDbID, movie.Metadata.Title, movie.Metadata.Year); err != nil {
 			return err
 		}
 		chosen, found := findRelease(releases, releaseID)

@@ -17,6 +17,13 @@ built-in Usenet queue. Jellyfin remains the player.
   ("Download automatically"). `POST /tv` without it downloads automatically, as series
   always did; edits without it keep the saved value. A monitored series with it off and
   wanted episodes reads **Waiting for a release** until one is searched or chosen by hand.
+- `POST /api/v1/tv/{id}/search/auto` (`library.write`) takes the interactive search's
+  `{ "season": n, "episode": n }` target (season `-1` for the whole series, episode `0` for a
+  season), searches once, and grabs the best allowed release for each monitored, aired episode
+  in the target that is missing or below the cutoff, as scheduled searches would, without
+  needing `autoDownload`. Answers match the movie route: `202` with the started `jobs`, `200`
+  with a `reason` (without searching when nothing in the target is wanted), and `409` when every
+  wanted episode already has a download in progress.
 - Episode-aware imports, season folders, configurable naming, rename previews,
   existing-library scans (files already imported carry `inLibrary`, as do hard links of
   them; importing such a file again is refused), manual episode

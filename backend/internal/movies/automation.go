@@ -1,8 +1,10 @@
 package movies
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -91,6 +94,66 @@ func (s *Service) SearchNow(ctx context.Context, id string) error {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// AutoSearchResult is what an automatic search for one title grabbed, or why it grabbed nothing.
+type AutoSearchResult struct {
+	Grabbed    int             `json:"grabbed"`
+	Jobs       []downloads.Job `json:"jobs"`
+	Considered int             `json:"considered"`
+	Reason     string          `json:"reason,omitempty"`
+}
+
+// NothingGrabbed explains an automatic search without a qualifying release, quoting the best release's rejection.
+func NothingGrabbed(considered int, best quality.Decision) AutoSearchResult {
+	reason := "No releases were found."
+	if considered > 0 {
+		reason = fmt.Sprintf("No release qualifies among the %d found; the best was rejected: %s.", considered, cmp.Or(strings.Join(best.Reasons, "; "), "it is not allowed"))
+	}
+	return AutoSearchResult{Jobs: []downloads.Job{}, Considered: considered, Reason: reason}
+}
+
+// AutoSearch searches for one movie now and grabs the release the background search would choose, even with automatic downloads off.
+func (s *Service) AutoSearch(ctx context.Context, id string) (AutoSearchResult, error) {
+	movie, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return AutoSearchResult{}, err
+	}
+	profile, err := s.requireProfile(ctx, movie)
+	if err != nil {
+		return AutoSearchResult{}, err
+	}
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return AutoSearchResult{}, err
+	}
+	acquisitions, err := s.acquisitionsFor(ctx, id)
+	if err != nil {
+		return AutoSearchResult{}, err
+	}
+	if pendingAcquisition(acquisitions) != nil {
+		return AutoSearchResult{}, fmt.Errorf("%w: a download for this movie is already in progress", ErrConflict)
+	}
+	if current := bestCurrent(profile, presentFiles(cfg, movie.Files)); current != nil && (!profile.Upgrade || quality.Satisfied(profile, *current)) {
+		return AutoSearchResult{Jobs: []downloads.Job{}, Reason: "The current file already meets the quality profile."}, nil
+	}
+	releases, err := s.Search(ctx, id)
+	if err != nil {
+		return AutoSearchResult{}, err
+	}
+	for _, release := range releases {
+		if release.Decision.Allowed {
+			job, err := s.grab(ctx, id, release.ID, false, false, &release.Release)
+			if err != nil {
+				return AutoSearchResult{}, err
+			}
+			return AutoSearchResult{Grabbed: 1, Jobs: []downloads.Job{job}, Considered: len(releases)}, nil
+		}
+	}
+	if len(releases) == 0 {
+		return NothingGrabbed(0, quality.Decision{}), nil
+	}
+	return NothingGrabbed(len(releases), releases[0].Decision), nil
 }
 
 // sync searches only one movie, without RSS, watchlists, or metadata refreshes, when only is set.
@@ -252,7 +315,7 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 			if !release.Decision.Allowed {
 				continue
 			}
-			if _, err := s.grab(ctx, movie.ID, release.ID, false, false); err == nil {
+			if _, err := s.grab(ctx, movie.ID, release.ID, false, false, nil); err == nil {
 				result.Queued++
 			} else if !errors.Is(err, ErrConflict) {
 				backgroundErrors = append(backgroundErrors, err)

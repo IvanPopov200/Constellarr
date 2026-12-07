@@ -178,6 +178,14 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		releases, err := service.Search(r.Context(), id)
 		respond(w, http.StatusOK, releases, err)
 	}))
+	mux.HandleFunc("POST /api/v1/movies/{id}/search/auto", downloads.ReportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "movie")
+		if !ok || !decodeMovieBody(w, r, &struct{}{}, false, "search") {
+			return
+		}
+		result, err := service.AutoSearch(r.Context(), id)
+		respond(w, autoSearchStatus(result), result, err)
+	}))
 	mux.HandleFunc("POST /api/v1/movies/{id}/grab", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedPathID(w, r, "movie")
 		if !ok {
@@ -441,4 +449,12 @@ func appendICalLine(out *bytes.Buffer, line string) {
 		limit = 74
 	}
 	out.WriteString("\r\n")
+}
+
+// autoSearchStatus answers 202 when an automatic search started downloads and 200 when it explains why none started.
+func autoSearchStatus(result movies.AutoSearchResult) int {
+	if result.Grabbed > 0 {
+		return http.StatusAccepted
+	}
+	return http.StatusOK
 }

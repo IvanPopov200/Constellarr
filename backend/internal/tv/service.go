@@ -20,6 +20,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -1584,8 +1585,10 @@ func (s *Service) Grab(ctx context.Context, seriesID string, input GrabInput) (d
 		for _, episode := range annotated {
 			byID[episode.ID] = episode
 		}
-		releases, err := s.Downloads.SearchTV(ctx, series.Metadata.IMDbID, series.Metadata.Title, input.Season, input.Episode)
-		if err != nil {
+		var releases []indexer.Release
+		if input.Found != nil {
+			releases = []indexer.Release{*input.Found}
+		} else if releases, err = s.Downloads.SearchTV(ctx, series.Metadata.IMDbID, series.Metadata.Title, input.Season, input.Episode); err != nil {
 			return fmt.Errorf("tv: %w", err)
 		}
 		chosen, found := tvFindRelease(releases, releaseID)

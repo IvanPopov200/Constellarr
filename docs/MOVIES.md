@@ -25,6 +25,12 @@ The implementation scope is:
   title, or protocol the download manager refuses, is already downloading or imported, or another
   release for the movie is in progress; grab refuses those even with `override`, and
   the web list offers "Download anyway" only for overridable releases.
+- `POST /api/v1/movies/{id}/search/auto` (`library.write`, empty body) searches the indexers
+  once and grabs the release the scheduled search would pick, also for unmonitored movies or
+  with automatic downloads off. It answers `202` with `{ "grabbed": 1, "jobs": [Job], "considered": n }`,
+  `200` with `{ "grabbed": 0, "jobs": [], "considered": n, "reason": "…" }` when no release
+  qualifies or the file already meets the profile (then without searching), and `409` while a
+  download for the movie is in progress. Indexer failures arrive in `X-Indexer-Failures`.
 - Automatic imports, root folders, configurable folder/file naming, rename previews,
   cross-filesystem handling, and recoverable quality replacement.
 - Existing-library scans, manual matching, missing-file detection, and duplicate prevention.

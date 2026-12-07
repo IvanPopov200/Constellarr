@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -92,6 +93,100 @@ func (s *Service) SearchNow(ctx context.Context, id string) error {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// AutoSearch searches once for a series, season, or episode and grabs what the background search would for its needed episodes, even with automatic downloads off.
+func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target) (movies.AutoSearchResult, error) {
+	if err := tvValidateTarget(target); err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	series, err := s.Store.Get(ctx, seriesID)
+	if err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	profile, err := s.tvRequireProfile(ctx, series)
+	if err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	cfg, err := s.Store.Config(ctx)
+	if err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	episodes, err := s.Store.Episodes(ctx, seriesID)
+	if err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	acquisitions, err := s.tvSeriesAcquisitions(ctx, seriesID)
+	if err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	active := activeEpisodeIDs(acquisitions)
+	byID := make(map[string]Episode, len(episodes))
+	for _, episode := range episodes {
+		byID[episode.ID] = episode
+	}
+	wanted, busy := map[string]bool{}, false
+	for _, episode := range episodes {
+		episode.Files = s.presentEpisodeFiles(cfg, episode.Files)
+		if !Needed(profile, episode) || !tvTargetCovers(target, []string{episode.ID}, byID) {
+			continue
+		}
+		if active[episode.ID] {
+			busy = true
+		} else {
+			wanted[episode.ID] = true
+		}
+	}
+	if len(wanted) == 0 && busy {
+		return movies.AutoSearchResult{}, fmt.Errorf("%w: a download for these episodes is already in progress", ErrConflict)
+	}
+	if len(wanted) == 0 {
+		return movies.AutoSearchResult{Jobs: []downloads.Job{}, Reason: "Nothing here needs a download: every monitored, aired episode already has a file that meets the quality profile."}, nil
+	}
+	releases, err := s.Search(ctx, seriesID, target)
+	if err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	result := movies.AutoSearchResult{Jobs: []downloads.Job{}, Considered: len(releases)}
+	var conflict error
+	for _, release := range releases {
+		if len(wanted) == 0 {
+			break
+		}
+		if !release.Decision.Allowed || !slices.ContainsFunc(release.EpisodeIDs, func(id string) bool { return wanted[id] }) {
+			continue
+		}
+		job, err := s.Grab(ctx, seriesID, GrabInput{Target: target, ReleaseID: release.ID, FromSearch: true, Found: &release.Release})
+		switch {
+		// A release overlapping one grabbed above, or a grab racing the background pass, leaves the episodes to another release.
+		case errors.Is(err, ErrConflict):
+			conflict = err
+		case err != nil && result.Grabbed > 0:
+			slog.Warn("TV grab failed", "series", seriesID, "release", release.ID, "error", err)
+			return result, nil
+		case err != nil:
+			return movies.AutoSearchResult{}, err
+		default:
+			result.Grabbed++
+			result.Jobs = append(result.Jobs, job)
+			for _, id := range release.EpisodeIDs {
+				delete(wanted, id)
+			}
+		}
+	}
+	switch {
+	case result.Grabbed > 0:
+		return result, nil
+	case conflict != nil:
+		return movies.AutoSearchResult{}, conflict
+	case len(releases) == 0:
+		return movies.NothingGrabbed(0, quality.Decision{}), nil
+	}
+	best := releases[0].Decision
+	if i := slices.IndexFunc(releases, func(release Release) bool { return !release.Decision.Allowed }); i >= 0 {
+		best = releases[i].Decision
+	}
+	return movies.NothingGrabbed(len(releases), best), nil
 }
 
 // sync limits searching and metadata refreshes to one series, without RSS, when only is set.

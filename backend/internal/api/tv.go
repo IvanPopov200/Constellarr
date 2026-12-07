@@ -121,6 +121,15 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 	mux.HandleFunc("POST /api/v1/tv/{id}/search", downloads.ReportIndexerFailures(tvBody(http.StatusOK, true, func(ctx context.Context, id string, target tv.Target) (any, error) {
 		return service.Search(ctx, id, target)
 	})))
+	mux.HandleFunc("POST /api/v1/tv/{id}/search/auto", downloads.ReportIndexerFailures(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "series")
+		var target tv.Target
+		if !ok || !decodeMovieBody(w, r, &target, true, "TV") {
+			return
+		}
+		result, err := service.AutoSearch(r.Context(), id, target)
+		respond(w, autoSearchStatus(result), result, err)
+	}))
 	mux.HandleFunc("POST /api/v1/tv/{id}/grab", tvBody(http.StatusAccepted, true, func(ctx context.Context, id string, input tv.GrabInput) (any, error) {
 		return service.Grab(ctx, id, input)
 	}))

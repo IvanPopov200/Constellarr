@@ -442,3 +442,40 @@ func TestMovieAutomationLegacyImportAdoptedAcrossCatalogDeletion(t *testing.T) {
 		t.Fatalf("movie_adopted after catalog deletion = %v, %v; want true", adopted, err)
 	}
 }
+
+func TestMovieAutoSearchGrabsTheAutomationChoiceOrExplains(t *testing.T) {
+	clearMovieAutomationEnv(t)
+	matrix := automationRSS(
+		automationItem("matrix-bluray-1080", "The Matrix 1999 1080p BluRay x264", "tt0133093", 2<<30),
+		automationItem("matrix-web-720", "The Matrix 1999 720p WEB-DL x264", "tt0133093", 800<<20),
+	)
+	gump := automationRSS(automationItem("gump-dvd", "Forrest Gump 1994 DVDRip x264", "tt0109830", 700<<20))
+	indexer := newAutomationIndexer(t, automationRSS(), map[string]string{"tt0133093": matrix, "tt0109830": gump})
+	pool, _, _, handler := movieEnvironment(t, downloads.Config{IndexerURL: indexer.URL, APIKey: indexerAPIKey, Directory: t.TempDir()})
+	profile := automationProfile(t, handler, "Automation Web First", []string{"WEB-720p", "Bluray-1080p"}, "Bluray-1080p")
+	// Unmonitored movies do not download automatically, but a search by hand still grabs.
+	movie := addAutomationMovie(t, handler, "tt0133093", "The Matrix", 1999, "1999-03-31", false, profile.ID)
+	rejected := addAutomationMovie(t, handler, "tt0109830", "Forrest Gump", 1994, "1994-07-06", true, profile.ID)
+	empty := addAutomationMovie(t, handler, "tt1160419", "Dune: Part Two", 2024, "2024-03-01", true, profile.ID)
+
+	status, raw := request(t, handler, http.MethodPost, "/api/v1/movies/"+movie.ID+"/search/auto", "", nil)
+	var result movies.AutoSearchResult
+	if err := json.Unmarshal(raw, &result); err != nil || status != http.StatusAccepted || result.Grabbed != 1 || len(result.Jobs) != 1 || result.Considered != 2 {
+		t.Fatalf("auto search: status %d, body %s; want 202 with one job", status, raw)
+	}
+	if indexer.lastGet != "matrix-web-720" || indexer.count("movie") != 1 {
+		t.Fatalf("grabbed %q after %d searches; want the profile's first choice from one search", indexer.lastGet, indexer.count("movie"))
+	}
+	if status, raw := request(t, handler, http.MethodPost, "/api/v1/movies/"+movie.ID+"/search/auto", "", nil); status != http.StatusConflict {
+		t.Fatalf("second auto search: status %d, body %s; want 409 while the first download is active", status, raw)
+	}
+	if count := automationCount(t, pool, `SELECT count(*) FROM movie_acquisitions`); count != 1 || indexer.count("movie") != 1 {
+		t.Fatalf("acquisitions = %d after %d searches; want the active download left alone without searching", count, indexer.count("movie"))
+	}
+	for id, want := range map[string]string{rejected.ID: "No release qualifies among the 1 found; the best was rejected: quality DVD is not in the profile.", empty.ID: "No releases were found."} {
+		status, raw := request(t, handler, http.MethodPost, "/api/v1/movies/"+id+"/search/auto", "", nil)
+		if err := json.Unmarshal(raw, &result); err != nil || status != http.StatusOK || result.Grabbed != 0 || len(result.Jobs) != 0 || result.Reason != want {
+			t.Fatalf("auto search without a qualifying release: status %d, body %s; want 200 with %q", status, raw, want)
+		}
+	}
+}

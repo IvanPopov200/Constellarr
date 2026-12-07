@@ -559,3 +559,47 @@ func TestTVAutomationStopsGrabWhenAutomaticDownloadsTurnOffMidPass(t *testing.T)
 		t.Fatalf("manual Grab: %v", err)
 	}
 }
+
+func TestTVAutoSearchGrabsEpisodesAndSeasonsOrExplains(t *testing.T) {
+	ctx := context.Background()
+	feed := []tvReleaseFixture{
+		{title: "Big Buck Series 2012 S01 1080p WEB-DL-GRP", guid: "pack-s01", size: 6 << 30, season: 1, imdb: "tt1111111"},
+		{title: "Big Buck Series 2012 S02E01 1080p WEB-DL-GRP", guid: "s02e01", size: 2 << 30, season: 2, episode: 1, imdb: "tt1111111"},
+	}
+	indexer := newTVFakeIndexer(t, feed, nil)
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	for number := 1; number <= 3; number++ {
+		env.addEpisode(t, series.ID, 1, number)
+	}
+	env.addEpisode(t, series.ID, 2, 1)
+	env.addEpisode(t, series.ID, 2, 2)
+	env.addEpisodeWithAirDate(t, series.ID, 3, 1, "2999-01-01")
+	// A search by hand grabs even with automatic downloads off.
+	off := false
+	if _, err := env.service.Update(ctx, series.ID, tv.Series{Monitored: true, AutoDownload: &off, ProfileID: series.ProfileID, RootID: series.RootID}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	search := func(target tv.Target) (movies.AutoSearchResult, error) {
+		t.Helper()
+		return env.service.AutoSearch(ctx, series.ID, target)
+	}
+	if result, err := search(tv.Target{Season: 2, Episode: 1}); err != nil || result.Grabbed != 1 || len(result.Jobs) != 1 {
+		t.Fatalf("episode auto search = %+v, err %v; want the episode's release grabbed", result, err)
+	}
+	if result, err := search(tv.Target{Season: 1}); err != nil || result.Grabbed != 1 || result.Considered != 2 {
+		t.Fatalf("season auto search = %+v, err %v; want the season pack grabbed", result, err)
+	}
+	if acquisitions, err := env.service.Store.Acquisitions(ctx); err != nil || len(acquisitions) != 2 || len(indexer.queries()) != 2 {
+		t.Fatalf("acquisitions = %+v, err %v, searches %d; want two grabs from two searches", acquisitions, err, len(indexer.queries()))
+	}
+	if _, err := search(tv.Target{Season: 1, Episode: 2}); !errors.Is(err, tv.ErrConflict) {
+		t.Fatalf("auto search of an episode the pack covers: err %v; want a conflict", err)
+	}
+	if result, err := search(tv.Target{Season: 3}); err != nil || result.Grabbed != 0 || !strings.HasPrefix(result.Reason, "Nothing here needs a download") || len(indexer.queries()) != 2 {
+		t.Fatalf("auto search of an unaired season = %+v, err %v; want the reason without searching", result, err)
+	}
+	if result, err := search(tv.Target{Season: 2, Episode: 2}); err != nil || result.Grabbed != 0 || !strings.HasPrefix(result.Reason, "No release qualifies among the 2 found; the best was rejected: ") {
+		t.Fatalf("auto search without a matching release = %+v, err %v; want the best rejection", result, err)
+	}
+}
