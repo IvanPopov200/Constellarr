@@ -49,7 +49,6 @@ type Service struct {
 	backgroundDone   chan struct{}
 
 	warnMu         sync.Mutex
-	warnCause      string
 	warnUntil      time.Time
 	warnSuppressed int
 }
@@ -137,16 +136,16 @@ func Can(ctx context.Context, permission string) bool {
 	return ok && principal.Can(permission)
 }
 
-// warnCredentialCheck logs a repeated failure at most once a minute so polling clients cannot flood the log during an outage.
+// warnCredentialCheck logs at most once a minute, whatever the cause, so polling clients cannot flood the log during an outage.
 func (s *Service) warnCredentialCheck(err error) {
 	s.warnMu.Lock()
 	defer s.warnMu.Unlock()
-	if err.Error() == s.warnCause && time.Now().Before(s.warnUntil) {
+	if time.Now().Before(s.warnUntil) {
 		s.warnSuppressed++
 		return
 	}
-	slog.Warn("auth: credential check failed", "error", err, "suppressed", s.warnSuppressed)
-	s.warnCause, s.warnUntil, s.warnSuppressed = err.Error(), time.Now().Add(time.Minute), 0
+	slog.Warn("auth: credential check failed", "error", err, "suppressed_since_last", s.warnSuppressed)
+	s.warnUntil, s.warnSuppressed = time.Now().Add(time.Minute), 0
 }
 
 func withPrincipal(ctx context.Context, principal Principal) context.Context {

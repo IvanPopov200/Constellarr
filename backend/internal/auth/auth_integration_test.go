@@ -840,11 +840,17 @@ func TestCredentialLookupFailuresAreNotRejections(t *testing.T) {
 	env.check(t, token, http.MethodGet, "/api/v1/auth/me", http.StatusOK)
 	env.check(t, credentials{bearer: "ctlr_unknown"}, http.MethodGet, "/api/v1/auth/me", http.StatusUnauthorized)
 
+	// Session and token failures alternating in one outage share the same once-a-minute warning.
 	restore = breakTable("auth_sessions")
-	env.check(t, admin, http.MethodGet, "/api/v1/auth/me", http.StatusServiceUnavailable)
-	if !strings.Contains(logs.String(), "no such table: auth_sessions") || !strings.Contains(logs.String(), "suppressed=1") {
-		t.Fatalf("a new cause was not logged with the skipped repeats:\n%s", logs.String())
+	restoreTokens := breakTable("auth_tokens")
+	for range 3 {
+		env.check(t, admin, http.MethodGet, "/api/v1/auth/me", http.StatusServiceUnavailable)
+		env.check(t, token, http.MethodGet, "/api/v1/auth/me", http.StatusServiceUnavailable)
 	}
+	if warnings := strings.Count(logs.String(), "credential check failed"); warnings != 1 {
+		t.Fatalf("alternating failures logged %d warnings:\n%s", warnings, logs.String())
+	}
+	restoreTokens()
 	// Public routes still treat a failed lookup as signed out.
 	if status := decode[statusResponse](t, env.do(t, http.MethodGet, "/api/v1/auth/status", nil, admin)); status.Authenticated {
 		t.Fatalf("status with an unreadable session table = %+v", status)
