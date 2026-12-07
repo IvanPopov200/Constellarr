@@ -11,8 +11,7 @@ import { discoveryApi, mediaTypeLabel, requestBadge, requestNoteLine, type Explo
 
 type Variant = 'success' | 'info' | 'warning' | 'destructive' | 'neutral'
 
-// A request awaiting review or being added leads; once approved, library progress shows, and an approved title the
-// library has only in part, such as a series missing episodes, stays Approved until the request is available.
+// Open requests lead, then library progress; an approved title the library has only in part stays Approved.
 export function cardState(card: ExploreCard): { label: string; variant: Variant } | null {
   const request = requestBadge(card)
   if (request && (card.requestStatus === 'pending' || card.requestStatus === 'approving')) return request

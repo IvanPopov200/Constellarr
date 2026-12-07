@@ -14,7 +14,7 @@ import { AddMusicDialog } from '@/components/music-add-dialog'
 import { ArtistSheet } from '@/components/music-artist'
 import { ImportDialog } from '@/components/music-import-dialog'
 import { MusicLibrary } from '@/components/music-library'
-import { MusicRequestDialog } from '@/components/music-request-dialog'
+import { RequestSearchDialog } from '@/components/request-search-dialog'
 import { MusicSettingsPanel } from '@/components/music-settings'
 import { isActive, usePoll } from '@/components/music-shared'
 
@@ -261,7 +261,7 @@ export function MusicPage() {
           }}
         />
       )}
-      {dialog?.kind === 'request' && <MusicRequestDialog onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'request' && <RequestSearchDialog types={['music']} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'import' && config && <ImportDialog config={config} onClose={() => setDialog(null)} onChanged={refresh} onFind={(query) => setDialog({ kind: 'add', query, fromImport: true })} />}
     </div>
   )

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
+import { RequestSearchDialog } from '@/components/request-search-dialog'
 import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
@@ -318,10 +319,15 @@ function RequestsRail({ live }: { live: Live<RequestList> }) {
 function RequesterHome() {
   const { can } = useAuth()
   const requests = useLive(discoveryApi.listRequests, true)
+  const [searching, setSearching] = useState(false)
+  const types = requests.data?.types ?? []
+  // Without library access Explore is closed, so such roles search for titles here.
+  const action = can('library.read') ? <Button asChild><a href="#explore">Request something</a></Button> : types.length > 0 && <Button onClick={() => setSearching(true)}>Request something</Button>
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader title="Home" actions={can('requests.write') && <Button asChild><a href="#explore">Request something</a></Button>} />
+      <PageHeader title="Home" actions={can('requests.write') && action} />
       <RequestsRail live={requests} />
+      {searching && <RequestSearchDialog types={types} onClose={() => { setSearching(false); requests.retry() }} />}
     </div>
   )
 }

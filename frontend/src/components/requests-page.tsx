@@ -51,11 +51,13 @@ export function RequestsPage() {
   const [typeFilter, setTypeFilter] = useState('')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
-  const [declining, setDeclining] = useState<MediaRequest | null>(null)
+  const [declining, setDeclining] = useState<string | null>(null)
   // The approval each request is running: approve, or the add mode.
   const [running, setRunning] = useState<Record<string, string>>({})
 
   const requests = useMemo(() => data?.requests ?? [], [data])
+  // The live list decides, so the form disappears once someone else starts approving or declines.
+  const decliningRequest = requests.find((request) => request.id === declining && request.status === 'pending')
   const types = data?.types ?? []
   const canApprove = Boolean(data?.canApprove)
   const permissions = data?.permissions ?? noPermissions
@@ -212,7 +214,7 @@ export function RequestsPage() {
                   quiet={(active === 'review' && request.status === 'pending') || (active === 'available' && request.status === 'available')}
                   onOpen={() => setSelected(request.id)}
                   onRun={(mode) => void run(request, mode)}
-                  onDecline={() => setDeclining(request)}
+                  onDecline={() => setDeclining(request.id)}
                 />
               ))}
             </List>
@@ -232,9 +234,9 @@ export function RequestsPage() {
           onChanged={reload}
         />
       )}
-      {declining && (
+      {decliningRequest && (
         <DeclineDialog
-          request={declining}
+          request={decliningRequest}
           onClose={() => setDeclining(null)}
           onDeclined={() => {
             setDeclining(null)
