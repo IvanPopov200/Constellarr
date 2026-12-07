@@ -14,6 +14,7 @@ import { Devices } from '@/components/users-shared'
 import { errorMessage } from '@/lib/api'
 import { authApi, type Pairing } from '@/lib/auth-api'
 import { defaultServerURL, isLoopbackServerURL, normalizeServerURL, pairingLink } from '@/lib/companion'
+import { copyText } from '@/lib/clipboard'
 
 // Copy with a brief "Copied" state; the fixed width keeps the button from jumping.
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -29,8 +30,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       variant="outline"
       className="min-w-28"
       onClick={() =>
-        navigator.clipboard
-          .writeText(value)
+        copyText(value)
           .then(() => setCopied(true))
           .catch(() => toast('Copying was blocked. Select the text and copy it manually.', { tone: 'error' }))
       }

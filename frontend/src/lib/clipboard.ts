@@ -13,9 +13,13 @@ export async function copyText(value: string) {
   area.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0'
   // Next to the focused control, so it stays inside an open modal dialog.
   ;(focused?.parentElement ?? document.body).append(area)
-  area.select()
-  const copied = document.execCommand('copy')
-  area.remove()
-  focused?.focus()
+  let copied: boolean
+  try {
+    area.select()
+    copied = document.execCommand('copy')
+  } finally {
+    area.remove()
+    focused?.focus()
+  }
   if (!copied) throw new Error('The browser blocked copying.')
 }
