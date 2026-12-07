@@ -2,6 +2,8 @@ package torrents
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -92,4 +94,70 @@ func TestCancelStopsRunningExtraction(t *testing.T) {
 		extraction := loadJob(t, service, job.ID)
 		return extraction.Processing != nil && extraction.Processing.State == processRunning
 	})
+}
+
+// TestDeleteStopsRunningExtraction keeps a cancelled extractor from writing files after Delete returns.
+func TestDeleteStopsRunningExtraction(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.UpdateSettings(ctx, SettingsUpdate{
+		MaxActiveJobs: 2, DHTEnabled: true, PEXEnabled: true, SeedRatioLimit: 0,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	started, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	stubMediaProcess(t, func(ctx context.Context, inputDir, outDir string) ([]media.File, error) {
+		defer close(exited)
+		close(started)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+		}
+		if err := os.MkdirAll(filepath.Join(outDir, "Movie"), 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(outDir, "Movie", "stale.mkv"), []byte("stale"), 0o600); err != nil {
+			return nil, err
+		}
+		return []media.File{{Name: "Movie/stale.mkv", Size: 5}}, nil
+	})
+	t.Cleanup(service.Close)
+	torrentBytes, pieces, hash := processingTorrent(t, map[string]string{"release.rar": "archive-bytes"})
+	job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifiedPayload(t, service, job.ID, hash, pieces, map[string]string{"release.rar": "archive-bytes"})
+	service.Start(ctx)
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for the extraction to start")
+	}
+
+	if removed, err := service.Delete(ctx, job.ID, true); err != nil || !removed {
+		t.Fatalf("delete = %v, %v", removed, err)
+	}
+	close(release)
+	select {
+	case <-exited:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for the extractor to return")
+	}
+	service.Close()
+	dataDir, _ := service.dataDir(hash)
+	processedDir, _ := service.processedDir(hash)
+	for _, dir := range []string{dataDir, processedDir} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("files left in %s after delete: %v", dir, err)
+		}
+	}
+	if health := service.Health(ctx); !health.OK {
+		t.Fatalf("delete left the engine unhealthy: %+v", health)
+	}
 }

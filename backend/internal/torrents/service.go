@@ -79,7 +79,7 @@ type Service struct {
 	intents   map[string]jobIntent
 
 	processMu      sync.Mutex
-	processCancels map[string]context.CancelFunc
+	processCancels map[string]processWorker
 
 	started  atomic.Bool
 	cancelMu sync.Mutex
@@ -118,7 +118,7 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 		pool: pool, directory: directory, root: root, testing: options.Testing, onImportReady: options.OnImportReady,
 		runs: make(map[string]*jobRun), intents: make(map[string]jobIntent), wake: make(chan struct{}, 1),
 		jobLocks:        make(map[string]chan struct{}),
-		processCancels:  make(map[string]context.CancelFunc),
+		processCancels:  make(map[string]processWorker),
 		downloadLimiter: rate.NewLimiter(rate.Inf, 1<<20), uploadLimiter: rate.NewLimiter(rate.Inf, 1<<20),
 		httpClient: boundedHTTPClient(), results: newResultCache(),
 		catalog: publicCatalogCache{path: filepath.Join(directory, ".public-indexers.json")},
@@ -848,14 +848,19 @@ func (s *Service) Delete(ctx context.Context, id string, removeFiles bool) (bool
 	}
 	s.markPauseIntent(id, false)
 	s.markCancelIntent(id, false)
+	// A cancelled job is never re-attached or re-extracted, so nothing writes its files again if the row stays.
+	if err := s.setStatus(ctx, s.pool, id, statusCancelled, ""); err != nil {
+		return false, err
+	}
+	if done := s.cancelProcessing(id); done != nil {
+		<-done
+	}
 	removed := false
 	if removeFiles {
 		dir, err := s.dataDir(job.InfoHash)
 		if err != nil {
 			return false, err
 		}
-		// Keep the queue honest if deleting the payload fails and the row stays.
-		_ = s.setStatus(ctx, s.pool, id, statusPaused, "")
 		if err := s.removeDataDir(dir); err != nil {
 			return false, err
 		}

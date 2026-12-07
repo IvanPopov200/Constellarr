@@ -327,8 +327,10 @@ func (s *Service) scheduleProcessing(ctx context.Context) {
 		s.processingActive.Add(1)
 		s.workers.Add(1)
 		rowCtx, cancel := context.WithCancel(ctx)
-		s.setProcessingCancel(row.jobID, cancel)
+		done := make(chan struct{})
+		s.setProcessingCancel(row.jobID, processWorker{cancel: cancel, done: done})
 		go func(row processingRow, rowCtx context.Context, cancel context.CancelFunc) {
+			defer close(done)
 			defer s.workers.Done()
 			defer s.processingActive.Add(-1)
 			defer cancel()
@@ -338,10 +340,16 @@ func (s *Service) scheduleProcessing(ctx context.Context) {
 	}
 }
 
-func (s *Service) setProcessingCancel(jobID string, cancel context.CancelFunc) {
+// processWorker stops a running extraction; done closes once its worker has exited.
+type processWorker struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (s *Service) setProcessingCancel(jobID string, worker processWorker) {
 	s.processMu.Lock()
 	defer s.processMu.Unlock()
-	s.processCancels[jobID] = cancel
+	s.processCancels[jobID] = worker
 }
 
 func (s *Service) clearProcessingCancel(jobID string) {
@@ -350,13 +358,15 @@ func (s *Service) clearProcessingCancel(jobID string) {
 	delete(s.processCancels, jobID)
 }
 
-func (s *Service) cancelProcessing(jobID string) {
+// cancelProcessing stops the job's extraction and returns a channel, nil when none runs, that closes once its worker exits.
+func (s *Service) cancelProcessing(jobID string) <-chan struct{} {
 	s.processMu.Lock()
-	cancel := s.processCancels[jobID]
+	worker := s.processCancels[jobID]
 	s.processMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if worker.cancel != nil {
+		worker.cancel()
 	}
+	return worker.done
 }
 
 func (s *Service) runProcessing(ctx context.Context, row processingRow) {
