@@ -266,9 +266,8 @@ func TestTwoPeerTransferSeedingAndRestart(t *testing.T) {
 	assertDownloaded(t, restarted, job.ID, "tiny.bin", payload)
 }
 
-// TestTorrentLibraryWakesPeerWriter keeps anacrolix/torrent at or above v1.62.0: earlier peer writers could miss a
-// wakeup and hold a requested chunk until the next keepalive a minute later, stalling the last pieces of a transfer.
-func TestTorrentLibraryWakesPeerWriter(t *testing.T) {
+// TestTorrentLibraryMinimumVersion guards against releases before v1.62.0, whose peer writer could miss a wakeup and leave a ready chunk unsent until its one-minute keepalive.
+func TestTorrentLibraryMinimumVersion(t *testing.T) {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		t.Fatal("the test binary carries no module information")
@@ -276,7 +275,7 @@ func TestTorrentLibraryWakesPeerWriter(t *testing.T) {
 	for _, dep := range info.Deps {
 		if dep.Path == "github.com/anacrolix/torrent" {
 			if semver.Compare(dep.Version, "v1.62.0") < 0 {
-				t.Fatalf("anacrolix/torrent %s can stall uploads for a minute; use v1.62.0 or later", dep.Version)
+				t.Fatalf("anacrolix/torrent %s is older than the v1.62.0 minimum, whose peer writer can miss a wakeup", dep.Version)
 			}
 			return
 		}
