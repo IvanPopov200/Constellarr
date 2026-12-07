@@ -123,12 +123,12 @@ export function jobLinkHref(link: { mediaType: 'movie' | 'tv' | 'music'; library
   return itemLink(link.mediaType === 'movie' ? 'movies' : 'tv-shows', link.libraryId)
 }
 
-// A TMDB title's page inside Explore, such as #explore/movie/603.
-export const exploreHref = (mediaType: 'movie' | 'tv', tmdbId: number) => `#explore/${mediaType}/${tmdbId}`
+// A title's page inside Explore by TMDB ID, such as #explore/movie/603, or by IMDb ID, such as #explore/movie/tt0133093.
+export const exploreHref = (mediaType: 'movie' | 'tv', id: number | string) => `#explore/${mediaType}/${id}`
 
 export function exploreTitleOf(hash: string) {
-  const match = /^#\/?explore\/(movie|tv)\/(\d+)$/.exec(hash.split('?')[0])
-  return match ? { kind: match[1] as 'movie' | 'tv', tmdbId: Number(match[2]) } : null
+  const match = /^#\/?explore\/(movie|tv)\/(\d+|tt\d+)$/.exec(hash.split('?')[0])
+  return match ? { kind: match[1] as 'movie' | 'tv', id: match[2].startsWith('tt') ? match[2] : Number(match[2]) } : null
 }
 
 export function readRouteQuery() {

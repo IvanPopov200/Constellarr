@@ -415,7 +415,7 @@ export function MovieDetail({
 
   return (
     <>
-      <TitlePage kind="movie" id={movie.id} metadata={movie.metadata} section="Movies" primary={primary} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
+      <TitlePage kind="movie" id={movie.id} metadata={movie.metadata} section="Movies" primary={primary} request={present ? undefined : { allowed: true }} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}

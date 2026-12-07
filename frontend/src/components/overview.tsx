@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
+import { libraryHref } from '@/components/requests-media'
 import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
@@ -14,10 +15,11 @@ import { toast } from '@/components/ui/toast'
 import { api, errorMessage, isActiveJob, needsAttention, type Job } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, isoDay, requestState, type RequestList } from '@/lib/discovery-api'
+import { useEvents } from '@/lib/events'
 import { formatAge, formatBytes } from '@/lib/format'
 import { jellyfinRowCount, moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { itemLink, jobLinkHref } from '@/lib/navigation'
+import { exploreHref, itemLink, jobLinkHref } from '@/lib/navigation'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
@@ -284,13 +286,16 @@ const closedRequest = new Set(['available', 'rejected', 'cancelled'])
 
 // Open requests lead; finished and declined ones follow, each group keeping the server's order.
 function RequestsRail({ live }: { live: Live<RequestList> }) {
+  useEvents((topic) => {
+    if (topic === 'requests' || topic === 'resync') live.retry()
+  })
   const mine = [...(live.data?.requests ?? [])].sort((left, right) => Number(closedRequest.has(left.status)) - Number(closedRequest.has(right.status)))
   if (live.loading) return <Rail title="Your requests" count={0}><RailSkeleton count={6} className={libraryCard} /></Rail>
   if (mine.length === 0) return <EmptyState title="No requests yet" description="Ask for a movie, series, or album and follow it here until it is ready to watch." />
   return (
-    <Rail title="Your requests" count={mine.length} action={<SeeAll href="#requests">All requests</SeeAll>}>
+    <Rail title="Your requests" count={mine.length}>
       {mine.slice(0, 16).map((request) => (
-        <PosterCard key={request.id} className={libraryCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => (window.location.hash = 'requests')} />
+        <PosterCard key={request.id} className={libraryCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => (window.location.hash = libraryHref(request.mediaType, request.libraryId) || (request.mediaType === 'music' ? '#music' : exploreHref(request.mediaType, request.providerId)))} />
       ))}
     </Rail>
   )
@@ -301,7 +306,7 @@ function RequesterHome() {
   const requests = useLive(discoveryApi.listRequests, true)
   return (
     <div className="flex flex-col gap-8">
-      <PageHeader title="Home" actions={can('requests.write') && <Button asChild><a href="#requests">Request something</a></Button>} />
+      <PageHeader title="Home" actions={can('requests.write') && <Button asChild><a href="#explore">Request something</a></Button>} />
       <RequestsRail live={requests} />
     </div>
   )

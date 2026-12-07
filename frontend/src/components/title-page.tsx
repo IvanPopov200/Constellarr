@@ -5,6 +5,7 @@ import { cardAction, useExploreCards } from '@/components/explore-card'
 import { HeroArtwork } from '@/components/hero-artwork'
 import { Rail } from '@/components/home-rails'
 import { TMDBAttribution } from '@/components/tmdb-attribution'
+import { RequestAction } from '@/components/title-request'
 import { OpenInJellyfin } from '@/components/open-in-jellyfin'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ import { MetaRow } from '@/components/ui/page'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { discoveryApi, useLive, type ExploreRow, type Permissions, type TitleView } from '@/lib/discovery-api'
+import { useEvents } from '@/lib/events'
 import type { Title } from '@/lib/movies-api'
 import { cn } from 'cn'
 
@@ -61,6 +63,7 @@ export function TitlePage({
   loaded,
   section,
   primary,
+  request,
   menu,
   library,
   tab = 'overview',
@@ -73,6 +76,8 @@ export function TitlePage({
   loaded?: TitleView
   section: string
   primary: ReactNode
+  // Lets a requester ask for a library title, or the seasons covered does not mark, and follow that request.
+  request?: { allowed: boolean; covered?: (season: number) => boolean }
   menu?: ReactNode
   library?: ReactNode
   tab?: TitleTab
@@ -86,6 +91,10 @@ export function TitlePage({
   )
   const view = loaded ?? (extras.stale ? null : extras.data)
   const permissions = view?.permissions ?? noPermissions
+  const requesting = request && view && !permissions.libraryWrite && (permissions.requestsWrite || view.card.requestId) ? view : null
+  useEvents((topic) => {
+    if (topic === 'requests' || topic === 'resync') extras.reload()
+  }, Boolean(requesting?.card.requestId))
   // Related titles take more TMDB calls, so they load after the main content and fill in when ready.
   const tmdbId = view?.tmdbId ?? 0
   const related = useLive(`title-rows-${kind}-${tmdbId}`, (signal) => (tmdbId ? discoveryApi.titleRows(kind, tmdbId, signal) : Promise.resolve([])))
@@ -162,6 +171,17 @@ export function TitlePage({
           {view?.tagline && <p className="-mt-2 text-[14px] text-foreground/80 italic">{view.tagline}</p>}
           <div className="flex flex-wrap items-center gap-2">
             {primary}
+            {requesting && (
+              <RequestAction
+                kind={kind}
+                title={title}
+                card={requesting.card}
+                seasons={requesting.seasons}
+                covered={request?.covered}
+                allowed={Boolean(request?.allowed && permissions.requestsWrite)}
+                onUpdated={(card) => extras.update((current) => ({ ...current, card }))}
+              />
+            )}
             {id && <OpenInJellyfin kind={kind} id={id} />}
             {menu && (
               <Menu
@@ -295,6 +315,7 @@ export function TitlePage({
         {view && <TMDBAttribution className="border-t border-border pt-6" />}
       </div>
 
+      {cards.dialog}
       {library && <div {...tabPanelProps('title', 'library', tab === 'library')}>{library}</div>}
 
       <DialogShell open={watching !== null} onClose={() => setWatching(null)} title={watching?.name ?? ''} size="lg">

@@ -103,13 +103,14 @@ export function ExplorePage() {
 
   return (
     <>
-      {title && <ExploreTitle key={`${title.kind}-${title.tmdbId}`} kind={title.kind} tmdbId={title.tmdbId} onUpdated={replaceCard} />}
+      {title && <ExploreTitle key={`${title.kind}-${title.id}`} kind={title.kind} id={title.id} onUpdated={replaceCard} />}
       <div ref={list} hidden={showing} className="flex flex-col gap-8">
         <PageHeader title="Explore" description="What’s trending, popular, and top on streaming services, plus upcoming releases. Add or request a title and Constellarr downloads it for you." />
         {live.error && live.data && <ErrorNote onRetry={live.reload}>{live.error}</ErrorNote>}
         {content}
         <TMDBAttribution className="border-t border-border pt-6" />
       </div>
+      {cards.dialog}
     </>
   )
 }
