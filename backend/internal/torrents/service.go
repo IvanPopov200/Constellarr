@@ -636,6 +636,12 @@ func (s *Service) Pause(ctx context.Context, id string) (Job, error) {
 	if s.cancelledByIntent(id) {
 		return Job{}, ErrConflict
 	}
+	// The job lock keeps a recheck or attach from requeueing the job after the pause is saved.
+	unlock, err := s.lockJob(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	defer unlock()
 	if run := s.run(id); run != nil {
 		if s.pauseRun(ctx, run) {
 			return s.liveJob(run.snapshot().Job), nil
@@ -662,10 +668,6 @@ func (s *Service) Pause(ctx context.Context, id string) (Job, error) {
 		return Job{}, err
 	}
 	job.Status, job.Error = statusPaused, ""
-	// The engine may have attached the torrent while the pause was saved.
-	if run := s.run(id); run != nil {
-		s.pauseRun(ctx, run)
-	}
 	return job, nil
 }
 

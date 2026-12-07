@@ -147,6 +147,49 @@ func TestPauseDuringAttachIsKept(t *testing.T) {
 	}
 }
 
+// TestPauseDuringRecheckIsKept covers a pause that finds the run already dropped while a recheck is still detaching it.
+func TestPauseDuringRecheckIsKept(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	torrentBytes, _, _ := processingTorrent(t, map[string]string{"movie.mkv": "payload"})
+	job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.startRun(ctx, job.ID)
+	// An engine step holds the run, so the recheck parks while detaching it and the step then drops it for a hold.
+	run := service.run(job.ID)
+	run.step.Lock()
+	rechecked := make(chan error, 1)
+	go func() {
+		_, err := service.Recheck(ctx, job.ID)
+		rechecked <- err
+	}()
+	waitParked(t, "(*Service).detachRun(", rechecked)
+	service.holdRun(run)
+	paused := make(chan error, 1)
+	go func() {
+		_, err := service.Pause(ctx, job.ID)
+		paused <- err
+	}()
+	waitParked(t, "(*Service).lockJob(", paused)
+	run.step.Unlock()
+	if err := <-rechecked; err != nil {
+		t.Fatalf("cannot recheck: %v", err)
+	}
+	if err := <-paused; err != nil {
+		t.Fatalf("cannot pause: %v", err)
+	}
+	if current := loadJob(t, service, job.ID); current.Status != statusPaused {
+		t.Fatalf("the recheck undid the pause: %s", current.Status)
+	}
+}
+
 // TestResumeDuringAttachIsKept covers a resume sent after an attach has read an earlier pause but before it applies it.
 func TestResumeDuringAttachIsKept(t *testing.T) {
 	pool := testPool(t)
