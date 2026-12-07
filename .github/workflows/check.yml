@@ -32,7 +32,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          cache-dependency-path: |
+            backend/go.sum
+            backend/internal/apitypes/go.sum
       - run: npm --prefix frontend ci
       - name: Install native tools
         run: |

@@ -3,6 +3,7 @@ WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY api/ ../api/
 RUN npm run build
 
 FROM golang:1.27.1-alpine AS backend
