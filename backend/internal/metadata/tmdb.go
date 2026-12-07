@@ -265,11 +265,23 @@ func (c *TMDB) CachedIMDb(ctx context.Context, mediaType string, id int) string 
 		// Find prefers a movie match, so a series only counts when the answer has none.
 		results = "$.tv_results[0].id"
 	}
-	var key string
-	err := c.pool.QueryRow(ctx, `SELECT key FROM tmdb_cache WHERE key >= 'find/' AND key < 'find0' AND fetched_at >= ?3 AND json_extract(body, ?1) = ?2
-		AND (?1 = '$.movie_results[0].id' OR COALESCE(json_array_length(body, '$.movie_results'), 0) = 0) ORDER BY fetched_at DESC LIMIT 1`,
-		results, id, time.Now().Add(-TMDBMaxAge)).Scan(&key)
+	rows, err := c.pool.Query(ctx, `SELECT key, fetched_at FROM tmdb_cache WHERE key >= 'find/' AND key < 'find0' AND json_extract(body, ?1) = ?2
+		AND (?1 = '$.movie_results[0].id' OR COALESCE(json_array_length(body, '$.movie_results'), 0) = 0)`, results, id)
 	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	// Stored times carry the zone they were written in, so compare instants in Go rather than as SQLite text.
+	var key string
+	var newest time.Time
+	for rows.Next() {
+		var candidate string
+		var fetched time.Time
+		if rows.Scan(&candidate, &fetched) == nil && time.Since(fetched) < TMDBMaxAge && fetched.After(newest) {
+			key, newest = candidate, fetched
+		}
+	}
+	if key == "" {
 		return ""
 	}
 	imdbID, _, _ := strings.Cut(strings.TrimPrefix(key, "find/"), "?")

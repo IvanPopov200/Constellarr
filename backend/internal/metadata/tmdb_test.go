@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -165,5 +166,28 @@ func TestTMDBServesCachedAnswersDuringOutages(t *testing.T) {
 	var rows int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM tmdb_cache`).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("cache rows after pruning = %d, %v; want 0", rows, err)
+	}
+}
+
+func TestTMDBCachedIMDbSkipsExpiredLookups(t *testing.T) {
+	pool := tmdbPool(t)
+	client, _ := metadata.NewTMDB(pool, "http://127.0.0.1:1/tmdb/3", "")
+	answer := `{"tv_results":[{"id":1399}]}`
+	for key, fetched := range map[string]any{"find/tt0000001": time.Now().In(time.FixedZone("east", 3*3600)), "find/tt0000002": "2000-01-01 00:00:00.000000"} {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO tmdb_cache (key, body, fetched_at) VALUES (?1, ?2, ?3)`, key, answer, fetched); err != nil {
+			t.Fatalf("seed %s: %v", key, err)
+		}
+	}
+	if got := client.CachedIMDb(t.Context(), "tv", 1399); got != "tt0000001" {
+		t.Fatalf("CachedIMDb = %q; want the current lookup", got)
+	}
+	if got := client.CachedIMDb(t.Context(), "movie", 1399); got != "" {
+		t.Fatalf("CachedIMDb for a movie = %q; want none", got)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE tmdb_cache SET fetched_at = '2000-01-01 00:00:00.000000'`); err != nil {
+		t.Fatalf("age cache: %v", err)
+	}
+	if got := client.CachedIMDb(t.Context(), "tv", 1399); got != "" {
+		t.Fatalf("CachedIMDb after six months = %q; want none", got)
 	}
 }
