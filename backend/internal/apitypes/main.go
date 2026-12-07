@@ -121,7 +121,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	ts.ApplyMutations(enums(parser), narrow(parser), nullSlices, shadowed, config.ExportTypes, config.SimplifyOptional, optionalRequests, config.InterfaceToType, exportNames, lineComments)
+	ts.ApplyMutations(enums(parser), narrow(parser), nullSlices, shadowed, optionalEmbeds, config.ExportTypes, config.SimplifyOptional, optionalRequests, config.InterfaceToType, exportNames, lineComments)
 	out, err := ts.SerializeInOrder(func(nodes map[string]bindings.Node) []bindings.Node {
 		delete(nodes, "Contract")
 		// Sort by the exported name, so a capitalised view sits beside its package's other types.
@@ -341,6 +341,42 @@ func shadowed(ts *guts.Typescript) {
 				}
 				if names != nil {
 					clause.Args[i] = bindings.Reference(bindings.Identifier{Name: "Omit"}, ref, bindings.Union(names...))
+				}
+			}
+		}
+	})
+}
+
+// optionalEmbeds wraps a struct embedded through a pointer in Partial, since a nil pointer leaves all of its fields out.
+func optionalEmbeds(ts *guts.Typescript) {
+	ts.ForEach(func(_ string, node bindings.Node) {
+		outer, ok := node.(*bindings.Interface)
+		if !ok || outer.Name.Package == nil {
+			return
+		}
+		obj := outer.Name.Package.Scope().Lookup(outer.Name.Name)
+		if obj == nil {
+			return
+		}
+		st, ok := obj.Type().Underlying().(*types.Struct)
+		if !ok {
+			return
+		}
+		for i := range st.NumFields() {
+			pointer, ok := st.Field(i).Type().(*types.Pointer)
+			if !st.Field(i).Embedded() || !ok {
+				continue
+			}
+			name := pointer.Elem().(*types.Named).Obj().Name()
+			for _, clause := range outer.Heritage {
+				for j, arg := range clause.Args {
+					ref, _ := arg.(*bindings.ReferenceType)
+					if ref != nil && ref.Name.Name == "Omit" {
+						ref, _ = ref.Arguments[0].(*bindings.ReferenceType)
+					}
+					if ref != nil && ref.Name.Name == name {
+						clause.Args[j] = bindings.Reference(bindings.Identifier{Name: "Partial"}, arg)
+					}
 				}
 			}
 		}

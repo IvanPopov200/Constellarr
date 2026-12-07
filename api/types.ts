@@ -657,7 +657,7 @@ export type EventsTorrentFigures = {
 
 // From events/events.go
 // Transfer is the live state of one Usenet download or torrent; Topic names its queue.
-export type EventsTransfer = EventsTorrentFigures & {
+export type EventsTransfer = Partial<EventsTorrentFigures> & {
     topic: string;
     id: string;
     state: string;
