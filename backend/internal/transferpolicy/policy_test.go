@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 )
 
 func TestContractJSON(t *testing.T) {
@@ -591,4 +593,29 @@ func TestSnapshotCopiesSlicesAndPointers(t *testing.T) {
 
 func clockLabel(minutes int) string {
 	return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(minutes) * time.Minute).Format("15:04")
+}
+
+// A schedule window opening or closing publishes one downloads event; ticks inside it publish none.
+func TestScheduleChangePublishesOnce(t *testing.T) {
+	cfg := Config{
+		Timezone: "UTC", ScheduleEnabled: true, OutsideSchedule: OutsideNormal,
+		Windows: []Window{{ID: "sleep", Name: "Sleep", Days: []int{1}, Start: "12:00", End: "13:00", Action: ActionPaused}},
+	}
+	monday := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	c, clock := testController(t, monday.Add(11*time.Hour), cfg)
+	client := events.Subscribe()
+	t.Cleanup(client.Close)
+	for _, step := range []struct {
+		at   time.Duration
+		want int
+	}{{11*time.Hour + 30*time.Minute, 0}, {12 * time.Hour, 1}, {12*time.Hour + 30*time.Minute, 0}, {13 * time.Hour, 1}} {
+		clock.set(monday.Add(step.at))
+		c.refresh(clock.now())
+		if got := len(client.Events); got != step.want {
+			t.Fatalf("at %v published %d events, want %d", step.at, got, step.want)
+		}
+		for len(client.Events) > 0 {
+			<-client.Events
+		}
+	}
 }
