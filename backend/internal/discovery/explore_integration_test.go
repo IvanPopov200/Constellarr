@@ -2,12 +2,16 @@ package discovery_test
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -185,6 +189,71 @@ func TestExploreSearchMarksLibraryAndRequestsOnTheFirstRequest(t *testing.T) {
 	found := decode[discovery.ExploreSearch](t, raw)
 	if status != http.StatusOK || len(found.Cards) != 2 || found.Cards[0].LibraryID != movie.ID || found.Cards[1].RequestID != request.ID {
 		t.Fatalf("first search: status %d, cards %+v; want the library movie and the requested series marked", status, found.Cards)
+	}
+}
+
+func TestConcurrentColdExploreSearchesMarkEveryResultWithinTMDBLimits(t *testing.T) {
+	fixture := newOMDbFixture(t)
+	env := newEnvironment(t, envOptions{metadata: fixture, withActor: true})
+	movie, err := env.movies.Add(t.Context(), movies.AddInput{IMDbID: "tt0133093", Monitored: true})
+	if err != nil {
+		t.Fatalf("add movie: %v", err)
+	}
+	// TMDB turns away lookups beyond a few in flight, like its real per-client limit.
+	var inFlight atomic.Int64
+	fixture.mu.Lock()
+	fixture.tmdb = func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/tmdb/3/")
+		if path == "search/movie" {
+			base := map[string]int{"one": 1000, "two": 2000, "three": 3000}[r.URL.Query().Get("query")]
+			results := make([]string, 20)
+			for i := range results {
+				results[i] = fmt.Sprintf(`{"id":%d,"title":"Title %d","release_date":"2020-01-01"}`, base+i, base+i)
+			}
+			_, _ = fmt.Fprintf(w, `{"page":1,"results":[%s]}`, strings.Join(results, ","))
+			return
+		}
+		if inFlight.Add(1) > 5 {
+			inFlight.Add(-1)
+			http.Error(w, `{"status_message":"Too many requests"}`, http.StatusTooManyRequests)
+			return
+		}
+		defer inFlight.Add(-1)
+		time.Sleep(20 * time.Millisecond)
+		id, _ := strconv.Atoi(strings.TrimPrefix(path, "movie/"))
+		imdbID := fmt.Sprintf("tt%07d", id)
+		if id == 1000 {
+			imdbID = "tt0133093"
+		}
+		_, _ = fmt.Fprintf(w, `{"id":%d,"imdb_id":%q}`, id, imdbID)
+	}
+	fixture.mu.Unlock()
+	reader := callOptions{user: testUserA, perms: []string{discovery.PermissionLibraryRead}}
+	var wg sync.WaitGroup
+	found := map[string]discovery.ExploreSearch{}
+	var mu sync.Mutex
+	for _, query := range []string{"one", "two", "three"} {
+		wg.Go(func() {
+			status, raw := env.call(t, http.MethodGet, "/api/v1/explore/search?type=movie&q="+query, "", reader)
+			if status != http.StatusOK {
+				t.Errorf("search %q: status %d, body %s", query, status, raw)
+				return
+			}
+			mu.Lock()
+			found[query] = decode[discovery.ExploreSearch](t, raw)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	for query, result := range found {
+		for _, card := range result.Cards {
+			if card.IMDbID == "" || len(result.Cards) != 20 {
+				t.Fatalf("search %q: cards %+v; want all 20 resolved", query, result.Cards)
+			}
+		}
+	}
+	if len(found) != 3 || found["one"].Cards[0].LibraryID != movie.ID {
+		t.Fatalf("searches %+v; want the library movie marked in the first", found)
 	}
 }
 

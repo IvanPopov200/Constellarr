@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -501,5 +502,46 @@ func TestMovieAutoSearchGrabsTheAutomationChoiceOrExplains(t *testing.T) {
 		if err := json.Unmarshal(raw, &result); err != nil || status != http.StatusOK || result.Grabbed != 0 || len(result.Jobs) != 0 || result.Reason != want {
 			t.Fatalf("auto search without a qualifying release: status %d, body %s; want 200 with %q", status, raw, want)
 		}
+	}
+}
+
+func TestMovieAutoSearchAnswersWhenTheBodyAndSearchOutlastTheWriteTimeout(t *testing.T) {
+	clearMovieAutomationEnv(t)
+	matrix := automationRSS(automationItem("matrix-web-720", "The Matrix 1999 720p WEB-DL x264", "tt0133093", 800<<20))
+	indexer := newAutomationIndexer(t, automationRSS(), map[string]string{"tt0133093": matrix})
+	_, _, _, handler := movieEnvironment(t, downloads.Config{IndexerURL: indexer.URL, APIKey: indexerAPIKey, Directory: t.TempDir()})
+	profile := automationProfile(t, handler, "Slow Request", []string{"WEB-720p"}, "WEB-720p")
+	movie := addAutomationMovie(t, handler, "tt0133093", "The Matrix", 1999, "1999-03-31", false, profile.ID)
+	timeout := downloads.SearchAndGrabTimeout
+	downloads.SearchAndGrabTimeout = time.Second
+	t.Cleanup(func() { downloads.SearchAndGrabTimeout = timeout })
+	indexer.mu.Lock()
+	indexer.hold = func() { time.Sleep(700 * time.Millisecond) }
+	indexer.mu.Unlock()
+	server := httptest.NewUnstartedServer(handler)
+	server.Config.WriteTimeout = time.Second
+	server.Start()
+	t.Cleanup(server.Close)
+	// The body arrives late and the search takes most of its budget, so together they pass the server's write timeout.
+	body, writer := io.Pipe()
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		_, _ = writer.Write([]byte("{}"))
+		_ = writer.Close()
+	}()
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/movies/"+movie.ID+"/search/auto", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("auto search after a slow body: %v; want an answer", err)
+	}
+	defer resp.Body.Close()
+	var result movies.AutoSearchResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || resp.StatusCode != http.StatusAccepted || result.Grabbed != 1 {
+		t.Fatalf("auto search after a slow body: status %d, result %+v, err %v; want 202 with the download", resp.StatusCode, result, err)
 	}
 }

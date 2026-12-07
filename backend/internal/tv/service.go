@@ -1663,6 +1663,8 @@ func (s *Service) Grab(ctx context.Context, seriesID string, input GrabInput) (d
 		if err != nil {
 			return fmt.Errorf("tv: %w", err)
 		}
+		// The download is committed now, so its retry and library link must outlive a client that went away.
+		ctx = context.WithoutCancel(ctx)
 		if job.Status == "failed" || job.Status == "cancelled" {
 			if job.Status == "failed" && !input.Override {
 				return fmt.Errorf("%w: the download failed before; retry it with override", ErrConflict)

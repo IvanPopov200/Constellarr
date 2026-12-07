@@ -24,7 +24,7 @@ func (m *Manager) RSSMusic(ctx context.Context) ([]indexer.Release, error) {
 // and the enabled indexers whose categories the search did not cover in X-Indexers-Not-Asked, so clients keep their earlier failures.
 func ReportIndexerFailures(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		log := &failureLog{asked: map[string]bool{}}
+		log := &failureLog{asked: map[string]bool{}, response: http.NewResponseController(w)}
 		next(&failureWriter{w, log}, r.WithContext(context.WithValue(r.Context(), failureLogKey{}, log)))
 	}
 }

@@ -140,7 +140,7 @@ func (s *Service) AutoSearch(ctx context.Context, id string) (AutoSearchResult, 
 	if current := bestCurrent(profile, presentFiles(cfg, movie.Files)); current != nil && (!profile.Upgrade || quality.Satisfied(profile, *current)) {
 		return AutoSearchResult{Jobs: []downloads.Job{}, Reason: "The current file already meets the quality profile."}, nil
 	}
-	work, cancel := context.WithTimeout(ctx, downloads.SearchAndGrabTimeout)
+	work, cancel := downloads.SearchAndGrab(ctx)
 	defer cancel()
 	releases, err := s.Search(work, id)
 	if err != nil {

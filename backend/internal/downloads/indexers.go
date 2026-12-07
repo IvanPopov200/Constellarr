@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -115,6 +116,8 @@ type failureLog struct {
 	failures []IndexerFailure
 	// asked maps each enabled indexer's name to whether any search in the request asked it.
 	asked map[string]bool
+	// response is the HTTP response a search-and-grab extends its write deadline on.
+	response *http.ResponseController
 }
 
 type failureLogKey struct{}

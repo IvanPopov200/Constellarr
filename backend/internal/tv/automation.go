@@ -154,7 +154,7 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 	case len(wanted) == 0:
 		return movies.AutoSearchResult{Jobs: []downloads.Job{}, Reason: "Nothing here needs a download: every monitored, aired episode already has a file that meets the quality profile."}, nil
 	}
-	work, cancel := context.WithTimeout(ctx, downloads.SearchAndGrabTimeout)
+	work, cancel := downloads.SearchAndGrab(ctx)
 	defer cancel()
 	releases, err := s.Search(work, seriesID, target)
 	if err != nil {

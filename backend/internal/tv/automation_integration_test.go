@@ -14,6 +14,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -657,5 +658,58 @@ func TestTVAutoSearchAnswersWithTheGrabsQueuedBeforeItsDeadline(t *testing.T) {
 	}
 	if acquisitions, err := env.service.Store.Acquisitions(ctx); err != nil || len(acquisitions) != 1 {
 		t.Fatalf("acquisitions = %+v, err %v; want only the reported download", acquisitions, err)
+	}
+}
+
+// queueThenDisconnect reads as cancelled from the moment a download is recorded, like a client that leaves right after its grab commits one.
+type queueThenDisconnect struct {
+	context.Context
+	queued *events.Client
+	once   sync.Once
+	done   chan struct{}
+}
+
+func (c *queueThenDisconnect) Done() <-chan struct{} {
+	for {
+		select {
+		case event := <-c.queued.Events:
+			if item, ok := event.Data.(events.Item); ok && event.Topic == events.Downloads && item.ID != "" {
+				c.once.Do(func() { close(c.done) })
+			}
+		default:
+			return c.done
+		}
+	}
+}
+
+func (c *queueThenDisconnect) Err() error {
+	select {
+	case <-c.Done():
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+func TestTVGrabLinksItsDownloadWhenTheClientLeavesRightAfterQueueing(t *testing.T) {
+	feed := []tvReleaseFixture{{title: "Big Buck Series 2012 S01E01 1080p WEB-DL-GRP", guid: "s01e01", size: 2 << 30, season: 1, episode: 1, imdb: "tt1111111"}}
+	indexer := newTVFakeIndexer(t, feed, nil)
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	env.addEpisode(t, series.ID, 1, 1)
+	target := tv.Target{Season: 1, Episode: 1}
+	releases, err := env.service.Search(context.Background(), series.ID, target)
+	if err != nil || len(releases) != 1 {
+		t.Fatalf("Search = %+v, %v; want the one release", releases, err)
+	}
+	queued := events.Subscribe()
+	t.Cleanup(queued.Close)
+	ctx := &queueThenDisconnect{Context: context.Background(), queued: queued, done: make(chan struct{})}
+	job, err := env.service.Grab(ctx, series.ID, tv.GrabInput{Target: target, ReleaseID: releases[0].ID})
+	if err != nil || job.ID == "" || ctx.Err() == nil {
+		t.Fatalf("grab whose client left once the download was queued = %+v, %v (client gone: %v); want the queued download", job, err, ctx.Err())
+	}
+	if acquisition := env.acquisition(t, series.ID, job.ID); acquisition.Status != "queued" {
+		t.Fatalf("acquisition = %+v; want the download linked to the series", acquisition)
 	}
 }

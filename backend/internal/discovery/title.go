@@ -3,6 +3,7 @@ package discovery
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
+	"golang.org/x/sync/singleflight"
 )
 
 // TitleView is what TMDB adds to a title page: artwork, trailers, and people; related titles load separately.
@@ -259,6 +261,37 @@ func (s *Service) handleTitle(w http.ResponseWriter, r *http.Request) {
 // searchLookupBudget bounds the identity lookups one search may wait for; later searches read them from the cache.
 const searchLookupBudget = 5 * time.Second
 
+// identityLookups caps the TMDB identity lookups of all searches together, since TMDB turns bursts away.
+var identityLookups = make(chan struct{}, 6)
+
+// identityCalls lets searches that want the same title at once share one lookup.
+var identityCalls singleflight.Group
+
+// lookupIMDb resolves a title's IMDb ID, waiting out TMDB rate limits until ctx ends, and returns "" when it cannot.
+func lookupIMDb(ctx context.Context, client *metadata.TMDB, mediaType string, id int) string {
+	imdbID, _, _ := identityCalls.Do(mediaType+"/"+strconv.Itoa(id), func() (any, error) {
+		select {
+		case identityLookups <- struct{}{}:
+			defer func() { <-identityLookups }()
+		case <-ctx.Done():
+			return "", nil
+		}
+		// A rate-limited lookup keeps its slot while it waits, so fewer lookups reach TMDB until it recovers.
+		for wait := 250 * time.Millisecond; ; wait *= 2 {
+			details, err := client.Lookup(ctx, mediaType, id)
+			if providerErr, ok := errors.AsType[*metadata.Error](err); !ok || providerErr.Kind != "rate limited" {
+				return details.IMDbID, nil
+			}
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return "", nil
+			}
+		}
+	})
+	return imdbID.(string)
+}
+
 // ExploreSearch is a TMDB title search, marked with library and request state like Explore rows.
 type ExploreSearch struct {
 	Cards []ExploreCard `json:"cards"`
@@ -285,8 +318,8 @@ func (s *Service) Search(ctx context.Context, actor, mediaType, query string) (E
 	var wg sync.WaitGroup
 	for i := range cards {
 		wg.Go(func() {
-			if details, err := client.Lookup(lookups, cards[i].MediaType, cards[i].TMDBID); err == nil {
-				cards[i].IMDbID = details.IMDbID
+			if imdbID := lookupIMDb(lookups, client, cards[i].MediaType, cards[i].TMDBID); imdbID != "" {
+				cards[i].IMDbID = imdbID
 			}
 		})
 	}

@@ -48,8 +48,16 @@ const (
 	persistTimeout    = 3 * time.Second
 )
 
-// SearchAndGrabTimeout bounds a request that searches and then grabs, so it answers within the server's 60-second write deadline.
+// SearchAndGrabTimeout bounds the search and grabs of one request, so the client hears back while it still waits.
 var SearchAndGrabTimeout = 45 * time.Second
+
+// SearchAndGrab bounds a search-and-grab that starts now and leaves its response room to be written after that bound, however long the request took to arrive.
+func SearchAndGrab(ctx context.Context) (context.Context, context.CancelFunc) {
+	if log, ok := ctx.Value(failureLogKey{}).(*failureLog); ok && log.response != nil {
+		_ = log.response.SetWriteDeadline(time.Now().Add(SearchAndGrabTimeout + 15*time.Second))
+	}
+	return context.WithTimeout(ctx, SearchAndGrabTimeout)
+}
 
 // coordinatorLock names the per-database lock that lets one manager at a time run the Usenet queue.
 const coordinatorLock = "downloads-coordinator"
@@ -257,12 +265,14 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 		if err != nil {
 			return Job{}, err
 		}
-		return m.saveTorrent(ctx, job, releaseID)
+		return m.saveTorrent(context.WithoutCancel(ctx), job, releaseID)
 	}
 	nzb, err := m.fetchNZB(ctx, releaseID)
 	if err != nil {
 		return Job{}, err
 	}
+	// Once the NZB is in hand the job is recorded even if the caller went away, so its grab can still link it.
+	ctx = context.WithoutCancel(ctx)
 	job, err := m.insertJob(ctx, m.pool, rand.Text(), releaseID, title, nzb)
 	if errors.Is(err, ErrConflict) {
 		return m.jobByRelease(ctx, m.pool, releaseID)

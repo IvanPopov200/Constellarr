@@ -285,7 +285,7 @@ func (s *Service) SearchAutomatic(ctx context.Context, albumID string) (Automati
 	if err := busy(); err != nil {
 		return AutomaticResult{}, err
 	}
-	work, cancel := context.WithTimeout(ctx, downloads.SearchAndGrabTimeout)
+	work, cancel := downloads.SearchAndGrab(ctx)
 	defer cancel()
 	releases, err := s.Search(work, albumID)
 	if err != nil {
