@@ -752,9 +752,10 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 	}
 	defer tx.Rollback(ctx)
 	var owned bool
+	var protocol string
 	if err := tx.QueryRow(ctx,
-		`SELECT media_type IN ('movie', 'tv') OR (movie_adopted AND media_type <> 'music') FROM downloads WHERE id = ?1`,
-		acquisition.JobID).Scan(&owned); err != nil {
+		`SELECT media_type IN ('movie', 'tv') OR (movie_adopted AND media_type <> 'music'), protocol FROM downloads WHERE id = ?1`,
+		acquisition.JobID).Scan(&owned, &protocol); err != nil {
 		if errors.Is(err, db.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -786,6 +787,7 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 		return dbError("claim music download", err)
 	}
 	events.Publish(events.Music, acquisition.AlbumID)
+	events.Publish(events.Queue(protocol), acquisition.JobID)
 	return nil
 }
 

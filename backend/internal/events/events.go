@@ -45,6 +45,14 @@ type Transfer struct {
 	RemainingSeconds int64   `json:"remainingSeconds"`
 }
 
+// Queue names the topic of a download job's transfer list, so library changes that move its link reach that list.
+func Queue(protocol string) string {
+	if protocol == "torrent" {
+		return Torrents
+	}
+	return Downloads
+}
+
 // Client receives events in a bounded buffer; Behind fires once when that buffer overflowed.
 type Client struct {
 	Events chan Event

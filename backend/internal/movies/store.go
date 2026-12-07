@@ -937,8 +937,8 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 		return dbError("claim movie download", err)
 	}
 	defer tx.Rollback(ctx)
-	var mediaType string
-	if err := tx.QueryRow(ctx, `SELECT media_type FROM downloads WHERE id=?1`, acquisition.JobID).Scan(&mediaType); err != nil {
+	var mediaType, protocol string
+	if err := tx.QueryRow(ctx, `SELECT media_type, protocol FROM downloads WHERE id=?1`, acquisition.JobID).Scan(&mediaType, &protocol); err != nil {
 		if errors.Is(err, db.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -971,6 +971,7 @@ func (s *Store) SaveAcquisition(ctx context.Context, acquisition Acquisition) er
 		return dbError("claim movie download", err)
 	}
 	events.Publish(events.Movies, acquisition.MovieID)
+	events.Publish(events.Queue(protocol), acquisition.JobID)
 	return nil
 }
 

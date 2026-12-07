@@ -165,7 +165,9 @@ Each event names a topic and carries only ids, never titles, paths, or secrets:
 
 An event is a hint to refetch that list or item. Services publish one after every state
 change they store, and any successful API write publishes its own topic and item, so a
-change made from one client reaches the others. Active Usenet and torrent transfers send
+change made from one client reaches the others. A library acquisition change also publishes
+its job's `downloads` or `torrents` event, since the job's `link.import` follows it. Active
+Usenet and torrent transfers send
 `progress` at most once a second per transfer; the newest update is held until the
 second ends and is dropped once the transfer changes state.
 

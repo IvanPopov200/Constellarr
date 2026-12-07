@@ -11,6 +11,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -715,6 +716,38 @@ func TestStoreConfigValidation(t *testing.T) {
 	if reloaded.WebhookURL != base.WebhookURL || reloaded.PollMinutes != base.PollMinutes ||
 		reloaded.ImportMode != base.ImportMode || reloaded.RootFolders[0].Path != base.RootFolders[0].Path {
 		t.Fatalf("rejected saves changed the config: %+v", reloaded)
+	}
+}
+
+// Saving an acquisition publishes its job's transfer list, which shows the link's import state.
+func TestAcquisitionPublishesItsQueue(t *testing.T) {
+	pool, store := testStore(t, testConfig(t))
+	ctx := context.Background()
+	cfg, err := store.Config(ctx)
+	if err != nil {
+		t.Fatalf("Config: %v", err)
+	}
+	profile := saveTestProfile(t, ctx, store, "Movies HD")
+	movie := saveTestMovie(t, ctx, store, profile.ID, cfg.RootFolders[0].ID, "tt0133093", "The Matrix")
+	insertDownload(t, ctx, pool, "job-usenet")
+	insertDownload(t, ctx, pool, "job-torrent")
+	if _, err := pool.Exec(ctx, `UPDATE downloads SET protocol = 'torrent' WHERE id = 'job-torrent'`); err != nil {
+		t.Fatal(err)
+	}
+	client := events.Subscribe()
+	t.Cleanup(client.Close)
+	for job, topic := range map[string]string{"job-usenet": events.Downloads, "job-torrent": events.Torrents} {
+		if err := store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: job, Status: "imported"}); err != nil {
+			t.Fatalf("SaveAcquisition: %v", err)
+		}
+		found := false
+		for len(client.Events) > 0 {
+			event := <-client.Events
+			found = found || event.Topic == topic && event.Data == events.Item{ID: job}
+		}
+		if !found {
+			t.Fatalf("saving the acquisition of %s published no %s event", job, topic)
+		}
 	}
 }
 
