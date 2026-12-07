@@ -30,7 +30,7 @@ var building = make(chan struct{}, 2)
 
 var errNoThumbnail = errors.New("thumbnail: the original is served")
 
-// Serve writes the image, or for ?w= a cached copy at most that wide, stored in cache as key.w<size>.
+// Serve writes the image, or for ?w= a cached copy at most that wide, stored in cache as key.w<width>.<source bytes>.
 // It reports false when the file is not a JPEG, PNG, WebP, or GIF image.
 func Serve(w http.ResponseWriter, r *http.Request, file *os.File, cache *os.Root, key string) bool {
 	if contentType(file) == "" {
@@ -76,26 +76,30 @@ func snap(raw string) int {
 	return 0
 }
 
-// cached returns the thumbnail, rebuilding it whenever the source's modification time differs from the one it was built from.
+// cached returns the thumbnail, rebuilding it when the source's size or modification time differs from the one it was built from.
 func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, error) {
 	info, err := source.Stat()
 	if err != nil {
 		return nil, err
 	}
+	// The name carries the source size and the file its modification time, so a replaced original misses the cache.
+	name += "." + strconv.FormatInt(info.Size(), 10)
 	// An empty cache file records that this width serves the original, so warm requests neither re-encode nor keep a copy.
 	fresh := func() (*os.File, error) {
 		thumb, err := cache.Open(name)
 		if err != nil {
 			return nil, err
 		}
-		if stat, err := thumb.Stat(); err == nil && stat.ModTime().Equal(info.ModTime()) {
-			if stat.Size() > 0 {
-				return thumb, nil
-			}
-			err = errNoThumbnail
+		stat, err := thumb.Stat()
+		switch {
+		case err != nil || !stat.ModTime().Equal(info.ModTime()):
+			thumb.Close()
+			return nil, os.ErrNotExist
+		case stat.Size() == 0:
+			thumb.Close()
+			return nil, errNoThumbnail
 		}
-		thumb.Close()
-		return nil, cmp.Or(err, os.ErrNotExist)
+		return thumb, nil
 	}
 	if thumb, err := fresh(); err == nil || err == errNoThumbnail {
 		return thumb, err
@@ -116,7 +120,7 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 		return nil, err
 	}
 	temporary := name + "." + rand.Text() + ".tmp"
-	out, err := cache.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := cache.OpenFile(temporary, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -139,16 +143,21 @@ func cached(source *os.File, cache *os.Root, name string, width int) (*os.File, 
 	if err == nil {
 		_, err = io.Copy(out, &encoded)
 	}
-	if closeErr := out.Close(); err != nil || closeErr != nil {
-		return nil, errors.Join(err, closeErr)
+	if err == nil {
+		err = cache.Chtimes(temporary, info.ModTime(), info.ModTime())
 	}
-	if err := cache.Chtimes(temporary, info.ModTime(), info.ModTime()); err != nil {
-		return nil, err
+	if err == nil {
+		err = cache.Rename(temporary, name)
 	}
-	if err := cache.Rename(temporary, name); err != nil || original {
+	// The open file is served rather than the name, which a concurrent build may already have replaced.
+	if err == nil && !original {
+		_, err = out.Seek(0, io.SeekStart)
+	}
+	if err != nil || original {
+		out.Close()
 		return nil, cmp.Or(err, errNoThumbnail)
 	}
-	return cache.Open(name)
+	return out, nil
 }
 
 // shrink averages each block of source pixels into one output pixel, converting one band of source rows at a time.

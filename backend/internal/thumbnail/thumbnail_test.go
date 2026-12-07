@@ -13,7 +13,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 )
 
 // A GIF narrower than the requested thumbnail may be animated, so it is served whole rather than as a smaller first frame.
@@ -93,6 +95,8 @@ func TestServedOriginalIsRememberedWithoutACopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cache.Close()
+	marker := filepath.Join(dir, "poster.w576."+strconv.Itoa(encoded.Len()))
+	var first os.FileInfo
 	for _, request := range []string{"480", "900", "480"} {
 		file, err := os.Open(filepath.Join(dir, "poster.image"))
 		if err != nil {
@@ -104,10 +108,52 @@ func TestServedOriginalIsRememberedWithoutACopy(t *testing.T) {
 		if !bytes.Equal(response.Body.Bytes(), encoded.Bytes()) {
 			t.Fatalf("w=%s served %d bytes; want the %d byte original", request, response.Body.Len(), encoded.Len())
 		}
+		if first == nil {
+			first, _ = os.Stat(marker)
+		}
 	}
-	for _, name := range []string{"poster.w576", "poster.w960"} {
-		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Size() != 0 {
-			t.Fatalf("%s = %v, %v; want an empty marker", name, info, err)
+	// A warm request reads the marker instead of building and renaming a new one.
+	if again, err := os.Stat(marker); err != nil || first == nil || !os.SameFile(first, again) || again.Size() != 0 {
+		t.Fatalf("marker after a warm request = %v, %v; want the same empty file", again, err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "poster.w960."+strconv.Itoa(encoded.Len()))); err != nil || info.Size() != 0 {
+		t.Fatalf("w960 marker = %v, %v; want an empty file", info, err)
+	}
+}
+
+// A replaced original with the same modification time but another size gets a fresh thumbnail.
+func TestReplacedOriginalWithSameTimeIsRebuilt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cover.image")
+	cache, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, test := range []struct {
+		width int
+		fill  color.RGBA
+	}{{1200, color.RGBA{R: 255, A: 255}}, {1000, color.RGBA{B: 255, A: 255}}} {
+		img := image.NewRGBA(image.Rect(0, 0, test.width, test.width*3/2))
+		draw.Draw(img, img.Bounds(), image.NewUniform(test.fill), image.Point{}, draw.Src)
+		var encoded bytes.Buffer
+		if err := png.Encode(&encoded, img); err != nil || os.WriteFile(path, encoded.Bytes(), 0o600) != nil || os.Chtimes(path, stamp, stamp) != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		Serve(response, httptest.NewRequest("GET", "/?w=480", nil), file, cache, "cover")
+		file.Close()
+		thumb, err := jpeg.Decode(response.Body)
+		if err != nil || thumb.Bounds().Dx() != 576 {
+			t.Fatalf("%d px original: thumbnail %v; want 576 px", test.width, err)
+		}
+		if r, _, b, _ := thumb.At(10, 10).RGBA(); (r>>8 > 128) != (test.fill.R > 128) || (b>>8 > 128) != (test.fill.B > 128) {
+			t.Fatalf("%d px original: thumbnail colour %v; want %v", test.width, thumb.At(10, 10), test.fill)
 		}
 	}
 }

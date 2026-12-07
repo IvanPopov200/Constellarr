@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -480,7 +481,7 @@ func TestMoviePosterServesCachedThumbnails(t *testing.T) {
 		thumbnail(red, blue)
 	}
 	posters := filepath.Join(manager.Config().Directory, "posters")
-	if _, err := os.Stat(filepath.Join(posters, "tt0133093.w96")); err != nil || upstream.count() != 1 {
+	if _, err := os.Stat(filepath.Join(posters, "tt0133093.w96."+strconv.Itoa(len(poster)))); err != nil || upstream.count() != 1 {
 		t.Fatalf("thumbnail cache = %v with %d provider requests; want one cached file and one request", err, upstream.count())
 	}
 	// A refreshed original replaces the cached thumbnail.
@@ -526,7 +527,7 @@ func TestMoviePosterThumbnailsWebP(t *testing.T) {
 	if thumb.Code != http.StatusOK || err != nil || img.Bounds().Dx() != 960 || img.Bounds().Dy() != 1440 {
 		t.Fatalf("w=900 of a 1200px WebP = %d %q %v; want a 960x1440 JPEG", thumb.Code, thumb.Header().Get("Content-Type"), err)
 	}
-	if _, err := os.Stat(filepath.Join(manager.Config().Directory, "posters", "tt0133093.w960")); err != nil {
+	if _, err := os.Stat(filepath.Join(manager.Config().Directory, "posters", "tt0133093.w960."+strconv.Itoa(len(poster)))); err != nil {
 		t.Fatalf("thumbnail cache: %v", err)
 	}
 }
