@@ -398,11 +398,12 @@ func (s *Service) runProcessing(ctx context.Context, row processingRow) {
 		return
 	}
 	files, err := s.extractPayload(ctx, inputDir, outDir)
+	// An extractor may still finish after its cancel; the cancelled context cannot save that result.
+	if ctx.Err() != nil {
+		s.requeueProcessing(row.jobID)
+		return
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			s.requeueProcessing(row.jobID)
-			return
-		}
 		s.failProcessing(ctx, row.jobID, sanitizeProcessError(err, payloadDir, outDir))
 		return
 	}

@@ -619,10 +619,13 @@ func (s *Service) Pause(ctx context.Context, id string) (Job, error) {
 		return Job{}, ErrConflict
 	}
 	if run := s.run(id); run != nil {
-		if !s.pauseRun(ctx, run) {
+		if s.pauseRun(ctx, run) {
+			return s.liveJob(run.snapshot().Job), nil
+		}
+		// Unless a cancel won, the engine dropped the run during its step and the stored job decides.
+		if s.cancelledByIntent(id) {
 			return Job{}, ErrConflict
 		}
-		return s.liveJob(run.snapshot().Job), nil
 	}
 	job, err := s.jobByID(ctx, s.pool, id)
 	if err != nil {
@@ -648,8 +651,7 @@ func (s *Service) Pause(ctx context.Context, id string) (Job, error) {
 	return job, nil
 }
 
-// pauseRun pauses an attached run once its in-flight engine step ends, so the step cannot start seeding again.
-// A cancellation that won the race, or a run the engine dropped meanwhile, is never overwritten.
+// pauseRun pauses a still-attached, uncancelled run after its in-flight engine step so that step cannot restart seeding.
 func (s *Service) pauseRun(ctx context.Context, run *jobRun) bool {
 	run.step.Lock()
 	defer run.step.Unlock()

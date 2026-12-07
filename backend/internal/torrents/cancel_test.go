@@ -96,8 +96,13 @@ func TestCancelStopsRunningExtraction(t *testing.T) {
 	})
 }
 
-// TestDeleteStopsRunningExtraction keeps a cancelled extractor from writing files after Delete returns.
+// TestDeleteStopsRunningExtraction keeps a cancelled extractor from leaving files or an unhealthy engine after Delete.
 func TestDeleteStopsRunningExtraction(t *testing.T) {
+	t.Run("stops", func(t *testing.T) { testDeleteStopsRunningExtraction(t, false) })
+	t.Run("finishes after cancel", func(t *testing.T) { testDeleteStopsRunningExtraction(t, true) })
+}
+
+func testDeleteStopsRunningExtraction(t *testing.T, finishesAnyway bool) {
 	pool := testPool(t)
 	ctx := context.Background()
 	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
@@ -115,7 +120,9 @@ func TestDeleteStopsRunningExtraction(t *testing.T) {
 		close(started)
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			if !finishesAnyway {
+				return nil, ctx.Err()
+			}
 		case <-release:
 		}
 		if err := os.MkdirAll(filepath.Join(outDir, "Movie"), 0o700); err != nil {

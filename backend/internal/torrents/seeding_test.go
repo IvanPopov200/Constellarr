@@ -105,7 +105,7 @@ func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
 	}
 }
 
-// TestPauseWaitsForTheEngineStep keeps a step that read the run unpaused from restarting seeding after a pause.
+// TestPauseWaitsForTheEngineStep keeps an in-flight step from restarting seeding or failing a pause.
 func TestPauseWaitsForTheEngineStep(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
@@ -152,6 +152,26 @@ func TestPauseWaitsForTheEngineStep(t *testing.T) {
 	run.mu.Unlock()
 	if current := loadJob(t, service, job.ID); current.Status != statusPaused || !seedingAt.IsZero() {
 		t.Fatalf("the engine step restarted seeding after a pause: %s, seeding since %v", current.Status, seedingAt)
+	}
+
+	// A pause waiting on a step that drops the run for a hold still pauses the stored job.
+	if _, err := service.Resume(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	run = service.run(job.ID)
+	run.step.Lock()
+	go func() {
+		_, err := service.Pause(ctx, job.ID)
+		paused <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	service.holdRun(run)
+	run.step.Unlock()
+	if err := <-paused; err != nil {
+		t.Fatalf("a pause racing a hold = %v", err)
+	}
+	if current := loadJob(t, service, job.ID); current.Status != statusPaused {
+		t.Fatalf("a pause racing a hold left the job %s", current.Status)
 	}
 }
 
