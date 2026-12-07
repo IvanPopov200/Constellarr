@@ -115,6 +115,17 @@ func TestMusicImportKeepsConcurrentMonitorChange(t *testing.T) {
 		t.Fatalf("SetConfig: %v", err)
 	}
 	album := env.addAlbum(t, "Muse", "Absolution", true)
+	// Holding both pipes read-write keeps opens from blocking and the helper's write from hitting a closed reader (SIGPIPE).
+	entered, err := os.OpenFile(enteredPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("open entered pipe: %v", err)
+	}
+	t.Cleanup(func() { _ = entered.Close() })
+	release, err := os.OpenFile(releasePath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("open release pipe: %v", err)
+	}
+	t.Cleanup(func() { _ = release.Close() })
 
 	source := filepath.Join(env.dir, "gated-import")
 	writeTrackFile(t, filepath.Join(source, "01 - Intro.flac"), 1)
@@ -123,24 +134,36 @@ func TestMusicImportKeepsConcurrentMonitorChange(t *testing.T) {
 		_, err := env.service.Import(ctx, music.ImportInput{AlbumID: album.ID, Path: source})
 		imported <- err
 	}()
+	signalled := make(chan error, 1)
+	go func() {
+		_, err := entered.Read(make([]byte, 1))
+		signalled <- err
+	}()
 
 	// The helper signals from the pipe, so the import is provably paused before the edit.
-	entered, err := os.OpenFile(enteredPath, os.O_RDONLY, 0)
-	if err != nil {
-		t.Fatalf("open entered pipe: %v", err)
+	select {
+	case err := <-signalled:
+		if err != nil {
+			t.Fatalf("read entered pipe: %v", err)
+		}
+	case err := <-imported:
+		t.Fatalf("Import finished before the probe was held: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("the import never reached the gated probe")
 	}
-	_ = entered.Close()
 	if _, err := env.service.MonitorAlbum(ctx, album.ID, music.AlbumMonitorInput{Monitored: false, ProfileID: "lossless"}); err != nil {
 		t.Fatalf("concurrent MonitorAlbum: %v", err)
 	}
-	release, err := os.OpenFile(releasePath, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatalf("open release pipe: %v", err)
+	if _, err := release.Write([]byte("go\n")); err != nil {
+		t.Fatalf("release the probe: %v", err)
 	}
-	_, _ = release.Write([]byte("go"))
-	_ = release.Close()
-	if err := <-imported; err != nil {
-		t.Fatalf("Import: %v", err)
+	select {
+	case err := <-imported:
+		if err != nil {
+			t.Fatalf("Import: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the import did not finish after the probe was released")
 	}
 
 	saved, err := env.service.Album(ctx, album.ID)
