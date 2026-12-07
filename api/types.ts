@@ -831,7 +831,7 @@ export type MigrationApplyInput = {
 // From migration/apply.go
 export type MigrationApplyResult = {
     planId: string;
-    status: string;
+    status: "applied" | "applying" | "finished" | "partial" | "ready";
     remaining: number;
     totals: MigrationItemTotals;
     applied: MigrationPlanItem[] | null;
@@ -841,7 +841,7 @@ export type MigrationApplyResult = {
 
 // From migration/cutover.go
 export type MigrationAreaStatus = {
-    area: string;
+    area: "movies" | "music" | "tv";
     held: number;
     withFiles: number;
     missing: number;
@@ -982,7 +982,7 @@ export type MigrationPlanItem = {
     kind: string;
     target: string;
     label: string;
-    status: string;
+    status: "pending" | "done" | "failed" | "skipped";
     message: string;
 };
 
@@ -992,7 +992,7 @@ export type MigrationPlanItem = {
  */
 export type MigrationPlanView = {
     id: string;
-    status: string;
+    status: "applied" | "applying" | "finished" | "partial" | "ready";
     createdAt: string;
     expiresAt: string;
     sources: MigrationSourcePlan[] | null;

@@ -373,7 +373,7 @@ export async function runImport() {
         usenetFallbacks: state.mapping.fallbacks,
         torznab: state.mapping.torznab,
         redownload: state.mapping.redownload,
-        ...(connections.length > 0 ? { connections } : {}),
+        connections,
       })
       const next = { ...current, status: result.status, totals: result.totals }
       set((wizard) => ({
