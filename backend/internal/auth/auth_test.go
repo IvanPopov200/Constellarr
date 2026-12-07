@@ -22,6 +22,7 @@ func TestRoutePermissions(t *testing.T) {
 		{"POST", "/api/v1/movies", PermLibraryWrite, false, false},
 		{"PUT", "/api/v1/movies/abc", PermLibraryWrite, false, false},
 		{"POST", "/api/v1/movies/abc/grab", PermLibraryWrite, false, false},
+		{"GET", "/api/v1/explore/add-options", PermLibraryWrite, false, false},
 		{"GET", "/api/v1/movie-poster", PermLibraryRead, false, false},
 		{"GET", "/api/v1/tv/abc/history", PermLibraryRead, false, false},
 		{"POST", "/api/v1/tv/abc/monitor", PermLibraryWrite, false, false},

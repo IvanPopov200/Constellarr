@@ -52,6 +52,11 @@ func TestTitlePageExtrasStateAndOutages(t *testing.T) {
 		}
 		return raw
 	}
+	// Adders choose a profile and root folder without seeing the settings behind them.
+	var options map[string][]map[string]any
+	if err := json.Unmarshal(get("/api/v1/explore/add-options"), &options); err != nil || len(options["profiles"]) == 0 || len(options["profiles"][0]) != 2 || len(options["movieRoots"]) == 0 || len(options["movieRoots"][0]) != 2 {
+		t.Fatalf("add options = %+v, err %v; want profile ids and names and root ids and paths only", options, err)
+	}
 	read := func() (discovery.TitleView, []discovery.ExploreRow) {
 		view := decode[discovery.TitleView](t, get("/api/v1/explore/title?type=movie&imdb=tt0133093"))
 		return view, decode[[]discovery.ExploreRow](t, get("/api/v1/explore/title/rows?type=movie&tmdb=603"))

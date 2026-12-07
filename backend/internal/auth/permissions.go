@@ -213,6 +213,7 @@ var routeRules = []routeRule{
 		"/api/v1/recommendations",
 		"/api/v1/recommendations/{id}/accept",
 	}},
+	{permission: PermLibraryWrite, methods: getOnly, patterns: []string{"/api/v1/explore/add-options"}},
 	{permission: PermLibraryWrite, methods: writeOnly, patterns: []string{
 		"/api/v1/movies",
 		"/api/v1/movies/bulk",

@@ -31,6 +31,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/requests/{id}/comments", s.handleRequestComment)
 	mux.HandleFunc("GET /api/v1/explore", s.handleExplore)
 	mux.HandleFunc("POST /api/v1/explore", s.handleExploreAcquire)
+	mux.HandleFunc("GET /api/v1/explore/add-options", s.handleAddOptions)
 	mux.HandleFunc("GET /api/v1/explore/title", s.handleTitle)
 	mux.HandleFunc("GET /api/v1/explore/title/rows", s.handleTitleRows)
 	mux.HandleFunc("GET /api/v1/calendar", s.handleCalendar)

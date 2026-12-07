@@ -279,6 +279,7 @@ export const discoveryApi = {
   title: (mediaType: 'movie' | 'tv', imdbId: string, signal?: AbortSignal) =>
     request<TitleView>(`/explore/title?type=${mediaType}&imdb=${encodeURIComponent(imdbId)}`, { signal }),
   exploreTitle: (mediaType: 'movie' | 'tv', tmdbId: number, signal?: AbortSignal) => request<TitleView>(`/explore/title?type=${mediaType}&tmdb=${tmdbId}`, { signal }),
+  addOptions: (signal?: AbortSignal) => request<AddOptions>('/explore/add-options', { signal }),
   titleRows: (mediaType: 'movie' | 'tv', tmdbId: number, signal?: AbortSignal) => request<ExploreRow[]>(`/explore/title/rows?type=${mediaType}&tmdb=${tmdbId}`, { signal }),
   exploreAcquire: (input: ExploreAcquireInput) => request<ExploreCard>('/explore', { method: 'POST', body: input }),
   aiSettings: (signal?: AbortSignal) => request<AISettingsView>('/ai/config', { signal }),
@@ -351,6 +352,8 @@ export type TitleView = {
 }
 
 export type Explore = { rows: ExploreRow[]; region: string; permissions: Permissions }
+
+export type AddOptions = { profiles: Pick<MovieProfile, 'id' | 'name'>[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }
 
 export type ApproverOptions = { profiles: MovieProfile[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }
 

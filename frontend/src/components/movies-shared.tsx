@@ -14,7 +14,7 @@ export function MovieDialog({ open = true, ...props }: Omit<ComponentProps<typeo
 }
 
 // Profile and root folder pickers; an empty value means the server default.
-export function ProfileSelect({ value, profiles, onChange, empty = 'Default profile', className, ...props }: { value: string; profiles: MovieProfile[]; onChange: (value: string) => void; empty?: string } & Pick<ComponentProps<'select'>, 'id' | 'aria-label' | 'className'>) {
+export function ProfileSelect({ value, profiles, onChange, empty = 'Default profile', className, ...props }: { value: string; profiles: Pick<MovieProfile, 'id' | 'name'>[]; onChange: (value: string) => void; empty?: string } & Pick<ComponentProps<'select'>, 'id' | 'aria-label' | 'className'>) {
   return (
     <Select {...props} className={cn('w-full', className)} value={value} onChange={(event) => onChange(event.target.value)}>
       <option value="">{empty}</option>

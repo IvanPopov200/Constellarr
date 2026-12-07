@@ -14,7 +14,7 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
-import { approverOptions, discoveryApi, useLive, type ExploreCard, type Permissions } from '@/lib/discovery-api'
+import { discoveryApi, useLive, type ExploreCard, type Permissions } from '@/lib/discovery-api'
 import { exploreTitleOf } from '@/lib/navigation'
 
 const monitorChoices = {
@@ -38,7 +38,7 @@ function Acquire({ kind, title, card, permissions, onUpdated }: { kind: 'movie' 
   const [options, setOptions] = useState<AddOptions>(() => readStored(storageKey, { monitor: monitorChoices[kind][0].value, profileId: '', rootId: '' }))
   const [choosing, setChoosing] = useState(false)
   const [busy, setBusy] = useState('')
-  const settings = useLive(`add-options-${can('settings.read')}`, (signal) => (can('settings.read') ? approverOptions(signal) : Promise.resolve(null)))
+  const settings = useLive(`add-options-${permissions.libraryWrite}`, (signal) => (permissions.libraryWrite ? discoveryApi.addOptions(signal) : Promise.resolve(null)))
   const profiles = settings.data?.profiles ?? []
   const roots = (kind === 'movie' ? settings.data?.movieRoots : settings.data?.tvRoots) ?? []
   // Stale choices from another session fall back to the server defaults instead of failing the add.

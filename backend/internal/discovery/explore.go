@@ -413,3 +413,40 @@ func (s *Service) handleExploreAcquire(w http.ResponseWriter, r *http.Request) {
 	card, err := s.ExploreAcquire(r.Context(), actor, s.permissions(r, canApprove), input)
 	s.respond(w, http.StatusOK, card, err)
 }
+
+// AddOptions carries only the profile and root folder choices an adder needs, without the settings behind them.
+type AddOptions struct {
+	Profiles   []AddProfile        `json:"profiles"`
+	MovieRoots []movies.RootFolder `json:"movieRoots"`
+	TVRoots    []movies.RootFolder `json:"tvRoots"`
+}
+
+type AddProfile struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (s *Service) AddOptions(ctx context.Context) (AddOptions, error) {
+	profiles, err := s.movies.Store.Profiles(ctx)
+	if err != nil {
+		return AddOptions{}, err
+	}
+	movieConfig, err := s.movies.Store.Config(ctx)
+	if err != nil {
+		return AddOptions{}, err
+	}
+	tvConfig, err := s.tv.Store.Config(ctx)
+	if err != nil {
+		return AddOptions{}, err
+	}
+	options := AddOptions{Profiles: []AddProfile{}, MovieRoots: append([]movies.RootFolder{}, movieConfig.RootFolders...), TVRoots: append([]movies.RootFolder{}, tvConfig.RootFolders...)}
+	for _, profile := range profiles {
+		options.Profiles = append(options.Profiles, AddProfile{ID: profile.ID, Name: profile.Name})
+	}
+	return options, nil
+}
+
+func (s *Service) handleAddOptions(w http.ResponseWriter, r *http.Request) {
+	options, err := s.AddOptions(r.Context())
+	s.respond(w, http.StatusOK, options, err)
+}
