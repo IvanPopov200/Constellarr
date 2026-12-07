@@ -723,7 +723,7 @@ export function SeriesDetail({
 
   return (
     <>
-      <TitlePage kind="tv" id={stored.id} metadata={metadata} section="TV shows" primary={primary} request={{ allowed: stored.total === 0 || stored.downloaded < stored.total }} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
+      <TitlePage kind="tv" id={stored.id} metadata={metadata} section="TV shows" primary={primary} request={{ allowed: stored.total === 0 || stored.downloaded < stored.total, seasons }} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
       <ConfirmDialog
         open={removing}
         onOpenChange={(open) => {

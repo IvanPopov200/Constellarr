@@ -77,8 +77,8 @@ export function TitlePage({
   loaded?: TitleView
   section: string
   primary: ReactNode
-  // Lets a requester follow their request for a library title, and ask for it while it is incomplete.
-  request?: { allowed: boolean }
+  // Lets a requester follow their request for a library title, and ask for it while it is incomplete or TMDB lists a season it lacks.
+  request?: { allowed: boolean; seasons?: number[] }
   menu?: ReactNode
   library?: ReactNode
   tab?: TitleTab
@@ -196,7 +196,7 @@ export function TitlePage({
                 year={metadata.year}
                 card={requesting.card}
                 seasons={view?.seasons}
-                allowed={Boolean(request?.allowed && requestPermissions.requestsWrite)}
+                allowed={Boolean((request?.allowed || view?.seasons.some((season) => season.number > 0 && !request?.seasons?.includes(season.number))) && requestPermissions.requestsWrite)}
                 onUpdated={(card) => (view ? extras.update((current) => ({ ...current, card: { ...current.card, ...card } })) : own.reload())}
               />
             )}
