@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -145,7 +146,13 @@ func (r *imdbResolver) call(key string, run func(context.Context, *metadata.TMDB
 			return false
 		}
 		fingerprint := sha256.Sum256([]byte(cfg.TMDBAPIKey))
-		r.scope = base + " " + hex.EncodeToString(fingerprint[:8]) + " "
+		scope := base
+		// Host names ignore case, so one server spelled two ways shares its failures.
+		if u, err := url.Parse(base); err == nil {
+			u.Host = strings.ToLower(u.Host)
+			scope = u.String()
+		}
+		r.scope = scope + " " + hex.EncodeToString(fingerprint[:8]) + " "
 	}
 	if r.client == nil {
 		return false

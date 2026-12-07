@@ -249,8 +249,8 @@ function HomeSkeleton() {
 function useRememberedRows(key: string, count: number | undefined) {
   const [remembered] = useState(() => {
     try {
-      const saved = Number(localStorage.getItem(key) ?? 1)
-      return saved >= 0 && saved <= 2 ? saved : 1
+      const saved = localStorage.getItem(key)
+      return saved === '0' || saved === '1' || saved === '2' ? Number(saved) : 1
     } catch {
       return 1
     }

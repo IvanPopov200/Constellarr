@@ -36,10 +36,13 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		}
 	}
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A second TMDB address on the same server.
+		other := strings.HasPrefix(r.URL.Path, "/other/")
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/other")
 		mu.Lock()
 		down := failing[r.URL.Path] || failing["/tmdb"] && strings.HasPrefix(r.URL.Path, "/tmdb/")
 		many, hang := failing["many"], failing["hang "+r.URL.Path]
-		held := failing["hold localhost"] && strings.HasPrefix(r.Host, "localhost")
+		held := failing["hold localhost"] && strings.HasPrefix(r.Host, "localhost") && !other
 		mu.Unlock()
 		if strings.HasPrefix(r.URL.Path, "/tmdb/3/") {
 			mu.Lock()
@@ -341,8 +344,7 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 			t.Fatal("the old configuration's lookup never started")
 		}
 	}
-	// Another spelling of the server's address, since an earlier step paused TMDB under the plain one.
-	cfg.MetadataURL = strings.Replace(jellyfin.URL, "127.0.0.1", "LOCALHOST", 1)
+	cfg.MetadataURL = strings.Replace(jellyfin.URL, "127.0.0.1", "localhost", 1) + "/other"
 	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
