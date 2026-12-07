@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowRightIcon, CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
 import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
@@ -287,22 +287,40 @@ function RailPlaceholder() {
 
 const closedRequest = new Set(['available', 'rejected', 'cancelled'])
 
-// Every active request, not just the newest, and the most recently closed ones.
-const loadAllRequests = (signal: AbortSignal) =>
-  Promise.all([
-    discoveryApi.listRequests(signal, { status: 'pending,approving,approved', limit: '200' }),
-    discoveryApi.listRequests(signal, { status: [...closedRequest].join(','), limit: '30' }),
-  ])
+const requestPage = 200
 
 // The full list behind the rail, since requesters have no Requests page.
 function AllRequestsDialog({ onOpen, onClose }: { onOpen: (request: MediaRequest) => void; onClose: () => void }) {
-  const live = useLive(loadAllRequests, true)
+  const [pages, setPages] = useState(1)
+  // Every loaded page refreshes together, so a live change never leaves a gap or a repeat between pages.
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      Promise.all([
+        discoveryApi.listRequests(signal, { status: [...closedRequest].join(','), sort: 'updated', limit: '30' }),
+        ...Array.from({ length: pages }, (_, page) =>
+          discoveryApi.listRequests(signal, { status: 'pending,approving,approved', limit: String(requestPage), offset: String(page * requestPage) }),
+        ),
+      ]),
+    [pages],
+  )
+  const live = useLive(load, true)
   useEvents((topic) => {
     if (topic === 'requests' || topic === 'resync') live.retry()
   })
+  const [closed, ...active] = live.data ?? []
+  const activeRequests = active.flatMap((list) => list.requests ?? [])
+  const more = active.length > 0 && activeRequests.length === active.length * requestPage
+  // Load more may vanish once the last page arrives, so focus moves on to the first new row.
+  const focusRow = useRef(-1)
+  useEffect(() => {
+    const next = activeRequests[focusRow.current]
+    if (!next) return
+    focusRow.current = -1
+    document.getElementById(`request-row-${next.id}`)?.focus()
+  })
   const groups = [
-    { title: 'Active', requests: live.data?.[0].requests ?? [] },
-    { title: 'Recently closed', requests: live.data?.[1].requests ?? [] },
+    { title: 'Active', requests: activeRequests, age: (request: MediaRequest) => request.createdAt },
+    { title: 'Recently closed', requests: closed?.requests ?? [], age: (request: MediaRequest) => request.updatedAt },
   ].filter((group) => group.requests.length > 0)
   return (
     <DialogShell open onClose={onClose} title="Your requests">
@@ -316,14 +334,29 @@ function AllRequestsDialog({ onOpen, onClose }: { onOpen: (request: MediaRequest
                 {group.requests.map((request) => (
                   <ListRow
                     key={request.id}
+                    id={`request-row-${request.id}`}
                     leading={<Thumb src={request.poster} title={request.title} kind={request.mediaType} className="w-9 rounded-[5px]" />}
                     title={request.title}
-                    subtitle={`${mediaTypeLabel(request.mediaType)} · ${requestState(request, false).label} · ${relativeAge(request.createdAt)}`}
+                    subtitle={`${mediaTypeLabel(request.mediaType)} · ${requestState(request, false).label} · ${relativeAge(group.age(request))}`}
                     onClick={() => onOpen(request)}
                     chevron
                   />
                 ))}
               </List>
+              {group.title === 'Active' && more && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="self-center"
+                  busy={active.length < pages}
+                  onClick={() => {
+                    focusRow.current = activeRequests.length
+                    setPages(active.length + 1)
+                  }}
+                >
+                  Load more
+                </Button>
+              )}
             </section>
           ))}
         </div>

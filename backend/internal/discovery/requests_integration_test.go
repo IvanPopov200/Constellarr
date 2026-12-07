@@ -168,6 +168,9 @@ func TestRequestLifecycleOwnershipAndDedupe(t *testing.T) {
 		{"discover page zero", http.MethodGet, "/api/v1/requests/discover?type=movie&q=matrix&page=0", ""},
 		{"unknown approve field", http.MethodPost, "/api/v1/requests/" + url.PathEscape(third.ID) + "/approve", `{"unexpected":true}`},
 		{"list limit out of range", http.MethodGet, "/api/v1/requests?limit=500", ""},
+		{"negative list offset", http.MethodGet, "/api/v1/requests?offset=-1", ""},
+		{"unknown list sort", http.MethodGet, "/api/v1/requests?sort=title", ""},
+		{"paged name search", http.MethodGet, "/api/v1/requests?q=matrix&offset=10", ""},
 	}
 	for _, tc := range cases {
 		status, raw := env.call(t, tc.method, tc.path, tc.body, callOptions{user: testApprover, canApprove: true})
@@ -184,6 +187,43 @@ func hasEvent(detail discovery.Detail, action string) bool {
 		}
 	}
 	return false
+}
+
+// Home pages through every open request and lists closed ones by when they closed.
+func TestRequestListPagesAndSortsByLastChange(t *testing.T) {
+	env := newEnvironment(t, envOptions{withActor: true})
+	oldest := addMovieRequest(t, env, testUserA, "tt0000001", "Oldest", 2001)
+	middle := addMovieRequest(t, env, testUserA, "tt0000002", "Middle", 2002)
+	addMovieRequest(t, env, testUserA, "tt0000003", "Newest", 2003)
+	list := func(query string) []discovery.Request {
+		status, raw := env.call(t, http.MethodGet, "/api/v1/requests?"+query, "", callOptions{user: testUserA})
+		if status != http.StatusOK {
+			t.Fatalf("%s: status %d, body %s", query, status, raw)
+		}
+		return decode[discovery.List](t, raw).Requests
+	}
+	seen := map[string]bool{}
+	for _, page := range [][]discovery.Request{list("limit=2"), list("limit=2&offset=2")} {
+		for _, request := range page {
+			seen[request.ID] = true
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("two pages held %d distinct requests; want 3", len(seen))
+	}
+	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(middle.ID)+"/cancel", "", callOptions{user: testUserA}); status != http.StatusOK {
+		t.Fatalf("cancel: status %d, body %s", status, raw)
+	}
+	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(oldest.ID)+"/reject", `{"reason":"No"}`, callOptions{user: testApprover, canApprove: true}); status != http.StatusOK {
+		t.Fatalf("reject: status %d, body %s", status, raw)
+	}
+	// Comments leave the order alone; only status changes move a closed request.
+	if status, raw := env.call(t, http.MethodPost, "/api/v1/requests/"+url.PathEscape(middle.ID)+"/comments", `{"body":"Never mind"}`, callOptions{user: testUserA}); status != http.StatusCreated {
+		t.Fatalf("comment: status %d, body %s", status, raw)
+	}
+	if closed := list("status=rejected,cancelled&sort=updated"); len(closed) != 2 || closed[0].ID != oldest.ID || closed[1].ID != middle.ID {
+		t.Fatalf("closed by last change = %+v; want the request declined last first", closed)
+	}
 }
 
 func TestApprovalCreatesAndKeepsOneLibraryItem(t *testing.T) {

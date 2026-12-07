@@ -180,7 +180,10 @@ type ListFilter struct {
 	ProviderID string
 	UserID     string
 	Query      string
-	Limit      int
+	// Sort "updated" orders by the last status or delivery change instead of creation.
+	Sort   string
+	Limit  int
+	Offset int
 }
 
 type Detail struct {

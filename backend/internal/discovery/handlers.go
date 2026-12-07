@@ -60,13 +60,24 @@ func (s *Service) handleRequestList(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
+	offset := 0
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			s.respond(w, 0, nil, ErrInvalid)
+			return
+		}
+		offset = parsed
+	}
 	list, err := s.List(r.Context(), actor, s.permissions(r, canApprove), ListFilter{
 		Status:     r.URL.Query().Get("status"),
 		MediaType:  r.URL.Query().Get("type"),
 		ProviderID: strings.TrimSpace(r.URL.Query().Get("provider")),
 		UserID:     r.URL.Query().Get("user"),
 		Query:      r.URL.Query().Get("q"),
+		Sort:       r.URL.Query().Get("sort"),
 		Limit:      limit,
+		Offset:     offset,
 	})
 	s.respond(w, http.StatusOK, list, err)
 }

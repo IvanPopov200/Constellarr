@@ -152,7 +152,12 @@ func (s *Service) requestList(ctx context.Context, filter ListFilter, actor stri
 	if filter.ProviderID != "" {
 		add("provider_id", filter.ProviderID)
 	}
-	sql += " ORDER BY created_at DESC LIMIT " + strconv.Itoa(filter.Limit)
+	order := "created_at"
+	if filter.Sort == "updated" {
+		order = "updated_at"
+	}
+	// The id tie-break keeps pages from overlapping when timestamps match.
+	sql += " ORDER BY " + order + " DESC, id DESC LIMIT " + strconv.Itoa(filter.Limit) + " OFFSET " + strconv.Itoa(filter.Offset)
 	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")

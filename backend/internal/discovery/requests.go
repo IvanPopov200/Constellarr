@@ -276,6 +276,12 @@ func (s *Service) List(ctx context.Context, actor string, perms Permissions, fil
 	if filter.Status != "" && slices.ContainsFunc(strings.Split(filter.Status, ","), func(status string) bool { return !validStatus(status) }) {
 		return List{}, fmt.Errorf("%w: unknown request status", ErrInvalid)
 	}
+	if filter.Sort != "" && filter.Sort != "updated" {
+		return List{}, fmt.Errorf("%w: unknown request sort", ErrInvalid)
+	}
+	if filter.Offset > 0 && filter.Query != "" {
+		return List{}, fmt.Errorf("%w: a name search cannot be paged", ErrInvalid)
+	}
 	if filter.MediaType != "" {
 		mediaType, err := normalizeMediaType(filter.MediaType)
 		if err != nil {

@@ -18,6 +18,13 @@ function currentOpener() {
   return menu ? document.querySelector(`[aria-controls="${menu.id}"]`) : active
 }
 
+// A re-rendered opener is found again by its id; without one, focus stays in a dialog still open beneath.
+function returnTarget(opener: Element | null) {
+  if (opener instanceof HTMLElement && opener.isConnected) return opener
+  const below = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)
+  return (opener?.id && document.getElementById(opener.id)) || below?.querySelector<HTMLElement>('[aria-label="Close"]') || below || document.getElementById("main-content")
+}
+
 // Modal for focused tasks (center) or a slide-over panel for inspecting an item (sheet).
 // Dialogs open from state rather than a Radix trigger, so closing returns focus to whatever opened them, or to the page.
 function DialogShell({
@@ -55,8 +62,7 @@ function DialogShell({
         <Dialog.Content
           onCloseAutoFocus={(event) => {
             event.preventDefault()
-            const target = opener.element instanceof HTMLElement && opener.element.isConnected ? opener.element : document.getElementById("main-content")
-            target?.focus({ preventScroll: true })
+            returnTarget(opener.element)?.focus({ preventScroll: true })
           }}
           className={cn(
             "fixed z-50 flex flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-overlay outline-none motion-reduce:animate-none",
