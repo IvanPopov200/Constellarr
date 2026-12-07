@@ -40,6 +40,9 @@ const (
 	tvEpisodesLoading     = "Episode metadata is still loading"
 )
 
+// tvApprovalLoadBudget bounds the provider calls an approval waits for, well under the HTTP write deadline.
+var tvApprovalLoadBudget = 20 * time.Second
+
 func New(ctx context.Context, pool *db.Pool, manager *downloads.Manager, shared *movies.Store) (*Service, error) {
 	if pool == nil {
 		return nil, errors.New("tv: a database pool is required")
@@ -227,18 +230,42 @@ func (s *Service) GetSeasons(ctx context.Context, id string, seasons []int) (Ser
 	return series, loaded, err
 }
 
-// tvLoadSeasons loads the complete episode lists of seasons that have none yet.
-func (s *Service) tvLoadSeasons(ctx context.Context, series Series, seasons []int) error {
+// tvFetchSeasons reads seasons with no complete list yet, without the series lock and within a budget, leaving out ones it cannot list.
+func (s *Service) tvFetchSeasons(ctx context.Context, series Series, seasons []int) map[int][]metadata.Episode {
+	fetched := map[int][]metadata.Episode{}
 	marks, _, err := s.tvSeasonMarks(ctx, series.ID, slices.Max(seasons))
-	if err != nil || !slices.ContainsFunc(seasons, func(season int) bool { return marks[season].IsZero() }) {
-		return err
+	if err != nil {
+		slog.Warn("TV season state could not be read for an approval", "series", series.ID, "error", err)
+		return fetched
 	}
 	client, err := s.tvMetadataClient(ctx)
 	if err != nil {
-		return err
+		slog.Warn("TV seasons could not load for an approval", "series", series.ID, "error", err)
+		return fetched
 	}
-	_, err = s.tvLoadEpisodes(ctx, client, series, false, seasons...)
-	return err
+	ctx, cancel := context.WithTimeout(ctx, tvApprovalLoadBudget)
+	defer cancel()
+	// TVmaze lists a show it knows in full, so only a show it does not know is read season by season from OMDb.
+	omdb, listed, listErr := s.tvmaze == nil, []metadata.Episode(nil), error(nil)
+	if !omdb {
+		listed, listErr = s.tvmaze.Episodes(ctx, series.Metadata.IMDbID)
+		omdb = tvMetadataNotFound(listErr)
+	}
+	for _, season := range seasons {
+		if !marks[season].IsZero() {
+			continue
+		}
+		episodes, err := slices.DeleteFunc(slices.Clone(listed), func(episode metadata.Episode) bool { return episode.Season != season }), listErr
+		if omdb {
+			episodes, err = client.Season(ctx, series.Metadata.IMDbID, season)
+		}
+		if err == nil && (omdb || len(episodes) > 0) {
+			fetched[season] = episodes
+		} else if err != nil && !tvMetadataNotFound(err) {
+			slog.Warn("TV season could not load for an approval", "series", series.ID, "season", season, "error", err)
+		}
+	}
+	return fetched
 }
 
 // HasFile reports a usable file on an episode read through the service, which marks files missing from disk.
@@ -708,8 +735,8 @@ func (s *Service) tvRefreshIdentity(ctx context.Context, client *metadata.Client
 	return saved, nil
 }
 
-// tvLoadEpisodes stores TVmaze's complete episode list, or OMDb seasons when TVmaze has no match: the given ones, else those due.
-func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, series Series, initial bool, seasons ...int) (Series, error) {
+// tvLoadEpisodes stores TVmaze's complete episode list, or OMDb seasons when TVmaze has no match for the IMDb ID.
+func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, series Series, initial bool) (Series, error) {
 	episodes, err := s.Store.Episodes(ctx, series.ID)
 	if err != nil {
 		return series, err
@@ -751,9 +778,6 @@ func (s *Service) tvLoadEpisodes(ctx context.Context, client *metadata.Client, s
 	}
 	if !initial {
 		due = tvDueSeasons(loaded, missed, total)
-	}
-	if len(seasons) > 0 {
-		due = slices.DeleteFunc(slices.Clone(seasons), func(season int) bool { return !loaded[season].IsZero() })
 	}
 	for _, season := range due {
 		if ctx.Err() != nil {
@@ -1191,15 +1215,21 @@ func (s *Service) MonitorSeasons(ctx context.Context, id string, seasons []int) 
 	if len(seasons) == 0 || slices.ContainsFunc(seasons, func(season int) bool { return season < 1 || season > maxSeason }) {
 		return Series{}, fmt.Errorf("%w: choose seasons between 1 and %d", ErrInvalid, maxSeason)
 	}
+	id = strings.TrimSpace(id)
+	series, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return Series{}, err
+	}
+	// A season the provider cannot list now is left to later refreshes, like any season yet to air.
+	fetched := s.tvFetchSeasons(ctx, series, seasons)
 	var saved Series
-	err := s.withSeriesLock(ctx, strings.TrimSpace(id), func(ctx context.Context) error {
+	err = s.withSeriesLock(ctx, id, func(ctx context.Context) error {
 		current, err := s.Store.Get(ctx, id)
 		if err != nil {
 			return err
 		}
-		// A provider that cannot list a season now leaves it to later refreshes, like any season yet to air.
-		if err := s.tvLoadSeasons(ctx, current, seasons); err != nil {
-			slog.Warn("TV seasons could not load for an approval", "series", current.ID, "error", err)
+		if err := s.tvStoreSeasons(ctx, current, fetched); err != nil {
+			return err
 		}
 		approved := current.MonitoredSeasons
 		fields := map[string]any{"monitored": true}
@@ -1228,6 +1258,36 @@ func (s *Service) MonitorSeasons(ctx context.Context, id string, seasons []int) 
 		return Series{}, err
 	}
 	return s.tvDecorateOne(ctx, saved)
+}
+
+// tvStoreSeasons stores fetched seasons as complete, and finishes the series' loading once every season it knows has loaded.
+func (s *Service) tvStoreSeasons(ctx context.Context, series Series, fetched map[int][]metadata.Episode) error {
+	if len(fetched) == 0 {
+		return nil
+	}
+	episodes, err := s.Store.Episodes(ctx, series.ID)
+	if err != nil {
+		return err
+	}
+	existing := tvEpisodeKeys(episodes)
+	for season, items := range fetched {
+		if err := s.tvStoreEpisodes(ctx, series, existing, items); err != nil {
+			return err
+		}
+		if err := s.tvMarkSeasonLoaded(ctx, series.ID, season); err != nil {
+			return err
+		}
+	}
+	if episodes, err = s.Store.Episodes(ctx, series.ID); err != nil {
+		return err
+	}
+	total := tvKnownSeasons(series, episodes)
+	loaded, _, err := s.tvSeasonMarks(ctx, series.ID, total)
+	if err != nil || len(loaded) < total {
+		return err
+	}
+	_, err = s.tvFinalizeRefresh(ctx, series.ID, true, nil)
+	return err
 }
 
 func (s *Service) Bulk(ctx context.Context, input BulkInput) ([]Series, error) {

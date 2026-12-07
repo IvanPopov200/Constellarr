@@ -164,6 +164,8 @@ export function ReleaseDialog({
           label="Requested season"
           value={String(season)}
           onChange={(value) => {
+            // Choosing the season already shown would clear its releases without searching again.
+            if (Number(value) === season) return
             setTarget({ season: Number(value), episode: 0 })
             setReleases(null)
             setSearching(true)

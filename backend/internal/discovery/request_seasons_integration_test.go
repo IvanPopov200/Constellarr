@@ -29,6 +29,7 @@ type seasonCatalog struct {
 	mu       sync.Mutex
 	listed   []int
 	loaded   map[int]bool
+	down     map[int]bool
 	searched []string
 }
 
@@ -54,7 +55,7 @@ type seasonEnv struct {
 
 func newSeasonEnv(t *testing.T) *seasonEnv {
 	t.Helper()
-	catalog := &seasonCatalog{listed: []int{0, 1, 2, 3}, loaded: map[int]bool{1: true}}
+	catalog := &seasonCatalog{listed: []int{0, 1, 2, 3}, loaded: map[int]bool{1: true}, down: map[int]bool{}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		catalog.mu.Lock()
 		defer catalog.mu.Unlock()
@@ -78,6 +79,10 @@ func newSeasonEnv(t *testing.T) *seasonEnv {
 				seasonSeries, len(catalog.listed)-1)
 		default:
 			season, _ := strconv.Atoi(r.URL.Query().Get("Season"))
+			if catalog.down[season] {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			if !catalog.loaded[season] {
 				fmt.Fprint(w, `{"Response":"False","Error":"Series or season not found!"}`)
 				return
@@ -789,5 +794,70 @@ func TestSeriesEditKeepsApprovedSeasonsUnlessMonitoringIsChosen(t *testing.T) {
 	}
 	if got := env.series(); len(got.MonitoredSeasons) != 0 || len(env.monitoredSeasons()) != 0 {
 		t.Fatalf("after choosing no episodes: seasons %v, flags %v; want none", got.MonitoredSeasons, env.monitoredSeasons())
+	}
+}
+
+// A known episode unmonitored without a file keeps its season uncovered, even on a series whose policy wants the rest.
+func TestKnownUnmonitoredEpisodeKeepsItsSeasonOpen(t *testing.T) {
+	env := newSeasonEnv(t)
+	ctx := t.Context()
+	added, err := env.tv.Add(ctx, tv.AddInput{IMDbID: seasonSeries, Monitored: true, MonitorMode: "all"})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	hand, err := env.tv.AddEpisode(ctx, added.ID, tv.Episode{Season: 3, Number: 1, Title: "Part one", AirDate: "2020-03-01"})
+	if err != nil {
+		t.Fatalf("AddEpisode: %v", err)
+	}
+	if _, err := env.tv.Monitor(ctx, added.ID, tv.MonitorInput{EpisodeIDs: []string{hand.ID}, Monitored: false}); err != nil {
+		t.Fatalf("Monitor: %v", err)
+	}
+	_, third := env.ask(testUserA, []int{3})
+	_, both := env.ask(testUserB, []int{2, 3})
+	env.sync()
+	_, second := env.ask("user-c", []int{2})
+	env.approve(second.ID, "all")
+	for _, id := range []string{third.ID, both.ID} {
+		if got := env.request(id); got.Status != discovery.StatusPending {
+			t.Fatalf("request with S03E01 unmonitored by hand = %+v; want pending", got)
+		}
+	}
+}
+
+// A season the provider fails to list is deferred: the others still load and are searched, and the approval names it.
+func TestSeasonApprovalDefersSeasonsThatCannotLoad(t *testing.T) {
+	env := newSeasonEnv(t)
+	env.catalog.load(2, 3)
+	env.catalog.down[2] = true
+	_, request := env.ask(testUserA, []int{2, 3})
+	approved := env.approveWith(request.ID, "all", "auto")
+	env.service.Close()
+	if !slices.Equal(approved.DeferredSeasons, []int{2}) {
+		t.Fatalf("deferred seasons = %v; want [2]", approved.DeferredSeasons)
+	}
+	if got := env.catalog.searches(); !slices.Contains(got, "3") || slices.Contains(got, "2") {
+		t.Fatalf("indexer searches by season = %v; want season 3 only", got)
+	}
+	if series := env.series(); !slices.Equal(series.MonitoredSeasons, []int{2, 3}) {
+		t.Fatalf("approved seasons = %v; want both kept monitored", series.MonitoredSeasons)
+	}
+}
+
+// Approving one season credits the approver only for requests sharing a season with it; the library serves the rest.
+func TestSeasonApprovalCreditsOnlyRequestsItServes(t *testing.T) {
+	env := newSeasonEnv(t)
+	env.catalog.load(2)
+	if _, err := env.tv.Add(t.Context(), tv.AddInput{IMDbID: seasonSeries, Monitored: true, MonitorMode: "first"}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	_, first := env.ask(testUserB, []int{1})
+	_, second := env.ask(testUserA, []int{2})
+	env.approve(second.ID, "all")
+	if got := env.request(first.ID); got.Status != discovery.StatusPending {
+		t.Fatalf("season 1 request after a season 2 approval = %+v; want it left for the library", got)
+	}
+	env.sync()
+	if got := env.request(first.ID); got.Status != discovery.StatusApproved || got.DecidedBy != "" {
+		t.Fatalf("season 1 request after sync = %+v; want approved by the library", got)
 	}
 }

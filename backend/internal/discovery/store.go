@@ -328,12 +328,12 @@ func (s *Service) pendingRequests(ctx context.Context, after string, limit int) 
 			OR (r.media_type = 'tv' AND EXISTS (SELECT 1 FROM tv_series t WHERE t.imdb_id = lower(r.provider_id) AND t.data->>'monitored'
 				AND (r.seasons = '[]' AND coalesce(t.data->>'monitorMode', 'all') <> 'none'
 					OR r.seasons <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(r.seasons) n WHERE
-						CASE WHEN EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value)
-							AND EXISTS (SELECT 1 FROM tv_automation a WHERE a.name = 'season-' || t.id || '-' || n.value)
-						THEN EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value
+						EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value
 							AND NOT e.data->>'monitored' AND coalesce(json_array_length(e.data, '$.files'), 0) = 0)
-						ELSE n.value NOT IN (SELECT value FROM json_each(t.data, '$.monitoredSeasons'))
-							AND coalesce(t.data->>'monitorMode', 'all') NOT IN ('all', 'missing') END)))))
+						OR NOT (EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value)
+							AND EXISTS (SELECT 1 FROM tv_automation a WHERE a.name = 'season-' || t.id || '-' || n.value))
+						AND n.value NOT IN (SELECT value FROM json_each(t.data, '$.monitoredSeasons'))
+						AND coalesce(t.data->>'monitorMode', 'all') NOT IN ('all', 'missing'))))))
 		ORDER BY r.rowid LIMIT ?1`, limit, after)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")

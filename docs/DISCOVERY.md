@@ -94,7 +94,7 @@ most 600 newest requests before the in-memory name match.
 | `POST /api/v1/requests` | Submit a request, with optional `seasons` for a series. `201` on create, `200` with the existing active request, widened if needed, on a repeat. |
 | `GET /api/v1/requests/discover` | Metadata search for requests (`type`, `q`, `page`). |
 | `GET /api/v1/requests/{id}` | Request with comments, audit events, and `canApprove`. |
-| `POST /api/v1/requests/{id}/approve` | Approver decision with profile, root, monitoring, and note edits. |
+| `POST /api/v1/requests/{id}/approve` | Approver decision with profile, root, monitoring, and note edits. A season request's response lists any `deferredSeasons`. |
 | `POST /api/v1/requests/{id}/reject` | Approver decision with a required reason. |
 | `POST /api/v1/requests/{id}/cancel` | Requester withdraws a pending request. |
 | `POST /api/v1/requests/{id}/comments` | Bounded plain-text comment. |
@@ -140,20 +140,26 @@ provider, then monitors every episode of those seasons, including episodes that 
 `monitored` and `monitorMode` in the approval are ignored. On a series that monitored
 nothing it monitors only those seasons, otherwise it only adds them. Approved seasons are
 listed in the series' `monitoredSeasons`.
+Each season loads on its own within 20 seconds in all, without holding up other edits of
+the series. A season that fails or runs out of time is still approved and monitored, and
+later refreshes load it; the approval response lists such seasons in `deferredSeasons`,
+which appears only there.
 Automatic downloads: adding a new series, or a catalogued one that was unmonitored, sets
 `autoDownload` from the approval (`true` for `search: auto`, `false` for `manual`); a
 season approval on a series that was already monitored leaves it as it was. With
-`search: auto` the approval searches its seasons once, straight away, whatever `autoDownload`
-says. Later searches, including for a season the provider did not list yet at approval,
+`search: auto` the approval searches its loaded seasons once, straight away, whatever
+`autoDownload` says. Later searches, including for a season the provider did not list yet at approval,
 follow the series' own `autoDownload` setting like any other monitored episode.
 Choosing a series-wide monitor mode, through a whole-series approval (even with
 `monitored: false`), a series edit that sends `monitoredSeasons: []`, or a bulk edit,
 replaces the approved seasons; a bulk edit that keeps the mode of a series without approved
 seasons keeps episodes monitored or unmonitored by hand, and other series edits keep them.
-A season request is fulfilled by an approval or by the library only when, for each of its
-seasons whose episode list has loaded, every episode is monitored or has a file on disk; a
-season not loaded yet needs its approval or a series mode that monitors every episode
-(`all` or `missing`). It becomes `available` once each requested season's episode list has
+A season request is fulfilled by an approval or by the library only when, in each of its
+seasons, every known episode is monitored or has a file on disk; a season whose episode list
+has not loaded yet also needs its approval or a series mode that monitors every episode
+(`all` or `missing`). An approval credits its approver only for requests sharing a season
+with it, or for every covered request when it is a whole-series approval; the library
+fulfils the others on its next pass. It becomes `available` once each requested season's episode list has
 loaded and every episode in it has a file.
 
 ## Explore API

@@ -271,13 +271,22 @@ func (s *Service) finishApproval(ctx context.Context, id string) (Request, error
 	if state.Monitored {
 		s.fulfilRequests(ctx, current.DecidedBy, current.MediaType, current.ProviderID, libraryID, current.Seasons)
 	}
+	// Seasons the provider could not list yet stay monitored and are searched later, and the approver hears which.
+	searched, deferred := current.Seasons, []int(nil)
+	if len(current.Seasons) > 0 {
+		if _, loaded, err := s.tv.GetSeasons(ctx, libraryID, current.Seasons); err == nil {
+			searched = loaded
+			deferred = slices.DeleteFunc(slices.Clone(current.Seasons), func(season int) bool { return slices.Contains(loaded, season) })
+		}
+	}
 	// Queue the owning module's monitor/search pass; automation already polls, this shortens the wait.
-	if !state.Manual {
-		s.queueSearch(current.MediaType, libraryID, current.Seasons)
+	if !state.Manual && (len(current.Seasons) == 0 || len(searched) > 0) {
+		s.queueSearch(current.MediaType, libraryID, searched)
 	}
 	if refreshed, err := s.refreshDelivery(ctx, id); err == nil {
-		return refreshed, nil
+		updated = refreshed
 	}
+	updated.DeferredSeasons = deferred
 	return updated, nil
 }
 
@@ -390,8 +399,13 @@ func enabled(value bool) *bool {
 func (s *Service) fulfilRequests(ctx context.Context, actor, mediaType, providerID, libraryID string, seasons []int) {
 	covered := func(Request) bool { return true }
 	if mediaType == MediaTV {
+		// A season approval credits only requests sharing a season with it; others the library serves on its own.
 		covered = func(request Request) bool {
-			return len(request.Seasons) == 0 && len(seasons) == 0 || len(request.Seasons) > 0 && s.covers(ctx, libraryID, request.Seasons)
+			if len(request.Seasons) == 0 {
+				return len(seasons) == 0
+			}
+			shared := len(seasons) == 0 || slices.ContainsFunc(request.Seasons, func(season int) bool { return slices.Contains(seasons, season) })
+			return shared && s.covers(ctx, libraryID, request.Seasons)
 		}
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id FROM discovery_requests WHERE media_type = ?1 AND provider_id = ?2 AND status = 'pending'`, mediaType, providerID)
@@ -490,13 +504,15 @@ func (s *Service) covers(ctx context.Context, seriesID string, seasons []int) bo
 	}
 	base := cmp.Or(series.MonitorMode, "all")
 	return !slices.ContainsFunc(seasons, func(season int) bool {
-		// A season the provider has not fully listed is judged by the policy its later episodes will get.
-		if !slices.Contains(loaded, season) || !slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool { return episode.Season == season }) {
-			return !slices.Contains(series.MonitoredSeasons, season) && base != "all" && base != "missing"
+		known := false
+		for _, episode := range series.Episodes {
+			if episode.Season == season && !episode.Monitored && !episode.HasFile() {
+				return true
+			}
+			known = known || episode.Season == season
 		}
-		return slices.ContainsFunc(series.Episodes, func(episode tv.Episode) bool {
-			return episode.Season == season && !episode.Monitored && !episode.HasFile()
-		})
+		// Episodes the provider has not listed yet get the policy, so a season not fully listed needs one that wants them.
+		return !(known && slices.Contains(loaded, season)) && !slices.Contains(series.MonitoredSeasons, season) && base != "all" && base != "missing"
 	})
 }
 

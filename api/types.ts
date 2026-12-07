@@ -514,6 +514,8 @@ export type DiscoveryRequest = {
     updatedAt: string;
     // Seasons names the requested seasons of a series; empty asks for the whole series, including seasons that air later.
     seasons: number[] | null;
+    // DeferredSeasons, on an approval response only, are approved seasons the provider could not list yet, searched later.
+    deferredSeasons?: number[];
 };
 
 // From discovery/title.go

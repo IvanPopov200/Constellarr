@@ -100,6 +100,8 @@ type Request struct {
 	UpdatedAt     time.Time  `json:"updatedAt"`
 	// Seasons names the requested seasons of a series; empty asks for the whole series, including seasons that air later.
 	Seasons []int `json:"seasons"`
+	// DeferredSeasons, on an approval response only, are approved seasons the provider could not list yet, searched later.
+	DeferredSeasons []int `json:"deferredSeasons,omitempty"`
 }
 
 type Delivery struct {

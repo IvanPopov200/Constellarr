@@ -97,6 +97,11 @@ export function RequestsPage() {
     const approved = await discoveryApi.approveRequest(request.id, input)
     update((list) => ({ ...list, requests: (list.requests ?? []).map((item) => (item.id === approved.id ? approved : item)) }))
     reload()
+    const deferred = approved.deferredSeasons ?? []
+    if (deferred.length) {
+      const one = deferred.length === 1
+      toast(`${seasonsLabel(deferred)} couldn't load yet; ${one ? "it's" : "they're"} monitored, search ${one ? 'it' : 'them'} later from the series page.`)
+    }
     if (mode === 'approve' || request.mediaType === 'music') {
       toast(`Approved ${request.title}`, { tone: 'success' })
       return
