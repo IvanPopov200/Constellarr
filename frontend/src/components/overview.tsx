@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { CircleAlertIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
-import { ComingUp, Rail, railCard, RecentlyAdded, RailSkeleton, SeeAll, type Live } from '@/components/home-rails'
+import { CircleAlertIcon, DownloadIcon, HardDriveIcon, InboxIcon, PlugIcon } from 'lucide-react'
+import { ComingUp, HomeHero, libraryCard, Rail, RecentlyAdded, RailSkeleton, SeeAll, type Feature, type Live } from '@/components/home-rails'
+import { bestFile } from '@/components/movies-model'
 import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
 import { EmptyState, Skeleton } from '@/components/ui/feedback'
@@ -9,6 +10,7 @@ import { List, ListRow } from '@/components/ui/list'
 import { PosterCard } from '@/components/ui/media'
 import { PageHeader, SectionHeader } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
+import { ProgressBar } from '@/components/ui/progress'
 import { toast } from '@/components/ui/toast'
 import { api, errorMessage, isActiveJob, needsAttention, type Job } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
@@ -116,29 +118,41 @@ function transferState(transfer: Transfer, held: string) {
   return { text: [percent !== null && `${percent}%`, size].filter(Boolean).join(' · ') || 'Starting', progress: percent }
 }
 
+const queueRows = 4
+
+// A compact list of the work in flight; the full queue lives on the downloads page.
 function Downloading({ transfers, held, movies, series }: { transfers: Transfer[]; held: string; movies: Movie[]; series: Series[] }) {
   if (transfers.length === 0) return null
   const ordered = [...transfers].sort((left, right) => transferStep(left, held) - transferStep(right, held))
+  // Past the limit, the last row counts what is left instead of showing one more transfer.
+  const shown = ordered.length > queueRows ? queueRows - 1 : ordered.length
   return (
-    <Rail title="Queue" description={<span className="figures">{queueSummary(transfers, held)}</span>} count={transfers.length} action={<SeeAll href="#usenet">All downloads</SeeAll>}>
-      {ordered.map((transfer) => {
-        const match = matchRelease(transfer.release, movies, series)
-        const state = transferState(transfer, held)
-        const meta = [match.detail, state.text].filter(Boolean).join(' · ')
-        return (
-          <PosterCard
-            key={transfer.id}
-            className={railCard}
-            title={match.title}
-            poster={match.poster}
-            kind={match.kind}
-            meta={<span className="figures truncate">{meta}</span>}
-            progress={state.progress === undefined ? undefined : { value: state.progress, label: `${match.title}: ${meta}` }}
-            onOpen={() => (window.location.hash = match.href ?? transfer.fallback)}
-          />
-        )
-      })}
-    </Rail>
+    <section aria-label="Queue" className="flex min-w-0 flex-col gap-3">
+      <SectionHeader title="Queue" description={<span className="figures">{queueSummary(transfers, held)}</span>} className="items-center" action={<SeeAll href="#usenet">All downloads</SeeAll>} />
+      <List>
+        {ordered.slice(0, shown).map((transfer) => {
+          const match = matchRelease(transfer.release, movies, series)
+          const state = transferState(transfer, held)
+          const title = [match.title, match.detail].filter(Boolean).join(' · ')
+          return (
+            <ListRow
+              key={transfer.id}
+              href={match.href ?? transfer.fallback}
+              title={title}
+              leading={thumb(match)}
+              chevron
+              subtitle={
+                <>
+                  <span className="figures">{state.text}</span>
+                  {state.progress !== undefined && <ProgressBar value={state.progress} label={`${title}: ${state.text}`} size="sm" className="mt-1.5 max-w-60" />}
+                </>
+              }
+            />
+          )
+        })}
+        {shown < ordered.length && <ListRow href="#usenet" title={plural(ordered.length - shown, 'more download')} subtitle="Open the queue to see everything in flight." leading={mark(DownloadIcon, 'text-muted-foreground')} chevron />}
+      </List>
+    </section>
   )
 }
 
@@ -191,7 +205,7 @@ const mark = (Icon: typeof PlugIcon, tone: string) => <span className="grid w-8 
 function NeedsAttention({ items }: { items: Attention[] }) {
   if (items.length === 0) return null
   return (
-    <section aria-label="Needs attention" className="flex flex-col gap-3">
+    <section aria-label="Needs attention" className="flex min-w-0 flex-col gap-3">
       <SectionHeader title="Needs attention" />
       <List>
         {items.map((item) => (
@@ -217,10 +231,11 @@ function HomeSkeleton() {
         <Skeleton className="h-9 w-36" />
         <Skeleton className="mt-3 h-3.5 w-52" />
       </div>
+      <Skeleton className="-mx-4 h-[min(56svh,440px)] rounded-none sm:mx-0 sm:aspect-[2/1] sm:h-auto sm:max-h-[60svh] sm:rounded-2xl lg:aspect-[3/1]" />
       <div className="flex flex-col gap-3">
         <Skeleton className="h-4 w-32" />
         <div className="flex gap-3 overflow-hidden sm:gap-4">
-          <RailSkeleton />
+          <RailSkeleton className={libraryCard} />
         </div>
       </div>
     </div>
@@ -232,12 +247,12 @@ const closedRequest = new Set(['available', 'rejected', 'cancelled'])
 // Open requests lead; finished and declined ones follow, each group keeping the server's order.
 function RequestsRail({ live }: { live: Live<RequestList> }) {
   const mine = [...(live.data?.requests ?? [])].sort((left, right) => Number(closedRequest.has(left.status)) - Number(closedRequest.has(right.status)))
-  if (live.loading) return <Rail title="Your requests" count={0}><RailSkeleton count={6} /></Rail>
+  if (live.loading) return <Rail title="Your requests" count={0}><RailSkeleton count={6} className={libraryCard} /></Rail>
   if (mine.length === 0) return <EmptyState title="No requests yet" description="Ask for a movie, series, or album and follow it here until it is ready to watch." />
   return (
     <Rail title="Your requests" count={mine.length} action={<SeeAll href="#requests">All requests</SeeAll>}>
       {mine.slice(0, 16).map((request) => (
-        <PosterCard key={request.id} className={railCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => (window.location.hash = 'requests')} />
+        <PosterCard key={request.id} className={libraryCard} title={request.title} poster={request.poster} kind={request.mediaType} square={request.mediaType === 'music'} meta={requestState(request, false).label} onOpen={() => (window.location.hash = 'requests')} />
       ))}
     </Rail>
   )
@@ -270,6 +285,16 @@ const torrentActive = (torrent: TorrentJob) =>
   !['cancelled', 'failed'].includes(torrent.status) &&
   torrent.processing?.state !== 'failed' &&
   (torrentPreparing(torrent) || isExtracting(torrent) || ['queued', 'metadata', 'checking', 'downloading', 'paused'].includes(torrent.status))
+
+// The newest title ready to watch leads Home; with nothing on disk yet, the newest addition does.
+function featured(movies: Movie[], series: Series[]): Feature | null {
+  const candidates = [
+    ...movies.map((movie) => ({ kind: 'movie' as const, id: movie.id, metadata: movie.metadata, owned: bestFile(movie) !== null, addedAt: movie.addedAt })),
+    ...series.map((show) => ({ kind: 'tv' as const, id: show.id, metadata: show.metadata, owned: show.downloaded > 0, addedAt: show.addedAt })),
+  ].filter((candidate) => candidate.metadata.imdbId && candidate.metadata.poster)
+  candidates.sort((left, right) => Number(right.owned) - Number(left.owned) || Date.parse(right.addedAt) - Date.parse(left.addedAt))
+  return candidates[0] ?? null
+}
 
 export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | null; torrents: TorrentJob[] | null; error: string | null; onRetry: (job: Job) => Promise<void> }) {
   const { can } = useAuth()
@@ -374,34 +399,39 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
     </span>
   )
 
+  const feature = emptyLibrary ? null : featured(movieList, seriesList)
+  const operational = attention.length > 0 || transfers.length > 0
+
   return (
     <div className="flex flex-col gap-10">
       <PageHeader title="Home" meta={summary || undefined} actions={can('migration.manage') && <Button asChild size="sm" variant="outline"><a href="#setup">Setup guide</a></Button>} />
       {error && canDownloads && <p role="alert" className="-mt-6 text-[13px] text-destructive">Downloads could not be loaded: {error}</p>}
-      <NeedsAttention items={attention} />
-      <div className="grid grid-cols-1 gap-10 xl:grid-cols-[minmax(0,1fr)_300px] xl:gap-12">
-        <div className="flex min-w-0 flex-col gap-10">
+      {/* Work that needs a person stays above the hero, side by side on wide screens. */}
+      {operational && (
+        <div className={cn('grid items-start gap-10', attention.length > 0 && transfers.length > 0 && 'xl:grid-cols-2 xl:gap-12')}>
+          <NeedsAttention items={attention} />
           <Downloading transfers={transfers} held={!effective?.paused ? '' : effective.held ? 'Waiting for disk space' : 'Downloads paused'} movies={movieList} series={seriesList} />
-          {myRequests && <RequestsRail live={requests} />}
-          {transfers.length === 0 && lastFinished && <QueueIdle last={lastFinished} movies={movieList} series={seriesList} />}
-          {emptyLibrary ? (
-            <EmptyState
-              className="py-0 sm:py-0"
-              title="Your library is empty"
-              description="Add a movie or series and Constellarr searches your sources, downloads it, and keeps it here."
-              action={can('library.write') && (
-                <>
-                  <Button asChild><a href="#movies">Add a movie</a></Button>
-                  <Button asChild variant="ghost"><a href="#tv-shows">Add a series</a></Button>
-                </>
-              )}
-            />
-          ) : (
-            canLibrary && <RecentlyAdded movies={movies} series={series} />
-          )}
         </div>
-        {canLibrary && <ComingUp live={upcoming} />}
-      </div>
+      )}
+      {feature && <HomeHero key={`${feature.kind}-${feature.id}`} feature={feature} />}
+      {myRequests && <RequestsRail live={requests} />}
+      {emptyLibrary ? (
+        <EmptyState
+          className="py-0 sm:py-0"
+          title="Your library is empty"
+          description="Add a movie or series and Constellarr searches your sources, downloads it, and keeps it here."
+          action={can('library.write') && (
+            <>
+              <Button asChild><a href="#movies">Add a movie</a></Button>
+              <Button asChild variant="ghost"><a href="#tv-shows">Add a series</a></Button>
+            </>
+          )}
+        />
+      ) : (
+        canLibrary && <RecentlyAdded movies={movies} series={series} />
+      )}
+      {canLibrary && <ComingUp live={upcoming} />}
+      {transfers.length === 0 && lastFinished && <QueueIdle last={lastFinished} movies={movieList} series={seriesList} />}
     </div>
   )
 }

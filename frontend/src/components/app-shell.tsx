@@ -338,8 +338,8 @@ export function AppShell({ route, badges, children }: { route: Route | null; bad
           }}
           className="flex-1 px-4 pt-2 pb-[calc(64px+env(safe-area-inset-bottom)+2rem)] outline-none sm:px-6 lg:px-10 lg:pt-10 lg:pb-16 xl:px-14"
         >
-          {/* Library grids and title pages use the full width; other pages keep a readable measure. */}
-          <div className={cn('mx-auto w-full', !onLibrary && 'max-w-[1360px]')}>
+          {/* Home, library grids, and title pages use the full width; other pages keep a readable measure. */}
+          <div className={cn('mx-auto w-full', !onLibrary && route !== 'overview' && 'max-w-[1360px]')}>
             <BackendStatusBanner />
             {children}
           </div>
