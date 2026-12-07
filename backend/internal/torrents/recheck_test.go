@@ -3,6 +3,8 @@ package torrents
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -211,6 +213,76 @@ func TestResumeDuringAttachIsKept(t *testing.T) {
 	run.mu.Unlock()
 	if current := loadJob(t, service, job.ID); paused || current.Status == statusPaused {
 		t.Fatalf("the attach undid the resume: run paused %v, job %s", paused, current.Status)
+	}
+}
+
+// TestStaleDeleteKeepsReplacement covers a delete that waited while its torrent was deleted and added again.
+func TestStaleDeleteKeepsReplacement(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	torrentBytes, _, _ := processingTorrent(t, map[string]string{"movie.mkv": "payload"})
+	job, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The held lock stands in for an earlier delete of the same job.
+	unlock, err := service.lockJob(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(unlock)
+	defer release()
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := service.Delete(ctx, job.ID, true)
+		deleted <- err
+	}()
+	waitParked(t, "(*Service).lockJob(", deleted)
+	if err := service.deleteJob(ctx, pool, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := service.Add(ctx, AddInput{Torrent: torrentBytes, Source: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := service.dataDir(replacement.InfoHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(dir, "movie.mkv")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(payload, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-deleted; !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the stale delete did not report the job as gone: %v", err)
+	}
+	if _, err := os.Stat(payload); err != nil {
+		t.Fatalf("the stale delete removed the replacement's payload: %v", err)
+	}
+	if _, err := service.jobByID(ctx, pool, replacement.ID); err != nil {
+		t.Fatalf("the replacement job is gone: %v", err)
+	}
+}
+
+// TestLockJobRefusesEndedRequest covers a waiter whose request ended just as the lock was handed to it.
+func TestLockJobRefusesEndedRequest(t *testing.T) {
+	service := &Service{jobLocks: make(map[string]chan struct{})}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if unlock, err := service.lockJob(ended, "job"); !errors.Is(err, context.Canceled) {
+		if unlock != nil {
+			unlock()
+		}
+		t.Fatalf("an ended request took a free job lock: %v", err)
 	}
 }
 

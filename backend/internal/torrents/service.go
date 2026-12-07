@@ -546,6 +546,9 @@ func ratioOf(uploaded, downloaded int64) float64 {
 // lockJob serializes work on one job and gives up when ctx ends; the returned func releases it.
 func (s *Service) lockJob(ctx context.Context, id string) (func(), error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		s.jobLocksMu.Lock()
 		busy, held := s.jobLocks[id]
 		if !held {
@@ -774,6 +777,11 @@ func (s *Service) Cancel(ctx context.Context, id string) (Job, error) {
 
 // Recheck clears verified pieces and requeues the job so the engine hashes the data again.
 func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
+	unlock, err := s.lockJob(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	defer unlock()
 	job, err := s.jobByID(ctx, s.pool, id)
 	if err != nil {
 		return Job{}, err
@@ -781,11 +789,6 @@ func (s *Service) Recheck(ctx context.Context, id string) (Job, error) {
 	if job.Status == statusCancelled {
 		return Job{}, ErrConflict
 	}
-	unlock, err := s.lockJob(ctx, id)
-	if err != nil {
-		return Job{}, err
-	}
-	defer unlock()
 	if run := s.run(id); run != nil {
 		s.detachRun(run)
 	}
@@ -825,15 +828,16 @@ func (s *Service) UpdateLimits(ctx context.Context, id string, ratio *float64, m
 
 // Delete removes a job; downloaded files are kept unless removeFiles is set.
 func (s *Service) Delete(ctx context.Context, id string, removeFiles bool) (bool, error) {
-	job, err := s.jobByID(ctx, s.pool, id)
-	if err != nil {
-		return false, err
-	}
+	// Only a delete holding this lock removes the row, so a row read under it cannot belong to a replaced torrent.
 	unlock, err := s.lockJob(ctx, id)
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
+	job, err := s.jobByID(ctx, s.pool, id)
+	if err != nil {
+		return false, err
+	}
 	if run := s.run(id); run != nil {
 		s.detachRun(run)
 	}
