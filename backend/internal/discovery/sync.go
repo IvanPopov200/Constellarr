@@ -111,7 +111,7 @@ func (s *Service) Sync(ctx context.Context) (SyncResult, error) {
 	}
 	for _, request := range pending {
 		if libraryID, ok := s.monitoredInLibrary(ctx, request); ok && ctx.Err() == nil {
-			same := func(current Request) bool { return slices.Equal(current.Seasons, request.Seasons) }
+			same := func(current Request) bool { return current.UpdatedAt.Equal(request.UpdatedAt) }
 			if err := s.fulfilRequest(ctx, "", request.ID, libraryID, same); err != nil {
 				result.Failed++
 				continue
@@ -153,45 +153,56 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 	if request.Status != StatusApproved && request.Status != StatusAvailable {
 		return request, nil
 	}
-	previousPhase := request.Delivery.Phase
-	delivery, available, err := s.deliveryState(ctx, request)
+	delivery, available, err := s.currentDelivery(ctx, &request)
 	if err != nil {
 		return Request{}, err
 	}
-	// A title removed and added again has a new library ID; follow it so delivery keeps being tracked.
-	relinked := false
-	if delivery.Phase == PhaseRemoved {
-		if libraryID, ok := s.libraryIdentity(ctx, request.MediaType, request.ProviderID); ok && libraryID != request.LibraryID {
-			if _, err := s.pool.Exec(ctx, `UPDATE discovery_requests SET library_id = ?2 WHERE id = ?1`, id, libraryID); err != nil {
-				return Request{}, errors.New("discovery: request state could not be saved")
-			}
-			request.LibraryID, relinked = libraryID, true
-			if delivery, available, err = s.deliveryState(ctx, request); err != nil {
-				return Request{}, err
-			}
+	return s.saveDelivery(ctx, request, delivery, available)
+}
+
+// currentDelivery reads the title's state for the request, following a title removed and added again to its new library ID.
+func (s *Service) currentDelivery(ctx context.Context, request *Request) (Delivery, bool, error) {
+	delivery, available, err := s.deliveryState(ctx, *request)
+	if err != nil || delivery.Phase != PhaseRemoved {
+		return delivery, available, err
+	}
+	if libraryID, ok := s.libraryIdentity(ctx, request.MediaType, request.ProviderID); ok && libraryID != request.LibraryID {
+		request.LibraryID = libraryID
+		return s.deliveryState(ctx, *request)
+	}
+	return delivery, available, nil
+}
+
+// saveDelivery stores a delivery computed from request, unless the request changed meanwhile, such as one widened and
+// approved again, whose next pass judges it afresh.
+func (s *Service) saveDelivery(ctx context.Context, request Request, delivery Delivery, available bool) (Request, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Request{}, errors.New("discovery: request state could not be saved")
+	}
+	defer tx.Rollback(ctx)
+	current, err := s.lockRequest(ctx, tx, request.ID)
+	if err != nil {
+		return Request{}, err
+	}
+	if !current.UpdatedAt.Equal(request.UpdatedAt) || current.Status != request.Status {
+		return current, tx.Commit(ctx)
+	}
+	relinked := current.LibraryID != request.LibraryID
+	if relinked {
+		if _, err := tx.Exec(ctx, `UPDATE discovery_requests SET library_id = ?2 WHERE id = ?1`, request.ID, request.LibraryID); err != nil {
+			return Request{}, errors.New("discovery: request state could not be saved")
 		}
 	}
 	// A request follows its title both ways: it becomes available once complete, and returns to approved, quietly,
 	// when the title stops being complete, such as a series with a newly aired episode.
-	if available != (request.Status == StatusAvailable) {
+	moved := available != (request.Status == StatusAvailable)
+	var notified bool
+	switch {
+	case moved:
 		from, to, action, message := StatusApproved, StatusAvailable, "available", "The media is available in the library"
 		if !available {
 			from, to, action, message = StatusAvailable, StatusApproved, "incomplete", "The library no longer has everything requested"
-		}
-		tx, err := s.pool.Begin(ctx)
-		if err != nil {
-			return Request{}, errors.New("discovery: request state could not be saved")
-		}
-		defer tx.Rollback(ctx)
-		current, err := s.lockRequest(ctx, tx, id)
-		if err != nil {
-			return Request{}, err
-		}
-		if current.Status != from {
-			if err := tx.Commit(ctx); err != nil {
-				return Request{}, errors.New("discovery: request state could not be saved")
-			}
-			return current, nil
 		}
 		if available {
 			delivery.Phase = PhaseAvailable
@@ -199,49 +210,36 @@ func (s *Service) refreshDelivery(ctx context.Context, id string) (Request, erro
 			delivery.Message = "In the library"
 		}
 		// Only the first arrival notifies; a title that comes back after a gap just updates.
-		var notified bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM discovery_request_events WHERE request_id = ?1 AND action = 'available')`, id).Scan(&notified); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM discovery_request_events WHERE request_id = ?1 AND action = 'available')`, request.ID).Scan(&notified); err != nil {
 			return Request{}, errors.New("discovery: request state could not be saved")
 		}
-		if err := s.setStatus(ctx, tx, current.ID, to, delivery); err != nil {
+		if err := s.setStatus(ctx, tx, request.ID, to, delivery); err != nil {
 			return Request{}, err
 		}
-		if err := s.addEvent(ctx, tx, current.ID, "system", action, from, to, message); err != nil {
+		if err := s.addEvent(ctx, tx, request.ID, "system", action, from, to, message); err != nil {
 			return Request{}, err
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return Request{}, errors.New("discovery: request state could not be saved")
-		}
-		updated, err := s.refresh(ctx, id)
-		if err != nil {
+	case !equalDelivery(delivery, request.Delivery):
+		if err := s.setDelivery(ctx, tx, request.ID, delivery); err != nil {
 			return Request{}, err
 		}
-		if available && !notified {
-			s.notify(ctx, updated)
-		} else {
-			s.publish(id)
-		}
-		return updated, nil
+	case !relinked:
+		return request, tx.Commit(ctx)
 	}
-	if equalDelivery(delivery, request.Delivery) {
-		if relinked {
-			s.publish(id)
-		}
-		return request, nil
+	if err := tx.Commit(ctx); err != nil {
+		return Request{}, errors.New("discovery: request state could not be saved")
 	}
-	if err := s.setDelivery(ctx, s.pool, id, delivery); err != nil {
+	updated, err := s.refresh(ctx, request.ID)
+	if err != nil {
 		return Request{}, err
 	}
-	request.Delivery = delivery
 	// Report one failure per transition so a failing download is not reported on every pass; notify publishes too.
-	if delivery.Phase == PhaseFailed && previousPhase != PhaseFailed {
-		if updated, err := s.refresh(ctx, id); err == nil {
-			s.notify(ctx, updated)
-			return updated, nil
-		}
+	if moved && available && !notified || !moved && delivery.Phase == PhaseFailed && request.Delivery.Phase != PhaseFailed {
+		s.notify(ctx, updated)
+	} else {
+		s.publish(request.ID)
 	}
-	s.publish(id)
-	return request, nil
+	return updated, nil
 }
 
 func equalDelivery(a, b Delivery) bool {

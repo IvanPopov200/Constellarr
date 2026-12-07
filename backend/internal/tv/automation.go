@@ -514,7 +514,8 @@ func (s *Service) refreshDueSeries(ctx context.Context, seriesList []Series, bac
 func (s *Service) seriesWork(ctx context.Context, cfg Config, seriesList []Series, byProfile map[string]quality.Profile, fallback quality.Profile) ([]seriesWork, error) {
 	work := make([]seriesWork, 0, len(seriesList))
 	for _, series := range seriesList {
-		if !series.Monitored || (series.AutoDownload != nil && !*series.AutoDownload) {
+		automatic := series.AutoDownload == nil || *series.AutoDownload
+		if !series.Monitored || !automatic && len(series.AutoDownloadSeasons) == 0 {
 			continue
 		}
 		profile, ok := byProfile[series.ProfileID]
@@ -528,7 +529,11 @@ func (s *Service) seriesWork(ctx context.Context, cfg Config, seriesList []Serie
 		if err != nil {
 			return nil, err
 		}
-		work = append(work, seriesWork{series: series, profile: profile, wanted: s.wantedEpisodes(cfg, profile, episodes)})
+		wanted := s.wantedEpisodes(cfg, profile, episodes)
+		if !automatic {
+			wanted = slices.DeleteFunc(wanted, func(episode Episode) bool { return !slices.Contains(series.AutoDownloadSeasons, episode.Season) })
+		}
+		work = append(work, seriesWork{series: series, profile: profile, wanted: wanted})
 	}
 	return work, nil
 }

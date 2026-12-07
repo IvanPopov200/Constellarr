@@ -326,11 +326,14 @@ func (s *Service) pendingRequests(ctx context.Context, limit int) ([]Request, er
 		WHERE r.status = 'pending' AND (
 			(r.media_type = 'movie' AND EXISTS (SELECT 1 FROM movies m WHERE m.imdb_id = lower(r.provider_id)
 				AND m.data->>'monitored'))
-			OR (r.media_type = 'tv' AND EXISTS (SELECT 1 FROM tv_series t WHERE t.imdb_id = lower(r.provider_id)
-				AND t.data->>'monitored' AND (coalesce(t.data->>'monitorMode', 'all') IN ('all', 'missing')
-					OR r.seasons = '[]' AND coalesce(t.data->>'monitorMode', 'all') <> 'none'
-					OR r.seasons <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(r.seasons) n
-						WHERE n.value NOT IN (SELECT value FROM json_each(t.data, '$.monitoredSeasons')))))))
+			OR (r.media_type = 'tv' AND EXISTS (SELECT 1 FROM tv_series t WHERE t.imdb_id = lower(r.provider_id) AND t.data->>'monitored'
+				AND (r.seasons = '[]' AND coalesce(t.data->>'monitorMode', 'all') <> 'none'
+					OR r.seasons <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(r.seasons) n WHERE
+						CASE WHEN EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value)
+						THEN EXISTS (SELECT 1 FROM tv_episodes e WHERE e.series_id = t.id AND e.season = n.value
+							AND NOT e.data->>'monitored' AND coalesce(json_array_length(e.data, '$.files'), 0) = 0)
+						ELSE n.value NOT IN (SELECT value FROM json_each(t.data, '$.monitoredSeasons'))
+							AND coalesce(t.data->>'monitorMode', 'all') NOT IN ('all', 'missing') END)))))
 		ORDER BY r.created_at LIMIT ?1`, limit)
 	if err != nil {
 		return nil, errors.New("discovery: requests could not be loaded")

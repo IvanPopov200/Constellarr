@@ -454,30 +454,32 @@ func savedRootIDs(ctx context.Context, q querier) (map[string]bool, error) {
 }
 
 type storedSeries struct {
-	Metadata         metadata.Title `json:"metadata"`
-	Monitored        bool           `json:"monitored"`
-	MonitorMode      string         `json:"monitorMode"`
-	AutoDownload     *bool          `json:"autoDownload,omitempty"`
-	MonitoredSeasons []int          `json:"monitoredSeasons,omitempty"`
-	ProfileID        string         `json:"profileId"`
-	RootID           string         `json:"rootId"`
-	Tags             []string       `json:"tags"`
-	LastRefreshAt    *time.Time     `json:"lastRefreshAt"`
-	Error            string         `json:"error"`
+	Metadata            metadata.Title `json:"metadata"`
+	Monitored           bool           `json:"monitored"`
+	MonitorMode         string         `json:"monitorMode"`
+	AutoDownload        *bool          `json:"autoDownload,omitempty"`
+	MonitoredSeasons    []int          `json:"monitoredSeasons,omitempty"`
+	AutoDownloadSeasons []int          `json:"autoDownloadSeasons,omitempty"`
+	ProfileID           string         `json:"profileId"`
+	RootID              string         `json:"rootId"`
+	Tags                []string       `json:"tags"`
+	LastRefreshAt       *time.Time     `json:"lastRefreshAt"`
+	Error               string         `json:"error"`
 }
 
 func storedSeriesOf(series Series) storedSeries {
 	return storedSeries{
-		Metadata:         series.Metadata,
-		Monitored:        series.Monitored,
-		MonitorMode:      series.MonitorMode,
-		AutoDownload:     series.AutoDownload,
-		MonitoredSeasons: series.MonitoredSeasons,
-		ProfileID:        series.ProfileID,
-		RootID:           series.RootID,
-		Tags:             series.Tags,
-		LastRefreshAt:    series.LastRefreshAt,
-		Error:            series.Error,
+		Metadata:            series.Metadata,
+		Monitored:           series.Monitored,
+		MonitorMode:         series.MonitorMode,
+		AutoDownload:        series.AutoDownload,
+		MonitoredSeasons:    series.MonitoredSeasons,
+		AutoDownloadSeasons: series.AutoDownloadSeasons,
+		ProfileID:           series.ProfileID,
+		RootID:              series.RootID,
+		Tags:                series.Tags,
+		LastRefreshAt:       series.LastRefreshAt,
+		Error:               series.Error,
 	}
 }
 
@@ -569,7 +571,7 @@ func scanSeries(row rowScanner) (Series, error) {
 	// Series saved before the choice existed keep downloading automatically.
 	automatic := stored.AutoDownload == nil || *stored.AutoDownload
 	series.AutoDownload = &automatic
-	series.MonitoredSeasons = stored.MonitoredSeasons
+	series.MonitoredSeasons, series.AutoDownloadSeasons = stored.MonitoredSeasons, stored.AutoDownloadSeasons
 	series.ProfileID = stored.ProfileID
 	if series.ProfileID == "" {
 		series.ProfileID = profileID
@@ -684,7 +686,7 @@ func (s *Store) Create(ctx context.Context, series Series) (Series, error) {
 var seriesPatchFields = map[string]bool{
 	"metadata": true, "monitored": true, "monitorMode": true, "profileId": true,
 	"rootId": true, "tags": true, "lastRefreshAt": true, "error": true, "autoDownload": true,
-	"monitoredSeasons": true,
+	"monitoredSeasons": true, "autoDownloadSeasons": true,
 }
 
 func (s *Store) Patch(ctx context.Context, id string, fields map[string]any) (Series, error) {

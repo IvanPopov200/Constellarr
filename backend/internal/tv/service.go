@@ -1,6 +1,7 @@
 package tv
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -1133,9 +1134,10 @@ func (s *Service) Update(ctx context.Context, id string, input Series) (Series, 
 		}
 		fields := tvEditFields(input, profileID, rootID)
 		monitors := map[string]bool{}
-		if changed {
-			// A series-wide mode replaces the per-season policies of earlier season approvals.
-			fields["monitorMode"], fields["monitoredSeasons"] = mode, nil
+		// A new mode, or an explicitly empty season list such as a monitoring choice that keeps the mode, replaces approved seasons.
+		if changed || input.MonitoredSeasons != nil && len(input.MonitoredSeasons) == 0 && len(current.MonitoredSeasons) > 0 {
+			mode = cmp.Or(mode, current.MonitorMode)
+			fields["monitorMode"], fields["monitoredSeasons"], fields["autoDownloadSeasons"] = mode, nil, nil
 			current.MonitorMode, current.MonitoredSeasons = mode, nil
 			cfg, err := s.Store.Config(ctx)
 			if err != nil {
@@ -1161,9 +1163,10 @@ func (s *Service) Update(ctx context.Context, id string, input Series) (Series, 
 	return s.tvDecorateOne(ctx, saved)
 }
 
-// MonitorSeasons monitors every episode of some seasons, including ones that load later.
-// A series that monitored nothing before monitors only these seasons; otherwise monitoring only widens.
-func (s *Service) MonitorSeasons(ctx context.Context, id string, seasons []int) (Series, error) {
+// MonitorSeasons monitors every episode of some seasons, including ones that load later, and automatic has them download
+// automatically even while the series does not. A series that monitored nothing before monitors only these seasons;
+// otherwise monitoring only widens.
+func (s *Service) MonitorSeasons(ctx context.Context, id string, seasons []int, automatic bool) (Series, error) {
 	if len(seasons) == 0 || slices.ContainsFunc(seasons, func(season int) bool { return season < 1 || season > maxSeason }) {
 		return Series{}, fmt.Errorf("%w: choose seasons between 1 and %d", ErrInvalid, maxSeason)
 	}
@@ -1173,11 +1176,18 @@ func (s *Service) MonitorSeasons(ctx context.Context, id string, seasons []int) 
 		if err != nil {
 			return err
 		}
-		fields := map[string]any{"monitored": true, "monitorMode": "none", "monitoredSeasons": seasons}
-		if current.Monitored {
-			delete(fields, "monitorMode")
-			fields["monitoredSeasons"] = slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(current.MonitoredSeasons), seasons...))))
+		approved, downloading := current.MonitoredSeasons, current.AutoDownloadSeasons
+		fields := map[string]any{"monitored": true}
+		if !current.Monitored {
+			approved, downloading, fields["monitorMode"] = nil, nil, "none"
 		}
+		union := func(have []int) []int {
+			return slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(have), seasons...))))
+		}
+		if automatic {
+			downloading = union(downloading)
+		}
+		fields["monitoredSeasons"], fields["autoDownloadSeasons"] = union(approved), downloading
 		episodes, err := s.Store.Episodes(ctx, current.ID)
 		if err != nil {
 			return err
@@ -1269,11 +1279,9 @@ func (s *Service) bulkLocked(ctx context.Context, input BulkInput) ([]Series, er
 		for name, value := range template {
 			fields[name] = value
 		}
-		// Choosing a mode here replaces approved seasons even when the mode itself stays.
-		if changed, err := tvModeChanged(mode, series); err != nil {
-			return nil, err
-		} else if changed || mode != "" && len(series.MonitoredSeasons) > 0 {
-			fields["monitorMode"], fields["monitoredSeasons"] = mode, nil
+		// Choosing a mode here applies it afresh and replaces approved seasons, even when the mode itself stays.
+		if mode != "" {
+			fields["monitorMode"], fields["monitoredSeasons"], fields["autoDownloadSeasons"] = mode, nil, nil
 			series.MonitorMode, series.MonitoredSeasons = mode, nil
 			flags, err := s.tvMonitorFlags(ctx, cfg, series)
 			if err != nil {
@@ -1640,7 +1648,7 @@ func (s *Service) Grab(ctx context.Context, seriesID string, input GrabInput) (d
 		if err != nil {
 			return err
 		}
-		if input.Automatic && (!series.Monitored || !*series.AutoDownload) {
+		if input.Automatic && (!series.Monitored || !*series.AutoDownload && !slices.Contains(series.AutoDownloadSeasons, input.Target.Season)) {
 			return fmt.Errorf("%w: automatic downloads are off for this series", ErrConflict)
 		}
 		profile, err := s.tvRequireProfile(ctx, series)
