@@ -9,6 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 version=$(cat "$here/VERSION")
 arch=$(cat "$here/ARCH")
 staged=""
+previous=""
+switched=0
 
 fail() {
 	echo "install.sh: $*" >&2
@@ -16,6 +18,18 @@ fail() {
 }
 
 cleanup() {
+	if [ "$switched" -eq 1 ]; then
+		if [ -n "$previous" ] && [ -d "$app/$previous" ]; then
+			ln -sfn "$previous" "$app/current.new" && mv -T "$app/current.new" "$app/current" || true
+			[ -f "$app/$previous/constellarr.service" ] && install -m 644 "$app/$previous/constellarr.service" /etc/systemd/system/constellarr.service || true
+			systemctl daemon-reload >/dev/null 2>&1 || true
+			systemctl restart constellarr >/dev/null 2>&1 || true
+		else
+			systemctl stop constellarr >/dev/null 2>&1 || true
+			rm -f "$app/current" /etc/systemd/system/constellarr.service || true
+			systemctl daemon-reload >/dev/null 2>&1 || true
+		fi
+	fi
 	[ -z "$staged" ] || rm -rf "$staged"
 }
 trap cleanup EXIT
@@ -41,15 +55,14 @@ install -d -m 750 -g constellarr "$config"
 echo "Installing Constellarr $version"
 install -d -m 755 "$app/releases"
 previous=$(readlink "$app/current" || true)
-# Stage into a fresh directory so a same-version reinstall keeps the running release untouched until pip finishes and venv paths stay final.
-if [ "$previous" = "releases/$version" ]; then
+# Always stage into a non-existing directory so neither the active release nor the rollback release is deleted before readiness passes.
+if [ -e "$app/releases/$version" ]; then
 	release=$(mktemp -d "$app/releases/$version.XXXXXX")
 	chmod 755 "$release"
 	slot=${release##*/}
 else
 	slot=$version
 	release="$app/releases/$slot"
-	rm -rf "$release"
 	install -d -m 755 "$release"
 fi
 staged=$release
@@ -81,6 +94,7 @@ wait_ready() {
 	return 1
 }
 
+switched=1
 ln -sfn "releases/$slot" "$app/current.new"
 mv -T "$app/current.new" "$app/current"
 install -m 644 "$release/constellarr.service" /etc/systemd/system/constellarr.service
@@ -91,17 +105,11 @@ systemctl restart constellarr || true
 if ! wait_ready; then
 	journalctl -u constellarr -n 20 --no-pager >&2 || true
 	if [ -n "$previous" ] && [ -d "$app/$previous" ]; then
-		ln -sfn "$previous" "$app/current.new"
-		mv -T "$app/current.new" "$app/current"
-		[ -f "$app/$previous/constellarr.service" ] && install -m 644 "$app/$previous/constellarr.service" /etc/systemd/system/constellarr.service
-		systemctl daemon-reload
-		systemctl restart constellarr || true
-		fail "Constellarr $version did not become ready; rolled back to $previous (restore your pre-upgrade backup if the database schema changed)"
+		fail "Constellarr $version did not become ready; rolling back to $previous (restore your pre-upgrade backup if the database schema changed)"
 	fi
-	systemctl stop constellarr || true
-	rm -f "$app/current"
 	fail "Constellarr $version did not become ready; the log above explains why"
 fi
+switched=0
 staged=""
 
 # The release it replaced stays for rollback; older ones are removed.

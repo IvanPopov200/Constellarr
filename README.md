@@ -353,11 +353,11 @@ Add UI components from `frontend/` with `npx shadcn@latest add <component>`.
 
 The native install is the recommended way to run Constellarr on Debian 12 or newer
 and Ubuntu 22.04 or newer, on amd64 or arm64; Docker below is the alternative.
-Download `SHA256SUMS` and `constellarr-<version>-linux-<arch>.tar.gz` from a
-[release](https://github.com/IvanPopov200/Constellarr/releases), then run:
+Download `SHA256SUMS` and the release archive for your architecture (amd64 or arm64) from a
+[release](https://github.com/IvanPopov200/Constellarr/releases), then run (substituting the archive filename you downloaded):
 
 ```sh
-archive=constellarr-<version>-linux-<arch>.tar.gz
+archive=constellarr-v0.1.0-linux-amd64.tar.gz
 awk -v f="$archive" '$2 == f' SHA256SUMS | sha256sum -c - &&
 tar xzf "$archive" &&
 sudo "./${archive%.tar.gz}/install.sh"
