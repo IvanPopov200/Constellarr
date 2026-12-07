@@ -66,37 +66,40 @@ module sources.
 | Module | Version | License | Source |
 | --- | --- | --- | --- |
 | `github.com/alecthomas/atomic` | v0.1.0-alpha2 | MIT | https://pkg.go.dev/github.com/alecthomas/atomic@v0.1.0-alpha2 |
-| `github.com/anacrolix/btree` | v0.0.0-20251201064447-d86c3fa41bd8 | Apache-2.0 | https://pkg.go.dev/github.com/anacrolix/btree@v0.0.0-20251201064447-d86c3fa41bd8 |
-| `github.com/anacrolix/chansync` | v0.7.0 | MIT | https://pkg.go.dev/github.com/anacrolix/chansync@v0.7.0 |
-| `github.com/anacrolix/dht/v2` | v2.23.0 | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/dht/v2@v2.23.0 |
+| `github.com/anacrolix/btree` | v0.1.1 | Apache-2.0 | https://pkg.go.dev/github.com/anacrolix/btree@v0.1.1 |
+| `github.com/anacrolix/chansync` | v0.8.0 | MIT | https://pkg.go.dev/github.com/anacrolix/chansync@v0.8.0 |
+| `github.com/anacrolix/dht/v2` | v2.23.1-0.20260525063928-ec3a9bd99456 | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/dht/v2@v2.23.1-0.20260525063928-ec3a9bd99456 |
 | `github.com/anacrolix/envpprof` | v1.4.0 | MIT | https://pkg.go.dev/github.com/anacrolix/envpprof@v1.4.0 |
-| `github.com/anacrolix/generics` | v0.1.1-0.20251125230353-15d98d46693b | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/generics@v0.1.1-0.20251125230353-15d98d46693b |
-| `github.com/anacrolix/go-libutp` | v1.3.2 | MIT | https://pkg.go.dev/github.com/anacrolix/go-libutp@v1.3.2 |
+| `github.com/anacrolix/generics` | v0.2.0 | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/generics@v0.2.0 |
+| `github.com/anacrolix/go-libutp` | v1.5.2-0.20260908013213-836dd42cdde6 | MIT | https://pkg.go.dev/github.com/anacrolix/go-libutp@v1.5.2-0.20260908013213-836dd42cdde6 |
+| `github.com/anacrolix/go-utp` | v0.0.0-20260908033909-9f1664acf866 | MIT | https://pkg.go.dev/github.com/anacrolix/go-utp@v0.0.0-20260908033909-9f1664acf866 |
 | `github.com/anacrolix/log` | v0.17.1-0.20251118025802-918f1157b7bb | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/log@v0.17.1-0.20251118025802-918f1157b7bb |
 | `github.com/anacrolix/missinggo` | v1.3.0 | MIT | https://pkg.go.dev/github.com/anacrolix/missinggo@v1.3.0 |
 | `github.com/anacrolix/missinggo/perf` | v1.0.0 | MIT | https://pkg.go.dev/github.com/anacrolix/missinggo/perf@v1.0.0 |
-| `github.com/anacrolix/missinggo/v2` | v2.10.0 | MIT | https://pkg.go.dev/github.com/anacrolix/missinggo/v2@v2.10.0 |
+| `github.com/anacrolix/missinggo/v2` | v2.11.0 | MIT | https://pkg.go.dev/github.com/anacrolix/missinggo/v2@v2.11.0 |
 | `github.com/anacrolix/mmsg` | v1.0.1 | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/mmsg@v1.0.1 |
 | `github.com/anacrolix/multiless` | v0.4.0 | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/multiless@v0.4.0 |
 | `github.com/anacrolix/stm` | v0.5.0 | MIT | https://pkg.go.dev/github.com/anacrolix/stm@v0.5.0 |
 | `github.com/anacrolix/sync` | v0.5.5-0.20251119100342-d78dd1f686f1 | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/sync@v0.5.5-0.20251119100342-d78dd1f686f1 |
-| `github.com/anacrolix/torrent` | v1.61.0 | MPL-2.0 (module); MIT (`webtorrent` package) | https://pkg.go.dev/github.com/anacrolix/torrent@v1.61.0 |
+| `github.com/anacrolix/torrent` | v1.62.0 | MPL-2.0 (module); MIT (`webtorrent` package) | https://pkg.go.dev/github.com/anacrolix/torrent@v1.62.0 |
 | `github.com/anacrolix/upnp` | v0.1.4 | MPL-2.0 | https://pkg.go.dev/github.com/anacrolix/upnp@v0.1.4 |
 | `github.com/bahlo/generic-list-go` | v0.2.0 | BSD-3-Clause | https://pkg.go.dev/github.com/bahlo/generic-list-go@v0.2.0 |
 | `github.com/benbjohnson/immutable` | v0.4.1-0.20221220213129-8932b999621d | MIT | https://pkg.go.dev/github.com/benbjohnson/immutable@v0.4.1-0.20221220213129-8932b999621d |
+| `github.com/bits-and-blooms/bitset` | v1.24.2 | BSD-3-Clause | https://pkg.go.dev/github.com/bits-and-blooms/bitset@v1.24.2 |
 | `github.com/bradfitz/iter` | v0.0.0-20191230175014-e8f45d346db8 | BSD-3-Clause | https://pkg.go.dev/github.com/bradfitz/iter@v0.0.0-20191230175014-e8f45d346db8 |
 | `github.com/cespare/xxhash` | v1.1.0 | MIT | https://pkg.go.dev/github.com/cespare/xxhash@v1.1.0 |
+| `github.com/cespare/xxhash/v2` | v2.3.0 | MIT | https://pkg.go.dev/github.com/cespare/xxhash/v2@v2.3.0 |
+| `github.com/coder/websocket` | v1.8.15 | ISC | https://pkg.go.dev/github.com/coder/websocket@v1.8.15 |
 | `github.com/davecgh/go-spew` | v1.1.1 | ISC | https://pkg.go.dev/github.com/davecgh/go-spew@v1.1.1 |
 | `github.com/dustin/go-humanize` | v1.1.0 | MIT | https://pkg.go.dev/github.com/dustin/go-humanize@v1.1.0 |
 | `github.com/edsrzf/mmap-go` | v1.1.0 | BSD-3-Clause | https://pkg.go.dev/github.com/edsrzf/mmap-go@v1.1.0 |
 | `github.com/go-llsqlite/adapter` | v0.2.0 | MPL-2.0 | https://pkg.go.dev/github.com/go-llsqlite/adapter@v0.2.0 |
 | `github.com/go-llsqlite/crawshaw` | v0.5.6-0.20250312230104-194977a03421 | ISC | https://pkg.go.dev/github.com/go-llsqlite/crawshaw@v0.5.6-0.20250312230104-194977a03421 |
-| `github.com/go-logr/logr` | v1.4.3 | Apache-2.0 | https://pkg.go.dev/github.com/go-logr/logr@v1.4.3 |
+| `github.com/go-logr/logr` | v1.4.4 | Apache-2.0 | https://pkg.go.dev/github.com/go-logr/logr@v1.4.4 |
 | `github.com/go-logr/stdr` | v1.2.2 | Apache-2.0 | https://pkg.go.dev/github.com/go-logr/stdr@v1.2.2 |
 | `github.com/google/btree` | v1.1.2 | Apache-2.0 | https://pkg.go.dev/github.com/google/btree@v1.1.2 |
 | `github.com/google/go-cmp` | v0.7.0 | BSD-3-Clause | https://pkg.go.dev/github.com/google/go-cmp@v0.7.0 |
 | `github.com/google/uuid` | v1.6.0 | BSD-3-Clause | https://pkg.go.dev/github.com/google/uuid@v1.6.0 |
-| `github.com/gorilla/websocket` | v1.5.0 | BSD-2-Clause | https://pkg.go.dev/github.com/gorilla/websocket@v1.5.0 |
 | `github.com/huandu/xstrings` | v1.3.2 | MIT | https://pkg.go.dev/github.com/huandu/xstrings@v1.3.2 |
 | `github.com/jackc/pgpassfile` | v1.0.0 | MIT | https://pkg.go.dev/github.com/jackc/pgpassfile@v1.0.0 |
 | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | MIT | https://pkg.go.dev/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761 |
@@ -105,14 +108,15 @@ module sources.
 | `github.com/klauspost/cpuid/v2` | v2.2.3 | MIT | https://pkg.go.dev/github.com/klauspost/cpuid/v2@v2.2.3 |
 | `github.com/mnightingale/rapidyenc` | v0.0.0-20251128204712-7aafef1eaf1c | MIT (Go wrapper); bundled C components as noted below | https://pkg.go.dev/github.com/mnightingale/rapidyenc@v0.0.0-20251128204712-7aafef1eaf1c |
 | `github.com/mr-tron/base58` | v1.2.0 | MIT | https://pkg.go.dev/github.com/mr-tron/base58@v1.2.0 |
+| `github.com/mschoch/smat` | v0.2.0 | Apache-2.0 | https://pkg.go.dev/github.com/mschoch/smat@v0.2.0 |
 | `github.com/multiformats/go-multihash` | v0.2.3 | MIT | https://pkg.go.dev/github.com/multiformats/go-multihash@v0.2.3 |
 | `github.com/multiformats/go-varint` | v0.0.6 | MIT | https://pkg.go.dev/github.com/multiformats/go-varint@v0.0.6 |
 | `github.com/nwaples/rardecode/v2` | v2.4.1 | BSD-2-Clause | https://pkg.go.dev/github.com/nwaples/rardecode/v2@v2.4.1 |
 | `github.com/pion/datachannel` | v1.5.9 | MIT | https://pkg.go.dev/github.com/pion/datachannel@v1.5.9 |
-| `github.com/pion/dtls/v3` | v3.0.3 | MIT | https://pkg.go.dev/github.com/pion/dtls/v3@v3.0.3 |
+| `github.com/pion/dtls/v3` | v3.0.11 | MIT | https://pkg.go.dev/github.com/pion/dtls/v3@v3.0.11 |
 | `github.com/pion/ice/v4` | v4.0.2 | MIT | https://pkg.go.dev/github.com/pion/ice/v4@v4.0.2 |
 | `github.com/pion/interceptor` | v0.1.40 | MIT | https://pkg.go.dev/github.com/pion/interceptor@v0.1.40 |
-| `github.com/pion/logging` | v0.2.3 | MIT | https://pkg.go.dev/github.com/pion/logging@v0.2.3 |
+| `github.com/pion/logging` | v0.2.4 | MIT | https://pkg.go.dev/github.com/pion/logging@v0.2.4 |
 | `github.com/pion/mdns/v2` | v2.0.7 | MIT | https://pkg.go.dev/github.com/pion/mdns/v2@v2.0.7 |
 | `github.com/pion/randutil` | v0.1.0 | MIT | https://pkg.go.dev/github.com/pion/randutil@v0.1.0 |
 | `github.com/pion/rtcp` | v1.2.15 | MIT | https://pkg.go.dev/github.com/pion/rtcp@v1.2.15 |
@@ -122,27 +126,29 @@ module sources.
 | `github.com/pion/srtp/v3` | v3.0.4 | MIT | https://pkg.go.dev/github.com/pion/srtp/v3@v3.0.4 |
 | `github.com/pion/stun/v3` | v3.0.0 | MIT | https://pkg.go.dev/github.com/pion/stun/v3@v3.0.0 |
 | `github.com/pion/transport/v3` | v3.0.7 | MIT | https://pkg.go.dev/github.com/pion/transport/v3@v3.0.7 |
+| `github.com/pion/transport/v4` | v4.0.1 | MIT | https://pkg.go.dev/github.com/pion/transport/v4@v4.0.1 |
 | `github.com/pion/turn/v4` | v4.0.0 | MIT | https://pkg.go.dev/github.com/pion/turn/v4@v4.0.0 |
 | `github.com/pion/webrtc/v4` | v4.0.0 | MIT | https://pkg.go.dev/github.com/pion/webrtc/v4@v4.0.0 |
 | `github.com/pkg/errors` | v0.9.1 | BSD-2-Clause | https://pkg.go.dev/github.com/pkg/errors@v0.9.1 |
 | `github.com/protolambda/ctxlock` | v0.1.0 | MIT | https://pkg.go.dev/github.com/protolambda/ctxlock@v0.1.0 |
 | `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | https://pkg.go.dev/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec |
-| `github.com/RoaringBitmap/roaring` | v1.2.3 | Apache-2.0 | https://pkg.go.dev/github.com/RoaringBitmap/roaring@v1.2.3 |
+| `github.com/RoaringBitmap/roaring/v2` | v2.16.0 | Apache-2.0 | https://pkg.go.dev/github.com/RoaringBitmap/roaring/v2@v2.16.0 |
 | `github.com/rs/dnscache` | v0.0.0-20211102005908-e0241e321417 | MIT | https://pkg.go.dev/github.com/rs/dnscache@v0.0.0-20211102005908-e0241e321417 |
 | `github.com/spaolacci/murmur3` | v1.1.0 | BSD-3-Clause | https://pkg.go.dev/github.com/spaolacci/murmur3@v1.1.0 |
 | `github.com/tidwall/btree` | v1.8.1 | MIT | https://pkg.go.dev/github.com/tidwall/btree@v1.8.1 |
-| `github.com/wlynxg/anet` | v0.0.3 | BSD-3-Clause | https://pkg.go.dev/github.com/wlynxg/anet@v0.0.3 |
+| `github.com/wlynxg/anet` | v0.0.5 | BSD-3-Clause | https://pkg.go.dev/github.com/wlynxg/anet@v0.0.5 |
 | `go.etcd.io/bbolt` | v1.3.6 | MIT | https://pkg.go.dev/go.etcd.io/bbolt@v1.3.6 |
 | `go.opentelemetry.io/auto/sdk` | v1.2.1 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.1 |
-| `go.opentelemetry.io/otel` | v1.38.0 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/otel@v1.38.0 |
-| `go.opentelemetry.io/otel/metric` | v1.38.0 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.38.0 |
-| `go.opentelemetry.io/otel/trace` | v1.38.0 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.38.0 |
-| `golang.org/x/crypto` | v0.44.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/crypto@v0.44.0 |
+| `go.opentelemetry.io/otel` | v1.45.0 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/otel@v1.45.0 |
+| `go.opentelemetry.io/otel/metric` | v1.45.0 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.45.0 |
+| `go.opentelemetry.io/otel/trace` | v1.45.0 | Apache-2.0 | https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.45.0 |
+| `golang.org/x/crypto` | v0.57.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/crypto@v0.57.0 |
 | `golang.org/x/exp` | v0.0.0-20251113190631-e25ba8c21ef6 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/exp@v0.0.0-20251113190631-e25ba8c21ef6 |
-| `golang.org/x/net` | v0.47.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/net@v0.47.0 |
+| `golang.org/x/mod` | v0.42.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/mod@v0.42.0 |
+| `golang.org/x/net` | v0.60.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/net@v0.60.0 |
 | `golang.org/x/sync` | v0.24.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sync@v0.24.0 |
 | `golang.org/x/sys` | v0.49.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/sys@v0.49.0 |
-| `golang.org/x/text` | v0.31.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/text@v0.31.0 |
+| `golang.org/x/text` | v0.42.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/text@v0.42.0 |
 | `golang.org/x/time` | v0.14.0 | BSD-3-Clause | https://pkg.go.dev/golang.org/x/time@v0.14.0 |
 | `lukechampine.com/blake3` | v1.1.6 | MIT | https://pkg.go.dev/lukechampine.com/blake3@v1.1.6 |
 | `modernc.org/libc` | v1.80.1 | BSD-3-Clause | https://pkg.go.dev/modernc.org/libc@v1.80.1 |
@@ -166,14 +172,16 @@ Notes on the Go module table:
   (`https://proxy.golang.org/<module>/@v/<version>.zip`).
 - `github.com/anacrolix/torrent` bundles the `webtorrent` package under the MIT
   license (Copyright (c) 2019 Michiel De Backker); the text is preserved at
-  `third_party/licenses/go/github.com/anacrolix/torrent@v1.61.0/webtorrent/LICENSE`.
+  `third_party/licenses/go/github.com/anacrolix/torrent@v1.62.0/webtorrent/LICENSE`.
 - `github.com/anacrolix/go-libutp` vendors the libutp C++ library (MIT,
   Copyright (c) 2010-2013 BitTorrent, Inc.), compiled into the binary via cgo;
-  the module `LICENSE` covers it.
+  the module `LICENSE` covers it. `github.com/anacrolix/go-utp` selects between
+  that library and its `purego` Go port of the same sources, under the same MIT
+  license text.
 - `github.com/go-llsqlite/crawshaw` bundles the SQLite amalgamation
   (`c/sqlite3.c`); SQLite is in the public domain ("blessing"). The module's
   ISC license covers the Go code.
-- The seven `golang.org/x/*` modules also ship an upstream `PATENTS`
+- The eight `golang.org/x/*` modules also ship an upstream `PATENTS`
   additional-IP-rights grant file, preserved next to each module's `LICENSE`.
 
 ### rapidyenc bundled C library
@@ -200,9 +208,8 @@ Texts preserved in
 The following modules appear in `backend/go.mod`/`go.sum` but provide no package
 to the `./cmd/constellarr` build on linux (they are module-graph requirements,
 for example alternative storage backends); they are not redistributed in the
-binary: `github.com/anacrolix/utp`, `github.com/bits-and-blooms/bitset`,
-`github.com/mattn/go-isatty`, `github.com/minio/sha256-simd`,
-`github.com/mschoch/smat`, and `zombiezen.com/go/sqlite`.
+binary: `github.com/mattn/go-isatty`, `github.com/minio/sha256-simd`,
+`github.com/ncruces/go-strftime`, and `zombiezen.com/go/sqlite`.
 
 ## Frontend — npm packages in the production build
 
