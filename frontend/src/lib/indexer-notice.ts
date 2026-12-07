@@ -1,6 +1,8 @@
 // The indexer notice's rules, kept apart from api.ts so they run under node --test.
 
-export type IndexerFailure = { indexer: string; error: string; until?: string }
+import type { DownloadsIndexerFailure } from '@api/types'
+
+export type IndexerFailure = DownloadsIndexerFailure
 
 // Search responses carry URL-encoded JSON lists; null means the header is absent or malformed, which only loses the notice.
 export function headerList<T>(header: string | null): T[] | null {

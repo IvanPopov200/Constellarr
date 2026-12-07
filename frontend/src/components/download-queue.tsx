@@ -85,7 +85,7 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
             ? [`${percent}%`, job.pauseReason === 'manual' && 'by you']
             : active
               ? [`added ${formatAge(job.createdAt)}`]
-              : [formatAge(job.updatedAt), job.replaced && 'a newer download replaced it', job.files.length > 0 && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
+              : [formatAge(job.updatedAt), job.replaced && 'a newer download replaced it', !!job.files?.length && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
 
   const link = job.link
   return (
@@ -167,7 +167,7 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
             </p>
             <CopyButton value={job.title} label="Copy name" showLabel />
           </div>
-          {job.files.length > 0 && (
+          {!!job.files?.length && (
             <ul className="space-y-1">
               {job.files.map((file) => (
                 <li key={`${file.url}-${file.name}`}>

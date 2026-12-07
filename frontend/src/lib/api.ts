@@ -1,65 +1,32 @@
 import { dismiss, toast } from '@/components/ui/toast'
 import { carryFailures, headerList, type IndexerFailure } from '@/lib/indexer-notice'
+import type * as Types from '@api/types'
 
 const basePath = '/api/v1'
 
-export type IndexerSource = { name: string; configured: boolean }
-
-export type UsenetSource = {
-  name: string
-  configured: boolean
-  host: string
-  port: number
-  connections: number
-}
-
-export type Sources = { indexer: IndexerSource; usenet: UsenetSource }
-
-export type SourceTestResult = { ok: boolean; error?: string }
-
-export type SourceTest = { indexer: SourceTestResult; usenet: SourceTestResult }
-
-export type IndexerStatus = { state: 'healthy' | 'rate-limited' | 'failing'; until?: string; error?: string }
-
-// List order is priority. Secrets are write-only: a blank one keeps the saved value of the same id.
-export type IndexerSettings = {
-  id: string
-  name: string
-  url: string
-  apiKeyConfigured: boolean
-  enabled: boolean
-  categories: number[]
-  status: IndexerStatus
-}
-
-export type ServerSettings = {
-  id: string
-  name: string
-  host: string
-  port: number
-  tls: boolean
-  username: string
-  passwordConfigured: boolean
-  connections: number
-  backup: boolean
-  enabled: boolean
-}
-
-export type Settings = { indexers: IndexerSettings[]; servers: ServerSettings[]; storage: { directory: string }; revision: string }
-
-export type IndexerInput = Omit<IndexerSettings, 'apiKeyConfigured' | 'status'> & { apiKey: string }
-
-export type ServerInput = Omit<ServerSettings, 'passwordConfigured'> & { password: string }
-
+export type Sources = { indexer: Types.ApiSource; usenet: Types.ApiSource }
+export type SourceTestResult = Types.ApiTestResult
+// Each result is present only for the sources that were tested.
+export type SourceTest = { indexer?: SourceTestResult; usenet?: SourceTestResult }
+export type IndexerStatus = Types.DownloadsIndexerStatus
+export type IndexerSettings = Types.ApiIndexerView
+export type ServerSettings = Types.ApiServerView
+export type Settings = Types.ApiSettingsResponse
+// Inputs use the stored shapes. List order is priority. Secrets are write-only: a blank one keeps the saved value of the same id.
+export type IndexerInput = Types.DownloadsIndexer
+export type ServerInput = Types.UsenetServer
 // revision is the one loaded; a save from an older copy is refused instead of dropping entries saved elsewhere.
 export type SettingsUpdate = { indexers: IndexerInput[]; servers: ServerInput[]; revision: string }
-
-export type Release = {
-  id: string; title: string; size: number; published: string
-  protocol?: 'usenet' | 'torrent'
-  source?: string
-  seeders?: number
-}
+export type Release = Types.IndexerRelease
+export type OutputFile = Types.DownloadsOutputFile
+export type Job = Types.DownloadsJob & { status: JobStatus; link?: JobLink }
+export type JobLink = Types.DownloadsLink & { mediaType: 'movie' | 'tv' | 'music' }
+export type DownloadLimit = Types.TransferpolicyLimit
+export type DownloadWindow = Types.TransferpolicyWindow
+export type DownloadPolicyConfig = Types.TransferpolicyConfig
+export type DownloadPolicySnapshot = Types.TransferpolicySnapshot
+export type DownloadStorageSettings = Types.DownloadsStorageSettings
+export type DownloadStorage = Types.DownloadsStorage
 
 export type JobStatus =
   | 'queued'
@@ -72,97 +39,12 @@ export type JobStatus =
   | 'failed'
   | 'cancelled'
 
-export type OutputFile = { name: string; size: number; url: string }
-
-export type Job = {
-  id: string
-  protocol: 'usenet' | 'torrent'
-  releaseId: string
-  title: string
-  status: JobStatus
-  pauseReason?: 'manual' | null
-  bytesDone: number
-  bytesTotal: number
-  segmentsDone: number
-  segmentsTotal: number
-  missingSegments: number
-  // Recent network speed while downloading, measured where the speed cap applies; zero otherwise.
-  bytesPerSecond: number
-  createdAt: string
-  updatedAt: string
-  finishedAt?: string
-  error?: string
-  files: OutputFile[]
-  // The movie, episodes or album the job was grabbed for; absent for a release added by hand.
-  link?: JobLink
-  // A failure whose title was grabbed again later; the newer download speaks for it.
-  replaced?: boolean
-}
-
-export type JobLink = {
-  mediaType: 'movie' | 'tv' | 'music'
-  libraryId: string
-  title: string
-  artist?: string
-  year?: number
-  poster?: string
-  episodes?: { season: number; episode: number }[]
-  // Pending until the library has taken the finished files; failed once it cannot, including a failed or cancelled grab.
-  import: 'pending' | 'imported' | 'failed'
-}
-
 // Every unfinished job comes back on each call; finished history arrives a page at a time, latest finished first, before the `before` job.
 export const downloadPage = 50
 
 export type DownloadLimitMode = 'unlimited' | 'kbps' | 'percent'
 
-export type DownloadLimit = { mode: DownloadLimitMode; value: number }
-
 export type DownloadWindowAction = 'full' | 'limited' | 'paused'
-
-export type DownloadWindow = {
-  id: string
-  name: string
-  days: number[]
-  start: string
-  end: string
-  action: DownloadWindowAction
-  limit: DownloadLimit
-}
-
-export type DownloadPolicyConfig = {
-  paused: boolean
-  timezone: string
-  connectionMbps: number
-  limit: DownloadLimit
-  scheduleEnabled: boolean
-  outsideSchedule: 'normal' | 'paused'
-  windows: DownloadWindow[]
-}
-
-export type DownloadPolicyEffective = {
-  paused: boolean
-  reason: string
-  limitBytesPerSecond: number
-  nextChange?: string
-  // Set while downloads wait for disk space; reason then reads like "3.1 GB free, needs 8.4 GB".
-  held?: boolean
-}
-
-export type DownloadPolicySnapshot = {
-  config: DownloadPolicyConfig
-  effective: DownloadPolicyEffective
-}
-
-export type DownloadStorageSettings = { retentionHours: number; reserveBytes: number }
-
-export type DownloadStorage = DownloadStorageSettings & {
-  directory: string
-  freeBytes: number
-  totalBytes: number
-  usedBytes: number
-  hold?: string
-}
 
 // Every 403 carries a code, such as session_required or permission_denied with the missing permission.
 export type ErrorBody = { error?: unknown; code?: unknown; permission?: unknown }
@@ -295,10 +177,11 @@ export const api = {
   getSettings: (signal?: AbortSignal) => request<Settings>('/settings', { signal }),
   saveSettings: (body: SettingsUpdate) => request<Settings>('/settings', { method: 'PUT', body }),
   getSources: (signal?: AbortSignal) => request<Sources>('/sources', { signal }),
-  testSources: () => request<SourceTest>('/sources/test', { method: 'POST' }),
+  // Without a body every source is tested, so both results are present.
+  testSources: () => request<Required<SourceTest>>('/sources/test', { method: 'POST' }),
   // Tests unsaved values; blank secrets fall back to the saved source with the same id.
-  testIndexer: (indexer: IndexerInput) => request<Partial<SourceTest>>('/sources/test', { method: 'POST', body: { indexer } }),
-  testServer: (server: ServerInput) => request<Partial<SourceTest>>('/sources/test', { method: 'POST', body: { server } }),
+  testIndexer: (indexer: IndexerInput) => request<SourceTest>('/sources/test', { method: 'POST', body: { indexer } }),
+  testServer: (server: ServerInput) => request<SourceTest>('/sources/test', { method: 'POST', body: { server } }),
   searchReleases: (query: string, signal?: AbortSignal) =>
     request<Release[]>(`/releases?q=${encodeURIComponent(query)}`, { signal }),
   listDownloads: (signal?: AbortSignal, before?: string) =>

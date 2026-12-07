@@ -22,13 +22,13 @@ import (
 
 const module = "github.com/IvanPopov200/Constellarr/backend/internal/"
 
-// responses names the bodies each package's handlers write, and read back whole; every type they reference is generated too.
+// responses names the bodies handlers write, or read whole, such as a saved configuration; every type they reference is generated too.
 var responses = map[string][]string{
 	"api":            {"folderListing", "healthResponse", "onboarding", "settingsResponse", "source", "testResult"},
 	"auth":           {"AuditEntry", "JellyfinStatus", "Role", "Token", "User", "deviceAccess", "pairing", "playbackSession"},
 	"discovery":      {"AcceptResult", "AddOptions", "CalendarView", "Comment", "Detail", "Discover", "Explore", "ExploreRow", "ExploreSearch", "List", "MusicItem", "MusicRelease", "Recommendation", "RecommendationList", "Request", "TitleView"},
 	"discovery/ai":   {"Config", "TestResult"},
-	"downloads":      {"IndexerFailure", "Job", "Storage", "StorageSettings"},
+	"downloads":      {"Indexer", "IndexerFailure", "Job", "Storage", "StorageSettings"},
 	"events":         {"TorrentFigures", "Transfer"},
 	"indexer":        {"Release"},
 	"migration":      {"ActiveView", "ApplyInput", "ApplyResult", "FinishResult", "PathCheck", "PlanView", "StatusView", "connectionTest"},
@@ -40,12 +40,12 @@ var responses = map[string][]string{
 	"torrents":       {"Detail", "Health", "Job", "SearchResponse", "Settings", "Source", "SourceTest", "loginField", "privateEntry", "publicCatalog"},
 	"transferpolicy": {"Config", "Snapshot"},
 	"tv":             {"CalendarEntry", "Candidate", "Config", "Episode", "History", "Release", "Series"},
+	"usenet":         {"Server"},
 }
 
-// requests names the bodies handlers only read; encoding/json leaves an absent field at its zero value, so every field is optional.
+// requests names the bodies handlers only read and treat an absent field as not given, so every field is optional.
 var requests = map[string][]string{
 	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "ExploreInput", "MusicAddInput", "RecommendationInput", "RejectInput"},
-	"downloads":  {"Indexer"},
 	"migration":  {"Connection"},
 	"movies":     {"AddInput", "BulkInput", "ImportInput", "UpdateInput", "WatchlistInput"},
 	"music":      {"AddAlbumInput", "AddArtistInput", "AlbumMonitorInput", "ImportInput", "MonitorInput"},
@@ -53,7 +53,6 @@ var requests = map[string][]string{
 	"subtitles":  {"DownloadRequest", "ExtractRequest", "SyncRequest", "TranslateRequest"},
 	"torrents":   {"SettingsUpdate", "sourceBody"},
 	"tv":         {"AddInput", "BulkInput", "GrabInput", "ImportInput", "MonitorInput", "Target"},
-	"usenet":     {"Server"},
 }
 
 func main() {

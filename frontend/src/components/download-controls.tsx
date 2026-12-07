@@ -67,6 +67,10 @@ const everyDay = [0, 1, 2, 3, 4, 5, 6]
 const unlimited: DownloadLimit = { mode: 'unlimited', value: 0 }
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/
 
+// The editor's copy always holds lists; cloneConfig fills in any the server sent as null.
+type Window = Omit<DownloadWindow, 'days'> & { days: number[] }
+type Draft = Omit<DownloadPolicyConfig, 'windows'> & { windows: Window[] }
+
 type LimitFields = { speedMib: number | null; percent: number | null }
 type EditorFields = { mbps: number | null; limit: LimitFields; windows: Record<string, LimitFields> }
 type WindowIssues = { days?: string; start?: string; end?: string; speed?: string }
@@ -83,20 +87,20 @@ const deviceTimezone = (() => {
   }
 })()
 
-const presets: { label: string; outside: 'normal' | 'paused'; window: Omit<DownloadWindow, 'id'> }[] = [
+const presets: { label: string; outside: 'normal' | 'paused'; window: Omit<Window, 'id'> }[] = [
   { label: 'Full speed overnight, paused by day', outside: 'paused', window: { name: 'Overnight', days: everyDay, start: '22:00', end: '07:00', action: 'full', limit: unlimited } },
   { label: 'Pause overnight', outside: 'normal', window: { name: 'Quiet hours', days: everyDay, start: '23:00', end: '07:00', action: 'paused', limit: unlimited } },
   { label: 'Limit during work hours', outside: 'normal', window: { name: 'Work hours', days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00', action: 'limited', limit: { mode: 'kbps', value: mibPerSecondToKib(2) } } },
 ]
 
 // A new window fills the time after the last one, so adding it never starts as an exact overlap.
-function nextWindow(last?: DownloadWindow): DownloadWindow {
+function nextWindow(last?: Window): Window {
   const timing = last ? { days: [...last.days], start: last.end, end: last.start } : { days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }
   return { id: newWindowId(), name: '', ...timing, action: 'paused', limit: unlimited }
 }
 
-function cloneConfig(config: DownloadPolicyConfig): DownloadPolicyConfig {
-  return { ...config, limit: { ...config.limit }, windows: config.windows.map((window) => ({ ...window, days: [...window.days], limit: { ...window.limit } })) }
+function cloneConfig(config: DownloadPolicyConfig): Draft {
+  return { ...config, limit: { ...config.limit }, windows: (config.windows ?? []).map((window) => ({ ...window, days: [...(window.days ?? [])], limit: { ...window.limit } })) }
 }
 
 function limitFields(limit: DownloadLimit): LimitFields {
@@ -110,17 +114,17 @@ function editorFields(config: DownloadPolicyConfig): EditorFields {
   return {
     mbps: config.connectionMbps > 0 ? config.connectionMbps : null,
     limit: limitFields(config.limit),
-    windows: Object.fromEntries(config.windows.map((window) => [window.id, limitFields(window.limit)])),
+    windows: Object.fromEntries((config.windows ?? []).map((window) => [window.id, limitFields(window.limit)])),
   }
 }
 
-function limitFrom(fields: LimitFields, mode: DownloadLimitMode): DownloadLimit {
+function limitFrom(fields: LimitFields, mode: string): DownloadLimit {
   if (mode === 'kbps') return { mode, value: mibPerSecondToKib(fields.speedMib ?? 0) }
   if (mode === 'percent') return { mode, value: Math.round(fields.percent ?? 0) }
   return unlimited
 }
 
-function configFrom(draft: DownloadPolicyConfig, fields: EditorFields): DownloadPolicyConfig {
+function configFrom(draft: Draft, fields: EditorFields): Draft {
   return {
     ...draft,
     timezone: draft.timezone.trim(),
@@ -137,11 +141,11 @@ function configFrom(draft: DownloadPolicyConfig, fields: EditorFields): Download
 
 const shareRange = (value: number) => value >= 1 && value <= 100
 
-function usesPercentage(config: DownloadPolicyConfig) {
+function usesPercentage(config: Draft) {
   return config.limit.mode === 'percent' || (config.scheduleEnabled && config.windows.some((window) => window.action === 'limited' && window.limit.mode === 'percent'))
 }
 
-function policyIssues(config: DownloadPolicyConfig): Issues {
+function policyIssues(config: Draft): Issues {
   const issues: Issues = { windows: {} }
   if (usesPercentage(config) && !(config.connectionMbps > 0)) issues.connection = 'Enter your connection speed.'
   if (config.limit.mode === 'percent' && !shareRange(config.limit.value)) issues.share = 'Enter 1 to 100.'
@@ -235,12 +239,12 @@ function DayToggles({ days, invalid, onChange }: { days: number[]; invalid: bool
 }
 
 type WindowRowProps = {
-  window: DownloadWindow
+  window: Window
   index: number
   entry: LimitFields
   mbps: number | null
   issues: WindowIssues | undefined
-  onChange: (patch: Partial<DownloadWindow>) => void
+  onChange: (patch: Partial<Window>) => void
   onFields: (patch: Partial<LimitFields>) => void
   onRemove: () => void
 }
@@ -323,7 +327,7 @@ function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: Download
   const shown: Issues = attempted ? issues : { windows: {} }
   const invalid = hasIssues(issues)
 
-  const change = (next: DownloadPolicyConfig) => {
+  const change = (next: Draft) => {
     setDraft(next)
     setDirty(true)
     setConfirmDiscard(false)
@@ -357,8 +361,8 @@ function PolicyEditor({ snapshot, canEdit, open, onClose }: { snapshot: Download
     }
   }
 
-  const updateWindow = (id: string, patch: Partial<DownloadWindow>) => change({ ...draft, windows: draft.windows.map((window) => (window.id === id ? { ...window, ...patch } : window)) })
-  const addWindows = (windows: DownloadWindow[], outsideSchedule = draft.outsideSchedule) => {
+  const updateWindow = (id: string, patch: Partial<Window>) => change({ ...draft, windows: draft.windows.map((window) => (window.id === id ? { ...window, ...patch } : window)) })
+  const addWindows = (windows: Window[], outsideSchedule = draft.outsideSchedule) => {
     editFields((current) => ({ ...current, windows: { ...current.windows, ...Object.fromEntries(windows.map((window) => [window.id, limitFields(window.limit)])) } }))
     change({ ...draft, timezone, outsideSchedule, windows: [...draft.windows, ...windows] })
   }

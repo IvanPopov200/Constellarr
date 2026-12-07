@@ -193,7 +193,7 @@ export type SettingsDocument = ReturnType<typeof useSettingsDocument>
 type Nullable<T, K extends keyof T> = Omit<T, K> & { [P in K]: number | null }
 
 // Drafts keep the saved-secret flags and a client key so rows added before saving stay distinct.
-export type IndexerDraft = IndexerInput & { key: string; apiKeyConfigured: boolean; status?: IndexerStatus }
+export type IndexerDraft = IndexerInput & { categories: number[]; key: string; apiKeyConfigured: boolean; status?: IndexerStatus }
 export type ServerDraft = ServerInput & { key: string; passwordConfigured: boolean }
 
 export const indexerInput = ({ id, name, url, apiKey, enabled, categories }: IndexerDraft): IndexerInput => ({ id, name, url, apiKey, enabled, categories })
@@ -204,8 +204,8 @@ export type SourcesDraft = { indexers: IndexerDraft[]; servers: ServerDraft[]; r
 export const sourcesSpec: ResourceSpec<Settings, SourcesDraft> = {
   load: signal => api.getSettings(signal),
   toDraft: settings => ({
-    indexers: settings.indexers.map(indexer => ({ ...indexer, key: indexer.id, apiKey: '' })),
-    servers: settings.servers.map(server => ({ ...server, key: server.id, password: '' })),
+    indexers: (settings.indexers ?? []).map(indexer => ({ ...indexer, categories: indexer.categories ?? [], key: indexer.id, apiKey: '' })),
+    servers: (settings.servers ?? []).map(server => ({ ...server, key: server.id, password: '' })),
     revision: settings.revision,
   }),
   save: ({ indexers, servers, revision }) => api.saveSettings({ indexers: indexers.map(indexerInput), servers: servers.map(serverInput), revision }),

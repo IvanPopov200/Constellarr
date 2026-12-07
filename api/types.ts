@@ -594,12 +594,12 @@ export type DownloadsEpisode = {
  * Indexer is one Newznab indexer; list order is search priority and APIKey is write-only in the API.
  */
 export type DownloadsIndexer = {
-    id?: string;
-    name?: string;
-    url?: string;
-    apiKey?: string;
-    enabled?: boolean;
-    categories?: number[] | null;
+    id: string;
+    name: string;
+    url: string;
+    apiKey: string;
+    enabled: boolean;
+    categories: number[] | null;
 };
 
 // From downloads/indexers.go
@@ -3009,15 +3009,15 @@ export type TvTarget = {
  * Server is one news server account. Backup accounts get no connections of their own and only serve articles the primaries lack.
  */
 export type UsenetServer = {
-    id?: string;
-    name?: string;
-    host?: string;
-    port?: number;
-    tls?: boolean;
-    username?: string;
-    password?: string;
-    connections?: number;
-    backup?: boolean;
-    enabled?: boolean;
+    id: string;
+    name: string;
+    host: string;
+    port: number;
+    tls: boolean;
+    username: string;
+    password: string;
+    connections: number;
+    backup: boolean;
+    enabled: boolean;
 };
 
