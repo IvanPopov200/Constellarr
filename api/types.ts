@@ -1798,7 +1798,7 @@ export type OperationsAlertEventRecord = {
     id: number;
     name: string;
     firing: boolean;
-    severity: string;
+    severity: "critical" | "info" | "warning";
     message?: string;
     value: number;
     at: string;
@@ -1808,7 +1808,7 @@ export type OperationsAlertEventRecord = {
 export type OperationsAlertRuleView = {
     name: string;
     enabled: boolean;
-    severity: string;
+    severity: "critical" | "info" | "warning";
     thresholds: OperationsThresholdView;
 };
 
@@ -1816,7 +1816,7 @@ export type OperationsAlertRuleView = {
 export type OperationsAlertStateView = {
     name: string;
     enabled: boolean;
-    severity: string;
+    severity: "critical" | "info" | "warning";
     thresholds: OperationsThresholdView;
     firing: boolean;
     value: number;
@@ -1832,21 +1832,21 @@ export type OperationsAlertsConfigInput = {
 
 // From operations/api.go
 export type OperationsAlertsConfigInputRules = {
-    name: string;
-    enabled: boolean;
-    severity: string;
-    thresholds: OperationsThresholdView;
+    name?: string;
+    enabled?: boolean;
+    severity?: "critical" | "info" | "warning";
+    thresholds?: OperationsThresholdView;
 };
 
 // From operations/api.go
 export type OperationsAlertsConfigInputWebhook = {
-    enabled: boolean | null;
-    url: string | null;
-    headerName: string | null;
-    secret: string | null;
-    timeoutSeconds: number | null;
-    minimumIntervalSeconds: number | null;
-    notifyRecovery: boolean | null;
+    enabled?: boolean | null;
+    url?: string | null;
+    headerName?: string | null;
+    secret?: string | null;
+    timeoutSeconds?: number | null;
+    minimumIntervalSeconds?: number | null;
+    notifyRecovery?: boolean | null;
 };
 
 // From operations/api.go
@@ -1918,7 +1918,7 @@ export type OperationsEventRecord = {
     id: number;
     at: string;
     kind: string;
-    severity: string;
+    severity: "critical" | "info" | "warning";
     source?: string;
     message?: string;
     ref?: string;

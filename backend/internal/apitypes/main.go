@@ -55,26 +55,34 @@ var requests = map[string][]string{
 	"tv":         {"AddInput", "BulkInput", "GrabInput", "ImportInput", "MonitorInput"},
 }
 
+// requestParts names the structs declared inside request bodies, which are optional throughout too.
+var requestParts []string
+
 // constants narrows string fields to the string constants their package declares under the given name prefixes.
 var constants = map[string][]string{
-	"DiscoveryCalendarEntry.mediaType":     {"discovery.Media"},
-	"DiscoveryCalendarSource.mediaType":    {"discovery.Media"},
-	"DiscoveryCandidate.mediaType":         {"discovery.Media"},
-	"DiscoveryCreateInput.mediaType":       {"discovery.Media"},
-	"DiscoveryDiscover.types":              {"discovery.Media"},
-	"DiscoveryDiscoverResult.mediaType":    {"discovery.Media"},
-	"DiscoveryExploreCard.mediaType":       {"discovery.MediaMovie", "discovery.MediaTV"},
-	"DiscoveryExploreCard.requestStatus":   {"discovery.Status"},
-	"DiscoveryExploreInput.mediaType":      {"discovery.MediaMovie", "discovery.MediaTV"},
-	"DiscoveryList.types":                  {"discovery.Media"},
-	"DiscoveryRecommendationList.types":    {"discovery.Media"},
-	"DiscoveryRequest.mediaType":           {"discovery.Media"},
-	"DiscoveryRequest.status":              {"discovery.Status"},
-	"DownloadsJob.status":                  {"downloads.status", "media.stage"},
-	"DownloadsLink.mediaType":              {"discovery.Media"},
-	"TransferpolicyConfig.outsideSchedule": {"transferpolicy.Outside"},
-	"TransferpolicyLimit.mode":             {"transferpolicy.Mode"},
-	"TransferpolicyWindow.action":          {"transferpolicy.Action"},
+	"DiscoveryCalendarEntry.mediaType":          {"discovery.Media"},
+	"DiscoveryCalendarSource.mediaType":         {"discovery.Media"},
+	"DiscoveryCandidate.mediaType":              {"discovery.Media"},
+	"DiscoveryCreateInput.mediaType":            {"discovery.Media"},
+	"DiscoveryDiscover.types":                   {"discovery.Media"},
+	"DiscoveryDiscoverResult.mediaType":         {"discovery.Media"},
+	"DiscoveryExploreCard.mediaType":            {"discovery.MediaMovie", "discovery.MediaTV"},
+	"DiscoveryExploreCard.requestStatus":        {"discovery.Status"},
+	"DiscoveryExploreInput.mediaType":           {"discovery.MediaMovie", "discovery.MediaTV"},
+	"DiscoveryList.types":                       {"discovery.Media"},
+	"DiscoveryRecommendationList.types":         {"discovery.Media"},
+	"DiscoveryRequest.mediaType":                {"discovery.Media"},
+	"DiscoveryRequest.status":                   {"discovery.Status"},
+	"DownloadsJob.status":                       {"downloads.status", "media.stage"},
+	"DownloadsLink.mediaType":                   {"discovery.Media"},
+	"OperationsAlertEventRecord.severity":       {"operations.severity"},
+	"OperationsAlertRuleView.severity":          {"operations.severity"},
+	"OperationsAlertStateView.severity":         {"operations.severity"},
+	"OperationsAlertsConfigInputRules.severity": {"operations.severity"},
+	"OperationsEventRecord.severity":            {"operations.severity"},
+	"TransferpolicyConfig.outsideSchedule":      {"transferpolicy.Outside"},
+	"TransferpolicyLimit.mode":                  {"transferpolicy.Mode"},
+	"TransferpolicyWindow.action":               {"transferpolicy.Action"},
 }
 
 func main() {
@@ -137,7 +145,7 @@ func all() map[string][]string {
 // Anonymous structs inside roots become named types beside their root, which guts would otherwise leave as unknown.
 func includeRoots(parser *guts.GoParser) error {
 	contract := types.NewPackage("contract", "contract")
-	lifted := map[string]bool{}
+	lifted, request := map[string]bool{}, false
 	var lift func(name string, t types.Type, owner types.Object)
 	lift = func(name string, t types.Type, owner types.Object) {
 		switch t := t.(type) {
@@ -155,6 +163,9 @@ func includeRoots(parser *guts.GoParser) error {
 				contract.Scope().Insert(named)
 				id := bindings.Identifier{Name: name, Package: owner.Pkg(), Prefix: parser.Prefix[owner.Pkg().Path()]}
 				parser.IncludeCustomDeclaration(map[string]guts.TypeOverride{key: func() bindings.ExpressionType { return bindings.Reference(id) }})
+				if request {
+					requestParts = append(requestParts, id.Prefix+name)
+				}
 			}
 			for i := range t.NumFields() {
 				lift(name+exported(t.Field(i).Name()), t.Field(i).Type(), owner)
@@ -170,6 +181,7 @@ func includeRoots(parser *guts.GoParser) error {
 				return fmt.Errorf("root %s.%s does not exist", dir, name)
 			}
 			fields = append(fields, types.NewField(obj.Pos(), nil, fmt.Sprintf("F%d", len(fields)), obj.Type(), false))
+			request = slices.Contains(requests[dir], name)
 			if st, ok := obj.Type().Underlying().(*types.Struct); ok {
 				for i := range st.NumFields() {
 					lift(exported(name)+exported(st.Field(i).Name()), st.Field(i).Type(), obj)
@@ -215,18 +227,29 @@ func enums(parser *guts.GoParser) guts.MutationFunc {
 }
 
 func optionalRequests(ts *guts.Typescript) {
-	for dir, names := range requests {
-		for _, name := range names {
-			node, _ := ts.Node(prefix(dir) + name)
-			for _, field := range node.(*bindings.Interface).Fields {
-				field.QuestionToken = true
-			}
+	names := slices.Clone(requestParts)
+	for dir, roots := range requests {
+		for _, name := range roots {
+			names = append(names, prefix(dir)+name)
+		}
+	}
+	for _, name := range names {
+		node, _ := ts.Node(name)
+		for _, field := range node.(*bindings.Interface).Fields {
+			field.QuestionToken = true
 		}
 	}
 }
 
 func narrow(parser *guts.GoParser) guts.MutationFunc {
 	return func(ts *guts.Typescript) {
+		// Targets use exported names, which unexported views only get later.
+		structs := map[string]*bindings.Interface{}
+		ts.ForEach(func(_ string, node bindings.Node) {
+			if iface, ok := node.(*bindings.Interface); ok {
+				structs[iface.Name.Prefix+exported(iface.Name.Name)] = iface
+			}
+		})
 		for _, target := range slices.Sorted(maps.Keys(constants)) {
 			var values []bindings.ExpressionType
 			seen := map[string]bool{}
@@ -241,9 +264,11 @@ func narrow(parser *guts.GoParser) guts.MutationFunc {
 				}
 			}
 			typeName, fieldName, _ := strings.Cut(target, ".")
-			node, _ := ts.Node(typeName)
-			iface, _ := node.(*bindings.Interface)
-			field := slices.IndexFunc(iface.Fields, func(f *bindings.PropertySignature) bool { return f.Name == fieldName })
+			iface := structs[typeName]
+			field := -1
+			if iface != nil {
+				field = slices.IndexFunc(iface.Fields, func(f *bindings.PropertySignature) bool { return f.Name == fieldName })
+			}
 			if values == nil || field < 0 {
 				log.Fatalf("constants: %s matches no field or constants", target)
 			}

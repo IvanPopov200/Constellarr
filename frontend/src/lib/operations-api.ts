@@ -1,16 +1,9 @@
 import { ApiError, request, type RequestOptions } from '@/lib/api'
 import { unwrapList, type ListEnvelope } from '@/lib/operations-envelope'
+import type * as Types from '@api/types'
 
-export type AlertSeverity = 'info' | 'warning' | 'critical'
-
-export type AlertThresholds = {
-  minimumFreeBytes: number
-  minimumFreePercent: number
-  windowMinutes: number
-  threshold: number
-  stuckMinutes: number
-  failures: number
-}
+export type AlertSeverity = Types.OperationsAlertRuleView['severity']
+export type AlertThresholds = Types.OperationsThresholdView
 
 const gib = 1024 ** 3
 
@@ -58,151 +51,33 @@ export function ruleTitle(name: string) {
   return ruleCopy[name]?.title ?? name.replace(/_/g, ' ')
 }
 
-export type AlertRule = {
-  name: string
-  enabled: boolean
-  severity: AlertSeverity
-  thresholds: AlertThresholds
-  firing: boolean
-  value: number
-  message?: string
-  since?: string
-}
-
+export type AlertRule = Types.OperationsAlertStateView
 // Rules arrive without live state from the configuration endpoint.
-export type AlertRuleConfig = Omit<AlertRule, 'firing' | 'value' | 'message' | 'since'>
-
-export type WebhookSettings = {
-  enabled: boolean
-  url: string
-  headerName: string
-  secretConfigured: boolean
-  timeoutSeconds: number
-  minimumIntervalSeconds: number
-  notifyRecovery: boolean
-}
-
+export type AlertRuleConfig = Types.OperationsAlertRuleView
+export type WebhookSettings = Types.OperationsWebhookView
 export type WebhookUpdate = Omit<WebhookSettings, 'secretConfigured'> & { secret?: string }
-
 export type AlertsConfig = { rules: AlertRuleConfig[]; webhook: WebhookSettings }
+export type OperationEvent = Types.OperationsEventRecord
 
-export type OperationEvent = {
-  id: number
-  at: string
-  kind: string
-  severity: AlertSeverity
-  source?: string
-  message?: string
-  ref?: string
-}
-
+// The server writes these values as literals rather than named constants, so they are listed here.
 export type BackupOrigin = 'manual' | 'scheduled' | 'rollback' | 'imported'
-
-export type Backup = {
-  id: string
-  createdAt: string
-  origin: BackupOrigin
-  formatVersion: number
-  schemaVersion: number
-  bytes: number
-  databaseBytes: number
-  filesBytes: number
-  verified: boolean
-  serverVersion?: string
-  included: string[]
-  excluded: string[]
-  rollbackFor?: string
-  problem?: string
-}
-
-export type BackupConfig = { scheduleEnabled: boolean; intervalHours: number; retentionCount: number }
-
-export type RestorePlan = {
-  backup: Backup
-  liveRestoreEnabled: boolean
-  quiesceConfigured: boolean
-  checksumVerified: boolean
-  schemaCompatible: boolean
-  currentSchemaVersion: number
-  willCreateRollbackBackup: boolean
-  requiresRestart: boolean
-  autoRestart: boolean
-  warnings?: string[]
-}
-
-export type RestoreResult = {
-  backupId: string
-  rollbackBackupId?: string
-  restartRequired: boolean
-  autoRestart: boolean
-  durationSeconds: number
-  notes?: string[]
-}
-
 export type HealthState = 'healthy' | 'degraded' | 'failing'
-
-export type Connection = { kind: string; name: string; ok: boolean; message?: string; checkedAt: string; since: string }
-
-export type PathStorage = { label: string; path: string; freeBytes: number; totalBytes: number; usedPercent: number; known: boolean; low: boolean }
-
-export type OperationsStatus = {
-  health: { state: HealthState; reasons: string[] }
-  database: string
-  startedAt: string
-  storage: { freeBytes: number; totalBytes: number; usedPercent: number; known: boolean; downloadBytes: number; downloadHold?: string; paths: PathStorage[] | null }
-  downloads: { queued: number; active: number; paused: number; failed: number; bytesDone: number; bytesTotal: number }
-  torrents: { queued: number; active: number; seeding: number; paused: number; failed: number; bytesDone: number; bytesTotal: number }
-  library: { movies: number; series: number; episodes: number; artists: number; albums: number; tracks: number }
-  failures: { downloadFailures: number; importErrors: number; providerFailures: number }
-  // Every connection called since the server started, with its last result.
-  connections: Connection[] | null
-  alerts: { firing: number; total: number }
-  backups: { scheduleEnabled: boolean; intervalHours: number; retentionCount: number; count: number; lastCreatedAt?: string }
-  metricsPath: string
-}
-
-export type JobRun = { trigger: 'scheduled' | 'manual'; startedAt: string; durationMs: number; error?: string }
-
-// A background job with its newest runs first; intervalSeconds is 0 when it is not scheduled.
-export type Job = { name: string; title: string; detail: string; intervalSeconds: number; running: boolean; nextRunAt?: string; runs: JobRun[] }
-
-export type About = {
-  version: string
-  commit?: string
-  buildDate?: string
-  goVersion: string
-  os: string
-  arch: string
-  docker: boolean
-  startedAt: string
-  uptimeSeconds: number
-  databasePath: string
-  databaseBytes: number
-  sqliteVersion: string
-  schemaVersion: number
-  lastBackupAt?: string
-  dataDir: string
-  configDir: string
-}
-
 export type UpdateChannel = 'stable' | 'nightly'
-
-export type Release = { version: string; name: string; publishedAt: string; notes: string; url: string; prerelease: boolean; manualStep: boolean }
-
 // How this copy is updated: docker pulls published images, native uses release archives, source builds are updated by hand.
 export type Install = 'docker' | 'native' | 'source'
 
+export type Backup = Omit<Types.OperationsBackup, 'origin'> & { origin: BackupOrigin }
+export type BackupConfig = Types.OperationsBackupConfig
+export type RestorePlan = Omit<Types.OperationsRestorePlan, 'backup'> & { backup: Backup }
+export type RestoreResult = Types.OperationsRestoreResult
+export type OperationsStatus = Omit<Types.OperationsStatusView, 'health'> & { health: Omit<Types.OperationsHealthView, 'state'> & { state: HealthState } }
+export type JobRun = Types.OperationsJobRun
+// A background job with its newest runs first; intervalSeconds is 0 when it is not scheduled.
+export type Job = Types.OperationsJobView
+export type About = Types.OperationsAboutView
+export type Release = Types.OperationsRelease
 // message explains a failed check; the last good answer stays in latest. manualSteps lists releases being skipped over whose notes need an operator step.
-export type Updates = {
-  channel: UpdateChannel
-  currentVersion: string
-  install: Install
-  latest?: Release
-  updateAvailable: boolean
-  manualSteps?: Release[]
-  checkedAt?: string
-  message?: string
-}
+export type Updates = Omit<Types.OperationsUpdatesView, 'channel' | 'install'> & { channel: UpdateChannel; install: Install }
 
 // Fired with the new updateAvailable value whenever the Updates tab learns of a change.
 export const updatesChanged = 'constellarr:updates'
@@ -265,7 +140,7 @@ export const operationsApi = {
     request<Updates>('/operations/updates/config', { method: 'PUT', body: { channel }, signal: withTimeout(undefined, readTimeout) }),
   alertsConfig: (signal?: AbortSignal) =>
     request<AlertsConfig>('/operations/alerts/config', { signal: withTimeout(signal, readTimeout) }),
-  saveAlertsConfig: (body: { rules: AlertRuleConfig[]; webhook: WebhookUpdate }) =>
+  saveAlertsConfig: (body: Types.OperationsAlertsConfigInput) =>
     request<AlertsConfig>('/operations/alerts/config', { method: 'PUT', body, signal: withTimeout(undefined, readTimeout) }),
   backups: (signal?: AbortSignal) =>
     requestList<Backup>('/operations/backups', 'backups', { signal: withTimeout(signal, readTimeout) }),

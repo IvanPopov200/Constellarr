@@ -82,7 +82,8 @@ export function JobsPanel() {
       {error && <ErrorNote onRetry={() => void load()}>{`Couldn't refresh jobs. ${error}`}</ErrorNote>}
       <ul className="divide-y divide-border border-y border-border">
         {jobs.map((job) => {
-          const [last] = job.runs
+          const runs = job.runs ?? []
+          const [last] = runs
           const tone = job.running ? 'info' : !last ? 'neutral' : last.error ? 'destructive' : 'success'
           const state = job.running ? 'Running' : !last ? 'Not run yet' : last.error ? 'Failed' : 'Succeeded'
           return (
@@ -112,10 +113,10 @@ export function JobsPanel() {
                   </Button>
                 )}
               </div>
-              {job.runs.length > 1 && (
-                <Disclosure title={`Last ${job.runs.length} runs`} className="mt-3 border-t-0 [&>summary]:py-1">
+              {runs.length > 1 && (
+                <Disclosure title={`Last ${runs.length} runs`} className="mt-3 border-t-0 [&>summary]:py-1">
                   <ol className="space-y-1.5 text-xs text-muted-foreground">
-                    {job.runs.map((run) => (
+                    {runs.map((run) => (
                       <li key={run.startedAt} className="flex items-baseline gap-2">
                         <StatusDot tone={run.error ? 'destructive' : 'success'}><span className="sr-only">{run.error ? 'Failed' : 'Succeeded'}</span></StatusDot>
                         <span className="min-w-0 break-words">

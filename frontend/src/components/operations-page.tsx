@@ -207,6 +207,7 @@ function StatusPanel({ snapshot: { events, errors }, status, onRetry }: { snapsh
   const [expanded, setExpanded] = useState(false)
   const { health, storage, downloads, torrents, backups, library, failures } = status
   const connections = status.connections ?? []
+  const reasons = health.reasons ?? []
   const transfersFailed = downloads.failed + torrents.failed
   const transfersPaused = downloads.paused + torrents.paused
   const recentErrors = (events ?? []).filter((event) => event.severity !== 'info')
@@ -214,9 +215,9 @@ function StatusPanel({ snapshot: { events, errors }, status, onRetry }: { snapsh
 
   return (
     <>
-      {health.reasons.length > 0 && (
+      {reasons.length > 0 && (
         <List aria-label="Health issues">
-          {health.reasons.map((reason) => (
+          {reasons.map((reason) => (
             <ListRow key={reason} wrap title={<StatusDot tone={healthTones[health.state]} className="gap-2 text-[13.5px]">{reason}</StatusDot>} />
           ))}
         </List>

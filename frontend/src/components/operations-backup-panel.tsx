@@ -416,8 +416,8 @@ function RestoreDialog({ backup, onClose, onRestored }: { backup: Backup; onClos
           </ul>
           {(plan.warnings ?? []).length > 0 && <Callout tone="warning">{plan.warnings?.map((warning) => <p key={warning}>{warning}</p>)}</Callout>}
           <Disclosure title="What this backup contains" className="text-[13px]">
-            <p className="text-muted-foreground">{plan.backup.included.join(', ')}.</p>
-            {plan.backup.excluded.length > 0 && <p className="mt-1.5 text-faint-foreground">Not included: {plan.backup.excluded.join(', ')}.</p>}
+            <p className="text-muted-foreground">{plan.backup.included?.join(', ')}.</p>
+            {!!plan.backup.excluded?.length && <p className="mt-1.5 text-faint-foreground">Not included: {plan.backup.excluded.join(', ')}.</p>}
           </Disclosure>
           {!blocked && (
             <Field label={<>Type <span className="font-mono text-foreground">restore</span> to confirm</>} htmlFor="restore-confirm">
