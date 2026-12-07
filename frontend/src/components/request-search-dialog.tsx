@@ -115,7 +115,16 @@ export function RequestSearchDialog({ types, onClose }: { types: MediaType[]; on
             <ul aria-busy={searching} className={cn('grid grid-cols-3 gap-x-3 gap-y-5 transition-opacity duration-200 sm:grid-cols-4', searching && 'opacity-50')}>
               {results.map((result) => (
                 <li key={result.providerId}>
-                  <button type="button" onClick={() => setSelected(result)} className="group/result block w-full rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover">
+                  <button
+                    type="button"
+                    // Results stay inert until they answer the text in the box, so a stale match is never requested.
+                    disabled={searching || term !== query.trim()}
+                    onClick={() => {
+                      setSelected(result)
+                      setMessage('')
+                      setSubmitError('')
+                    }}
+                    className="group/result block w-full rounded-lg text-left outline-none disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover">
                     <Poster src={result.poster} title={result.title} kind={mediaType} width={160} className={cn('w-full rounded-lg ring-1 ring-foreground/[0.06] transition-transform duration-200 ease-out group-hover/result:scale-[1.03] motion-reduce:transform-none', square ? 'aspect-square' : 'aspect-[2/3]')} />
                     <span className="mt-2 line-clamp-2 block text-[13px] leading-snug font-medium">{result.title}</span>
                     {result.year > 0 && <span className="figures block text-xs text-muted-foreground">{result.year}</span>}
