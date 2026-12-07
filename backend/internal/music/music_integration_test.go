@@ -512,6 +512,29 @@ func TestMusicAutomaticAlbumSearch(t *testing.T) {
 	}
 }
 
+// A search held at the indexer while another request queues the album answers with a conflict, not a no-match reason.
+func TestMusicAutomaticAlbumSearchThatLosesARaceAnswersConflict(t *testing.T) {
+	gate := newSearchGate()
+	env := newEnv(t, []fakeRelease{{ID: "rel-flac-1", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20}}, "Muse", "Absolution", gate)
+	env.libraryConfig(t)
+	album := env.addAlbum(t, "Muse", "Absolution", true)
+	gate.arm()
+	held := make(chan error, 1)
+	go func() {
+		_, err := env.service.SearchAutomatic(context.Background(), album.ID)
+		held <- err
+	}()
+	<-gate.entered
+	gate.armed.Store(false)
+	if result, err := env.service.SearchAutomatic(context.Background(), album.ID); err != nil || result.Job == nil {
+		t.Fatalf("second automatic search = %+v, %v; want it to queue the album", result, err)
+	}
+	gate.letGo()
+	if err := <-held; !errors.Is(err, music.ErrConflict) {
+		t.Fatalf("held automatic search error = %v; want ErrConflict", err)
+	}
+}
+
 // TestMusicImportFailureStopsAfterBoundedRetries covers releases that must not retry forever.
 func TestMusicImportFailureStopsAfterBoundedRetries(t *testing.T) {
 	env := newEnv(t, []fakeRelease{{ID: "rel-flac-3", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20}}, "Muse", "Absolution")

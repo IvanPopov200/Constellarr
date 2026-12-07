@@ -7,9 +7,12 @@ import { Button } from "@/components/ui/button"
 import { CheckboxInput } from "@/components/ui/checkbox"
 import { Poster, thumbnailSrc } from "@/components/ui/poster"
 import { ProgressBar } from "@/components/ui/progress"
-import type { Status } from "@/components/ui/status"
+import type { Status, Tone } from "@/components/ui/status"
 
 type Kind = "movie" | "tv" | "music"
+
+// Posters badge the states that need attention, plus neutral states that opt in.
+const posterBadges: Partial<Record<Tone, "warning" | "info" | "destructive">> = { signal: "warning", info: "info", destructive: "destructive" }
 
 // Poster-first library tile shared by Movies, TV, and Music grids.
 function PosterCard({
@@ -48,8 +51,9 @@ function PosterCard({
   square?: boolean
   className?: string
 }) {
-  if (!badge && status && (status.tone === "signal" || status.tone === "info" || status.tone === "destructive")) {
-    badge = <Badge variant={status.tone === "signal" ? "warning" : status.tone}>{status.label}</Badge>
+  const variant = status && (posterBadges[status.tone] ?? (status.badge ? "neutral" : undefined))
+  if (!badge && status && variant) {
+    badge = <Badge variant={variant}>{status.label}</Badge>
   }
   return (
     <article className={cn("group/poster relative min-w-0", className)}>

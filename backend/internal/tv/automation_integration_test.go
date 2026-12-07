@@ -41,6 +41,8 @@ type tvFakeIndexer struct {
 	rssHold func()
 	// tvOnce serves tvFeed to the first targeted search only, as if the release vanished before the re-check.
 	tvOnce bool
+	// getDelay slows every NZB download, as a busy indexer does.
+	getDelay time.Duration
 }
 
 func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeIndexer {
@@ -76,6 +78,14 @@ func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeI
 			}
 			writeTVFeed(w, items)
 		case "get":
+			fake.mu.Lock()
+			delay := fake.getDelay
+			fake.mu.Unlock()
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
 			w.Header().Set("Content-Type", "application/x-nzb")
 			fmt.Fprint(w, `<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="[1/1] - &quot;episode.mkv&quot; yEnc (1/1)" date="1136214245" poster="poster &lt;poster@example.com&gt;"><groups><group>alt.binaries.test</group></groups><segments><segment bytes="1024" number="1">synthetic-part@example.com</segment></segments></file></nzb>`)
 		default:
@@ -601,5 +611,51 @@ func TestTVAutoSearchGrabsEpisodesAndSeasonsOrExplains(t *testing.T) {
 	}
 	if result, err := search(tv.Target{Season: 2, Episode: 2}); err != nil || result.Grabbed != 0 || !strings.HasPrefix(result.Reason, "No release qualifies among the 2 found; the best was rejected: ") {
 		t.Fatalf("auto search without a matching release = %+v, err %v; want the best rejection", result, err)
+	}
+	for _, target := range []tv.Target{{Season: 4}, {Season: 1, Episode: 9}} {
+		if _, err := search(target); !errors.Is(err, tv.ErrNotFound) {
+			t.Fatalf("auto search of %+v outside the catalog: err %v; want not found", target, err)
+		}
+	}
+	// A cancelled download waits for an explicit grab, and this search is one.
+	acquisitions, err := env.service.Store.Acquisitions(ctx)
+	if err != nil {
+		t.Fatalf("Acquisitions: %v", err)
+	}
+	for _, acquisition := range acquisitions {
+		if acquisition.ReleaseID == "s02e01" {
+			if _, err := env.manager.Cancel(ctx, acquisition.JobID); err != nil {
+				t.Fatalf("Cancel: %v", err)
+			}
+		}
+	}
+	if result, err := search(tv.Target{Season: 2, Episode: 1}); err != nil || result.Grabbed != 1 {
+		t.Fatalf("auto search after cancelling the episode's download = %+v, err %v; want it grabbed again", result, err)
+	}
+}
+
+func TestTVAutoSearchAnswersWithTheGrabsQueuedBeforeItsDeadline(t *testing.T) {
+	ctx := context.Background()
+	feed := []tvReleaseFixture{
+		{title: "Big Buck Series 2012 S01E01 1080p WEB-DL-GRP", guid: "s01e01", size: 2 << 30, season: 1, episode: 1, imdb: "tt1111111"},
+		{title: "Big Buck Series 2012 S01E02 1080p WEB-DL-GRP", guid: "s01e02", size: 2 << 30, season: 1, episode: 2, imdb: "tt1111111"},
+	}
+	indexer := newTVFakeIndexer(t, feed, nil)
+	indexer.getDelay = 700 * time.Millisecond
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	env.addEpisode(t, series.ID, 1, 1)
+	env.addEpisode(t, series.ID, 1, 2)
+	// The first download fits in the time allowed; the second would run past it.
+	timeout := downloads.SearchAndGrabTimeout
+	downloads.SearchAndGrabTimeout = time.Second
+	t.Cleanup(func() { downloads.SearchAndGrabTimeout = timeout })
+	started := time.Now()
+	result, err := env.service.AutoSearch(ctx, series.ID, tv.Target{Season: 1})
+	if err != nil || result.Grabbed != 1 || len(result.Jobs) != 1 || !strings.Contains(result.Reason, "ran out of time; episodes still wanted: 1") || time.Since(started) > 2*time.Second {
+		t.Fatalf("auto search past its deadline = %+v, err %v after %v; want the first download reported with a reason", result, err, time.Since(started))
+	}
+	if acquisitions, err := env.service.Store.Acquisitions(ctx); err != nil || len(acquisitions) != 1 {
+		t.Fatalf("acquisitions = %+v, err %v; want only the reported download", acquisitions, err)
 	}
 }

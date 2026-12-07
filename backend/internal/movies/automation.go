@@ -115,6 +115,16 @@ func NothingGrabbed(considered int, best quality.Decision) AutoSearchResult {
 
 // AutoSearch searches for one movie now and grabs the release the background search would choose, even with automatic downloads off.
 func (s *Service) AutoSearch(ctx context.Context, id string) (AutoSearchResult, error) {
+	busy := func() error {
+		acquisitions, err := s.acquisitionsFor(ctx, id)
+		if err == nil && pendingAcquisition(acquisitions) != nil {
+			err = fmt.Errorf("%w: a download for this movie is already in progress", ErrConflict)
+		}
+		return err
+	}
+	if err := busy(); err != nil {
+		return AutoSearchResult{}, err
+	}
 	movie, err := s.Store.Get(ctx, id)
 	if err != nil {
 		return AutoSearchResult{}, err
@@ -127,28 +137,27 @@ func (s *Service) AutoSearch(ctx context.Context, id string) (AutoSearchResult, 
 	if err != nil {
 		return AutoSearchResult{}, err
 	}
-	acquisitions, err := s.acquisitionsFor(ctx, id)
-	if err != nil {
-		return AutoSearchResult{}, err
-	}
-	if pendingAcquisition(acquisitions) != nil {
-		return AutoSearchResult{}, fmt.Errorf("%w: a download for this movie is already in progress", ErrConflict)
-	}
 	if current := bestCurrent(profile, presentFiles(cfg, movie.Files)); current != nil && (!profile.Upgrade || quality.Satisfied(profile, *current)) {
 		return AutoSearchResult{Jobs: []downloads.Job{}, Reason: "The current file already meets the quality profile."}, nil
 	}
-	releases, err := s.Search(ctx, id)
+	work, cancel := context.WithTimeout(ctx, downloads.SearchAndGrabTimeout)
+	defer cancel()
+	releases, err := s.Search(work, id)
 	if err != nil {
 		return AutoSearchResult{}, err
 	}
 	for _, release := range releases {
 		if release.Decision.Allowed {
-			job, err := s.grab(ctx, id, release.ID, false, false, &release.Release)
+			job, err := s.grab(work, id, release.ID, false, false, &release.Release)
 			if err != nil {
 				return AutoSearchResult{}, err
 			}
 			return AutoSearchResult{Grabbed: 1, Jobs: []downloads.Job{job}, Considered: len(releases)}, nil
 		}
+	}
+	// Another request may have queued a download while this one searched; its releases then read as already downloading.
+	if err := busy(); err != nil {
+		return AutoSearchResult{}, err
 	}
 	if len(releases) == 0 {
 		return NothingGrabbed(0, quality.Decision{}), nil

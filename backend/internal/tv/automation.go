@@ -116,19 +116,27 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 	if err != nil {
 		return movies.AutoSearchResult{}, err
 	}
-	acquisitions, err := s.tvSeriesAcquisitions(ctx, seriesID)
+	// Cancelled downloads wait for an explicit grab, which this search is.
+	activeNow := func() (map[string]bool, error) {
+		acquisitions, err := s.tvSeriesAcquisitions(ctx, seriesID)
+		return activeEpisodeIDs(slices.DeleteFunc(acquisitions, func(acquisition Acquisition) bool { return acquisition.Status == "cancelled" })), err
+	}
+	active, err := activeNow()
 	if err != nil {
 		return movies.AutoSearchResult{}, err
 	}
-	active := activeEpisodeIDs(acquisitions)
 	byID := make(map[string]Episode, len(episodes))
 	for _, episode := range episodes {
 		byID[episode.ID] = episode
 	}
-	wanted, busy := map[string]bool{}, false
+	inTarget, wanted, busy := 0, map[string]bool{}, false
 	for _, episode := range episodes {
+		if !tvTargetCovers(target, []string{episode.ID}, byID) {
+			continue
+		}
+		inTarget++
 		episode.Files = s.presentEpisodeFiles(cfg, episode.Files)
-		if !Needed(profile, episode) || !tvTargetCovers(target, []string{episode.ID}, byID) {
+		if !Needed(profile, episode) {
 			continue
 		}
 		if active[episode.ID] {
@@ -137,35 +145,37 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 			wanted[episode.ID] = true
 		}
 	}
-	if len(wanted) == 0 && busy {
-		return movies.AutoSearchResult{}, fmt.Errorf("%w: a download for these episodes is already in progress", ErrConflict)
-	}
-	if len(wanted) == 0 {
+	busyErr := fmt.Errorf("%w: a download for these episodes is already in progress", ErrConflict)
+	switch {
+	case inTarget == 0:
+		return movies.AutoSearchResult{}, fmt.Errorf("%w: the series has no episodes in this season or with this number", ErrNotFound)
+	case len(wanted) == 0 && busy:
+		return movies.AutoSearchResult{}, busyErr
+	case len(wanted) == 0:
 		return movies.AutoSearchResult{Jobs: []downloads.Job{}, Reason: "Nothing here needs a download: every monitored, aired episode already has a file that meets the quality profile."}, nil
 	}
-	releases, err := s.Search(ctx, seriesID, target)
+	work, cancel := context.WithTimeout(ctx, downloads.SearchAndGrabTimeout)
+	defer cancel()
+	releases, err := s.Search(work, seriesID, target)
 	if err != nil {
 		return movies.AutoSearchResult{}, err
 	}
 	result := movies.AutoSearchResult{Jobs: []downloads.Job{}, Considered: len(releases)}
-	var conflict error
+	var conflict, stopped error
 	for _, release := range releases {
-		if len(wanted) == 0 {
+		if len(wanted) == 0 || stopped != nil {
 			break
 		}
 		if !release.Decision.Allowed || !slices.ContainsFunc(release.EpisodeIDs, func(id string) bool { return wanted[id] }) {
 			continue
 		}
-		job, err := s.Grab(ctx, seriesID, GrabInput{Target: target, ReleaseID: release.ID, FromSearch: true, Found: &release.Release})
+		job, err := s.Grab(work, seriesID, GrabInput{Target: target, ReleaseID: release.ID, FromSearch: true, Found: &release.Release})
 		switch {
 		// A release overlapping one grabbed above, or a grab racing the background pass, leaves the episodes to another release.
 		case errors.Is(err, ErrConflict):
 			conflict = err
-		case err != nil && result.Grabbed > 0:
-			slog.Warn("TV grab failed", "series", seriesID, "release", release.ID, "error", err)
-			return result, nil
 		case err != nil:
-			return movies.AutoSearchResult{}, err
+			stopped = err
 		default:
 			result.Grabbed++
 			result.Jobs = append(result.Jobs, job)
@@ -174,9 +184,31 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 			}
 		}
 	}
-	switch {
-	case result.Grabbed > 0:
+	if result.Grabbed > 0 {
+		// The downloads already queued are reported even when the time ran out or a later grab failed.
+		if stopped != nil {
+			slog.Warn("TV automatic search stopped early", "series", seriesID, "error", stopped)
+			cause := "a download could not be queued"
+			if work.Err() != nil {
+				cause = "the search ran out of time"
+			}
+			result.Reason = fmt.Sprintf("The search stopped early because %s; episodes still wanted: %d. Search again for them.", cause, len(wanted))
+		}
 		return result, nil
+	}
+	if stopped != nil {
+		return movies.AutoSearchResult{}, stopped
+	}
+	// Another request may have queued a download while this one searched; its releases then read as already downloading.
+	if active, err = activeNow(); err != nil {
+		return movies.AutoSearchResult{}, err
+	}
+	for id := range wanted {
+		if active[id] {
+			conflict = busyErr
+		}
+	}
+	switch {
 	case conflict != nil:
 		return movies.AutoSearchResult{}, conflict
 	case len(releases) == 0:

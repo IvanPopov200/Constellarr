@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -255,6 +256,9 @@ func (s *Service) handleTitle(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, http.StatusOK, view, err)
 }
 
+// searchLookupBudget bounds the identity lookups one search may wait for; later searches read them from the cache.
+const searchLookupBudget = 5 * time.Second
+
 // ExploreSearch is a TMDB title search, marked with library and request state like Explore rows.
 type ExploreSearch struct {
 	Cards []ExploreCard `json:"cards"`
@@ -275,11 +279,20 @@ func (s *Service) Search(ctx context.Context, actor, mediaType, query string) (E
 		return ExploreSearch{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
 	}
 	cards := titleRow("search", "", titles, mediaType, 0).Cards
+	// Library and request state match by IMDb ID, so uncached results are looked up now, within a short budget.
+	lookups, cancel := context.WithTimeout(ctx, searchLookupBudget)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i := range cards {
+		wg.Go(func() {
+			if details, err := client.Lookup(lookups, cards[i].MediaType, cards[i].TMDBID); err == nil {
+				cards[i].IMDbID = details.IMDbID
+			}
+		})
+	}
+	wg.Wait()
 	mark := s.exploreState(ctx, actor)
 	for i := range cards {
-		if details, err := client.Offline().Lookup(ctx, cards[i].MediaType, cards[i].TMDBID); err == nil {
-			cards[i].IMDbID = details.IMDbID
-		}
 		mark(&cards[i])
 	}
 	return ExploreSearch{Cards: cards}, nil

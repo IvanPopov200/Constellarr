@@ -48,6 +48,9 @@ const (
 	persistTimeout    = 3 * time.Second
 )
 
+// SearchAndGrabTimeout bounds a request that searches and then grabs, so it answers within the server's 60-second write deadline.
+var SearchAndGrabTimeout = 45 * time.Second
+
 // coordinatorLock names the per-database lock that lets one manager at a time run the Usenet queue.
 const coordinatorLock = "downloads-coordinator"
 

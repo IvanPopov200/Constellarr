@@ -11,6 +11,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
 
 // serveTMDB answers like the metadata proxy from sanitized fixtures; only the Netflix discover rows have titles.
@@ -162,6 +163,28 @@ func TestExploreRowsStateAndOutages(t *testing.T) {
 	status, raw = env.call(t, http.MethodGet, "/api/v1/explore?region=GB", "", requester)
 	if status != http.StatusBadGateway || !strings.Contains(string(raw), "unavailable") {
 		t.Fatalf("GET explore without cache during outage: status %d, body %s; want 502 explaining the outage", status, raw)
+	}
+}
+
+func TestExploreSearchMarksLibraryAndRequestsOnTheFirstRequest(t *testing.T) {
+	fixture := newOMDbFixture(t)
+	serveTMDB(t, fixture)
+	env := newEnvironment(t, envOptions{metadata: fixture, withActor: true})
+	requester := callOptions{user: testUserA, perms: []string{discovery.PermissionLibraryRead, discovery.PermissionRequestsWrite}}
+	// Neither title has passed through Explore, so TMDB has never been asked about them.
+	movie, err := env.movies.Add(t.Context(), movies.AddInput{IMDbID: "tt0133093", Monitored: true})
+	if err != nil {
+		t.Fatalf("add movie: %v", err)
+	}
+	status, raw := env.call(t, http.MethodPost, "/api/v1/requests", `{"mediaType":"tv","providerId":"tt2234567","title":"Synthetic Series","year":2026}`, requester)
+	request := decode[discovery.Request](t, raw)
+	if status != http.StatusCreated {
+		t.Fatalf("request series: status %d, body %s", status, raw)
+	}
+	status, raw = env.call(t, http.MethodGet, "/api/v1/explore/search?q=matrix", "", requester)
+	found := decode[discovery.ExploreSearch](t, raw)
+	if status != http.StatusOK || len(found.Cards) != 2 || found.Cards[0].LibraryID != movie.ID || found.Cards[1].RequestID != request.ID {
+		t.Fatalf("first search: status %d, cards %+v; want the library movie and the requested series marked", status, found.Cards)
 	}
 }
 

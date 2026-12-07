@@ -44,6 +44,8 @@ type automationIndexer struct {
 	lastGet string
 	rss     string
 	search  map[string]string
+	// hold, when set, runs once before the next movie search answers so a test can overlap other work.
+	hold func()
 }
 
 func newAutomationIndexer(t *testing.T, rss string, search map[string]string) *automationIndexer {
@@ -54,6 +56,15 @@ func newAutomationIndexer(t *testing.T, rss string, search map[string]string) *a
 		if query.Get("apikey") != indexerAPIKey {
 			http.Error(w, "unexpected api key", http.StatusUnauthorized)
 			return
+		}
+		fixture.mu.Lock()
+		hold := fixture.hold
+		if query.Get("t") == "movie" {
+			fixture.hold = nil
+		}
+		fixture.mu.Unlock()
+		if hold != nil && query.Get("t") == "movie" {
+			hold()
 		}
 		fixture.mu.Lock()
 		defer fixture.mu.Unlock()
@@ -450,7 +461,8 @@ func TestMovieAutoSearchGrabsTheAutomationChoiceOrExplains(t *testing.T) {
 		automationItem("matrix-web-720", "The Matrix 1999 720p WEB-DL x264", "tt0133093", 800<<20),
 	)
 	gump := automationRSS(automationItem("gump-dvd", "Forrest Gump 1994 DVDRip x264", "tt0109830", 700<<20))
-	indexer := newAutomationIndexer(t, automationRSS(), map[string]string{"tt0133093": matrix, "tt0109830": gump})
+	pulp := automationRSS(automationItem("pulp-web-720", "Pulp Fiction 1994 720p WEB-DL x264", "tt0110912", 800<<20))
+	indexer := newAutomationIndexer(t, automationRSS(), map[string]string{"tt0133093": matrix, "tt0109830": gump, "tt0110912": pulp})
 	pool, _, _, handler := movieEnvironment(t, downloads.Config{IndexerURL: indexer.URL, APIKey: indexerAPIKey, Directory: t.TempDir()})
 	profile := automationProfile(t, handler, "Automation Web First", []string{"WEB-720p", "Bluray-1080p"}, "Bluray-1080p")
 	// Unmonitored movies do not download automatically, but a search by hand still grabs.
@@ -471,6 +483,18 @@ func TestMovieAutoSearchGrabsTheAutomationChoiceOrExplains(t *testing.T) {
 	}
 	if count := automationCount(t, pool, `SELECT count(*) FROM movie_acquisitions`); count != 1 || indexer.count("movie") != 1 {
 		t.Fatalf("acquisitions = %d after %d searches; want the active download left alone without searching", count, indexer.count("movie"))
+	}
+	// A search held at the indexer while another request queues the movie answers 409, not a no-match reason.
+	raced := addAutomationMovie(t, handler, "tt0110912", "Pulp Fiction", 1994, "1994-10-14", true, profile.ID)
+	indexer.mu.Lock()
+	indexer.hold = func() {
+		if status, raw := request(t, handler, http.MethodPost, "/api/v1/movies/"+raced.ID+"/search/auto", "", nil); status != http.StatusAccepted {
+			t.Errorf("overlapping auto search: status %d, body %s; want 202", status, raw)
+		}
+	}
+	indexer.mu.Unlock()
+	if status, raw := request(t, handler, http.MethodPost, "/api/v1/movies/"+raced.ID+"/search/auto", "", nil); status != http.StatusConflict {
+		t.Fatalf("auto search that lost the race: status %d, body %s; want 409", status, raw)
 	}
 	for id, want := range map[string]string{rejected.ID: "No release qualifies among the 1 found; the best was rejected: quality DVD is not in the profile.", empty.ID: "No releases were found."} {
 		status, raw := request(t, handler, http.MethodPost, "/api/v1/movies/"+id+"/search/auto", "", nil)

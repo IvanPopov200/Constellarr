@@ -275,25 +275,34 @@ func (r AutomaticResult) HTTPStatus() int {
 
 // SearchAutomatic searches once for one album and grabs the release the scheduled search would pick, even when it is unmonitored.
 func (s *Service) SearchAutomatic(ctx context.Context, albumID string) (AutomaticResult, error) {
-	acquisitions, err := s.Store.AcquisitionsFor(ctx, albumID)
-	if err != nil {
+	busy := func() error {
+		acquisitions, err := s.Store.AcquisitionsFor(ctx, albumID)
+		if err == nil && pendingAcquisition(acquisitions) != nil {
+			err = fmt.Errorf("%w: a download for this album is already in progress", ErrConflict)
+		}
+		return err
+	}
+	if err := busy(); err != nil {
 		return AutomaticResult{}, err
 	}
-	if pendingAcquisition(acquisitions) != nil {
-		return AutomaticResult{}, fmt.Errorf("%w: a download for this album is already in progress", ErrConflict)
-	}
-	releases, err := s.Search(ctx, albumID)
+	work, cancel := context.WithTimeout(ctx, downloads.SearchAndGrabTimeout)
+	defer cancel()
+	releases, err := s.Search(work, albumID)
 	if err != nil {
 		return AutomaticResult{}, err
 	}
 	for _, release := range releases {
 		if release.Decision.Allowed {
-			job, err := s.grab(ctx, albumID, release.ID, &release, false)
+			job, err := s.grab(work, albumID, release.ID, &release, false)
 			if err != nil {
 				return AutomaticResult{}, err
 			}
 			return AutomaticResult{Grabbed: &release, Job: &job, Considered: len(releases)}, nil
 		}
+	}
+	// Another request may have queued a download while this one searched; its releases then read as already downloading.
+	if err := busy(); err != nil {
+		return AutomaticResult{}, err
 	}
 	reason := "No releases were found."
 	if len(releases) > 0 {

@@ -162,7 +162,7 @@ export const seriesStates: Record<SeriesStateKey, Status> = {
   downloading: { label: 'Downloading', tone: 'signal', live: true },
   failed: { label: 'Failed', tone: 'destructive' },
   missing: { label: 'Missing', tone: 'signal' },
-  waiting: { label: 'Waiting for a release', tone: 'neutral' },
+  waiting: { label: 'Waiting for a release', tone: 'neutral', badge: true },
   upgrade: { label: 'Upgrade wanted', tone: 'info' },
   unmonitored: { label: 'Unmonitored', tone: 'faint' },
   empty: { label: 'No episodes', tone: 'faint' },

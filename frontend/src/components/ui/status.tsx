@@ -3,7 +3,8 @@ import { cn } from "cn"
 export type Tone = "neutral" | "faint" | "signal" | "info" | "success" | "destructive"
 
 // One state from the shared status vocabulary in docs/DESIGN.md.
-export type Status = { label: string; tone: Tone; live?: boolean }
+// badge shows a neutral state on posters, which otherwise badge only states that need attention.
+export type Status = { label: string; tone: Tone; live?: boolean; badge?: boolean }
 
 const toneText: Record<Tone, string> = {
   neutral: "text-muted-foreground",
