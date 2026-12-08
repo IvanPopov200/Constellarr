@@ -145,11 +145,12 @@ type indexerSecret struct {
 }
 
 type usenetSecret struct {
-	Host        string
-	Port        int
-	Username    string
-	Password    string
-	Connections int
+	Host           string
+	Port           int
+	Username       string
+	Password       string
+	PasswordMasked bool
+	Connections    int
 }
 
 type providerSecrets struct {

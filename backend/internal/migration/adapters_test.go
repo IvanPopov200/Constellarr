@@ -308,6 +308,59 @@ func TestDiscoverSABnzbdContract(t *testing.T) {
 	if strings.Contains(string(encoded), "sab-pass") || strings.Contains(string(encoded), "sab-user") {
 		t.Fatalf("the usenet plan leaks credentials: %s", encoded)
 	}
+	if len(out.Warnings) != 0 {
+		t.Fatalf("non-masked SABnzbd passwords should not warn: %+v", out.Warnings)
+	}
+}
+
+func TestDiscoverSABnzbdMaskedPassword(t *testing.T) {
+	for _, tc := range []struct {
+		password string
+		want     bool
+	}{
+		{"**********", true},
+		{"*", true},
+		{"  ***  ", true},
+		{"", false},
+		{"   ", false},
+		{"proof", false},
+		{"pa*ss", false},
+	} {
+		if got := isMaskedPassword(tc.password); got != tc.want {
+			t.Fatalf("isMaskedPassword(%q) = %t, want %t", tc.password, got, tc.want)
+		}
+	}
+
+	payload := `{"config":{"servers":[
+		{"name":"news.example.com","host":"news.example.com","port":563,"username":"sab-user","password":"**********","connections":8,"ssl":1,"enable":1,"priority":0},
+		{"name":"fill.example.com","host":"fill.example.com","port":563,"username":"fill-user","password":"**********","connections":4,"ssl":1,"enable":1,"priority":1},
+		{"name":"disabled.example.com","host":"disabled.example.com","port":119,"username":"off","password":"**********","connections":2,"ssl":0,"enable":0}]}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}))
+	t.Cleanup(server.Close)
+	service := testAdapterService(t, server)
+
+	out, secrets, err := service.discoverSABnzbd(context.Background(), Connection{App: AppSABnzbd, URL: server.URL, APIKey: "sab-key"})
+	if err != nil {
+		t.Fatalf("discoverSABnzbd: %v", err)
+	}
+	if len(out.UsenetSources) != 2 {
+		t.Fatalf("usenet sources = %+v", out.UsenetSources)
+	}
+	for _, src := range out.UsenetSources {
+		if len(src.Notes) == 0 || !strings.Contains(src.Notes[0], "disabled") {
+			t.Fatalf("masked server missing disabled note: %+v", src)
+		}
+		secret, ok := secrets.newsServer(src.Key)
+		if !ok || secret.Password != "" || !secret.PasswordMasked {
+			t.Fatalf("masked secret must be cleared and flagged: %+v", secret)
+		}
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Settings → Connections") {
+		t.Fatalf("expected one SABnzbd masked-password warning, got %+v", out.Warnings)
+	}
 }
 
 func TestDiscoverNZBGetContract(t *testing.T) {

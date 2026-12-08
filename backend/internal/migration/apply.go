@@ -1161,13 +1161,20 @@ func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, re
 	if !strings.EqualFold(secret.Host, planned.Host) || secret.Port != planned.Port {
 		return itemFailed, fmt.Sprintf("%s's news servers changed since the preview; preview again", planned.Source)
 	}
+	passwordHidden := planned.Source == AppSABnzbd && ((secret.Username != "" && secret.Password == "") || secret.PasswordMasked)
 	server := usenet.Server{
 		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: secret.Username,
-		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: true,
+		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: !passwordHidden,
 	}
 	added, err := s.downloads.AddServer(ctx, server)
 	if err != nil {
 		return itemFailed, err.Error()
+	}
+	if passwordHidden {
+		if !added {
+			return itemDone, fmt.Sprintf("SABnzbd news server %s was already configured; SABnzbd hides passwords so the saved password was kept", secret.Host)
+		}
+		return itemDone, fmt.Sprintf("SABnzbd news server %s added disabled — SABnzbd hides passwords in its API; enter the password and enable it in Settings → Connections", secret.Host)
 	}
 	if !added {
 		return itemDone, fmt.Sprintf("%s news server %s was already configured; its password was refreshed", planned.Source, secret.Host)

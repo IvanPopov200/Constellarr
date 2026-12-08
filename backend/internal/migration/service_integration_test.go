@@ -1449,6 +1449,73 @@ func TestMigrationReportsJellyfinCleartextCode(t *testing.T) {
 	assertNoSecrets(t, raw)
 }
 
+func TestSABnzbdMaskedPasswordMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := migrationSchema(t)
+	manager, err := downloads.New(ctx, pool, downloads.Config{
+		Directory: t.TempDir(),
+		Usenet: usenet.Config{Servers: []usenet.Server{{
+			ID: "existing", Name: "Existing", Host: "existing.example.com", Port: 563, TLS: true,
+			Username: "existing-user", Password: "real-saved-password", Connections: 10, Enabled: true,
+		}}},
+	})
+	if err != nil {
+		t.Fatalf("downloads.New: %v", err)
+	}
+	sab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("mode") {
+		case "queue":
+			_, _ = w.Write([]byte(`{"queue":{"slots":[]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"config":{"servers":[
+				{"name":"fresh.example.com","host":"fresh.example.com","port":563,"username":"fresh-user","password":"**********","connections":8,"ssl":1,"enable":1,"priority":0},
+				{"name":"existing.example.com","host":"existing.example.com","port":563,"username":"existing-user","password":"**********","connections":10,"ssl":1,"enable":1,"priority":1}
+			]}}`))
+		}
+	}))
+	t.Cleanup(sab.Close)
+
+	env := &migrationEnv{pool: pool, manager: manager}
+	env.service, env.handler = newTestService(t, env, Options{})
+	connections := []Connection{{App: AppSABnzbd, URL: sab.URL, APIKey: sabKey}}
+
+	view, err := env.service.Preview(ctx, connections)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if len(view.Warnings) != 1 || !strings.Contains(view.Warnings[0], "Settings → Connections") {
+		t.Fatalf("expected one SABnzbd masked-password warning, got %+v", view.Warnings)
+	}
+
+	result, err := env.service.Apply(ctx, view.ID, ApplyInput{Providers: true})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if result.Status != statusApplied || result.Totals.Failed != 0 {
+		t.Fatalf("apply result = %+v, failures = %+v", result.Totals, result.Failures)
+	}
+	if item := itemFor(t, env, view.ID, itemUsenet, "sabnzbd:1"); item.Status != itemDone ||
+		item.Message != "SABnzbd news server fresh.example.com added disabled — SABnzbd hides passwords in its API; enter the password and enable it in Settings → Connections" {
+		t.Fatalf("fresh SABnzbd item = %+v", item)
+	}
+	if item := itemFor(t, env, view.ID, itemUsenet, "sabnzbd:2"); item.Status != itemDone ||
+		item.Message != "SABnzbd news server existing.example.com was already configured; SABnzbd hides passwords so the saved password was kept" {
+		t.Fatalf("existing SABnzbd item = %+v", item)
+	}
+
+	servers := manager.Config().Usenet.Servers
+	if len(servers) != 2 {
+		t.Fatalf("saved servers = %+v", servers)
+	}
+	if servers[0].Host != "existing.example.com" || servers[0].Password != "real-saved-password" || !servers[0].Enabled {
+		t.Fatalf("existing server must keep saved password and enabled state: %+v", servers[0])
+	}
+	if servers[1].Host != "fresh.example.com" || servers[1].Password != "" || servers[1].Enabled || servers[1].Username != "fresh-user" || servers[1].Connections != 8 || !servers[1].TLS {
+		t.Fatalf("fresh server must be added disabled with empty password: %+v", servers[1])
+	}
+}
+
 func assertNoSecrets(t *testing.T, raw []byte) {
 	t.Helper()
 	body := string(raw)

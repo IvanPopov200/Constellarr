@@ -59,7 +59,8 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
   const working = processing.includes(job.status)
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
-  const rate = job.bytesPerSecond
+  const rate = job.bytesPerSecond > 0 ? job.bytesPerSecond : 0
+  const eta = rate > 0 && remaining > 0 ? formatETA(remaining / rate) : '—'
   const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
   const stage = waiting
     ? { label: 'Held', tone: 'muted' as const }
@@ -76,7 +77,7 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
 
   const parts =
     job.status === 'downloading' && !waiting
-      ? [`${percent}%`, !!rate && formatRate(rate), !!rate && remaining > 0 && `${formatETA(remaining / rate)} left`, job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing`]
+      ? [`${percent}%`, rate > 0 && formatRate(rate), eta !== '—' && `${eta} left`, job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing`]
       : working
         ? [job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing segments`]
         : waiting
@@ -264,7 +265,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
       setLoadingOlder(false)
     }
   }
-  const totalRate = usenet.reduce((sum, job) => sum + job.bytesPerSecond, 0)
+  const totalRate = usenet.reduce((sum, job) => sum + (job.bytesPerSecond > 0 ? job.bytesPerSecond : 0), 0)
 
   return (
     <div className="flex flex-col gap-8">

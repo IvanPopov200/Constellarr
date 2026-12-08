@@ -1,5 +1,5 @@
 import type { Tone } from '@/components/download-row'
-import { formatAge, formatBytes } from '@/lib/format'
+import { formatAge, formatBytes } from '../lib/format.ts'
 import type { SeedLimitOrigin, TorrentJob, TorrentStatus } from '@/lib/torrents-api'
 
 export type TorrentDisplayStatus = TorrentStatus | 'extracting'
@@ -65,8 +65,10 @@ export function formatRate(bytesPerSecond: number) {
   return `${formatBytes(bytesPerSecond)}/s`
 }
 
+const maxETASeconds = 30 * 86_400
+
 export function formatETA(seconds: number) {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '—'
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds > maxETASeconds) return '—'
   if (seconds < 60) return `${Math.round(seconds)} s`
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `${minutes} min`
@@ -154,7 +156,10 @@ export const torrentName = (job: TorrentJob) => job.name || job.title || job.inf
 export function torrentParts(job: TorrentJob) {
   const status = displayStatus(job)
   const peers = job.peers > 0 && `${job.peers.toLocaleString()} ${job.peers === 1 ? 'peer' : 'peers'}`
-  if (status === 'downloading') return [`${progressPercent(job)}%`, job.downloadRate > 0 && `↓ ${formatRate(job.downloadRate)}`, job.etaSeconds > 0 && `${formatETA(job.etaSeconds)} left`, peers || 'waiting for peers']
+  if (status === 'downloading') {
+    const eta = formatETA(job.etaSeconds)
+    return [`${progressPercent(job)}%`, job.downloadRate > 0 && `↓ ${formatRate(job.downloadRate)}`, eta !== '—' && `${eta} left`, peers || 'waiting for peers']
+  }
   if (status === 'seeding') return [job.uploadRate > 0 && `↑ ${formatRate(job.uploadRate)}`, `ratio ${formatRatio(job.ratio)}`, peers]
   if (status === 'metadata') return [peers || 'waiting for peers']
   if (status === 'checking' || status === 'paused') return [`${progressPercent(job)}%`]

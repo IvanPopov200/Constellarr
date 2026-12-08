@@ -1,16 +1,23 @@
 package downloads_test
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -651,5 +658,232 @@ func TestProgressSavesTheLastUpdateBeforeAStall(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT segments_done FROM downloads WHERE id = 'stalled-job'`).Scan(&segments); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestManagerFetchesDeferredPAR2OnVerifyDamage(t *testing.T) {
+	par2Bin, err := exec.LookPath("par2")
+	if err != nil {
+		t.Skip("par2 not installed")
+	}
+	srcDir := t.TempDir()
+	original := bytes.Repeat([]byte("ConstellarrPAR2!"), 1024)
+	if err := os.WriteFile(filepath.Join(srcDir, "movie.mkv"), original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(par2Bin, "create", "-q", "-s1024", "-r50", "-n2", "movie.par2", "movie.mkv")
+	cmd.Dir = srcDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("par2 create: %v (%s)", err, out)
+	}
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var volNames []string
+	for _, entry := range entries {
+		if strings.Contains(strings.ToLower(entry.Name()), ".vol") {
+			volNames = append(volNames, entry.Name())
+		}
+	}
+	if len(volNames) < 2 {
+		t.Fatalf("par2 create produced %d recovery volumes, want >= 2", len(volNames))
+	}
+	sort.Slice(volNames, func(a, b int) bool {
+		ia, _ := os.Stat(filepath.Join(srcDir, volNames[a]))
+		ib, _ := os.Stat(filepath.Join(srcDir, volNames[b]))
+		return ia.Size() < ib.Size()
+	})
+	smallVolName, largeVolName := volNames[0], volNames[len(volNames)-1]
+
+	// Corrupt five distinct 1024-byte slices so one 4-block recovery volume cannot repair alone and the deferred volume is required.
+	corrupted := append([]byte(nil), original...)
+	for i := range 5 {
+		corrupted[i*1024] ^= 0xff
+	}
+
+	encodeYEnc := func(name string, raw []byte) []byte {
+		var buf bytes.Buffer
+		fmt.Fprintf(&buf, "=ybegin line=128 size=%d name=%s\r\n", len(raw), name)
+		col := 0
+		for _, b := range raw {
+			c := b + 42
+			if c == 0 || c == '\r' || c == '\n' || c == '=' || (col == 0 && c == '.') {
+				buf.WriteByte('=')
+				buf.WriteByte(c + 64)
+				col += 2
+			} else {
+				buf.WriteByte(c)
+				col++
+			}
+			if col >= 128 {
+				buf.WriteString("\r\n")
+				col = 0
+			}
+		}
+		if col > 0 {
+			buf.WriteString("\r\n")
+		}
+		fmt.Fprintf(&buf, "=yend size=%d crc32=%08x\r\n", len(raw), crc32.ChecksumIEEE(raw))
+		return buf.Bytes()
+	}
+
+	// stripFileDescPackets removes FileDesc packets so par2Set returns ErrPAR2Unreadable until a deferred volume arrives.
+	stripFileDescPackets := func(raw []byte) []byte {
+		var out bytes.Buffer
+		for off := 0; off+64 <= len(raw); {
+			if string(raw[off:off+8]) != "PAR2\x00PKT" {
+				break
+			}
+			size := int(binary.LittleEndian.Uint64(raw[off+8 : off+16]))
+			if size < 64 || off+size > len(raw) {
+				break
+			}
+			if string(raw[off+48:off+64]) != "PAR 2.0\x00FileDesc" {
+				out.Write(raw[off : off+size])
+			}
+			off += size
+		}
+		return out.Bytes()
+	}
+
+	cases := []struct {
+		name            string
+		includeIndex    bool
+		stripSmallVolFD bool
+	}{
+		{name: "index=true", includeIndex: true},
+		{name: "index=false", includeIndex: false},
+		{name: "no_index_stripped_small_vol", includeIndex: false, stripSmallVolFD: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			articles := map[string][]byte{}
+			var nzbBuf bytes.Buffer
+			nzbBuf.WriteString(`<?xml version="1.0" encoding="UTF-8"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">`)
+			var largeVolID string
+			for i, entry := range entries {
+				name := entry.Name()
+				if !tc.includeIndex && strings.EqualFold(name, "movie.par2") {
+					continue
+				}
+				raw := corrupted
+				if name != "movie.mkv" {
+					raw, err = os.ReadFile(filepath.Join(srcDir, name))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tc.stripSmallVolFD && name == smallVolName {
+						raw = stripFileDescPackets(raw)
+					}
+				}
+				id := fmt.Sprintf("deferred-par2-%s-%d@example.com", tc.name, i+1)
+				if name == largeVolName {
+					largeVolID = id
+				}
+				articles[id] = encodeYEnc(name, raw)
+				fmt.Fprintf(&nzbBuf, `<file poster="p" date="1" subject="[1/1] &quot;%s&quot; yEnc (1/1)"><groups><group>alt.test</group></groups><segments><segment bytes="%d" number="1">%s</segment></segments></file>`, name, len(articles[id]), id)
+			}
+			nzbBuf.WriteString(`</nzb>`)
+			if largeVolID == "" {
+				t.Fatal("missing deferred large recovery volume")
+			}
+
+			dir := t.TempDir()
+			assembledInput := filepath.Join(dir, "downloads", "par2-deferred", "input", "movie.mkv")
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = ln.Close() })
+			var fetchMu sync.Mutex
+			fetches := map[string]int{}
+			fetchedAfterVerify := false
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func(c net.Conn) {
+						defer c.Close()
+						r, w := bufio.NewReader(c), bufio.NewWriter(c)
+						_, _ = w.WriteString("200 ready\r\n")
+						_ = w.Flush()
+						for {
+							line, err := r.ReadString('\n')
+							if err != nil {
+								return
+							}
+							cmd := strings.TrimSpace(line)
+							switch {
+							case strings.HasPrefix(strings.ToUpper(cmd), "BODY "):
+								id := strings.Trim(strings.TrimSpace(cmd[5:]), "<>")
+								fetchMu.Lock()
+								fetches[id]++
+								if id == largeVolID {
+									if _, statErr := os.Stat(assembledInput); statErr == nil {
+										fetchedAfterVerify = true
+									}
+								}
+								fetchMu.Unlock()
+								if body, ok := articles[id]; ok {
+									fmt.Fprintf(w, "222 0 <%s>\r\n", id)
+									_, _ = w.Write(body)
+									_, _ = w.WriteString(".\r\n")
+								} else {
+									_, _ = w.WriteString("430 no such article\r\n")
+								}
+								_ = w.Flush()
+							case strings.EqualFold(cmd, "QUIT"):
+								_, _ = w.WriteString("221 bye\r\n")
+								_ = w.Flush()
+								return
+							default:
+								_, _ = w.WriteString("500 unknown\r\n")
+								_ = w.Flush()
+							}
+						}
+					}(conn)
+				}
+			}()
+
+			pool := testSchema(t)
+			ctx := context.Background()
+			port := ln.Addr().(*net.TCPAddr).Port
+			manager, err := downloads.New(ctx, pool, downloads.Config{
+				Directory: dir,
+				Usenet: usenet.Config{Servers: []usenet.Server{{
+					ID: "local", Name: "local", Host: "127.0.0.1", Port: port, Connections: 1, Enabled: true,
+				}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(manager.Close)
+			if _, err := pool.Exec(ctx,
+				`INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES ('par2-deferred', 'rel-par2', 'Corrupt Release', ?1, 'queued', '[]')`,
+				nzbBuf.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			manager.Start(context.Background())
+			waitForStatus(t, ctx, pool, "par2-deferred", "completed")
+
+			fetchMu.Lock()
+			volFetches := fetches[largeVolID]
+			afterVerify := fetchedAfterVerify
+			fetchMu.Unlock()
+			if volFetches != 1 {
+				t.Fatalf("deferred PAR2 volume fetched %d times, want 1", volFetches)
+			}
+			if !afterVerify {
+				t.Fatal("deferred PAR2 volume was fetched before Phase 1 assembled movie.mkv for verification")
+			}
+			repaired, err := os.ReadFile(filepath.Join(dir, "downloads", "par2-deferred", "output", "movie.mkv"))
+			if err != nil || !bytes.Equal(repaired, original) {
+				t.Fatalf("repaired movie.mkv mismatch (err=%v, len=%d)", err, len(repaired))
+			}
+		})
 	}
 }

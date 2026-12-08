@@ -24,10 +24,11 @@ import (
 )
 
 const (
-	providerAttemptTimeout = 25 * time.Second
-	providerStallTimeout   = 25 * time.Second
-	testTimeout            = 30 * time.Second
-	MaxConnections         = 100
+	providerAttemptTimeout   = 25 * time.Second
+	providerStallTimeout     = 25 * time.Second
+	testTimeout              = 30 * time.Second
+	fastFailMissingThreshold = 20
+	MaxConnections           = 100
 )
 
 // Server is one news server account. Backup accounts get no connections of their own and only serve articles the primaries lack.
@@ -51,6 +52,8 @@ type Config struct {
 	Limiter *rate.Limiter
 	// Preflight runs with the NZB's total size before the transfer and before assembly; an error stops the download.
 	Preflight func(totalBytes int64) error
+	// IncludePAR2 forces deferred PAR2 recovery volumes to be fetched even when no segments are missing.
+	IncludePAR2 bool
 }
 
 type Progress struct {
@@ -66,6 +69,8 @@ type Progress struct {
 type Result struct {
 	Files           []string
 	MissingSegments int
+	// DeferredPAR2 reports that recovery volumes in the NZB were skipped because no segments failed.
+	DeferredPAR2 bool
 }
 
 // tlsRootCAs is set only by tests to trust a local CA.
@@ -80,9 +85,12 @@ func Test(ctx context.Context, server Server) error {
 	if err := server.Validate(); err != nil {
 		return err
 	}
+	if server.Username != "" && server.Password == "" {
+		return errors.New("usenet: password is required when a username is set")
+	}
 	tctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
-	provider := providerFor(server, nil, nil)
+	provider := providerFor(server, nil, nil, nil)
 	provider.Factory = func(ctx context.Context) (net.Conn, error) {
 		conn, err := dial(ctx, server)
 		if err == nil {
@@ -124,29 +132,70 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 
 	state := &progressState{}
 	wanted := make(map[string]struct{})
+	hasDataFiles := false
+	hasPAR2Index := false
+	smallestVol := -1
+	var smallestVolBytes int64
 	for i := range files {
+		var fileBytes int64
 		for _, s := range files[i].segments {
 			wanted[s.messageID] = struct{}{}
+			fileBytes += s.bytes
 		}
+		if !files[i].par2Volume {
+			hasDataFiles = true
+			if files[i].par2 {
+				hasPAR2Index = true
+			}
+			continue
+		}
+		if smallestVol < 0 || fileBytes < smallestVolBytes {
+			smallestVol, smallestVolBytes = i, fileBytes
+		}
+	}
+	// Keep one recovery volume in the main batch when there is no standalone PAR2 index so verification still runs.
+	verifyVol := -1
+	if !cfg.IncludePAR2 && hasDataFiles && !hasPAR2Index && smallestVol >= 0 {
+		verifyVol = smallestVol
 	}
 	cached := loadCachedSegments(partsDir, wanted)
 	states := make([]*fileState, len(files))
-	var tasks []segmentTask
-	for i := range files {
-		states[i] = &fileState{index: i, nzb: &files[i]}
+	var (
+		mainTasks        []segmentTask
+		par2Files        []int
+		totalNZBSegments int
+		allNamed         = true
+	)
+	enqueueFile := func(i int, par2Vol bool) []segmentTask {
+		var out []segmentTask
 		for _, s := range files[i].segments {
 			state.totalBytes += s.bytes
 			state.totalSegments++
-			task := segmentTask{file: i, messageID: s.messageID, number: s.number}
+			task := segmentTask{file: i, messageID: s.messageID, number: s.number, bytes: s.bytes, par2Volume: par2Vol}
 			// Verified parts from an earlier run count before the first report, so a resumed job never shows 0%.
 			if part, ok := cached[s.messageID]; ok && task.matches(part) && states[i].accept(part) == nil {
 				state.completed++
 				state.downloaded += part.PartSize
 				continue
 			}
-			tasks = append(tasks, task)
+			out = append(out, task)
 		}
+		return out
 	}
+	for i := range files {
+		states[i] = &fileState{index: i, nzb: &files[i]}
+		if files[i].name == "" {
+			allNamed = false
+		}
+		totalNZBSegments += len(files[i].segments)
+		if files[i].par2Volume && !cfg.IncludePAR2 && hasDataFiles && i != verifyVol {
+			par2Files = append(par2Files, i)
+			continue
+		}
+		mainTasks = append(mainTasks, enqueueFile(i, files[i].par2Volume)...)
+	}
+	// Only releases provably lacking any .par2 file in the NZB or existing input dir can abort early on missing articles.
+	fastFailNoPAR2 := allNamed && !hasPAR2Index && smallestVol < 0 && !dirHasPAR2(dir) && totalNZBSegments > fastFailMissingThreshold
 	emit(onProgress, state.snapshot())
 	if err := preflight(cfg, state.totalBytes); err != nil {
 		return Result{}, err
@@ -161,86 +210,130 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	}
 	defer closeClients(clients)
 
-	taskCh := make(chan segmentTask)
-	resultCh := make(chan segmentResult)
-	var wg sync.WaitGroup
-	// Each primary gets workers for its own connections; a worker asks its own server first, then the rest in priority order.
-	for i := range primaries {
-		order := append([]*nntppool.Client{clients[i]}, clients[:i]...)
-		order = append(order, clients[i+1:]...)
-		for range connectionCount(servers[i]) {
-			wg.Go(func() { worker(jobCtx, order, cfg.Limiter, partsDir, taskCh, resultCh) })
-		}
-	}
-	go func() {
-		defer close(taskCh)
-		for _, task := range tasks {
-			select {
-			case taskCh <- task:
-			case <-jobCtx.Done():
-				return
-			}
-		}
-	}()
-	go func() {
-		wg.Wait()
-		close(resultCh)
-	}()
-
 	var (
-		hardErr    error
-		damagedErr error
-		fatal      error
+		hardErr         error
+		damagedErr      error
+		fatal           error
+		missingArticles int
 	)
+	recordMissing := func(st *fileState) {
+		st.missing++
+		state.missing++
+		missingArticles++
+		if fastFailNoPAR2 && hardErr == nil && missingArticles >= fastFailMissingThreshold {
+			fatal = errors.New("too many missing articles on the configured Usenet servers")
+			jobCancel()
+		}
+		emit(onProgress, state.snapshot())
+	}
+
 	// Finished segments are too coarse to time a transfer under a low cap, so the speed comes from the bytes the limiter let through.
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-transfer:
-	for {
-		var res segmentResult
-		select {
-		case <-ticker.C:
-			if bytes := speed.rate(time.Now()); bytes != state.speed {
-				state.speed = bytes
-				emit(onProgress, state.snapshot())
-			}
-			continue
-		case result, ok := <-resultCh:
-			if !ok {
-				break transfer
-			}
-			res = result
+
+	runBatch := func(batch []segmentTask) {
+		if len(batch) == 0 || jobCtx.Err() != nil {
+			return
 		}
-		st := states[res.task.file]
-		if res.err != nil {
-			if res.hard {
-				if hardErr == nil {
-					hardErr = res.err
+		taskCh := make(chan segmentTask)
+		resultCh := make(chan segmentResult)
+		var wg sync.WaitGroup
+		// Each primary gets workers for its own connections; a worker asks its own server first, then the rest in priority order.
+		for i := range primaries {
+			order := append([]*serverClient{clients[i]}, clients[:i]...)
+			order = append(order, clients[i+1:]...)
+			for range connectionCount(servers[i]) {
+				wg.Go(func() { worker(jobCtx, order, cfg.Limiter, partsDir, taskCh, resultCh) })
+			}
+		}
+		go func() {
+			defer close(taskCh)
+			for _, task := range batch {
+				select {
+				case taskCh <- task:
+				case <-jobCtx.Done():
+					return
 				}
-			} else if damagedErr == nil {
-				damagedErr = res.err
 			}
-			if res.fatal && fatal == nil {
-				fatal = res.err
-				jobCancel()
+		}()
+		go func() {
+			wg.Wait()
+			close(resultCh)
+		}()
+		for {
+			var res segmentResult
+			select {
+			case <-ticker.C:
+				if bytes := speed.rate(time.Now()); bytes != state.speed {
+					state.speed = bytes
+					emit(onProgress, state.snapshot())
+				}
+				continue
+			case result, ok := <-resultCh:
+				if !ok {
+					return
+				}
+				res = result
 			}
-			st.missing++
-			state.missing++
+			if fatal != nil {
+				continue
+			}
+			st := states[res.task.file]
+			if res.err != nil {
+				if errors.Is(res.err, context.Canceled) {
+					continue
+				}
+				if res.fatal {
+					if res.provider {
+						fatal = providerErr(hosts, res.err)
+					} else {
+						fatal = res.err
+					}
+					jobCancel()
+					continue
+				}
+				if res.hard {
+					if hardErr == nil {
+						hardErr = res.err
+					}
+					st.missing++
+					state.missing++
+					emit(onProgress, state.snapshot())
+					continue
+				}
+				if damagedErr == nil {
+					damagedErr = res.err
+				}
+				recordMissing(st)
+				continue
+			}
+			if err := st.accept(res.seg); err != nil {
+				if damagedErr == nil {
+					damagedErr = err
+				}
+				recordMissing(st)
+				continue
+			}
+			state.completed++
+			state.downloaded += res.seg.PartSize
 			emit(onProgress, state.snapshot())
-			continue
 		}
-		if err := st.accept(res.seg); err != nil {
-			if damagedErr == nil {
-				damagedErr = err
-			}
-			st.missing++
-			state.missing++
-			emit(onProgress, state.snapshot())
-			continue
+	}
+
+	runBatch(mainTasks)
+	deferredPAR2 := len(par2Files) > 0
+	// Skip deferred PAR2 recovery volumes on healthy releases; fetch them whenever any segment failed.
+	if ctx.Err() == nil && fatal == nil && state.missing > 0 && len(par2Files) > 0 {
+		var par2Tasks []segmentTask
+		for _, i := range par2Files {
+			par2Tasks = append(par2Tasks, enqueueFile(i, true)...)
 		}
-		state.completed++
-		state.downloaded += res.seg.PartSize
 		emit(onProgress, state.snapshot())
+		if err := preflight(cfg, state.totalBytes); err != nil {
+			return Result{MissingSegments: state.missing}, err
+		}
+		deferredPAR2 = false
+		runBatch(par2Tasks)
 	}
 
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -263,6 +356,7 @@ transfer:
 		return Result{MissingSegments: state.missing}, err
 	}
 	result, err := assembleAll(dir, partsDir, states, state)
+	result.DeferredPAR2 = deferredPAR2
 	if err != nil {
 		return result, err
 	}
@@ -270,6 +364,19 @@ transfer:
 		return result, fmt.Errorf("usenet: %d of %d segments failed: %w", state.missing, state.totalSegments, providerErr(hosts, hardErr))
 	}
 	return result, nil
+}
+
+func dirHasPAR2(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return true
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), ".par2") {
+			return true
+		}
+	}
+	return false
 }
 
 func preflight(cfg Config, totalBytes int64) error {
@@ -314,26 +421,28 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 }
 
 // newClients gives each server its own lazy single-provider pool so priority order is enforced here.
-func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter, paid *atomic.Int64) ([]*nntppool.Client, error) {
-	clients := make([]*nntppool.Client, 0, len(servers))
+func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter, paid *atomic.Int64) ([]*serverClient, error) {
+	clients := make([]*serverClient, 0, len(servers))
 	for _, server := range servers {
-		client, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter, paid)}, nntppool.WithStatProbe(false))
+		sc := &serverClient{}
+		pool, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter, paid, &sc.status502)}, nntppool.WithStatProbe(false))
 		if err != nil {
 			closeClients(clients)
 			return nil, fmt.Errorf("usenet: %w", err)
 		}
-		clients = append(clients, client)
+		sc.pool = pool
+		clients = append(clients, sc)
 	}
 	return clients, nil
 }
 
-func closeClients(clients []*nntppool.Client) {
+func closeClients(clients []*serverClient) {
 	for _, client := range clients {
-		_ = client.Close()
+		_ = client.pool.Close()
 	}
 }
 
-func providerFor(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntppool.Provider {
+func providerFor(server Server, limiter *rate.Limiter, paid *atomic.Int64, status502 *atomic.Int32) nntppool.Provider {
 	provider := nntppool.Provider{
 		Name:           server.Host,
 		Host:           net.JoinHostPort(server.Host, strconv.Itoa(server.Port)),
@@ -350,13 +459,15 @@ func providerFor(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntpp
 	if limiter != nil {
 		// Queue and token waits use no short wall-clock budget; socket stalls remain bounded.
 		provider.AttemptTimeout = 365 * 24 * time.Hour
-		provider.Factory = dialFactory(server, limiter, paid)
+		provider.Factory = dialFactory(server, limiter, paid, status502)
+	} else if status502 != nil {
+		provider.Factory = observeFactory(server, status502)
 	}
 	return provider
 }
 
 // dialFactory returns a dialer, verified-TLS when enabled, that routes reads through the shared transfer limiter and counts them in paid.
-func dialFactory(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntppool.ConnFactory {
+func dialFactory(server Server, limiter *rate.Limiter, paid *atomic.Int64, status502 *atomic.Int32) nntppool.ConnFactory {
 	return func(ctx context.Context) (net.Conn, error) {
 		conn, err := dial(ctx, server)
 		operations.ReportProvider("usenet", cmp.Or(server.Name, server.Host), err)
@@ -365,7 +476,19 @@ func dialFactory(server Server, limiter *rate.Limiter, paid *atomic.Int64) nntpp
 		}
 		limited := newLimitedConn(ctx, conn, limiter)
 		limited.paid = paid
+		limited.body.needsAuth = server.Username != ""
+		limited.body.status502 = status502
 		return limited, nil
+	}
+}
+
+func observeFactory(server Server, status502 *atomic.Int32) nntppool.ConnFactory {
+	return func(ctx context.Context) (net.Conn, error) {
+		conn, err := dial(ctx, server)
+		if err != nil {
+			return nil, err
+		}
+		return &observeConn{Conn: conn, body: bodyTracker{needsAuth: server.Username != "", status502: status502}}, nil
 	}
 }
 
@@ -424,7 +547,7 @@ func (s Server) Validate() error {
 	if s.Connections < 1 || s.Connections > MaxConnections {
 		return fmt.Errorf("usenet: connections must be between 1 and %d", MaxConnections)
 	}
-	if s.Username != "" && s.Password == "" {
+	if s.Enabled && s.Username != "" && s.Password == "" {
 		return errors.New("usenet: password is required when a username is set")
 	}
 	return nil

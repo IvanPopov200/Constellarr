@@ -29,7 +29,10 @@ const (
 )
 
 var (
-	errPAR2Unreadable = errors.New("PAR2 recovery data is unreadable")
+	// ErrInsufficientRecovery reports that PAR2 verification found damage that cannot be repaired with the recovery files on disk.
+	ErrInsufficientRecovery = errors.New("PAR2 recovery data cannot repair the damaged payload")
+	// ErrPAR2Unreadable reports that the PAR2 files on disk have no usable verification metadata.
+	ErrPAR2Unreadable = errors.New("PAR2 recovery data is unreadable")
 	errPAR2Names      = errors.New("PAR2 recovery data contains unusable file names; refusing to repair")
 	par2VolumeName    = regexp.MustCompile(`(?i)\.vol[0-9]+[+\-][0-9]+\.par2$`)
 )
@@ -79,7 +82,7 @@ func par2Set(dir string) (string, error) {
 			continue
 		}
 		if !entry.Type().IsRegular() {
-			return "", errPAR2Unreadable
+			return "", ErrPAR2Unreadable
 		}
 		found = true
 		names, err := par2Names(filepath.Join(dir, entry.Name()))
@@ -106,7 +109,7 @@ func par2Set(dir string) (string, error) {
 	}
 	if len(candidates) == 0 {
 		if found {
-			return "", errPAR2Unreadable
+			return "", ErrPAR2Unreadable
 		}
 		return "", nil
 	}
@@ -129,12 +132,12 @@ func safePAR2Name(name string) bool {
 func par2Names(file string) ([]string, error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, errPAR2Unreadable
+		return nil, ErrPAR2Unreadable
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, errPAR2Unreadable
+		return nil, ErrPAR2Unreadable
 	}
 	buf, header := make([]byte, 64<<10), make([]byte, par2HeaderBytes)
 	var names []string
@@ -145,7 +148,7 @@ func par2Names(file string) ([]string, error) {
 	for offset := int64(0); offset < info.Size(); {
 		n, err := f.ReadAt(buf, offset)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, errPAR2Unreadable
+			return nil, ErrPAR2Unreadable
 		}
 		if n < len(par2Magic) {
 			break
@@ -159,7 +162,7 @@ func par2Names(file string) ([]string, error) {
 			start += index + len(par2Magic)
 			packets++
 			if packets > par2MaxPackets {
-				return nil, errPAR2Unreadable
+				return nil, ErrPAR2Unreadable
 			}
 			if _, err := f.ReadAt(header, position); err != nil {
 				continue
@@ -175,11 +178,11 @@ func par2Names(file string) ([]string, error) {
 			body := int64(size) - par2HeaderBytes
 			budget -= body
 			if body > par2MaxBodyBytes || budget < 0 {
-				return nil, errPAR2Unreadable
+				return nil, ErrPAR2Unreadable
 			}
 			packet := make([]byte, int(size)-32)
 			if _, err := f.ReadAt(packet, position+32); err != nil {
-				return nil, errPAR2Unreadable
+				return nil, ErrPAR2Unreadable
 			}
 			digest := md5.Sum(packet)
 			if !bytes.Equal(digest[:], header[16:32]) {
@@ -192,12 +195,12 @@ func par2Names(file string) ([]string, error) {
 			} else if packetType == par2UniNameType && len(data) >= 32 {
 				name = par2UTF16Name(data[32:])
 			} else {
-				return nil, errPAR2Unreadable
+				return nil, ErrPAR2Unreadable
 			}
 			if !seen[name] {
 				nameBytes += len(name)
 				if nameBytes > 16<<20 {
-					return nil, errPAR2Unreadable
+					return nil, ErrPAR2Unreadable
 				}
 				seen[name] = true
 				names = append(names, name)
@@ -275,9 +278,15 @@ func runPAR2(ctx context.Context, dir, mode, file string) (bool, error) {
 	}
 	if mode == "verify" && code == 2 {
 		if detail := out.detail(); detail != "" {
-			return false, fmt.Errorf("PAR2 recovery data cannot repair the damaged payload: %s", detail)
+			return false, fmt.Errorf("%w: %s", ErrInsufficientRecovery, detail)
 		}
-		return false, errors.New("PAR2 recovery data cannot repair the damaged payload")
+		return false, ErrInsufficientRecovery
+	}
+	if mode == "verify" && code == 4 {
+		if detail := out.detail(); detail != "" {
+			return false, fmt.Errorf("%w: %s", ErrPAR2Unreadable, detail)
+		}
+		return false, ErrPAR2Unreadable
 	}
 	if detail := out.detail(); detail != "" {
 		return false, fmt.Errorf("PAR2 %s failed (exit code %d): %s", mode, code, detail)

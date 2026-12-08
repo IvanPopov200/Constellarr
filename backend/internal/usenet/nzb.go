@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ const (
 	maxFileNameLen     = 200
 )
 
+var par2VolumePattern = regexp.MustCompile(`(?i)\.vol\d+[+\-]\d+\.par2$`)
+
 type nzbSegment struct {
 	messageID string
 	bytes     int64
@@ -31,9 +34,15 @@ type nzbSegment struct {
 }
 
 type nzbFile struct {
-	subject  string
-	name     string
-	segments []nzbSegment
+	subject    string
+	name       string
+	par2       bool
+	par2Volume bool
+	segments   []nzbSegment
+}
+
+func isPAR2Volume(name string) bool {
+	return par2VolumePattern.MatchString(name)
 }
 
 func parseNZB(data []byte) ([]nzbFile, error) {
@@ -73,7 +82,13 @@ func parseNZB(data []byte) ([]nzbFile, error) {
 						subject = attr.Value
 					}
 				}
-				files = append(files, nzbFile{subject: subject, name: subjectFileName(subject)})
+				name := subjectFileName(subject)
+				files = append(files, nzbFile{
+					subject:    subject,
+					name:       name,
+					par2:       strings.HasSuffix(strings.ToLower(name), ".par2"),
+					par2Volume: isPAR2Volume(name),
+				})
 				fileIndex = len(files) - 1
 				segIndex = -1
 			case "segment":

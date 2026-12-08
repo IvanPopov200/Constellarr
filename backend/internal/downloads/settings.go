@@ -76,7 +76,7 @@ func (m *Manager) AddIndexer(ctx context.Context, item Indexer) (added bool, err
 	return added, err
 }
 
-// AddServer saves a news server, or only the password of the one with the same host, port, and username.
+// AddServer saves a news server, or only a non-blank password of the one with the same host, port, and username.
 func (m *Manager) AddServer(ctx context.Context, server usenet.Server) (added bool, err error) {
 	err = m.editSettings(ctx, func(current Config) SettingsUpdate {
 		same := func(saved usenet.Server) bool {
@@ -84,7 +84,10 @@ func (m *Manager) AddServer(ctx context.Context, server usenet.Server) (added bo
 		}
 		update := SettingsUpdate{Indexers: slices.Clone(current.Indexers), Servers: slices.Clone(current.Usenet.Servers)}
 		if i := slices.IndexFunc(update.Servers, same); i >= 0 {
-			update.Servers[i].Password, added = server.Password, false
+			if server.Password != "" {
+				update.Servers[i].Password = server.Password
+			}
+			added = false
 		} else {
 			server.ID, update.Servers, added = "", append(update.Servers, server), true
 		}
