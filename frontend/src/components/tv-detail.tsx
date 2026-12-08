@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CaptionsIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, FilePenIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react'
+import { CaptionsIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, FilePenIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CheckboxInput, Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -38,6 +38,7 @@ import {
   monitorModes,
   monitorValue,
   seasonLabel,
+  seriesLibraryLabel,
   seriesStateKey,
   seriesStates,
   splitList,
@@ -453,7 +454,13 @@ export function SeriesDetail({
   const scope = !approved.length ? monitorLabel(mode) : mode === 'none' ? seasonsLabel(approved) : `${monitorLabel(mode)} and ${seasonsLabel(approved).toLowerCase()}`
   const shownHistory = historyAll ? (history ?? []) : (history ?? []).slice(0, 5)
 
-  const primary = canWrite ? (
+  const inLibrary = seriesLibraryLabel(series)
+  const primary = inLibrary ? (
+    <Button onClick={() => setTab('library')} className="figures">
+      <CheckIcon data-icon="inline-start" />
+      {inLibrary}
+    </Button>
+  ) : canWrite ? (
     <Button onClick={() => showRelease({ season: -1, episode: 0 })}>
       <SearchIcon data-icon="inline-start" />
       Search releases

@@ -185,6 +185,15 @@ export function seriesNeedsAttention(series: Series) {
   return series.monitored && (series.wanted > 0 || normalizeStatus(series.status) === 'cutoff-unmet')
 }
 
+// Hero library label when a series has files on disk; empty when nothing is downloaded yet.
+export function seriesLibraryLabel(series: Pick<Series, 'downloaded' | 'total' | 'missing' | 'wantedMissing'>) {
+  if (series.downloaded <= 0) return ''
+  if (series.downloaded < series.total && (series.missing > 0 || (series.wantedMissing ?? 0) > 0)) {
+    return `${series.downloaded} of ${series.total} in library`
+  }
+  return 'In library'
+}
+
 export type WantedGroup = { series: Series; episodes: Episode[] }
 
 // Wanted episodes grouped by series, newest air date first within a group and across groups.
