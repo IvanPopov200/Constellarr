@@ -28,31 +28,39 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
+// UsenetCredential supplies credentials hidden by a source client during Apply; never stored in the plan.
+type UsenetCredential struct {
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
 // ApplyInput carries the explicit mappings and source selections the wizard collected.
 type ApplyInput struct {
-	Movies          bool              `json:"movies"`
-	TV              bool              `json:"tv"`
-	Music           bool              `json:"music"`
-	Files           bool              `json:"files"`
-	Naming          bool              `json:"naming"`
-	Providers       bool              `json:"providers"`
-	Subtitles       bool              `json:"subtitles"`
-	Torrents        bool              `json:"torrents"`
-	TorrentJobs     bool              `json:"torrentJobs"`
-	CreateProfiles  bool              `json:"createProfiles"`
-	RetryFailed     bool              `json:"retryFailed"`
-	MoviesRoots     map[string]string `json:"moviesRoots"`
-	TVRoots         map[string]string `json:"tvRoots"`
-	MusicRoots      map[string]string `json:"musicRoots"`
-	TorrentRoots    map[string]string `json:"torrentRoots"`
-	Profiles        map[string]string `json:"profiles"`
-	MusicProfiles   map[string]string `json:"musicProfiles"`
-	Indexer         string            `json:"indexer"` // Indexer, Usenet, and UsenetFallbacks come from older wizards; every indexer and server is imported.
-	Usenet          string            `json:"usenet"`
-	UsenetFallbacks []string          `json:"usenetFallbacks"`
-	Torznab         []string          `json:"torznab"`
-	Redownload      []string          `json:"redownload"`
-	Connections     []Connection      `json:"connections"`
+	Movies            bool                        `json:"movies"`
+	TV                bool                        `json:"tv"`
+	Music             bool                        `json:"music"`
+	Files             bool                        `json:"files"`
+	Naming            bool                        `json:"naming"`
+	Providers         bool                        `json:"providers"`
+	Subtitles         bool                        `json:"subtitles"`
+	Torrents          bool                        `json:"torrents"`
+	TorrentJobs       bool                        `json:"torrentJobs"`
+	CreateProfiles    bool                        `json:"createProfiles"`
+	RetryFailed       bool                        `json:"retryFailed"`
+	MoviesRoots       map[string]string           `json:"moviesRoots"`
+	TVRoots           map[string]string           `json:"tvRoots"`
+	MusicRoots        map[string]string           `json:"musicRoots"`
+	TorrentRoots      map[string]string           `json:"torrentRoots"`
+	Profiles          map[string]string           `json:"profiles"`
+	MusicProfiles     map[string]string           `json:"musicProfiles"`
+	Indexer           string                      `json:"indexer"` // Indexer, Usenet, and UsenetFallbacks come from older wizards; every indexer and server is imported.
+	Usenet            string                      `json:"usenet"`
+	UsenetFallbacks   []string                    `json:"usenetFallbacks"`
+	Torznab           []string                    `json:"torznab"`
+	Redownload        []string                    `json:"redownload"`
+	Connections       []Connection                `json:"connections"`
+	IndexerKeys       map[string]string           `json:"indexerKeys,omitempty"`
+	UsenetCredentials map[string]UsenetCredential `json:"usenetCredentials,omitempty"`
 }
 
 type ApplyResult struct {
@@ -81,7 +89,42 @@ func (input ApplyInput) validate() error {
 			return err
 		}
 	}
+	for _, key := range input.IndexerKeys {
+		trimmed := strings.TrimSpace(key)
+		if len(trimmed) > 512 {
+			return fmt.Errorf("%w: an indexer API key is too long", ErrInvalid)
+		}
+		if isMaskedSecret(trimmed) {
+			return fmt.Errorf("%w: enter the real indexer API key, not a masked placeholder", ErrInvalid)
+		}
+	}
+	for _, cred := range input.UsenetCredentials {
+		if len(strings.TrimSpace(cred.Username)) > 512 || len(cred.Password) > 512 {
+			return fmt.Errorf("%w: news server credentials are too long", ErrInvalid)
+		}
+		if isMaskedSecret(cred.Username) || isMaskedSecret(cred.Password) {
+			return fmt.Errorf("%w: enter the real news server credentials, not a masked placeholder", ErrInvalid)
+		}
+	}
 	return nil
+}
+
+func applySecrets(input ApplyInput) []string {
+	secrets := connectSecrets(input.Connections)
+	for _, key := range input.IndexerKeys {
+		if key != "" {
+			secrets = append(secrets, key)
+		}
+	}
+	for _, cred := range input.UsenetCredentials {
+		if cred.Username != "" {
+			secrets = append(secrets, cred.Username)
+		}
+		if cred.Password != "" {
+			secrets = append(secrets, cred.Password)
+		}
+	}
+	return secrets
 }
 
 // Apply processes one bounded batch of pending items so a long import stays restartable.
@@ -102,7 +145,7 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	// Each apply keeps the plan and its held credentials alive for another full TTL.
 	s.secrets.extend(planID, s.now().Add(s.ttl))
 	saved := input
-	saved.Connections, saved.RetryFailed = nil, false
+	saved.Connections, saved.IndexerKeys, saved.UsenetCredentials, saved.RetryFailed = nil, nil, nil, false
 	encoded, err := json.Marshal(saved)
 	if err != nil {
 		return ApplyResult{}, errors.New("the import choices could not be saved")
@@ -146,12 +189,13 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	}
 	resolver.secrets = entry.providers
 	result := ApplyResult{PlanID: planID, Applied: []PlanItem{}, Failures: []PlanItem{}}
+	sanitizer := append(entry.sanitizer(), applySecrets(input)...)
 	for _, item := range pending {
 		if s.now().After(deadline) || ctx.Err() != nil {
 			break
 		}
 		status, message := s.applyItem(ctx, plan, item, resolver, entry)
-		message = trimSentinels(sanitize(message, entry.sanitizer()))
+		message = trimSentinels(sanitize(message, sanitizer))
 		if err := s.mark(ctx, planID, item.Position, status, message); err != nil {
 			return ApplyResult{}, err
 		}
@@ -1135,14 +1179,49 @@ func (s *Service) applyIndexer(ctx context.Context, item PlanItem, input ApplyIn
 	if !ok {
 		return itemFailed, errMissingCredentials.Error()
 	}
-	added, err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: secret.APIKey, Enabled: true})
+	key := secret.APIKey
+	if supplied := strings.TrimSpace(input.IndexerKeys[item.Target]); supplied != "" {
+		key = supplied
+	}
+	keyHidden := key == "" && secret.APIKeyMasked
+	added, err := s.downloads.AddIndexer(ctx, downloads.Indexer{Name: secret.Name, URL: secret.URL, APIKey: key, Enabled: !keyHidden})
 	if err != nil {
 		return itemFailed, err.Error()
+	}
+	if keyHidden {
+		if !added {
+			if saved, ok := savedIndexerByURL(s.downloads.Config().Indexers, secret.URL); ok && saved.APIKey != "" {
+				return itemDone, fmt.Sprintf("Prowlarr indexer %s was already configured; Prowlarr hides API keys so the saved key was kept", secret.Name)
+			}
+			return itemDone, fmt.Sprintf("Prowlarr indexer %s is disabled — Prowlarr hides API keys in its API; enter the API key and enable it in Settings → Connections", secret.Name)
+		}
+		return itemDone, fmt.Sprintf("Prowlarr indexer %s added disabled — Prowlarr hides API keys in its API; enter the API key and enable it in Settings → Connections", secret.Name)
 	}
 	if !added {
 		return itemDone, fmt.Sprintf("indexer %s was already configured; its API key was refreshed", secret.Name)
 	}
 	return itemDone, fmt.Sprintf("indexer %s added", secret.Name)
+}
+
+func savedIndexerByURL(indexers []downloads.Indexer, rawURL string) (downloads.Indexer, bool) {
+	target := strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	for _, item := range indexers {
+		if strings.EqualFold(strings.TrimRight(item.URL, "/"), target) {
+			return item, true
+		}
+	}
+	return downloads.Indexer{}, false
+}
+
+func savedServerByKey(servers []usenet.Server, host string, port int, username string) (usenet.Server, bool) {
+	host = strings.TrimSpace(host)
+	username = strings.TrimSpace(username)
+	for _, server := range servers {
+		if strings.EqualFold(server.Host, host) && server.Port == port && server.Username == username {
+			return server, true
+		}
+	}
+	return usenet.Server{}, false
 }
 
 func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, resolver *resolver) (string, string) {
@@ -1161,20 +1240,39 @@ func (s *Service) applyUsenet(ctx context.Context, plan *Plan, item PlanItem, re
 	if !strings.EqualFold(secret.Host, planned.Host) || secret.Port != planned.Port {
 		return itemFailed, fmt.Sprintf("%s's news servers changed since the preview; preview again", planned.Source)
 	}
-	passwordHidden := planned.Source == AppSABnzbd && ((secret.Username != "" && secret.Password == "") || secret.PasswordMasked)
+	username, password := secret.Username, secret.Password
+	if supplied, ok := resolver.input.UsenetCredentials[item.Target]; ok {
+		if u := strings.TrimSpace(supplied.Username); u != "" {
+			username = u
+		}
+		if supplied.Password != "" {
+			password = supplied.Password
+		}
+	}
+	usernameHidden := secret.UsernameMasked && username == ""
+	passwordHidden := (secret.PasswordMasked && password == "") || (planned.Source == AppSABnzbd && username != "" && password == "")
+	credentialsHidden := usernameHidden || passwordHidden
 	server := usenet.Server{
-		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: secret.Username,
-		Password: secret.Password, Connections: secret.Connections, Backup: planned.Backup, Enabled: !passwordHidden,
+		Name: planned.Name, Host: secret.Host, Port: secret.Port, TLS: planned.TLS, Username: username,
+		Password: password, Connections: secret.Connections, Backup: planned.Backup, Enabled: !credentialsHidden,
 	}
 	added, err := s.downloads.AddServer(ctx, server)
 	if err != nil {
 		return itemFailed, err.Error()
 	}
-	if passwordHidden {
-		if !added {
-			return itemDone, fmt.Sprintf("SABnzbd news server %s was already configured; SABnzbd hides passwords so the saved password was kept", secret.Host)
+	if credentialsHidden {
+		sourceLabel := planned.Source.label()
+		what, action := "passwords", "enter the password"
+		if usernameHidden {
+			what, action = "credentials", "enter the credentials"
 		}
-		return itemDone, fmt.Sprintf("SABnzbd news server %s added disabled — SABnzbd hides passwords in its API; enter the password and enable it in Settings → Connections", secret.Host)
+		if !added {
+			if saved, ok := savedServerByKey(s.downloads.Config().Usenet.Servers, secret.Host, secret.Port, username); ok && saved.Password != "" {
+				return itemDone, fmt.Sprintf("%s news server %s was already configured; %s hides %s so the saved password was kept", sourceLabel, secret.Host, sourceLabel, what)
+			}
+			return itemDone, fmt.Sprintf("%s news server %s is disabled — %s hides %s in its API; %s and enable it in Settings → Connections", sourceLabel, secret.Host, sourceLabel, what, action)
+		}
+		return itemDone, fmt.Sprintf("%s news server %s added disabled — %s hides %s in its API; %s and enable it in Settings → Connections", sourceLabel, secret.Host, sourceLabel, what, action)
 	}
 	if !added {
 		return itemDone, fmt.Sprintf("%s news server %s was already configured; its password was refreshed", planned.Source, secret.Host)
@@ -1381,7 +1479,12 @@ func (s *Service) applySubtitleProvider(ctx context.Context, plan *Plan, item Pl
 		provider.ID = "bazarr-" + source.Type
 	}
 	if secret != nil {
-		provider.Username, provider.Password = secret.Username, secret.Password
+		if !secret.UsernameMasked {
+			provider.Username = secret.Username
+		}
+		if !secret.PasswordMasked {
+			provider.Password = secret.Password
+		}
 	}
 	missingKey := ""
 	if provider.APIKey == "" {

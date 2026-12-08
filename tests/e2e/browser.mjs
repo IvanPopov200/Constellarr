@@ -98,6 +98,8 @@ async function importApps() {
   await button('Mappings').click()
   await page.getByLabel('Local folder for /media/movies', { exact: true }).fill('/data/legacy/movies')
   await page.getByRole('combobox').selectOption({ label: 'HD' })
+  await page.getByLabel('API key for Proof Newznab', { exact: true }).fill('proof-api-key-2026')
+  await page.getByLabel('Password for Proof NNTP', { exact: true }).fill('proof')
   await page.getByRole('checkbox', { name: /Proof Torznab/ }).check()
   await button('Apply').click()
   await button('Start import').click()

@@ -59,7 +59,13 @@ func (m *Manager) UpdateSettings(ctx context.Context, update SettingsUpdate) err
 	return m.editSettings(ctx, func(current Config) SettingsUpdate { return update })
 }
 
-// AddIndexer saves an indexer, or only the key of the one with the same URL so repeated imports keep the user's edits.
+// IsMaskedPlaceholder reports values like "***", "********", or "**********" that upstream APIs substitute for secrets.
+func IsMaskedPlaceholder(secret string) bool {
+	trimmed := strings.TrimSpace(secret)
+	return len(trimmed) >= 3 && strings.Trim(trimmed, "*") == ""
+}
+
+// AddIndexer saves an indexer, or only a non-blank key of the one with the same URL so repeated imports keep the user's edits.
 func (m *Manager) AddIndexer(ctx context.Context, item Indexer) (added bool, err error) {
 	err = m.editSettings(ctx, func(current Config) SettingsUpdate {
 		same := func(saved Indexer) bool {
@@ -67,7 +73,17 @@ func (m *Manager) AddIndexer(ctx context.Context, item Indexer) (added bool, err
 		}
 		update := SettingsUpdate{Indexers: slices.Clone(current.Indexers), Servers: slices.Clone(current.Usenet.Servers)}
 		if i := slices.IndexFunc(update.Indexers, same); i >= 0 {
-			update.Indexers[i].APIKey, added = item.APIKey, false
+			hadReal := update.Indexers[i].APIKey != "" && !IsMaskedPlaceholder(update.Indexers[i].APIKey)
+			if item.APIKey != "" {
+				update.Indexers[i].APIKey = item.APIKey
+				if !hadReal && item.Enabled {
+					update.Indexers[i].Enabled = true
+				}
+			} else if !hadReal {
+				update.Indexers[i].APIKey = ""
+				update.Indexers[i].Enabled = false
+			}
+			added = false
 		} else {
 			item.ID, update.Indexers, added = "", append(update.Indexers, item), true
 		}
@@ -84,8 +100,15 @@ func (m *Manager) AddServer(ctx context.Context, server usenet.Server) (added bo
 		}
 		update := SettingsUpdate{Indexers: slices.Clone(current.Indexers), Servers: slices.Clone(current.Usenet.Servers)}
 		if i := slices.IndexFunc(update.Servers, same); i >= 0 {
+			hadReal := update.Servers[i].Password != "" && !IsMaskedPlaceholder(update.Servers[i].Password)
 			if server.Password != "" {
 				update.Servers[i].Password = server.Password
+				if !hadReal && server.Enabled {
+					update.Servers[i].Enabled = true
+				}
+			} else if !hadReal {
+				update.Servers[i].Password = ""
+				update.Servers[i].Enabled = false
 			}
 			added = false
 		} else {
@@ -153,6 +176,9 @@ func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
 		if _, err = indexer.New(item.URL, ""); err != nil {
 			return Config{}, InvalidSettingError(item.Name + ": " + err.Error())
 		}
+		if IsMaskedPlaceholder(item.APIKey) {
+			return Config{}, InvalidSettingError(item.Name + ": enter the real API key, not a masked placeholder")
+		}
 		if item.APIKey, err = savedKey(item, saved); err != nil {
 			return Config{}, err
 		}
@@ -180,6 +206,9 @@ func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
 		if server.Username = strings.TrimSpace(server.Username); len(server.Username) > maxCredentialBytes {
 			return Config{}, InvalidSettingError(server.Name + ": the username is too long")
 		}
+		if IsMaskedPlaceholder(server.Password) {
+			return Config{}, InvalidSettingError(server.Name + ": enter the real password, not a masked placeholder")
+		}
 		if server.Password, err = savedPassword(server, saved); err != nil {
 			return Config{}, err
 		}
@@ -196,7 +225,7 @@ func mergeSettings(current Config, update SettingsUpdate) (Config, error) {
 
 // savedKey keeps the saved API key for a blank one, but only for the address it was entered for.
 func savedKey(item, saved Indexer) (string, error) {
-	if key := strings.TrimSpace(item.APIKey); key != "" || saved.APIKey == "" {
+	if key := strings.TrimSpace(item.APIKey); key != "" || saved.APIKey == "" || IsMaskedPlaceholder(saved.APIKey) {
 		return key, nil
 	}
 	if !strings.EqualFold(strings.TrimRight(strings.TrimSpace(item.URL), "/"), strings.TrimRight(saved.URL, "/")) {
@@ -207,7 +236,7 @@ func savedKey(item, saved Indexer) (string, error) {
 
 // savedPassword keeps the saved password for a blank one, but only for the host, port, account, and encryption it was entered for.
 func savedPassword(server, saved usenet.Server) (string, error) {
-	if strings.TrimSpace(server.Password) != "" || saved.Password == "" {
+	if strings.TrimSpace(server.Password) != "" || saved.Password == "" || IsMaskedPlaceholder(saved.Password) {
 		return server.Password, nil
 	}
 	if !strings.EqualFold(server.Host, saved.Host) || server.Port != saved.Port || server.Username != saved.Username || (saved.TLS && !server.TLS) {
@@ -280,6 +309,19 @@ func loadSettings(ctx context.Context, q querier, cfg *Config) error {
 	cfg.Indexers, cfg.Usenet.Servers, cfg.Revision = nil, nil, revision(saved)
 	if json.Unmarshal(indexers, &cfg.Indexers) != nil || json.Unmarshal(servers, &cfg.Usenet.Servers) != nil {
 		return errors.New("downloads: saved settings are invalid")
+	}
+	// Earlier migrations could save upstream star placeholders ("********", "**********"); clear and disable them on load.
+	for i := range cfg.Indexers {
+		if IsMaskedPlaceholder(cfg.Indexers[i].APIKey) {
+			cfg.Indexers[i].APIKey = ""
+			cfg.Indexers[i].Enabled = false
+		}
+	}
+	for i := range cfg.Usenet.Servers {
+		if IsMaskedPlaceholder(cfg.Usenet.Servers[i].Password) {
+			cfg.Usenet.Servers[i].Password = ""
+			cfg.Usenet.Servers[i].Enabled = false
+		}
 	}
 	return nil
 }

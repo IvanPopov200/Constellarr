@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRightIcon } from 'lucide-react'
 import { StepFooter } from '@/components/migration-cutover'
+import { SecretInput } from '@/components/migration-page'
 import { Checkbox, CheckboxInput } from '@/components/ui/checkbox'
 import { FolderPicker } from '@/components/folder-picker'
+import { Input } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
@@ -12,7 +14,19 @@ import { formatBytes } from '@/lib/format'
 import { migrationAppLabels } from '@/lib/migration-api'
 import { moviesApi, type MovieProfile } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { checkMappedPaths, checkPaths, pathProblem, pathStatus, setMapping, unmappedFolders, useWizard } from '@/lib/migration-wizard'
+import {
+  checkMappedPaths,
+  checkPaths,
+  hasMaskedProviderSecrets,
+  isMaskedPlaceholder,
+  pathProblem,
+  pathStatus,
+  setIndexerKey,
+  setMapping,
+  setUsenetCredential,
+  unmappedFolders,
+  useWizard,
+} from '@/lib/migration-wizard'
 import { cn } from 'cn'
 
 const mediaLabels = { movies: 'Movies', tv: 'TV', music: 'Music' }
@@ -23,7 +37,7 @@ const elementId = (prefix: string, value: string) => `${prefix}-${value.replace(
 const toggle = (list: string[], key: string, on: boolean) => (on ? [...list, key] : list.filter((entry) => entry !== key))
 
 export function MigrationReview() {
-  const { plan, mapping, checks } = useWizard()
+  const { plan, mapping, providerSecrets, checks } = useWizard()
   const { can } = useAuth()
   const [profiles, setProfiles] = useState<MovieProfile[]>([])
   const [musicProfiles, setMusicProfiles] = useState<{ id: string; name: string }[]>([])
@@ -53,7 +67,13 @@ export function MigrationReview() {
   const unmapped = unmappedFolders(mapping)
   const videoProfiles = plan.profiles ?? []
   const lidarrProfiles = plan.music?.profiles ?? []
+  const indexers = plan.indexers ?? []
   const usenet = plan.usenetSources ?? []
+  const plainIndexers = indexers.filter((item) => !item.apiKeyMasked)
+  const maskedIndexers = indexers.filter((item) => item.apiKeyMasked)
+  const plainUsenet = usenet.filter((server) => !server.passwordMasked && !server.usernameMasked)
+  const maskedUsenet = usenet.filter((server) => server.passwordMasked || server.usernameMasked)
+  const invalidSecrets = hasMaskedProviderSecrets(providerSecrets)
 
   return (
     <div className="flex flex-col">
@@ -124,16 +144,50 @@ export function MigrationReview() {
         </SettingsSection>
       )}
 
-      {(plan.indexers ?? []).length + usenet.length + (plan.torznab ?? []).length > 0 && (
+      {indexers.length + usenet.length + (plan.torznab ?? []).length > 0 && (
         <SettingsSection title="Indexers and news servers" description="Every enabled indexer and news server is added after yours, in its priority order. Importing again only refreshes keys and passwords.">
-          {(plan.indexers ?? []).length > 0 && (
+          {plainIndexers.length > 0 && (
             <List aria-label="NZB indexers to add">
-              {(plan.indexers ?? []).map((item) => <ListRow key={item.key} title={item.name} subtitle={`${migrationAppLabels[item.source]} · ${item.url.replace(/^https?:\/\//, '')}`} />)}
+              {plainIndexers.map((item) => <ListRow key={item.key} title={item.name} subtitle={`${migrationAppLabels[item.source]} · ${item.url.replace(/^https?:\/\//, '')}`} />)}
             </List>
           )}
-          {usenet.length > 0 && (
+          {maskedIndexers.length > 0 && (
+            <div className="divide-y divide-border">
+              {maskedIndexers.map((item) => {
+                const value = providerSecrets.indexerKeys[item.key] ?? ''
+                const maskedInput = isMaskedPlaceholder(value)
+                const id = elementId('indexer-key', item.key)
+                const problem = maskedInput
+                  ? 'Enter the real API key, not the masked placeholder.'
+                  : !value.trim()
+                    ? `Hidden by ${migrationAppLabels[item.source]}. Enter it here to enable on import, or leave blank to add disabled.`
+                    : ''
+                return (
+                  <MappingRow
+                    key={item.key}
+                    id={id}
+                    source={item.name}
+                    detail={`${migrationAppLabels[item.source]} · ${item.url.replace(/^https?:\/\//, '')}`}
+                    problem={problem}
+                    tone={maskedInput ? 'error' : 'muted'}
+                  >
+                    <SecretInput
+                      id={id}
+                      aria-label={`API key for ${item.name}`}
+                      aria-invalid={maskedInput || undefined}
+                      aria-describedby={problem ? `${id}-problem` : undefined}
+                      placeholder="API key"
+                      value={value}
+                      onChange={(next) => setIndexerKey(item.key, next)}
+                    />
+                  </MappingRow>
+                )
+              })}
+            </div>
+          )}
+          {plainUsenet.length > 0 && (
             <List aria-label="News servers to add">
-              {usenet.map((server) => (
+              {plainUsenet.map((server) => (
                 <ListRow
                   key={server.key}
                   wrap
@@ -142,6 +196,60 @@ export function MigrationReview() {
                 />
               ))}
             </List>
+          )}
+          {maskedUsenet.length > 0 && (
+            <div className="divide-y divide-border">
+              {maskedUsenet.map((server) => {
+                const cred = providerSecrets.usenetCredentials[server.key] ?? { username: '', password: '' }
+                const userBad = isMaskedPlaceholder(cred.username)
+                const passBad = isMaskedPlaceholder(cred.password)
+                const maskedInput = userBad || passBad
+                const missing = (server.usernameMasked && !cred.username.trim()) || (server.passwordMasked && !cred.password)
+                const id = elementId(server.usernameMasked ? 'usenet-user' : 'usenet-password', server.key)
+                const problem = maskedInput
+                  ? 'Enter the real credentials, not the masked placeholder.'
+                  : missing
+                    ? `Hidden by ${migrationAppLabels[server.source]}. Enter ${server.usernameMasked ? 'them' : 'it'} here to enable on import, or leave blank to add disabled.`
+                    : ''
+                return (
+                  <MappingRow
+                    key={server.key}
+                    id={id}
+                    source={server.name}
+                    detail={[server.backup ? 'Backup' : 'Primary', `${server.host}:${server.port}`, server.tls ? 'TLS' : 'Unencrypted', `${server.connections} connections`].join(' · ')}
+                    problem={problem}
+                    tone={maskedInput ? 'error' : 'muted'}
+                  >
+                    <div className={cn(server.usernameMasked && server.passwordMasked && 'grid gap-2 sm:grid-cols-2')}>
+                      {server.usernameMasked && (
+                        <Input
+                          id={elementId('usenet-user', server.key)}
+                          aria-label={`Username for ${server.name}`}
+                          aria-invalid={userBad || undefined}
+                          aria-describedby={problem ? `${id}-problem` : undefined}
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="Username"
+                          value={cred.username}
+                          onChange={(event) => setUsenetCredential(server.key, { username: event.target.value })}
+                        />
+                      )}
+                      {server.passwordMasked && (
+                        <SecretInput
+                          id={elementId('usenet-password', server.key)}
+                          aria-label={`Password for ${server.name}`}
+                          aria-invalid={passBad || undefined}
+                          aria-describedby={problem ? `${id}-problem` : undefined}
+                          placeholder="Password"
+                          value={cred.password}
+                          onChange={(password) => setUsenetCredential(server.key, { password })}
+                        />
+                      )}
+                    </div>
+                  </MappingRow>
+                )
+              })}
+            </div>
           )}
           {(plan.torznab ?? []).length > 0 && (
             <fieldset className="space-y-2.5">
@@ -221,8 +329,12 @@ export function MigrationReview() {
       )}
 
       <div className="mt-6">
-        <StepFooter back="preview" next="apply" nextLabel="Apply">
-          {unmapped > 0 && <span className="figures hidden text-[13px] text-signal sm:inline">{unmapped} {unmapped === 1 ? 'folder is' : 'folders are'} not mapped</span>}
+        <StepFooter back="preview" next="apply" nextLabel="Apply" nextDisabled={invalidSecrets}>
+          {invalidSecrets ? (
+            <span className="hidden text-[13px] text-destructive sm:inline">Replace masked placeholder credentials before applying</span>
+          ) : unmapped > 0 ? (
+            <span className="figures hidden text-[13px] text-signal sm:inline">{unmapped} {unmapped === 1 ? 'folder is' : 'folders are'} not mapped</span>
+          ) : null}
         </StepFooter>
       </div>
     </div>

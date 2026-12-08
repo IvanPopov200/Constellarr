@@ -49,3 +49,33 @@ func TestConfigSnapshotDuringRuntimeSwap(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestMergeSettingsRejectsAndClearsMaskedPlaceholders(t *testing.T) {
+	if _, err := mergeSettings(Config{}, SettingsUpdate{
+		Indexers: []Indexer{{Name: "NZBGeek", URL: "https://api.nzbgeek.info/api", APIKey: "********", Enabled: true}},
+	}); err == nil || !errors.Is(err, ErrInvalid) {
+		t.Fatalf("masked indexer API key must be rejected, got %v", err)
+	}
+	if _, err := mergeSettings(Config{}, SettingsUpdate{
+		Servers: []usenet.Server{{Name: "Frugal", Host: "news.example.com", Port: 563, TLS: true, Username: "u", Password: "**********", Connections: 8, Enabled: true}},
+	}); err == nil || !errors.Is(err, ErrInvalid) {
+		t.Fatalf("masked server password must be rejected, got %v", err)
+	}
+
+	polluted := Config{
+		Indexers: []Indexer{{ID: "idx1", Name: "NZBGeek", URL: "https://api.nzbgeek.info/api", APIKey: "********", Enabled: true}},
+		Usenet: usenet.Config{Servers: []usenet.Server{{
+			ID: "srv1", Name: "Frugal", Host: "news.example.com", Port: 563, TLS: true, Username: "u", Password: "**********", Connections: 8, Enabled: true,
+		}}},
+	}
+	merged, err := mergeSettings(polluted, SettingsUpdate{
+		Indexers: []Indexer{{ID: "idx1", Name: "NZBGeek", URL: "https://api.nzbgeek.info/api", Enabled: false}},
+		Servers:  []usenet.Server{{ID: "srv1", Name: "Frugal", Host: "news.example.com", Port: 563, TLS: true, Username: "u", Connections: 8, Enabled: false}},
+	})
+	if err != nil {
+		t.Fatalf("clearing polluted masked secrets failed: %v", err)
+	}
+	if merged.Indexers[0].APIKey != "" || merged.Usenet.Servers[0].Password != "" {
+		t.Fatalf("polluted masked secrets must not be preserved: %+v %+v", merged.Indexers[0], merged.Usenet.Servers[0])
+	}
+}

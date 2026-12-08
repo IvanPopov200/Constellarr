@@ -266,6 +266,34 @@ func TestDiscoverProwlarrImportsEveryUsenetIndexer(t *testing.T) {
 	}
 }
 
+func TestDiscoverProwlarrMaskedAPIKey(t *testing.T) {
+	routes := map[string]string{
+		"/api/v1/system/status": `{"appName":"Prowlarr","version":"2.3.5.5327"}`,
+		"/api/v1/indexer": `[
+			{"id":1,"name":"NZBGeek","enable":true,"protocol":"usenet","priority":1,"indexerUrls":["https://api.nzbgeek.info"],
+				"fields":[{"name":"apiPath","value":"/api"},{"name":"apiKey","value":"********"}]}]`,
+	}
+	server, _ := fixtureServer(t, routes)
+	service := testAdapterService(t, server)
+	out, secrets, err := service.discoverProwlarr(context.Background(), Connection{App: AppProwlarr, URL: server.URL, APIKey: "prowlarr-key"})
+	if err != nil {
+		t.Fatalf("discoverProwlarr: %v", err)
+	}
+	if len(out.Indexers) != 1 {
+		t.Fatalf("indexers = %+v", out.Indexers)
+	}
+	idx := out.Indexers[0]
+	if idx.URL != "https://api.nzbgeek.info/api" || idx.APIKeySet || !idx.APIKeyMasked || len(idx.Notes) == 0 {
+		t.Fatalf("masked indexer plan = %+v", idx)
+	}
+	if secret, ok := secrets.indexer("prowlarr:1"); !ok || secret.APIKey != "" || !secret.APIKeyMasked {
+		t.Fatalf("masked indexer secret must be cleared and flagged: %+v", secret)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Prowlarr hides indexer API keys") {
+		t.Fatalf("expected Prowlarr masked-key warning, got %+v", out.Warnings)
+	}
+}
+
 func TestDiscoverSABnzbdContract(t *testing.T) {
 	payload := `{"config":{"servers":[
 		{"name":"block.example.com","displayname":"Block","host":"block.example.com","port":119,"username":"block-user","password":"block-pass","connections":4,"ssl":0,"enable":1,"priority":1},
@@ -319,6 +347,7 @@ func TestDiscoverSABnzbdMaskedPassword(t *testing.T) {
 		want     bool
 	}{
 		{"**********", true},
+		{"********", true},
 		{"*", true},
 		{"  ***  ", true},
 		{"", false},
@@ -326,13 +355,13 @@ func TestDiscoverSABnzbdMaskedPassword(t *testing.T) {
 		{"proof", false},
 		{"pa*ss", false},
 	} {
-		if got := isMaskedPassword(tc.password); got != tc.want {
-			t.Fatalf("isMaskedPassword(%q) = %t, want %t", tc.password, got, tc.want)
+		if got := isMaskedSecret(tc.password); got != tc.want {
+			t.Fatalf("isMaskedSecret(%q) = %t, want %t", tc.password, got, tc.want)
 		}
 	}
 
 	payload := `{"config":{"servers":[
-		{"name":"news.example.com","host":"news.example.com","port":563,"username":"sab-user","password":"**********","connections":8,"ssl":1,"enable":1,"priority":0},
+		{"name":"news.example.com:563","host":"","port":563,"username":"sab-user","password":"**********","connections":8,"ssl":1,"enable":1,"priority":0},
 		{"name":"fill.example.com","host":"fill.example.com","port":563,"username":"fill-user","password":"**********","connections":4,"ssl":1,"enable":1,"priority":1},
 		{"name":"disabled.example.com","host":"disabled.example.com","port":119,"username":"off","password":"**********","connections":2,"ssl":0,"enable":0}]}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -349,9 +378,12 @@ func TestDiscoverSABnzbdMaskedPassword(t *testing.T) {
 	if len(out.UsenetSources) != 2 {
 		t.Fatalf("usenet sources = %+v", out.UsenetSources)
 	}
+	if out.UsenetSources[0].Host != "news.example.com" {
+		t.Fatalf("host:port fallback was not stripped: %+v", out.UsenetSources[0])
+	}
 	for _, src := range out.UsenetSources {
-		if len(src.Notes) == 0 || !strings.Contains(src.Notes[0], "disabled") {
-			t.Fatalf("masked server missing disabled note: %+v", src)
+		if !src.PasswordMasked || len(src.Notes) == 0 || !strings.Contains(src.Notes[0], "disabled") {
+			t.Fatalf("masked server missing flag/note: %+v", src)
 		}
 		secret, ok := secrets.newsServer(src.Key)
 		if !ok || secret.Password != "" || !secret.PasswordMasked {
@@ -360,6 +392,18 @@ func TestDiscoverSABnzbdMaskedPassword(t *testing.T) {
 	}
 	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "Settings → Connections") {
 		t.Fatalf("expected one SABnzbd masked-password warning, got %+v", out.Warnings)
+	}
+}
+
+func TestDiscoverSABnzbdAPIErrorEnvelope(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":false,"error":"API Key Incorrect"}`))
+	}))
+	t.Cleanup(server.Close)
+	service := testAdapterService(t, server)
+	if _, _, err := service.discoverSABnzbd(context.Background(), Connection{App: AppSABnzbd, URL: server.URL, APIKey: "bad-key"}); err == nil || !strings.Contains(err.Error(), "API Key Incorrect") {
+		t.Fatalf("expected SABnzbd API error, got %v", err)
 	}
 }
 
@@ -401,6 +445,42 @@ func TestDiscoverNZBGetContract(t *testing.T) {
 	}
 	if secret, ok := secrets.newsServer("nzbget:2"); !ok || secret.Password != "fill-pass" {
 		t.Fatalf("usenet secrets: %+v", secrets.usenet)
+	}
+}
+
+func TestDiscoverNZBGetRestrictedCredentials(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.Header().Set("Content-Type", "application/json")
+		switch payload.Method {
+		case "version":
+			_, _ = w.Write([]byte(`{"result":"25.4"}`))
+		case "config":
+			_, _ = w.Write([]byte(`{"result":[
+				{"Name":"Server1.Active","Value":"yes"},{"Name":"Server1.Host","Value":"news.example.com"},
+				{"Name":"Server1.Port","Value":"563"},{"Name":"Server1.Username","Value":"***"},
+				{"Name":"Server1.Password","Value":"***"},{"Name":"Server1.Connections","Value":"8"},
+				{"Name":"Server1.Encryption","Value":"yes"},{"Name":"Server1.Level","Value":"0"}]}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	service := testAdapterService(t, server)
+
+	out, secrets, err := service.discoverNZBGet(context.Background(), Connection{App: AppNZBGet, URL: server.URL, Username: "restricted", Password: "pw"})
+	if err != nil {
+		t.Fatalf("discoverNZBGet: %v", err)
+	}
+	if len(out.UsenetSources) != 1 || !out.UsenetSources[0].UsernameMasked || !out.UsenetSources[0].PasswordMasked || out.UsenetSources[0].UsernameSet {
+		t.Fatalf("restricted NZBGet plan = %+v", out.UsenetSources)
+	}
+	if secret, ok := secrets.newsServer("nzbget:1"); !ok || secret.Username != "" || secret.Password != "" || !secret.UsernameMasked || !secret.PasswordMasked {
+		t.Fatalf("restricted NZBGet secret must be cleared and flagged: %+v", secret)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "ControlUsername") {
+		t.Fatalf("expected NZBGet restricted warning, got %+v", out.Warnings)
 	}
 }
 

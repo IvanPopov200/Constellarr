@@ -138,7 +138,7 @@ func (s *Service) handleApply(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.Apply(r.Context(), id, input)
 	if err != nil {
-		respond(w, 0, nil, sanitizeErr(err, connectSecrets(input.Connections)))
+		respond(w, 0, nil, sanitizeErr(err, applySecrets(input)))
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

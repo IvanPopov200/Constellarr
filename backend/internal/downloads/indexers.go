@@ -397,6 +397,9 @@ func (m *Manager) TestIndexers(ctx context.Context) error {
 
 // TestIndexer checks submitted values; a blank key reuses the saved one for the same address, and a saved indexer's result updates its health.
 func (m *Manager) TestIndexer(ctx context.Context, item Indexer) error {
+	if IsMaskedPlaceholder(item.APIKey) {
+		return InvalidSettingError("enter the real API key, not a masked placeholder")
+	}
 	saved := findByID(m.Config().Indexers, item.ID, func(saved Indexer) string { return saved.ID })
 	item.URL = strings.TrimSpace(item.URL)
 	key, err := savedKey(item, saved)
@@ -442,6 +445,9 @@ func (m *Manager) TestServers(ctx context.Context) error {
 
 // TestServer logs in with submitted values; a blank password reuses the saved one only for the same server and account.
 func (m *Manager) TestServer(ctx context.Context, server usenet.Server) error {
+	if IsMaskedPlaceholder(server.Password) {
+		return InvalidSettingError("enter the real password, not a masked placeholder")
+	}
 	host, err := usenet.ValidateHost(server.Host)
 	if err != nil {
 		return InvalidSettingError(usenetMessage(err))

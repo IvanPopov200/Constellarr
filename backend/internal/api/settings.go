@@ -65,14 +65,14 @@ func settingsView(m *downloads.Manager) settingsResponse {
 	view := settingsResponse{Indexers: []indexerView{}, Servers: []serverView{}}
 	for _, item := range cfg.Indexers {
 		view.Indexers = append(view.Indexers, indexerView{
-			ID: item.ID, Name: item.Name, URL: item.URL, APIKeyConfigured: item.APIKey != "",
+			ID: item.ID, Name: item.Name, URL: item.URL, APIKeyConfigured: item.APIKey != "" && !downloads.IsMaskedPlaceholder(item.APIKey),
 			Enabled: item.Enabled, Categories: append([]int{}, item.Categories...), Status: m.IndexerStatus(item.ID),
 		})
 	}
 	for _, s := range cfg.Usenet.Servers {
 		view.Servers = append(view.Servers, serverView{
 			ID: s.ID, Name: s.Name, Host: s.Host, Port: s.Port, TLS: s.TLS, Username: s.Username,
-			PasswordConfigured: s.Password != "", Connections: s.Connections, Backup: s.Backup, Enabled: s.Enabled,
+			PasswordConfigured: s.Password != "" && !downloads.IsMaskedPlaceholder(s.Password), Connections: s.Connections, Backup: s.Backup, Enabled: s.Enabled,
 		})
 	}
 	view.Storage.Directory, view.Revision = cfg.Directory, cfg.Revision
@@ -124,10 +124,10 @@ func registerSettings(mux *http.ServeMux, m *downloads.Manager) {
 	})
 	mux.HandleFunc("GET /api/v1/sources", func(w http.ResponseWriter, r *http.Request) {
 		cfg := m.Config()
-		indexer := source{Name: "Usenet indexer", Configured: cfg.APIKey != ""}
+		indexer := source{Name: "Usenet indexer", Configured: cfg.APIKey != "" && !downloads.IsMaskedPlaceholder(cfg.APIKey)}
 		usenet := source{Name: "Usenet"}
 		for _, item := range cfg.Indexers {
-			if item.Enabled && item.APIKey != "" {
+			if item.Enabled && item.APIKey != "" && !downloads.IsMaskedPlaceholder(item.APIKey) {
 				indexer.Name = item.Name
 				break
 			}

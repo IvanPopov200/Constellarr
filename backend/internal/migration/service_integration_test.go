@@ -3,6 +3,7 @@ package migration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -1513,6 +1514,120 @@ func TestSABnzbdMaskedPasswordMigration(t *testing.T) {
 	}
 	if servers[1].Host != "fresh.example.com" || servers[1].Password != "" || servers[1].Enabled || servers[1].Username != "fresh-user" || servers[1].Connections != 8 || !servers[1].TLS {
 		t.Fatalf("fresh server must be added disabled with empty password: %+v", servers[1])
+	}
+}
+
+func TestMaskedProviderCredentialsSupplyAndCleanup(t *testing.T) {
+	ctx := context.Background()
+	pool := migrationSchema(t)
+	// Seed previously polluted masked secrets directly in settings to verify migration repairs them.
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatalf("downloads.New: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO settings (id, indexers, servers, updated_at) VALUES (1, ?1, ?2, ?3)`,
+		`[{"id":"old-idx","name":"Polluted","url":"https://polluted.example/api","apiKey":"********","enabled":true}]`,
+		`[{"id":"old-srv","name":"Polluted","host":"polluted.example.com","port":563,"tls":true,"username":"polluted-user","password":"**********","connections":8,"enabled":true}]`,
+		time.Now().UTC(),
+	); err != nil {
+		t.Fatalf("seed polluted settings: %v", err)
+	}
+
+	prowlarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/system/status":
+			_, _ = w.Write([]byte(`{"appName":"Prowlarr","version":"2.3.5.5327"}`))
+		case "/api/v1/indexer":
+			_, _ = w.Write([]byte(`[
+				{"id":1,"name":"NZBGeek","enable":true,"protocol":"usenet","priority":1,"fields":[
+					{"name":"baseUrl","value":"https://api.nzbgeek.info"},{"name":"apiPath","value":"/api"},{"name":"apiKey","value":"********"}]},
+				{"id":2,"name":"Polluted","enable":true,"protocol":"usenet","priority":2,"fields":[
+					{"name":"baseUrl","value":"https://polluted.example"},{"name":"apiPath","value":"/api"},{"name":"apiKey","value":"********"}]}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(prowlarr.Close)
+
+	sab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("mode") == "queue" {
+			_, _ = w.Write([]byte(`{"queue":{"slots":[]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"config":{"servers":[
+			{"name":"frugal.example.com","host":"frugal.example.com","port":563,"username":"frugal-user","password":"**********","connections":20,"ssl":1,"enable":1,"priority":0},
+			{"name":"polluted.example.com","host":"polluted.example.com","port":563,"username":"polluted-user","password":"**********","connections":8,"ssl":1,"enable":1,"priority":1}]}}`))
+	}))
+	t.Cleanup(sab.Close)
+
+	env := &migrationEnv{pool: pool, manager: manager}
+	env.service, env.handler = newTestService(t, env, Options{})
+	connections := []Connection{
+		{App: AppProwlarr, URL: prowlarr.URL, APIKey: prowlarrKey},
+		{App: AppSABnzbd, URL: sab.URL, APIKey: sabKey},
+	}
+
+	view, err := env.service.Preview(ctx, connections)
+	if err != nil {
+		t.Fatalf("Preview: %v", err)
+	}
+	if len(view.Indexers) != 2 || !view.Indexers[0].APIKeyMasked || view.Indexers[0].APIKeySet {
+		t.Fatalf("masked indexer preview = %+v", view.Indexers)
+	}
+	// Masked placeholder overrides must be rejected.
+	if _, err := env.service.Apply(ctx, view.ID, ApplyInput{Providers: true, IndexerKeys: map[string]string{"prowlarr:1": "********"}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for masked indexer override, got %v", err)
+	}
+	if _, err := env.service.Apply(ctx, view.ID, ApplyInput{Providers: true, UsenetCredentials: map[string]UsenetCredential{"sabnzbd:1": {Password: "**********"}}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for masked usenet override, got %v", err)
+	}
+
+	result, err := env.service.Apply(ctx, view.ID, ApplyInput{
+		Providers: true,
+		IndexerKeys: map[string]string{
+			"prowlarr:1": "real-nzbgeek-key",
+		},
+		UsenetCredentials: map[string]UsenetCredential{
+			"sabnzbd:1": {Password: "real-frugal-pass"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if result.Status != statusApplied || result.Totals.Failed != 0 {
+		t.Fatalf("apply result = %+v, failures = %+v", result.Totals, result.Failures)
+	}
+
+	cfg := manager.Config()
+	if len(cfg.Indexers) != 2 {
+		t.Fatalf("saved indexers = %+v", cfg.Indexers)
+	}
+	// Polluted indexer left blank must be cleared and disabled; supplied NZBGeek must be enabled with the real key.
+	if cfg.Indexers[0].APIKey != "" || cfg.Indexers[0].Enabled {
+		t.Fatalf("polluted indexer must be cleared and disabled: %+v", cfg.Indexers[0])
+	}
+	if cfg.Indexers[1].APIKey != "real-nzbgeek-key" || !cfg.Indexers[1].Enabled {
+		t.Fatalf("supplied indexer must be enabled with real key: %+v", cfg.Indexers[1])
+	}
+	if len(cfg.Usenet.Servers) != 2 {
+		t.Fatalf("saved servers = %+v", cfg.Usenet.Servers)
+	}
+	if cfg.Usenet.Servers[0].Password != "" || cfg.Usenet.Servers[0].Enabled {
+		t.Fatalf("polluted server must be cleared and disabled: %+v", cfg.Usenet.Servers[0])
+	}
+	if cfg.Usenet.Servers[1].Password != "real-frugal-pass" || !cfg.Usenet.Servers[1].Enabled {
+		t.Fatalf("supplied server must be enabled with real password: %+v", cfg.Usenet.Servers[1])
+	}
+
+	// Supplied secrets must never be persisted into the stored plan JSON.
+	var stored string
+	if err := pool.QueryRow(ctx, `SELECT data FROM migration_plans WHERE id = ?1`, view.ID).Scan(&stored); err != nil {
+		t.Fatalf("read stored plan: %v", err)
+	}
+	if strings.Contains(stored, "real-nzbgeek-key") || strings.Contains(stored, "real-frugal-pass") {
+		t.Fatalf("stored plan leaks supplied provider credentials: %s", stored)
 	}
 }
 
