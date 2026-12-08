@@ -37,15 +37,22 @@ for scenario in fresh import; do
   mkdir -p "$dir"/{config,data,fixtures}
   compose="$dir/compose"
   printf "E2E_DIR='%s'\nE2E_UID=%s\nE2E_GID=%s\n" "$dir" "$(id -u)" "$(id -g)" > "$dir/compose.env"
+  extra_compose=()
+  if [[ -n ${E2E_APP_IMAGE:-} ]]; then
+    printf "services:\n  app:\n    image: %s\n" "$E2E_APP_IMAGE" > "$dir/app-image.yaml"
+    extra_compose=(-f "$dir/app-image.yaml")
+  fi
   {
     echo '#!/usr/bin/env bash'
     echo 'unset E2E_DIR E2E_UID E2E_GID'
     printf 'exec %q ' "${docker_cmd[0]}"
-    printf '%q ' "${docker_cmd[@]:1}" compose --env-file "$dir/compose.env" -p "$project" -f "$suite/compose.yaml"
+    printf '%q ' "${docker_cmd[@]:1}" compose --env-file "$dir/compose.env" -p "$project" -f "$suite/compose.yaml" "${extra_compose[@]}"
     printf '"$@"\n'
   } > "$compose"
   chmod 700 "$compose"
-  if [[ $scenario == fresh ]]; then "$compose" build; fi
+  if [[ $scenario == fresh ]]; then
+    if [[ -n ${E2E_APP_IMAGE:-} ]]; then "$compose" build fixture; else "$compose" build; fi
+  fi
   "$compose" up -d --wait --wait-timeout 90
   url="http://$("$compose" port fixture 8080)"
   echo "$scenario installation: $url ($dir)"

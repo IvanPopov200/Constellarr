@@ -21,7 +21,7 @@ RUN stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=$INSTALL" -o /constellarr ./cmd/constellarr && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr-migrate ./cmd/constellarr-migrate
 
-FROM alpine:3.24 AS worker-base
+FROM --platform=$BUILDPLATFORM alpine:3.24 AS worker-base
 RUN apk add --no-cache ca-certificates curl && \
     curl -fsSL --retry 3 https://codeload.github.com/Prowlarr/Prowlarr/tar.gz/b0b5774bf3bd594d0fb2dcd151495b5d034920ef -o /prowlarr-source.tar.gz && \
     echo "85807a55f7a618486e9e06403823b572ac50fb69d580bdc5e916ff1cee2b2e88  /prowlarr-source.tar.gz" | sha256sum -c -

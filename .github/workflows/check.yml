@@ -2,7 +2,21 @@ name: Check
 
 on:
   push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -39,7 +53,14 @@ jobs:
       - name: Install native tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg par2 python3 python3-venv
+          sudo apt-get install -y --no-install-recommends ffmpeg par2 python3 python3-venv
+      - name: Cache subtitle tools and test media
+        uses: actions/cache@v4
+        with:
+          path: |
+            bin/subtitle-tools
+            bin/test-media
+          key: test-helpers-${{ runner.os }}-${{ hashFiles('requirements-subtitles.txt', 'scripts/setup.mjs') }}
       - run: make subtitle-tools
       - run: make doctor
       - run: make media-fixture
@@ -48,25 +69,51 @@ jobs:
         env:
           TEST_LEGACY_DATABASE_URL: postgresql://constellarr_test:integration-test@127.0.0.1:5432/constellarr_test?sslmode=disable
       - run: make build
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+      - uses: docker/setup-buildx-action@v4
+      - name: Build application image once with BuildKit cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: constellarr-ci:local
+          cache-from: type=gha,scope=ci-app
+          cache-to: type=gha,mode=max,scope=ci-app
       - name: Verify the single-container installation survives a restart
         run: |
           export APP_UID="$(id -u)" APP_GID="$(id -g)"
           export CONFIG_DIR="$RUNNER_TEMP/constellarr-config" DOWNLOAD_DIR="$RUNNER_TEMP/constellarr-data"
           mkdir -m 700 "$CONFIG_DIR" "$DOWNLOAD_DIR"
-          trap 'docker compose down' EXIT
-          docker compose up -d --build --wait --wait-timeout 180
+          sed 's|^    build: [.]$|    image: constellarr-ci:local|' compose.yaml > "$RUNNER_TEMP/compose.ci.yaml"
+          trap 'docker compose -f "$RUNNER_TEMP/compose.ci.yaml" down' EXIT
+          docker compose -f "$RUNNER_TEMP/compose.ci.yaml" up -d --wait --wait-timeout 180
           api=http://127.0.0.1:8080/api/v1
           cookie="$RUNNER_TEMP/session"
           jq -n --arg password "$(openssl rand -hex 24)" '{name:"admin",password:$password}' |
             curl -fsS -c "$cookie" -H 'Content-Type: application/json' --data-binary @- "$api/auth/setup" >/dev/null
-          docker compose down
-          docker compose up -d --wait --wait-timeout 120
+          docker compose -f "$RUNNER_TEMP/compose.ci.yaml" down
+          docker compose -f "$RUNNER_TEMP/compose.ci.yaml" up -d --wait --wait-timeout 120
           curl -fsS -b "$cookie" "$api/auth/status" | jq -e '.authenticated and (.setupRequired == false)'
           test -s "$CONFIG_DIR/constellarr.db"
+      - name: Cache Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/e2e/package-lock.json') }}
       - name: Exercise both browser onboarding and download paths
         id: browser
         env:
           TMPDIR: ${{ runner.temp }}
+          E2E_APP_IMAGE: constellarr-ci:local
         run: make test-e2e
       - name: Save browser failure diagnostics
         if: failure() && steps.browser.outcome == 'failure'
