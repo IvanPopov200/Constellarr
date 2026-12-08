@@ -78,6 +78,10 @@ export type About = Types.OperationsAboutView
 export type Release = Types.OperationsRelease
 export type UpdateInstallStatus = Types.OperationsUpdateInstallView
 export type UpdateInstallStage = UpdateInstallStatus['stage']
+export type LogLevel = Types.OperationsLogConfig['level']
+export type LogConfig = Types.OperationsLogConfig
+export type LogEntry = Types.ApplogEntry
+export type LogsView = Types.OperationsLogsView
 // message explains a failed check; the last good answer stays in latest. manualSteps lists releases being skipped over whose notes need an operator step.
 export type Updates = Omit<Types.OperationsUpdatesView, 'channel' | 'install'> & { channel: UpdateChannel; install: Install }
 
@@ -136,6 +140,18 @@ export const operationsApi = {
   runJob: (name: string) =>
     request<{ ok: boolean }>(`/operations/jobs/${encodeURIComponent(name)}/run`, { method: 'POST', signal: withTimeout(undefined, readTimeout) }),
   about: (signal?: AbortSignal) => request<About>('/operations/about', { signal: withTimeout(signal, readTimeout) }),
+  logs: (params: { level?: string; component?: string; q?: string; limit?: number } = {}, signal?: AbortSignal) => {
+    const query = new URLSearchParams()
+    if (params.level) query.set('level', params.level)
+    if (params.component) query.set('component', params.component)
+    if (params.q) query.set('q', params.q)
+    if (params.limit) query.set('limit', String(params.limit))
+    const suffix = query.toString()
+    return request<LogsView>(`/operations/logs${suffix ? `?${suffix}` : ''}`, { signal: withTimeout(signal, readTimeout) })
+  },
+  saveLogConfig: (config: LogConfig) =>
+    request<LogConfig>('/operations/logs/config', { method: 'PUT', body: config, signal: withTimeout(undefined, readTimeout) }),
+  logsDownloadUrl: '/api/v1/operations/logs/download',
   updates: (signal?: AbortSignal) => request<Updates>('/operations/updates', { signal: withTimeout(signal, readTimeout) }),
   checkUpdates: () => request<Updates>('/operations/updates/check', { method: 'POST', signal: withTimeout(undefined, readTimeout) }),
   saveUpdateChannel: (channel: UpdateChannel) =>

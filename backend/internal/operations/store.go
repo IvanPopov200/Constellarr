@@ -285,6 +285,9 @@ func (s *Service) loadConfig(ctx context.Context) error {
 	s.configMu.Lock()
 	s.rules, s.webhook, s.backups, s.alertView = rules, webhook, backups, states
 	s.configMu.Unlock()
+	if err := s.loadLogConfig(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 

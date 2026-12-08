@@ -68,7 +68,13 @@ func (s *Service) syncAcquisition(ctx context.Context, cfg Config, acquisition A
 		if acquisition.Status == "failed" && acquisition.Attempts >= maxImportAttempts {
 			return 0, nil
 		}
-		return s.importCompleted(ctx, cfg, album, job, acquisition)
+		imported, err := s.importCompleted(ctx, cfg, album, job, acquisition)
+		if err != nil {
+			logger.Warn("music import failed", "album", album.ID, "title", album.Title, "job", job.ID, "error", err)
+		} else if imported > 0 {
+			logger.Info("music album imported", "album", album.ID, "title", album.Title, "job", job.ID, "tracks", imported)
+		}
+		return imported, err
 	case "failed":
 		if acquisition.Status == "failed" {
 			return 0, nil

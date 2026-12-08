@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -178,9 +177,11 @@ func (s *Service) runImport(ctx context.Context, cfg Config, seriesID string, jo
 		return 0, nil
 	}
 	if err != nil {
+		logger.Warn("TV import failed", "series", seriesID, "job", acquisition.JobID, "release", acquisition.Title, "error", err)
 		return 0, s.recordImportFailure(ctx, acquisition, err)
 	}
 	if len(notifyPaths) > 0 {
+		logger.Info("TV episodes imported", "series", notifySeries.ID, "title", notifySeries.Metadata.Title, "episodes", len(notifyEpisodes), "files", len(notifyPaths), "job", acquisition.JobID)
 		s.notifyImported(ctx, notifySeries, notifyEpisodes, notifyPaths)
 	}
 	return imported, nil
@@ -1198,7 +1199,7 @@ func (s *Service) notifyImported(ctx context.Context, series Series, episodeIDs,
 	}
 	for _, err := range movies.NotifyImport(ctx, cfg, payload) {
 		message := truncate(strings.TrimSpace(err.Error()), maxTextRunes)
-		slog.Warn("TV import notification failed", "series", series.ID, "error", message)
+		logger.Warn("TV import notification failed", "series", series.ID, "error", message)
 		_ = s.Store.Event(ctx, series.ID, "", "integration-failed", message)
 	}
 }

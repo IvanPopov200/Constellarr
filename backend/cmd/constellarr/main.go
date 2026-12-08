@@ -15,6 +15,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
@@ -60,10 +61,12 @@ func run() error {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
+	logStore := setupLogging(databasePath)
+	defer logStore.Close()
 	shutdown, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	for {
-		restart, err := runServer(shutdown, addr, databasePath)
+		restart, err := runServer(shutdown, addr, databasePath, logStore)
 		if err != nil || !restart || shutdown.Err() != nil {
 			return err
 		}
@@ -71,7 +74,35 @@ func run() error {
 	}
 }
 
-func runServer(shutdown context.Context, addr, databasePath string) (restart bool, err error) {
+func setupLogging(databasePath string) *applog.Store {
+	level := slog.LevelInfo
+	invalidLevel := ""
+	if raw := os.Getenv("LOG_LEVEL"); raw != "" {
+		if parsed, ok := applog.ParseLevel(raw); ok {
+			level = parsed
+		} else {
+			invalidLevel = raw
+		}
+	}
+	logDir := os.Getenv("LOG_DIR")
+	if logDir == "" {
+		logDir = filepath.Join(filepath.Dir(databasePath), "logs")
+	}
+	store, err := applog.Open(applog.Options{Dir: logDir, Level: level})
+	if err != nil {
+		fallback, _ := applog.Open(applog.Options{Level: level})
+		slog.SetDefault(fallback.Logger())
+		slog.Warn("file logging unavailable; logging to stderr only", "dir", logDir, "error", err)
+		return fallback
+	}
+	slog.SetDefault(store.Logger())
+	if invalidLevel != "" {
+		slog.Warn("ignoring unrecognized LOG_LEVEL", "value", invalidLevel)
+	}
+	return store
+}
+
+func runServer(shutdown context.Context, addr, databasePath string, logStore *applog.Store) (restart bool, err error) {
 	settings, err := downloads.FromEnv()
 	if err != nil {
 		return false, err
@@ -183,6 +214,7 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	ops, err = operations.New(shutdown, pool, operations.Options{
 		DataDir: settings.Directory, AllowLiveRestore: true,
 		AutoRestart: true, DownloadSpace: manager.SpaceStatus,
+		Logs:        logStore,
 		ReleasesURL: os.Getenv("CONSTELLARR_RELEASES_URL"),
 		AppDir:      os.Getenv("CONSTELLARR_APP_DIR"),
 		Quiesce:     automation.quiesce,
@@ -265,7 +297,14 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 	if err := ops.ConfirmNativeUpdate(shutdown, func() error { return notifySystemd("READY=1") }); err != nil {
 		return false, err
 	}
-	slog.Info("constellarr listening", "addr", listener.Addr().String())
+	slog.Info("constellarr listening",
+		"version", operations.Version,
+		"addr", listener.Addr().String(),
+		"database", databasePath,
+		"data_dir", settings.Directory,
+		"log_level", applog.LevelName(logStore.Level()),
+		"log_file", logStore.FilePath(),
+	)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	return waitForStop(server, serveErr, automation.fatal, reload, updateRestart, shutdown)

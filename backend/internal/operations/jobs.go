@@ -71,11 +71,19 @@ func (s *Service) track(name, trigger string, run func() error) error {
 	s.jobsMu.Unlock()
 	started := time.Now()
 	err := run()
+	duration := time.Since(started)
 	s.jobsMu.Lock()
 	s.running[name]--
 	s.jobsMu.Unlock()
 	if errors.Is(err, context.Canceled) || slices.ContainsFunc(job.Skip, func(skip error) bool { return errors.Is(err, skip) }) {
 		return err
+	}
+	if err != nil {
+		s.logger.Warn("background job failed", "job", name, "trigger", trigger, "duration_ms", duration.Milliseconds(), "error", err)
+	} else if trigger == "manual" {
+		s.logger.Info("background job finished", "job", name, "trigger", trigger, "duration_ms", duration.Milliseconds())
+	} else {
+		s.logger.Debug("background job finished", "job", name, "trigger", trigger, "duration_ms", duration.Milliseconds())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -84,7 +92,7 @@ func (s *Service) track(name, trigger string, run func() error) error {
 		message = truncate(err.Error(), 1000)
 	}
 	if _, dbErr := s.pool.Exec(ctx, `INSERT INTO operations_job_runs (job, trigger, started_at, duration_ms, error) VALUES (?1, ?2, ?3, ?4, ?5)`,
-		name, trigger, started.UTC(), time.Since(started).Milliseconds(), message); dbErr != nil {
+		name, trigger, started.UTC(), duration.Milliseconds(), message); dbErr != nil {
 		s.logger.Debug("operations: job run could not be recorded", "job", name)
 		return err
 	}

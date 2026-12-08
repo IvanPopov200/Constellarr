@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"maps"
 	"os"
 	"path"
@@ -235,12 +234,12 @@ func (s *Service) tvFetchSeasons(ctx context.Context, series Series, seasons []i
 	fetched := map[int][]metadata.Episode{}
 	marks, _, err := s.tvSeasonMarks(ctx, series.ID, slices.Max(seasons))
 	if err != nil {
-		slog.Warn("TV season state could not be read for an approval", "series", series.ID, "error", err)
+		logger.Warn("TV season state could not be read for an approval", "series", series.ID, "error", err)
 		return fetched
 	}
 	client, err := s.tvMetadataClient(ctx)
 	if err != nil {
-		slog.Warn("TV seasons could not load for an approval", "series", series.ID, "error", err)
+		logger.Warn("TV seasons could not load for an approval", "series", series.ID, "error", err)
 		return fetched
 	}
 	ctx, cancel := context.WithTimeout(ctx, tvApprovalLoadBudget)
@@ -262,7 +261,7 @@ func (s *Service) tvFetchSeasons(ctx context.Context, series Series, seasons []i
 		if err == nil && (omdb || len(episodes) > 0) {
 			fetched[season] = episodes
 		} else if err != nil && !tvMetadataNotFound(err) {
-			slog.Warn("TV season could not load for an approval", "series", series.ID, "season", season, "error", err)
+			logger.Warn("TV season could not load for an approval", "series", series.ID, "season", season, "error", err)
 		}
 	}
 	return fetched

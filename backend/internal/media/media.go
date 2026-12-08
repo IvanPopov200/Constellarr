@@ -8,7 +8,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 )
+
+var logger = applog.New("media")
 
 const (
 	stageVerifying  = "verifying"
@@ -51,18 +56,24 @@ func Process(ctx context.Context, inputDir, outputDir string, missingSegments in
 	}
 	defer inRoot.Close()
 
+	startedAt := time.Now()
+	logger.Info("media processing started", "missing_segments", missingSegments)
 	stage(setStage, stageVerifying)
 	if err := verifyAndRepair(ctx, in, missingSegments, setStage); err != nil {
+		logger.Warn("media verification or repair failed", "missing_segments", missingSegments, "duration_ms", time.Since(startedAt).Milliseconds(), "error", err)
 		return nil, err
 	}
 	stage(setStage, stageExtracting)
 	files, err := extract(ctx, inRoot, out)
 	if err != nil {
+		logger.Warn("media extraction failed", "duration_ms", time.Since(startedAt).Milliseconds(), "error", err)
 		return nil, err
 	}
 	if !slices.ContainsFunc(files, func(f File) bool { return isMedia(f.Name) }) {
+		logger.Warn("no playable media found after extraction", "extracted_files", len(files))
 		return nil, errors.New("no playable media found in the download")
 	}
+	logger.Info("media processing finished", "files", len(files), "duration_ms", time.Since(startedAt).Milliseconds())
 	return files, nil
 }
 

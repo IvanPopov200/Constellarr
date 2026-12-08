@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -967,7 +966,7 @@ func (s *Service) recordAudit(ctx context.Context, actorID, actorName, action, t
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditTimeout)
 	defer cancel()
 	if err := insertAudit(ctx, s.pool, actorID, actorName, action, target, outcome); err != nil {
-		slog.Warn("auth: audit write failed", "error", err)
+		logger.Warn("auth: audit write failed", "error", err)
 	}
 }
 
@@ -1001,10 +1000,10 @@ func (s *Service) Cleanup(ctx context.Context) {
 	defer cancel()
 	now := time.Now()
 	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at < ?1`, now); err != nil && ctx.Err() == nil {
-		slog.Warn("auth: session cleanup failed", "error", dbFailure("cleanup sessions", err))
+		logger.Warn("auth: session cleanup failed", "error", dbFailure("cleanup sessions", err))
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_tokens WHERE expires_at IS NOT NULL AND expires_at < ?1`, now.AddDate(0, 0, -30)); err != nil && ctx.Err() == nil {
-		slog.Warn("auth: token cleanup failed", "error", dbFailure("cleanup tokens", err))
+		logger.Warn("auth: token cleanup failed", "error", dbFailure("cleanup tokens", err))
 	}
 	s.limiter.purge()
 }

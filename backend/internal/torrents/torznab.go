@@ -527,14 +527,21 @@ func fanOut(sources []storedSource, query func(storedSource) ([]SearchResult, er
 }
 
 func (s *Service) searchSource(ctx context.Context, source storedSource, query string) ([]SearchResult, error) {
+	started := time.Now()
 	if source.source.DefinitionID != "" {
 		results, err := s.definitionSearch(ctx, source, query)
 		operations.ReportProvider("torrent", source.source.Name, err)
+		if err != nil {
+			logger.Warn("torrent source search failed", "source", source.source.Name, "definition", source.source.DefinitionID, "duration_ms", time.Since(started).Milliseconds(), "error", err)
+		} else {
+			logger.Debug("torrent source search finished", "source", source.source.Name, "results", len(results), "duration_ms", time.Since(started).Milliseconds())
+		}
 		return results, err
 	}
 	items, err := s.torznabItems(ctx, source, query)
 	operations.ReportProvider("torrent", source.source.Name, err)
 	if err != nil {
+		logger.Warn("torznab search failed", "source", source.source.Name, "duration_ms", time.Since(started).Milliseconds(), "error", err)
 		return nil, err
 	}
 	results := make([]SearchResult, 0, len(items))
@@ -548,6 +555,7 @@ func (s *Service) searchSource(ctx context.Context, source storedSource, query s
 		}
 		results = append(results, result)
 	}
+	logger.Debug("torznab search finished", "source", source.source.Name, "results", len(results), "duration_ms", time.Since(started).Milliseconds())
 	return results, nil
 }
 

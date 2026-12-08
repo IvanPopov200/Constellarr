@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
@@ -21,6 +21,8 @@ const (
 	artistRefreshHours      = 24
 	albumRefreshHours       = 72
 )
+
+var logger = applog.New("music")
 
 // Start runs the monitor loop; it keeps working without a browser session.
 func (s *Service) Start(ctx context.Context) {
@@ -35,7 +37,7 @@ func (s *Service) Start(ctx context.Context) {
 			defer ticker.Stop()
 			for {
 				if err := operations.TrackJob("music", func() error { _, err := s.Sync(runCtx, false); return err }); err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
-					slog.Warn("music automation needs attention", "error", err)
+					logger.Warn("music automation needs attention", "error", err)
 				}
 				select {
 				case <-runCtx.Done():
@@ -157,7 +159,7 @@ func (s *Service) refreshArtists(ctx context.Context, cfg Config, force bool) er
 		}
 		refreshed++
 		if _, err := s.RefreshArtist(ctx, artist.ID); err != nil {
-			slog.Warn("music artist refresh failed", "artist", artist.ID, "error", err)
+			logger.Warn("music artist refresh failed", "artist", artist.ID, "error", err)
 		}
 	}
 	return nil
@@ -195,7 +197,7 @@ func (s *Service) refreshAlbums(ctx context.Context, cfg Config, force bool) err
 		}
 		refreshed++
 		if _, err := s.RefreshAlbum(ctx, album.ID); err != nil {
-			slog.Warn("music album refresh failed", "album", album.ID, "error", err)
+			logger.Warn("music album refresh failed", "album", album.ID, "error", err)
 		}
 	}
 	return nil
@@ -334,7 +336,7 @@ func (s *Service) runScheduledSearches(ctx context.Context, cfg Config, force bo
 		result.Searched++
 		releases, err := s.Search(ctx, album.ID)
 		if err != nil {
-			slog.Warn("music search failed", "album", album.ID, "error", err)
+			logger.Warn("music search failed", "album", album.ID, "error", err)
 			continue
 		}
 		for _, release := range releases {

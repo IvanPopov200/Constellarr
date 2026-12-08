@@ -2,21 +2,42 @@ package operations
 
 import (
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 )
 
-// WrapHTTP records request counts, status codes and durations.
+const slowRequestThreshold = 2 * time.Second
+
+var httpLog = applog.New("http")
+
+// WrapHTTP records request counts, status codes, durations and structured request logs.
 func (s *Service) WrapHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		s.metrics.startRequest()
 		defer func() {
+			duration := time.Since(started)
 			s.metrics.finishRequest()
-			s.metrics.observeRequest(r.Method, recorder.status, time.Since(started))
+			s.metrics.observeRequest(r.Method, recorder.status, duration)
+			logHTTPRequest(r.Method, r.URL.Path, recorder.status, duration)
 		}()
 		next.ServeHTTP(recorder, r)
 	})
+}
+
+func logHTTPRequest(method, path string, status int, duration time.Duration) {
+	ms := duration.Milliseconds()
+	switch {
+	case status >= http.StatusInternalServerError:
+		httpLog.Error("HTTP request failed", "method", method, "path", path, "status", status, "duration_ms", ms)
+	case duration >= slowRequestThreshold && path != "/api/v1/events" && !strings.HasSuffix(path, "/download"):
+		httpLog.Warn("slow HTTP request", "method", method, "path", path, "status", status, "duration_ms", ms)
+	case strings.HasPrefix(path, "/api/") && path != "/api/v1/events" && path != "/api/v1/operations/logs":
+		httpLog.Debug("HTTP request", "method", method, "path", path, "status", status, "duration_ms", ms)
+	}
 }
 
 type statusRecorder struct {

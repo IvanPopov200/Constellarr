@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,7 +16,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 )
+
+var logger = applog.New("cardigann")
 
 const (
 	DefaultBundleURL    = "https://github.com/IvanPopov200/Constellarr/releases/download/indexer-definitions/cardigann-definitions.json.gz"
@@ -131,7 +134,7 @@ func (c *Catalog) All(ctx context.Context) (map[string]*Definition, bool, error)
 				c.retryAt = time.Now().Add(catalogLifetime)
 				if c.cachePath != "" {
 					if saveErr := c.save(raw); saveErr != nil {
-						slog.Warn("Could not cache indexer definitions", "error", saveErr)
+						logger.Warn("Could not cache indexer definitions", "error", saveErr)
 					}
 				}
 			}
@@ -405,7 +408,7 @@ func (c *Catalog) overlayCustom(target map[string]*Definition) {
 		}
 		def, err := ParseDefinition(data)
 		if err != nil || !def.Supported() {
-			slog.Warn("Skipping invalid custom indexer definition", "file", name, "error", err)
+			logger.Warn("Skipping invalid custom indexer definition", "file", name, "error", err)
 			continue
 		}
 		target[def.ID] = def

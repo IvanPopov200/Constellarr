@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
@@ -82,6 +83,7 @@ type Options struct {
 	// PrepareSubtitleTools prepares subtitle-tools inside a staged native release; defaults to creating a fresh venv with pip.
 	PrepareSubtitleTools func(ctx context.Context, stagedDir string) error
 	Logger               *slog.Logger
+	Logs                 *applog.Store
 }
 
 type Service struct {
@@ -91,6 +93,7 @@ type Service struct {
 	// databasePath is the live SQLite file; restores replace its contents and the maintenance lock sits beside it.
 	databasePath string
 	logger       *slog.Logger
+	logs         *applog.Store
 	options      Options
 
 	configMu  sync.RWMutex
@@ -98,6 +101,7 @@ type Service struct {
 	webhook   webhookConfig
 	backups   backupConfig
 	alertView []alertState
+	logConfig logConfig
 
 	metrics metricsState
 
@@ -111,6 +115,7 @@ type Service struct {
 	collectMu sync.RWMutex
 
 	scheduleAttempt time.Time
+	logPruneAt      time.Time
 
 	dbFailures atomic.Int64
 
@@ -164,7 +169,7 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	}
 	logger := options.Logger
 	if logger == nil {
-		logger = slog.Default()
+		logger = applog.New("operations")
 	}
 	if options.MonitorInterval <= 0 {
 		options.MonitorInterval = 15 * time.Second
@@ -189,7 +194,7 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 	}
 	service := &Service{
 		pool: pool, dataDir: absolute, backupRoot: root, databasePath: pool.Path(),
-		logger: logger, options: options,
+		logger: logger, logs: options.Logs, options: options,
 		running: map[string]int{}, runCtx: ctx,
 		notify: make(chan alertEvent, 64), notifiedAt: map[string]time.Time{}, reportedAt: map[string]time.Time{}, connections: map[string]Connection{}, metrics: newMetricsState(),
 	}

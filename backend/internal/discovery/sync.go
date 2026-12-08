@@ -3,17 +3,19 @@ package discovery
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
+
+var logger = applog.New("discovery")
 
 // Start runs the recovery and library-tracking loop; Close stops it.
 func (s *Service) Start(ctx context.Context) {
@@ -32,7 +34,7 @@ func (s *Service) Start(ctx context.Context) {
 			defer ticker.Stop()
 			for {
 				if err := operations.TrackJob("requests", func() error { _, err := s.Sync(runCtx); return err }); err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
-					slog.Warn("discovery synchronization needs attention", "error", err)
+					logger.Warn("discovery synchronization needs attention", "error", err)
 				}
 				select {
 				case <-runCtx.Done():

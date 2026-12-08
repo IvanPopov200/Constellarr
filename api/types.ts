@@ -91,6 +91,15 @@ export type ApiTestResult = {
     error?: string;
 };
 
+// From applog/applog.go
+export type ApplogEntry = {
+    time: string;
+    level: string;
+    component?: string;
+    message: string;
+    attrs?: Record<string, string>;
+};
+
 // From auth/store.go
 export type AuthAuditEntry = {
     at: string;
@@ -1898,6 +1907,24 @@ export type OperationsLibraryView = {
     artists: number;
     albums: number;
     tracks: number;
+};
+
+// From operations/logs.go
+export type OperationsLogConfig = {
+    level: "debug" | "error" | "info" | "warn";
+    maxFileSizeMb: number;
+    retentionFiles: number;
+    retentionDays: number;
+};
+
+// From operations/logs.go
+export type OperationsLogsView = {
+    config: OperationsLogConfig;
+    file?: string;
+    fileCount: number;
+    diskBytes: number;
+    components: string[] | null;
+    entries: ApplogEntry[] | null;
 };
 
 // From operations/monitor.go

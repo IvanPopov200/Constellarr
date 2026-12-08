@@ -81,6 +81,7 @@ func (s *Service) collect(parent context.Context) {
 	})
 	s.metrics.setSnapshot(snapshot)
 	s.maybeScheduleBackup()
+	s.maybePruneLogs()
 }
 
 func (s *Service) ping(ctx context.Context) bool {

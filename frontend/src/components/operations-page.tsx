@@ -3,6 +3,7 @@ import { LoaderCircleIcon, RefreshCwIcon } from 'lucide-react'
 import { AboutPanel } from '@/components/operations-about-panel'
 import { AlertsPanel } from '@/components/operations-alerts-panel'
 import { JobsPanel } from '@/components/operations-jobs-panel'
+import { LogsPanel } from '@/components/operations-logs-panel'
 import { UpdatesPanel } from '@/components/operations-updates-panel'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -112,6 +113,7 @@ export function OperationsPage() {
   const tabs = [
     { id: 'status' as const, label: 'Status' },
     { id: 'jobs' as const, label: 'Jobs' },
+    { id: 'logs' as const, label: 'Logs' },
     { id: 'updates' as const, label: 'Updates' },
     { id: 'about' as const, label: 'About' },
     ...(can('settings.read') ? [{ id: 'alerts' as const, label: 'Alert rules' }] : []),
@@ -152,6 +154,7 @@ export function OperationsPage() {
         )}
       </div>
       <div {...tabPanelProps('system', 'jobs', tab === 'jobs')}>{tab === 'jobs' && <JobsPanel />}</div>
+      <div {...tabPanelProps('system', 'logs', tab === 'logs')}>{tab === 'logs' && <LogsPanel />}</div>
       <div {...tabPanelProps('system', 'updates', tab === 'updates')}>{tab === 'updates' && <UpdatesPanel />}</div>
       <div {...tabPanelProps('system', 'about', tab === 'about')}>{tab === 'about' && <AboutPanel />}</div>
       {can('settings.read') && (

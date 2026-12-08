@@ -6,7 +6,6 @@ import (
 	"errors"
 	"hash/fnv"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,8 +14,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
+
+var logger = applog.New("metadata")
 
 const (
 	defaultBaseURL   = "https://www.omdbapi.com"
@@ -324,7 +326,7 @@ func (c *Client) pause() time.Time {
 		shared.paused = map[string]time.Time{}
 	}
 	if !shared.paused[c.quotaKey()].Equal(until) {
-		slog.Warn("OMDb daily request limit reached; metadata lookups are paused", "until", until)
+		logger.Warn("OMDb daily request limit reached; metadata lookups are paused", "until", until)
 	}
 	shared.paused[c.quotaKey()] = until
 	return until

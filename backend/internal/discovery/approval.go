@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -410,7 +409,7 @@ func (s *Service) fulfilRequests(ctx context.Context, actor, mediaType, provider
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id FROM discovery_requests WHERE media_type = ?1 AND provider_id = ?2 AND status = 'pending'`, mediaType, providerID)
 	if err != nil {
-		slog.Warn("discovery requests for an added title could not be read", "error", err)
+		logger.Warn("discovery requests for an added title could not be read", "error", err)
 		return
 	}
 	ids := []string{}
@@ -423,7 +422,7 @@ func (s *Service) fulfilRequests(ctx context.Context, actor, mediaType, provider
 	rows.Close()
 	for _, id := range ids {
 		if err := s.fulfilRequest(ctx, actor, id, libraryID, covered); err != nil {
-			slog.Warn("discovery request for an added title stays open", "request", id, "error", err)
+			logger.Warn("discovery request for an added title stays open", "request", id, "error", err)
 		}
 	}
 }
@@ -525,10 +524,10 @@ func (s *Service) recordApprovalFailure(ctx context.Context, request Request, de
 	delivery.Phase = StatusApproving
 	delivery.Message = detail
 	if err := s.setDelivery(writeCtx, s.pool, request.ID, delivery); err != nil {
-		slog.Warn("discovery approval state could not be saved", "request", request.ID, "error", err)
+		logger.Warn("discovery approval state could not be saved", "request", request.ID, "error", err)
 	}
 	if err := s.addEvent(writeCtx, s.pool, request.ID, request.DecidedBy, "approve-failed", StatusApproving, StatusApproving, detail); err != nil {
-		slog.Warn("discovery approval audit could not be saved", "request", request.ID, "error", err)
+		logger.Warn("discovery approval audit could not be saved", "request", request.ID, "error", err)
 	}
 	s.publish(request.ID)
 }
@@ -578,7 +577,7 @@ func (s *Service) queueSearch(mediaType, libraryID string, seasons []int) {
 				}
 			}
 			if err := search(ctx, libraryID); err != nil {
-				slog.Debug("discovery search for an added title skipped", "type", mediaType, "id", libraryID, "error", err)
+				logger.Debug("discovery search for an added title skipped", "type", mediaType, "id", libraryID, "error", err)
 			}
 		})
 		return
@@ -595,7 +594,7 @@ func (s *Service) queueSearch(mediaType, libraryID string, seasons []int) {
 			// The music hook opts in through Sync; throttled so a queued pass respects the module's schedule.
 			if syncer, ok := s.music.(musicSyncer); ok {
 				if err := syncer.Sync(ctx, false); err != nil {
-					slog.Debug("discovery music search queue skipped", "error", err)
+					logger.Debug("discovery music search queue skipped", "error", err)
 				}
 			}
 		}
