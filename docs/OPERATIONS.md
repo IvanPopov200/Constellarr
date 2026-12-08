@@ -199,8 +199,6 @@ directory; media, downloads, posters, and probes are excluded). All files are `0
 directories `0700`. Since format version 2, `database.dump` is a complete SQLite database
 file; the entry keeps its name so archive handling is unchanged.
 
-Private tracker accounts and sessions live in the worker’s SQLite database. To preserve them, stop the app and copy the `.tracker-worker` directory under the application data directory alongside the backup. On a new machine you can also reconnect the accounts from **Settings → Connections**.
-
 The manifest records the format version, the database schema version, the database
 file SHA-256, the creation time, the origin (`manual`, `scheduled`, `rollback`, `imported`),
 the SQLite library version, and the included and excluded data lists shown in the interface.

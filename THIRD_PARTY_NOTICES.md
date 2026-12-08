@@ -14,31 +14,6 @@ Pinned versions are taken from `backend/go.mod`, `backend/go.sum`,
 upstream license/copyright texts required by those components are reproduced
 under `third_party/licenses/`.
 
-## Private tracker worker
-
-The Linux image includes the unmodified upstream Prowlarr 3.1.0.5799 release for
-its architecture. This program runs as a separate process and communicates with
-Constellarr through its HTTP API. The release includes the self-contained .NET
-and ASP.NET Core 10.0.15 runtimes and its NuGet dependencies. Their notices,
-along with Prowlarr’s GPLv3 license, are under `third_party/licenses/prowlarr/`.
-The worker uses Alpine’s OpenSSL and ICU libraries. ICU’s recipe and upstream
-license are under `third_party/licenses/alpine/main/icu/`.
-
-The Dockerfile verifies the published binary and the corresponding Prowlarr
-source by SHA-256. A copy of the source ships in each image at
-`/usr/share/constellarr/third_party/prowlarr-source.tar.gz`.
-
-The native Linux archive (`constellarr-<version>-linux-<arch>.tar.gz`) includes the
-same Prowlarr release built for glibc, also verified by SHA-256, with this file,
-`third_party/`, and the Prowlarr source at `third_party/prowlarr-source.tar.gz`. Its
-`install.sh` installs `par2`, `ffmpeg`, Python, ICU, and OpenSSL from the
-distribution's own packages and `ffsubsync` with its Python dependencies from PyPI,
-so the archive does not redistribute them.
-The release, build scripts and dependency versions are available from the
-[upstream release](https://github.com/Prowlarr/Prowlarr/releases/tag/v3.1.0.5799).
-The source of the embedded MPL-2.0 IPAddressRange 6.3.0 component is also
-[available upstream](https://github.com/jsakamoto/ipaddressrange/tree/db32a5642023b27c26af6ebd3b678271724a2fc5).
-
 ## Layout
 
 - `third_party/licenses/go/<module>@<version>/` — license text(s) copied from

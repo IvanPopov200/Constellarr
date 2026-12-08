@@ -176,11 +176,11 @@ const checklist: [string, ReactNode][] = [
   [
     'torznab',
     <>
-      Keep Prowlarr running for its Torznab feeds. Review the imported torrent indexers in{' '}
+      Review the imported torrent indexers in{' '}
       <a href="#torrents?view=settings" className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
         Torrent settings
       </a>
-      . Automatic searches use every enabled one after you finish, so turning off the Usenet indexer alone does not stop torrent grabs.
+      , or switch them to Constellarr’s built-in indexers before stopping Prowlarr. Automatic searches use every enabled one after you finish, so turning off the Usenet indexer alone does not stop torrent grabs.
     </>,
   ],
 ]

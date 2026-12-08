@@ -1,0 +1,47 @@
+name: Update indexer definitions
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: indexer-definitions
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Fetch, validate, and bundle Cardigann definitions
+        run: |
+          mkdir -p "$RUNNER_TEMP/definitions"
+          go -C backend run ./cmd/cardigann-bundle \
+            -out "$RUNNER_TEMP/definitions/cardigann-definitions.json.gz" \
+            -sums "$RUNNER_TEMP/definitions/SHA256SUMS"
+      - name: Publish rolling definitions release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=indexer-definitions
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --title "Indexer Definitions" \
+              --notes "Automated daily validated Cardigann indexer definitions bundle for Constellarr." \
+              --prerelease=false \
+              "$RUNNER_TEMP/definitions/cardigann-definitions.json.gz" \
+              "$RUNNER_TEMP/definitions/SHA256SUMS"
+          else
+            gh release upload "$tag" \
+              "$RUNNER_TEMP/definitions/cardigann-definitions.json.gz" \
+              "$RUNNER_TEMP/definitions/SHA256SUMS" \
+              --clobber
+          fi

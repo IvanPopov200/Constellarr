@@ -7,13 +7,11 @@ on disk under the download directory.
 
 ## Indexer catalog and tracker authentication
 
-In the Setup guide or **Settings → Connections**, choose **Browse public indexers**. Internet Archive, Nyaa.si, and The Pirate Bay can be added directly without an API key. The Pirate Bay adapter searches APIBay and uses public peer discovery to download magnet results. For other entries, use the per-indexer Torznab feed from your Prowlarr instance.
+Constellarr includes a built-in Cardigann indexer engine (`backend/internal/cardigann`) that searches public indexers and private trackers directly in Go without requiring Prowlarr, Jackett, or any external indexer manager.
 
-The public indexer picker uses Prowlarr's versioned [Cardigann catalog](https://indexers.prowlarr.com/master/12). The list describes trackers and their capabilities. A built-in adapter or a configured Torznab feed performs the actual searches and retrieves the torrent. An existing Prowlarr installation can expose a feed for a tracker it already authenticates to.
+In the Setup guide or **Settings → Connections**, choose **Browse public indexers** to add any public torrent indexer directly without an account or API key. Choose **Browse private trackers** to connect an existing private or semi-private tracker account, fill in its form, and choose **Test and save**. Credentials and session cookies are stored in Constellarr's SQLite database and included in backups. Use **Reconnect** on a saved private tracker to rotate expired credentials.
 
-Choose **Browse private trackers** to connect an existing tracker account. Select the tracker, enter the credentials requested by its form, then choose **Test and save**. The Constellarr image includes the Prowlarr worker that interprets the tracker definition, submits credentials, and maintains its session. The account must already have access to the tracker. Use **Reconnect** on the saved source to replace expired credentials. Trackers requiring an interactive login challenge can still use a Torznab feed from a configured external indexer manager.
-
-The worker fetches tracker definitions on first use and keeps them under the application data directory. Native development builds can point `PROWLARR_BINARY` at the matching Prowlarr executable and require `openssl` on PATH. The worker runs on loopback. Private tracker credentials and sessions live in `.tracker-worker` under the application data directory. Keep this directory with the Constellarr database when moving servers. For a cold backup, stop the app before copying its data directory so the worker's SQLite files are consistent. A restore from the built-in database backup alone requires reconnecting private trackers on a fresh machine.
+Definitions are fetched from Constellarr's daily validated Cardigann definitions bundle (configurable with `CONSTELLARR_DEFINITIONS_URL`) and cached under `<download-dir>/definitions/catalog.json.gz`. Place custom Cardigann `.yml` definitions under `<download-dir>/definitions/custom/` to add or override trackers locally. Custom Torznab feeds also remain supported for external or bespoke feeds.
 
 ## Wiring contract
 
@@ -58,7 +56,7 @@ metadata, piece bitmaps and indexer API keys) are never returned.
 - `GET|POST /api/v1/torrent-sources`, `PUT|DELETE /api/v1/torrent-sources/{id}`,
   `POST /api/v1/torrent-sources/{id}/test` – Torznab source configuration:
   `{name, url, apiKey, categories, enabled, minSeeders, seedRatioLimit, seedTimeLimitMinutes}`.
-  For a built-in source, send `definitionId` (`internetarchive`, `nyaasi`, or `thepiratebay`) and omit the API key and URL.
+  For a built-in public indexer, send `definitionId` and omit the API key and URL.
   On update an empty `apiKey` and omitted `minSeeders` or seed limits keep the stored values;
   `null` clears a seed limit override. Sources report their RSS health as `rssCheckedAt`,
   `rssRetryAt` and `rssError`.

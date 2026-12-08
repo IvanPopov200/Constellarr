@@ -19,10 +19,10 @@ import (
 	"github.com/anacrolix/torrent"
 	"golang.org/x/time/rate"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/cardigann"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
-	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 )
 
 const (
@@ -31,12 +31,11 @@ const (
 )
 
 type Options struct {
-	PrivateTrackerClient *trackerworker.Client
-	Directory            string
-	Testing              bool
-	ListenPort           int
-	Policy               Policy
-	OnImportReady        func()
+	Directory     string
+	Testing       bool
+	ListenPort    int
+	Policy        Policy
+	OnImportReady func()
 }
 
 type Service struct {
@@ -50,11 +49,10 @@ type Service struct {
 	cfg          Settings
 	sourceLimits map[string]seedLimits
 
-	feedMu          sync.Mutex
-	feed            cachedFeed
-	catalog         publicCatalogCache
-	privateTrackers privateTrackerAPI
-	privateCatalog  privateCatalogCache
+	feedMu      sync.Mutex
+	feed        cachedFeed
+	definitions *cardigann.Catalog
+	cardigann   *cardigann.Executor
 
 	engineMu      sync.Mutex
 	publicClient  *torrent.Client
@@ -121,11 +119,10 @@ func New(ctx context.Context, pool *db.Pool, options Options) (*Service, error) 
 		jobLocks:        make(map[string]chan struct{}),
 		processCancels:  make(map[string]processWorker),
 		downloadLimiter: rate.NewLimiter(rate.Inf, 1<<20), uploadLimiter: rate.NewLimiter(rate.Inf, 1<<20),
-		httpClient: boundedHTTPClient(), results: newResultCache(),
-		catalog: publicCatalogCache{path: filepath.Join(directory, ".public-indexers.json")},
-	}
-	if options.PrivateTrackerClient != nil {
-		service.privateTrackers = options.PrivateTrackerClient
+		httpClient:  boundedHTTPClient(),
+		results:     newResultCache(),
+		definitions: cardigann.NewCatalog(cardigann.CatalogOptions{DataDir: directory}),
+		cardigann:   &cardigann.Executor{AllowLoopback: options.Testing},
 	}
 	if usablePolicy(options.Policy) {
 		service.policy = options.Policy

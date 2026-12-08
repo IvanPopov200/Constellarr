@@ -296,7 +296,7 @@ seeding under their separate upload and seeding limits.
 [Torrents](docs/TORRENTS.md) supports magnets, `.torrent` files, Torznab sources with
 RSS polling and minimum seeders, pause/resume/recheck, bandwidth limits, and seeding
 rules. Private torrents seed until both a ratio and a minimum time are reached (1.0 and
-14 days by default), with overrides per source and per torrent. The Docker image includes a Prowlarr worker for private tracker logins. Use **Browse private trackers** in Setup or Settings → Connections to connect an existing account. Torrent library imports
+14 days by default), with overrides per source and per torrent. Built-in Cardigann definitions handle both public indexers and private tracker accounts directly in Constellarr. Use **Browse public indexers** or **Browse private trackers** in Setup or Settings → Connections. Torrent library imports
 keep the seeding payload in place, using hardlinks or copies. Public and private
 torrents use separate listeners; private transfers disable DHT and peer exchange.
 

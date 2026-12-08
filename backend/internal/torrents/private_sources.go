@@ -3,180 +3,228 @@ package torrents
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"strconv"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/cardigann"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
-	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 )
-
-const workerIndexers = "/api/v1/indexer"
-
-type workerIndexer struct {
-	ID         int    `json:"id"`
-	Name       string `json:"name"`
-	Definition string `json:"definitionName"`
-}
-
-func workerName(definition string) string { return "Constellarr - " + definition }
-func workerPath(id int) string            { return workerIndexers + "/" + strconv.Itoa(id) }
-func (i workerIndexer) matches(id string) bool {
-	return i.ID > 0 && i.Name == workerName(id) && (trackerTemplate{Definition: i.Definition}).id() == id
-}
 
 var errReconnect = errors.New("the saved tracker connection is missing. Reconnect it with your tracker credentials")
 
-// Check ownership before using a numeric worker ID, which can change after restoring either database.
-func (s *Service) ownedPrivateTracker(ctx context.Context, source storedSource) (json.RawMessage, error) {
-	if s.privateTrackers == nil {
-		return nil, errWorkerUnavailable
-	}
-	var raw json.RawMessage
-	if err := s.privateTrackers.Do(ctx, "GET", workerPath(source.workerID), nil, &raw); err != nil {
-		if errors.Is(err, trackerworker.ErrNotFound) {
-			return nil, errReconnect
-		}
-		return nil, err
-	}
-	var row workerIndexer
-	if json.Unmarshal(raw, &row) != nil || row.ID != source.workerID || !row.matches(source.source.DefinitionID) {
-		return nil, errReconnect
-	}
-	return raw, nil
-}
-
-func managedFeedURL(base, target *url.URL) bool {
-	if base.Scheme != target.Scheme || !sameOrigin(base, target) || target.User != nil {
-		return false
-	}
-	prefix := strings.TrimSuffix(base.Path, "/api")
-	return target.EscapedPath() == base.EscapedPath() || target.EscapedPath() == prefix+"/download" || target.EscapedPath() == "/api/v1/indexer"+prefix+"/download"
-}
-
-func (s *Service) testPrivateSource(ctx context.Context, source storedSource) (SourceTest, error) {
-	raw, err := s.ownedPrivateTracker(ctx, source)
-	if err == nil {
-		err = s.privateTrackers.Do(ctx, "POST", workerIndexers+"/test", raw, nil)
-	}
-	if err != nil {
-		return SourceTest{Error: err.Error()}, nil
-	}
-	return SourceTest{OK: true, Caps: []string{"search"}}, nil
-}
-
-// Keep the lock across both stores. A named remote record can be reclaimed if a previous request lost its response.
 func (s *Service) connectPrivate(ctx context.Context, id string, values map[string]any) (Source, error) {
-	t, err := s.privateTemplate(ctx, id)
+	def, err := s.definitions.Get(ctx, id)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && !def.IsPrivate()) {
+		return Source{}, ErrNotFound
+	}
 	if err != nil {
 		return Source{}, err
 	}
-	t, err = t.configure(values)
+	cfg, err := def.Configure(values)
 	if err != nil {
-		return Source{}, err
+		return Source{}, invalid(err.Error())
 	}
-	release, err := s.lockTracker(ctx, id)
+	var session cardigann.Session
+	if def.Login != nil {
+		session, err = s.cardigann.Login(ctx, def, cfg, session)
+	} else {
+		_, session, err = s.cardigann.Search(ctx, def, cfg, session, "")
+	}
 	if err != nil {
-		return Source{}, err
+		return Source{}, invalid(err.Error())
 	}
-	defer release()
-
-	var remote []workerIndexer
-	if err = s.privateTrackers.Do(ctx, "GET", workerIndexers, nil, &remote); err != nil {
-		return Source{}, err
+	cfgJSON, err := json.Marshal(cfg)
+	if err != nil {
+		return Source{}, ErrInvalid
 	}
-	var workerID int
-	for _, row := range remote {
-		if row.matches(id) {
-			workerID = row.ID
-			break
-		}
+	cookiesJSON, err := marshalCookies(session)
+	if err != nil {
+		return Source{}, ErrInvalid
 	}
-	var profiles []struct {
-		ID int `json:"id"`
+	stored, err := scanSource(s.pool.QueryRow(ctx, `INSERT INTO torrent_sources (id, name, url, definition_id, worker_id, definition_private, definition_config, definition_cookies)
+		VALUES (?1, ?2, '', ?3, 0, true, ?4, ?5)
+		ON CONFLICT (definition_id) WHERE definition_id <> '' DO UPDATE SET
+			worker_id = 0,
+			definition_private = true,
+			definition_config = EXCLUDED.definition_config,
+			definition_cookies = EXCLUDED.definition_cookies,
+			updated_at = `+db.Now+`
+		WHERE torrent_sources.definition_private OR torrent_sources.worker_id > 0
+		RETURNING `+sourceColumns, rand.Text(), def.Name, def.ID, string(cfgJSON), cookiesJSON))
+	if errors.Is(err, db.ErrNoRows) {
+		return Source{}, ErrConflict
 	}
-	if err = s.privateTrackers.Do(ctx, "GET", "/api/v1/appprofile", nil, &profiles); err != nil {
-		return Source{}, err
-	}
-	if len(profiles) == 0 || profiles[0].ID <= 0 {
-		return Source{}, errors.New("the private tracker worker has no search profile")
-	}
-	name := t.Name
-	t.Name = workerName(id)
-	request := struct {
-		trackerTemplate
-		ID       int  `json:"id,omitempty"`
-		Profile  int  `json:"appProfileId"`
-		Priority int  `json:"priority"`
-		Enable   bool `json:"enable"`
-		Redirect bool `json:"redirect"`
-	}{t, workerID, profiles[0].ID, 25, true, false}
-
-	// The enabled create/update endpoint authenticates to the tracker before it saves.
-	if workerID == 0 {
-		var saved workerIndexer
-		if err = s.privateTrackers.Do(ctx, "POST", workerIndexers, request, &saved); err != nil {
-			return Source{}, err
-		}
-		if !saved.matches(id) {
-			return Source{}, errors.New("the private tracker worker returned an unexpected connection")
-		}
-		workerID = saved.ID
-	} else if err = s.privateTrackers.Do(ctx, "PUT", workerPath(workerID), request, nil); err != nil {
-		return Source{}, err
-	}
-	stored, err := scanSource(s.pool.QueryRow(ctx, `INSERT INTO torrent_sources (id,name,url,definition_id,worker_id) VALUES (?1,?2,'',?3,?4)
-		ON CONFLICT (definition_id) WHERE definition_id <> '' DO UPDATE SET worker_id=EXCLUDED.worker_id, updated_at=`+db.Now+`
-		WHERE torrent_sources.worker_id>0 RETURNING `+sourceColumns, rand.Text(), name, id, workerID))
 	if err != nil {
 		return Source{}, storeError("save private tracker", err)
 	}
 	return stored.source, s.loadSourceLimits(ctx)
 }
 
-func (s *Service) deletePrivateSource(ctx context.Context, current storedSource) error {
-	release, err := s.lockTracker(ctx, current.source.DefinitionID)
-	if err != nil {
-		return err
-	}
-	defer release()
-	current, err = scanSource(s.pool.QueryRow(ctx, `SELECT `+sourceColumns+` FROM torrent_sources WHERE id=?1`, current.source.ID))
-	if errors.Is(err, db.ErrNoRows) {
-		return ErrNotFound
+func (s *Service) definitionContext(ctx context.Context, source storedSource) (*cardigann.Definition, map[string]any, cardigann.Session, error) {
+	def, err := s.definitions.Get(ctx, source.source.DefinitionID)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, cardigann.Session{}, errors.New("indexer definition is not available in the catalog")
 	}
 	if err != nil {
-		return storeError("load private tracker", err)
+		return nil, nil, cardigann.Session{}, err
 	}
-	if _, err = s.ownedPrivateTracker(ctx, current); err == nil {
-		err = s.privateTrackers.Do(ctx, "DELETE", workerPath(current.workerID), nil, nil)
+	cfg := map[string]any{}
+	if source.defConfig != "" {
+		_ = json.Unmarshal([]byte(source.defConfig), &cfg)
 	}
-	if err != nil && !errors.Is(err, errReconnect) && !errors.Is(err, trackerworker.ErrNotFound) {
-		return err
+	if source.source.Managed && len(cfg) == 0 {
+		return nil, nil, cardigann.Session{}, errReconnect
 	}
-	if _, err = s.pool.Exec(ctx, `DELETE FROM torrent_sources WHERE id=?1`, current.source.ID); err != nil {
-		return storeError("remove private tracker", err)
+	if len(cfg) == 0 {
+		cfg, err = def.Configure(nil)
+		if err != nil {
+			return nil, nil, cardigann.Session{}, err
+		}
+	} else {
+		if base, _ := cfg["baseUrl"].(string); base == "" {
+			cfg["baseUrl"] = def.PrimaryLink()
+		}
+		if site, _ := cfg["sitelink"].(string); site == "" {
+			base, _ := cfg["baseUrl"].(string)
+			if !strings.HasSuffix(base, "/") {
+				base += "/"
+			}
+			cfg["sitelink"] = base
+		}
 	}
-	return s.loadSourceLimits(ctx)
+	session := unmarshalCookies(source.defCookies)
+	return def, cfg, session, nil
 }
 
-// lockTracker waits for the per-tracker lock that keeps the worker's record and the stored source in step across services.
-func (s *Service) lockTracker(ctx context.Context, definitionID string) (func(), error) {
-	for {
-		release, held, err := db.TryLock(ctx, s.pool, "torrent-tracker-"+hex.EncodeToString([]byte(definitionID)))
-		if err != nil {
-			return nil, storeError("lock tracker", err)
-		}
-		if held {
-			return release, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
+func (s *Service) testDefinitionSource(ctx context.Context, source storedSource) (SourceTest, error) {
+	def, cfg, session, err := s.definitionContext(ctx, source)
+	if err != nil {
+		return SourceTest{Error: err.Error()}, nil
 	}
+	if source.source.Managed && def.Login != nil {
+		updated, loginErr := s.cardigann.Login(ctx, def, cfg, session)
+		if loginErr != nil {
+			return SourceTest{Error: loginErr.Error()}, nil
+		}
+		s.persistCookies(ctx, source, updated)
+		return SourceTest{OK: true, Caps: []string{"search"}}, nil
+	}
+	_, updated, searchErr := s.cardigann.Search(ctx, def, cfg, session, "")
+	if searchErr != nil {
+		return SourceTest{Error: searchErr.Error()}, nil
+	}
+	s.persistCookies(ctx, source, updated)
+	return SourceTest{OK: true, Caps: []string{"search"}}, nil
+}
+
+func (s *Service) definitionSearch(ctx context.Context, source storedSource, query string) ([]SearchResult, error) {
+	def, cfg, session, err := s.definitionContext(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	rawResults, updated, err := s.cardigann.Search(ctx, def, cfg, session, query)
+	s.persistCookies(ctx, source, updated)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]SearchResult, 0, min(len(rawResults), maxResultsPerSource))
+	for _, r := range rawResults {
+		if len(results) >= maxResultsPerSource {
+			break
+		}
+		title := sanitizeDisplayName(r.Title)
+		if title == "" {
+			continue
+		}
+		magnet := strings.TrimSpace(r.Magnet)
+		if magnet == "" && r.InfoHash != "" {
+			magnet = magnetFromInfoHash(r.InfoHash, title)
+		}
+		link := strings.TrimSpace(r.Link)
+		if link == "" && magnet == "" {
+			continue
+		}
+		guid := firstNonEmpty(r.GUID, link, magnet, title)
+		sum := sha256.Sum256([]byte(source.source.ID + "\x00" + guid))
+		id := hex.EncodeToString(sum[:])[:20]
+		isPrivate := source.source.Managed || r.Private
+		s.results.put(id, cachedResult{
+			sourceID: source.source.ID,
+			url:      link,
+			magnet:   magnet,
+			private:  isPrivate,
+			title:    title,
+			expires:  time.Now().Add(resultTTL),
+		})
+		out := SearchResult{
+			ID:        id,
+			SourceID:  source.source.ID,
+			Source:    source.source.Name,
+			Title:     title,
+			Size:      r.Size,
+			Seeders:   r.Seeders,
+			Leechers:  r.Leechers,
+			Published: r.Published,
+			Category:  sanitizeDisplayName(r.Category),
+		}
+		if !isPrivate {
+			hash := r.InfoHash
+			if hash == "" && magnet != "" {
+				if parsed, err := parseMagnet(magnet); err == nil {
+					hash = parsed
+				}
+			}
+			out.Magnet = magnetFromInfoHash(hash, title)
+		}
+		results = append(results, out)
+	}
+	return results, nil
+}
+
+func (s *Service) resolveDefinitionDownload(ctx context.Context, source storedSource, rawURL string) ([]byte, string, error) {
+	def, cfg, session, err := s.definitionContext(ctx, source)
+	if err != nil {
+		return nil, "", err
+	}
+	payload, magnet, updated, err := s.cardigann.ResolveDownload(ctx, def, cfg, session, rawURL)
+	s.persistCookies(ctx, source, updated)
+	return payload, magnet, err
+}
+
+func (s *Service) persistCookies(ctx context.Context, source storedSource, session cardigann.Session) {
+	if s.pool == nil || source.source.ID == "" {
+		return
+	}
+	encoded, err := marshalCookies(session)
+	if err != nil || encoded == source.defCookies {
+		return
+	}
+	_, _ = s.pool.Exec(ctx, `UPDATE torrent_sources SET definition_cookies = ?2 WHERE id = ?1`, source.source.ID, encoded)
+}
+
+func marshalCookies(session cardigann.Session) (string, error) {
+	if len(session.Cookies) == 0 {
+		return "[]", nil
+	}
+	raw, err := json.Marshal(session.Cookies)
+	if err != nil {
+		return "[]", err
+	}
+	return string(raw), nil
+}
+
+func unmarshalCookies(raw string) cardigann.Session {
+	if raw == "" || raw == "[]" {
+		return cardigann.Session{}
+	}
+	var cookies []cardigann.StoredCookie
+	if json.Unmarshal([]byte(raw), &cookies) != nil {
+		return cardigann.Session{}
+	}
+	return cardigann.Session{Cookies: cookies}
 }

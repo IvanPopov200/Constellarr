@@ -26,7 +26,6 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/subtitles"
 	"github.com/IvanPopov200/Constellarr/backend/internal/torrents"
-	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -126,14 +125,7 @@ func runServer(shutdown context.Context, addr, databasePath string) (restart boo
 		return false, err
 	}
 	automation.add(musicLibrary.Close)
-	privateTrackers, workerErr := trackerworker.Start(workersCtx, settings.Directory)
-	if workerErr != nil {
-		slog.Warn("private tracker worker unavailable", "error", workerErr)
-	}
-	if privateTrackers != nil {
-		automation.add(privateTrackers.Close)
-	}
-	transfers, err := torrents.New(workersCtx, pool, torrents.Options{Directory: settings.Directory, Policy: manager.Policy(), OnImportReady: manager.NotifyFinished, PrivateTrackerClient: privateTrackers})
+	transfers, err := torrents.New(workersCtx, pool, torrents.Options{Directory: settings.Directory, Policy: manager.Policy(), OnImportReady: manager.NotifyFinished})
 	if err != nil {
 		return false, err
 	}

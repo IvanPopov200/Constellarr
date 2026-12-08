@@ -30,7 +30,7 @@ const titles: Record<FreshStep, string> = {
 
 const descriptions: Record<FreshStep, string> = {
   methods: 'Choose how Constellarr gets releases. Select one or both; you can change this later in Settings.',
-  torrent: 'Add a public indexer, sign in to a private tracker, or connect a Torznab feed from Prowlarr or Jackett.',
+  torrent: 'Add a public indexer, sign in to a private tracker, or connect a custom Torznab feed.',
   indexer: 'Add the Newznab address and API key from your indexer account so Constellarr can find NZBs.',
   server: 'Add the NNTP server from your Usenet provider. Constellarr downloads articles from it directly.',
   folders: 'Choose where completed movies, TV and music belong. Constellarr organizes accepted downloads into these folders.',
@@ -38,7 +38,7 @@ const descriptions: Record<FreshStep, string> = {
 }
 
 const needs: Partial<Record<FreshStep, ReactNode>> = {
-  torrent: 'Public indexers need no account. Private trackers ask for the username and password you sign in with. For Prowlarr or Jackett, copy the per-indexer Torznab URL and API key.',
+  torrent: 'Public indexers need no account. Private trackers ask for the credentials you sign in with. Custom Torznab feeds take a feed URL and API key.',
   indexer: 'From your indexer account: the Newznab API URL and API key. Add the row; testing it before continuing is recommended, not required.',
   server: 'From your Usenet provider: host, port, username, password and your plan’s connection limit. TLS uses port 563.',
   folders: 'Use paths as the Constellarr server or container sees them, such as /data/movies in Docker. Keep downloads and libraries on one mount so imports hard-link instead of copying.',
