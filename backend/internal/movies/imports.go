@@ -153,9 +153,11 @@ func (s *Service) runImport(ctx context.Context, cfg Config, movieID string, job
 		return 0, nil
 	}
 	if err != nil {
+		logger.Warn("movie import failed", "movie", movieID, "job", acquisition.JobID, "release", acquisition.Title, "error", err)
 		return 0, s.recordImportFailure(ctx, cfg, movieID, acquisition, err)
 	}
 	if len(notifyPaths) > 0 {
+		logger.Info("movie imported", "movie", notifyMovie.ID, "title", notifyMovie.Metadata.Title, "job", acquisition.JobID, "files", len(notifyPaths))
 		s.notifyImport(ctx, cfg, notifyMovie, notifyPaths)
 	}
 	return imported, nil

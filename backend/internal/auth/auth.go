@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
@@ -28,6 +28,8 @@ const (
 	nameMaxRunes      = 64
 	maxUserAgentRunes = 256
 )
+
+var logger = applog.New("auth")
 
 type Service struct {
 	pool          *db.Pool
@@ -144,7 +146,7 @@ func (s *Service) warnCredentialCheck(err error) {
 		s.warnSuppressed++
 		return
 	}
-	slog.Warn("auth: credential check failed", "error", err, "suppressed_since_last", s.warnSuppressed)
+	logger.Warn("auth: credential check failed", "error", err, "suppressed_since_last", s.warnSuppressed)
 	s.warnUntil, s.warnSuppressed = time.Now().Add(time.Minute), 0
 }
 

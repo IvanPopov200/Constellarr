@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
@@ -105,7 +106,7 @@ func New(ctx context.Context, pool *db.Pool, opts Options) (*Service, error) {
 	}
 	logger := opts.Logger
 	if logger == nil {
-		logger = slog.Default()
+		logger = applog.New("subtitles")
 	}
 	return &Service{
 		pool:         pool,

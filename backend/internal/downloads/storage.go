@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -285,7 +284,7 @@ func (m *Manager) Sweep(ctx context.Context) {
 			m.removeTrash(name)
 		case entry.IsDir() && isJobID(name) && !m.running(name):
 			if err := m.tidyWorkspace(ctx, name, settings.RetentionHours); err != nil && ctx.Err() == nil {
-				slog.Warn("downloads: workspace cleanup failed", "job", name, "error", err.Error())
+				logger.Warn("workspace cleanup failed", "job", name, "error", err.Error())
 			}
 		}
 	}
@@ -350,6 +349,6 @@ func (m *Manager) tidyWorkspace(ctx context.Context, id string, retentionHours i
 
 func (m *Manager) removeTrash(name string) {
 	if err := os.RemoveAll(filepath.Join(m.root, name)); err != nil {
-		slog.Warn("downloads: removing a finished workspace failed", "error", err.Error())
+		logger.Warn("removing finished workspace failed", "error", err.Error())
 	}
 }

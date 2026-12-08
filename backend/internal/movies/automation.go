@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
@@ -28,6 +28,8 @@ const automationLockName = "movies-automation"
 // AutomationInterval is how often imports, RSS, wanted searches and metadata refreshes are checked.
 const AutomationInterval = 20 * time.Second
 
+var logger = applog.New("movies")
+
 func (s *Service) Start(ctx context.Context) {
 	s.startOnce.Do(func() {
 		runCtx, cancel := context.WithCancel(ctx)
@@ -38,7 +40,7 @@ func (s *Service) Start(ctx context.Context) {
 			for {
 				err := operations.TrackJob("movies", func() error { _, err := s.Sync(runCtx, false); return err })
 				if err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) {
-					slog.Warn("movie automation needs attention", "error", err)
+					logger.Warn("movie automation needs attention", "error", err)
 				}
 				select {
 				case <-runCtx.Done():

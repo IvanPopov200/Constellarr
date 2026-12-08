@@ -355,6 +355,7 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Job, error) {
 			return Job{}, err
 		}
 	}
+	logger.Info("torrent queued", "job", created.ID, "title", created.Title, "source", created.Source)
 	if !s.policyAllowed() {
 		reason := s.holdReason()
 		if err := s.setQueuedReason(ctx, s.pool, created.ID, reason); err != nil {

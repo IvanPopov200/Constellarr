@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -429,7 +428,7 @@ func (s *Service) runExplore(ctx context.Context) {
 		case <-ticker.C:
 			_ = operations.TrackJob("explore", func() error { return s.RefreshExplore(ctx, true) })
 			if err := operations.TrackJob("tmdb-prune", func() error { return s.PruneTMDB(ctx) }); err != nil && ctx.Err() == nil {
-				slog.Warn("old TMDB data could not be pruned", "error", err)
+				logger.Warn("old TMDB data could not be pruned", "error", err)
 			}
 		case <-s.explore.wake:
 			_ = s.RefreshExplore(ctx, false)

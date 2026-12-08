@@ -410,6 +410,8 @@ func (s *Service) runProcessing(ctx context.Context, row processingRow) {
 	row.state, row.error, row.files = processCompleted, "", files
 	if err := s.saveProcessing(ctx, s.pool, row); err != nil {
 		s.setEngineError(err.Error())
+	} else {
+		logger.Info("torrent processing completed", "job", row.jobID, "files", len(files))
 	}
 }
 
@@ -447,6 +449,7 @@ func (s *Service) prepareProcessedDir(dir string) error {
 }
 
 func (s *Service) failProcessing(ctx context.Context, jobID, message string) {
+	logger.Error("torrent processing failed", "job", jobID, "error", message)
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	if err := s.saveProcessing(writeCtx, s.pool, processingRow{jobID: jobID, state: processFailed, error: message}); err != nil {

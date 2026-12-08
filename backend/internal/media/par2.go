@@ -44,21 +44,27 @@ func verifyAndRepair(ctx context.Context, dir string, missingSegments int, setSt
 	}
 	if set == "" {
 		if missingSegments > 0 {
+			logger.Warn("no PAR2 files found for download with missing segments", "missing_segments", missingSegments)
 			return fmt.Errorf("download has %d missing segment(s) and no PAR2 recovery data is available", missingSegments)
 		}
+		logger.Debug("no PAR2 files found; skipping verification")
 		return nil
 	}
+	logger.Info("verifying download with PAR2", "set", set, "missing_segments", missingSegments)
 	repair, err := runPAR2(ctx, dir, "verify", set)
 	if err != nil {
 		return unrepaired(missingSegments, err)
 	}
 	if !repair {
+		logger.Info("PAR2 verification passed without repair", "set", set)
 		return nil
 	}
+	logger.Info("PAR2 verification found repairable damage; starting repair", "set", set, "missing_segments", missingSegments)
 	stage(setStage, stageRepairing)
 	if _, err := runPAR2(ctx, dir, "repair", set); err != nil {
 		return unrepaired(missingSegments, err)
 	}
+	logger.Info("PAR2 repair succeeded", "set", set)
 	return nil
 }
 
@@ -249,6 +255,8 @@ func runPAR2(ctx context.Context, dir, mode, file string) (bool, error) {
 	runCtx, cancel := context.WithTimeout(ctx, par2Timeout)
 	defer cancel()
 	args := append([]string{mode, "-q", "-t2", "-m256", "--", file}, candidates...)
+	logger.Debug("running par2", "mode", mode, "set", file, "candidates", len(candidates))
+	startedAt := time.Now()
 	cmd := exec.CommandContext(runCtx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TMPDIR=" + os.TempDir(), "LC_ALL=C"}
@@ -256,13 +264,16 @@ func runPAR2(ctx context.Context, dir, mode, file string) (bool, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	runErr := cmd.Run()
+	durationMS := time.Since(startedAt).Milliseconds()
 	if runErr == nil {
+		logger.Debug("par2 finished", "mode", mode, "set", file, "exit_code", 0, "duration_ms", durationMS)
 		return false, nil
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return false, ctxErr
 	}
 	if runCtx.Err() != nil {
+		logger.Warn("par2 timed out", "mode", mode, "set", file, "duration_ms", durationMS)
 		return false, fmt.Errorf("PAR2 %s timed out", mode)
 	}
 	code := -1
@@ -271,11 +282,14 @@ func runPAR2(ctx context.Context, dir, mode, file string) (bool, error) {
 		code = exitErr.ExitCode()
 	}
 	if code < 0 {
+		logger.Warn("par2 failed to start", "mode", mode, "set", file, "error", runErr)
 		return false, fmt.Errorf("PAR2 %s failed to run", mode)
 	}
 	if mode == "verify" && code == 1 {
+		logger.Debug("par2 verify reported repairable damage", "set", file, "duration_ms", durationMS, "output", out.summary())
 		return true, nil
 	}
+	logger.Warn("par2 exited with error", "mode", mode, "set", file, "exit_code", code, "duration_ms", durationMS, "output", out.summary())
 	if mode == "verify" && code == 2 {
 		if detail := out.detail(); detail != "" {
 			return false, fmt.Errorf("%w: %s", ErrInsufficientRecovery, detail)
@@ -324,4 +338,12 @@ func (o *par2Output) detail() string {
 		detail = detail[:160]
 	}
 	return detail
+}
+
+func (o *par2Output) summary() string {
+	text := strings.TrimSpace(string(o.tail))
+	if len(text) > 1024 {
+		text = text[len(text)-1024:]
+	}
+	return strings.ReplaceAll(text, "\r", "")
 }

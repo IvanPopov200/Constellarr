@@ -23,6 +23,7 @@ const (
 )
 
 type serverClient struct {
+	host      string
 	pool      *nntppool.Client
 	tripped   atomic.Bool
 	tripErr   atomic.Pointer[error]
@@ -31,7 +32,9 @@ type serverClient struct {
 
 // trip stores the cause before flipping tripped so concurrent readers never observe a nil cause.
 func (c *serverClient) trip(err error) {
-	c.tripErr.CompareAndSwap(nil, &err)
+	if c.tripErr.CompareAndSwap(nil, &err) {
+		logger.Warn("usenet server circuit breaker tripped", "host", c.host, "error", err)
+	}
 	c.tripped.Store(true)
 }
 

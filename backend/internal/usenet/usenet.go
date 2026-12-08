@@ -20,8 +20,11 @@ import (
 	"github.com/javi11/nntppool/v5"
 	"golang.org/x/time/rate"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
+
+var logger = applog.New("usenet")
 
 const (
 	providerAttemptTimeout   = 25 * time.Second
@@ -196,6 +199,17 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	}
 	// Only releases provably lacking any .par2 file in the NZB or existing input dir can abort early on missing articles.
 	fastFailNoPAR2 := allNamed && !hasPAR2Index && smallestVol < 0 && !dirHasPAR2(dir) && totalNZBSegments > fastFailMissingThreshold
+	startedAt := time.Now()
+	logger.Info("usenet download started",
+		"files", len(files),
+		"segments", state.totalSegments,
+		"cached", state.completed,
+		"deferred_par2_files", len(par2Files),
+		"total_bytes", state.totalBytes,
+		"servers", len(servers),
+		"include_par2", cfg.IncludePAR2,
+		"fast_fail_no_par2", fastFailNoPAR2,
+	)
 	emit(onProgress, state.snapshot())
 	if err := preflight(cfg, state.totalBytes); err != nil {
 		return Result{}, err
@@ -215,6 +229,10 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		damagedErr      error
 		fatal           error
 		missingArticles int
+		hardFailures    int
+		notFoundCount   int
+		crcErrors       int
+		badArticleCount int
 	)
 	recordMissing := func(st *fileState) {
 		st.missing++
@@ -222,6 +240,8 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		missingArticles++
 		if fastFailNoPAR2 && hardErr == nil && missingArticles >= fastFailMissingThreshold {
 			fatal = errors.New("too many missing articles on the configured Usenet servers")
+			logger.Warn("usenet fast-fail triggered on release without PAR2",
+				"missing", missingArticles, "threshold", fastFailMissingThreshold, "total_segments", totalNZBSegments)
 			jobCancel()
 		}
 		emit(onProgress, state.snapshot())
@@ -289,18 +309,32 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 					} else {
 						fatal = res.err
 					}
+					logger.Error("usenet fatal transfer error", "file", st.nzb.name, "part", res.task.number, "error", res.err)
 					jobCancel()
 					continue
 				}
 				if res.hard {
+					hardFailures++
 					if hardErr == nil {
 						hardErr = res.err
+						logger.Warn("usenet hard segment error", "file", st.nzb.name, "part", res.task.number, "message_id", res.task.messageID, "error", res.err)
+					} else {
+						logger.Debug("usenet hard segment error", "file", st.nzb.name, "part", res.task.number, "message_id", res.task.messageID, "error", res.err)
 					}
 					st.missing++
 					state.missing++
 					emit(onProgress, state.snapshot())
 					continue
 				}
+				switch {
+				case errors.Is(res.err, nntppool.ErrArticleNotFound):
+					notFoundCount++
+				case errors.Is(res.err, nntppool.ErrCRCMismatch):
+					crcErrors++
+				default:
+					badArticleCount++
+				}
+				logger.Debug("usenet segment missing", "file", st.nzb.name, "part", res.task.number, "message_id", res.task.messageID, "error", res.err)
 				if damagedErr == nil {
 					damagedErr = res.err
 				}
@@ -308,6 +342,8 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 				continue
 			}
 			if err := st.accept(res.seg); err != nil {
+				badArticleCount++
+				logger.Debug("usenet segment rejected", "file", st.nzb.name, "part", res.task.number, "message_id", res.task.messageID, "error", err)
 				if damagedErr == nil {
 					damagedErr = err
 				}
@@ -328,6 +364,8 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		for _, i := range par2Files {
 			par2Tasks = append(par2Tasks, enqueueFile(i, true)...)
 		}
+		logger.Info("fetching deferred PAR2 recovery volumes",
+			"missing_segments", state.missing, "par2_files", len(par2Files), "par2_segments", len(par2Tasks))
 		emit(onProgress, state.snapshot())
 		if err := preflight(cfg, state.totalBytes); err != nil {
 			return Result{MissingSegments: state.missing}, err
@@ -357,11 +395,30 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	}
 	result, err := assembleAll(dir, partsDir, states, state)
 	result.DeferredPAR2 = deferredPAR2
+	logAttrs := []any{
+		"files", len(result.Files),
+		"completed", state.completed,
+		"total_segments", state.totalSegments,
+		"missing", state.missing,
+		"not_found", notFoundCount,
+		"crc_errors", crcErrors,
+		"bad_articles", badArticleCount,
+		"hard_errors", hardFailures,
+		"deferred_par2", deferredPAR2,
+		"duration_ms", time.Since(startedAt).Milliseconds(),
+	}
 	if err != nil {
+		logger.Warn("usenet assembly failed", append(logAttrs, "error", err)...)
 		return result, err
 	}
 	if hardErr != nil {
+		logger.Warn("usenet download failed with hard segment errors", append(logAttrs, "error", hardErr)...)
 		return result, fmt.Errorf("usenet: %d of %d segments failed: %w", state.missing, state.totalSegments, providerErr(hosts, hardErr))
+	}
+	if state.missing > 0 {
+		logger.Warn("usenet download finished with missing segments", logAttrs...)
+	} else {
+		logger.Info("usenet download finished", logAttrs...)
 	}
 	return result, nil
 }
@@ -424,7 +481,7 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter, paid *atomic.Int64) ([]*serverClient, error) {
 	clients := make([]*serverClient, 0, len(servers))
 	for _, server := range servers {
-		sc := &serverClient{}
+		sc := &serverClient{host: server.Host}
 		pool, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter, paid, &sc.status502)}, nntppool.WithStatProbe(false))
 		if err != nil {
 			closeClients(clients)

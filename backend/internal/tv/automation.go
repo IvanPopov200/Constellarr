@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 
@@ -22,6 +22,8 @@ import (
 )
 
 const tvAutomationLockName = "tv-automation"
+
+var logger = applog.New("tv")
 
 const (
 	AutomationInterval      = 20 * time.Second
@@ -42,7 +44,7 @@ func (s *Service) Start(ctx context.Context) {
 			for {
 				err := operations.TrackJob("tv", func() error { _, err := s.Sync(runCtx, false); return err })
 				if err != nil && runCtx.Err() == nil && !errors.Is(err, ErrConflict) && !errors.Is(err, downloads.ErrNotConfigured) {
-					slog.Warn("TV automation needs attention", "error", err)
+					logger.Warn("TV automation needs attention", "error", err)
 				}
 				select {
 				case <-runCtx.Done():
@@ -187,7 +189,7 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 	if result.Grabbed > 0 {
 		// The downloads already queued are reported even when the time ran out or a later grab failed.
 		if stopped != nil {
-			slog.Warn("TV automatic search stopped early", "series", seriesID, "error", stopped)
+			logger.Warn("TV automatic search stopped early", "series", seriesID, "error", stopped)
 			cause := "a download could not be queued"
 			if work.Err() != nil {
 				cause = "the search ran out of time"
@@ -384,7 +386,7 @@ func (s *Service) grabSearchResult(ctx context.Context, series Series, episode E
 		if _, err := s.Grab(ctx, series.ID, GrabInput{Target: target, ReleaseID: release.ID, Automatic: true, FromSearch: true}); err == nil {
 			result.Queued++
 		} else if !errors.Is(err, ErrConflict) {
-			slog.Warn("TV grab failed", "series", series.ID, "release", release.ID, "error", err)
+			logger.Warn("TV grab failed", "series", series.ID, "release", release.ID, "error", err)
 		}
 		for _, id := range covered {
 			active[id] = true

@@ -16,10 +16,14 @@ import (
 	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 )
 
-var discardLogger = slog.New(slog.DiscardHandler)
+var (
+	discardLogger = slog.New(slog.DiscardHandler)
+	logger        = applog.New("torrents")
+)
 
 func count(value torrent.Count) int64 { return value.Int64() }
 
@@ -195,12 +199,18 @@ func (s *Service) closeClients() {
 }
 
 func (s *Service) setEngineError(message string) {
+	if message != "" {
+		logger.Warn("torrent engine error", "error", message)
+	}
 	s.engineMu.Lock()
 	s.engineErr, s.clientErr = message, false
 	s.engineMu.Unlock()
 }
 
 func (s *Service) setClientError(message string) {
+	if message != "" {
+		logger.Warn("torrent client error", "error", message)
+	}
 	s.engineMu.Lock()
 	s.engineErr, s.clientErr = message, true
 	s.engineMu.Unlock()
@@ -399,6 +409,7 @@ func directoryHasData(dir string) bool {
 }
 
 func (s *Service) failRun(ctx context.Context, id, message string) {
+	logger.Error("torrent job failed", "job", id, "error", message)
 	if err := s.markFailed(ctx, s.pool, id, message); err != nil {
 		s.setEngineError(err.Error())
 	}
@@ -739,6 +750,7 @@ func (s *Service) finishDownload(ctx context.Context, run *jobRun, now time.Time
 			if err := s.markSeeding(ctx, s.pool, run.job.ID, now, uploaded, bits); err != nil {
 				return err
 			}
+			logger.Info("torrent download finished; seeding", "job", run.job.ID, "title", job.Title, "bytes", run.tor.Length())
 			run.mu.Lock()
 			run.seedingAt, run.job.Status = now, statusSeeding
 			run.mu.Unlock()
@@ -750,6 +762,7 @@ func (s *Service) finishDownload(ctx context.Context, run *jobRun, now time.Time
 	if err := s.markCompleted(ctx, s.pool, run.job.ID, elapsed, uploaded, bits); err != nil {
 		return err
 	}
+	logger.Info("torrent completed", "job", run.job.ID, "title", job.Title, "uploaded_bytes", uploaded, "seed_seconds", elapsed)
 	run.mu.Lock()
 	run.completed = true
 	run.mu.Unlock()

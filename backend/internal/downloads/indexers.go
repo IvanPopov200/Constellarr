@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
@@ -27,6 +28,8 @@ const (
 	limitWait      = time.Hour
 	maxLimitWait   = 24 * time.Hour
 )
+
+var indexerLog = applog.New("indexer")
 
 type source struct {
 	Indexer
@@ -245,11 +248,15 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 			continue
 		}
 		wg.Go(func() {
+			started := time.Now()
 			items, err := call(src.client)
 			m.record(src.ID, src.Name, err)
 			results[i] = items
 			if err != nil {
+				indexerLog.Warn("indexer search failed", "indexer", src.Name, "category", category, "duration_ms", time.Since(started).Milliseconds(), "error", err)
 				failures[i] = IndexerFailure{Indexer: src.Name, Reason: reason(err)}
+			} else {
+				indexerLog.Debug("indexer search finished", "indexer", src.Name, "category", category, "results", len(items), "duration_ms", time.Since(started).Milliseconds())
 			}
 		})
 	}

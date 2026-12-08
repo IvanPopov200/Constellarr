@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -516,7 +515,7 @@ func forbid(w http.ResponseWriter, code, message, permission string) {
 func (s *Service) fail(w http.ResponseWriter, err error) {
 	var failure *apiError
 	if !errors.As(err, &failure) {
-		slog.Warn("auth: request failed", "error", err)
+		logger.Warn("auth: request failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "auth request failed")
 		return
 	}

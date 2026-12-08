@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
@@ -26,6 +27,7 @@ var (
 	ErrConflict      = errors.New("downloads: conflict")
 	ErrNotConfigured = errors.New("downloads: source is not configured")
 	ErrInvalid       = errors.New("downloads: invalid input")
+	logger           = applog.New("downloads")
 )
 
 const (
@@ -330,6 +332,7 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 	}
 	nzb, err := m.fetchNZB(ctx, releaseID)
 	if err != nil {
+		logger.Warn("NZB fetch failed", "release", releaseID, "title", title, "error", err)
 		return Job{}, err
 	}
 	id := rand.Text()
@@ -345,6 +348,7 @@ func (m *Manager) Add(ctx context.Context, releaseID, title string) (Job, error)
 		}
 		return Job{}, err
 	}
+	logger.Info("usenet download queued", "job", job.ID, "title", job.Title, "nzb_bytes", len(nzb))
 	return job, nil
 }
 
@@ -400,6 +404,7 @@ func (m *Manager) Retry(ctx context.Context, id string) (Job, error) {
 		job, err = m.requeueJob(ctx, m.pool, id)
 	}
 	if err == nil {
+		logger.Info("download retried", "job", job.ID, "protocol", job.Protocol, "title", job.Title)
 		// Library syncs run now, so a failed grab reads pending again before a quick retry can finish.
 		m.NotifyFinished()
 	}
@@ -582,6 +587,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		return m.checkSpace(jobCtx, workspace, total)
 	}
 	progress := &progressWriter{manager: m, session: session, id: job.ID}
+	logger.Info("usenet job started", "job", job.ID, "title", job.Title)
 	result, err := usenet.Download(jobCtx, nzb, inputDir, cfg.Usenet, progress.report)
 	progress.finish(result.MissingSegments)
 	if err != nil {
@@ -593,7 +599,9 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			return
 		}
 		if !m.waitForSpace(session, job.ID, workspace, size, err) {
-			m.recordFailure(session, job.ID, safeError(err, cfg))
+			msg := safeError(err, cfg)
+			logger.Error("usenet job download failed", "job", job.ID, "title", job.Title, "missing_segments", result.MissingSegments, "message", msg, "error", err)
+			m.recordFailure(session, job.ID, msg)
 		}
 		return
 	}
@@ -609,6 +617,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		if jobCtx.Err() != nil {
 			return
 		}
+		logger.Debug("usenet job stage", "job", job.ID, "stage", stage)
 		// A stop that races the stage write must not look like a storage failure.
 		err := m.setStatus(jobCtx, session.conn, job.ID, stage)
 		if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, context.Canceled) {
@@ -618,6 +627,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 	files, err := media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, setStage)
 	// When articles pass yEnc CRC yet fail PAR2 verify (or the initial volume lacked file descriptions), fetch deferred recovery volumes and retry.
 	if result.DeferredPAR2 && (errors.Is(err, media.ErrInsufficientRecovery) || errors.Is(err, media.ErrPAR2Unreadable)) {
+		logger.Info("retrying with deferred PAR2 recovery volumes", "job", job.ID, "title", job.Title, "reason", err)
 		setStage(statusDownloading)
 		cfg.Usenet.IncludePAR2 = true
 		recoveryProgress := &progressWriter{manager: m, session: session, id: job.ID}
@@ -639,17 +649,21 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			return
 		}
 		if !m.waitForSpace(session, job.ID, workspace, size, err) {
-			m.recordFailure(session, job.ID, safeError(err, cfg))
+			msg := safeError(err, cfg)
+			logger.Error("usenet job processing failed", "job", job.ID, "title", job.Title, "missing_segments", result.MissingSegments, "message", msg, "error", err)
+			m.recordFailure(session, job.ID, msg)
 		}
 		return
 	}
 	outputs, err := outputFiles(job.ID, outputDir, files)
 	if err != nil {
+		logger.Error("usenet job outputs invalid", "job", job.ID, "title", job.Title, "error", err)
 		m.recordFailure(session, job.ID, err.Error())
 		return
 	}
 	// A paused or cancelled row is not the worker's to overwrite.
 	if err := m.complete(session.ctx, session.conn, job.ID, outputs); err == nil {
+		logger.Info("usenet job completed", "job", job.ID, "title", job.Title, "files", len(outputs), "missing_segments", result.MissingSegments)
 		m.NotifyFinished()
 	} else if !errors.Is(err, ErrConflict) {
 		session.fail()
