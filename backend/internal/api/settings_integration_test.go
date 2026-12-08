@@ -301,7 +301,7 @@ func TestSettingsValidationAndRequestEnforcement(t *testing.T) {
 		{"host with port", body("", `{"host": "news.example:563", "port": 563, "connections": 1}`)},
 		{"port out of range", body("", `{"host": "news.example", "port": 70000, "connections": 1}`)},
 		{"connections out of range", body("", `{"host": "news.example", "port": 563, "connections": 101}`)},
-		{"username without password", body("", `{"host": "news.example", "port": 563, "username": "u", "connections": 1}`)},
+		{"enabled server with username without password", body("", `{"host": "news.example", "port": 563, "username": "u", "connections": 1, "enabled": true}`)},
 		{"too many servers", body("", strings.Repeat(validServer+",", 16)+validServer)},
 	}
 	for _, tc := range cases {

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/javi11/nntppool/v5"
@@ -21,10 +22,36 @@ const (
 	maxAttempts    = 2
 )
 
+type serverClient struct {
+	pool      *nntppool.Client
+	tripped   atomic.Bool
+	tripErr   atomic.Pointer[error]
+	status502 atomic.Int32
+}
+
+// trip stores the cause before flipping tripped so concurrent readers never observe a nil cause.
+func (c *serverClient) trip(err error) {
+	c.tripErr.CompareAndSwap(nil, &err)
+	c.tripped.Store(true)
+}
+
+func (c *serverClient) terminal502Error() error {
+	switch c.status502.Load() {
+	case status502Quota:
+		return nntppool.ErrQuotaExceeded
+	case status502Generic:
+		return nntppool.ErrServiceUnavailable
+	default:
+		return nil
+	}
+}
+
 type segmentTask struct {
-	file      int
-	messageID string
-	number    int
+	file       int
+	messageID  string
+	number     int
+	bytes      int64
+	par2Volume bool
 }
 
 func (task segmentTask) matches(s segment) bool {
@@ -32,11 +59,12 @@ func (task segmentTask) matches(s segment) bool {
 }
 
 type segmentResult struct {
-	task  segmentTask
-	seg   segment
-	err   error
-	hard  bool
-	fatal bool
+	task     segmentTask
+	seg      segment
+	err      error
+	hard     bool
+	fatal    bool
+	provider bool
 }
 
 type partRange struct {
@@ -179,21 +207,24 @@ func verifyParts(f *os.File, st *fileState) error {
 	return nil
 }
 
-func worker(ctx context.Context, clients []*nntppool.Client, limiter *rate.Limiter, partsDir string, tasks <-chan segmentTask, results chan<- segmentResult) {
+func worker(ctx context.Context, clients []*serverClient, limiter *rate.Limiter, partsDir string, tasks <-chan segmentTask, results chan<- segmentResult) {
 	for task := range tasks {
 		if ctx.Err() != nil {
 			return
 		}
-		s, err, hard := fetchSegment(ctx, clients, limiter, task)
-		if err != nil {
-			results <- segmentResult{task: task, err: err, hard: hard}
+		res := fetchSegment(ctx, clients, limiter, task)
+		if res.err != nil {
+			results <- res
+			if res.fatal {
+				return
+			}
 			continue
 		}
-		if err := writeSegment(partsDir, s); err != nil {
+		if err := writeSegment(partsDir, res.seg); err != nil {
 			results <- segmentResult{task: task, err: fmt.Errorf("cache write failed: %w", err), hard: true, fatal: true}
-			continue
+			return
 		}
-		results <- segmentResult{task: task, seg: s.meta()}
+		results <- segmentResult{task: task, seg: res.seg.meta()}
 	}
 }
 
@@ -206,35 +237,67 @@ func segmentContext(ctx context.Context, limiter *rate.Limiter) (context.Context
 }
 
 // fetchSegment tries each configured host with a real BODY before concluding the article is missing.
-func fetchSegment(ctx context.Context, clients []*nntppool.Client, limiter *rate.Limiter, task segmentTask) (segment, error, bool) {
+func fetchSegment(ctx context.Context, clients []*serverClient, limiter *rate.Limiter, task segmentTask) segmentResult {
 	actx, cancel := segmentContext(ctx, limiter)
 	defer cancel()
-	var hardErr, damagedErr, lastErr error
+	var hardErr, damagedErr, tripErr, lastErr error
+	allTripped := len(clients) > 0
 	for _, client := range clients {
-		if actx.Err() != nil {
-			return segment{}, actx.Err(), true
+		if client.tripped.Load() {
+			if p := client.tripErr.Load(); p != nil && tripErr == nil {
+				tripErr = *p
+			}
+			continue
 		}
-		s, err := fetchFromHost(actx, client, task)
+		if actx.Err() != nil {
+			return segmentResult{task: task, err: actx.Err(), hard: true}
+		}
+		s, err := fetchFromHost(actx, client.pool, task)
 		if err == nil {
-			return s, nil, false
+			return segmentResult{task: task, seg: s}
+		}
+		// Check wire-observed 502 and concurrent breaker state before classifying generic pool errors from torn-down slots.
+		if termErr := client.terminal502Error(); termErr != nil {
+			client.trip(termErr)
+			if tripErr == nil || errors.Is(termErr, nntppool.ErrQuotaExceeded) {
+				tripErr = termErr
+			}
+			continue
+		}
+		if client.tripped.Load() {
+			if p := client.tripErr.Load(); p != nil && tripErr == nil {
+				tripErr = *p
+			}
+			continue
 		}
 		lastErr = err
+		if serverFatalError(err) {
+			client.trip(err)
+			if tripErr == nil {
+				tripErr = err
+			}
+			continue
+		}
+		allTripped = false
 		if hardError(err) {
 			hardErr = err
 		} else if damagedErr == nil {
 			damagedErr = err
 		}
 	}
+	if allTripped && tripErr != nil {
+		return segmentResult{task: task, err: tripErr, hard: true, fatal: true, provider: true}
+	}
 	if hardErr != nil {
-		return segment{}, hardErr, true
+		return segmentResult{task: task, err: hardErr, hard: true}
 	}
 	if damagedErr != nil {
-		return segment{}, damagedErr, false
+		return segmentResult{task: task, err: damagedErr}
 	}
 	if lastErr == nil {
 		lastErr = errors.New("usenet: no provider hosts are configured")
 	}
-	return segment{}, lastErr, false
+	return segmentResult{task: task, err: lastErr}
 }
 
 func fetchFromHost(ctx context.Context, client *nntppool.Client, task segmentTask) (segment, error) {
@@ -285,6 +348,22 @@ func fetchOnce(ctx context.Context, client *nntppool.Client, messageID string) (
 	return s, nil
 }
 
+func serverFatalError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, nntppool.ErrAuthRejected) || errors.Is(err, nntppool.ErrAuthRequired) ||
+		errors.Is(err, nntppool.ErrQuotaExceeded) || errors.Is(err, nntppool.ErrServiceUnavailable) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "quota") {
+		return true
+	}
+	// nntppool returns an unexported authResponseError on AUTHINFO rejections instead of ErrAuthRejected; exclude 502/400 connection limits.
+	return strings.Contains(msg, "nntp auth: unexpected response") && !errors.Is(err, nntppool.ErrMaxConnections)
+}
+
 func retryable(err error) bool {
 	if err == nil {
 		return false
@@ -294,7 +373,7 @@ func retryable(err error) bool {
 	}
 	return !errors.Is(err, nntppool.ErrArticleNotFound) &&
 		!errors.Is(err, nntppool.ErrNoMessageID) &&
-		!errors.Is(err, nntppool.ErrAuthRejected)
+		!serverFatalError(err)
 }
 
 // hardError reports failures worth surfacing as a job error.

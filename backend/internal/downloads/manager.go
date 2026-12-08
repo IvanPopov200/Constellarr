@@ -605,7 +605,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 	if m.waitForSpace(session, job.ID, workspace, size, m.checkSpace(jobCtx, workspace, size)) {
 		return
 	}
-	files, err := media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, func(stage string) {
+	setStage := func(stage string) {
 		if jobCtx.Err() != nil {
 			return
 		}
@@ -614,7 +614,22 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, context.Canceled) {
 			session.fail()
 		}
-	})
+	}
+	files, err := media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, setStage)
+	// When articles pass yEnc CRC yet fail PAR2 verify (or the initial volume lacked file descriptions), fetch deferred recovery volumes and retry.
+	if result.DeferredPAR2 && (errors.Is(err, media.ErrInsufficientRecovery) || errors.Is(err, media.ErrPAR2Unreadable)) {
+		setStage(statusDownloading)
+		cfg.Usenet.IncludePAR2 = true
+		recoveryProgress := &progressWriter{manager: m, session: session, id: job.ID}
+		result, err = usenet.Download(jobCtx, nzb, inputDir, cfg.Usenet, recoveryProgress.report)
+		recoveryProgress.finish(result.MissingSegments)
+		if err == nil {
+			if m.waitForSpace(session, job.ID, workspace, size, m.checkSpace(jobCtx, workspace, size)) {
+				return
+			}
+			files, err = media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, setStage)
+		}
+	}
 	if err != nil {
 		if session.ctx.Err() != nil {
 			return

@@ -1,6 +1,7 @@
 package usenet
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"os"
@@ -21,8 +22,10 @@ type limitedConn struct {
 	stopClose    func() bool
 	closed       atomic.Bool
 	debt         int
+	payloadDebt  int
+	body         bodyTracker
 	stallTimeout time.Duration
-	// paid counts the bytes the limiter let through for the job that owns this connection.
+	// paid counts article payload bytes the limiter let through for the job that owns this connection.
 	paid *atomic.Int64
 
 	mu            sync.Mutex
@@ -74,6 +77,9 @@ func (c *limitedConn) Read(p []byte) (int, error) {
 	}
 	n, err := c.Conn.Read(p[:size])
 	c.debt += n
+	if c.paid != nil && n > 0 {
+		c.payloadDebt += c.body.observe(p[:n])
+	}
 	return n, err
 }
 
@@ -99,8 +105,10 @@ func (c *limitedConn) payDebt() error {
 		}
 		if count > 0 && limit > 0 && c.limiter.AllowN(time.Now(), count) {
 			c.debt -= count
-			if c.paid != nil {
-				c.paid.Add(int64(count))
+			if c.paid != nil && c.payloadDebt > 0 {
+				paid := min(count, c.payloadDebt)
+				c.payloadDebt -= paid
+				c.paid.Add(int64(paid))
 			}
 			continue
 		}
@@ -174,6 +182,130 @@ func (c *limitedConn) Close() error {
 	c.stopClose()
 	c.cancel()
 	return c.Conn.Close()
+}
+
+const (
+	status502Generic int32 = 1
+	status502Quota   int32 = 2
+)
+
+// bodyTracker counts bytes inside NNTP multi-line 222/220 article bodies and flags post-auth 502 responses before nntppool removes the provider.
+type bodyTracker struct {
+	needsAuth bool
+	ready     bool
+	inBody    bool
+	in502     bool
+	quotaPos  int
+	lineLen   int
+	lineHead  [4]byte
+	status502 *atomic.Int32
+}
+
+func (b *bodyTracker) record502(level int32) {
+	if b.status502 == nil {
+		return
+	}
+	for {
+		cur := b.status502.Load()
+		if cur >= level {
+			return
+		}
+		if b.status502.CompareAndSwap(cur, level) {
+			return
+		}
+	}
+}
+
+func (b *bodyTracker) observe(data []byte) int {
+	payload := 0
+	for len(data) > 0 {
+		if b.inBody && b.lineLen > 2 {
+			if nl := bytes.IndexByte(data, '\n'); nl >= 0 {
+				payload += nl + 1
+				data = data[nl+1:]
+				b.lineLen = 0
+				continue
+			}
+			payload += len(data)
+			b.lineLen += len(data)
+			return payload
+		}
+		c := data[0]
+		data = data[1:]
+		if b.inBody {
+			if c == '\n' {
+				isTerm := (b.lineLen == 1 && b.lineHead[0] == '.') || (b.lineLen == 2 && b.lineHead[0] == '.' && b.lineHead[1] == '\r')
+				b.lineLen = 0
+				if isTerm {
+					b.inBody = false
+					continue
+				}
+				payload++
+				continue
+			}
+			if b.lineLen < 3 {
+				b.lineHead[b.lineLen] = c
+			}
+			b.lineLen++
+			payload++
+			continue
+		}
+		if c == '\n' {
+			if b.lineLen >= 3 {
+				sep := b.lineLen == 3 || b.lineHead[3] == ' ' || b.lineHead[3] == '\r' || b.lineHead[3] == '\t'
+				if sep {
+					switch {
+					case b.lineHead[0] == '2' && b.lineHead[1] == '2' && (b.lineHead[2] == '2' || b.lineHead[2] == '0'):
+						b.inBody = true
+					case !b.needsAuth && b.lineHead[0] == '2' && b.lineHead[1] == '0' && (b.lineHead[2] == '0' || b.lineHead[2] == '1'):
+						b.ready = true
+					case b.needsAuth && b.lineHead[0] == '2' && b.lineHead[1] == '8' && b.lineHead[2] == '1':
+						b.ready = true
+					case b.ready && b.lineHead[0] == '5' && b.lineHead[1] == '0' && b.lineHead[2] == '2':
+						b.record502(status502Generic)
+					}
+				}
+			}
+			b.lineLen, b.in502, b.quotaPos = 0, false, 0
+			continue
+		}
+		if b.lineLen < 4 {
+			b.lineHead[b.lineLen] = c
+			if b.lineLen == 3 && b.ready && b.lineHead[0] == '5' && b.lineHead[1] == '0' && b.lineHead[2] == '2' && (c == ' ' || c == '\t') {
+				b.in502 = true
+			}
+		} else if b.in502 && b.quotaPos < len("quota") {
+			lc := c
+			if lc >= 'A' && lc <= 'Z' {
+				lc += 'a' - 'A'
+			}
+			if lc == "quota"[b.quotaPos] {
+				b.quotaPos++
+				if b.quotaPos == len("quota") {
+					b.record502(status502Quota)
+				}
+			} else if lc == 'q' {
+				b.quotaPos = 1
+			} else {
+				b.quotaPos = 0
+			}
+		}
+		b.lineLen++
+	}
+	return payload
+}
+
+type observeConn struct {
+	net.Conn
+	body bodyTracker
+}
+
+func (c *observeConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.body.observe(p[:n])
+	}
+	return n, err
 }
 
 const meterWindow = 5 * time.Second

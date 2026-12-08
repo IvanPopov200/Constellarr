@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/mnightingale/rapidyenc"
+	"golang.org/x/time/rate"
 )
 
 func TestTestConnectsAndAuthenticates(t *testing.T) {
@@ -777,6 +779,377 @@ func TestDownloadRejectsHostnameMismatch(t *testing.T) {
 	}
 }
 
+func TestServerValidateAllowsDisabledWithoutPassword(t *testing.T) {
+	s := Server{Host: "news.example", Port: 563, TLS: true, Username: "user", Connections: 4, Enabled: false}
+	if err := s.Validate(); err != nil {
+		t.Fatalf("disabled server without password rejected: %v", err)
+	}
+	s.Enabled = true
+	if err := s.Validate(); err == nil {
+		t.Fatal("enabled server with username and empty password was accepted")
+	}
+}
+
+func TestDownloadAbortsImmediatelyOnAuthFailureAcrossAllServers(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	backup := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	ids := make([]string, 50)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("auth-abort-%d@test", i+1)
+	}
+	cfg := testConfig(primary, 2)
+	cfg.Servers[0].Password = "wrong"
+	b := backupServer(backup)
+	b.Password = "wrong"
+	cfg.Servers = append(cfg.Servers, b)
+
+	result, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/50] "movie.mkv" yEnc`, ids: ids}), t.TempDir(), cfg, nil)
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "auth") {
+		t.Fatalf("Download error = %v, want auth failure", err)
+	}
+	if result.MissingSegments != 0 {
+		t.Fatalf("auth abort counted %d missing segments, want 0", result.MissingSegments)
+	}
+	if got := primary.connections(); got > 4 {
+		t.Fatalf("primary opened %d connections for 50 segments, want immediate abort", got)
+	}
+	if got := backup.connections(); got > 4 {
+		t.Fatalf("backup opened %d connections for 50 segments, want immediate abort", got)
+	}
+}
+
+func TestDownloadTripsFailingPrimaryAndCompletesOnBackup(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	const count = 10
+	content := pattern(count * 100)
+	ids := make([]string, count)
+	articles := make(map[string][]byte, count)
+	for i := range count {
+		ids[i] = fmt.Sprintf("breaker-%d@test", i+1)
+		articles[ids[i]] = yencPart(t, "breaker.mkv", content[i*100:(i+1)*100], i+1, count, int64(i*100), int64(len(content)))
+	}
+	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	backup := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+
+	cfg := testConfig(primary, 1)
+	cfg.Servers[0].Password = "wrong"
+	cfg.Servers = append(cfg.Servers, backupServer(backup))
+
+	result, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/10] "breaker.mkv" yEnc`, ids: ids}), t.TempDir(), cfg, nil)
+	if err != nil || result.MissingSegments != 0 || len(result.Files) != 1 {
+		t.Fatalf("download = %+v, %v; want clean completion via backup", result, err)
+	}
+	got, err := os.ReadFile(result.Files[0])
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("assembled bytes differ: %v", err)
+	}
+	if conns := primary.connections(); conns != 1 {
+		t.Fatalf("tripped primary received %d connections across %d segments, want 1", conns, count)
+	}
+	for _, id := range ids {
+		if backup.fetchCount(id) != 1 {
+			t.Fatalf("backup fetched %s %d times, want 1", id, backup.fetchCount(id))
+		}
+	}
+
+	// Primary auth failure must not turn a backup 430 miss into a job-level hard error.
+	delete(articles, ids[0])
+	primaryMiss := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "real-secret", nil)
+	backupMiss := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	cfgMiss := testConfig(primaryMiss, 1)
+	cfgMiss.Servers[0].Password = "wrong"
+	cfgMiss.Servers = append(cfgMiss.Servers, backupServer(backupMiss))
+	result, err = Download(context.Background(), buildNZB(nzbSpec{subject: `[1/10] "breaker-miss.mkv" yEnc`, ids: ids}), t.TempDir(), cfgMiss, nil)
+	if err != nil || result.MissingSegments != 1 || len(result.Files) != 1 {
+		t.Fatalf("primary-auth + backup-430 = %+v, %v; want partial assembly with 1 missing segment and nil error", result, err)
+	}
+
+	// Mid-session 502 quota response with "quota" past byte 64 must trip the breaker and preserve the quota reason.
+	quotaServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	quotaServer.bodyError = "502 " + strings.Repeat("x", 70) + " Download quota exceeded"
+	quotaIDs := make([]string, 20)
+	for i := range quotaIDs {
+		quotaIDs[i] = fmt.Sprintf("quota-%d@test", i+1)
+	}
+	_, err = Download(context.Background(), buildNZB(nzbSpec{subject: `[1/20] "quota.mkv" yEnc`, ids: quotaIDs}), t.TempDir(), testConfig(quotaServer, 1), nil)
+	if err == nil || !strings.Contains(err.Error(), "quota") {
+		t.Fatalf("502 quota download error = %v, want quota error", err)
+	}
+	totalQuotaFetches := 0
+	for _, id := range quotaIDs {
+		totalQuotaFetches += quotaServer.fetchCount(id)
+	}
+	if totalQuotaFetches > 2 {
+		t.Fatalf("502 quota server fetched %d segments, want immediate circuit break", totalQuotaFetches)
+	}
+
+	// Concurrent workers hitting primary 502 quota while backup returns 430 on one segment must not surface a hard error.
+	for run := range 8 {
+		concPrimary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+		concPrimary.bodyError = "502 Download quota exceeded"
+		concBackup := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+		concCfg := testConfig(concPrimary, 4)
+		concCfg.Servers = append(concCfg.Servers, backupServer(concBackup))
+		res, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/10] "concurrent-quota.mkv" yEnc`, ids: ids}), t.TempDir(), concCfg, nil)
+		if err != nil || res.MissingSegments != 1 || len(res.Files) != 1 {
+			t.Fatalf("run %d concurrent primary-502 + backup-430 = %+v, %v; want partial assembly with nil error", run, res, err)
+		}
+	}
+}
+
+func TestDownloadAbortsEarlyWhenHopeless(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	// 1. No-PAR2 dead release (>20 segments) must fast-fail early.
+	noParServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	noParIDs := make([]string, 45)
+	for i := range noParIDs {
+		noParIDs[i] = fmt.Sprintf("hopeless-nopar-%d@test", i+1)
+	}
+	_, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/45] "nopar.mkv" yEnc`, ids: noParIDs}), t.TempDir(), testConfig(noParServer, 1), nil)
+	if err == nil || !strings.Contains(err.Error(), "missing articles") {
+		t.Fatalf("hopeless no-PAR2 download error = %v, want missing articles abort", err)
+	}
+	noParFetched := 0
+	for _, id := range noParIDs {
+		noParFetched += noParServer.fetchCount(id)
+	}
+	if noParFetched >= 30 {
+		t.Fatalf("hopeless no-PAR2 job fetched %d of %d segments, want early abort around 20", noParFetched, len(noParIDs))
+	}
+
+	// 1b. A data-only NZB retrying in a dir that already has a .par2 file must not fast-fail before PAR2 verification.
+	preDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(preDir, "existing.par2"), []byte("par2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	preContent := pattern(25 * 100)
+	preIDs := make([]string, 25)
+	preArticles := map[string][]byte{}
+	for i := range preIDs {
+		preIDs[i] = fmt.Sprintf("pre-par2-%d@test", i+1)
+		if i >= 22 {
+			preArticles[preIDs[i]] = yencPart(t, "pre.bin", preContent[i*100:(i+1)*100], i+1, len(preIDs), int64(i*100), int64(len(preContent)))
+		}
+	}
+	preServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", preArticles)
+	preRes, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/25] "pre.bin" yEnc`, ids: preIDs}), preDir, testConfig(preServer, 1), nil)
+	if err != nil || preRes.MissingSegments != 22 || len(preRes.Files) != 1 {
+		t.Fatalf("pre-existing .par2 dir download = %+v, %v; want partial assembly without early abort", preRes, err)
+	}
+
+	// 1c. 19 transport hard errors followed by 430s must not trigger the missing-article cutoff or hide the provider error.
+	hardServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	hardServer.bodyErrorFor = map[string]string{}
+	hardIDs := make([]string, 25)
+	for i := range hardIDs {
+		hardIDs[i] = fmt.Sprintf("hard-err-%d@test", i+1)
+		if i < 19 {
+			hardServer.bodyErrorFor[hardIDs[i]] = "500 temporary server error"
+		}
+	}
+	_, err = Download(context.Background(), buildNZB(nzbSpec{subject: `[1/25] "hard.bin" yEnc`, ids: hardIDs}), t.TempDir(), testConfig(hardServer, 1), nil)
+	if err == nil || strings.Contains(err.Error(), "too many missing articles") || !strings.Contains(err.Error(), hardServer.host()) {
+		t.Fatalf("hard transport error download = %v, want provider error rather than missing-article abort", err)
+	}
+
+	// 2. Releases with PAR2 files must never abort early before PAR2 verification, even with 20+ leading misses,
+	// misnamed +count volumes, >2x yEnc expansion, or blocks supplied by another data file.
+	par2Bin, err := exec.LookPath("par2")
+	if err != nil {
+		t.Skip("par2 not installed")
+	}
+	repDir := t.TempDir()
+	const sliceSize = 16384
+	// 0xd6 + 42 == 0x00, so every byte in block 0 is yEnc-escaped.
+	repFile := make([]byte, sliceSize*2)
+	for i := range sliceSize {
+		repFile[i] = 0xd6
+	}
+	copy(repFile[sliceSize:], pattern(sliceSize))
+	if err := os.WriteFile(filepath.Join(repDir, "escaped.bin"), repFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(par2Bin, "create", "-q", fmt.Sprintf("-s%d", sliceSize), "-c2", "-n1", "escaped.par2", "escaped.bin")
+	cmd.Dir = repDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("par2 create escaped: %v (%s)", err, out)
+	}
+	repEntries, err := os.ReadDir(repDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Split block 0 into 22 missing segments so leading misses exceed fastFailMissingThreshold.
+	const missingParts = 22
+	repArticles := map[string][]byte{}
+	var repNZB bytes.Buffer
+	repNZB.WriteString(xml.Header)
+	repNZB.WriteString(`<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">`)
+	repNZB.WriteString(`<file poster="t" date="1" subject="[1/23] &quot;escaped.bin&quot; yEnc"><groups><group>alt.test</group></groups><segments>`)
+	for i := range missingParts {
+		fmt.Fprintf(&repNZB, `<segment bytes="20000" number="%d">rep-miss-%d@test</segment>`, i+1, i+1)
+	}
+	present := yencPart(t, "escaped.bin", repFile[sliceSize:], missingParts+1, missingParts+1, sliceSize, int64(len(repFile)))
+	repArticles["rep-present@test"] = present
+	fmt.Fprintf(&repNZB, `<segment bytes="%d" number="%d">rep-present@test</segment></segments></file>`, len(present), missingParts+1)
+	for _, e := range repEntries {
+		name := e.Name()
+		if name == "escaped.bin" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(repDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Rename the 2-block volume to +01 to prove misnamed +count volumes still complete and repair.
+		subjectName := name
+		if isPAR2Volume(name) {
+			subjectName = "escaped.vol00+01.par2"
+		}
+		enc := yencPart(t, subjectName, raw, 1, 1, 0, int64(len(raw)))
+		id := "rep-" + subjectName + "@test"
+		repArticles[id] = enc
+		fmt.Fprintf(&repNZB, `<file poster="t" date="1" subject="[1/1] &quot;%s&quot; yEnc"><groups><group>alt.test</group></groups><segments><segment bytes="%d" number="1">%s</segment></segments></file>`, escaped(subjectName), len(enc), escaped(id))
+	}
+	repNZB.WriteString(`</nzb>`)
+	repOut := t.TempDir()
+	repServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", repArticles)
+	repRes, err := Download(context.Background(), repNZB.Bytes(), repOut, testConfig(repServer, 1), nil)
+	if err != nil || repRes.MissingSegments != missingParts || len(repRes.Files) != 3 {
+		t.Fatalf("repairable PAR2 download = %+v, %v; want completion with recovery volume fetched", repRes, err)
+	}
+	cmd = exec.Command(par2Bin, "repair", "-q", "escaped.par2")
+	cmd.Dir = repOut
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("par2 repair escaped.bin: %v (%s)", err, out)
+	}
+	repaired, err := os.ReadFile(filepath.Join(repOut, "escaped.bin"))
+	if err != nil || !bytes.Equal(repaired, repFile) {
+		t.Fatalf("repaired escaped.bin differs from original (err=%v)", err)
+	}
+}
+
+func TestDownloadDefersPAR2RecoveryVolumesUntilNeeded(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	movie := pattern(400)
+	index := pattern(64)
+	vol := pattern(200)
+	dataIDs := []string{"lp-d1@test", "lp-d2@test", "lp-d3@test", "lp-d4@test"}
+	idxIDs := []string{"lp-idx@test"}
+	volIDs := []string{"lp-v1@test", "lp-v2@test"}
+
+	buildArticles := func(dropDataIndex int) map[string][]byte {
+		a := map[string][]byte{
+			idxIDs[0]: yencPart(t, "movie.par2", index, 1, 1, 0, int64(len(index))),
+			volIDs[0]: yencPart(t, "movie.vol00+02.par2", vol[:100], 1, 2, 0, int64(len(vol))),
+			volIDs[1]: yencPart(t, "movie.vol00+02.par2", vol[100:], 2, 2, 100, int64(len(vol))),
+		}
+		for i, id := range dataIDs {
+			if i == dropDataIndex {
+				continue
+			}
+			a[id] = yencPart(t, "movie.mkv", movie[i*100:(i+1)*100], i+1, len(dataIDs), int64(i*100), int64(len(movie)))
+		}
+		return a
+	}
+	nzb := buildNZB(
+		nzbSpec{subject: `[1/4] "movie.mkv" yEnc`, ids: dataIDs},
+		nzbSpec{subject: `[1/1] "movie.par2" yEnc`, ids: idxIDs},
+		nzbSpec{subject: `[1/2] "movie.vol00+02.par2" yEnc`, ids: volIDs},
+	)
+
+	// Healthy release: skip .vol00+02.par2 completely, preflight main batch only, and set DeferredPAR2.
+	healthyServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", buildArticles(-1))
+	var healthyProgress []Progress
+	var healthyPreflights []int64
+	healthyCfg := testConfig(healthyServer, 2)
+	healthyCfg.Preflight = func(total int64) error {
+		healthyPreflights = append(healthyPreflights, total)
+		return nil
+	}
+	res, err := Download(context.Background(), nzb, t.TempDir(), healthyCfg, func(p Progress) {
+		healthyProgress = append(healthyProgress, p)
+	})
+	if err != nil || res.MissingSegments != 0 || len(res.Files) != 2 || !res.DeferredPAR2 {
+		t.Fatalf("healthy download = %+v, %v; want movie.mkv and movie.par2 only with DeferredPAR2", res, err)
+	}
+	if len(healthyPreflights) != 2 || healthyPreflights[0] != 5000 || healthyPreflights[1] != 5000 {
+		t.Fatalf("healthy preflights = %v, want main-only [5000 5000]", healthyPreflights)
+	}
+	for _, id := range volIDs {
+		if healthyServer.fetchCount(id) != 0 {
+			t.Fatalf("healthy download fetched deferred recovery segment %s", id)
+		}
+	}
+	lastHealthy := healthyProgress[len(healthyProgress)-1]
+	if lastHealthy.CompletedSegments != 5 || lastHealthy.TotalSegments != 5 || lastHealthy.MissingSegments != 0 {
+		t.Fatalf("healthy final progress = %+v, want 5/5 with 0 missing", lastHealthy)
+	}
+
+	// Damaged release: 1 missing data segment preflights expanded size and triggers phase 2 for .vol00+02.par2.
+	damagedServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", buildArticles(2))
+	var damagedProgress []Progress
+	var damagedPreflights []int64
+	damagedCfg := testConfig(damagedServer, 2)
+	damagedCfg.Preflight = func(total int64) error {
+		damagedPreflights = append(damagedPreflights, total)
+		return nil
+	}
+	res, err = Download(context.Background(), nzb, t.TempDir(), damagedCfg, func(p Progress) {
+		damagedProgress = append(damagedProgress, p)
+	})
+	if err != nil || res.MissingSegments != 1 || len(res.Files) != 3 || res.DeferredPAR2 {
+		t.Fatalf("damaged download = %+v, %v; want movie.mkv, movie.par2, and movie.vol00+02.par2 with DeferredPAR2=false", res, err)
+	}
+	if len(damagedPreflights) != 3 || damagedPreflights[0] != 5000 || damagedPreflights[1] != 7000 || damagedPreflights[2] != 7000 {
+		t.Fatalf("damaged preflights = %v, want [5000 7000 7000]", damagedPreflights)
+	}
+	for _, id := range volIDs {
+		if damagedServer.fetchCount(id) != 1 {
+			t.Fatalf("damaged download fetched recovery segment %s %d times, want 1", id, damagedServer.fetchCount(id))
+		}
+	}
+	lastDamaged := damagedProgress[len(damagedProgress)-1]
+	if lastDamaged.CompletedSegments != 6 || lastDamaged.TotalSegments != 7 || lastDamaged.MissingSegments != 1 {
+		t.Fatalf("damaged final progress = %+v, want 6/7 with 1 missing", lastDamaged)
+	}
+}
+
+func TestDownloadReportsZeroSpeedOnErrorChatter(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	// Run 430 responses past two 1s meter samples so raw-socket metering would report non-zero speed.
+	missingServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	missingServer.delay = 140 * time.Millisecond
+	ids := make([]string, 19)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("zero-speed-430-%d@test", i+1)
+	}
+	cfg := testConfig(missingServer, 1)
+	cfg.Limiter = rate.NewLimiter(rate.Inf, 1<<20)
+	var speeds []int64
+	_, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/19] "missing.mkv" yEnc`, ids: ids}), t.TempDir(), cfg, func(p Progress) {
+		speeds = append(speeds, p.BytesPerSecond)
+	})
+	if err == nil {
+		t.Fatal("all-missing download succeeded")
+	}
+	for _, s := range speeds {
+		if s != 0 {
+			t.Fatalf("all-430 transfer reported non-zero speed %d B/s (all speeds: %v)", s, speeds)
+		}
+	}
+}
+
 func testConfig(server *fakeNNTP, connections int) Config {
 	return Config{Servers: []Server{testServer(server, connections)}}
 }
@@ -859,7 +1232,9 @@ type fakeNNTP struct {
 	delay time.Duration
 	// last holds this article until every other one has been flushed, so it provably arrives last.
 	last        string
-	authMessage string
+	authMessage  string
+	bodyError    string
+	bodyErrorFor map[string]string
 	mu          sync.Mutex
 	articles    map[string][]byte
 	// statAvailable makes STAT answer 223 for articles this host does not actually hold.
@@ -1010,6 +1385,14 @@ func (s *fakeNNTP) serve(conn net.Conn) {
 			// Dropping the connection fails the download, so part 1 can never reach the wire before the others.
 			if id == s.last && len(s.servedOrder(others)) < others {
 				return
+			}
+			if msg := s.bodyErrorFor[id]; msg != "" {
+				send("%s\r\n", msg)
+				continue
+			}
+			if s.bodyError != "" {
+				send("%s\r\n", s.bodyError)
+				continue
 			}
 			article, ok := s.article(id)
 			if !ok {
