@@ -8,15 +8,22 @@ permissions:
 defaults:
   run:
     shell: bash
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  publish:
-    runs-on: ubuntu-latest
-    concurrency:
-      group: publish-${{ github.ref }}
-      cancel-in-progress: false
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -24,37 +31,58 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push the linux/amd64 and linux/arm64 image by digest
-        env:
-          OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
+      - name: Check whether the version tag already exists
+        id: existing
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          # A re-run tests and attaches the image the version tag already names; only the registry's exact "not found" for that tag builds a new one.
-          if found=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --format '{{json .Manifest}}' 2>&1); then
-            digest=$(jq -er .digest <<< "$found")
-            echo "Reusing $image:$GITHUB_REF_NAME ($digest)."
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          # A re-run tests and attaches the image the version tag already names; only the registry's exact "not found" builds a new one.
+          if found=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --raw 2>&1); then
+            digest=$(jq -er --arg arch "${{ matrix.arch }}" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<< "$found")
+            echo "Reusing $image:$GITHUB_REF_NAME (${{ matrix.arch }}: $digest)."
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "reused=true" >> "$GITHUB_OUTPUT"
           elif [ "$found" = "ERROR: $image:$GITHUB_REF_NAME: not found" ]; then
-            docker buildx build --platform linux/amd64,linux/arm64 --build-arg OMDB_PROXY_URL --build-arg INSTALL=docker --build-arg VERSION="$GITHUB_REF_NAME" --build-arg COMMIT="$GITHUB_SHA" --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --label "org.opencontainers.image.source=$source" --label "org.opencontainers.image.revision=$GITHUB_SHA" --annotation "index:org.opencontainers.image.source=$source" --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" --metadata-file "$RUNNER_TEMP/build.json" .
-            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/build.json")
+            echo "reused=false" >> "$GITHUB_OUTPUT"
           else
             echo "$found" >&2
             exit 1
           fi
-          mkdir -p "$RUNNER_TEMP/release"
-          sed "s|^    build: [.]$|    image: $image:\${CONSTELLARR_VERSION:-$GITHUB_REF_NAME}|" compose.yaml > "$RUNNER_TEMP/release/compose.yaml"
-          echo "IMAGE=$image" >> "$GITHUB_ENV"
-          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+
+      - name: Build and push the linux/${{ matrix.arch }} image by digest
+        id: docker
+        if: steps.existing.outputs.reused != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            OMDB_PROXY_URL=${{ vars.OMDB_PROXY_URL }}
+            INSTALL=docker
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.existing.outputs.build_date }}
+          labels: |
+            org.opencontainers.image.source=${{ steps.existing.outputs.source }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ steps.existing.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+          cache-from: type=gha,scope=release-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
 
       - name: Test that exact image from a fresh installation
         env:
+          IMAGE: ${{ steps.existing.outputs.image }}
+          DIGEST: ${{ steps.existing.outputs.digest || steps.docker.outputs.digest }}
           EXPECTED_URL: ${{ vars.OMDB_PROXY_URL }}
         run: |
           # An empty Docker configuration pulls signed out, as fresh installs do.
           DOCKER_CONFIG=$(mktemp -d)
           export DOCKER_CONFIG APP_UID="$(id -u)" APP_GID="$(id -g)"
           mkdir -p data config
-          sed "s|^    image: .*|    image: $IMAGE@$DIGEST|" "$RUNNER_TEMP/release/compose.yaml" > smoke.yaml
+          sed "s|^    build: [.]$|    image: $IMAGE@$DIGEST|" compose.yaml > smoke.yaml
           trap 'docker compose -f smoke.yaml down -v' EXIT
           docker compose -f smoke.yaml pull
           docker compose -f smoke.yaml up -d --wait --wait-timeout 120
@@ -74,40 +102,87 @@ jobs:
           curl -fsS -b "$cookie" "$api/movie-poster?imdbId=tt0133093&w=192" -o "$RUNNER_TEMP/poster"
           file --mime-type -b "$RUNNER_TEMP/poster" | grep -Eq '^image/(jpeg|png|webp)$'
 
-      - name: Build the native Linux archives
+      - name: Build the native Linux archive for ${{ matrix.arch }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: native
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            OMDB_PROXY_URL=${{ vars.OMDB_PROXY_URL }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.existing.outputs.build_date }}
+          outputs: type=local,dest=${{ runner.temp }}/native-out
+          cache-from: type=gha,scope=release-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
+
+      - name: Package and test the native install on a fresh Debian system
         env:
-          OMDB_PROXY_URL: ${{ vars.OMDB_PROXY_URL }}
+          DIGEST: ${{ steps.existing.outputs.digest || steps.docker.outputs.digest }}
         run: |
-          docker buildx build --platform linux/amd64,linux/arm64 --target native --build-arg OMDB_PROXY_URL --build-arg VERSION="$GITHUB_REF_NAME" --build-arg COMMIT="$GITHUB_SHA" --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" --output "type=local,dest=$RUNNER_TEMP/native" .
-          for arch in amd64 arm64; do
-            name="constellarr-$GITHUB_REF_NAME-linux-$arch"
-            mv "$RUNNER_TEMP/native/linux_$arch" "$RUNNER_TEMP/native/$name"
-            tar -C "$RUNNER_TEMP/native" --owner=0 --group=0 -czf "$RUNNER_TEMP/release/$name.tar.gz" "$name"
-          done
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          name="constellarr-$GITHUB_REF_NAME-linux-${{ matrix.arch }}"
+          mv "$RUNNER_TEMP/native-out" "$RUNNER_TEMP/$name"
+          tar -C "$RUNNER_TEMP" --owner=0 --group=0 -czf "$RUNNER_TEMP/artifacts/$name.tar.gz" "$name"
+          tests/native-install.sh "$RUNNER_TEMP/artifacts/$name.tar.gz"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/artifacts/digest-${{ matrix.arch }}.txt"
 
-      - name: Test the native install on a fresh Debian system
-        run: tests/native-install.sh "$RUNNER_TEMP/release/constellarr-$GITHUB_REF_NAME-linux-amd64.tar.gz"
+      - name: Upload tested release artifacts for ${{ matrix.arch }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.arch }}
+          retention-days: 1
+          path: ${{ runner.temp }}/artifacts/*
 
-      - name: Tag the tested image with its version
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download tested release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+
+      - name: Tag the tested multi-arch image and attach installable files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          dest="$RUNNER_TEMP/release"
+          amd64_digest=$(tr -d '[:space:]' < "$dest/digest-amd64.txt")
+          arm64_digest=$(tr -d '[:space:]' < "$dest/digest-arm64.txt")
+          rm -f "$dest/digest-amd64.txt" "$dest/digest-arm64.txt"
+
           # The tag is written only while it is still missing, so it never moves to another image.
-          if found=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" --format '{{json .Manifest}}' 2>&1); then
-            [ "$(jq -r .digest <<< "$found")" = "$DIGEST" ] || { echo "::error::$IMAGE:$GITHUB_REF_NAME already names another image."; exit 1; }
-          elif [ "$found" = "ERROR: $IMAGE:$GITHUB_REF_NAME: not found" ]; then
-            docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" "$IMAGE@$DIGEST"
+          if found=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --raw 2>&1); then
+            got_amd64=$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<< "$found")
+            got_arm64=$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<< "$found")
+            [ "$got_amd64" = "$amd64_digest" ] && [ "$got_arm64" = "$arm64_digest" ] || { echo "::error::$image:$GITHUB_REF_NAME already names another image."; exit 1; }
+          elif [ "$found" = "ERROR: $image:$GITHUB_REF_NAME: not found" ]; then
+            docker buildx imagetools create -t "$image:$GITHUB_REF_NAME" \
+              --annotation "index:org.opencontainers.image.source=$source" \
+              "$image@$amd64_digest" "$image@$arm64_digest"
           else
             echo "$found" >&2
             exit 1
           fi
 
-      - name: Attach installable files to the release draft
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          dest="$RUNNER_TEMP/release"
+          sed "s|^    build: [.]$|    image: $image:\${CONSTELLARR_VERSION:-$GITHUB_REF_NAME}|" compose.yaml > "$dest/compose.yaml"
           # The offline archive loads as the version tag that the release compose.yaml names.
-          docker tag "$IMAGE@$DIGEST" "$IMAGE:$GITHUB_REF_NAME"
-          docker save --platform linux/amd64 "$IMAGE:$GITHUB_REF_NAME" | gzip -1 > "$dest/constellarr-linux-amd64.tar.gz"
+          docker pull --platform linux/amd64 "$image@$amd64_digest"
+          docker tag "$image@$amd64_digest" "$image:$GITHUB_REF_NAME"
+          docker save "$image:$GITHUB_REF_NAME" | gzip -1 > "$dest/constellarr-linux-amd64.tar.gz"
           (cd "$dest" && sha256sum constellarr-linux-amd64.tar.gz constellarr-*-linux-*.tar.gz compose.yaml > SHA256SUMS)
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             case "$GITHUB_REF_NAME" in *-*) prerelease=true ;; *) prerelease=false ;; esac
