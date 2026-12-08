@@ -791,6 +791,8 @@ export type MigrationApplyInput = {
     torznab: string[] | null;
     redownload: string[] | null;
     connections: MigrationConnection[] | null;
+    indexerKeys?: Record<string, string>;
+    usenetCredentials?: Record<string, MigrationUsenetCredential>;
 };
 
 // From migration/apply.go
@@ -866,6 +868,8 @@ export type MigrationIndexerPlan = {
     name: string;
     url: string;
     apiKeySet: boolean;
+    apiKeyMasked?: boolean;
+    notes?: string[];
 };
 
 // From migration/plan.go
@@ -1058,7 +1062,9 @@ export type MigrationSubtitleProviderPlan = {
     type: string;
     endpoint?: string;
     usernameSet: boolean;
+    usernameMasked?: boolean;
     passwordSet: boolean;
+    passwordMasked?: boolean;
     unsupported?: string[];
 };
 
@@ -1140,6 +1146,13 @@ export type MigrationUnsupported = {
     detail: string;
 };
 
+// From migration/apply.go
+// UsenetCredential supplies credentials hidden by a source client during Apply; never stored in the plan.
+export type MigrationUsenetCredential = {
+    username?: string;
+    password?: string;
+};
+
 // From migration/plan.go
 // UsenetPlan is one news server; every one is imported in priority order, keeping its primary or backup role.
 export type MigrationUsenetPlan = {
@@ -1150,6 +1163,8 @@ export type MigrationUsenetPlan = {
     host: string;
     port: number;
     usernameSet: boolean;
+    usernameMasked?: boolean;
+    passwordMasked?: boolean;
     connections: number;
     tls: boolean;
     notes?: string[];

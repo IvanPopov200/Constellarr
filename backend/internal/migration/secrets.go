@@ -139,15 +139,17 @@ func connectSecrets(connections []Connection) []string {
 }
 
 type indexerSecret struct {
-	Name   string
-	URL    string
-	APIKey string
+	Name         string
+	URL          string
+	APIKey       string
+	APIKeyMasked bool
 }
 
 type usenetSecret struct {
 	Host           string
 	Port           int
 	Username       string
+	UsernameMasked bool
 	Password       string
 	PasswordMasked bool
 	Connections    int
@@ -160,8 +162,10 @@ type providerSecrets struct {
 }
 
 type subtitleProviderSecret struct {
-	Username string
-	Password string
+	Username       string
+	UsernameMasked bool
+	Password       string
+	PasswordMasked bool
 }
 
 func (s *providerSecrets) indexer(key string) (indexerSecret, bool) {

@@ -929,8 +929,19 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 	}
 	out.Subtitles.ProviderPlans = bazarrProviders(settings)
 	secrets := providerSecrets{}
-	if settings.OpenSubtitlesCom.Username != "" || settings.OpenSubtitlesCom.Password != "" {
-		secrets.subtitle = &subtitleProviderSecret{Username: settings.OpenSubtitlesCom.Username, Password: settings.OpenSubtitlesCom.Password}
+	subUser, subPass := settings.OpenSubtitlesCom.Username, settings.OpenSubtitlesCom.Password
+	userMasked, passMasked := isMaskedSecret(subUser), isMaskedSecret(subPass)
+	if userMasked {
+		subUser = ""
+	}
+	if passMasked {
+		subPass = ""
+	}
+	if userMasked || passMasked {
+		out.Warnings = append(out.Warnings, "Bazarr hid OpenSubtitles.com credentials in its API; enter them in Settings → Subtitles after importing.")
+	}
+	if subUser != "" || subPass != "" || userMasked || passMasked {
+		secrets.subtitle = &subtitleProviderSecret{Username: subUser, UsernameMasked: userMasked, Password: subPass, PasswordMasked: passMasked}
 	}
 	return out, secrets, nil
 }
@@ -953,8 +964,10 @@ func bazarrProviders(settings bazarrSettings) []SubtitleProviderPlan {
 		} else {
 			plan.Type = providerType
 			if key == "opensubtitlescom" {
-				plan.UsernameSet = settings.OpenSubtitlesCom.Username != ""
-				plan.PasswordSet = settings.OpenSubtitlesCom.Password != ""
+				plan.UsernameMasked = isMaskedSecret(settings.OpenSubtitlesCom.Username)
+				plan.PasswordMasked = isMaskedSecret(settings.OpenSubtitlesCom.Password)
+				plan.UsernameSet = settings.OpenSubtitlesCom.Username != "" && !plan.UsernameMasked
+				plan.PasswordSet = settings.OpenSubtitlesCom.Password != "" && !plan.PasswordMasked
 				if settings.OpenSubtitlesCom.UseHash {
 					plan.Unsupported = append(plan.Unsupported, "hash-based matching")
 				}
@@ -1210,10 +1223,15 @@ func (s *Service) connect(ctx context.Context, connection Connection) (string, e
 		return status.Data.BazarrVersion, err
 	case AppSABnzbd:
 		var version struct {
+			Status  *bool  `json:"status"`
+			Error   string `json:"error"`
 			Version string `json:"version"`
 		}
 		query := url.Values{"mode": {"version"}, "output": {"json"}, "apikey": {connection.APIKey}}
 		err := s.requestJSON(ctx, connection, http.MethodGet, "/api?"+query.Encode(), nil, nil, &version)
+		if err == nil && version.Status != nil && !*version.Status {
+			return "", &upstreamError{app: AppSABnzbd, status: http.StatusUnauthorized, reason: firstNonEmpty(version.Error, "authorization failed; check the API key")}
+		}
 		return version.Version, err
 	case AppNZBGet:
 		var version nzbgetEnvelope

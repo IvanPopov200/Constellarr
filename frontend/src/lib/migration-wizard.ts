@@ -22,6 +22,11 @@ import {
 // This tab keeps its non-secret progress in sessionStorage; a started import also resumes from the server in any tab.
 
 export type Draft = { enabled: boolean; url: string; customUrl: boolean; apiKey: string; username: string; password: string }
+export type UsenetCredentialDraft = { username: string; password: string }
+export type ProviderSecrets = {
+  indexerKeys: Record<string, string>
+  usenetCredentials: Record<string, UsenetCredentialDraft>
+}
 export type Test = { pending: true } | { pending: false; ok: boolean; version?: string; error?: string }
 export type Mapping = {
   roots: Record<string, string>
@@ -58,6 +63,8 @@ type Wizard = {
   previewError: string
   plan: MigrationPlan | null
   mapping: Mapping
+  // Kept in memory only so hidden indexer keys and news server passwords never touch sessionStorage.
+  providerSecrets: ProviderSecrets
   options: Options
   running: boolean
   runError: string
@@ -76,6 +83,7 @@ type Wizard = {
 
 const storageKey = 'constellarr.migration'
 const emptyMapping: Mapping = { roots: {}, profiles: {}, musicProfiles: {}, indexer: '', usenet: '', fallbacks: [], torznab: [], redownload: [] }
+const emptyProviderSecrets: ProviderSecrets = { indexerKeys: {}, usenetCredentials: {} }
 const defaultOptions: Options = {
   movies: true, tv: true, music: true, files: true, naming: true, providers: true,
   subtitles: true, torrents: true, torrentJobs: true, createProfiles: true, retryFailed: false,
@@ -92,6 +100,7 @@ let state: Wizard = {
   previewError: '',
   plan: null,
   mapping: emptyMapping,
+  providerSecrets: emptyProviderSecrets,
   options: defaultOptions,
   running: false,
   runError: '',
@@ -267,6 +276,10 @@ export async function preview(): Promise<'invalid' | 'failed' | 'ready'> {
         torznab: torznab.filter((key) => previous.torznab.includes(key) || !offered.includes(key)),
         redownload: previous.redownload.filter((hash) => hashes.includes(hash)),
       },
+      providerSecrets: {
+        indexerKeys: Object.fromEntries(Object.entries(state.providerSecrets.indexerKeys).filter(([key]) => indexers.includes(key))),
+        usenetCredentials: Object.fromEntries(Object.entries(state.providerSecrets.usenetCredentials).filter(([key]) => servers.includes(key))),
+      },
     })
     window.scrollTo({ top: 0 })
     return 'ready'
@@ -274,6 +287,39 @@ export async function preview(): Promise<'invalid' | 'failed' | 'ready'> {
     set({ previewing: false, previewError: errorMessage(cause) })
     return 'failed'
   }
+}
+
+export function isMaskedPlaceholder(value: string) {
+  const trimmed = value.trim()
+  return trimmed.length > 0 && trimmed.replace(/\*/g, '') === ''
+}
+
+export function hasMaskedProviderSecrets(secrets: ProviderSecrets) {
+  return (
+    Object.values(secrets.indexerKeys).some(isMaskedPlaceholder) ||
+    Object.values(secrets.usenetCredentials).some((cred) => isMaskedPlaceholder(cred.username) || isMaskedPlaceholder(cred.password))
+  )
+}
+
+export function setIndexerKey(key: string, value: string) {
+  set((current) => ({
+    providerSecrets: {
+      ...current.providerSecrets,
+      indexerKeys: { ...current.providerSecrets.indexerKeys, [key]: value },
+    },
+  }))
+}
+
+export function setUsenetCredential(key: string, patch: Partial<UsenetCredentialDraft>) {
+  set((current) => ({
+    providerSecrets: {
+      ...current.providerSecrets,
+      usenetCredentials: {
+        ...current.providerSecrets.usenetCredentials,
+        [key]: { ...(current.providerSecrets.usenetCredentials[key] ?? { username: '', password: '' }), ...patch },
+      },
+    },
+  }))
 }
 
 export function setStep(step: Step) {
@@ -284,7 +330,7 @@ export const setMapping = (patch: Partial<Mapping>) => set((current) => ({ mappi
 export const setOptions = (patch: Partial<Options>) => set((current) => ({ options: { ...current.options, ...patch } }))
 
 export function startOver() {
-  set({ plan: null, step: 'connect', tests: {}, attempted: false, applied: [], failures: [], runError: '', previewError: '', mapping: emptyMapping, options: defaultOptions, checks: {}, finished: null })
+  set({ plan: null, step: 'connect', tests: {}, attempted: false, applied: [], failures: [], runError: '', previewError: '', mapping: emptyMapping, providerSecrets: emptyProviderSecrets, options: defaultOptions, checks: {}, finished: null })
 }
 
 export async function checkPaths(paths: string[]) {
@@ -353,6 +399,21 @@ export async function runImport() {
         .map(([key, value]) => [key.slice(kind.length + 1), pathProblem(value) ? '' : value.trim()]),
     )
   const connections = enabledApps().filter(valid).map(connection)
+  const indexerKeys = Object.fromEntries(
+    (plan.indexers ?? [])
+      .map((item) => [item.key, (state.providerSecrets.indexerKeys[item.key] ?? '').trim()] as const)
+      .filter(([, value]) => value !== ''),
+  )
+  const usenetCredentials = Object.fromEntries(
+    (plan.usenetSources ?? [])
+      .map((server) => {
+        const cred = state.providerSecrets.usenetCredentials[server.key]
+        const username = (cred?.username ?? '').trim()
+        const password = cred?.password ?? ''
+        return [server.key, { ...(username ? { username } : {}), ...(password ? { password } : {}) }] as const
+      })
+      .filter(([, cred]) => Boolean(cred.username || cred.password)),
+  )
   let retryFailed = state.options.retryFailed
   set({ running: true, runError: '', applied: [] })
   window.addEventListener('beforeunload', warnBeforeLeaving)
@@ -374,6 +435,8 @@ export async function runImport() {
         torznab: state.mapping.torznab,
         redownload: state.mapping.redownload,
         connections,
+        ...(Object.keys(indexerKeys).length > 0 ? { indexerKeys } : {}),
+        ...(Object.keys(usenetCredentials).length > 0 ? { usenetCredentials } : {}),
       })
       const next = { ...current, status: result.status, totals: result.totals }
       set((wizard) => ({

@@ -48,7 +48,7 @@ export function MigrationImport() {
     ['Settings', [
       { key: 'createProfiles', label: 'Create missing quality profiles', when: (plan.profiles ?? []).length + (plan.music?.profiles ?? []).length > 0 },
       { key: 'naming', label: 'Naming patterns', description: 'Used for new downloads and when you choose Rename later; existing files keep their names.', when: (plan.naming ?? []).length + (plan.music?.naming ?? []).length > 0 },
-      { key: 'providers', label: 'Indexer and news server', when: Boolean(mapping.indexer || mapping.usenet) },
+      { key: 'providers', label: 'Indexers and news servers', when: (plan.indexers ?? []).length + (plan.usenetSources ?? []).length > 0 },
       { key: 'subtitles', label: 'Subtitle languages and providers', when: Boolean(plan.subtitles) },
       { key: 'torrents', label: 'Torrent limits and indexers', when: Boolean(plan.torrents) || mapping.torznab.length > 0 },
       { key: 'torrentJobs', label: `${plan.torrents?.transfers?.length ?? 0} Transmission torrents, added paused`, when: (plan.torrents?.transfers ?? []).length > 0 },

@@ -190,25 +190,29 @@ type NamingPlan struct {
 
 // IndexerPlan is one NZB indexer; every one is imported in priority order.
 type IndexerPlan struct {
-	Key       string `json:"key"`
-	Source    App    `json:"source"`
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	APIKeySet bool   `json:"apiKeySet"`
+	Key          string   `json:"key"`
+	Source       App      `json:"source"`
+	Name         string   `json:"name"`
+	URL          string   `json:"url"`
+	APIKeySet    bool     `json:"apiKeySet"`
+	APIKeyMasked bool     `json:"apiKeyMasked,omitempty"`
+	Notes        []string `json:"notes,omitempty"`
 }
 
 // UsenetPlan is one news server; every one is imported in priority order, keeping its primary or backup role.
 type UsenetPlan struct {
-	Key         string   `json:"key"`
-	Source      App      `json:"source"`
-	Name        string   `json:"name"`
-	Backup      bool     `json:"backup"`
-	Host        string   `json:"host"`
-	Port        int      `json:"port"`
-	UsernameSet bool     `json:"usernameSet"`
-	Connections int      `json:"connections"`
-	TLS         bool     `json:"tls"`
-	Notes       []string `json:"notes,omitempty"`
+	Key            string   `json:"key"`
+	Source         App      `json:"source"`
+	Name           string   `json:"name"`
+	Backup         bool     `json:"backup"`
+	Host           string   `json:"host"`
+	Port           int      `json:"port"`
+	UsernameSet    bool     `json:"usernameSet"`
+	UsernameMasked bool     `json:"usernameMasked,omitempty"`
+	PasswordMasked bool     `json:"passwordMasked,omitempty"`
+	Connections    int      `json:"connections"`
+	TLS            bool     `json:"tls"`
+	Notes          []string `json:"notes,omitempty"`
 }
 
 // TorznabPlan is one Prowlarr torrent indexer that the torrent module can search directly.
@@ -321,13 +325,15 @@ type SubtitleLanguagePlan struct {
 
 // SubtitleProviderPlan describes one Bazarr provider account mapped onto a Constellarr provider.
 type SubtitleProviderPlan struct {
-	Key         string   `json:"key"`
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	Endpoint    string   `json:"endpoint,omitempty"`
-	UsernameSet bool     `json:"usernameSet"`
-	PasswordSet bool     `json:"passwordSet"`
-	Unsupported []string `json:"unsupported,omitempty"`
+	Key            string   `json:"key"`
+	Name           string   `json:"name"`
+	Type           string   `json:"type"`
+	Endpoint       string   `json:"endpoint,omitempty"`
+	UsernameSet    bool     `json:"usernameSet"`
+	UsernameMasked bool     `json:"usernameMasked,omitempty"`
+	PasswordSet    bool     `json:"passwordSet"`
+	PasswordMasked bool     `json:"passwordMasked,omitempty"`
+	Unsupported    []string `json:"unsupported,omitempty"`
 }
 
 type SubtitleSyncPlan struct {

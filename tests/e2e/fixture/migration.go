@@ -36,7 +36,7 @@ func (f *fixture) registerMigrationRoutes(mux *http.ServeMux) {
 			arrJSON(prowlarrKey, `{"id":1,"name":"Proof Newznab","enable":true,"protocol":"usenet","priority":1,"fields":[
 				{"name":"baseUrl","value":"http://`+address+`/newznab"},
 				{"name":"apiPath","value":"/api"},
-				{"name":"apiKey","value":"`+apiKey+`"}]}`)(w, r)
+				{"name":"apiKey","value":"********"}]}`)(w, r)
 		case "2":
 			arrJSON(prowlarrKey, `{"id":2,"name":"Proof Torznab","enable":true,"protocol":"torrent","priority":2,"fields":[
 				{"name":"baseUrl","value":"http://`+address+`/torznab"},
@@ -75,7 +75,7 @@ func (f *fixture) registerMigrationRoutes(mux *http.ServeMux) {
 		case "get_config":
 			writeJSON(w, http.StatusOK, map[string]any{"config": map[string]any{"servers": []map[string]any{{
 				"name": "proof-nntp", "displayname": "Proof NNTP", "host": "127.0.0.1", "port": 41902,
-				"username": "proof", "password": "proof", "connections": 2, "ssl": 0, "enable": 1, "priority": 0,
+				"username": "proof", "password": "**********", "connections": 2, "ssl": 0, "enable": 1, "priority": 0,
 			}}}})
 		case "queue":
 			writeJSON(w, http.StatusOK, map[string]any{"queue": map[string]any{"slots": []any{}}})

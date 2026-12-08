@@ -271,7 +271,7 @@ function SourceRow({ app }: { app: MigrationApp }) {
 }
 
 // Field passes aria-describedby and aria-invalid through to the input.
-function SecretInput({ onChange, ...props }: Omit<ComponentProps<'input'>, 'onChange'> & { onChange: (value: string) => void }) {
+export function SecretInput({ onChange, ...props }: Omit<ComponentProps<'input'>, 'onChange'> & { onChange: (value: string) => void }) {
   const [visible, setVisible] = useState(false)
   return (
     <div className="relative">

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,13 +17,14 @@ import (
 const maxIndexerInspections = 25
 
 type prowlarrIndexer struct {
-	ID             int    `json:"id"`
-	Name           string `json:"name"`
-	Enable         bool   `json:"enable"`
-	Implementation string `json:"implementation"`
-	DefinitionName string `json:"definitionName"`
-	Protocol       string `json:"protocol"`
-	Priority       int    `json:"priority"`
+	ID             int      `json:"id"`
+	Name           string   `json:"name"`
+	Enable         bool     `json:"enable"`
+	Implementation string   `json:"implementation"`
+	DefinitionName string   `json:"definitionName"`
+	Protocol       string   `json:"protocol"`
+	Priority       int      `json:"priority"`
+	IndexerUrls    []string `json:"indexerUrls"`
 	Fields         []struct {
 		Name  string `json:"name"`
 		Value any    `json:"value"`
@@ -47,6 +49,7 @@ func (s *Service) discoverProwlarr(ctx context.Context, connection Connection) (
 	// Prowlarr priority 1 is searched first, so imports keep that order.
 	slices.SortStableFunc(indexers, func(a, b prowlarrIndexer) int { return a.Priority - b.Priority })
 	inspected := 0
+	masked := false
 	for _, indexer := range indexers {
 		if !indexer.Enable || inspected >= maxIndexerInspections {
 			continue
@@ -76,16 +79,32 @@ func (s *Service) discoverProwlarr(ctx context.Context, connection Connection) (
 			}
 		}
 		baseURL, _ := prowlarrField(detail, "baseurl")
+		if baseURL == "" && len(detail.IndexerUrls) > 0 {
+			baseURL = strings.TrimSpace(detail.IndexerUrls[0])
+		}
 		apiPath, _ := prowlarrField(detail, "apipath")
 		apiKey, _ := prowlarrField(detail, "apikey")
+		apiKeyMasked := isMaskedSecret(apiKey)
+		var notes []string
+		if apiKeyMasked {
+			apiKey = ""
+			masked = true
+			notes = []string{"API key hidden by Prowlarr; enter it in Mappings or add disabled"}
+		}
 		feedURL := newznabURL(baseURL, apiPath)
-		if feedURL == "" || apiKey == "" {
+		if feedURL == "" || (apiKey == "" && !apiKeyMasked) {
 			out.Unsupported = append(out.Unsupported, Unsupported{Area: "indexer", Detail: fmt.Sprintf("Prowlarr indexer %q has no readable base URL or API key", name)})
 			continue
 		}
 		key := indexerCandidateKey(indexer.ID)
-		out.Indexers = append(out.Indexers, IndexerPlan{Key: key, Source: AppProwlarr, Name: name, URL: feedURL, APIKeySet: true})
-		secrets.indexers[key] = indexerSecret{Name: name, URL: feedURL, APIKey: apiKey}
+		out.Indexers = append(out.Indexers, IndexerPlan{
+			Key: key, Source: AppProwlarr, Name: name, URL: feedURL,
+			APIKeySet: apiKey != "", APIKeyMasked: apiKeyMasked, Notes: notes,
+		})
+		secrets.indexers[key] = indexerSecret{Name: name, URL: feedURL, APIKey: apiKey, APIKeyMasked: apiKeyMasked}
+	}
+	if masked {
+		out.Warnings = append(out.Warnings, "Prowlarr hides indexer API keys in its API; enter them in Mappings to enable on import, or add them later in Settings → Connections.")
 	}
 	if len(out.Torznab) > 0 && connection.APIKey == "" {
 		out.Warnings = append(out.Warnings, "Prowlarr torrent indexers need an API key to be imported as Torznab sources")
@@ -129,6 +148,8 @@ type sabServer struct {
 }
 
 type sabConfig struct {
+	Status *bool  `json:"status"`
+	Error  string `json:"error"`
 	Config struct {
 		Servers []sabServer `json:"servers"`
 	} `json:"config"`
@@ -139,6 +160,7 @@ type newsServer struct {
 	key, name, host    string
 	port, connections  int
 	username, password string
+	usernameMasked     bool
 	passwordMasked     bool
 	tls                bool
 	rank               int
@@ -157,19 +179,20 @@ func newsSnapshot(app App, servers []newsServer) (snapshot, providerSecrets, err
 		connections := min(max(server.connections, 1), usenet.MaxConnections)
 		out.UsenetSources = append(out.UsenetSources, UsenetPlan{
 			Key: server.key, Source: app, Name: firstNonEmpty(server.name, server.host), Host: server.host, Port: server.port,
-			UsernameSet: server.username != "", Connections: connections, TLS: server.tls, Backup: server.rank > servers[0].rank, Notes: server.notes,
+			UsernameSet: server.username != "", UsernameMasked: server.usernameMasked, PasswordMasked: server.passwordMasked,
+			Connections: connections, TLS: server.tls, Backup: server.rank > servers[0].rank, Notes: server.notes,
 		})
 		secrets.usenet[server.key] = usenetSecret{
-			Host: server.host, Port: server.port, Username: server.username, Password: server.password,
-			PasswordMasked: server.passwordMasked, Connections: connections,
+			Host: server.host, Port: server.port, Username: server.username, UsernameMasked: server.usernameMasked,
+			Password: server.password, PasswordMasked: server.passwordMasked, Connections: connections,
 		}
 	}
 	return out, secrets, nil
 }
 
-// isMaskedPassword detects SABnzbd's get_config password placeholder ("**********").
-func isMaskedPassword(password string) bool {
-	p := strings.TrimSpace(password)
+// isMaskedSecret detects asterisk placeholders such as Prowlarr's "********", SABnzbd's "**********", and NZBGet's "***".
+func isMaskedSecret(secret string) bool {
+	p := strings.TrimSpace(secret)
 	return p != "" && strings.Trim(p, "*") == ""
 }
 
@@ -179,37 +202,57 @@ func (s *Service) discoverSABnzbd(ctx context.Context, connection Connection) (s
 	if err := s.requestJSON(ctx, connection, http.MethodGet, "/api?"+query.Encode(), nil, nil, &config); err != nil {
 		return snapshot{}, providerSecrets{}, err
 	}
+	if config.Status != nil && !*config.Status {
+		return snapshot{}, providerSecrets{}, &upstreamError{app: AppSABnzbd, status: http.StatusUnauthorized, reason: firstNonEmpty(config.Error, "authorization failed; check the API key")}
+	}
 	// SABnzbd priority 0 is the highest; lower priorities only fetch what higher ones lack.
 	var servers []newsServer
 	masked := false
 	for i, server := range config.Config.Servers {
-		host := firstNonEmpty(server.Host, server.Name)
+		host := strings.TrimSpace(server.Host)
+		if host == "" {
+			host = strings.TrimSpace(server.Name)
+			if splitHost, _, err := net.SplitHostPort(host); err == nil && splitHost != "" {
+				host = splitHost
+			}
+		}
 		if server.Enable == 0 || host == "" {
 			continue
 		}
+		username := server.Username
+		usernameMasked := isMaskedSecret(username)
+		if usernameMasked {
+			username = ""
+			masked = true
+		}
 		password := server.Password
-		passwordMasked := isMaskedPassword(password)
+		passwordMasked := isMaskedSecret(password)
 		var notes []string
 		if passwordMasked {
 			password = ""
 			masked = true
-			notes = []string{"password hidden by SABnzbd; added disabled"}
+		}
+		if usernameMasked || passwordMasked {
+			notes = []string{"password hidden by SABnzbd; enter it in Mappings or add disabled"}
 		}
 		servers = append(servers, newsServer{
 			key: fmt.Sprintf("%s:%d", AppSABnzbd, i+1), name: firstNonEmpty(server.DisplayName, server.Name), host: host, port: server.Port,
-			connections: server.Connections, username: server.Username, password: password, passwordMasked: passwordMasked,
-			tls: server.SSL != 0, rank: server.Priority, notes: notes,
+			connections: server.Connections, username: username, usernameMasked: usernameMasked,
+			password: password, passwordMasked: passwordMasked, tls: server.SSL != 0, rank: server.Priority, notes: notes,
 		})
 	}
 	out, secrets, err := newsSnapshot(AppSABnzbd, servers)
 	if err == nil && masked {
-		out.Warnings = append(out.Warnings, "SABnzbd hides news server passwords in its API; imported servers will be added disabled until their passwords are entered in Settings → Connections.")
+		out.Warnings = append(out.Warnings, "SABnzbd hides news server passwords in its API; enter them in Mappings to enable on import, or add them later in Settings → Connections.")
 	}
 	return out, secrets, err
 }
 
 type nzbgetEnvelope struct {
 	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Message string `json:"message"`
+	} `json:"error"`
 }
 
 func (s *Service) discoverNZBGet(ctx context.Context, connection Connection) (snapshot, providerSecrets, error) {
@@ -217,9 +260,15 @@ func (s *Service) discoverNZBGet(ctx context.Context, connection Connection) (sn
 	if err := s.requestJSON(ctx, connection, http.MethodPost, "/jsonrpc", nil, map[string]any{"method": "version"}, &version); err != nil {
 		return snapshot{}, providerSecrets{}, err
 	}
+	if version.Error != nil {
+		return snapshot{}, providerSecrets{}, &upstreamError{app: AppNZBGet, reason: firstNonEmpty(version.Error.Message, "the RPC request was rejected")}
+	}
 	var config nzbgetEnvelope
 	if err := s.requestJSON(ctx, connection, http.MethodPost, "/jsonrpc", nil, map[string]any{"method": "config"}, &config); err != nil {
 		return snapshot{}, providerSecrets{}, err
+	}
+	if config.Error != nil {
+		return snapshot{}, providerSecrets{}, &upstreamError{app: AppNZBGet, reason: firstNonEmpty(config.Error.Message, "the configuration could not be read")}
 	}
 	var entries []struct {
 		Name  string `json:"Name"`
@@ -234,6 +283,7 @@ func (s *Service) discoverNZBGet(ctx context.Context, connection Connection) (sn
 	}
 	// NZBGet level 0 servers are main servers; higher levels only fill articles the lower levels lack.
 	var servers []newsServer
+	masked := false
 	for n := 1; values[fmt.Sprintf("Server%d.Host", n)] != "" || values[fmt.Sprintf("Server%d.Active", n)] != ""; n++ {
 		value := func(field string) string { return strings.TrimSpace(values[fmt.Sprintf("Server%d.%s", n, field)]) }
 		port, portErr := strconv.Atoi(value("Port"))
@@ -242,12 +292,33 @@ func (s *Service) discoverNZBGet(ctx context.Context, connection Connection) (sn
 		if !strings.EqualFold(value("Active"), "yes") || value("Host") == "" || portErr != nil || port < 1 || port > 65535 {
 			continue
 		}
+		username := value("Username")
+		usernameMasked := isMaskedSecret(username)
+		if usernameMasked {
+			username = ""
+			masked = true
+		}
+		password := values[fmt.Sprintf("Server%d.Password", n)]
+		passwordMasked := isMaskedSecret(password)
+		if passwordMasked {
+			password = ""
+			masked = true
+		}
+		var notes []string
+		if usernameMasked || passwordMasked {
+			notes = []string{"credentials hidden by NZBGet; enter them in Mappings or add disabled"}
+		}
 		servers = append(servers, newsServer{
 			key: fmt.Sprintf("%s:%d", AppNZBGet, n), name: value("Name"), host: value("Host"), port: port, connections: connections,
-			username: value("Username"), password: values[fmt.Sprintf("Server%d.Password", n)], tls: strings.EqualFold(value("Encryption"), "yes"), rank: level,
+			username: username, usernameMasked: usernameMasked, password: password, passwordMasked: passwordMasked,
+			tls: strings.EqualFold(value("Encryption"), "yes"), rank: level, notes: notes,
 		})
 	}
-	return newsSnapshot(AppNZBGet, servers)
+	out, secrets, err := newsSnapshot(AppNZBGet, servers)
+	if err == nil && masked {
+		out.Warnings = append(out.Warnings, "NZBGet hid news server credentials (a restricted account cannot read them); use your ControlUsername and ControlPassword, or enter them in Mappings or Settings → Connections.")
+	}
+	return out, secrets, err
 }
 
 // refreshProviderSecrets re-reads provider credentials and keeps the plan usable after a restart.
