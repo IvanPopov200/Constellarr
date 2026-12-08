@@ -160,7 +160,7 @@ func (s *Service) createBackupLocked(ctx context.Context, origin, rollbackFor st
 		},
 		Excluded: []string{
 			"Media files and library roots", "Downloads, posters and probe caches", "Application binaries and logs",
-			"Private tracker worker credentials and sessions", "Jellyfin playback tokens held for phones",
+			"Jellyfin playback tokens held for phones",
 		},
 		RollbackFor: rollbackFor,
 	}

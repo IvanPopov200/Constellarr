@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,10 +47,13 @@ type cachedFeed struct {
 }
 
 type storedSource struct {
-	workerID int
-	source   Source
-	apiKey   string
-	failures int
+	workerID   int
+	defPrivate bool
+	defConfig  string
+	defCookies string
+	source     Source
+	apiKey     string
+	failures   int
 }
 
 type cachedResult struct {
@@ -182,7 +186,8 @@ func validateSourceInput(input SourceInput, managed bool) error {
 }
 
 const sourceColumns = `id, name, url, api_key, categories, enabled, seed_ratio_limit, seed_time_limit_minutes,
-	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error, definition_id, worker_id`
+	min_seeders, rss_checked_at, rss_retry_at, rss_failures, rss_error, definition_id, worker_id,
+	definition_private, definition_config, definition_cookies`
 
 func scanSource(row interface{ Scan(...any) error }) (storedSource, error) {
 	var (
@@ -192,11 +197,12 @@ func scanSource(row interface{ Scan(...any) error }) (storedSource, error) {
 	source := &stored.source
 	err := row.Scan(&source.ID, &source.Name, &source.URL, &stored.apiKey, &categories, &source.Enabled,
 		&source.SeedRatioLimit, &source.SeedTimeLimitMinutes, &source.MinSeeders, &source.RSSCheckedAt,
-		&source.RSSRetryAt, &stored.failures, &source.RSSError, &source.DefinitionID, &stored.workerID)
+		&source.RSSRetryAt, &stored.failures, &source.RSSError, &source.DefinitionID, &stored.workerID,
+		&stored.defPrivate, &stored.defConfig, &stored.defCookies)
 	if err != nil {
 		return storedSource{}, err
 	}
-	source.Managed = stored.workerID > 0
+	source.Managed = stored.defPrivate || stored.workerID > 0
 	source.APIKeyConfigured = source.Managed || stored.apiKey != ""
 	source.Categories = decodeCategories(categories)
 	return stored, nil
@@ -309,12 +315,19 @@ func (s *Service) saveSource(ctx context.Context, managed bool, statement, id st
 			return Source{}, invalid("use the private tracker form to change credentials")
 		}
 	} else if input.DefinitionID != "" {
-		base := publicIndexerURL(input.DefinitionID)
-		if base == "" {
-			return Source{}, invalid("this public indexer has no direct adapter")
+		def, err := s.definitions.Get(ctx, input.DefinitionID)
+		if errors.Is(err, os.ErrNotExist) {
+			return Source{}, invalid("this public indexer is not in the catalog")
 		}
+		if err != nil {
+			return Source{}, err
+		}
+		if def.IsPrivate() {
+			return Source{}, invalid("use the private tracker form to connect this tracker")
+		}
+		base := strings.TrimRight(def.PrimaryLink(), "/")
 		if input.APIKey != "" || (input.URL != "" && strings.TrimRight(input.URL, "/") != base) || len(input.Categories) > 0 {
-			return Source{}, invalid("direct public indexers use a fixed address and accept no key or Torznab categories")
+			return Source{}, invalid("built-in public indexers use the catalog address and accept no key or Torznab categories")
 		}
 		input.URL = base
 	}
@@ -341,13 +354,6 @@ func (s *Service) saveSource(ctx context.Context, managed bool, statement, id st
 }
 
 func (s *Service) DeleteSource(ctx context.Context, id string) error {
-	current, err := s.sourceByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if current.source.Managed {
-		return s.deletePrivateSource(ctx, current)
-	}
 	tag, err := s.pool.Exec(ctx, `DELETE FROM torrent_sources WHERE id = ?1`, id)
 	if err != nil {
 		return storeError("delete source", err)
@@ -363,14 +369,8 @@ func (s *Service) TestSource(ctx context.Context, id string) (SourceTest, error)
 	if err != nil {
 		return SourceTest{}, err
 	}
-	if source.source.Managed {
-		return s.testPrivateSource(ctx, source)
-	}
 	if source.source.DefinitionID != "" {
-		if _, err := s.publicItems(ctx, source, ""); err != nil {
-			return SourceTest{Error: err.Error()}, nil
-		}
-		return SourceTest{OK: true, Caps: []string{"search"}}, nil
+		return s.testDefinitionSource(ctx, source)
 	}
 	body, err := s.torznabRequest(ctx, source, url.Values{"t": {"caps"}})
 	if err != nil {
@@ -527,13 +527,12 @@ func fanOut(sources []storedSource, query func(storedSource) ([]SearchResult, er
 }
 
 func (s *Service) searchSource(ctx context.Context, source storedSource, query string) ([]SearchResult, error) {
-	var items []torznabItem
-	var err error
-	if source.source.DefinitionID != "" && !source.source.Managed {
-		items, err = s.publicItems(ctx, source, query)
-	} else {
-		items, err = s.torznabItems(ctx, source, query)
+	if source.source.DefinitionID != "" {
+		results, err := s.definitionSearch(ctx, source, query)
+		operations.ReportProvider("torrent", source.source.Name, err)
+		return results, err
 	}
+	items, err := s.torznabItems(ctx, source, query)
 	operations.ReportProvider("torrent", source.source.Name, err)
 	if err != nil {
 		return nil, err
@@ -635,6 +634,16 @@ func (s *Service) AddFromResult(ctx context.Context, sourceID, resultID, title s
 	input := AddInput{Source: sourceTorznab, SourceID: sourceID, ReleaseID: resultID, Private: entry.private, Title: firstNonEmpty(title, entry.title)}
 	if entry.url == "" {
 		input.Magnet = entry.magnet
+	} else if source.source.DefinitionID != "" {
+		body, magnet, err := s.resolveDefinitionDownload(ctx, source, entry.url)
+		if err != nil {
+			return Job{}, err
+		}
+		if magnet != "" {
+			input.Magnet = magnet
+		} else {
+			input.Torrent = body
+		}
 	} else {
 		body, err := s.fetch(ctx, source, entry.url)
 		if err != nil {
@@ -661,12 +670,6 @@ func (s *Service) torznabRequest(ctx context.Context, source storedSource, param
 }
 
 func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string) ([]byte, error) {
-	if source.source.Managed {
-		if _, err := s.ownedPrivateTracker(ctx, source); err != nil {
-			return nil, err
-		}
-		source.source.URL, source.apiKey = s.privateTrackers.Torznab(source.workerID)
-	}
 	sourceURL, err := url.Parse(source.source.URL)
 	if err != nil {
 		return nil, errors.New("the indexer URL is invalid")
@@ -691,29 +694,7 @@ func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string)
 	}
 	request.Header.Set("Accept", "application/json, application/xml, text/xml, */*")
 	request.Header.Set("User-Agent", "Constellarr")
-	client := s.httpClient
-	if source.source.Managed {
-		if !managedFeedURL(sourceURL, parsed) {
-			return nil, errors.New("the private tracker returned an unexpected download address")
-		}
-		local := *s.privateTrackers.HTTPClient()
-		local.Timeout = searchTimeout
-		local.CheckRedirect = func(next *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
-		client = &local
-	} else if id := source.source.DefinitionID; id != "" {
-		if !publicDestination(id, parsed) || source.apiKey != "" {
-			return nil, errors.New("invalid public indexer address or credentials")
-		}
-		direct := *client
-		direct.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects || !publicDestination(id, next.URL) {
-				return errors.New("unsupported public indexer redirect")
-			}
-			return nil
-		}
-		client = &direct
-	}
-	response, err := client.Do(request)
+	response, err := s.httpClient.Do(request)
 	if err != nil {
 		return nil, redactError(errors.New("the source could not be reached"), source.apiKey)
 	}

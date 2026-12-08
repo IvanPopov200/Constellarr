@@ -44,10 +44,12 @@ on sh -c 'test "$(stat -c "%a %U" /var/lib/constellarr)" = "700 constellarr" &&
   test ! -e /opt/constellarr/update-guard.sh &&
   test "$(stat -c "%U" /etc/constellarr)" = "root"'
 on runuser -u constellarr -- env PATH=/opt/constellarr/current/subtitle-tools/bin:/usr/bin:/bin sh -c 'par2 --version | head -n 1; ffmpeg -version | head -n 1; ffprobe -version | head -n 1; ffsubsync --version'
-# The catalog comes from the bundled glibc Prowlarr worker, which needs ICU and OpenSSL from the system.
-on curl -fsS --retry 60 --retry-all-errors --retry-delay 5 --max-time 50 -b /root/session "$api/torrent-sources/private-catalog" |
-  jq -e 'any(.entries[]; .name == "AnimeBytes")' >/dev/null
-on curl -fsS -b /root/session "$api/torrent-sources/private-catalog/animebytes" | jq -e 'any(.fields[]; .type == "password")' >/dev/null
+# Verify Constellarr's native Cardigann catalog loads both public and private trackers.
+on curl -fsS --retry 6 --retry-all-errors --retry-delay 5 --max-time 50 -b /root/session "$api/torrent-sources/catalog" |
+  jq -e 'any(.entries[]; .id == "1337x" and .direct == true)' >/dev/null
+on curl -fsS --retry 6 --retry-all-errors --retry-delay 5 --max-time 50 -b /root/session "$api/torrent-sources/private-catalog" |
+  jq -e 'any(.entries[]; .id == "torrentleech")' >/dev/null
+on curl -fsS -b /root/session "$api/torrent-sources/private-catalog/torrentleech" | jq -e 'any(.fields[]; .type == "password")' >/dev/null
 
 # Save a setting before reboot and updates to prove data survives both.
 on curl -fsS -b /root/session -X PUT -H 'Content-Type: application/json' -d '{"scheduleEnabled":true,"intervalHours":12,"retentionCount":5}' "$api/operations/backups/config" >/dev/null

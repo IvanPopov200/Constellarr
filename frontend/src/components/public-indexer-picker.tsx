@@ -16,10 +16,9 @@ function languageName(code: string) {
   try { return languageNames.of(code) ?? code } catch { return code }
 }
 
-export function PublicIndexerPicker({ sources, onSaved, onConnect, onClose }: {
+export function PublicIndexerPicker({ sources, onSaved, onClose }: {
   sources: TorrentSource[]
   onSaved: () => void
-  onConnect: (entry: PublicIndexer) => void
   onClose: () => void
 }) {
   const { data, error, retry } = useLoad(torrentsApi.publicIndexers)
@@ -57,7 +56,8 @@ export function PublicIndexerPicker({ sources, onSaved, onConnect, onClose }: {
   }
 
   return (
-    <DialogShell open onClose={() => !pending && onClose()} title="Public indexers" size="lg" bodyClassName="flex min-h-0 flex-col gap-4"
+    <DialogShell open onClose={() => !pending && onClose()} title="Public indexers"
+      description="Add public torrent indexers directly. No account or API key is needed." size="lg" bodyClassName="flex min-h-0 flex-col gap-4"
       footer={<Button size="sm" disabled={Boolean(pending)} onClick={onClose}>Done</Button>}>
       <div className="space-y-2">
         <SearchInput autoFocus aria-label="Search public indexers" placeholder="Search public indexers" value={query} onValueChange={setQuery} />
@@ -71,37 +71,28 @@ export function PublicIndexerPicker({ sources, onSaved, onConnect, onClose }: {
         </div>
       </div>
       {error ? <ErrorNote onRetry={retry}>{error}</ErrorNote> : !data ? <SkeletonRows rows={4} label="Loading public indexers" /> : (
-        <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain">
-          {data.stale && <p className="text-xs text-muted-foreground">Showing the saved catalog while Prowlarr’s definitions are unavailable.</p>}
-          {results.length === 0 && <EmptyState compact title="No matching indexers" description="Try a different search, category or language." />}
-          {[true, false].map(direct => {
-            const group = results.filter(item => item.direct === direct)
-            if (!group.length) return null
-            return (
-              <section key={String(direct)} aria-label={direct ? 'Built in' : 'Via Prowlarr'}>
-                <h3 className="text-sm font-semibold">{direct ? 'Built in' : 'Via Prowlarr'}</h3>
-                <p className="mt-1 mb-3 text-xs text-muted-foreground">{direct ? 'Add these sources directly. No account or API key is needed.' : 'Enable the indexer in your Prowlarr instance, then connect its Torznab feed.'}</p>
-                <ul className="divide-y divide-border border-y border-border">{group.map(item => {
-                  const configured = direct && (added.includes(item.id) || sources.some(source => source.definitionId === item.id))
-                  return (
-                    <li key={item.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-                      <div className="min-w-0 flex-1 basis-44">
-                        <p className="text-sm font-medium [overflow-wrap:anywhere]">{item.name}</p>
-                        {item.description && <p className="mt-0.5 line-clamp-2 text-[13px] text-muted-foreground">{item.description}</p>}
-                        <p className="mt-1 text-xs text-faint-foreground">{[languageName(item.language), ...(item.categories ?? [])].filter(Boolean).join(' · ')}</p>
-                        {failure?.id === item.id && <p role="alert" className="mt-1 text-xs text-destructive">{failure.message}</p>}
-                      </div>
-                      <Button type="button" size="sm" variant="outline" aria-label={configured ? `Added ${item.name}` : direct ? `Add ${item.name}` : `Connect ${item.name} via Prowlarr`}
-                        busy={pending === item.id} disabled={configured || Boolean(pending)} onClick={() => direct ? void add(item) : onConnect(item)}>
-                        {configured ? <CheckIcon data-icon="inline-start" /> : direct ? <PlusIcon data-icon="inline-start" /> : null}
-                        {configured ? 'Added' : direct ? 'Add' : 'Connect feed'}
-                      </Button>
-                    </li>
-                  )
-                })}</ul>
-              </section>
-            )
-          })}
+        <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain">
+          {data.stale && <p className="text-xs text-muted-foreground">Showing the saved catalog while the latest definitions are unavailable.</p>}
+          {results.length === 0 ? <EmptyState compact title="No matching indexers" description="Try a different search, category or language." /> : (
+            <ul className="divide-y divide-border border-y border-border">{results.map(item => {
+              const configured = added.includes(item.id) || sources.some(source => source.definitionId === item.id)
+              return (
+                <li key={item.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+                  <div className="min-w-0 flex-1 basis-44">
+                    <p className="text-sm font-medium [overflow-wrap:anywhere]">{item.name}</p>
+                    {item.description && <p className="mt-0.5 line-clamp-2 text-[13px] text-muted-foreground">{item.description}</p>}
+                    <p className="mt-1 text-xs text-faint-foreground">{[languageName(item.language), ...(item.categories ?? [])].filter(Boolean).join(' · ')}</p>
+                    {failure?.id === item.id && <p role="alert" className="mt-1 text-xs text-destructive">{failure.message}</p>}
+                  </div>
+                  <Button type="button" size="sm" variant="outline" aria-label={configured ? `Added ${item.name}` : `Add ${item.name}`}
+                    busy={pending === item.id} disabled={configured || Boolean(pending)} onClick={() => void add(item)}>
+                    {configured ? <CheckIcon data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
+                    {configured ? 'Added' : 'Add'}
+                  </Button>
+                </li>
+              )
+            })}</ul>
+          )}
         </div>
       )}
     </DialogShell>

@@ -3,7 +3,6 @@ import type { FormEvent } from 'react'
 import { KeyRoundIcon, ListFilterIcon, LockKeyholeIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { PrivateIndexerPicker, PrivateTrackerDialog } from '@/components/private-indexer-picker'
 import { PublicIndexerPicker } from '@/components/public-indexer-picker'
-import { isProwlarrFeed } from '@/lib/prowlarr-feed'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
@@ -16,7 +15,7 @@ import { NumberInput } from '@/components/ui/number-input'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
-import { torrentsApi, type PublicIndexer, type TorrentSource, type TorrentSourceInput } from '@/lib/torrents-api'
+import { torrentsApi, type TorrentSource, type TorrentSourceInput } from '@/lib/torrents-api'
 import { holdFocus, useRowAction } from '@/lib/use-downloads'
 import { RowAction } from '@/components/download-row'
 import { formatAge, formatUntil } from '@/lib/format'
@@ -33,11 +32,11 @@ export type TorrentSourceSettingsProps = {
 // The form always holds every field the server reads, with a minimum seeder count.
 type Draft = TorrentSourceInput & Required<Pick<TorrentSourceInput, 'name' | 'url' | 'enabled' | 'seedRatioLimit' | 'seedTimeLimitMinutes'>> & { minSeeders: number }
 
-function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: TorrentSource | null; bridge?: PublicIndexer; open: boolean; onClose: () => void; onSaved: () => void }) {
+function SourceDialog({ source, open, onClose, onSaved }: { source: TorrentSource | null; open: boolean; onClose: () => void; onSaved: () => void }) {
   const builtIn = Boolean(source?.definitionId)
   const [draft, setDraft] = useState<Draft>({
     definitionId: source?.definitionId,
-    name: source?.name ?? bridge?.name ?? '',
+    name: source?.name ?? '',
     url: source?.url ?? '',
     apiKey: '',
     categories: [],
@@ -47,7 +46,7 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
     minSeeders: source?.minSeeders ?? 1,
   })
   const [categories, setCategories] = useState(source?.categories?.join(', ') ?? '')
-  const [errors, setErrors] = useState<{ name?: string; url?: string; apiKey?: string; categories?: string; form?: string }>({})
+  const [errors, setErrors] = useState<{ name?: string; url?: string; categories?: string; form?: string }>({})
   const [busy, setBusy] = useState(false)
 
   const submit = async (event: FormEvent) => {
@@ -55,13 +54,11 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
     const parsed = parseCategories(categories)
     const found = {
       name: draft.name.trim() ? undefined : 'Enter a name.',
-      url: bridge && !isProwlarrFeed(draft.url) ? 'Paste the per-indexer Torznab URL from Prowlarr, ending in /<indexer ID>/api.' :
-        !builtIn && !/^https?:\/\/\S+$/.test(draft.url.trim()) ? 'Enter the Torznab URL, starting with http:// or https://.' : undefined,
-      apiKey: bridge && !draft.apiKey?.trim() ? 'Enter the API key from your Prowlarr instance.' : undefined,
+      url: !builtIn && !/^https?:\/\/\S+$/.test(draft.url.trim()) ? 'Enter the Torznab URL, starting with http:// or https://.' : undefined,
       categories: parsed ? undefined : 'Use category numbers separated by commas.',
     }
     setErrors(found)
-    if (found.name || found.url || found.apiKey || !parsed) return
+    if (found.name || found.url || !parsed) return
     setBusy(true)
     try {
       const input = { ...draft, name: draft.name.trim(), url: draft.url.trim(), apiKey: builtIn ? undefined : draft.apiKey?.trim(), categories: builtIn ? [] : parsed }
@@ -82,8 +79,7 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
       open={open}
       onClose={() => !busy && onClose()}
       size="sm"
-      title={source ? `Edit ${source.name}` : bridge ? `Connect ${bridge.name}` : 'Add Torznab source'}
-      description={bridge ? `In your Prowlarr instance, enable ${bridge.name} and copy its Torznab feed address.` : undefined}
+      title={source ? `Edit ${source.name}` : 'Add Torznab source'}
       footer={
         <>
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
@@ -98,7 +94,7 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
       <form id="torznab-source" className="grid gap-4" onSubmit={submit} noValidate>
         {errors.form && <ErrorNote>{errors.form}</ErrorNote>}
         <Field label="Name" htmlFor="torznab-name" error={errors.name}>
-          <Input id="torznab-name" autoFocus value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Prowlarr" />
+          <Input id="torznab-name" autoFocus value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="My Torznab indexer" />
         </Field>
         {source?.managed ? null : builtIn ? (
           <Field label="Built-in source">
@@ -106,10 +102,10 @@ function SourceDialog({ source, bridge, open, onClose, onSaved }: { source: Torr
           </Field>
         ) : (
           <>
-            <Field label="Torznab URL" htmlFor="torznab-url" error={errors.url} hint={bridge ? 'Use the feed address for this indexer, such as http://prowlarr:9696/1/api.' : undefined}>
-              <Input id="torznab-url" type="url" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="http://host:9696/1/api" spellCheck={false} />
+            <Field label="Torznab URL" htmlFor="torznab-url" error={errors.url}>
+              <Input id="torznab-url" type="url" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://indexer.example/api" spellCheck={false} />
             </Field>
-            <Field label={bridge ? 'Prowlarr API key' : 'API key'} htmlFor="torznab-key" error={errors.apiKey} hint={source?.apiKeyConfigured ? 'Leave empty to keep the saved key.' : undefined}>
+            <Field label="API key" htmlFor="torznab-key" hint={source?.apiKeyConfigured ? 'Leave empty to keep the saved key.' : undefined}>
               <Input id="torznab-key" type="password" autoComplete="off" value={draft.apiKey ?? ''} onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })} />
             </Field>
           </>
@@ -211,9 +207,9 @@ function SourceRow({ source, canWrite, onEdit, onReconnect, onChanged }: { sourc
 export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourcesChanged, guided = false }: TorrentSourceSettingsProps & { guided?: boolean }) {
   const [browsing, setBrowsing] = useState<'public' | 'private' | null>(null)
   const [reconnecting, setReconnecting] = useState<{ id: string; name: string } | null>(null)
-  const [editing, setEditing] = useState<{ source: TorrentSource | null; bridge?: PublicIndexer; open: boolean; key: number } | null>(null)
+  const [editing, setEditing] = useState<{ source: TorrentSource | null; open: boolean; key: number } | null>(null)
   // The dialog stays mounted while closing so it animates out.
-  const edit = (source: TorrentSource | null, bridge?: PublicIndexer) => setEditing((current) => ({ source, bridge, open: true, key: (current?.key ?? 0) + 1 }))
+  const edit = (source: TorrentSource | null) => setEditing((current) => ({ source, open: true, key: (current?.key ?? 0) + 1 }))
 
   const list = (
     <>
@@ -247,10 +243,10 @@ export function TorrentSourceSettings({ sources, sourcesError, canWrite, onSourc
   return (
     <>
       {guided ? <div className="space-y-4">{list}</div> : <SettingsSection title="Torrent indexers" description="Choose a public indexer, sign in to a private tracker, or connect a Torznab feed.">{list}</SettingsSection>}
-      {browsing === 'public' && <PublicIndexerPicker sources={sources ?? []} onSaved={onSourcesChanged} onConnect={item => edit(null, item)} onClose={() => setBrowsing(null)} />}
+      {browsing === 'public' && <PublicIndexerPicker sources={sources ?? []} onSaved={onSourcesChanged} onClose={() => setBrowsing(null)} />}
       {browsing === 'private' && <PrivateIndexerPicker sources={sources ?? []} onSaved={() => { onSourcesChanged(); setBrowsing(null) }} onClose={() => setBrowsing(null)} />}
       {reconnecting && <PrivateTrackerDialog tracker={reconnecting} reconnect onSaved={() => { onSourcesChanged(); setReconnecting(null) }} onClose={() => setReconnecting(null)} />}
-      {editing && <SourceDialog key={editing.key} source={editing.source} bridge={editing.bridge} open={editing.open} onClose={() => setEditing({ ...editing, open: false })} onSaved={() => { onSourcesChanged(); if (editing.bridge) setBrowsing(null) }} />}
+      {editing && <SourceDialog key={editing.key} source={editing.source} open={editing.open} onClose={() => setEditing({ ...editing, open: false })} onSaved={onSourcesChanged} />}
     </>
   )
 }

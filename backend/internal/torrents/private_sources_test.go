@@ -1,77 +1,15 @@
 package torrents
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/IvanPopov200/Constellarr/backend/internal/trackerworker"
+	"github.com/IvanPopov200/Constellarr/backend/internal/cardigann"
 )
-
-type testTrackerWorker struct {
-	feed     *httptest.Server
-	template trackerTemplate
-	saved    workerIndexer
-	token    string
-	removed  bool
-}
-
-func (p *testTrackerWorker) Torznab(_ int) (string, string) {
-	return p.feed.URL + "/9/api", "worker-test-key"
-}
-func (p *testTrackerWorker) HTTPClient() *http.Client { return p.feed.Client() }
-func (p *testTrackerWorker) Do(_ context.Context, method, path string, body, dst any) error {
-	var response any
-	switch method + " " + path {
-	case "GET " + workerIndexers + "/schema":
-		response = []trackerTemplate{p.template}
-	case "GET /api/v1/appprofile":
-		response = []map[string]int{{"id": 1}}
-	case "GET " + workerIndexers:
-		response = []workerIndexer{p.saved}
-	case "GET " + workerPath(9):
-		response = p.saved
-	case "POST " + workerIndexers, "PUT " + workerPath(9):
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		var payload trackerTemplate
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return err
-		}
-		token := ""
-		for _, f := range payload.Fields {
-			if f.Name == "apikey" {
-				token, _ = f.Value.(string)
-			}
-		}
-		if token == "" || token == "rejected" {
-			return trackerworker.ErrSettingsRejected
-		}
-		p.token = token
-		p.saved = workerIndexer{ID: 9, Name: payload.Name, Definition: payload.Definition}
-		response = p.saved
-	case "DELETE " + workerPath(9):
-		p.saved = workerIndexer{}
-		p.removed = true
-	default:
-		return fmt.Errorf("unknown fixture request %s %s", method, path)
-	}
-	if dst == nil {
-		return nil
-	}
-	raw, err := json.Marshal(response)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, dst)
-}
 
 func TestManagedTrackerCredentialsIdentityAndPrivateSearch(t *testing.T) {
 	ctx := t.Context()
@@ -79,45 +17,107 @@ func TestManagedTrackerCredentialsIdentityAndPrivateSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const feed = `<rss><channel><item><title>Fixture</title><link>magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&amp;tr=https://tracker.invalid/example-private</link></item></channel></rss>`
-	calls := 0
+	t.Cleanup(s.Close)
+
+	validKey := "account-test-key"
+	searchCalls := 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if r.URL.Path != "/9/api" || r.URL.Query().Get("apikey") != "worker-test-key" {
-			t.Error("wrong feed address or key")
+		auth := r.Header.Get("Authorization")
+		if auth != "Bearer "+validKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
 		}
-		fmt.Fprint(w, feed)
+		switch r.URL.Path {
+		case "/api/check":
+			http.SetCookie(w, &http.Cookie{Name: "tracker_sess", Value: "ok", Path: "/"})
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/api/search":
+			searchCalls++
+			_, _ = w.Write([]byte(`{"data":[{"name":"Fixture","magnet":"magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tr=https://tracker.invalid/example-private","size":1024,"seeders":9,"leechers":2}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
-	p := &testTrackerWorker{feed: srv, template: trackerTemplate{Name: "Example", Definition: "example", Privacy: "private", Protocol: "torrent", Implementation: "Cardigann", SupportsSearch: true, URLs: []string{"https://example.invalid/"}, Fields: []templateField{{Name: "definitionFile", Value: "example", Hidden: "hidden"}, {Name: "baseUrl", Type: "select"}, {Name: "apikey", Type: "textbox"}}}}
-	s.privateTrackers = p
-	for _, bad := range []map[string]any{{"foo": "bad"}, {"definitionFile": "another"}, {"baseUrl": "https://other.invalid"}, {"baseUrl": []any{"https://example.invalid/"}}, {"apikey": "rejected"}} {
+
+	defYAML := `
+id: example
+name: Example
+description: Example private tracker
+language: en-US
+type: private
+links:
+  - ` + srv.URL + `/
+settings:
+  - name: apikey
+    type: text
+    label: API Key
+login:
+  path: api/check
+  method: get
+search:
+  paths:
+    - path: api/search
+      response:
+        type: json
+  headers:
+    Authorization: ["Bearer {{ .Config.apikey }}"]
+  inputs:
+    q: "{{ .Keywords }}"
+  rows:
+    selector: data
+  fields:
+    title:
+      selector: name
+    download:
+      selector: magnet
+    size:
+      selector: size
+    seeders:
+      selector: seeders
+    leechers:
+      selector: leechers
+`
+	if err := s.definitions.SetDefinitionsForTest(map[string]string{"example": defYAML}); err != nil {
+		t.Fatal(err)
+	}
+	s.cardigann = &cardigann.Executor{Client: srv.Client(), AllowLoopback: true}
+
+	for _, bad := range []map[string]any{
+		{"foo": "bad"},
+		{"baseUrl": "https://other.invalid"},
+		{"baseUrl": []any{srv.URL + "/"}},
+		{"apikey": "rejected"},
+	} {
 		if _, err := s.connectPrivate(ctx, "example", bad); err == nil {
-			t.Fatal("accepted invalid settings")
+			t.Fatalf("accepted invalid settings %+v", bad)
 		}
 	}
-	key := "account-test-key"
-	src, err := s.connectPrivate(ctx, "example", map[string]any{"apikey": key})
+
+	src, err := s.connectPrivate(ctx, "example", map[string]any{"apikey": validKey})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !src.Managed || src.URL != "" || !src.APIKeyConfigured {
-		t.Fatal("invalid source flags")
+		t.Fatalf("invalid source flags: %+v", src)
 	}
-	var savedURL, savedKey string
-	if err := s.pool.QueryRow(ctx, `SELECT url,api_key FROM torrent_sources WHERE id=?1`, src.ID).Scan(&savedURL, &savedKey); err != nil || savedURL != "" || savedKey != "" {
-		t.Fatal("stored worker URL/key or missing source", err)
+	var savedURL, savedKey, savedCookies string
+	if err := s.pool.QueryRow(ctx, `SELECT url, api_key, definition_cookies FROM torrent_sources WHERE id = ?1`, src.ID).Scan(&savedURL, &savedKey, &savedCookies); err != nil || savedURL != "" || savedKey != "" || !strings.Contains(savedCookies, "tracker_sess") {
+		t.Fatalf("unexpected persisted row: url=%q key=%q cookies=%q err=%v", savedURL, savedKey, savedCookies, err)
 	}
 	if _, err = s.UpdateSource(ctx, src.ID, SourceInput{Name: "Renamed", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
+
+	validKey = "rotated"
 	rotated, err := s.connectPrivate(ctx, "example", map[string]any{"apikey": "rotated"})
-	if err != nil || p.token != "rotated" || rotated.ID != src.ID || rotated.Name != "Renamed" {
-		t.Fatal("reconnect changed identity/settings", err)
+	if err != nil || rotated.ID != src.ID || rotated.Name != "Renamed" {
+		t.Fatalf("reconnect changed identity/settings: %+v %v", rotated, err)
 	}
+
 	results, err := s.Search(ctx, "fixture", src.ID)
-	if err != nil || len(results.Results) != 1 || results.Results[0].Magnet != "" || calls != 1 {
-		t.Fatal("private search", err, results)
+	if err != nil || len(results.Results) != 1 || results.Results[0].Magnet != "" || searchCalls != 1 {
+		t.Fatalf("private search: err=%v results=%+v calls=%d", err, results, searchCalls)
 	}
 	entry, ok := s.results.get(results.Results[0].ID)
 	if !ok || !entry.private {
@@ -127,21 +127,23 @@ func TestManagedTrackerCredentialsIdentityAndPrivateSearch(t *testing.T) {
 	if strings.Contains(string(raw), "example-private") {
 		t.Fatal("tracker passkey exposed")
 	}
-	p.saved.Definition = "unrelated"
-	results, err = s.Search(ctx, "fixture", src.ID)
-	if err != nil || len(results.Errors) != 1 || calls != 1 {
-		t.Fatal("reused an unrelated worker ID")
+
+	testRes, err := s.TestSource(ctx, src.ID)
+	if err != nil || !testRes.OK {
+		t.Fatalf("TestSource: %+v %v", testRes, err)
 	}
-	if err = s.DeleteSource(ctx, src.ID); err != nil || p.removed {
-		t.Fatal("removed an unrelated worker record", err)
-	}
-	p.saved = workerIndexer{}
-	src, err = s.connectPrivate(ctx, "example", map[string]any{"apikey": key})
-	if err != nil {
+
+	// Simulate an upgraded legacy worker row with empty definition_config; search must ask to reconnect.
+	if _, err := s.pool.Exec(ctx, `UPDATE torrent_sources SET worker_id = 9, definition_private = false, definition_config = '{}' WHERE id = ?1`, src.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.DeleteSource(ctx, src.ID); err != nil || !p.removed {
-		t.Fatal("did not clean up worker record", err)
+	results, err = s.Search(ctx, "fixture", src.ID)
+	if err != nil || len(results.Errors) != 1 || !strings.Contains(results.Errors[0].Error, "Reconnect") {
+		t.Fatalf("expected reconnect error for legacy worker row, got err=%v results=%+v", err, results)
+	}
+
+	if err = s.DeleteSource(ctx, src.ID); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = s.sourceByID(ctx, src.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatal("did not remove source")

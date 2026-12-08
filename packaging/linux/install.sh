@@ -64,9 +64,7 @@ case "$here" in "$app"/*) fail "run install.sh from the unpacked release archive
 echo "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-icu=$(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | sort -V | tail -n 1)
-[ -n "$icu" ] || fail "no ICU library package is available from apt"
-apt-get install -y -q --no-install-recommends ca-certificates curl openssl par2 ffmpeg python3 python3-venv "$icu"
+apt-get install -y -q --no-install-recommends ca-certificates curl par2 ffmpeg python3 python3-venv
 
 getent passwd constellarr >/dev/null || useradd --system --user-group --home-dir "$data" --shell /usr/sbin/nologin constellarr
 install -d -m 700 -o constellarr -g constellarr "$data"
