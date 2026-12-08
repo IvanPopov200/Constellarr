@@ -139,8 +139,10 @@ type newsServer struct {
 	key, name, host    string
 	port, connections  int
 	username, password string
+	passwordMasked     bool
 	tls                bool
 	rank               int
+	notes              []string
 }
 
 // newsSnapshot turns download client servers into plan entries in priority order.
@@ -155,11 +157,20 @@ func newsSnapshot(app App, servers []newsServer) (snapshot, providerSecrets, err
 		connections := min(max(server.connections, 1), usenet.MaxConnections)
 		out.UsenetSources = append(out.UsenetSources, UsenetPlan{
 			Key: server.key, Source: app, Name: firstNonEmpty(server.name, server.host), Host: server.host, Port: server.port,
-			UsernameSet: server.username != "", Connections: connections, TLS: server.tls, Backup: server.rank > servers[0].rank,
+			UsernameSet: server.username != "", Connections: connections, TLS: server.tls, Backup: server.rank > servers[0].rank, Notes: server.notes,
 		})
-		secrets.usenet[server.key] = usenetSecret{Host: server.host, Port: server.port, Username: server.username, Password: server.password, Connections: connections}
+		secrets.usenet[server.key] = usenetSecret{
+			Host: server.host, Port: server.port, Username: server.username, Password: server.password,
+			PasswordMasked: server.passwordMasked, Connections: connections,
+		}
 	}
 	return out, secrets, nil
+}
+
+// isMaskedPassword detects SABnzbd's get_config password placeholder ("**********").
+func isMaskedPassword(password string) bool {
+	p := strings.TrimSpace(password)
+	return p != "" && strings.Trim(p, "*") == ""
 }
 
 func (s *Service) discoverSABnzbd(ctx context.Context, connection Connection) (snapshot, providerSecrets, error) {
@@ -170,17 +181,31 @@ func (s *Service) discoverSABnzbd(ctx context.Context, connection Connection) (s
 	}
 	// SABnzbd priority 0 is the highest; lower priorities only fetch what higher ones lack.
 	var servers []newsServer
+	masked := false
 	for i, server := range config.Config.Servers {
 		host := firstNonEmpty(server.Host, server.Name)
 		if server.Enable == 0 || host == "" {
 			continue
 		}
+		password := server.Password
+		passwordMasked := isMaskedPassword(password)
+		var notes []string
+		if passwordMasked {
+			password = ""
+			masked = true
+			notes = []string{"password hidden by SABnzbd; added disabled"}
+		}
 		servers = append(servers, newsServer{
 			key: fmt.Sprintf("%s:%d", AppSABnzbd, i+1), name: firstNonEmpty(server.DisplayName, server.Name), host: host, port: server.Port,
-			connections: server.Connections, username: server.Username, password: server.Password, tls: server.SSL != 0, rank: server.Priority,
+			connections: server.Connections, username: server.Username, password: password, passwordMasked: passwordMasked,
+			tls: server.SSL != 0, rank: server.Priority, notes: notes,
 		})
 	}
-	return newsSnapshot(AppSABnzbd, servers)
+	out, secrets, err := newsSnapshot(AppSABnzbd, servers)
+	if err == nil && masked {
+		out.Warnings = append(out.Warnings, "SABnzbd hides news server passwords in its API; imported servers will be added disabled until their passwords are entered in Settings → Connections.")
+	}
+	return out, secrets, err
 }
 
 type nzbgetEnvelope struct {
