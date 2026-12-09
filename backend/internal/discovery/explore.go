@@ -32,10 +32,11 @@ type ExploreCard struct {
 	Title         string  `json:"title"`
 	Year          int     `json:"year,omitempty"`
 	Overview      string  `json:"overview"`
-	Poster        string  `json:"poster"`
-	Backdrop      string  `json:"backdrop"`
-	Rating        float64 `json:"rating"`
-	LibraryID     string  `json:"libraryId,omitempty"`
+	Poster        string   `json:"poster"`
+	Backdrop      string   `json:"backdrop"`
+	Rating        float64  `json:"rating"`
+	Genres        []string `json:"genres,omitempty"`
+	LibraryID     string   `json:"libraryId,omitempty"`
 	LibraryStatus string  `json:"libraryStatus,omitempty"`
 	Progress      *int    `json:"progress,omitempty"`
 	RequestID     string  `json:"requestId,omitempty"`
@@ -174,15 +175,20 @@ func (s *Service) Explore(ctx context.Context, actor string, perms Permissions, 
 			return Explore{}, fmt.Errorf("%w: %s", ErrUpstream, sanitize(err.Error()))
 		}
 	}
-	missing := false
+	refs := make([]metadata.TMDBRef, 0, len(view.Rows)*20)
+	for i := range view.Rows {
+		for j := range view.Rows[i].Cards {
+			card := &view.Rows[i].Cards[j]
+			refs = append(refs, metadata.TMDBRef{MediaType: card.MediaType, ID: card.TMDBID})
+		}
+	}
+	cachedIMDb, missing := client.CachedLookups(ctx, refs)
 	mark := s.exploreState(ctx, actor)
 	for i := range view.Rows {
 		for j := range view.Rows[i].Cards {
 			card := &view.Rows[i].Cards[j]
-			if details, err := client.Offline().Lookup(ctx, card.MediaType, card.TMDBID); err == nil {
-				card.IMDbID = details.IMDbID
-			} else {
-				missing = true
+			if imdbID := cachedIMDb[metadata.TMDBRef{MediaType: card.MediaType, ID: card.TMDBID}]; imdbID != "" {
+				card.IMDbID = imdbID
 			}
 			mark(card)
 		}
@@ -195,19 +201,26 @@ func (s *Service) Explore(ctx context.Context, actor string, perms Permissions, 
 
 func (s *Service) exploreRow(ctx context.Context, client *metadata.TMDB, definition exploreRow) (ExploreRow, error) {
 	lists := make([][]metadata.TMDBTitle, len(definition.lists))
-	var failure error
+	errs := make([]error, len(definition.lists))
+	var wg sync.WaitGroup
 	for i, list := range definition.lists {
-		titles, err := client.Offline().List(ctx, list.path, list.query)
-		if err != nil {
-			titles, err = client.List(ctx, list.path, list.query)
-		}
+		wg.Go(func() {
+			titles, err := client.Offline().List(ctx, list.path, list.query)
+			if err != nil {
+				titles, err = client.List(ctx, list.path, list.query)
+			}
+			for j := range titles {
+				titles[j].MediaType = cmp.Or(titles[j].MediaType, listMedia(list.path))
+			}
+			lists[i], errs[i] = titles, err
+		})
+	}
+	wg.Wait()
+	var failure error
+	for _, err := range errs {
 		if err != nil {
 			failure = err
 		}
-		for j := range titles {
-			titles[j].MediaType = cmp.Or(titles[j].MediaType, listMedia(list.path))
-		}
-		lists[i] = titles
 	}
 	row := ExploreRow{ID: definition.id, Title: definition.title, Cards: []ExploreCard{}}
 	seen := map[string]bool{}
@@ -234,7 +247,7 @@ func exploreCard(title metadata.TMDBTitle) ExploreCard {
 	}
 	return ExploreCard{
 		MediaType: title.MediaType, TMDBID: title.ID, Title: cmp.Or(title.Title, title.Name), Year: year,
-		Overview: title.Overview, Rating: title.VoteAverage,
+		Overview: title.Overview, Rating: title.VoteAverage, Genres: metadata.GenreNames(title.GenreIDs),
 		Poster: metadata.TMDBImageLink("w342", title.PosterPath), Backdrop: metadata.TMDBImageLink("w780", title.BackdropPath),
 	}
 }
@@ -248,31 +261,17 @@ func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreC
 	library := map[string]entry{}
 	// Cards carry TMDB IDs, so library and requested titles are matched through cached IMDb lookups instead of a TMDB call per card.
 	imdbIDs := map[string]string{}
-	client, clientErr := s.movies.TMDB(ctx)
-	match := func(imdbID string) {
-		if clientErr != nil || !metadata.ValidIMDbID(imdbID) {
-			return
-		}
-		found, err := client.Offline().Find(ctx, imdbID)
-		if err == nil {
-			imdbIDs[found.MediaType+strconv.Itoa(found.ID)] = imdbID
-		} else if failure, ok := errors.AsType[*metadata.Error](err); ok && failure.Kind == "unavailable" {
-			s.explore.mu.Lock()
-			s.explore.unmatched[imdbID] = true
-			s.explore.mu.Unlock()
-			s.wakeExplore()
-		}
-	}
+	toFind := []string{}
 	if list, err := s.movies.List(ctx); err == nil {
 		for _, movie := range list {
 			library[MediaMovie+movie.Metadata.IMDbID] = entry{movie.ID, movie.Status, movie.Progress}
-			match(movie.Metadata.IMDbID)
+			toFind = append(toFind, movie.Metadata.IMDbID)
 		}
 	}
 	if list, err := s.tv.List(ctx); err == nil {
 		for _, series := range list {
 			library[MediaTV+series.Metadata.IMDbID] = entry{series.ID, series.Status, nil}
-			match(series.Metadata.IMDbID)
+			toFind = append(toFind, series.Metadata.IMDbID)
 		}
 	}
 	requests := map[string]ExploreCard{}
@@ -285,10 +284,24 @@ func (s *Service) exploreState(ctx context.Context, actor string) func(*ExploreC
 			var request ExploreCard
 			if scanCardRequest(rows, &mediaType, &providerID, &request) == nil {
 				requests[mediaType+providerID] = request
-				match(providerID)
+				toFind = append(toFind, providerID)
 			}
 		}
 		rows.Close()
+	}
+	if client, err := s.movies.TMDB(ctx); err == nil && len(toFind) > 0 {
+		found, unmatched := client.CachedFinds(ctx, toFind)
+		for imdbID, title := range found {
+			imdbIDs[title.MediaType+strconv.Itoa(title.ID)] = imdbID
+		}
+		if len(unmatched) > 0 {
+			s.explore.mu.Lock()
+			for _, id := range unmatched {
+				s.explore.unmatched[id] = true
+			}
+			s.explore.mu.Unlock()
+			s.wakeExplore()
+		}
 	}
 	return func(card *ExploreCard) {
 		card.IMDbID = cmp.Or(card.IMDbID, imdbIDs[card.MediaType+strconv.Itoa(card.TMDBID)])

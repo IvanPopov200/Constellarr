@@ -57,8 +57,35 @@ type TMDBTitle struct {
 	BackdropPath string  `json:"backdrop_path"`
 	VoteAverage  float64 `json:"vote_average"`
 	VoteCount    int     `json:"vote_count"`
+	GenreIDs     []int   `json:"genre_ids,omitempty"`
 	Character    string  `json:"character,omitempty"`
 	Job          string  `json:"job,omitempty"`
+}
+
+// Standard TMDB movie and TV genre IDs so list cards carry genre labels without extra lookups.
+var tmdbGenres = map[int]string{
+	28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
+	99: "Documentary", 18: "Drama", 10751: "Family", 14: "Fantasy", 36: "History",
+	27: "Horror", 10402: "Music", 9648: "Mystery", 10749: "Romance", 878: "Sci-Fi",
+	10770: "TV Movie", 53: "Thriller", 10752: "War", 37: "Western",
+	10759: "Action & Adventure", 10762: "Kids", 10763: "News", 10764: "Reality",
+	10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics",
+}
+
+// GenreNames maps TMDB genre IDs to deduplicated display names.
+func GenreNames(ids []int) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if name := tmdbGenres[id]; name != "" && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 type TMDBPage struct {
@@ -296,6 +323,124 @@ func (c *TMDB) FindExternal(ctx context.Context, source, id string) (TMDBTitle, 
 		return title, nil
 	}
 	return TMDBTitle{}, &Error{Op: "find", Kind: "not found", Source: "TMDB"}
+}
+
+// TMDBRef identifies a cached movie or series lookup by media type and TMDB ID.
+type TMDBRef struct {
+	MediaType string
+	ID        int
+}
+
+// CachedLookups reads cached IMDb IDs for many TMDB titles in batched SQLite queries.
+func (c *TMDB) CachedLookups(ctx context.Context, refs []TMDBRef) (map[TMDBRef]string, bool) {
+	found := make(map[TMDBRef]string, len(refs))
+	if len(refs) == 0 {
+		return found, false
+	}
+	keys := make([]string, 0, len(refs))
+	byKey := make(map[string]TMDBRef, len(refs))
+	for _, ref := range refs {
+		kind := tmdbKind(ref.MediaType)
+		key := kind + "/" + strconv.Itoa(ref.ID) + "?"
+		if kind == "tv" {
+			key += "append_to_response=external_ids"
+		}
+		if _, dup := byKey[key]; dup {
+			continue
+		}
+		byKey[key] = ref
+		keys = append(keys, key)
+	}
+	fresh := make(map[string]bool, len(keys))
+	const batch = 200
+	for start := 0; start < len(keys); start += batch {
+		chunk := keys[start:min(start+batch, len(keys))]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, key := range chunk {
+			placeholders[i] = "?" + strconv.Itoa(i+1)
+			args[i] = key
+		}
+		query := `SELECT key, fetched_at, COALESCE(NULLIF(json_extract(body, '$.imdb_id'), ''), NULLIF(json_extract(body, '$.external_ids.imdb_id'), ''), '')
+			FROM tmdb_cache WHERE key IN (` + strings.Join(placeholders, ",") + `)`
+		rows, err := c.pool.Query(ctx, query, args...)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var key, imdbID string
+			var fetched time.Time
+			if rows.Scan(&key, &fetched, &imdbID) == nil && time.Since(fetched) < TMDBMaxAge {
+				fresh[key] = true
+				imdbID = strings.ToLower(strings.TrimSpace(imdbID))
+				if ValidIMDbID(imdbID) {
+					found[byKey[key]] = imdbID
+				}
+			}
+		}
+		rows.Close()
+	}
+	return found, len(fresh) < len(keys)
+}
+
+// CachedFinds resolves cached IMDb-to-TMDB mappings in batched SQLite queries and reports uncached IDs.
+func (c *TMDB) CachedFinds(ctx context.Context, imdbIDs []string) (map[string]TMDBTitle, []string) {
+	found := make(map[string]TMDBTitle)
+	if len(imdbIDs) == 0 {
+		return found, nil
+	}
+	keys := make([]string, 0, len(imdbIDs))
+	byKey := make(map[string]string, len(imdbIDs))
+	for _, id := range imdbIDs {
+		if !ValidIMDbID(id) {
+			continue
+		}
+		key := "find/" + url.PathEscape(id) + "?external_source=imdb_id"
+		if _, dup := byKey[key]; dup {
+			continue
+		}
+		byKey[key] = id
+		keys = append(keys, key)
+	}
+	fresh := make(map[string]bool, len(keys))
+	const batch = 200
+	for start := 0; start < len(keys); start += batch {
+		chunk := keys[start:min(start+batch, len(keys))]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, key := range chunk {
+			placeholders[i] = "?" + strconv.Itoa(i+1)
+			args[i] = key
+		}
+		query := `SELECT key, fetched_at, COALESCE(json_extract(body, '$.movie_results[0].id'), 0), COALESCE(json_extract(body, '$.tv_results[0].id'), 0)
+			FROM tmdb_cache WHERE key IN (` + strings.Join(placeholders, ",") + `)`
+		rows, err := c.pool.Query(ctx, query, args...)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var key string
+			var fetched time.Time
+			var movieID, tvID int
+			if rows.Scan(&key, &fetched, &movieID, &tvID) == nil && time.Since(fetched) < TMDBMaxAge {
+				fresh[key] = true
+				id := byKey[key]
+				if movieID > 0 {
+					found[id] = TMDBTitle{ID: movieID, MediaType: "movie"}
+				} else if tvID > 0 {
+					found[id] = TMDBTitle{ID: tvID, MediaType: "tv"}
+				}
+			}
+		}
+		rows.Close()
+	}
+	var unmatched []string
+	for _, key := range keys {
+		if !fresh[key] {
+			unmatched = append(unmatched, byKey[key])
+		}
+	}
+	return found, unmatched
 }
 
 // CachedIMDb returns the IMDb ID whose cached Find answer resolves to this TMDB title, or "" when none does.

@@ -381,6 +381,7 @@ export type DiscoveryExploreCard = {
     poster: string;
     backdrop: string;
     rating: number;
+    genres?: string[];
     libraryId?: string;
     libraryStatus?: string;
     progress?: number;
