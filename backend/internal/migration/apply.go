@@ -587,6 +587,37 @@ func (plan *Plan) transfer(hash string) (TorrentTransfer, bool) {
 }
 
 // ensureRoot attaches a configured root for a mapped local folder.
+func (s *Service) isBuiltInDefaultRoot(id, path, kind string) bool {
+	if id != kind {
+		return false
+	}
+	clean := filepath.Clean(path)
+	if s.downloads != nil {
+		if dir := strings.TrimSpace(s.downloads.Config().Directory); dir != "" {
+			return clean == filepath.Join(filepath.Clean(dir), "library", kind)
+		}
+	}
+	return filepath.Base(clean) == kind && filepath.Base(filepath.Dir(clean)) == "library"
+}
+
+func (s *Service) defaultRootReferenced(ctx context.Context, media Media, id string) (bool, error) {
+	var query string
+	switch media {
+	case MediaTV:
+		query = `SELECT EXISTS (SELECT 1 FROM tv_series WHERE json_extract(data, '$.rootId') = ?1)`
+	case MediaMusic:
+		query = `SELECT EXISTS (SELECT 1 FROM music_artists WHERE json_extract(data, '$.rootId') = ?1)`
+	default:
+		query = `SELECT EXISTS (SELECT 1 FROM movies WHERE json_extract(data, '$.rootId') = ?1)
+			OR EXISTS (SELECT 1 FROM movie_watchlists WHERE json_extract(data, '$.rootId') = ?1)`
+	}
+	var used bool
+	if err := s.pool.QueryRow(ctx, query, id).Scan(&used); err != nil {
+		return true, err
+	}
+	return used, nil
+}
+
 func (s *Service) ensureRoot(ctx context.Context, media Media, localPath string) (string, error) {
 	path := filepath.Clean(strings.TrimSpace(localPath))
 	switch media {
@@ -604,7 +635,19 @@ func (s *Service) ensureRoot(ctx context.Context, media Media, localPath string)
 			}
 		}
 		id := rootIDFor(path, cfg.RootFolders)
-		cfg.RootFolders = append(cfg.RootFolders, movies.RootFolder{ID: id, Path: path})
+		added := movies.RootFolder{ID: id, Path: path}
+		if len(cfg.RootFolders) > 0 && s.isBuiltInDefaultRoot(cfg.RootFolders[0].ID, cfg.RootFolders[0].Path, "tv") {
+			if used, checkErr := s.defaultRootReferenced(ctx, MediaTV, cfg.RootFolders[0].ID); checkErr == nil && !used {
+				replaced := cfg
+				replaced.RootFolders = append([]movies.RootFolder{added}, cfg.RootFolders[1:]...)
+				if _, err := s.tv.SetConfig(ctx, replaced); err == nil {
+					return id, nil
+				} else if !errors.Is(err, tv.ErrConflict) {
+					return "", err
+				}
+			}
+		}
+		cfg.RootFolders = append(cfg.RootFolders, added)
 		if _, err := s.tv.SetConfig(ctx, cfg); err != nil {
 			return "", err
 		}
@@ -623,7 +666,19 @@ func (s *Service) ensureRoot(ctx context.Context, media Media, localPath string)
 			}
 		}
 		id := musicRootIDFor(path, cfg.RootFolders)
-		cfg.RootFolders = append(cfg.RootFolders, music.RootFolder{ID: id, Path: path})
+		added := music.RootFolder{ID: id, Path: path}
+		if len(cfg.RootFolders) > 0 && s.isBuiltInDefaultRoot(cfg.RootFolders[0].ID, cfg.RootFolders[0].Path, "music") {
+			if used, checkErr := s.defaultRootReferenced(ctx, MediaMusic, cfg.RootFolders[0].ID); checkErr == nil && !used {
+				replaced := cfg
+				replaced.RootFolders = append([]music.RootFolder{added}, cfg.RootFolders[1:]...)
+				if _, err := s.music.SetConfig(ctx, replaced); err == nil {
+					return id, nil
+				} else if !errors.Is(err, music.ErrConflict) {
+					return "", err
+				}
+			}
+		}
+		cfg.RootFolders = append(cfg.RootFolders, added)
 		if _, err := s.music.SetConfig(ctx, cfg); err != nil {
 			return "", err
 		}
@@ -642,7 +697,19 @@ func (s *Service) ensureRoot(ctx context.Context, media Media, localPath string)
 		}
 	}
 	id := rootIDFor(path, cfg.RootFolders)
-	cfg.RootFolders = append(cfg.RootFolders, movies.RootFolder{ID: id, Path: path})
+	added := movies.RootFolder{ID: id, Path: path}
+	if len(cfg.RootFolders) > 0 && s.isBuiltInDefaultRoot(cfg.RootFolders[0].ID, cfg.RootFolders[0].Path, "movies") {
+		if used, checkErr := s.defaultRootReferenced(ctx, MediaMovies, cfg.RootFolders[0].ID); checkErr == nil && !used {
+			replaced := cfg
+			replaced.RootFolders = append([]movies.RootFolder{added}, cfg.RootFolders[1:]...)
+			if _, err := s.movies.SetConfig(ctx, replaced); err == nil {
+				return id, nil
+			} else if !errors.Is(err, movies.ErrConflict) {
+				return "", err
+			}
+		}
+	}
+	cfg.RootFolders = append(cfg.RootFolders, added)
 	if _, err := s.movies.SetConfig(ctx, cfg); err != nil {
 		return "", err
 	}
