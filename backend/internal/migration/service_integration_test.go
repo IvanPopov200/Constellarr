@@ -18,6 +18,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
+	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -1628,6 +1629,123 @@ func TestMaskedProviderCredentialsSupplyAndCleanup(t *testing.T) {
 	}
 	if strings.Contains(stored, "real-nzbgeek-key") || strings.Contains(stored, "real-frugal-pass") {
 		t.Fatalf("stored plan leaks supplied provider credentials: %s", stored)
+	}
+}
+
+func TestEnsureRootReplacesUnusedDefaultAndKeepsInUseDefault(t *testing.T) {
+	ctx := context.Background()
+	pool := migrationSchema(t)
+	dir := t.TempDir()
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: dir})
+	if err != nil {
+		t.Fatalf("downloads.New: %v", err)
+	}
+	t.Cleanup(manager.Close)
+	movieSvc, err := movies.New(ctx, pool, manager)
+	if err != nil {
+		t.Fatalf("movies.New: %v", err)
+	}
+	t.Cleanup(movieSvc.Close)
+	tvSvc, err := tv.New(ctx, pool, manager, movieSvc.Store)
+	if err != nil {
+		t.Fatalf("tv.New: %v", err)
+	}
+	t.Cleanup(tvSvc.Close)
+	musicSvc, err := music.New(ctx, pool, manager)
+	if err != nil {
+		t.Fatalf("music.New: %v", err)
+	}
+	t.Cleanup(musicSvc.Close)
+	svc, err := New(ctx, pool, Options{Movies: movieSvc, TV: tvSvc, Music: musicSvc, Downloads: manager})
+	if err != nil {
+		t.Fatalf("migration.New: %v", err)
+	}
+	t.Cleanup(svc.Close)
+
+	// Fresh install: first migrated root replaces the unused built-in default; a second migrated root appends after it.
+	migratedMovies := filepath.Join(t.TempDir(), "movies")
+	migratedMovies4K := filepath.Join(t.TempDir(), "movies-4k")
+	migratedTV := filepath.Join(t.TempDir(), "tv")
+	migratedMusic := filepath.Join(t.TempDir(), "music")
+	for _, p := range []string{migratedMovies, migratedMovies4K, migratedTV, migratedMusic} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	firstMovieID, err := svc.ensureRoot(ctx, MediaMovies, migratedMovies)
+	if err != nil {
+		t.Fatalf("ensureRoot movies: %v", err)
+	}
+	secondMovieID, err := svc.ensureRoot(ctx, MediaMovies, migratedMovies4K)
+	if err != nil {
+		t.Fatalf("ensureRoot movies 4k: %v", err)
+	}
+	movieCfg, err := movieSvc.Store.Config(ctx)
+	if err != nil {
+		t.Fatalf("movie config: %v", err)
+	}
+	if len(movieCfg.RootFolders) != 2 || movieCfg.RootFolders[0].ID != firstMovieID || movieCfg.RootFolders[0].Path != migratedMovies || movieCfg.RootFolders[1].ID != secondMovieID {
+		t.Fatalf("movie RootFolders = %+v, want [%s %s]", movieCfg.RootFolders, migratedMovies, migratedMovies4K)
+	}
+
+	tvID, err := svc.ensureRoot(ctx, MediaTV, migratedTV)
+	if err != nil {
+		t.Fatalf("ensureRoot tv: %v", err)
+	}
+	tvCfg, err := tvSvc.Config(ctx)
+	if err != nil {
+		t.Fatalf("tv config: %v", err)
+	}
+	if len(tvCfg.RootFolders) != 1 || tvCfg.RootFolders[0].ID != tvID || tvCfg.RootFolders[0].Path != migratedTV {
+		t.Fatalf("tv RootFolders = %+v, want [%s]", tvCfg.RootFolders, migratedTV)
+	}
+
+	musicID, err := svc.ensureRoot(ctx, MediaMusic, migratedMusic)
+	if err != nil {
+		t.Fatalf("ensureRoot music: %v", err)
+	}
+	musicCfg, err := musicSvc.ConfigView(ctx)
+	if err != nil {
+		t.Fatalf("music config: %v", err)
+	}
+	if len(musicCfg.RootFolders) != 1 || musicCfg.RootFolders[0].ID != musicID || musicCfg.RootFolders[0].Path != migratedMusic {
+		t.Fatalf("music RootFolders = %+v, want [%s]", musicCfg.RootFolders, migratedMusic)
+	}
+
+	// If an existing item already uses the built-in default root, keep it and append the migrated root instead of failing.
+	pool2 := migrationSchema(t)
+	dir2 := t.TempDir()
+	manager2, err := downloads.New(ctx, pool2, downloads.Config{Directory: dir2})
+	if err != nil {
+		t.Fatalf("downloads.New 2: %v", err)
+	}
+	t.Cleanup(manager2.Close)
+	movieSvc2, err := movies.New(ctx, pool2, manager2)
+	if err != nil {
+		t.Fatalf("movies.New 2: %v", err)
+	}
+	t.Cleanup(movieSvc2.Close)
+	if _, err := movieSvc2.Store.Save(ctx, movies.Movie{
+		ID: "existing-movie", ProfileID: "any", RootID: "movies", Monitored: true,
+		Metadata: metadata.Title{IMDbID: "tt0133093", Title: "The Matrix", Year: 1999},
+	}); err != nil {
+		t.Fatalf("seed existing movie: %v", err)
+	}
+	svc2, err := New(ctx, pool2, Options{Movies: movieSvc2, Downloads: manager2})
+	if err != nil {
+		t.Fatalf("migration.New 2: %v", err)
+	}
+	t.Cleanup(svc2.Close)
+	if _, err := svc2.ensureRoot(ctx, MediaMovies, migratedMovies); err != nil {
+		t.Fatalf("ensureRoot with in-use default: %v", err)
+	}
+	movieCfg2, err := movieSvc2.Store.Config(ctx)
+	if err != nil {
+		t.Fatalf("movie config 2: %v", err)
+	}
+	if len(movieCfg2.RootFolders) != 2 || movieCfg2.RootFolders[0].ID != "movies" || movieCfg2.RootFolders[1].Path != migratedMovies {
+		t.Fatalf("movie RootFolders with in-use default = %+v", movieCfg2.RootFolders)
 	}
 }
 

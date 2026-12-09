@@ -162,6 +162,12 @@ async function verify() {
   }
   if (scenario === 'import') {
     assert.deepEqual(await legacyFiles(false), JSON.parse(await readFile(path.join(dir, 'legacy.json'))))
+    const movieConfig = await (await get('/movie-config')).json()
+    assert.deepEqual(movieConfig.rootFolders.map(r => r.path), ['/data/legacy/movies'])
+    for (const record of catalog) {
+      assert.equal(record.rootId, movieConfig.rootFolders[0].id, record.metadata.title)
+      assert.equal(record.files[0].rootId, movieConfig.rootFolders[0].id, record.metadata.title)
+    }
   }
 }
 
