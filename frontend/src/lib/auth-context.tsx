@@ -54,6 +54,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearSession = useCallback((error: string) => {
     clearAuthCache()
+    try {
+      for (const key of Object.keys(window.sessionStorage)) {
+        if (key.startsWith('constellarr:explore:')) window.sessionStorage.removeItem(key)
+      }
+    } catch {
+      // Ignore unavailable storage.
+    }
+    window.dispatchEvent(new Event('constellarr:signed-out'))
     setState({ ...signedOut, error })
   }, [])
 
