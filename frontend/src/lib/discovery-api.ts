@@ -96,6 +96,11 @@ export const discoveryApi = {
     })),
   calendarIcsUrl: (query: CalendarQuery = {}) => `${basePath}/calendar.ics${calendarParams(query)}`,
   explore: (region: string, signal?: AbortSignal) => request<Explore>(`/explore?region=${encodeURIComponent(region)}`, { signal }),
+  exploreSearch: (query: string, mediaType?: 'movie' | 'tv', signal?: AbortSignal) => {
+    const params = new URLSearchParams({ q: query })
+    if (mediaType) params.set('type', mediaType)
+    return request<ExploreSearch>(`/explore/search?${params}`, { signal })
+  },
   title: (mediaType: 'movie' | 'tv', imdbId: string, signal?: AbortSignal) =>
     request<TitleView>(`/explore/title?type=${mediaType}&imdb=${encodeURIComponent(imdbId)}`, { signal }),
   exploreTitle: (mediaType: 'movie' | 'tv', tmdbId: number, signal?: AbortSignal) => request<TitleView>(`/explore/title?type=${mediaType}&tmdb=${tmdbId}`, { signal }),
@@ -130,6 +135,7 @@ export type ExploreAcquireInput = Types.DiscoveryExploreInput
 // TMDB extras for a title page; its related-title rows load separately, and rows TMDB could not fill are absent.
 export type TitleView = Types.DiscoveryTitleView
 export type Explore = Types.DiscoveryExplore
+export type ExploreSearch = Types.DiscoveryExploreSearch
 export type AddOptions = Types.DiscoveryAddOptions
 // Approvers pick a profile and root from the movie and TV configuration, which stay owned by those pages.
 export type ApproverOptions = { profiles: MovieProfile[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }

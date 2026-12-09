@@ -32,6 +32,7 @@ function NavLink({ item, href, route, collapsed, badge, onHint }: { item: NavIte
   const active = route !== null && item.routes.includes(route)
   const Icon = item.icon
   const show = (event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
+    if (item.id === 'explore') void import('@/components/explore-page')
     const box = event.currentTarget.getBoundingClientRect()
     if (collapsed) onHint({ label: item.label, top: box.top + box.height / 2 })
   }
@@ -338,8 +339,8 @@ export function AppShell({ route, badges, children }: { route: Route | null; bad
           }}
           className="flex-1 px-4 pt-2 pb-[calc(64px+env(safe-area-inset-bottom)+2rem)] outline-none sm:px-6 lg:px-10 lg:pt-10 lg:pb-16 xl:px-14"
         >
-          {/* Home, library grids, and title pages use the full width; other pages keep a readable measure. */}
-          <div className={cn('mx-auto w-full', !onLibrary && route !== 'overview' && 'max-w-[1360px]')}>
+          {/* Home, Explore, library grids, and title pages use the full width; other pages keep a readable measure. */}
+          <div className={cn('mx-auto w-full', !onLibrary && route !== 'overview' && route !== 'explore' && 'max-w-[1360px]')}>
             <BackendStatusBanner />
             {children}
           </div>

@@ -9,8 +9,13 @@ const kinds = {
 }
 
 // Local artwork at double the rendered width, which the server snaps up to its next cached thumbnail width.
+// Pre-sized TMDB images that already fit the requested width skip re-encoding on the server.
 function thumbnailSrc(src: string | null | undefined, width: number) {
-  return src && src.startsWith("/api/") ? `${src}${src.includes("?") ? "&" : "?"}w=${Math.ceil(width * 2)}` : src
+  if (!src || !src.startsWith("/api/")) return src
+  const target = Math.ceil(width * 2)
+  const sized = /^\/api\/v1\/tmdb-image\/w(\d+)\//.exec(src)
+  if (sized && Number(sized[1]) <= target) return src
+  return `${src}${src.includes("?") ? "&" : "?"}w=${target}`
 }
 
 // Artwork with a shimmer while loading and a typeset title card when missing or broken; thumbnails drop the title.

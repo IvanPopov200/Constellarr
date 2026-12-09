@@ -89,8 +89,8 @@ func TestExploreRowsStateAndOutages(t *testing.T) {
 		t.Fatalf("region %s rows %v; want GB and only rows with titles", view.Region, ids)
 	}
 	matrix := exploreCard(t, view, "trending-week", 603)
-	if matrix.MediaType != "movie" || matrix.Year != 1999 || matrix.Poster != "/api/v1/tmdb-image/w342/matrix.jpg" || len(view.Rows[0].Cards) != 2 {
-		t.Fatalf("trending card = %+v; want the movie with a locally cached poster and no person entries", matrix)
+	if matrix.MediaType != "movie" || matrix.Year != 1999 || matrix.Poster != "/api/v1/tmdb-image/w342/matrix.jpg" || strings.Join(matrix.Genres, ",") != "Action,Sci-Fi" || len(view.Rows[0].Cards) != 2 {
+		t.Fatalf("trending card = %+v; want the movie with genres, a locally cached poster, and no person entries", matrix)
 	}
 	if exploreCard(t, view, "popular-tv", 1399).MediaType != "tv" || exploreCard(t, view, "popular-movies", 1399).MediaType != "movie" {
 		t.Fatal("list rows without media_type take their type from the list")

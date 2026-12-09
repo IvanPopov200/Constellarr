@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -14,6 +15,12 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/thumbnail"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
+	"golang.org/x/sync/singleflight"
+)
+
+var (
+	posterTransport = &http.Transport{MaxIdleConns: 32, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second}
+	posterFetches   singleflight.Group
 )
 
 func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
@@ -89,9 +96,17 @@ func registerTMDBImages(mux *http.ServeMux, service *movies.Service) {
 			return
 		}
 		defer root.Close()
-		if _, err := root.Stat(name); err != nil && !cachePoster(r, root, name, source) {
-			posterError(w)
-			return
+		if _, err := root.Stat(name); err != nil {
+			fetched, _, _ := posterFetches.Do(name, func() (any, error) {
+				if _, err := root.Stat(name); err == nil {
+					return true, nil
+				}
+				return cachePosterCtx(context.WithoutCancel(r.Context()), root, name, source), nil
+			})
+			if ok, _ := fetched.(bool); !ok {
+				posterError(w)
+				return
+			}
 		}
 		file, err := root.Open(name)
 		if err != nil {
@@ -137,13 +152,17 @@ func lookupPoster(r *http.Request, metadataURL, apiKey, id string) (url.URL, boo
 
 // cachePoster downloads one image into the cache, following redirects only within the source origin.
 func cachePoster(r *http.Request, root *os.Root, name string, source url.URL) bool {
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return cachePosterCtx(r.Context(), root, name, source)
+}
+
+func cachePosterCtx(ctx context.Context, root *os.Root, name string, source url.URL) bool {
+	client := &http.Client{Transport: posterTransport, Timeout: 20 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || req.URL.Host != source.Host || req.URL.Scheme != source.Scheme {
 			return errors.New("poster redirect rejected")
 		}
 		return nil
 	}}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, source.String(), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.String(), nil)
 	if err != nil {
 		return false
 	}
