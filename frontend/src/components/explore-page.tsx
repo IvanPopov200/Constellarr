@@ -45,19 +45,33 @@ function browserRegion() {
   }
 }
 
-// Stale-while-revalidate cache so revisiting Explore paints immediately while refreshing in the background.
+// Stale-while-revalidate caches keyed by authenticated user so switching accounts or signing out never leaks personalized data.
 const memoryCache = new Map<string, Explore>()
-let cachedRecommendations: Recommendation[] | null = null
+const recommendationsCache = new Map<string, Recommendation[]>()
 
-function readCache(region: string): Explore | null {
-  const inMem = memoryCache.get(region)
+const cacheKey = (userId: string, region: string) => `${userId}:${region}`
+const storageKey = (userId: string, region: string) => `constellarr:explore:${userId}:${region}`
+
+function clearExploreCaches() {
+  memoryCache.clear()
+  recommendationsCache.clear()
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('constellarr:signed-out', clearExploreCaches)
+}
+
+function readCache(userId: string, region: string): Explore | null {
+  if (!userId) return null
+  const key = cacheKey(userId, region)
+  const inMem = memoryCache.get(key)
   if (inMem) return inMem
   try {
-    const raw = window.sessionStorage.getItem(`constellarr:explore:${region}`)
+    const raw = window.sessionStorage.getItem(storageKey(userId, region))
     if (!raw) return null
     const parsed = JSON.parse(raw) as Explore
     if (parsed && Array.isArray(parsed.rows)) {
-      memoryCache.set(region, parsed)
+      memoryCache.set(key, parsed)
       return parsed
     }
   } catch {
@@ -66,10 +80,11 @@ function readCache(region: string): Explore | null {
   return null
 }
 
-function writeCache(region: string, data: Explore) {
-  memoryCache.set(region, data)
+function writeCache(userId: string, region: string, data: Explore) {
+  if (!userId) return
+  memoryCache.set(cacheKey(userId, region), data)
   try {
-    window.sessionStorage.setItem(`constellarr:explore:${region}`, JSON.stringify(data))
+    window.sessionStorage.setItem(storageKey(userId, region), JSON.stringify(data))
   } catch {
     // Ignore storage quota errors.
   }
@@ -102,29 +117,40 @@ function uniqueCards(cards: ExploreCard[]) {
 }
 
 export function ExplorePage() {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
+  const userId = user?.id ?? ''
   const title = exploreTitleOf(useSyncExternalStore(subscribeHash, () => window.location.hash))
   const showing = title !== null
   const [region] = useState(browserRegion)
   const [streaming, setStreaming] = useState(false)
-  const [data, setData] = useState<Explore | null>(() => readCache(region))
+  const [data, setData] = useState<Explore | null>(() => readCache(userId, region))
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
 
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all')
   const [genreFilter, setGenreFilter] = useState('')
   const [query, setQuery] = useState('')
-  const [searchState, setSearchState] = useState<{ q: string; loading: boolean; error: string; cards: ExploreCard[] }>({
-    q: '',
+  const [searchState, setSearchState] = useState<{ key: string; loading: boolean; error: string; cards: ExploreCard[] }>({
+    key: '',
     loading: false,
     error: '',
     cards: [],
   })
 
   // Optional AI recommendations load independently so they never delay Explore.
-  const [recommendations, setRecommendations] = useState<Recommendation[] | null>(() => cachedRecommendations)
+  const [recommendations, setRecommendations] = useState<Recommendation[] | null>(() => (userId ? recommendationsCache.get(userId) ?? null : null))
   const [acceptingKey, setAcceptingKey] = useState('')
   const [acceptedKeys, setAcceptedKeys] = useState<Record<string, boolean>>({})
+
+  const [loadedUser, setLoadedUser] = useState(userId)
+  if (loadedUser !== userId) {
+    setLoadedUser(userId)
+    setData(readCache(userId, region))
+    setError('')
+    setRecommendations(userId ? recommendationsCache.get(userId) ?? null : null)
+    setAcceptedKeys({})
+    setSearchState({ key: '', loading: false, error: '', cards: [] })
+  }
 
   const reload = useCallback(() => setTick((value) => value + 1), [])
 
@@ -132,7 +158,7 @@ export function ExplorePage() {
     const controller = new AbortController()
     discoveryApi.explore(region, controller.signal).then(
       (fresh) => {
-        writeCache(region, fresh)
+        writeCache(userId, region, fresh)
         setData(fresh)
         setError('')
       },
@@ -141,7 +167,7 @@ export function ExplorePage() {
       },
     )
     return () => controller.abort()
-  }, [region, tick])
+  }, [userId, region, tick])
 
   useEffect(() => {
     const pollMs = streaming ? 0 : 60_000
@@ -162,7 +188,7 @@ export function ExplorePage() {
     discoveryApi.recommendations(controller.signal).then(
       (list) => {
         const items = list.recommendations ?? []
-        cachedRecommendations = items
+        if (userId) recommendationsCache.set(userId, items)
         setRecommendations(items)
       },
       () => {
@@ -170,27 +196,39 @@ export function ExplorePage() {
       },
     )
     return () => controller.abort()
-  }, [])
+  }, [userId])
 
-  // Debounced live search right inside Explore.
+  // Debounced live search right inside Explore; refreshes silently on library/request events.
+  const searchTick = useRef(tick)
   useEffect(() => {
+    const isRefresh = searchTick.current !== tick
+    searchTick.current = tick
     const trimmed = query.trim()
     if (!trimmed) return
+    const key = `${mediaFilter}:${trimmed}`
     const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      setSearchState((current) => ({ ...current, q: trimmed, loading: true, error: '' }))
+    const run = () => {
+      if (!isRefresh) setSearchState((current) => ({ ...current, key, loading: true, error: '' }))
       discoveryApi.exploreSearch(trimmed, mediaFilter === 'all' ? undefined : mediaFilter, controller.signal).then(
-        (result) => setSearchState({ q: trimmed, loading: false, error: '', cards: result.cards ?? [] }),
+        (result) => setSearchState({ key, loading: false, error: '', cards: result.cards ?? [] }),
         (cause) => {
-          if (!controller.signal.aborted) setSearchState({ q: trimmed, loading: false, error: errorMessage(cause), cards: [] })
+          if (controller.signal.aborted) return
+          setSearchState((current) =>
+            isRefresh && current.key === key && !current.loading ? current : { key, loading: false, error: errorMessage(cause), cards: [] },
+          )
         },
       )
-    }, 240)
+    }
+    if (isRefresh) {
+      run()
+      return () => controller.abort()
+    }
+    const timer = window.setTimeout(run, 240)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [query, mediaFilter])
+  }, [query, mediaFilter, tick])
 
   const connected = useEvents((topic) => {
     if (['requests', 'movies', 'tv', 'resync'].includes(topic)) reload()
@@ -234,7 +272,7 @@ export function ExplorePage() {
             cards: (row.cards ?? []).map((item) => (cardKey(item) === cardKey(updated) ? updated : item)),
           })),
         }
-        writeCache(region, next)
+        writeCache(userId, region, next)
         return next
       })
       setSearchState((current) => ({
@@ -242,7 +280,7 @@ export function ExplorePage() {
         cards: current.cards.map((item) => (cardKey(item) === cardKey(updated) ? updated : item)),
       }))
     },
-    [region],
+    [userId, region],
   )
 
   const cards = useExploreCards(permissions, replaceCard)
@@ -255,7 +293,7 @@ export function ExplorePage() {
       setAcceptedKeys((current) => ({ ...current, [key]: true }))
       setRecommendations((current) => {
         const next = (current ?? []).map((item) => (item.id === recommendation.id ? result.recommendation : item))
-        cachedRecommendations = next
+        if (userId) recommendationsCache.set(userId, next)
         return next
       })
       toast(action === 'add' ? `Added ${candidate.title} to library.` : `Requested ${candidate.title}.`, { tone: 'success' })
@@ -346,9 +384,10 @@ export function ExplorePage() {
   )
 
   const trimmedQuery = query.trim()
+  const searchKey = `${mediaFilter}:${trimmedQuery}`
   const searching = trimmedQuery.length > 0
-  const searchResults = searchState.q === trimmedQuery ? searchState.cards : []
-  const searchLoading = searching && (searchState.loading || searchState.q !== trimmedQuery)
+  const searchResults = searchState.key === searchKey ? searchState.cards : []
+  const searchLoading = searching && (searchState.loading || searchState.key !== searchKey)
   const isFiltered = !searching && (mediaFilter !== 'all' || Boolean(activeGenre))
 
   let body
@@ -385,7 +424,7 @@ export function ExplorePage() {
           </Button>
         </div>
 
-        {searchState.error && searchState.q === trimmedQuery && <ErrorNote>{searchState.error}</ErrorNote>}
+        {searchState.error && searchState.key === searchKey && <ErrorNote>{searchState.error}</ErrorNote>}
 
         {searchLoading ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(138px,1fr))] gap-4 sm:grid-cols-[repeat(auto-fill,minmax(164px,1fr))]">
