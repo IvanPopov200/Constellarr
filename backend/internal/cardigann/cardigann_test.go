@@ -613,3 +613,60 @@ search:
 		t.Fatalf("expected refreshed session cookie, got %+v", updated.Cookies)
 	}
 }
+
+func TestNetUnicodeBlockRegexAndPathSpaces(t *testing.T) {
+	var rawURLs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rawURLs = append(rawURLs, r.RequestURI)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"name":"The Matrix 1999","info_hash":"0123456789abcdef0123456789abcdef01234567","size":"1048576","seeders":"42","leechers":"3"}]`))
+	}))
+	defer srv.Close()
+
+	// Matches The Pirate Bay's .NET Unicode block regex and Cyrillic definitions while encoding path spaces.
+	defYAML := `id: tpb-like
+name: TPB Like
+type: public
+links:
+  - "` + srv.URL + `/"
+search:
+  keywordsfilters:
+    - name: re_replace
+      args: ["\\p{IsCJKUnifiedIdeographs}", ""]
+    - name: re_replace
+      args: ["\\p{IsCyrillic}", ""]
+  paths:
+    - path: "q.php?q={{ .Keywords }}&cat=201"
+      response:
+        type: json
+  rows:
+    selector: "$"
+  fields:
+    title:
+      selector: name
+    infohash:
+      selector: info_hash
+    size:
+      selector: size
+    seeders:
+      selector: seeders
+    leechers:
+      selector: leechers
+`
+	def, err := ParseDefinition([]byte(defYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := def.Configure(nil)
+	exec := &Executor{Client: srv.Client(), AllowLoopback: true}
+	results, _, err := exec.Search(context.Background(), def, cfg, Session{}, "The Matrix 1999 тест 漢字")
+	if err != nil {
+		t.Fatalf("Search failed: %v", err)
+	}
+	if len(results) != 1 || results[0].Title != "The Matrix 1999" {
+		t.Fatalf("unexpected results = %+v", results)
+	}
+	if len(rawURLs) != 1 || strings.Contains(rawURLs[0], " ") || !strings.Contains(rawURLs[0], "The%20Matrix%201999") {
+		t.Fatalf("unexpected encoded request URI = %v", rawURLs)
+	}
+}

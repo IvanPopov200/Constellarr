@@ -159,8 +159,37 @@ func RenderTemplate(src string, data TemplateData) (string, error) {
 	return buf.String(), nil
 }
 
+var dotNetUnicodeBlock = regexp.MustCompile(`\\([pP])\{Is([A-Za-z0-9_-]+)\}`)
+
+// Cardigann definitions use .NET \p{Is...} block names that regexp2 does not recognize.
+var dotNetUnicodeScripts = map[string]string{
+	"CJKUnifiedIdeographs": "Han",
+	"Cyrillic":             "Cyrillic",
+	"Hiragana":             "Hiragana",
+	"Katakana":             "Katakana",
+	"HangulSyllables":      "Hangul",
+	"Greek":                "Greek",
+	"Arabic":               "Arabic",
+	"Hebrew":               "Hebrew",
+	"Thai":                 "Thai",
+	"Devanagari":           "Devanagari",
+}
+
+func normalizeRegex(pattern string) string {
+	if !strings.Contains(pattern, `{Is`) {
+		return pattern
+	}
+	return dotNetUnicodeBlock.ReplaceAllStringFunc(pattern, func(match string) string {
+		parts := dotNetUnicodeBlock.FindStringSubmatch(match)
+		if script, ok := dotNetUnicodeScripts[parts[2]]; ok {
+			return `\` + parts[1] + `{` + script + `}`
+		}
+		return match
+	})
+}
+
 func regexCompile(pattern string) (*regexp2.Regexp, error) {
-	re, err := regexp2.Compile(pattern, regexp2.None)
+	re, err := regexp2.Compile(normalizeRegex(pattern), regexp2.None)
 	if err != nil {
 		return nil, err
 	}

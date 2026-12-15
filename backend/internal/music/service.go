@@ -41,6 +41,7 @@ type Service struct {
 	startOnce sync.Once
 	cancel    context.CancelFunc
 	workers   sync.WaitGroup
+	wake      chan struct{}
 }
 
 // New builds the music service on the shared pool and download manager.
@@ -59,7 +60,9 @@ func New(ctx context.Context, pool *db.Pool, manager *downloads.Manager) (*Servi
 	if err := ensureRoots(defaults.RootFolders); err != nil {
 		return nil, err
 	}
-	return &Service{Store: store, Downloads: manager}, nil
+	service := &Service{Store: store, Downloads: manager, wake: make(chan struct{}, 1)}
+	manager.OnFinished(service.Wake)
+	return service, nil
 }
 
 func defaultConfig(directory string) Config {
