@@ -250,15 +250,16 @@ export function MigrationFinish({ onboarding }: { onboarding?: boolean }) {
 }
 
 export function Summary({ plan }: { plan: MigrationPlan }) {
+  const plural = (count: number, singular: string, pluralWord = `${singular}s`) => (count === 1 ? singular : pluralWord)
   const counts = [
-    [plan.counts.movies, 'movies'],
+    [plan.counts.movies, plural(plan.counts.movies, 'movie')],
     [plan.counts.series, 'series'],
-    [plan.counts.artists, 'artists'],
-    [plan.counts.albums, 'albums'],
-    [plan.counts.files, 'existing files'],
-    [plan.counts.indexers, 'indexers'],
-    [plan.counts.newsServers, plan.counts.newsServers === 1 ? 'news server' : 'news servers'],
-    [plan.counts.torrents, 'torrents'],
+    [plan.counts.artists, plural(plan.counts.artists, 'artist')],
+    [plan.counts.albums, plural(plan.counts.albums, 'album')],
+    [plan.counts.files, plural(plan.counts.files, 'existing file')],
+    [plan.counts.indexers, plural(plan.counts.indexers, 'indexer')],
+    [plan.counts.newsServers, plural(plan.counts.newsServers, 'news server')],
+    [plan.counts.torrents, plural(plan.counts.torrents, 'torrent')],
   ].filter(([count]) => Number(count) > 0)
   const read = [
     ...(plan.sources ?? []).filter((source) => !source.error && migrationAppLabels[source.app]).map((source) => `${migrationAppLabels[source.app]}${source.version ? ` ${source.version}` : ''}`),

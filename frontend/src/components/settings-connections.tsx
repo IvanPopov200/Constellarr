@@ -64,7 +64,14 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
                 <Field label="OMDb URL" htmlFor="metadata-url">
                   <Input id="metadata-url" type="url" spellCheck={false} value={draft.metadataURL} placeholder="https://www.omdbapi.com" onChange={event => movie.set({ metadataURL: event.target.value })} />
                 </Field>
-                <SecretField id="metadata-key" label="OMDb API key" configured={saved.metadataConfigured} value={draft.metadataAPIKey} onChange={metadataAPIKey => movie.set({ metadataAPIKey })} />
+                <SecretField
+                  id="metadata-key"
+                  label="OMDb API key"
+                  configured={saved.metadataKeyConfigured}
+                  hint={saved.metadataKeyConfigured ? undefined : saved.metadataConfigured ? 'Not needed for the metadata proxy.' : undefined}
+                  value={draft.metadataAPIKey}
+                  onChange={metadataAPIKey => movie.set({ metadataAPIKey })}
+                />
               </div>
               {saved.metadataPausedUntil && (
                 <Callout tone="warning">

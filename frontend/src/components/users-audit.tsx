@@ -17,9 +17,15 @@ const named: Record<string, string> = {
   setup: 'Set up the server',
   'password.change': 'Changed their password',
   'user.password': 'Reset a password',
+  'users.jellyfin.sync': 'Synced Jellyfin users',
+  'user.jellyfin.link': 'Linked Jellyfin account',
+  'user.jellyfin.unlink': 'Unlinked Jellyfin account',
+  'device.pair.start': 'Started pairing a device',
+  'device.pair': 'Paired a device',
+  'device.revoke': 'Revoked a device',
 }
 
-const nouns: Record<string, string> = { token: 'API token', user: 'account', role: 'role' }
+const nouns: Record<string, string> = { token: 'API token', user: 'account', role: 'role', device: 'device' }
 const pastTense: Record<string, string> = { create: 'Created', update: 'Updated', delete: 'Deleted' }
 const methodVerbs: Record<string, string> = { POST: 'created', PUT: 'updated', PATCH: 'updated', DELETE: 'deleted' }
 // POST sub-actions that look or check rather than change anything.
@@ -35,7 +41,7 @@ function describe(entry: AuditEntry) {
   const [kind, verb] = entry.action.split('.')
   // Deletes record an ID, so only creates and updates name their target.
   if (nouns[kind] && pastTense[verb]) return `${pastTense[verb]} ${nouns[kind]}${verb === 'delete' ? '' : ` ${entry.target}`}`
-  const parts = routeParts(entry).map(part => (part === 'tv' ? 'TV' : part.replace(/-/g, ' ')))
+  const parts = routeParts(entry).map(part => (part === 'tv' ? 'TV' : part === 'ai' ? 'AI' : part.replace(/-/g, ' ')))
   if (!parts.length) return entry.action
   // POST to a nested route names an action (refresh, search); other methods change the resource itself.
   const action = entry.action === 'POST' && parts.length > 1 ? parts.pop() : methodVerbs[entry.action] ?? entry.action.toLowerCase()

@@ -27,7 +27,7 @@ export function AIProviderSection({ doc, ai }: { doc: SettingsDocument; ai: Reso
               <Field label="Base URL" htmlFor="ai-url" hint="Any OpenAI-compatible API. Powers recommendations and subtitle translation.">
                 <Input id="ai-url" type="url" value={draft.baseURL} placeholder="https://api.openai.com/v1" spellCheck={false} onChange={event => ai.set({ baseURL: event.target.value })} />
               </Field>
-              <Field label="Model" htmlFor="ai-model" hint={models.length ? `${models.length} models available from the provider.` : testable ? 'Test the connection to list the provider’s models.' : undefined}>
+              <Field label="Model" htmlFor="ai-model" hint={models.length ? `${models.length} ${models.length === 1 ? 'model' : 'models'} available from the provider.` : testable ? 'Test the connection to list the provider’s models.' : undefined}>
                 <Input id="ai-model" list="ai-models" value={draft.model} placeholder="gpt-4o-mini" spellCheck={false} autoComplete="off" onChange={event => ai.set({ model: event.target.value })} />
               </Field>
               <datalist id="ai-models">
