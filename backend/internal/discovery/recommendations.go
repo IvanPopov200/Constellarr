@@ -338,15 +338,25 @@ func (s *Service) resolveCandidates(ctx context.Context, candidates []Candidate)
 				resolved = append(resolved, candidate)
 				continue
 			}
+			var matched MusicItem
 			for _, item := range items {
-				if normalizeTitle(item.Title) == normalizeTitle(candidate.Title) && validMusicID(strings.TrimSpace(item.ID)) {
-					candidate.Verified = true
-					candidate.Provider = MediaMusic
-					candidate.ProviderID = item.ID
-					candidate.Poster = item.Poster
-					candidate.Verification = "Confirmed by the music library"
+				if normalizeTitle(item.Title) != normalizeTitle(candidate.Title) || !validMusicID(strings.TrimSpace(item.ID)) {
+					continue
+				}
+				if matched.ID == "" {
+					matched = item
+				}
+				if candidate.Year > 0 && item.Year == candidate.Year {
+					matched = item
 					break
 				}
+			}
+			if matched.ID != "" {
+				candidate.Verified = true
+				candidate.Provider = MediaMusic
+				candidate.ProviderID = matched.ID
+				candidate.Poster = matched.Poster
+				candidate.Verification = "Confirmed by the music library"
 			}
 		}
 		resolved = append(resolved, candidate)

@@ -29,9 +29,10 @@ type Config struct {
 	MinimumAvailability string       `json:"minimumAvailability"`
 	ReleaseRegion       string       `json:"releaseRegion"`
 	RetryFailed         bool         `json:"retryFailed"`
-	MetadataURL         string       `json:"metadataURL"`
-	MetadataAPIKey      string       `json:"metadataAPIKey,omitempty"`
-	MetadataConfigured  bool         `json:"metadataConfigured"`
+	MetadataURL           string       `json:"metadataURL"`
+	MetadataAPIKey        string       `json:"metadataAPIKey,omitempty"`
+	MetadataKeyConfigured bool         `json:"metadataKeyConfigured"`
+	MetadataConfigured    bool         `json:"metadataConfigured"`
 	MetadataPausedUntil *time.Time   `json:"metadataPausedUntil,omitempty"`
 	TMDBAPIKey          string       `json:"tmdbAPIKey,omitempty"`
 	ClearTMDBKey        bool         `json:"clearTMDBKey,omitempty"`

@@ -364,6 +364,36 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	return summary, nil
 }
 
+// reconcileWanted updates one video's wanted rows immediately after a sidecar or profile change.
+func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
+	cfg, err := s.store.Config(ctx)
+	if err != nil {
+		return err
+	}
+	profiles, err := s.store.Profiles(ctx)
+	if err != nil {
+		return err
+	}
+	assignments, err := s.store.Assignments(ctx)
+	if err != nil {
+		return err
+	}
+	inventory, err := s.store.Inventory(ctx)
+	if err != nil {
+		return err
+	}
+	key := videoKey(kind, id)
+	assignment, hasAssignment := assignments[key]
+	profile, ok := findProfile(profiles, assignment.ProfileID)
+	if !ok {
+		profile, ok = findProfile(profiles, cfg.DefaultProfileID)
+	}
+	if !ok && len(profiles) > 0 {
+		profile = profiles[0]
+	}
+	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(profile, inventory[key], !hasAssignment || assignment.Monitored))
+}
+
 // wantedRows computes the wanted variants of one video from its profile and sidecars.
 func wantedRows(profile Profile, sidecars []Sidecar, monitored bool) []Wanted {
 	variants := profileVariants(profile)
@@ -916,15 +946,21 @@ func (s *Service) SetAssignment(ctx context.Context, kind, id, profileID string,
 	if err := s.store.SetAssignment(ctx, item); err != nil {
 		return Assignment{}, err
 	}
+	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
 	return item, nil
 }
 
 // ResetAssignment reverts a video to the default profile and monitoring.
 func (s *Service) ResetAssignment(ctx context.Context, kind, id string) error {
-	if _, err := s.catalog.Video(ctx, kind, id); err != nil {
+	video, err := s.catalog.Video(ctx, kind, id)
+	if err != nil {
 		return err
 	}
-	return s.store.DeleteAssignment(ctx, kind, id)
+	if err := s.store.DeleteAssignment(ctx, kind, id); err != nil {
+		return err
+	}
+	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
+	return nil
 }
 
 // Providers reports provider health and quota without exposing credentials.
