@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -114,6 +115,31 @@ func main() {
 	}()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })
+	var cloudMu sync.Mutex
+	var credential string
+	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
+		cloudMu.Lock()
+		defer cloudMu.Unlock()
+		auth := r.Header.Get("Authorization")
+		if r.Method == "PUT" && r.URL.Path == "/v1/installation" && strings.HasPrefix(auth, "Bearer ") && len(auth) == 71 {
+			credential = auth
+			writeJSON(w, 200, map[string]bool{"aiAvailable": true})
+			return
+		}
+		if credential == "" || credential != auth {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/metadata/":
+			r.URL.Path = "/omdb/"
+			mux.ServeHTTP(w, r)
+		case "/v1/report":
+			writeJSON(w, 200, map[string]bool{"ok": true})
+		default:
+			writeJSON(w, 200, map[string]any{"results": []any{}})
+		}
+	})
 	mux.HandleFunc("GET /omdb/", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		var hits []map[string]string

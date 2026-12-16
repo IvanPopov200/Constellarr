@@ -102,7 +102,9 @@ naming templates, and copy, move, or hardlink imports. Root paths refer to the
 server filesystem; mount NAS media folders into the app container before adding
 their paths. Music → Settings also provides its catalog and automation settings.
 `DOWNLOAD_DIR` remains deployment configuration. System Health shows metrics,
-events, and alerts. AI provider settings are shared by recommendations and subtitle translation.
+events, and alerts. A custom AI provider is shared by recommendations and subtitle
+translation. [Constellarr Cloud](#constellarr-cloud) offers optional hosted metadata,
+Explore picks and diagnostic advice.
 For access through a custom hostname, set `ALLOWED_HOSTS` to a comma-separated
 list of exact names. Localhost and IP addresses work by default.
 
@@ -121,7 +123,7 @@ Users & Access also works in the app's token field.
 ## Movie library
 
 Add movies through metadata search, an IMDb ID, or manual title/year entry when
-metadata is unavailable. Configure an `OMDB_API_KEY` in Connections or `.env` for
+metadata is unavailable. Enable Cloud or configure your own OMDb connection for
 IMDb ratings, release dates, directors, cast, genres, runtime, and posters. Missing
 metadata stays unknown; saved metadata remains browsable offline. Poster requests
 are proxied and cached by the server so provider credentials stay private.
@@ -200,8 +202,9 @@ continue to work without an AI provider.
 
 ## Accounts and administration
 
-Create an administrator on the first visit, then choose **Start fresh** or **Import
-from existing apps**. Fresh setup walks through the sources for your selected
+Create an administrator on the first visit. When Cloud is available, review the
+offer and choose whether to enable it. Either choice leads to **Start fresh**
+or **Import from existing apps**. Fresh setup walks through the sources for your selected
 download methods and the folders for your library. The folder picker shows paths
 as the Constellarr container sees them. Mount any host media directories into the
 container before choosing them.
@@ -521,18 +524,50 @@ expose series, episode monitoring, searches, imports, and TV settings.
 Completed file endpoints support HTTP range requests. Unknown API
 routes return JSON errors; production browser routes use the embedded frontend.
 
-### Shared OMDb metadata
+## Constellarr Cloud
 
-Set the metadata URL to a running [Constellarr OMDb proxy](https://github.com/IvanPopov200/constellarr-omdb-proxy)
-and leave the metadata API key empty. For a fresh Compose installation set
-`OMDB_URL` before first startup. Direct connections to OMDb still require
-your own key.
+Cloud is optional. Enable it in setup or **Settings → Connections** to use TMDB
+and OMDb without managing keys. An installation credential stays on the server.
+Cloud receives metadata lookups, including search terms and IDs, for both
+interactive searches and scheduled refreshes. The service keeps a shared cache
+and counts requests for quotas and service statistics.
 
-For release builds, set the GitHub Actions **repository variable**
-`OMDB_PROXY_URL` to the public HTTPS address before pushing a new version tag.
-The image includes that address as its default for fresh installations. Changing
-the repository variable takes effect in the next build. For a local image build,
-pass `--build-arg OMDB_PROXY_URL=https://metadata.example.org/` to Docker.
-An explicit runtime `OMDB_URL` overrides the image default. A personal
-`OMDB_API_KEY` with no URL selects OMDb directly. Existing installations retain
-their saved metadata settings.
+You can independently enable three options. All start off.
+
+- **Cloud AI** lets viewers enable **Cloud recommendations** in Explore. The
+  server derives top genres locally. The recommendation request contains only
+  those genres, the media type and result count. A configured custom AI provider
+  takes priority. Watch Tonight, music suggestions and subtitle translation still
+  require your own provider.
+- **Automatic error reporting** groups new failures into codes and counts locally.
+  With Cloud AI also enabled, the server asks for troubleshooting advice by code.
+  You can read suggestions and inspect the last report in Connections. Raw logs,
+  titles, paths and credentials stay out of reports.
+- **Usage statistics** shares the server OS, CPU architecture and current completed
+  and failed download counts.
+
+**Sync Cloud** in System Jobs retries pending changes and sends eligible reports
+every five minutes. It also runs at startup. Turning Cloud off stops its use locally
+and requests removal of the installation's data. If offline, the server retains
+the credential to retry removal. Disconnect before switching endpoint. A different
+endpoint requires fresh enrollment and cannot receive the old credential.
+Restore the previous endpoint to complete any outstanding deletion there.
+
+### Hosting and migration
+
+Deploy the [Cloud service](https://github.com/IvanPopov200/constellarr-omdb-proxy#deployment)
+before directing new clients to it. Its operator dashboard lives at `/admin/`.
+Keep the administrator and upstream provider secrets on that service. See its
+[data handling guide](https://github.com/IvanPopov200/constellarr-omdb-proxy#data-handling)
+for deletion, retention and shared caches.
+
+Set `CONSTELLARR_CLOUD_URL` to the service's public HTTPS address and restart
+Constellarr. Loopback HTTP works for local testing. The existing `OMDB_PROXY_URL`
+build argument and release repository variable provide the default address.
+Without an address setup skips the offer. Upgrades keep previous metadata settings
+without enrolling in AI, diagnostics or analytics. Select **Use my own providers**
+in Connections to stop using the previous shared proxy.
+
+Personal TMDB and OMDb keys work directly. A custom metadata proxy can still be
+set in Connections or through `OMDB_URL` before first startup. Leave the key
+empty for a tokenless proxy. These providers work independently of Cloud.

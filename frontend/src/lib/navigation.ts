@@ -55,7 +55,7 @@ export const routes: Record<Route, RouteInfo> = {
   usenet: { label: 'Usenet', icon: DownloadIcon, permission: 'downloads.read', keywords: 'downloads queue nzb sabnzbd' },
   torrents: { label: 'Torrents', icon: MagnetIcon, permission: 'downloads.read', keywords: 'downloads queue magnet seeding qbittorrent' },
   subtitles: { label: 'Subtitles', icon: CaptionsIcon, permission: 'subtitles.read', keywords: 'captions srt bazarr' },
-  connections: { label: 'Connections', icon: CableIcon, permission: 'settings.read', keywords: 'settings indexer nzbgeek usenet metadata omdb jellyfin musicbrainz ai provider' },
+  connections: { label: 'Connections', icon: CableIcon, permission: 'settings.read', keywords: 'settings indexer nzbgeek usenet metadata omdb tmdb jellyfin musicbrainz ai provider cloud privacy reporting' },
   storage: { label: 'Storage & paths', icon: HardDriveIcon, permission: 'settings.read', keywords: 'settings folders root naming' },
   users: { label: 'Users & access', icon: UsersIcon, keywords: 'settings accounts roles tokens audit password' },
   companion: { label: 'Connect a phone', icon: SmartphoneIcon, keywords: 'settings iphone android phone app device pair qr token' },

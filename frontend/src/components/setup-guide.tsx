@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeftIcon, ArrowRightIcon, FolderOpenIcon, ImportIcon, MagnetIcon, RadioTowerIcon } from 'lucide-react'
+import { CloudSetup } from '@/components/cloud'
 import { FolderPicker } from '@/components/folder-picker'
 import { SetupContext, SetupFrame, SetupHeading, SetupRail, SetupWorkspace, type SetupStop } from '@/components/setup-layout'
 import { movieSpec, musicSpec, sourcesSpec, tvSpec, useResource } from '@/components/settings-resources'
@@ -12,6 +13,7 @@ import { Field } from '@/components/ui/field'
 import { toast } from '@/components/ui/toast'
 import { useLoad } from '@/components/users-data'
 import { errorMessage } from '@/lib/api'
+import { useAuth } from '@/lib/auth-context'
 import { getOnboarding, saveOnboarding } from '@/lib/onboarding'
 import { freshSteps, type DownloadMethod, type FreshStep, type Onboarding, type SetupStep } from '@/lib/setup'
 import { torrentsApi } from '@/lib/torrents-api'
@@ -61,13 +63,15 @@ const reviewGaps: Partial<Record<FreshStep, string>> = {
 }
 
 export function SetupRoute({ route, children }: { route: 'setup' | 'overview' | 'migration'; children: ReactNode }) {
+  const { can } = useAuth()
   const { data, setData, error, retry } = useLoad(getOnboarding)
   if (error) return <SetupFrame><ErrorNote onRetry={retry}>{error}</ErrorNote></SetupFrame>
   if (!data) return <SetupFrame><SkeletonRows rows={3} label="Loading setup" /></SetupFrame>
   if (route === 'migration' && data.step !== 'migration') return children
   if (route === 'overview' && data.step === 'complete') return children
   if (data.step === 'migration') return <SetupFrame><Suspense fallback={<SkeletonRows rows={3} />}><MigrationPage onboarding /></Suspense></SetupFrame>
-  return <SetupFrame><SetupGuide state={data} onSaved={setData} /></SetupFrame>
+  const guide = <SetupGuide state={data} onSaved={setData} />
+  return <SetupFrame>{data.step === '' && can('settings.write') ? <CloudSetup>{guide}</CloudSetup> : guide}</SetupFrame>
 }
 
 type SaveStep = (step: SetupStep, methods?: DownloadMethod[]) => Promise<void>

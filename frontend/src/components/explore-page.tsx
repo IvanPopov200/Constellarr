@@ -17,10 +17,13 @@ import {
 import { ExploreTitle } from '@/components/explore-title'
 import { TMDBAttribution } from '@/components/tmdb-attribution'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/checkbox'
 import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { toast } from '@/components/ui/toast'
+import { useLoad } from '@/components/users-data'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
+import { cloudApi } from '@/lib/cloud-api'
 import {
   discoveryApi,
   type Explore,
@@ -31,6 +34,7 @@ import {
 } from '@/lib/discovery-api'
 import { useEvents } from '@/lib/events'
 import { exploreTitleOf } from '@/lib/navigation'
+import { useRowAction } from '@/lib/use-downloads'
 
 type MediaFilter = 'all' | 'movie' | 'tv'
 
@@ -115,6 +119,28 @@ function uniqueCards(cards: ExploreCard[]) {
     seen.add(key)
     return true
   })
+}
+
+function CloudRecommendations({ onChanged }: { onChanged: () => void }) {
+  const { data, setData, error, retry } = useLoad(cloudApi.personalization)
+  const [pending, run] = useRowAction()
+  if (error) return <ErrorNote onRetry={retry}>Couldn’t load your Cloud preferences. {error}</ErrorNote>
+  if (!data || (!data.available && !data.enabled)) return null
+  return (
+    <Switch
+      className="items-center border-t border-border pt-3"
+      label="Cloud recommendations"
+      description={data.available
+        ? 'Share your top genres with Cloud AI for movie and TV picks. Your server works them out locally from your library and Jellyfin activity.'
+        : 'Cloud AI is paused. Turn this off to stop sharing your top genres when it becomes available again.'}
+      checked={data.enabled}
+      disabled={Boolean(pending)}
+      onChange={enabled => void run('personalize', async () => {
+        setData(await cloudApi.personalize({ enabled }))
+        onChanged()
+      }, enabled ? 'Cloud recommendations enabled' : 'Cloud recommendations turned off')}
+    />
+  )
 }
 
 export function ExplorePage() {
@@ -790,6 +816,7 @@ export function ExplorePage() {
               })}
             </div>
           )}
+          <CloudRecommendations key={userId} onChanged={reloadTailored} />
         </header>
 
         {error && data && <ErrorNote onRetry={reload}>{error}</ErrorNote>}

@@ -164,7 +164,7 @@ loaded and every episode in it has a file.
 
 ## Explore API
 
-Explore reads TMDB through the metadata proxy or a personal key and needs `library.read`.
+Explore reads TMDB through Cloud, a custom proxy or a personal key and needs `library.read`.
 Cards carry `tmdbId`, the `imdbId` when known, and the caller's `libraryId`,
 `libraryStatus`, `progress`, `requestId`, `requestStatus`, `requestNote`, and `requestSeasons`.
 
@@ -196,11 +196,39 @@ failed" or "The import failed" with a pointer to the history, so paths and hosts
 CRLF folding at 75 octets, escaped text, date-only events, and stable
 `discovery-<identity>@constellarr` UIDs.
 
+## Cloud settings
+
+`GET /api/v1/cloud` returns the endpoint, enrollment and consent state,
+optional service choices, last successful report and current advice. Both
+installation routes require `settings.write`. The client must display the
+policy and obtain explicit agreement before submitting its version.
+
+`PUT /api/v1/cloud` replaces the installation choices. To enable metadata alone
+under policy version 1, send the following body.
+
+```json
+{"enabled":true,"policy":1,"ai":false,"diagnostics":false,"analytics":false}
+```
+
+Send `{"enabled":false}` to decline or disconnect. A saved change can return
+`pendingSync` or `pendingRemoval` while the service is unreachable. The server
+pauses hosted requests until the change reaches Cloud. Neither response exposes
+the installation credential. Repeated reports reuse a persisted ID across restarts.
+
+`GET /api/v1/cloud/personalization` reports `available` and `enabled` for the
+signed-in viewer. `PUT` takes `{"enabled":true}` or `{"enabled":false}` and
+returns the same view. Both routes require `library.read`. Turning Cloud AI
+off clears every local viewer opt-in. The shared AI settings still control the
+custom provider, which takes precedence in Explore. Only Explore can use the
+hosted recommendations endpoint, and only with both installation and viewer
+opt-in. Candidate verification and history filtering run locally using the
+configured metadata sources.
+
 ## AI configuration and recommendations API
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/v1/ai/status` | Reports whether an AI provider is configured for any `library.read` caller without exposing settings. |
+| `GET /api/v1/ai/status` | Reports whether a custom AI provider is configured for any `library.read` caller without exposing settings. |
 | `GET/PUT /api/v1/ai/config` | Read (redacted) or write base URL, model, token budget, temperature, and the write-only API key. |
 | `POST /api/v1/ai/test` | Connection test: `/models` when supported, otherwise a one-token completion. |
 | `GET /api/v1/ai/models` | Optional model list from the provider. |
