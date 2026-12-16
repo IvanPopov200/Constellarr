@@ -170,6 +170,8 @@ var (
 
 // Unlisted routes are denied; literal paths take precedence over parameters.
 var routeRules = []routeRule{
+	{permission: PermSettingsWrite, methods: []string{http.MethodGet, http.MethodPut}, patterns: []string{"/api/v1/cloud"}},
+	{permission: PermLibraryRead, methods: []string{http.MethodGet, http.MethodPut}, patterns: []string{"/api/v1/cloud/personalization"}},
 	{permission: PermLibraryRead, methods: getOnly, patterns: []string{
 		"/api/v1/movies",
 		"/api/v1/movies/discover",

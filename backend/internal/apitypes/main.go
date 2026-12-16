@@ -26,6 +26,7 @@ const module = "github.com/IvanPopov200/Constellarr/backend/internal/"
 var responses = map[string][]string{
 	"api":            {"folderListing", "healthResponse", "onboarding", "settingsResponse", "source", "testResult"},
 	"auth":           {"AuditEntry", "JellyfinStatus", "Role", "Token", "User", "deviceAccess", "playbackSession"},
+	"cloud":          {"Status", "Settings", "Personalization", "Preference"},
 	"discovery":      {"AIStatus", "AcceptResult", "AddOptions", "CalendarView", "Comment", "Detail", "Discover", "Explore", "ExploreRow", "ExploreSearch", "List", "MusicItem", "MusicRelease", "Recommendation", "RecommendationInput", "RecommendationList", "Request", "TailoredView", "TitleView", "WatchTonightResult"},
 	"discovery/ai":   {"Config", "TestResult"},
 	"downloads":      {"Indexer", "IndexerFailure", "Job", "Storage", "StorageSettings"},

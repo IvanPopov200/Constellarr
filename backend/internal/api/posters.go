@@ -52,7 +52,7 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 			file.Close()
 		}
 		cfg, err := service.Store.Config(r.Context())
-		if err != nil || !metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) {
+		if err != nil || !cfg.HasMetadata() {
 			servePosterFile(w, r, root, id)
 			return
 		}
@@ -69,7 +69,7 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 			}
 		}
 		// The poster API needs a paid OMDb key; free keys still get the public poster URL from the title lookup.
-		if fallback, ok := lookupPoster(r, cfg.MetadataURL, cfg.MetadataAPIKey, id); ok && cachePoster(r, root, name, fallback) {
+		if fallback, ok := lookupPoster(r, cfg, id); ok && cachePoster(r, root, name, fallback) {
 			servePosterFile(w, r, root, id)
 			return
 		}
@@ -134,8 +134,8 @@ func posterSource(raw string) (url.URL, bool) {
 	return *source, true
 }
 
-func lookupPoster(r *http.Request, metadataURL, apiKey, id string) (url.URL, bool) {
-	client, err := metadata.New(metadataURL, apiKey)
+func lookupPoster(r *http.Request, cfg movies.Config, id string) (url.URL, bool) {
+	client, err := cfg.MetadataClient()
 	if err != nil {
 		return url.URL{}, false
 	}

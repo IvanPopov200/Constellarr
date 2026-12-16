@@ -143,11 +143,11 @@ func (r *imdbResolver) call(key string, run func(context.Context, *metadata.TMDB
 		r.started = true
 		// The client and the failure scope come from one configuration read, so a failure is filed under the configuration that caused it.
 		cfg, err := r.service.Store.Config(r.ctx)
-		base, ok := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+		base, ok := cfg.TMDBSource()
 		if err != nil || !ok {
 			return false
 		}
-		if r.client, err = metadata.NewTMDB(r.pool, base, cfg.TMDBAPIKey); err != nil {
+		if r.client, err = cfg.TMDBClient(r.pool, base); err != nil {
 			return false
 		}
 		fingerprint := sha256.Sum256([]byte(cfg.TMDBAPIKey))

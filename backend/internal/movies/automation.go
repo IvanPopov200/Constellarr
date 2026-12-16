@@ -335,9 +335,9 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 		}
 	}
 	// While OMDb's daily limit is reached, scheduled refreshes skip OMDb but still refresh TMDB release dates when configured.
-	omdbConfigured := metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
-	omdbReady := omdbConfigured && metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey).IsZero()
-	_, tmdbConfigured := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	omdbConfigured := cfg.HasMetadata()
+	omdbReady := omdbConfigured && metadata.PausedUntil(cfg.omdbBase(), cfg.MetadataAPIKey).IsZero()
+	_, tmdbConfigured := cfg.TMDBSource()
 	if only == "" && (omdbReady || tmdbConfigured) {
 		refreshed := 0
 		for _, movie := range movies {

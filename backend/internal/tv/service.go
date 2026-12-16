@@ -1927,10 +1927,10 @@ func (s *Service) tvOptionalMetadataClient(ctx context.Context) (*metadata.Clien
 	if err != nil {
 		return nil, false, err
 	}
-	if !metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey) {
+	if !cfg.HasMetadata() {
 		return nil, false, nil
 	}
-	client, err := metadata.New(cfg.MetadataURL, cfg.MetadataAPIKey)
+	client, err := cfg.MetadataClient()
 	if err != nil {
 		return nil, false, fmt.Errorf("tv: %w", err)
 	}
