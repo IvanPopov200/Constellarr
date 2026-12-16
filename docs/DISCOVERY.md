@@ -200,13 +200,20 @@ CRLF folding at 75 octets, escaped text, date-only events, and stable
 
 | Route | Purpose |
 | --- | --- |
+| `GET /api/v1/ai/status` | Reports whether an AI provider is configured for any `library.read` caller without exposing settings. |
 | `GET/PUT /api/v1/ai/config` | Read (redacted) or write base URL, model, token budget, temperature, and the write-only API key. |
 | `POST /api/v1/ai/test` | Connection test: `/models` when supported, otherwise a one-token completion. |
 | `GET /api/v1/ai/models` | Optional model list from the provider. |
+| `GET /api/v1/explore/tailored` | Caller's personalized movie/TV picks backed by Jellyfin history, library, requests, and dismissals; triggers background refresh when stale. |
+| `POST /api/v1/explore/tailored/refresh` | Generates a fresh TMDB-verified batch for Explore right away. |
+| `GET /api/v1/music/recommendations` | Caller's MusicBrainz-verified album suggestions backed by library artists, Jellyfin listening history, and dismissals. |
+| `POST /api/v1/music/recommendations/refresh` | Generates a fresh MusicBrainz-verified album batch right away. |
+| `POST /api/v1/home/watch-tonight` | Picks up to 3 available titles from the caller's own library (preferring unwatched in Jellyfin) for a mood or prompt. |
 | `POST /api/v1/recommendations` | Generate candidates from a bounded taste summary. |
 | `GET /api/v1/recommendations` | Recent runs for the caller; returns `permissions` for the interface. |
 | `GET /api/v1/recommendations/{id}` | One stored run. |
 | `POST /api/v1/recommendations/{id}/accept` | `request` needs `requests.write`, `add` needs `library.write`, for one verified candidate. |
+| `POST /api/v1/recommendations/{id}/dismiss` | Hides one candidate and records it in `discovery_dismissals` so future runs avoid it. |
 
 The base URL must be an absolute `http`/`https` URL without credentials, query, or
 fragment. Redirects stay on the configured origin, responses are limited to 1 MiB, and

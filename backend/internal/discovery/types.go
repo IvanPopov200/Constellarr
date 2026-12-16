@@ -279,16 +279,22 @@ type CalendarView struct {
 }
 
 type Candidate struct {
-	Title        string `json:"title"`
-	MediaType    string `json:"mediaType"`
-	Year         int    `json:"year"`
-	Reason       string `json:"reason"`
-	Provider     string `json:"provider"`
-	ProviderID   string `json:"providerId"`
-	Poster       string `json:"poster"`
-	Verified     bool   `json:"verified"`
-	Verification string `json:"verification"`
-	Accepted     bool   `json:"accepted"`
+	Title        string   `json:"title"`
+	Artist       string   `json:"artist,omitempty"`
+	MediaType    string   `json:"mediaType"`
+	Year         int      `json:"year"`
+	Reason       string   `json:"reason"`
+	Provider     string   `json:"provider"`
+	ProviderID   string   `json:"providerId"`
+	TMDBID       int      `json:"tmdbId,omitempty"`
+	Poster       string   `json:"poster"`
+	Backdrop     string   `json:"backdrop,omitempty"`
+	Rating       float64  `json:"rating,omitempty"`
+	Genres       []string `json:"genres,omitempty"`
+	Verified     bool     `json:"verified"`
+	Verification string   `json:"verification"`
+	Accepted     bool     `json:"accepted"`
+	Dismissed    bool     `json:"dismissed,omitempty"`
 }
 
 type RecommendationInput struct {
@@ -337,4 +343,46 @@ type AcceptResult struct {
 	Request        *Request       `json:"request,omitempty"`
 	LibraryID      string         `json:"libraryId,omitempty"`
 	Recommendation Recommendation `json:"recommendation"`
+}
+
+type AIStatus struct {
+	Configured bool `json:"configured"`
+}
+
+type TailoredView struct {
+	Recommendation *Recommendation `json:"recommendation"`
+	AIConfigured   bool            `json:"aiConfigured"`
+	Refreshing     bool            `json:"refreshing"`
+	Signals        []string        `json:"signals"`
+	Permissions    Permissions     `json:"permissions"`
+}
+
+type DismissInput struct {
+	Candidate *int `json:"candidate"`
+}
+
+type WatchTonightInput struct {
+	Mood      string `json:"mood"`
+	MediaType string `json:"mediaType"`
+	MaxMins   int    `json:"maxMins"`
+	Prompt    string `json:"prompt"`
+}
+
+type WatchTonightPick struct {
+	LibraryID string   `json:"libraryId"`
+	MediaType string   `json:"mediaType"`
+	Title     string   `json:"title"`
+	Year      int      `json:"year,omitempty"`
+	Runtime   int      `json:"runtime,omitempty"`
+	Rating    *float64 `json:"rating,omitempty"`
+	Genres    []string `json:"genres,omitempty"`
+	Poster    string   `json:"poster"`
+	Reason    string   `json:"reason"`
+}
+
+type WatchTonightResult struct {
+	Picks         []WatchTonightPick `json:"picks"`
+	Model         string             `json:"model"`
+	UnwatchedOnly bool               `json:"unwatchedOnly"`
+	PoolSize      int                `json:"poolSize"`
 }

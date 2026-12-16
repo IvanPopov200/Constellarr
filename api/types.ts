@@ -175,6 +175,11 @@ export type AuthUser = {
 };
 
 // From discovery/types.go
+export type DiscoveryAIStatus = {
+    configured: boolean;
+};
+
+// From discovery/types.go
 export type DiscoveryAcceptInput = {
     candidate?: number | null;
     action?: string;
@@ -273,15 +278,21 @@ export type DiscoveryCalendarView = {
 // From discovery/types.go
 export type DiscoveryCandidate = {
     title: string;
+    artist?: string;
     mediaType: "movie" | "music" | "tv";
     year: number;
     reason: string;
     provider: string;
     providerId: string;
+    tmdbId?: number;
     poster: string;
+    backdrop?: string;
+    rating?: number;
+    genres?: string[];
     verified: boolean;
     verification: string;
     accepted: boolean;
+    dismissed?: boolean;
 };
 
 // From discovery/types.go
@@ -348,6 +359,11 @@ export type DiscoveryDiscoverResult = {
     title: string;
     year: number;
     poster: string;
+};
+
+// From discovery/types.go
+export type DiscoveryDismissInput = {
+    candidate?: number | null;
 };
 
 // From discovery/types.go
@@ -530,6 +546,15 @@ export type DiscoveryRequest = {
     deferredSeasons?: number[];
 };
 
+// From discovery/types.go
+export type DiscoveryTailoredView = {
+    recommendation: DiscoveryRecommendation | null;
+    aiConfigured: boolean;
+    refreshing: boolean;
+    signals: string[] | null;
+    permissions: DiscoveryPermissions;
+};
+
 // From discovery/title.go
 export type DiscoveryTitlePerson = {
     id: number;
@@ -567,6 +592,35 @@ export type DiscoveryTitleView = {
     people: DiscoveryTitlePerson[] | null;
     seasons: DiscoveryTitleSeason[] | null;
     permissions: DiscoveryPermissions;
+};
+
+// From discovery/types.go
+export type DiscoveryWatchTonightInput = {
+    mood?: string;
+    mediaType?: string;
+    maxMins?: number;
+    prompt?: string;
+};
+
+// From discovery/types.go
+export type DiscoveryWatchTonightPick = {
+    libraryId: string;
+    mediaType: "movie" | "tv";
+    title: string;
+    year?: number;
+    runtime?: number;
+    rating?: number;
+    genres?: string[];
+    poster: string;
+    reason: string;
+};
+
+// From discovery/types.go
+export type DiscoveryWatchTonightResult = {
+    picks: DiscoveryWatchTonightPick[] | null;
+    model: string;
+    unwatchedOnly: boolean;
+    poolSize: number;
 };
 
 // From downloads/manager.go

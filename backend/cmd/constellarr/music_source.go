@@ -103,6 +103,36 @@ func (m musicSource) Sync(ctx context.Context, force bool) error {
 	return nil
 }
 
+// Catalog returns artist names and albums in the music library so AI discovery can personalize and exclude owned albums.
+func (m musicSource) Catalog(ctx context.Context) ([]string, []discovery.MusicItem, error) {
+	if m.service == nil {
+		return nil, nil, discovery.ErrNotConfigured
+	}
+	artistList, err := m.service.Artists(ctx)
+	if err != nil {
+		return nil, nil, requestError(err)
+	}
+	albumList, err := m.service.Albums(ctx)
+	if err != nil {
+		return nil, nil, requestError(err)
+	}
+	artists := make([]string, 0, len(artistList))
+	for _, artist := range artistList {
+		if name := strings.TrimSpace(artist.Name); name != "" {
+			artists = append(artists, name)
+		}
+	}
+	albums := make([]discovery.MusicItem, 0, len(albumList))
+	for _, album := range albumList {
+		item := itemFromAlbum(album)
+		if album.MusicBrainzID != "" {
+			item.ID = album.MusicBrainzID
+		}
+		albums = append(albums, item)
+	}
+	return artists, albums, nil
+}
+
 func itemFromAlbum(album music.Album) discovery.MusicItem {
 	item := discovery.MusicItem{
 		ID: album.ID, Title: album.Title, Album: album.Title, Artist: album.ArtistName, Year: album.Year,

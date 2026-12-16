@@ -261,10 +261,12 @@ func newIndexerFixture(t *testing.T, releaseID, title string) *httptest.Server {
 
 // stubMusic stands in for the music module through the exported hook interface.
 type stubMusic struct {
-	mu       sync.Mutex
-	releases []discovery.MusicRelease
-	items    map[string]discovery.MusicItem
-	added    []discovery.MusicAddInput
+	mu             sync.Mutex
+	releases       []discovery.MusicRelease
+	items          map[string]discovery.MusicItem
+	added          []discovery.MusicAddInput
+	catalogArtists []string
+	catalogAlbums  []discovery.MusicItem
 }
 
 func newStubMusic() *stubMusic {
@@ -276,7 +278,8 @@ func (m *stubMusic) Search(_ context.Context, query string, limit int) ([]discov
 	defer m.mu.Unlock()
 	results := []discovery.MusicItem{}
 	for _, item := range m.items {
-		if strings.Contains(strings.ToLower(item.Title), strings.ToLower(query)) {
+		haystack := strings.ToLower(strings.TrimSpace(item.Artist + " " + item.Title))
+		if strings.Contains(strings.ToLower(item.Title), strings.ToLower(query)) || strings.Contains(haystack, strings.ToLower(query)) {
 			results = append(results, item)
 		}
 	}
@@ -309,6 +312,12 @@ func (m *stubMusic) Status(_ context.Context, id string) (discovery.MusicItem, e
 		return item, nil
 	}
 	return discovery.MusicItem{ID: id, Status: "wanted"}, nil
+}
+
+func (m *stubMusic) Catalog(context.Context) ([]string, []discovery.MusicItem, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string{}, m.catalogArtists...), append([]discovery.MusicItem{}, m.catalogAlbums...), nil
 }
 
 // omdbFixture serves the synthetic metadata contract used by the movie and TV services.
