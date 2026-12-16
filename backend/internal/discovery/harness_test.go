@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -277,10 +278,11 @@ func (m *stubMusic) Search(_ context.Context, query string, limit int) ([]discov
 	for _, item := range m.items {
 		if strings.Contains(strings.ToLower(item.Title), strings.ToLower(query)) {
 			results = append(results, item)
-			if len(results) >= limit {
-				break
-			}
 		}
+	}
+	slices.SortFunc(results, func(a, b discovery.MusicItem) int { return strings.Compare(a.ID, b.ID) })
+	if len(results) > limit {
+		results = results[:limit]
 	}
 	return results, nil
 }

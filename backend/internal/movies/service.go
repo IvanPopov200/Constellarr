@@ -1485,6 +1485,7 @@ func configView(cfg Config) Config {
 		cfg.MetadataPausedUntil = &until
 	}
 	_, cfg.TMDBConfigured = metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	cfg.MetadataKeyConfigured = strings.TrimSpace(cfg.MetadataAPIKey) != ""
 	cfg.TMDBKeyConfigured = cfg.TMDBAPIKey != ""
 	cfg.MetadataAPIKey = ""
 	cfg.TMDBAPIKey = ""

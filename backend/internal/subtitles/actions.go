@@ -294,9 +294,8 @@ func (s *Service) runDownload(ctx context.Context, job Job, background context.C
 	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
 		return "", err
 	}
-	// A successful install satisfies the wanted variant until the next scan confirms it.
-	_ = s.store.SetWantedStatus(background, video.Kind, video.ID, payload.Request.Language,
-		payload.Request.Forced, payload.Request.HI, "satisfied")
+	// Reconcile wanted variants immediately so HI/region matches and cutoffs update before the next scan.
+	_ = s.reconcileWanted(background, video.Kind, video.ID)
 	detail := fmt.Sprintf("installed %s from %s", sidecar.Path, chosen.Name())
 	if downloaded.FileName != "" {
 		detail = fmt.Sprintf("%s (%s)", detail, truncate(downloaded.FileName, 120))
@@ -764,6 +763,7 @@ func (s *Service) runExtract(ctx context.Context, job Job) (string, error) {
 	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
 		return "", err
 	}
+	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
 	detail := fmt.Sprintf("extracted stream %d (%s) to %s", payload.StreamIndex, variant, sidecar.Path)
 	_ = s.store.Event(ctx, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "extracted", Language: normalized, Message: detail,
@@ -834,6 +834,8 @@ func (s *Service) ApplyOutput(ctx context.Context, id string) (Sidecar, error) {
 	if err := s.store.MarkOutputApplied(ctx, output.ID); err != nil {
 		return Sidecar{}, err
 	}
+	// Reconcile wanted variants immediately instead of waiting for the next scan.
+	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
 	_ = s.store.Event(ctx, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "applied",
 		Language: output.Language, Message: "saved " + sidecar.Path,

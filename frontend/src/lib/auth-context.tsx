@@ -63,6 +63,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     window.dispatchEvent(new Event('constellarr:signed-out'))
     setState({ ...signedOut, error })
+    // Refresh whether Jellyfin sign-in is available in case it changed during the session.
+    void authApi.status().then(result => setJellyfin(result.jellyfin), () => undefined)
   }, [])
 
   useEffect(() => {

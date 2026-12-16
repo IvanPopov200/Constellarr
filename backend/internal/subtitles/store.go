@@ -412,7 +412,9 @@ func (s *Store) ReplaceWanted(ctx context.Context, kind, id string, rows []Wante
 			`INSERT INTO subtitle_wanted (video_kind, video_id, language, forced, hi, status, updated_at)
 			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
 			 ON CONFLICT (video_kind, video_id, language, forced, hi) DO UPDATE
-			 SET status = EXCLUDED.status, updated_at = ?7`,
+			 SET status = EXCLUDED.status,
+			     error = CASE WHEN EXCLUDED.status = 'wanted' THEN subtitle_wanted.error ELSE '' END,
+			     updated_at = ?7`,
 			kind, id, row.Language, row.Forced, row.HI, row.Status, time.Now().UTC()); err != nil {
 			return dbError("save wanted subtitles", err)
 		}
@@ -454,18 +456,6 @@ func (s *Store) MarkWantedAttempt(ctx context.Context, item Wanted, status, mess
 		 status = ?5, error = ?7, updated_at = ?9
 		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?8`,
 		item.Kind, item.VideoID, item.Language, item.Forced, status, next.UTC(), truncate(message, maxTextRunes), item.HI, time.Now().UTC())
-	if err != nil {
-		return dbError("update wanted subtitles", err)
-	}
-	return nil
-}
-
-// SetWantedStatus updates one variant's status, for example after a successful download.
-func (s *Store) SetWantedStatus(ctx context.Context, kind, id, language string, forced, hi bool, status string) error {
-	_, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_wanted SET status = ?6, error = '', updated_at = ?7
-		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5`,
-		kind, id, language, forced, hi, status, time.Now().UTC())
 	if err != nil {
 		return dbError("update wanted subtitles", err)
 	}

@@ -43,10 +43,22 @@ func (s *Service) Start(ctx context.Context) {
 				case <-runCtx.Done():
 					return
 				case <-ticker.C:
+				case <-s.wake:
 				}
 			}
 		})
 	})
+}
+
+// Wake prompts the monitor loop to import newly completed downloads immediately.
+func (s *Service) Wake() {
+	if s == nil || s.wake == nil {
+		return
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Service) Close() {

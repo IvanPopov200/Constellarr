@@ -1234,6 +1234,7 @@ export type MoviesConfig = {
     retryFailed: boolean;
     metadataURL: string;
     metadataAPIKey?: string;
+    metadataKeyConfigured: boolean;
     metadataConfigured: boolean;
     metadataPausedUntil?: string;
     tmdbAPIKey?: string;

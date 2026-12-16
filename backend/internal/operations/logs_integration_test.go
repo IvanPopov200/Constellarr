@@ -2,6 +2,7 @@ package operations
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -84,5 +85,39 @@ func TestLogsAPIFilterConfigAndDownload(t *testing.T) {
 	}
 	if store.Level() != slog.LevelDebug {
 		t.Fatalf("store level after reload = %v, want debug", store.Level())
+	}
+}
+
+func TestWrapHTTPDowngradesClientCanceledBadGateway(t *testing.T) {
+	pool := testPool(t, true)
+	store, err := applog.Open(applog.Options{Dir: t.TempDir(), Level: slog.LevelDebug, Stderr: &bytes.Buffer{}})
+	if err != nil {
+		t.Fatalf("applog.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	prev := slog.Default()
+	slog.SetDefault(store.Logger())
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	service := newTestService(t, pool, Options{MonitorInterval: time.Hour, Logs: store})
+	wrapped := service.WrapHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/downloads", nil).WithContext(ctx)
+	wrapped.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := service.metrics.requests[reqKey{method: http.MethodGet, code: "499"}]; got != 1 {
+		t.Fatalf("499 request count = %d, want 1", got)
+	}
+	if got := service.metrics.requests[reqKey{method: http.MethodGet, code: "502"}]; got != 0 {
+		t.Fatalf("client-canceled request counted as 502: %d", got)
+	}
+	errLevel := slog.LevelError
+	entries, _ := store.Query(applog.Filter{MinLevel: &errLevel, Limit: 10})
+	if len(entries) != 0 {
+		t.Fatalf("client-canceled request logged error entries: %+v", entries)
 	}
 }

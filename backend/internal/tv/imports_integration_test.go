@@ -1128,6 +1128,37 @@ func TestTVImportNamesObfuscatedFileFromDecision(t *testing.T) {
 	if env.readFile(t, got.Files[0].Path) != "obfuscated" {
 		t.Fatalf("obfuscated content mismatch")
 	}
+
+	// Base62 Usenet obfuscated stems also inherit episode metadata, while plain titles without numbering stay rejected.
+	ep2 := env.addEpisode(t, series.ID, 1, 2)
+	base62 := env.outputFile(t, "job-base62", "SvojJhjKdmu9svpySMygNUsPkeE26xP9.mkv", "base62-video")
+	env.completedJob(t, "job-base62", "release-base62", "Big Buck Series 2012 S01E02", []downloads.OutputFile{base62})
+	env.saveAcquisition(t, tv.Acquisition{
+		SeriesID: series.ID, EpisodeIDs: []string{ep2.ID}, JobID: "job-base62",
+		ReleaseID: "release-base62", Title: "Big Buck Series 2012 S01E02", Status: "queued",
+		Decision: quality.Decision{Details: quality.Details{Quality: "HEVC-720p"}},
+	})
+	if imported := syncTV(t, env); imported != 1 {
+		t.Fatalf("base62 obfuscated import count = %d, want 1", imported)
+	}
+	got2 := env.episode(t, series.ID, 1, 2)
+	if len(got2.Files) != 1 || env.readFile(t, got2.Files[0].Path) != "base62-video" {
+		t.Fatalf("base62 obfuscated files = %+v", got2.Files)
+	}
+
+	ep3 := env.addEpisode(t, series.ID, 1, 3)
+	plain := env.outputFile(t, "job-plain", "TheQuickBrownFox2025.mkv", "plain-video")
+	env.completedJob(t, "job-plain", "release-plain", "Big Buck Series 2012 S01E03", []downloads.OutputFile{plain})
+	env.saveAcquisition(t, tv.Acquisition{
+		SeriesID: series.ID, EpisodeIDs: []string{ep3.ID}, JobID: "job-plain",
+		ReleaseID: "release-plain", Title: "Big Buck Series 2012 S01E03", Status: "queued",
+	})
+	if imported := syncTV(t, env); imported != 0 {
+		t.Fatalf("plain unnumbered import count = %d, want 0", imported)
+	}
+	if acq := env.acquisition(t, series.ID, "job-plain"); acq.Status != "import-failed" {
+		t.Fatalf("plain unnumbered acquisition = %+v, want import-failed", acq)
+	}
 }
 
 // A failed grab whose download is retried reads pending again until the library imports it.

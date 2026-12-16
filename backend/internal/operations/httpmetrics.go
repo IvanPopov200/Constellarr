@@ -1,6 +1,8 @@
 package operations
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -8,7 +10,10 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 )
 
-const slowRequestThreshold = 2 * time.Second
+const (
+	slowRequestThreshold    = 2 * time.Second
+	statusClientClosedAbort = 499
+)
 
 var httpLog = applog.New("http")
 
@@ -21,8 +26,13 @@ func (s *Service) WrapHTTP(next http.Handler) http.Handler {
 		defer func() {
 			duration := time.Since(started)
 			s.metrics.finishRequest()
-			s.metrics.observeRequest(r.Method, recorder.status, duration)
-			logHTTPRequest(r.Method, r.URL.Path, recorder.status, duration)
+			status := recorder.status
+			// Client-aborted polls cancel the request context and should not count as server 5xx failures.
+			if status >= http.StatusInternalServerError && errors.Is(r.Context().Err(), context.Canceled) {
+				status = statusClientClosedAbort
+			}
+			s.metrics.observeRequest(r.Method, status, duration)
+			logHTTPRequest(r.Method, r.URL.Path, status, duration)
 		}()
 		next.ServeHTTP(recorder, r)
 	})

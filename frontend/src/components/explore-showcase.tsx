@@ -205,7 +205,7 @@ export function ExploreHero({
           </>
         )}
 
-        <div className="relative z-10 flex h-full flex-col justify-end gap-6 p-5 pt-16 sm:p-8 lg:flex-row lg:items-end lg:justify-between lg:p-11">
+        <div className={cn('relative z-10 flex h-full flex-col justify-end gap-6 p-5 pt-16 sm:p-8 lg:flex-row lg:items-end lg:justify-between lg:p-11', count > 1 && 'sm:px-16 lg:px-16')}>
           <div key={key} className="flex max-w-xl flex-col gap-3.5 animate-reveal-up">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-1 text-[11.5px] font-semibold tracking-wide text-foreground backdrop-blur-md ring-1 ring-white/15">

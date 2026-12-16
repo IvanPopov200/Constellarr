@@ -796,7 +796,9 @@ func parseBaseURL(def *Definition, cfg map[string]any) (*url.URL, error) {
 }
 
 func resolveURL(base *url.URL, raw string) (*url.URL, error) {
-	u, err := base.Parse(strings.TrimSpace(raw))
+	// Cardigann path templates can interpolate keywords directly into paths or queries.
+	raw = strings.ReplaceAll(strings.TrimSpace(raw), " ", "%20")
+	u, err := base.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return nil, errors.New("invalid tracker URL")
 	}

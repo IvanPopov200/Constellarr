@@ -423,3 +423,26 @@ func TestRecommendationInputRequiresTaste(t *testing.T) {
 		t.Fatalf("history-only input: status %d, body %s", status, raw)
 	}
 }
+
+func TestMusicRecommendationsPreferExactYearMatch(t *testing.T) {
+	music := newStubMusic()
+	music.items["mb-1-2009"] = discovery.MusicItem{
+		ID: "mb-1-2009", Title: "Kind of Blue", Artist: "TQ", Year: 2009,
+	}
+	music.items["mb-2-1959"] = discovery.MusicItem{
+		ID: "mb-2-1959", Title: "Kind of Blue", Artist: "Miles Davis", Year: 1959,
+	}
+	env := newEnvironment(t, envOptions{withActor: true, metadata: newOMDbFixture(t), music: music})
+	fixture := newAIFixture(t, `{"candidates":[{"title":"Kind of Blue","mediaType":"music","year":1959,"reason":"Classic modal jazz"}]}`)
+	configureAI(t, env, fixture, "synthetic-ai-secret")
+
+	status, raw := env.call(t, http.MethodPost, "/api/v1/recommendations", `{"mediaType":"music","genres":["Jazz"],"count":1}`,
+		callOptions{user: testUserA, perms: readRecommendations})
+	if status != http.StatusCreated {
+		t.Fatalf("music recommendation: status %d, body %s", status, raw)
+	}
+	rec := decode[discovery.Recommendation](t, raw)
+	if len(rec.Candidates) != 1 || rec.Candidates[0].ProviderID != "mb-2-1959" || rec.Candidates[0].Year != 1959 {
+		t.Fatalf("candidates = %+v, want mb-2-1959 (1959)", rec.Candidates)
+	}
+}

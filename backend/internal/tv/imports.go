@@ -32,7 +32,8 @@ var (
 		".mkv": true, ".mp4": true, ".avi": true, ".mov": true, ".m4v": true,
 		".webm": true, ".mpeg": true, ".mpg": true, ".ts": true, ".wmv": true,
 	}
-	opaqueEpisodeName    = regexp.MustCompile(`(?i)^[a-f0-9]{16,}$`)
+	opaqueHexName        = regexp.MustCompile(`(?i)^[a-f0-9]{16,}$`)
+	opaqueAlphaNumName   = regexp.MustCompile(`^[A-Za-z0-9]{16,}$`)
 	episodeSamplePattern = regexp.MustCompile(`(?i)(^|[^a-z0-9])(sample|samples|trailer|trailers)([^a-z0-9]|$)`)
 )
 
@@ -229,7 +230,7 @@ func (s *Service) importSourcesFor(ctx context.Context, series Series, job downl
 	for _, source := range raw {
 		identity, ok := sourceIdentity(source.Name)
 		// One opaque video can inherit a strictly matched single-episode release identity.
-		if !ok && len(raw) == 1 && len(requested) == 1 && job.ID != "" && opaqueEpisodeName.MatchString(strings.TrimSuffix(path.Base(source.Name), path.Ext(source.Name))) {
+		if !ok && len(raw) == 1 && len(requested) == 1 && job.ID != "" && isOpaqueEpisodeName(strings.TrimSuffix(path.Base(source.Name), path.Ext(source.Name))) {
 			candidate, parsed := library.ParseEpisode(job.Title)
 			if parsed && !candidate.Pack && (len(candidate.Numbers) == 1 || candidate.AirDate != "") {
 				identity, ok = candidate, true
@@ -257,6 +258,33 @@ func (s *Service) importSourcesFor(ctx context.Context, series Series, job downl
 		}
 	}
 	return sources, unmapped, nil
+}
+
+// isOpaqueEpisodeName recognizes hex hashes and random mixed-case Usenet stems without matching ordinary titles.
+func isOpaqueEpisodeName(stem string) bool {
+	if opaqueHexName.MatchString(stem) {
+		return true
+	}
+	if !opaqueAlphaNumName.MatchString(stem) {
+		return false
+	}
+	var upper, lower, digits int
+	hasInnerDigit := false
+	for i := 0; i < len(stem); i++ {
+		c := stem[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			upper++
+		case c >= 'a' && c <= 'z':
+			lower++
+		case c >= '0' && c <= '9':
+			digits++
+			if i < len(stem)-4 {
+				hasInnerDigit = true
+			}
+		}
+	}
+	return upper > 0 && lower > 0 && digits > 0 && hasInnerDigit
 }
 
 // sourceIdentity parses a file name, falling back to the containing folder for the series name.

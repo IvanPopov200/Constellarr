@@ -895,11 +895,17 @@ func TestCatalogExtractionSatisfiesWanted(t *testing.T) {
 		t.Fatalf("applied sidecar = %+v, %v", sidecar, err)
 	}
 
-	// The extracted English subtitle satisfies the wanted language.
+	// Applying a reviewed output satisfies wanted variants immediately without waiting for a scan.
+	items, err := service.Library(ctx, LibraryFilter{})
+	if err != nil || len(items) != 1 || items[0].Missing != 0 {
+		t.Fatalf("library immediately after ApplyOutput = %+v, %v", items, err)
+	}
+
+	// A follow-up scan preserves the satisfied state.
 	if _, err := service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	items, err := service.Library(ctx, LibraryFilter{})
+	items, err = service.Library(ctx, LibraryFilter{})
 	if err != nil || len(items) != 1 || items[0].Missing != 0 {
 		t.Fatalf("library after extraction = %+v, %v", items, err)
 	}
