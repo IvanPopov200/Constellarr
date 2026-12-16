@@ -30,6 +30,7 @@ type JellyfinItem struct {
 	Image     string `json:"image"`
 	URL       string `json:"url"`
 	LibraryID string `json:"libraryId,omitempty"`
+	EpisodeID string `json:"episodeId,omitempty"`
 	// Provider IDs belong to the movie or, for an episode, its series.
 	IMDbID string `json:"-"`
 	TMDBID string `json:"-"`

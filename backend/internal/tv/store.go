@@ -1030,6 +1030,19 @@ func (s *Store) Episodes(ctx context.Context, seriesID string) ([]Episode, error
 	return episodes, nil
 }
 
+// EpisodeID resolves the unique episode number in one series without loading its files or the rest of the season.
+func (s *Store) EpisodeID(ctx context.Context, seriesID string, season, number int) (string, error) {
+	var id string
+	err := s.pool.QueryRow(ctx, `SELECT id FROM tv_episodes WHERE series_id = ?1 AND season = ?2 AND number = ?3`, seriesID, season, number).Scan(&id)
+	if errors.Is(err, db.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", dbError("find episode", err)
+	}
+	return id, nil
+}
+
 func (s *Store) Episode(ctx context.Context, id string) (Episode, error) {
 	id = strings.TrimSpace(id)
 	if !validID(id) {

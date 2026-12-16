@@ -1437,6 +1437,7 @@ export type MoviesJellyfinItem = {
     image: string;
     url: string;
     libraryId?: string;
+    episodeId?: string;
 };
 
 // From movies/jellyfin_home.go

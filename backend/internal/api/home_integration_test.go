@@ -166,8 +166,16 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		_ = json.Unmarshal(raw, &meta)
 		names[created.ID] = meta.Metadata.Title
 	}
+	episodes := map[string]string{}
 	// Each card is summarised as id, library title, numbering, progress, and the browser-facing links.
 	describe := func(item movies.JellyfinItem) string {
+		want := ""
+		if item.LibraryID != "" {
+			want = episodes[item.ID]
+		}
+		if item.EpisodeID != want {
+			t.Fatalf("Jellyfin item %s links to episode %q, want %q", item.ID, item.EpisodeID, want)
+		}
 		number := func(value *int) string {
 			if value == nil {
 				return "-"
@@ -223,6 +231,32 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 		`episode-tvdb lib="TVDB Series" S-E- 0% 0m img= url=`,
 	}, "")
 
+	// The first read had no matching episodes. Add both regular episodes, a special and the same numbers on other series.
+	for id, name := range names {
+		add := func(season, number int, jellyfinID string) {
+			t.Helper()
+			episode, err := tvService.Store.UpsertEpisode(ctx, tv.Episode{SeriesID: id, Season: season, Number: number, Title: "Episode"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if jellyfinID != "" {
+				episodes[jellyfinID] = episode.ID
+			}
+		}
+		switch name {
+		case "Fixture Series":
+			add(1, 2, "episode-2")
+			add(1, 3, "episode-3")
+		case "TMDB Series":
+			add(0, 3, "special-3")
+			add(1, 2, "")
+		case "TVDB Series":
+			add(1, 3, "")
+		}
+	}
+	if len(episodes) != 3 {
+		t.Fatal("missing Home episode fixtures")
+	}
 	public := "https://media.example.com/jellyfin"
 	cfg.JellyfinPublicURL = "https://media.example.com/jellyfin/"
 	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
