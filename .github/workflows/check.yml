@@ -60,7 +60,7 @@ jobs:
           path: |
             bin/subtitle-tools
             bin/test-media
-          key: test-helpers-${{ runner.os }}-${{ hashFiles('requirements-subtitles.txt', 'scripts/setup.mjs') }}
+          key: test-helpers-${{ runner.os }}-${{ hashFiles('requirements-subtitles.txt', 'scripts/setup.mjs', 'scripts/install-lapse.sh') }}
       - run: make subtitle-tools
       - run: make doctor
       - run: make media-fixture

@@ -213,8 +213,7 @@ def main():
             "Corresponding source files for GPL/LGPL components distributed in",
             "Constellarr runtime artifacts. Collected by third_party/collect_sources.py",
             "from third_party/source-manifest.json; each file was verified against the",
-            "checksum pinned there (from the shipped Alpine APKBUILDs and PyPI release",
-            "metadata). Files are stored byte-for-byte and are not executed.",
+            "checksum pinned there. Files are stored byte-for-byte and are not executed.",
             "",
         ]
         for e in sorted(entries, key=lambda x: x["origin"]):
