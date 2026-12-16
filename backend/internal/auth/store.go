@@ -399,17 +399,11 @@ func (s *Service) createUser(ctx context.Context, name, password string, active 
 	}
 	var jellyfinID *string
 	if connected {
-		created, err := server.createUser(ctx, name, password)
+		createdID, err := provisionJellyfinUser(ctx, server, name, password, active, "a Jellyfin user with that name already exists")
 		if err != nil {
-			return User{}, jellyfinOpError(err, "a Jellyfin user with that name already exists")
+			return User{}, err
 		}
-		if !active {
-			if err := server.setUserDisabled(ctx, created.ID, true); err != nil {
-				_ = server.deleteUser(context.WithoutCancel(ctx), created.ID)
-				return User{}, jellyfinOpError(err, "")
-			}
-		}
-		jellyfinID = &created.ID
+		jellyfinID = &createdID
 	}
 	compensate := func() {
 		if jellyfinID != nil {
@@ -628,11 +622,11 @@ func (s *Service) setUserPassword(ctx context.Context, id, password string) erro
 				return jellyfinOpError(err, "")
 			}
 		} else {
-			created, err := server.createUser(ctx, user.Name, password)
+			createdID, err := provisionJellyfinUser(ctx, server, user.Name, password, user.Active, "a Jellyfin user with this name already exists; link the account first")
 			if err != nil {
-				return jellyfinOpError(err, "a Jellyfin user with this name already exists; link the account first")
+				return err
 			}
-			newJellyfinID = created.ID
+			newJellyfinID = createdID
 		}
 	}
 	linkedID := user.JellyfinID
@@ -643,10 +637,33 @@ func (s *Service) setUserPassword(ctx context.Context, id, password string) erro
 	if contains(user.Roles, roleAdmin) || !connected || linkedID == "" {
 		hash, err = hashPassword(password)
 		if err != nil {
+			if newJellyfinID != "" {
+				_ = server.deleteUser(context.WithoutCancel(ctx), newJellyfinID)
+			}
 			return err
 		}
 	}
-	return s.savePasswordHash(ctx, id, hash, newJellyfinID)
+	if err := s.savePasswordHash(ctx, id, hash, newJellyfinID); err != nil {
+		if newJellyfinID != "" {
+			_ = server.deleteUser(context.WithoutCancel(ctx), newJellyfinID)
+		}
+		return err
+	}
+	return nil
+}
+
+func provisionJellyfinUser(ctx context.Context, server jellyfin, name, password string, active bool, conflictMsg string) (string, error) {
+	created, err := server.createUser(ctx, name, password)
+	if err != nil {
+		return "", jellyfinOpError(err, conflictMsg)
+	}
+	if !active {
+		if err := server.setUserDisabled(ctx, created.ID, true); err != nil {
+			_ = server.deleteUser(context.WithoutCancel(ctx), created.ID)
+			return "", jellyfinOpError(err, "")
+		}
+	}
+	return created.ID, nil
 }
 
 func (s *Service) savePasswordHash(ctx context.Context, id, hash, newJellyfinID string) error {

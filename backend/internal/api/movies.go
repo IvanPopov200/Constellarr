@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
@@ -285,6 +286,20 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		if !decodeMovieBody(w, r, &input, true, "config") {
 			return
 		}
+		current, err := service.Store.Config(r.Context())
+		if err != nil && !errors.Is(err, movies.ErrNotFound) {
+			respond(w, http.StatusOK, nil, err)
+			return
+		}
+		// Changing Jellyfin switches the account identity provider, so operators without users.manage cannot alter it.
+		if jellyfinConfigChanged(current, input) && !auth.Can(r.Context(), auth.PermUsersManage) {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error":      "changing the Jellyfin connection requires account management permission",
+				"code":       "permission_denied",
+				"permission": auth.PermUsersManage,
+			})
+			return
+		}
 		config, err := service.SetConfig(r.Context(), input)
 		respond(w, http.StatusOK, config, err)
 	})
@@ -457,4 +472,11 @@ func autoSearchStatus(result movies.AutoSearchResult) int {
 		return http.StatusAccepted
 	}
 	return http.StatusOK
+}
+
+func jellyfinConfigChanged(current, input movies.Config) bool {
+	nextKey := strings.TrimSpace(input.JellyfinAPIKey)
+	return strings.TrimSpace(input.JellyfinURL) != current.JellyfinURL ||
+		strings.TrimSpace(input.JellyfinPublicURL) != current.JellyfinPublicURL ||
+		(nextKey != "" && nextKey != current.JellyfinAPIKey)
 }

@@ -14,6 +14,8 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
 import { SettingsSection } from '@/components/ui/settings-section'
+import { accessPermissions } from '@/lib/auth-api'
+import { useAuth } from '@/lib/auth-context'
 import { isPublicCleartextHTTP } from '@/lib/jellyfin-url'
 import { moviesApi } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
@@ -33,6 +35,8 @@ export function ConnectionsSettings({ canWrite }: { canWrite: boolean }) {
 }
 
 function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
+  const { can } = useAuth()
+  const canEditJellyfin = canWrite && can(accessPermissions.usersManage)
   const sources = useResource(sourcesSpec)
   const movie = useResource(movieSpec)
   const music = useResource(musicSpec)
@@ -165,6 +169,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="Jellyfin"
+        description={canWrite && !canEditJellyfin ? 'Only administrators with account management access can change the Jellyfin connection.' : undefined}
         aside={<ServiceStatus doc={doc} service="jellyfin" resource={movie} fields={['jellyfinURL', 'jellyfinAPIKey']} configured={saved => saved.jellyfinConfigured} optional run={testMovies} />}
       >
         <Loaded resource={movie}>
@@ -172,11 +177,11 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
             <>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Server URL" htmlFor="jellyfin-url" hint="Jellyfin refreshes its library after each import and imports Jellyfin users automatically when saved.">
-                  <Input id="jellyfin-url" type="url" spellCheck={false} value={draft.jellyfinURL} placeholder="http://jellyfin:8096" onChange={event => movie.set({ jellyfinURL: event.target.value })} />
+                  <Input id="jellyfin-url" type="url" spellCheck={false} disabled={!canEditJellyfin} value={draft.jellyfinURL} placeholder="http://jellyfin:8096" onChange={event => movie.set({ jellyfinURL: event.target.value })} />
                 </Field>
-                <SecretField id="jellyfin-key" label="Jellyfin API key" configured={saved.jellyfinConfigured} value={draft.jellyfinAPIKey} onChange={jellyfinAPIKey => movie.set({ jellyfinAPIKey })} />
+                <SecretField id="jellyfin-key" label="Jellyfin API key" configured={saved.jellyfinConfigured} disabled={!canEditJellyfin} value={draft.jellyfinAPIKey} onChange={jellyfinAPIKey => movie.set({ jellyfinAPIKey })} />
                 <Field label="Public URL" htmlFor="jellyfin-public-url" hint="Where people open Jellyfin in a browser. It enables Open in Jellyfin and Play in Jellyfin links, and the phone app needs it to play from Jellyfin; without it, Home’s Jellyfin cards for library titles still open their Constellarr page." className="sm:col-span-2">
-                  <Input id="jellyfin-public-url" type="url" spellCheck={false} value={draft.jellyfinPublicURL} placeholder="https://jellyfin.example.com" onChange={event => movie.set({ jellyfinPublicURL: event.target.value })} />
+                  <Input id="jellyfin-public-url" type="url" spellCheck={false} disabled={!canEditJellyfin} value={draft.jellyfinPublicURL} placeholder="https://jellyfin.example.com" onChange={event => movie.set({ jellyfinPublicURL: event.target.value })} />
                 </Field>
               </div>
               {isPublicCleartextHTTP(draft.jellyfinURL) && (

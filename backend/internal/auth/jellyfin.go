@@ -351,8 +351,14 @@ func (s *Service) SyncJellyfin(ctx context.Context) error {
 	if required, err := s.setupRequired(ctx); !connected || required || err != nil {
 		return err
 	}
-	serverID, _ := server.systemInfo(ctx)
-	users, err := server.users(ctx)
+	serverID, err := server.systemInfo(ctx)
+	var users []jellyfinUser
+	if err == nil && serverID == "" {
+		err = errors.New("Jellyfin did not report a server ID")
+	}
+	if err == nil {
+		users, err = server.users(ctx)
+	}
 	operations.ReportProvider("jellyfin", "Jellyfin", err)
 	var (
 		notes     []string
@@ -732,6 +738,15 @@ func (s *Service) checkCredentials(w http.ResponseWriter, r *http.Request, name,
 	switch {
 	case err == nil:
 		user, err := s.jellyfinAccount(ctx, result.User)
+		if errors.Is(err, ErrConflict) {
+			// An unlinked local account sharing both name and password can still sign in locally to resolve the link.
+			localUser, hash, lerr := s.accountByName(ctx, name)
+			if lerr == nil && localUser.Active && localUser.JellyfinID == "" && hash != "" && password != "" && verifyPassword(password, hash) {
+				s.limiter.reset(name, ip)
+				s.recordAudit(ctx, localUser.ID, localUser.Name, "login", localUser.Name, "success")
+				return localUser, true
+			}
+		}
 		if err != nil {
 			s.fail(w, err)
 			return User{}, false
@@ -789,7 +804,7 @@ func (s *Service) checkCredentials(w http.ResponseWriter, r *http.Request, name,
 		writeError(w, http.StatusBadRequest, "the name or password is incorrect")
 		return User{}, false
 
-	default:
+	case isJellyfinUnavailable(err):
 		// Administrators with a cached hash can still sign in while Jellyfin is unreachable.
 		localUser, hash, lerr := s.accountByName(ctx, name)
 		isAdminWithHash := lerr == nil && contains(localUser.Roles, roleAdmin) && hash != ""
@@ -809,7 +824,19 @@ func (s *Service) checkCredentials(w http.ResponseWriter, r *http.Request, name,
 		}
 		writeError(w, http.StatusBadGateway, "Jellyfin could not be reached; try again later")
 		return User{}, false
+
+	default:
+		writeError(w, http.StatusBadGateway, "Jellyfin could not complete sign-in; try again later")
+		return User{}, false
 	}
+}
+
+func isJellyfinUnavailable(err error) bool {
+	if errors.Is(err, errJellyfinUnreachable) {
+		return true
+	}
+	var httpErr *jellyfinHTTPError
+	return errors.As(err, &httpErr) && httpErr.status >= 500
 }
 
 func (s *Service) handleJellyfinSetup(w http.ResponseWriter, r *http.Request) {

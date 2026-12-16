@@ -266,21 +266,7 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.reset(limitName, limitIP)
-	newJellyfinID := ""
-	if connected && user.JellyfinID == "" {
-		if created, cerr := server.createUser(ctx, user.Name, input.NewPassword); cerr == nil && created.ID != "" {
-			newJellyfinID = created.ID
-		}
-	}
-	nextHash := ""
-	if newJellyfinID == "" || contains(user.Roles, roleAdmin) {
-		nextHash, err = hashPassword(input.NewPassword)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-	}
-	if err := s.savePasswordHash(ctx, user.ID, nextHash, newJellyfinID); err != nil {
+	if err := s.setUserPassword(ctx, user.ID, input.NewPassword); err != nil {
 		s.fail(w, err)
 		return
 	}

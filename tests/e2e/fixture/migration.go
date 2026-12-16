@@ -27,10 +27,9 @@ type jellyfinPolicy struct {
 }
 
 type jellyfinUser struct {
-	ID       string         `json:"Id"`
-	Name     string         `json:"Name"`
-	Policy   jellyfinPolicy `json:"Policy"`
-	password string
+	ID     string         `json:"Id"`
+	Name   string         `json:"Name"`
+	Policy jellyfinPolicy `json:"Policy"`
 }
 
 type jellyfinStore struct {
@@ -42,10 +41,9 @@ type jellyfinStore struct {
 func newJellyfinStore() *jellyfinStore {
 	s := &jellyfinStore{
 		users: []jellyfinUser{{
-			ID:       "a1000000000000000000000000000001",
-			Name:     "Alice",
-			password: "jf-alice",
-			Policy:   jellyfinPolicy{AuthenticationProviderId: defaultJellyfinProvider},
+			ID:     "a1000000000000000000000000000001",
+			Name:   "Alice",
+			Policy: jellyfinPolicy{AuthenticationProviderId: defaultJellyfinProvider},
 		}},
 		next: 2,
 	}
@@ -64,14 +62,8 @@ func (s *jellyfinStore) persistLocked() {
 	}
 }
 
-func (s *jellyfinStore) indexLocked(id string) int {
-	return slices.IndexFunc(s.users, func(u jellyfinUser) bool { return u.ID == id })
-}
-
-func (s *jellyfinStore) nameTakenLocked(name, excludeID string) bool {
-	return slices.ContainsFunc(s.users, func(u jellyfinUser) bool {
-		return u.ID != excludeID && strings.EqualFold(u.Name, name)
-	})
+func (s *jellyfinStore) nameTakenLocked(name string) bool {
+	return slices.ContainsFunc(s.users, func(u jellyfinUser) bool { return strings.EqualFold(u.Name, name) })
 }
 
 func jellyfinAuthorized(r *http.Request) bool {
@@ -179,16 +171,6 @@ func (f *fixture) registerMigrationRoutes(mux *http.ServeMux) {
 		jf.mu.Unlock()
 		writeJSON(w, http.StatusOK, users)
 	}))
-	mux.HandleFunc("GET /jellyfin/Users/{id}", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
-		jf.mu.Lock()
-		defer jf.mu.Unlock()
-		i := jf.indexLocked(r.PathValue("id"))
-		if i < 0 {
-			http.NotFound(w, r)
-			return
-		}
-		writeJSON(w, http.StatusOK, jf.users[i])
-	}))
 	mux.HandleFunc("POST /jellyfin/Users/New", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Name, Password string }
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -198,119 +180,19 @@ func (f *fixture) registerMigrationRoutes(mux *http.ServeMux) {
 		body.Name = strings.TrimSpace(body.Name)
 		jf.mu.Lock()
 		defer jf.mu.Unlock()
-		if body.Name == "" || jf.nameTakenLocked(body.Name, "") {
+		if body.Name == "" || jf.nameTakenLocked(body.Name) {
 			http.Error(w, "invalid or duplicate name", http.StatusBadRequest)
 			return
 		}
 		user := jellyfinUser{
-			ID:       fmt.Sprintf("a1%030d", jf.next),
-			Name:     body.Name,
-			password: body.Password,
-			Policy:   jellyfinPolicy{AuthenticationProviderId: defaultJellyfinProvider},
+			ID:     fmt.Sprintf("a1%030d", jf.next),
+			Name:   body.Name,
+			Policy: jellyfinPolicy{AuthenticationProviderId: defaultJellyfinProvider},
 		}
 		jf.next++
 		jf.users = append(jf.users, user)
 		jf.persistLocked()
 		writeJSON(w, http.StatusOK, user)
-	}))
-	mux.HandleFunc("POST /jellyfin/Users/AuthenticateByName", func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Username, Pw string }
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
-			return
-		}
-		jf.mu.Lock()
-		defer jf.mu.Unlock()
-		i := slices.IndexFunc(jf.users, func(u jellyfinUser) bool { return strings.EqualFold(u.Name, body.Username) })
-		if i < 0 || jf.users[i].password != body.Pw {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if jf.users[i].Policy.IsDisabled {
-			http.Error(w, "disabled", http.StatusForbidden)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"User": jf.users[i], "AccessToken": "jf-token-" + jf.users[i].ID, "ServerId": jellyfinServerID,
-		})
-	})
-	mux.HandleFunc("POST /jellyfin/Sessions/Logout", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("DELETE /jellyfin/Users/{id}", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
-		jf.mu.Lock()
-		defer jf.mu.Unlock()
-		i := jf.indexLocked(r.PathValue("id"))
-		if i < 0 {
-			http.NotFound(w, r)
-			return
-		}
-		jf.users = slices.Delete(jf.users, i, i+1)
-		jf.persistLocked()
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	mux.HandleFunc("POST /jellyfin/Users/{id}/Policy", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
-		var policy jellyfinPolicy
-		if err := json.NewDecoder(r.Body).Decode(&policy); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
-			return
-		}
-		jf.mu.Lock()
-		defer jf.mu.Unlock()
-		i := jf.indexLocked(r.PathValue("id"))
-		if i < 0 {
-			http.NotFound(w, r)
-			return
-		}
-		jf.users[i].Policy = policy
-		jf.persistLocked()
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	mux.HandleFunc("POST /jellyfin/Users/Password", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			NewPw         string
-			ResetPassword bool
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
-			return
-		}
-		jf.mu.Lock()
-		defer jf.mu.Unlock()
-		i := jf.indexLocked(r.URL.Query().Get("userId"))
-		if i < 0 {
-			http.NotFound(w, r)
-			return
-		}
-		if body.ResetPassword {
-			jf.users[i].password = ""
-		} else {
-			jf.users[i].password = body.NewPw
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	mux.HandleFunc("POST /jellyfin/Users", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Name string }
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
-			return
-		}
-		body.Name = strings.TrimSpace(body.Name)
-		jf.mu.Lock()
-		defer jf.mu.Unlock()
-		id := r.URL.Query().Get("userId")
-		i := jf.indexLocked(id)
-		if i < 0 {
-			http.NotFound(w, r)
-			return
-		}
-		if body.Name == "" || jf.nameTakenLocked(body.Name, id) {
-			http.Error(w, "invalid or duplicate name", http.StatusBadRequest)
-			return
-		}
-		jf.users[i].Name = body.Name
-		jf.persistLocked()
-		w.WriteHeader(http.StatusNoContent)
 	}))
 }
 

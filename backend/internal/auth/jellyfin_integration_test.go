@@ -43,6 +43,9 @@ type fakeJellyfin struct {
 	onCreateUser func(name string)
 	// resetPasswordSawTrue records if any Password call sent ResetPassword: true.
 	resetPasswordSawTrue bool
+	// infoStatus and authStatus let tests inject HTTP errors on /System/Info and /Users/AuthenticateByName.
+	infoStatus int
+	authStatus int
 	// approving, when set, is signalled as Quick Connect approval starts, which then waits for release.
 	approving, release chan struct{}
 	// logoutGate, when set, holds every logout until it closes; logoutDown then fails it.
@@ -222,6 +225,10 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 	mux.HandleFunc("GET /System/Info", func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
+		if fake.infoStatus != 0 {
+			w.WriteHeader(fake.infoStatus)
+			return
+		}
 		if headerToken(r) != fake.key {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -297,6 +304,10 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		}
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
+		if fake.authStatus != 0 {
+			w.WriteHeader(fake.authStatus)
+			return
+		}
 		for _, user := range fake.users {
 			if !strings.EqualFold(user["Name"].(string), input.Username) {
 				continue
@@ -754,13 +765,38 @@ func TestUnifiedSignInJITProvisioningAndBreakGlass(t *testing.T) {
 		t.Fatalf("new Jellyfin password for admin: %d %s", fresh.Code, fresh.Body.String())
 	}
 
-	// Unlinked local name collision: Jellyfin password returns 409 asking admin to link; local password still signs in without lockout.
+	// Unlinked local name collision: different Jellyfin password returns 409; local password (even when identical to Jellyfin's) still signs in without linking.
 	if rec := e.login(t, "dave", "jf-dave"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "link") {
 		t.Fatalf("unlinked local name must not be taken over: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := e.login(t, "dave", "dave-lantern-42"); rec.Code != http.StatusOK {
 		t.Fatalf("unlinked colliding local user must not be locked out: %d %s", rec.Code, rec.Body.String())
 	}
+	fake.mu.Lock()
+	fake.passwords[daveJellyfinID] = "dave-lantern-42"
+	fake.mu.Unlock()
+	if rec := e.login(t, "dave", "dave-lantern-42"); rec.Code != http.StatusOK || decode[auth.User](t, rec).JellyfinID != "" {
+		t.Fatalf("unlinked local user with same name and password must sign in locally without auto-linking: %d %s", rec.Code, rec.Body.String())
+	}
+	// Self password change on an unlinked colliding user must fail loudly instead of succeeding locally.
+	daveSession := credentials{cookie: sessionCookie(t, e.login(t, "dave", "dave-lantern-42"))}
+	if rec := e.do(t, http.MethodPut, "/api/v1/auth/password", map[string]string{
+		"currentPassword": "dave-lantern-42",
+		"newPassword":     "dave-updated-99",
+	}, daveSession); rec.Code != http.StatusConflict {
+		t.Fatalf("self password change with Jellyfin provisioning conflict must return 409: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Non-5xx HTTP errors from a reachable Jellyfin server (e.g. 429) must NOT fall back to the cached admin hash.
+	fake.mu.Lock()
+	fake.authStatus = http.StatusTooManyRequests
+	fake.mu.Unlock()
+	if rec := e.login(t, "admin", "new-jf-admin-pass"); rec.Code != http.StatusBadGateway {
+		t.Fatalf("reachable Jellyfin 429 must not use admin offline fallback: %d %s", rec.Code, rec.Body.String())
+	}
+	fake.mu.Lock()
+	fake.authStatus = 0
+	fake.mu.Unlock()
 
 	// Disabling Alice ends her Jellyfin token and blocks login.
 	if recorder := e.do(t, http.MethodPut, "/api/v1/users/"+user.ID, map[string]bool{"active": false}, admin); recorder.Code != http.StatusOK {
@@ -913,6 +949,17 @@ func TestBidirectionalUserLifecycleWithJellyfin(t *testing.T) {
 		t.Fatal("failed local insert must compensate by deleting the created Jellyfin user")
 	}
 
+	// Resetting a disabled, unlinked local account's password provisions it as disabled in Jellyfin.
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES ('disabled-local', 'iris', 'iris', 'old-hash', false)`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do(t, http.MethodPut, "/api/v1/users/disabled-local/password", map[string]string{"password": "iris-reset-42"}, admin); rec.Code != http.StatusNoContent {
+		t.Fatalf("reset disabled unlinked password: %d %s", rec.Code, rec.Body.String())
+	}
+	if irisJF := fake.userByName("iris"); irisJF == nil || irisJF["Policy"].(map[string]any)["IsDisabled"] != true {
+		t.Fatalf("resetting disabled unlinked user must create disabled Jellyfin account: %+v", irisJF)
+	}
+
 	// Unreachable Jellyfin fails createUser with 502 and leaves no unlinked local user behind.
 	fake.Close()
 	if rec := e.do(t, http.MethodPost, "/api/v1/users", map[string]any{"name": "henry", "password": "henry-lantern-42", "roles": []string{"viewer"}}, admin); rec.Code != http.StatusBadGateway {
@@ -959,8 +1006,20 @@ func TestJellyfinServerSwitchClearsBindingsAndRetiresTokens(t *testing.T) {
 		t.Fatalf("alice must be linked with a live token on first server: %+v", aliceBefore)
 	}
 
-	// Switch to a different Jellyfin server (new ServerId) and sync.
+	// If /System/Info fails on the new server, sync must abort before touching existing bindings.
+	second.mu.Lock()
+	second.infoStatus = http.StatusServiceUnavailable
+	second.mu.Unlock()
 	current.Store(second)
+	failedInfo := e.syncJellyfin(t, admin)
+	if failedInfo.Error == "" || e.usersByName(t, admin)["Alice"].JellyfinID != aliceBefore.JellyfinID || !e.usersByName(t, admin)["Alice"].Active {
+		t.Fatalf("failed /System/Info must abort sync without touching bindings: status=%+v user=%+v", failedInfo, e.usersByName(t, admin)["Alice"])
+	}
+	second.mu.Lock()
+	second.infoStatus = 0
+	second.mu.Unlock()
+
+	// Switch to a different Jellyfin server (new ServerId) and sync.
 	status := e.syncJellyfin(t, admin)
 	users := e.usersByName(t, admin)
 	if users["Alice"].JellyfinID != "" {
