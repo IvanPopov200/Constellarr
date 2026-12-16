@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
@@ -276,6 +278,24 @@ func TestMusicTailoredRecommendsVerifiedAlbumsAndExcludesOwned(t *testing.T) {
 	}
 }
 
+func expectRecommendationChange(t *testing.T, client *events.Client) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case event := <-client.Events:
+			if event.Topic == events.Recommendations {
+				if event.Data != (events.Item{ID: testUserA}) {
+					t.Fatalf("wrong recommendation owner: %+v", event.Data)
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatal("refresh did not signal completion")
+		}
+	}
+}
+
 func TestFailedAutomaticRefreshBacksOffButAllowsManualRetry(t *testing.T) {
 	stub := newStubMusic()
 	stub.catalogArtists = []string{"Example Artist"}
@@ -285,15 +305,44 @@ func TestFailedAutomaticRefreshBacksOffButAllowsManualRetry(t *testing.T) {
 	fixture.set("", http.StatusServiceUnavailable)
 	const path = "/api/v1/music/recommendations"
 	opts := callOptions{user: testUserA, perms: librarianRights}
+	changes := events.Subscribe()
+	defer changes.Close()
 	for _, want := range []bool{true, false} {
 		status, raw := env.call(t, http.MethodGet, path, "", opts)
 		if status != http.StatusOK || decode[discovery.TailoredView](t, raw).Refreshing != want {
 			t.Fatalf("expected refreshing=%t, got %d %s", want, status, raw)
 		}
-		env.service.Close()
+		if want {
+			expectRecommendationChange(t, changes)
+		}
 	}
 	fixture.set(`{"candidates":[{"title":"Test Album","artist":"Example Artist","mediaType":"music","year":2024}]}`, 0)
 	if status, raw := env.call(t, http.MethodPost, path+"/refresh", "{}", opts); status != http.StatusOK {
 		t.Fatalf("manual retry: %d %s", status, raw)
+	}
+	expectRecommendationChange(t, changes)
+}
+
+func TestBackgroundRefreshSignalsReadyPicks(t *testing.T) {
+	stub := newStubMusic()
+	stub.catalogArtists = []string{"Example Artist"}
+	env := newEnvironment(t, envOptions{withActor: true, music: stub})
+	fixture := newAIFixture(t, `{"candidates":[{"title":"Test Album","artist":"Example Artist","mediaType":"music","year":2024}]}`)
+	configureAI(t, env, fixture, "synthetic-ai-secret")
+	changes := events.Subscribe()
+	defer changes.Close()
+	load := func() discovery.TailoredView {
+		status, raw := env.call(t, http.MethodGet, "/api/v1/music/recommendations", "", callOptions{user: testUserA, perms: librarianRights})
+		if status != http.StatusOK {
+			t.Fatalf("music recommendations: %d %s", status, raw)
+		}
+		return decode[discovery.TailoredView](t, raw)
+	}
+	if !load().Refreshing {
+		t.Fatal("expected a background refresh")
+	}
+	expectRecommendationChange(t, changes)
+	if view := load(); view.Refreshing || view.Recommendation == nil {
+		t.Fatalf("refresh had not settled when the event arrived: %+v", view)
 	}
 }

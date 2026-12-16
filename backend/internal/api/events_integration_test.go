@@ -194,7 +194,9 @@ func TestEventStreamFiltersTopicsAndClosesOnRevocation(t *testing.T) {
 	events.PublishUpdate(events.Update{Stage: "downloading", TargetVersion: "v0.2.0"})
 	events.Publish(events.Movies, "shown-movie")
 	next(t, admin, about(events.Downloads, "hidden-job"))
-	next(t, admin, func(event streamEvent) bool { return event.topic == events.Updates && event.data["stage"] == "downloading" })
+	next(t, admin, func(event streamEvent) bool {
+		return event.topic == events.Updates && event.data["stage"] == "downloading"
+	})
 	next(t, admin, about(events.Movies, "shown-movie"))
 	if event := next(t, limited, func(streamEvent) bool { return true }); event.topic != events.Movies || event.data["id"] != "shown-movie" {
 		t.Fatalf("a library-only token received %s %v first", event.topic, event.data)
@@ -237,6 +239,46 @@ func signedOut(t *testing.T, received <-chan streamEvent) {
 }
 
 // Role changes reach an open stream as account events, and disabling the account ends it with signed-out.
+func TestRecommendationEventsReachOnlyTheOwningViewer(t *testing.T) {
+	env := newEventEnv(t)
+	var owner struct{ ID string }
+	response := env.call(t, http.MethodGet, "/api/v1/auth/me", "", nil)
+	if err := json.NewDecoder(response.Body).Decode(&owner); err != nil || owner.ID == "" {
+		t.Fatal("could not read the signed-in user")
+	}
+	response = env.call(t, http.MethodPost, "/api/v1/users", `{"name":"viewer","password":"viewer lantern 42","roles":["viewer"]}`, nil)
+	if response.StatusCode != http.StatusCreated {
+		t.Fatalf("create viewer = %d", response.StatusCode)
+	}
+	withToken := func(response *http.Response) <-chan streamEvent {
+		t.Helper()
+		var result struct{ Token string }
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil || result.Token == "" {
+			t.Fatalf("could not sign in: %d", response.StatusCode)
+		}
+		return env.stream(t, http.Header{"Authorization": {"Bearer " + result.Token}})
+	}
+	browser := env.stream(t, nil)
+	phone := withToken(env.call(t, http.MethodPost, "/api/v1/auth/devices", `{"name":"admin","password":"correct horse battery","device":"Phone"}`, http.Header{}))
+	other := withToken(env.call(t, http.MethodPost, "/api/v1/auth/devices", `{"name":"viewer","password":"viewer lantern 42","device":"Tablet"}`, http.Header{}))
+	limited := withToken(env.call(t, http.MethodPost, "/api/v1/auth/tokens", `{"name":"limited","permissions":["downloads.read"]}`, nil))
+
+	events.Publish(events.Recommendations, "")
+	events.Publish(events.Recommendations, owner.ID)
+	events.Publish(events.Downloads, "after-refresh")
+	for name, stream := range map[string]<-chan streamEvent{"browser": browser, "phone": phone, "other": other, "limited": limited} {
+		first := func() streamEvent { return next(t, stream, func(streamEvent) bool { return true }) }
+		if name == "browser" || name == "phone" {
+			if event := first(); event.topic != events.Recommendations || event.data == nil || len(event.data) != 0 {
+				t.Fatalf("%s wanted one private refresh hint, got %+v", name, event)
+			}
+		}
+		if event := first(); !about(events.Downloads, "after-refresh")(event) {
+			t.Fatalf("unexpected event for %s: %+v", name, event)
+		}
+	}
+}
+
 func TestEventStreamReportsAccountChanges(t *testing.T) {
 	env := newEventEnv(t)
 	*api.Recheck = 50 * time.Millisecond

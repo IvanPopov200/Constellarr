@@ -70,6 +70,13 @@ func registerEvents(mux *http.ServeMux, authenticate func(*http.Request) (auth.P
 				ok = write("event: %s\ndata: {}\n\n", events.Resync)
 			case event := <-client.Events:
 				if permission, known := auth.EventPermissions[event.Topic]; known && principal.Can(permission) {
+					if event.Topic == events.Recommendations {
+						owner, ok := event.Data.(events.Item)
+						if !ok || owner.ID == "" || owner.ID != principal.UserID {
+							continue
+						}
+						event.Data = events.Item{}
+					}
 					data, _ := json.Marshal(event.Data)
 					ok = write("event: %s\ndata: %s\n\n", event.Topic, data)
 				}

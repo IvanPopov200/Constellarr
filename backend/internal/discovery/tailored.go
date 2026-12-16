@@ -81,7 +81,6 @@ func (s *Service) refreshTailored(actor, scope string, needed bool, generate fun
 		s.tailoredMu.Unlock()
 		if err != nil {
 			logger.Warn("background recommendations failed", "scope", scope, "error", err)
-			return
 		}
 		events.Publish(events.Recommendations, actor)
 	})
