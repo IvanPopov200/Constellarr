@@ -49,13 +49,13 @@ func clientError(status int, message string, cause error) error {
 
 // User permissions are the union of the grants of its roles.
 type User struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Active      bool       `json:"active"`
-	Roles       []string   `json:"roles"`
-	Permissions []string   `json:"permissions"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	LastLoginAt *time.Time `json:"lastLoginAt"`
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Active          bool       `json:"active"`
+	Roles           []string   `json:"roles"`
+	Permissions     []string   `json:"permissions"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	LastLoginAt     *time.Time `json:"lastLoginAt"`
 	JellyfinID      string     `json:"jellyfinId"`
 	JellyfinRemoved bool       `json:"jellyfinRemoved"`
 	HasPassword     bool       `json:"hasPassword"`
@@ -404,39 +404,35 @@ func (s *Service) createUser(ctx context.Context, name, password string, active 
 			return User{}, err
 		}
 		jellyfinID = &createdID
-	}
-	compensate := func() {
-		if jellyfinID != nil {
-			_ = server.deleteUser(context.WithoutCancel(ctx), *jellyfinID)
-		}
+		defer func() {
+			if jellyfinID != nil {
+				s.removeUnlinkedJellyfinUser(ctx, server, createdID)
+			}
+		}()
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		compensate()
 		return User{}, dbFailure("create user", err)
 	}
 	defer tx.Rollback(ctx)
 	if err := ensureRoles(ctx, tx, roleIDs); err != nil {
-		compensate()
 		return User{}, err
 	}
 	id := rand.Text()
 	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active, jellyfin_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
 		id, name, strings.ToLower(name), hash, active, jellyfinID); err != nil {
-		compensate()
 		if db.IsUnique(err) {
 			return User{}, clientError(409, "a user with that name already exists", ErrConflict)
 		}
 		return User{}, dbFailure("create user", err)
 	}
 	if err := replaceUserRoles(ctx, tx, id, roleIDs); err != nil {
-		compensate()
 		return User{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		compensate()
 		return User{}, dbFailure("create user", err)
 	}
+	jellyfinID = nil
 	return s.userByID(ctx, s.pool, id)
 }
 
@@ -646,21 +642,27 @@ func (s *Service) updateUserPassword(ctx context.Context, id, password string, e
 		hash, err = hashPassword(password)
 		if err != nil {
 			if newJellyfinID != "" {
-				_ = server.deleteUser(context.WithoutCancel(ctx), newJellyfinID)
+				s.removeUnlinkedJellyfinUser(ctx, server, newJellyfinID)
 			}
 			return err
 		}
 	}
 	if err := s.savePasswordHash(ctx, id, hash, newJellyfinID, expectedJellyfinID); err != nil {
 		if newJellyfinID != "" {
-			var adopted bool
-			if qerr := s.pool.QueryRow(context.WithoutCancel(ctx), `SELECT EXISTS (SELECT 1 FROM auth_users WHERE jellyfin_id = ?1)`, newJellyfinID).Scan(&adopted); qerr == nil && !adopted {
-				_ = server.deleteUser(context.WithoutCancel(ctx), newJellyfinID)
-			}
+			s.removeUnlinkedJellyfinUser(ctx, server, newJellyfinID)
 		}
 		return err
 	}
 	return nil
+}
+
+// A sync may have adopted the new account before the local write failed.
+func (s *Service) removeUnlinkedJellyfinUser(ctx context.Context, server jellyfin, id string) {
+	ctx = context.WithoutCancel(ctx)
+	var linked bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_users WHERE jellyfin_id = ?1)`, id).Scan(&linked); err == nil && !linked {
+		_ = server.deleteUser(ctx, id)
+	}
 }
 
 func provisionJellyfinUser(ctx context.Context, server jellyfin, name, password string, active bool, conflictMsg string) (string, error) {

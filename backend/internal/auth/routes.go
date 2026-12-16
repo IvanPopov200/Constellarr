@@ -57,7 +57,6 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	// The first administrator is always a local account, so Jellyfin sign-in waits for setup.
 	_, jellyfin := s.jellyfin(r.Context())
 	response := struct {
 		SetupRequired bool  `json:"setupRequired"`
@@ -220,6 +219,12 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": jfName, "Pw": input.CurrentPassword}, &result)
 		defer server.logout(ctx, result.AccessToken)
 		switch {
+		case err == nil && result.User.ID != user.JellyfinID:
+			writeError(w, http.StatusConflict, "the Jellyfin account changed during sign-in; try again")
+			return
+		case err == nil && result.User.Policy.IsDisabled:
+			forbid(w, "jellyfin_user_disabled", "this Jellyfin account is disabled", "")
+			return
 		case err == nil:
 		case errors.Is(err, errJellyfinRejected):
 			s.limiter.fail(limitName, limitIP)

@@ -13,6 +13,8 @@ import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page'
 import { cn } from 'cn'
 import { errorMessage } from '@/lib/api'
+import { accessPermissions } from '@/lib/auth-api'
+import { useAuth } from '@/lib/auth-context'
 import { migrationPorts, sharedAddress } from '@/lib/migration-address'
 import { saveOnboarding } from '@/lib/onboarding'
 import { migrationAppCredentials, migrationAppLabels, migrationApps, type MigrationApp } from '@/lib/migration-api'
@@ -27,7 +29,7 @@ const appDetails: Record<MigrationApp, string> = {
   sabnzbd: 'News server accounts',
   nzbget: 'News server accounts',
   transmission: 'Torrents, speed limits and seeding rules',
-  jellyfin: 'Library locations, used to suggest folders',
+  jellyfin: 'Library locations and linked user accounts',
 }
 
 const stepViews = { preview: MigrationPreview, mappings: MigrationReview, apply: MigrationImport, verify: MigrationVerify, finish: MigrationFinish }
@@ -200,6 +202,8 @@ function ConnectStep({ onboarding }: { onboarding?: boolean }) {
 }
 
 function SourceRow({ app }: { app: MigrationApp }) {
+  const { can } = useAuth()
+  const restricted = app === 'jellyfin' && !can(accessPermissions.usersManage)
   const wizard = useWizard()
   const draft = wizard.drafts[app]
   const test = wizard.tests[app]
@@ -211,10 +215,10 @@ function SourceRow({ app }: { app: MigrationApp }) {
   return (
     <li className={cn('px-4 transition-colors duration-200', draft.enabled ? 'bg-foreground/[0.02] py-4' : 'py-3')}>
       <div className="flex min-h-8 items-center gap-3">
-        <CheckboxInput id={`${id}-enabled`} checked={draft.enabled} onChange={(event) => changeDraft(app, { enabled: event.target.checked })} aria-describedby={`${id}-brings`} />
+        <CheckboxInput id={`${id}-enabled`} disabled={restricted && !draft.enabled} checked={draft.enabled} onChange={(event) => changeDraft(app, { enabled: event.target.checked })} aria-describedby={`${id}-brings`} />
         <label htmlFor={`${id}-enabled`} className="min-w-0 flex-1 cursor-pointer">
           <span className="block text-[13.5px] font-medium">{migrationAppLabels[app]}</span>
-          <span id={`${id}-brings`} className="block truncate text-[12.5px] text-muted-foreground">{appDetails[app]}</span>
+          <span id={`${id}-brings`} className="block text-[12.5px] text-muted-foreground">{restricted ? 'Requires account management access.' : appDetails[app]}</span>
         </label>
         {draft.enabled && test && (
           <span role="status" className="shrink-0 text-xs">

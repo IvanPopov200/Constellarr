@@ -859,6 +859,21 @@ func TestBidirectionalUserLifecycleWithJellyfin(t *testing.T) {
 	}
 	fionaSession := credentials{cookie: sessionCookie(t, fionaLogin)}
 
+	// A name can be reassigned between looking up the linked user and authenticating.
+	fake.edit(func(users []map[string]any) []map[string]any {
+		fake.userByID(fiona.JellyfinID)["Name"] = "Alice"
+		return users
+	})
+	if rec := e.do(t, http.MethodPut, "/api/v1/auth/password", map[string]string{
+		"currentPassword": "jf-alice", "newPassword": "fiona-harbor-99",
+	}, fionaSession); rec.Code != http.StatusConflict {
+		t.Fatalf("password change with a different Jellyfin identity: %d", rec.Code)
+	}
+	fake.edit(func(users []map[string]any) []map[string]any {
+		fake.userByID(fiona.JellyfinID)["Name"] = "fiona"
+		return users
+	})
+
 	// Self password change updates Jellyfin (with ResetPassword=false) and signs out old session.
 	if rec := e.do(t, http.MethodPut, "/api/v1/auth/password", map[string]string{
 		"currentPassword": "wrong-password",
@@ -965,6 +980,17 @@ func TestBidirectionalUserLifecycleWithJellyfin(t *testing.T) {
 	fake.onCreateUser = nil
 	if fake.userByName("gwen") != nil {
 		t.Fatal("failed local insert must compensate by deleting the created Jellyfin user")
+	}
+	fake.onCreateUser = func(name, id string) {
+		_, _ = e.pool.Exec(t.Context(), `INSERT INTO auth_users (id, name, name_key, password_hash, active, jellyfin_id)
+			VALUES ('synced-user', ?1, ?1, '', true, ?2)`, name, id)
+	}
+	if rec := e.do(t, http.MethodPost, "/api/v1/users", map[string]any{"name": "robin", "password": "robin-lantern-42", "roles": []string{"viewer"}}, admin); rec.Code != http.StatusConflict {
+		t.Fatalf("create during sync: %d", rec.Code)
+	}
+	fake.onCreateUser = nil
+	if fake.userByName("robin") == nil {
+		t.Fatal("failed insert deleted a Jellyfin user already adopted by sync")
 	}
 
 	// Resetting a disabled, unlinked local account's password provisions it as disabled in Jellyfin.
@@ -1078,7 +1104,7 @@ func TestJellyfinServerSwitchClearsBindingsAndRetiresTokens(t *testing.T) {
 	}
 	second.passwords = map[string]string{
 		"new-alice-id-000000000000000001": "jf-alice-2",
-		"new-zoe-id-00000000000000000002":   "jf-zoe",
+		"new-zoe-id-00000000000000000002": "jf-zoe",
 	}
 	second.mu.Unlock()
 
@@ -1093,6 +1119,8 @@ func TestJellyfinServerSwitchClearsBindingsAndRetiresTokens(t *testing.T) {
 		t.Fatalf("alice login: %d %s", rec.Code, rec.Body.String())
 	}
 	aliceBefore := e.usersByName(t, admin)["Alice"]
+	aliceSession := e.createSessionForTest(t, aliceBefore.ID)
+	alicePhone := e.newDeviceToken(t, aliceBefore.ID, "phone")
 	if aliceBefore.JellyfinID == "" || !first.live(aliceBefore.JellyfinID) {
 		t.Fatalf("alice must be linked with a live token on first server: %+v", aliceBefore)
 	}
@@ -1105,6 +1133,9 @@ func TestJellyfinServerSwitchClearsBindingsAndRetiresTokens(t *testing.T) {
 	failedInfo := e.syncJellyfin(t, admin)
 	if failedInfo.Error == "" || e.usersByName(t, admin)["Alice"].JellyfinID != aliceBefore.JellyfinID || !e.usersByName(t, admin)["Alice"].Active {
 		t.Fatalf("failed /System/Info must abort sync without touching bindings: status=%+v user=%+v", failedInfo, e.usersByName(t, admin)["Alice"])
+	}
+	if rec := e.login(t, "Zoe", "jf-zoe"); rec.Code != http.StatusConflict {
+		t.Fatalf("sign-in before server verification: %d", rec.Code)
 	}
 	second.mu.Lock()
 	second.infoStatus = 0
@@ -1124,6 +1155,11 @@ func TestJellyfinServerSwitchClearsBindingsAndRetiresTokens(t *testing.T) {
 	}
 	if !first.ended(aliceBefore.JellyfinID) {
 		t.Fatal("server switch must retire and revoke tokens from the old server")
+	}
+	for _, credential := range []credentials{aliceSession, alicePhone} {
+		if rec := e.do(t, http.MethodGet, "/api/v1/auth/me", nil, credential); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("old Jellyfin credentials still accepted after switching servers: %d", rec.Code)
+		}
 	}
 }
 
@@ -1168,6 +1204,20 @@ func TestJellyfinFirstRunSetup(t *testing.T) {
 	if badKey.Code != http.StatusBadRequest {
 		t.Fatalf("bad API key setup must return 400: %d %s", badKey.Code, badKey.Body.String())
 	}
+
+	fake.mu.Lock()
+	serverID := fake.serverID
+	fake.serverID = ""
+	fake.mu.Unlock()
+	missingID := e.do(t, http.MethodPost, "/api/v1/auth/setup/jellyfin", map[string]string{
+		"url": fake.URL, "apiKey": jellyfinKey, "name": "Bob", "password": "jf-bob",
+	}, credentials{})
+	if missingID.Code != http.StatusBadGateway || savedURL != "" {
+		t.Fatalf("setup without a Jellyfin server ID: %d", missingID.Code)
+	}
+	fake.mu.Lock()
+	fake.serverID = serverID
+	fake.mu.Unlock()
 
 	// Jellyfin administrator (Bob) completes setup, saves config, imports other users, and caches break-glass hash.
 	ok := e.do(t, http.MethodPost, "/api/v1/auth/setup/jellyfin", map[string]string{

@@ -201,6 +201,9 @@ func (j jellyfin) systemInfo(ctx context.Context) (string, error) {
 	if err := j.call(ctx, http.MethodGet, "/System/Info", j.key, nil, &info); err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(info.ID) == "" {
+		return "", errors.New("Jellyfin did not report a server ID")
+	}
 	return strings.TrimSpace(info.ID), nil
 }
 
@@ -353,9 +356,6 @@ func (s *Service) SyncJellyfin(ctx context.Context) error {
 	}
 	serverID, err := server.systemInfo(ctx)
 	var users []jellyfinUser
-	if err == nil && serverID == "" {
-		err = errors.New("Jellyfin did not report a server ID")
-	}
 	if err == nil {
 		users, err = server.users(ctx)
 	}
@@ -404,18 +404,23 @@ func (s *Service) applyJellyfinUsers(ctx context.Context, serverID string, users
 	if err := tx.QueryRow(ctx, `SELECT server_id FROM auth_jellyfin`).Scan(&storedServerID); err != nil {
 		return nil, nil, dbFailure("sync Jellyfin users", err)
 	}
-	if storedServerID != "" && serverID != "" && storedServerID != serverID {
-		// A different Jellyfin server invalidates previous user IDs and playback tokens.
+	if storedServerID != "" && storedServerID != serverID {
+		// Accounts that relied entirely on the old server must authenticate again.
+		const previousUsers = `SELECT id FROM auth_users WHERE jellyfin_id IS NOT NULL AND password_hash = ''`
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id IN (`+previousUsers+`)`); err != nil {
+			return nil, nil, dbFailure("revoke Jellyfin sessions", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_tokens WHERE user_id IN (`+previousUsers+`)`); err != nil {
+			return nil, nil, dbFailure("revoke Jellyfin credentials", err)
+		}
 		if _, err := tx.Exec(ctx, `UPDATE auth_users SET jellyfin_id = NULL, jellyfin_disabled = false, jellyfin_removed = false`); err != nil {
 			return nil, nil, dbFailure("reset Jellyfin bindings", err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE auth_jellyfin_tokens SET user_id = NULL`); err != nil {
 			return nil, nil, dbFailure("retire Jellyfin tokens", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE auth_jellyfin SET server_id = ?1`, serverID); err != nil {
-			return nil, nil, dbFailure("save Jellyfin server", err)
-		}
-	} else if storedServerID == "" && serverID != "" {
+	}
+	if storedServerID != serverID {
 		if _, err := tx.Exec(ctx, `UPDATE auth_jellyfin SET server_id = ?1`, serverID); err != nil {
 			return nil, nil, dbFailure("save Jellyfin server", err)
 		}
@@ -640,12 +645,19 @@ func (s *Service) linkJellyfin(ctx context.Context, id string) (User, error) {
 }
 
 // jellyfinAccount returns the account linked to a signed-in Jellyfin user, creating it on first sign-in.
-func (s *Service) jellyfinAccount(ctx context.Context, remote jellyfinUser) (User, error) {
+func (s *Service) jellyfinAccount(ctx context.Context, remote jellyfinUser, serverID string) (User, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return User{}, dbFailure("load Jellyfin account", err)
 	}
 	defer tx.Rollback(ctx)
+	var syncedID string
+	if err := tx.QueryRow(ctx, `SELECT server_id FROM auth_jellyfin`).Scan(&syncedID); err != nil {
+		return User{}, dbFailure("load Jellyfin server", err)
+	}
+	if syncedID != "" && serverID != syncedID {
+		return User{}, clientError(409, "sync users from the new Jellyfin server before signing in", ErrInvalid)
+	}
 	var (
 		id                                string
 		active, disabledHere, removedHere bool
@@ -737,7 +749,7 @@ func (s *Service) checkCredentials(w http.ResponseWriter, r *http.Request, name,
 	}
 	switch {
 	case err == nil:
-		user, err := s.jellyfinAccount(ctx, result.User)
+		user, err := s.jellyfinAccount(ctx, result.User, result.ServerID)
 		if errors.Is(err, ErrConflict) {
 			// An unlinked local account sharing both name and password can still sign in locally to resolve the link.
 			localUser, hash, lerr := s.accountByName(ctx, name)

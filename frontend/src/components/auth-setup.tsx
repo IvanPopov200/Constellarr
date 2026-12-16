@@ -13,7 +13,7 @@ type JellyfinErrors = { url?: string; key?: string; name?: string }
 
 function validate(name: string, password: string, confirm: string): Errors {
   return {
-    name: name.trim().length < 2 ? 'Use at least 2 characters.' : undefined,
+    name: !name.trim() ? 'Enter a name.' : undefined,
     password: password.length < 8 ? 'Use at least 8 characters.' : undefined,
     confirm: confirm !== password ? 'The passwords don’t match.' : undefined,
   }

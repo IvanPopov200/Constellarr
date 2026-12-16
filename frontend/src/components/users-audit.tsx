@@ -13,8 +13,11 @@ const loadAudit = (signal: AbortSignal) => authApi.listAudit(auditLimit, signal)
 
 const named: Record<string, string> = {
   login: 'Signed in',
+  'login.offline': 'Signed in while Jellyfin was unavailable',
   logout: 'Signed out',
   setup: 'Set up the server',
+  'setup.jellyfin': 'Set up the server with Jellyfin',
+  'users.jellyfin.settings': 'Changed the default role for Jellyfin users',
   'password.change': 'Changed their password',
   'user.password': 'Reset a password',
   'users.jellyfin.sync': 'Synced Jellyfin users',
@@ -56,7 +59,7 @@ function failure(outcome: string) {
   return status >= 400 ? `Failed · ${status}` : ''
 }
 
-const isSignIn = (entry: AuditEntry) => entry.action === 'login' || entry.action === 'logout'
+const isSignIn = (entry: AuditEntry) => entry.action === 'login' || entry.action === 'login.offline' || entry.action === 'logout'
 const isChange = (entry: AuditEntry) => !isSignIn(entry) && !(entry.action === 'POST' && inspections.has(routeParts(entry).at(-1) ?? ''))
 
 type Row = { entry: AuditEntry; text: string; failed: string; who: string; count: number }

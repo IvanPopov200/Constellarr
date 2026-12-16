@@ -25,6 +25,7 @@ type playbackSession struct {
 
 type jellyfinSignIn struct {
 	User        jellyfinUser `json:"User"`
+	ServerID    string       `json:"ServerId"`
 	AccessToken string       `json:"AccessToken"`
 }
 

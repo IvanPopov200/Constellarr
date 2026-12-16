@@ -167,7 +167,9 @@ function AccountDialog({ person, roles, self, jellyfin, onClose, onChange, onSav
                   <ConfirmDialog
                     trigger={<Button type="button" variant="outline" size="sm">Disable</Button>}
                     title={`Disable ${person.name}?`}
-                    description="They are signed out everywhere and their API tokens stop working. Enabling the account later does not restore the tokens."
+                    description={jellyfin && person.jellyfinId
+                      ? 'This also disables their Jellyfin account. They are signed out and their API tokens are revoked.'
+                      : 'They are signed out everywhere and their API tokens stop working. Enabling the account later does not restore the tokens.'}
                     confirmLabel="Disable"
                     onConfirm={() => setActive(false)}
                   />

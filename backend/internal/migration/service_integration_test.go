@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
@@ -520,6 +521,46 @@ func itemFor(t *testing.T, env *migrationEnv, planID, kind, target string) PlanI
 	}
 	t.Fatalf("no %s item for %q in plan %s", kind, target, planID)
 	return PlanItem{}
+}
+
+func TestJellyfinMigrationRequiresAccountManagement(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	view := previewPlan(t, env.handler, env)
+	access, err := auth.New(t.Context(), env.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer access.Close()
+	mux := http.NewServeMux()
+	access.Register(mux)
+	env.service.Register(mux)
+	handler := access.Middleware(mux)
+	post := func(path, body, header, value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	setup := post("auth/setup", `{"name":"admin","password":"fixture-password"}`, "", "")
+	if setup.Code != http.StatusCreated {
+		t.Fatal(setup.Body.String())
+	}
+	issued := post("auth/tokens", `{"name":"import","permissions":["migration.manage"]}`, "Cookie", setup.Result().Cookies()[0].String())
+	var token struct{ Token string }
+	if issued.Code != http.StatusCreated || json.Unmarshal(issued.Body.Bytes(), &token) != nil {
+		t.Fatalf("issue migration token: %d", issued.Code)
+	}
+	rec := post("migration/plans/"+view.ID+"/apply", "{}", "Authorization", "Bearer "+token.Token)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), auth.PermUsersManage) {
+		t.Fatalf("apply with migration permission alone: %d %s", rec.Code, rec.Body.String())
+	}
+	if cfg, err := env.movies.Store.Config(t.Context()); err != nil || cfg.JellyfinURL != "" {
+		t.Fatalf("unauthorized import changed the connection: %v", err)
+	}
 }
 
 func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
