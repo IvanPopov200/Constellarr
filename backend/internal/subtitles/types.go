@@ -289,7 +289,7 @@ type SearchOutcome struct {
 	Warnings []string `json:"warnings"`
 }
 
-// SyncRequest describes an offset, frame-rate, audio, or reference synchronization.
+// SyncRequest describes a subtitle timing job. Advanced mode always stages a preview.
 type SyncRequest struct {
 	Path          string  `json:"path"`
 	Mode          string  `json:"mode"`

@@ -83,6 +83,7 @@ type SyncOptions struct {
 	HelperPath      string
 	FFmpegPath      string
 	RootPath        string
+	progress        func(int, string)
 }
 
 // helperArgs builds the fixed ffsubsync command line; no shell is ever involved.
@@ -104,7 +105,7 @@ func helperArgs(opts SyncOptions) []string {
 		args = append(args, "--max-framerate-deviation", strconv.FormatFloat(opts.MaxFramerateDev, 'f', 3, 64))
 	}
 	if opts.NoFixFramerate {
-		args = append(args, "--no-fix-framerate")
+		args = append(args, "--no-fix-framerate", "--skip-infer-framerate-ratio")
 	}
 	if opts.GoldenSection {
 		args = append(args, "--gss")
@@ -216,8 +217,10 @@ func RunSync(ctx context.Context, opts SyncOptions) (SyncResult, []byte, error) 
 		return applyFPS(ctx, opts)
 	case "audio", "reference":
 		return runHelperSync(ctx, opts)
+	case "advanced":
+		return runAdvancedSync(ctx, opts)
 	default:
-		return SyncResult{}, nil, fmt.Errorf("%w: sync mode must be offset, fps, audio, or reference", ErrInvalid)
+		return SyncResult{}, nil, fmt.Errorf("%w: sync mode must be offset, fps, audio, reference, or advanced", ErrInvalid)
 	}
 }
 
@@ -246,7 +249,7 @@ func validateSyncOptions(opts SyncOptions) error {
 		if opts.FPSFrom < 1 || opts.FPSFrom > 240 || opts.FPSTo < 1 || opts.FPSTo > 240 {
 			return fmt.Errorf("%w: frame rates must be between 1 and 240", ErrInvalid)
 		}
-	case "audio", "reference":
+	case "audio", "reference", "advanced":
 		if opts.Reference == "" {
 			return fmt.Errorf("%w: a reference is required for %s synchronization", ErrInvalid, opts.Mode)
 		}
@@ -347,17 +350,9 @@ func runHelperSync(ctx context.Context, opts SyncOptions) (SyncResult, []byte, e
 
 	runOpts := opts
 	runOpts.Reference, runOpts.Output = reference, outputPath
-	logText, err := runCommand(ctx, helper, helperArgs(runOpts), opts.timeout(), opts.RootPath)
-	metrics := parseHelperLog(logText)
+	metrics, data, err := runFFSubsync(ctx, helper, runOpts)
 	if err != nil {
-		return SyncResult{}, nil, fmt.Errorf("subtitles: sync failed: %w", err)
-	}
-	if metrics.LowQuality {
-		return SyncResult{}, nil, fmt.Errorf("%w: %s", ErrLowQualitySync, metrics.Reasons)
-	}
-	data, err := readBoundedFile(ctx, outputPath)
-	if err != nil {
-		return SyncResult{}, nil, fmt.Errorf("subtitles: sync produced no usable output: %w", err)
+		return SyncResult{}, nil, err
 	}
 	input, err := readBoundedFile(ctx, opts.Input)
 	if err != nil {
@@ -378,6 +373,22 @@ func runHelperSync(ctx context.Context, opts SyncOptions) (SyncResult, []byte, e
 		Changed: !bytes.Equal(input, data),
 		Detail:  detail,
 	}, data, nil
+}
+
+func runFFSubsync(ctx context.Context, helper string, opts SyncOptions, extra ...string) (helperMetrics, []byte, error) {
+	logText, err := runCommand(ctx, helper, append(helperArgs(opts), extra...), opts.timeout(), opts.RootPath)
+	metrics := parseHelperLog(logText)
+	if err != nil {
+		return helperMetrics{}, nil, fmt.Errorf("subtitles: sync failed: %w", err)
+	}
+	if metrics.LowQuality {
+		return helperMetrics{}, nil, fmt.Errorf("%w: %s", ErrLowQualitySync, metrics.Reasons)
+	}
+	data, err := readBoundedFile(ctx, opts.Output)
+	if err != nil {
+		return helperMetrics{}, nil, fmt.Errorf("subtitles: sync produced no usable output: %w", err)
+	}
+	return metrics, data, nil
 }
 
 // resolveHelper finds ffsubsync and reports an actionable error when it is missing.
