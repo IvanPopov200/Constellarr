@@ -1020,26 +1020,20 @@ export function RecommendationsShowcase({
 
   const primaryAction: 'add' | 'request' | null = permissions.libraryWrite ? 'add' : permissions.requestsWrite ? 'request' : null
 
+  if (verified.length === 0 && gems.length === 0) return null
+
   return (
     <section aria-label="Recommended and acclaimed" className="lazy-section flex flex-col gap-7">
-      {verified.length > 0 && recommendation ? (
+      {verified.length > 0 && recommendation && (
         <div aria-label="Recommended for you" className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--hue-discover)]">
-                <SparklesIcon aria-hidden="true" className="size-3.5" />
-                Tailored by AI
-              </p>
-              <h2 className="mt-0.5 font-display text-[20px] tracking-[-0.02em] text-foreground sm:text-[24px]">
-                Recommended for you
-              </h2>
-            </div>
-            <Button asChild size="sm" variant="outline" className="rounded-full border-white/12 bg-white/[0.03] hover:bg-white/[0.08]">
-              <a href="#discover">
-                <SparklesIcon data-icon="inline-start" className="text-[var(--hue-discover)]" />
-                Generate new picks
-              </a>
-            </Button>
+          <div>
+            <p className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--hue-discover)]">
+              <SparklesIcon aria-hidden="true" className="size-3.5" />
+              Tailored by AI
+            </p>
+            <h2 className="mt-0.5 font-display text-[20px] tracking-[-0.02em] text-foreground sm:text-[24px]">
+              Recommended for you
+            </h2>
           </div>
 
           <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
@@ -1054,7 +1048,7 @@ export function RecommendationsShowcase({
                   className="group/rec relative flex gap-4 overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-br from-white/[0.05] via-card to-card p-3.5 transition-all duration-200 hover:border-white/20 hover:bg-white/[0.06]"
                 >
                   <a
-                    href={href || '#discover'}
+                    href={href || '#explore'}
                     className="relative aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-xl bg-muted ring-1 ring-white/10 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Poster src={poster} title={candidate.title} kind={candidate.mediaType} width={96} className="absolute inset-0" />
@@ -1062,7 +1056,7 @@ export function RecommendationsShowcase({
                   <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
                     <div>
                       <div className="flex items-baseline justify-between gap-2">
-                        <a href={href || '#discover'} className="truncate font-display text-[15.5px] leading-snug text-foreground hover:underline">
+                        <a href={href || '#explore'} className="truncate font-display text-[15.5px] leading-snug text-foreground hover:underline">
                           {candidate.title}
                         </a>
                         {candidate.year > 0 && <span className="figures shrink-0 text-[12px] text-faint-foreground">{candidate.year}</span>}
@@ -1102,24 +1096,6 @@ export function RecommendationsShowcase({
               )
             })}
           </div>
-        </div>
-      ) : (
-        <div className="relative isolate flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-r from-[#ff375f]/14 via-[#bf5af2]/10 to-[#64d2ff]/10 px-5 py-4 sm:px-6 sm:py-5">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/10 text-[var(--hue-discover)] ring-1 ring-white/15 backdrop-blur-sm">
-              <SparklesIcon aria-hidden="true" className="size-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="font-display text-[16px] leading-snug text-white sm:text-[17px]">Want recommendations built around your taste?</h2>
-              <p className="text-[13px] text-foreground/75">Name a few favorites or use your request history and let AI curate your next watch.</p>
-            </div>
-          </div>
-          <Button asChild size="sm" className="rounded-full bg-white px-4 text-black hover:bg-white/90">
-            <a href="#discover">
-              Open AI Picks
-              <ArrowRightIcon data-icon="inline-end" />
-            </a>
-          </Button>
         </div>
       )}
 

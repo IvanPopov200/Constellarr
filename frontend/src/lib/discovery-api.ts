@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import type * as Types from '@api/types'
 import { errorMessage, request } from '@/lib/api'
-import { moviesApi, type MovieProfile, type RootFolder } from '@/lib/movies-api'
-import { tvApi } from '@/lib/tv-api'
 import type { Status } from '@/components/ui/status'
 
 const basePath = '/api/v1'
@@ -137,21 +135,6 @@ export type TitleView = Types.DiscoveryTitleView
 export type Explore = Types.DiscoveryExplore
 export type ExploreSearch = Types.DiscoveryExploreSearch
 export type AddOptions = Types.DiscoveryAddOptions
-// Approvers pick a profile and root from the movie and TV configuration, which stay owned by those pages.
-export type ApproverOptions = { profiles: MovieProfile[]; movieRoots: RootFolder[]; tvRoots: RootFolder[] }
-
-export async function approverOptions(signal?: AbortSignal): Promise<ApproverOptions> {
-  const [profiles, movieConfig, tvConfig] = await Promise.all([
-    moviesApi.profiles(signal).catch(() => []),
-    moviesApi.config(signal).catch(() => null),
-    tvApi.config(signal).catch(() => null),
-  ])
-  return {
-    profiles,
-    movieRoots: movieConfig?.rootFolders ?? [],
-    tvRoots: tvConfig?.rootFolders ?? [],
-  }
-}
 
 const requestBadges: Partial<Record<RequestStatus, { label: string; variant: 'success' | 'info' | 'warning' | 'neutral' }>> = {
   pending: { label: 'Requested', variant: 'warning' },
