@@ -316,6 +316,10 @@ func TestFailedAutomaticRefreshBacksOffButAllowsManualRetry(t *testing.T) {
 			expectRecommendationChange(t, changes)
 		}
 	}
+	if status, raw := env.call(t, http.MethodPost, path+"/refresh", "{}", opts); status == http.StatusOK {
+		t.Fatalf("expected failed manual retry, got %d %s", status, raw)
+	}
+	expectRecommendationChange(t, changes)
 	fixture.set(`{"candidates":[{"title":"Test Album","artist":"Example Artist","mediaType":"music","year":2024}]}`, 0)
 	if status, raw := env.call(t, http.MethodPost, path+"/refresh", "{}", opts); status != http.StatusOK {
 		t.Fatalf("manual retry: %d %s", status, raw)
