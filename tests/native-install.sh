@@ -43,7 +43,7 @@ on sh -c 'test "$(stat -c "%a %U" /var/lib/constellarr)" = "700 constellarr" &&
   test "$(stat -c "%a %U" /usr/local/libexec/constellarr-update-guard)" = "755 root" &&
   test ! -e /opt/constellarr/update-guard.sh &&
   test "$(stat -c "%U" /etc/constellarr)" = "root"'
-on runuser -u constellarr -- env PATH=/opt/constellarr/current/subtitle-tools/bin:/usr/bin:/bin sh -c 'par2 --version | head -n 1; ffmpeg -version | head -n 1; ffprobe -version | head -n 1; ffsubsync --version'
+on runuser -u constellarr -- env PATH=/opt/constellarr/current/subtitle-tools/bin:/usr/bin:/bin sh -ec 'par2 --version | head -n 1; ffmpeg -version | head -n 1; ffprobe -version | head -n 1; ffsubsync --version; lapse --version'
 # Verify Constellarr's native Cardigann catalog loads both public and private trackers.
 on curl -fsS --retry 6 --retry-all-errors --retry-delay 5 --max-time 50 -b /root/session "$api/torrent-sources/catalog" |
   jq -e 'any(.entries[]; .id == "1337x" and .direct == true)' >/dev/null
@@ -192,10 +192,11 @@ if [ -n "$next_ver" ]; then
   journalctl -u constellarr --no-pager | tail -n 50
   exit 1"
   active_ver="$next_ver"
-  echo "Self-update to $active_ver confirmed; checking settings, backup, and ffsubsync..."
+  echo "Self-update to $active_ver confirmed; checking settings, backup, and subtitle tools..."
   on curl -fsS -b /root/session "$api/operations/backups/config" | jq -e '.scheduleEnabled == true and .intervalHours == 12 and .retentionCount == 5' >/dev/null
   on curl -fsS -b /root/session "$api/operations/backups" | jq -e 'any(.backups[]; .origin == "rollback")' >/dev/null
   on runuser -u constellarr -- /opt/constellarr/current/subtitle-tools/bin/ffsubsync --version >/dev/null
+  on runuser -u constellarr -- /opt/constellarr/current/subtitle-tools/bin/lapse --version >/dev/null
 fi
 
 # 2. Bad checksum leaves the active release untouched and reports why.

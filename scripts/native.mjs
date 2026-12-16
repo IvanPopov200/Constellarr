@@ -6,6 +6,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 export const requirementsFile = "requirements-subtitles.txt";
 export const subtitleVenv = resolve("bin/subtitle-tools");
 export const subtitleBin = join(subtitleVenv, process.platform === "win32" ? "Scripts" : "bin");
+export const supportsLapse = process.platform === "linux" && ["x64", "arm64"].includes(process.arch);
 export const mediaFixture = resolve("bin/test-media/real-helper-v1.mkv");
 
 const fixtureSeconds = 199;
@@ -20,6 +21,9 @@ const tools = [
   { name: "par2", hint: "install par2cmdline (macOS: brew install par2; Debian/Ubuntu: sudo apt-get install par2)" },
   { name: "ffsubsync", pin: true, hint: 'run "make subtitle-tools" to install ffsubsync into bin/subtitle-tools' },
 ];
+if (supportsLapse) {
+  tools.push({ name: "lapse", hint: 'run "make subtitle-tools" to install LAPSE into bin/subtitle-tools' });
+}
 
 function executable(path) {
   try {
@@ -31,7 +35,7 @@ function executable(path) {
   }
 }
 
-export function findTool(name, local = name === "ffsubsync") {
+export function findTool(name, local = name === "ffsubsync" || name === "lapse") {
   if (local && executable(join(subtitleBin, name))) return join(subtitleBin, name);
   const suffixes = process.platform === "win32" ? (process.env.PATHEXT || ".EXE").split(";") : [""];
   for (const directory of (process.env.PATH || "").split(delimiter)) {

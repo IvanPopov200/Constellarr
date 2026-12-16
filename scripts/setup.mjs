@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ensureMediaFixture, findTool, inspectTools, nativeReport, requirementsFile, subtitleBin, subtitleRequirement, subtitleVenv, toolVersion } from "./native.mjs";
+import { ensureMediaFixture, findTool, inspectTools, nativeReport, requirementsFile, subtitleBin, subtitleRequirement, subtitleVenv, supportsLapse, toolVersion } from "./native.mjs";
 
 const args = new Set(process.argv.slice(2));
 
@@ -9,7 +9,7 @@ function usage(code) {
   console.log(`Usage: node scripts/setup.mjs [--subtitle-tools | --media-fixture | --help]
 
 Creates .env when missing, installs the isolated subtitle tools, and reports missing native tools.
-  --subtitle-tools  install only ffsubsync ${subtitleRequirement() || "(pinned)"} into bin/subtitle-tools
+  --subtitle-tools  install ffsubsync ${subtitleRequirement() || "(pinned)"} and LAPSE (Linux) into bin/subtitle-tools
   --media-fixture   rebuild the synthetic video used by the real-helper tests
   --help            show this message`);
   process.exit(code);
@@ -31,6 +31,9 @@ function ensureEnvironmentFile() {
 }
 
 function installSubtitleTools() {
+  if (supportsLapse && spawnSync("sh", ["scripts/install-lapse.sh", subtitleBin], { stdio: "inherit" }).status !== 0) {
+    fail('Installing LAPSE failed. Check the output above and rerun "make subtitle-tools".');
+  }
   const requirement = subtitleRequirement();
   const helper = join(subtitleBin, process.platform === "win32" ? "ffsubsync.exe" : "ffsubsync");
   const installed = existsSync(helper) ? toolVersion(helper) : "";

@@ -20,9 +20,10 @@ Native media processing also uses `par2`, `ffmpeg`/`ffprobe`, and `ffsubsync` 0.
 On macOS, Xcode Command Line Tools provide the compiler; `brew install par2`
 provides repair. On Debian/Ubuntu use `build-essential` and `par2`.
 `make setup` installs ffsubsync in the ignored `bin/subtitle-tools` virtual
-environment, which `make dev` adds to `PATH`. Use `make subtitle-tools` to install
-it separately and `make doctor` to check all native tools. The distributed image
-includes these helpers.
+environment, which `make dev` adds to `PATH`. On Linux amd64 and arm64 it also
+downloads and verifies LAPSE 2.6.0 with `wget` and `sha256sum`. Use
+`make subtitle-tools` to install the helpers separately and `make doctor`
+to check all native tools. Docker and native Linux releases include LAPSE.
 
 ```sh
 make setup

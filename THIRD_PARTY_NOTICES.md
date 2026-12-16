@@ -6,7 +6,8 @@ linux/arm64 and linux/amd64), the frontend assets embedded in that binary, and
 the Alpine 3.24 runtime image contents — the `par2cmdline`, `ffmpeg`,
 Python 3.14, NumPy, and `ca-certificates` packages with
 their shared-library dependencies, plus the pip-installed `ffsubsync` subtitle
-tooling and its Python dependencies.
+tooling and its Python dependencies. Both Linux release formats also include
+the standalone LAPSE subtitle synchronizer.
 
 Pinned versions are taken from `backend/go.mod`, `backend/go.sum`,
 `frontend/package-lock.json`, the `Dockerfile` package installs, the Alpine 3.24
@@ -32,11 +33,12 @@ under `third_party/licenses/`.
   license file carry a `README.md` describing where the license grant appears.
 - `third_party/source-manifest.json` — pinned URLs and checksums for the
   corresponding source archives, Alpine patches, and aports source files of
-  the GPL/LGPL components (plus the Python `auditok` package).
+  the GPL/LGPL components, including `auditok` and LAPSE.
 - `third_party/collect_sources.py` — downloads and checksum-verifies those
   files to an external output directory; it does not extract or execute them.
 - `third_party/licenses/par2cmdline/` — GPL v2 text, the Alpine 3.24 build
   recipe, and the upstream source archive for `par2cmdline`.
+- `third_party/licenses/lapse/` — additional notices for libraries used by LAPSE.
 
 ## Backend — Go modules linked into the distributed binaries
 
@@ -589,6 +591,26 @@ APKBUILDs. `par2cmdline`'s upstream release archive is additionally bundled
 in-repo under `third_party/licenses/par2cmdline/`. The shared license texts for
 the GPL, LGPL, and MPL families are under
 `third_party/licenses/alpine/common/`.
+
+## Subtitle tooling — LAPSE
+
+The native Linux archive and Alpine image include the unmodified
+[`lapse` 2.6.0 executable](https://github.com/Schwponaco-org/lapse/releases/tag/v2.6.0)
+for amd64 or arm64, copyright © 2026 Rasmus Stisen Jensen (GPL-3.0-or-later).
+`scripts/install-lapse.sh` pins the SHA-256 digests from the release.
+Its GPL text is reproduced in `third_party/licenses/alpine/common/GPL-3.0.txt`.
+
+The binary links FFmpeg 7.1 (LGPL-2.1-or-later), FFTW 3.3.10 (GPL-2.0-or-later),
+libfvad at `532ab666` (BSD-3-Clause), and zlib (Zlib, 1.2.11 on glibc and
+1.3.2 on musl). The shared LGPL and GPL texts are in `third_party/licenses/alpine/common/`.
+The libfvad license and patent grant, zlib 1.2.11 notice, and MIT license for the
+ONNX Runtime 1.17.0 API header are in `third_party/licenses/lapse/`. The zlib
+1.3.2 notice is in `third_party/licenses/alpine/main/zlib/LICENSE`. The ONNX
+Runtime library and Silero model are omitted.
+
+Collect the source archives, including the upstream build scripts, with
+
+    python3 third_party/collect_sources.py --only lapse --output /path/outside/the/repo
 
 ## Subtitle tooling — Python packages in the image venv
 

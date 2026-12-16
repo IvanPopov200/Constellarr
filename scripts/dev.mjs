@@ -12,6 +12,8 @@ if (process.argv.includes("--test")) {
   const helper = testEnvironment.TEST_FFSUBSYNC_PATH || findTool("ffsubsync");
   if (helper) testEnvironment.TEST_FFSUBSYNC_PATH = helper;
   else console.error('ffsubsync is unavailable; real-helper subtitle tests will skip. Run "make setup".');
+  const lapse = testEnvironment.TEST_LAPSE_PATH || findTool("lapse");
+  if (lapse) testEnvironment.TEST_LAPSE_PATH = lapse;
   try {
     if (!testEnvironment.TEST_MEDIA_VIDEO) testEnvironment.TEST_MEDIA_VIDEO = ensureMediaFixture();
   } catch (error) {

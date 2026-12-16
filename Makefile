@@ -19,10 +19,13 @@ dev:
 	node scripts/dev.mjs
 
 SUBTITLE_HELPER := $(abspath bin/subtitle-tools/bin/ffsubsync)
+LAPSE_HELPER := $(abspath bin/subtitle-tools/bin/lapse)
 MEDIA_VIDEO := $(abspath bin/test-media/real-helper-v1.mkv)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-TEST_HELPERS = $(if $(wildcard $(SUBTITLE_HELPER)),TEST_FFSUBSYNC_PATH="$(SUBTITLE_HELPER)") $(if $(wildcard $(MEDIA_VIDEO)),TEST_MEDIA_VIDEO="$(MEDIA_VIDEO)")
+TEST_HELPERS = $(if $(wildcard $(SUBTITLE_HELPER)),TEST_FFSUBSYNC_PATH="$(SUBTITLE_HELPER)") \
+               $(if $(wildcard $(LAPSE_HELPER)),TEST_LAPSE_PATH="$(LAPSE_HELPER)") \
+               $(if $(wildcard $(MEDIA_VIDEO)),TEST_MEDIA_VIDEO="$(MEDIA_VIDEO)")
 
 APITYPES := go -C backend/internal/apitypes run .
 
@@ -63,7 +66,7 @@ down:
 
 help:
 	@echo "make setup             create .env, install frontend, Go, and subtitle dependencies"
-	@echo "make subtitle-tools    install ffsubsync into the ignored bin/subtitle-tools venv"
+	@echo "make subtitle-tools    install ffsubsync and LAPSE (Linux) into bin/subtitle-tools"
 	@echo "make doctor            report missing or outdated native tools with install hints"
 	@echo "make media-fixture     rebuild the synthetic video used by real-helper tests"
 	@echo "make dev               run the API with SQLite and Vite"

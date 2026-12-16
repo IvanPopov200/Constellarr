@@ -148,6 +148,43 @@ async function get(route) {
   return response
 }
 
+function subtitles(text, delay = 0) {
+  const timestamp = ms => new Date(ms).toISOString().slice(11, 23).replace('.', ',')
+  let start = delay
+  return Array.from({ length: 50 }, (_, i) => {
+    start += 4000 + (i * 1700) % 5000
+    const end = start + 1200 + (i * 700) % 1900
+    return `${i + 1}\n${timestamp(start)} --> ${timestamp(end)}\n${text} ${i + 1}.\n\n`
+  }).join('')
+}
+
+async function verifyAdvancedTiming(file) {
+  const { rootFolders } = await (await get('/movie-config')).json()
+  const root = rootFolders.find(folder => folder.id === file.rootId)
+  const base = path.join(dir, root.path, file.path).replace(/\.mkv$/, '')
+  const bulgarian = 'Чакаме влака на перон'
+  const original = subtitles(bulgarian, 3000)
+  const reference = subtitles('We are waiting for the train on platform')
+  await writeFile(base + '.bg.srt', original)
+  await writeFile(base + '.en.srt', reference)
+
+  await page.goto('/#subtitles')
+  await button('Scan library').click()
+  await page.getByRole('button', { name: /Bulgarian/ }).click()
+  await button('Adjust timing of Bulgarian', dialog).click()
+  await dialog.getByRole('radio', { name: 'Reference' }).click()
+  await dialog.getByRole('switch', { name: 'Advanced timing' }).check()
+  await button('Preview timing', dialog).click()
+  const timing = dialog.getByRole('tabpanel', { name: 'Timing' })
+  await expect(timing.getByRole('button', { name: /Advanced timing/ })).toBeVisible({ timeout: 60000 })
+  await expect(timing.getByText('50 cues · every cue −3.000 s')).toBeVisible()
+  assert.equal(await readFile(base + '.bg.srt', 'utf8'), original)
+  await button('Save', timing).click()
+  await expect(button('Save', timing)).toHaveCount(0)
+  assert.equal(await readFile(base + '.bg.srt', 'utf8'), subtitles(bulgarian))
+  assert.equal(await readFile(base + '.en.srt', 'utf8'), reference)
+}
+
 async function verify() {
   assert.equal((await (await get('/auth/status')).json()).authenticated, true)
   assert.equal((await (await get('/onboarding')).json()).step, 'complete')
@@ -181,6 +218,7 @@ async function verify() {
     const file = await get(`/movies/${record.id}/file?path=${encodeURIComponent(record.files[0].path)}`)
     assert.equal(createHash('sha256').update(await file.body()).digest('hex'), movie.SHA256, movie.Title)
   }
+  if (scenario === 'fresh' && phase === 'setup') await verifyAdvancedTiming(catalog[0].files[0])
   if (scenario === 'import') {
     assert.deepEqual(await legacyFiles(false), JSON.parse(await readFile(path.join(dir, 'legacy.json'))))
     const movieConfig = await (await get('/movie-config')).json()

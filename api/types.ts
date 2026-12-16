@@ -2489,7 +2489,7 @@ export type SubtitlesSyncConfig = {
 };
 
 // From subtitles/types.go
-// SyncRequest describes an offset, frame-rate, audio, or reference synchronization.
+// SyncRequest describes a subtitle timing job. Advanced mode always stages a preview.
 export type SubtitlesSyncRequest = {
     path: string;
     mode: string;

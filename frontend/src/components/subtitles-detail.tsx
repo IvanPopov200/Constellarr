@@ -9,7 +9,7 @@ import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Select } from '@/components/ui/select'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { HistoryRow, Thumb, activeJob, sourceLabel, variantText } from '@/components/subtitles-ui'
+import { HistoryRow, Thumb, activeJob, advancedTimingDetail, sourceLabel, variantText } from '@/components/subtitles-ui'
 import { OutputList } from '@/components/subtitles-review'
 import { ExtractPanel, FindPanel, TimingPanel, TranslatePanel, type Task, type ToolContext } from '@/components/subtitles-tools'
 import { errorMessage } from '@/lib/api'
@@ -123,12 +123,12 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
 
   // Follows one job until it settles, then refreshes the video and the page behind the sheet.
   const run = async (scope: Task, label: string, create: () => Promise<SubtitleJob>, replaces: SubtitleOutput[] = []) => {
-    setNote((current) => ({ ...current, [scope]: '' }))
+    setNote((current) => ({ ...current, [scope]: undefined }))
     let current: SubtitleJob
     try {
       current = await create()
     } catch (cause) {
-      setNote((notes) => ({ ...notes, [scope]: errorMessage(cause) }))
+      setNote((notes) => ({ ...notes, [scope]: { message: errorMessage(cause), error: true } }))
       return
     }
     setJob({ task: scope, job: current })
@@ -148,13 +148,23 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
       return
     }
     setJob(null)
-    if (current.status === 'done' && replaces.length > 0) await Promise.allSettled(replaces.map((output) => subtitlesApi.discardOutput(output.id)))
     const next = await reload()
-    if (current.status === 'failed') setNote((notes) => ({ ...notes, [scope]: `${label} failed: ${current.error || current.detail || 'no reason given'}` }))
-    else if (current.status === 'cancelled') toast(`${label} cancelled.`)
-    else if (next?.outputs.some((output) => output.jobId === current.id)) {
+    if (current.status === 'failed') {
+      const message = `${label} failed: ${current.error || current.detail || 'no reason given'}`
+      setNote((notes) => ({ ...notes, [scope]: { message, error: true } }))
+    } else if (current.status === 'cancelled') toast(`${label} cancelled.`)
+    else if (!next) toast(`${label} finished. Reopen this video to check the result.`)
+    else if (next.outputs.some((output) => output.jobId === current.id)) {
       setProduced((done) => ({ ...done, [scope]: current.id }))
       toast(`${label} is ready to review.`, { tone: 'success' })
+      if (replaces.length > 0) {
+        await Promise.allSettled(replaces.map((output) => subtitlesApi.discardOutput(output.id)))
+        await reload()
+      }
+    } else if (advancedTimingDetail(current.detail)) {
+      setProduced((done) => ({ ...done, [scope]: undefined }))
+      const message = replaces.length ? `${current.detail} Your earlier result is still in Overview.` : current.detail
+      setNote((notes) => ({ ...notes, [scope]: { message } }))
     } else toast(`${label} finished and was saved.`, { tone: 'success' })
   }
 

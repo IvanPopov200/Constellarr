@@ -250,7 +250,7 @@ func (s *Service) enqueueDownload(ctx context.Context, video Video, request Down
 }
 
 // runDownload fetches one provider result, validates it, and installs the sidecar atomically.
-func (s *Service) runDownload(ctx context.Context, job Job, background context.Context) (string, error) {
+func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 	var payload downloadPayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -295,6 +295,8 @@ func (s *Service) runDownload(ctx context.Context, job Job, background context.C
 		return "", err
 	}
 	// Reconcile wanted variants immediately so HI/region matches and cutoffs update before the next scan.
+	background, cancel := context.WithTimeout(context.Background(), jobWriteTimeout)
+	defer cancel()
 	_ = s.reconcileWanted(background, video.Kind, video.ID)
 	detail := fmt.Sprintf("installed %s from %s", sidecar.Path, chosen.Name())
 	if downloaded.FileName != "" {
@@ -368,7 +370,7 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	})
 }
 
-// Sync queues an offset, frame-rate, audio, or reference synchronization job.
+// Sync queues a subtitle timing job.
 func (s *Service) Sync(ctx context.Context, kind, id string, request SyncRequest) (Job, error) {
 	video, err := s.resolveVideo(ctx, kind, id)
 	if err != nil {
@@ -400,13 +402,16 @@ func (s *Service) Sync(ctx context.Context, kind, id string, request SyncRequest
 		if request.AudioStream != nil && (*request.AudioStream < -1 || *request.AudioStream > cfg.Sync.MaxEmbeddedStreamIndex) {
 			return Job{}, fmt.Errorf("%w: audio stream index is out of range", ErrInvalid)
 		}
-	case "reference":
+	case "reference", "advanced":
 		request.ReferencePath, err = s.validateReference(video, request.ReferencePath)
 		if err != nil {
 			return Job{}, err
 		}
+		if request.Mode == "advanced" && request.ReferencePath == request.Path {
+			return Job{}, fmt.Errorf("%w: choose a different subtitle as the reference", ErrInvalid)
+		}
 	default:
-		return Job{}, fmt.Errorf("%w: sync mode must be offset, fps, audio, or reference", ErrInvalid)
+		return Job{}, fmt.Errorf("%w: sync mode must be offset, fps, audio, reference, or advanced", ErrInvalid)
 	}
 	if request.MaxOffset < 0 || request.MaxOffset > 600 {
 		return Job{}, fmt.Errorf("%w: max offset must be between 0 and 600 seconds", ErrInvalid)
@@ -449,12 +454,14 @@ func (s *Service) runSync(ctx context.Context, job Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := ReadSubtitle(video.rootPath, inputRel)
-	if err != nil {
-		return "", err
-	}
-	if _, err := ParseDocument(data); err != nil {
-		return "", err
+	if request.Mode != "advanced" {
+		data, err := ReadSubtitle(video.rootPath, inputRel)
+		if err != nil {
+			return "", err
+		}
+		if _, err := ParseDocument(data); err != nil {
+			return "", err
+		}
 	}
 	options := SyncOptions{
 		Mode:            request.Mode,
@@ -476,12 +483,18 @@ func (s *Service) runSync(ctx context.Context, job Job) (string, error) {
 		FFmpegPath:      cfg.Sync.FFmpegPath,
 		RootPath:        video.rootPath,
 	}
-	if request.Mode == "reference" {
+	if request.Mode == "reference" || request.Mode == "advanced" {
 		reference, err := s.validateReference(video, request.ReferencePath)
 		if err != nil {
 			return "", err
 		}
 		options.Reference = sidecarAbsPath(video, reference)
+	}
+	if request.Mode == "advanced" {
+		options.MinScore = firstNonZero(request.MinScore, cfg.Sync.MinScore)
+		options.progress = func(percent int, detail string) {
+			s.jobProgress(ctx, job.ID, percent, advancedTimingPrefix+detail)
+		}
 	}
 	if request.Mode == "audio" {
 		options.Reference = sidecarAbsPath(video, video.Path)
@@ -490,17 +503,24 @@ func (s *Service) runSync(ctx context.Context, job Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if request.Mode == "advanced" && !result.Changed {
+		return result.Detail, nil
+	}
 	parsed, err := ParseDocument(output)
 	if err != nil {
 		return "", err
 	}
 	name, _ := ParseSidecarName(video.Path, path.Base(inputRel))
-	if request.Preview {
+	if request.Preview || request.Mode == "advanced" {
+		detail := request.Mode
+		if request.Mode == "advanced" {
+			detail = result.Detail
+		}
 		staged, err := s.store.SaveOutput(ctx, Output{
 			JobID: job.ID, VideoKind: video.Kind, VideoID: video.ID,
 			Language: name.Language, Forced: name.Forced, HI: name.HI, Format: string(parsed.Format),
 			OriginPath: inputRel, TargetPath: inputRel, Payload: string(output),
-			Detail: fmt.Sprintf("%s sync preview", request.Mode),
+			Detail: detail + " sync preview",
 		})
 		if err != nil {
 			return "", err
@@ -573,7 +593,7 @@ func (s *Service) Translate(ctx context.Context, kind, id string, request Transl
 	return job, nil
 }
 
-func (s *Service) runTranslate(ctx context.Context, job Job, background context.Context) (string, error) {
+func (s *Service) runTranslate(ctx context.Context, job Job) (string, error) {
 	var payload translatePayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -607,7 +627,7 @@ func (s *Service) runTranslate(ctx context.Context, job Job, background context.
 		if total > 0 {
 			percent = 5 + (done*90)/total
 		}
-		_ = s.store.UpdateJob(background, job.ID, "running", percent, fmt.Sprintf("translated %d of %d chunks", done, total), "")
+		s.jobProgress(ctx, job.ID, percent, fmt.Sprintf("translated %d of %d chunks", done, total))
 	}
 	output, result, err := TranslateDocument(ctx, translator, document, TranslateRequest{
 		Language: payload.Language, SourceLanguage: payload.SourceLanguage,
@@ -808,6 +828,15 @@ func (s *Service) ApplyOutput(ctx context.Context, id string) (Sidecar, error) {
 	document, err := ParseDocument(data)
 	if err != nil {
 		return Sidecar{}, fmt.Errorf("%w: stored output is no longer valid", ErrInvalid)
+	}
+	if strings.HasPrefix(output.Detail, advancedTimingPrefix) {
+		current, err := timingDocument(ctx, video.rootPath, output.OriginPath)
+		if err != nil {
+			return Sidecar{}, err
+		}
+		if !current.matchesTimingPreview(document) {
+			return Sidecar{}, fmt.Errorf("%w: the subtitle changed since the preview. Run advanced timing again", ErrConflict)
+		}
 	}
 	target := PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path,

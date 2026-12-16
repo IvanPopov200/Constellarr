@@ -80,6 +80,10 @@ export function signed(value: number) {
   return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${Math.abs(rounded).toFixed(3)}`
 }
 
+export function advancedTimingDetail(detail: string) {
+  return /^Advanced timing · (.+?)(?:; review output \S+| sync preview)?$/.exec(detail)?.[1]
+}
+
 // Finished jobs only carry the server's free-form detail, so the figures worth showing are read out of it.
 function jobResult(job: SubtitleJob, waiting: boolean) {
   const { detail } = job
@@ -90,6 +94,7 @@ function jobResult(job: SubtitleJob, waiting: boolean) {
   const track = /stream (\d+)/.exec(detail)
   return [
     job.language && languageName(job.language),
+    advancedTimingDetail(detail),
     offset && `offset ${signed(Number(offset[1]))} s`,
     fps && `${fps[1]} → ${fps[2]} fps`,
     aligned && (/\.(srt|ass|ssa|vtt|sub)$/i.test(aligned[1]) ? 'matched to another subtitle' : 'matched to the audio'),
@@ -206,15 +211,16 @@ export function VideoRow({
 export function JobLine({ job, title, waiting = false, onCancel }: { job: SubtitleJob; title?: ReactNode; waiting?: boolean; onCancel?: () => void }) {
   const running = activeJob(job)
   const failed = job.status === 'failed'
+  const advanced = advancedTimingDetail(job.detail)
+  const completed = advanced ? 'Advanced timing' : (jobDoneLabels[job.kind] ?? 'Done')
   const state = running
     ? jobKindLabel(job.kind)
     : failed
       ? (jobFailedLabels[job.kind] ?? 'Failed')
       : job.status === 'cancelled'
         ? 'Cancelled'
-        : (jobDoneLabels[job.kind] ?? 'Done')
-  // While a job runs the label and progress say enough; afterwards the line holds the result or the reason it failed.
-  const detail = running || job.status === 'cancelled' ? '' : failed ? (job.error || job.detail).replace(/^subtitles:\s*/, '') : jobResult(job, waiting)
+        : completed
+  const detail = running ? advanced : job.status === 'cancelled' ? '' : failed ? (job.error || job.detail).replace(/^subtitles:\s*/, '') : jobResult(job, waiting)
   const line = title ? [state, detail].filter(Boolean).join(failed ? ': ' : ' · ') : detail
   return (
     <div className="space-y-2">

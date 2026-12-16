@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,10 +111,7 @@ func (d *Document) Apply(texts map[string]string) ([]byte, error) {
 	if len(texts) != len(d.cues) {
 		return nil, fmt.Errorf("%w: expected %d cues, received %d", ErrCueIntegrity, len(d.cues), len(texts))
 	}
-	replacements := make([]struct {
-		span span
-		text []byte
-	}, 0, len(d.cues))
+	replacements := make([]replacement, 0, len(d.cues))
 	for _, cue := range d.cues {
 		text, ok := texts[cue.id]
 		if !ok {
@@ -129,10 +127,7 @@ func (d *Document) Apply(texts map[string]string) ([]byte, error) {
 		if !equalMarkers(markers(source), markers(text)) {
 			return nil, fmt.Errorf("%w: cue %s does not preserve inline formatting", ErrCueIntegrity, cue.id)
 		}
-		replacements = append(replacements, struct {
-			span span
-			text []byte
-		}{cue.text, []byte(text)})
+		replacements = append(replacements, replacement{cue.text, []byte(text)})
 	}
 	out := splice(d.data, replacements)
 	check, err := ParseDocument(out)
@@ -152,7 +147,7 @@ func (d *Document) Apply(texts map[string]string) ([]byte, error) {
 
 // Shift moves every cue by offset while leaving all other bytes untouched.
 func (d *Document) Shift(offset time.Duration) ([]byte, error) {
-	return d.rewrite(func(start, end time.Duration) (time.Duration, time.Duration) {
+	return d.rewrite(func(_ int, start, end time.Duration) (time.Duration, time.Duration) {
 		return start + offset, end + offset
 	})
 }
@@ -166,7 +161,7 @@ func (d *Document) Scale(from, to float64) ([]byte, error) {
 	if ratio < 0.5 || ratio > 2 {
 		return nil, fmt.Errorf("%w: frame rate ratio %.3f is out of the supported range", ErrInvalid, ratio)
 	}
-	return d.rewrite(func(start, end time.Duration) (time.Duration, time.Duration) {
+	return d.rewrite(func(_ int, start, end time.Duration) (time.Duration, time.Duration) {
 		return scaleDuration(start, ratio), scaleDuration(end, ratio)
 	})
 }
@@ -175,14 +170,10 @@ func scaleDuration(value time.Duration, ratio float64) time.Duration {
 	return time.Duration(float64(value) * ratio)
 }
 
-func (d *Document) rewrite(times func(start, end time.Duration) (time.Duration, time.Duration)) ([]byte, error) {
-	type edit struct {
-		span span
-		text string
-	}
-	edits := make([]edit, 0, len(d.cues)*2)
-	for _, cue := range d.cues {
-		start, end := times(cue.start, cue.end)
+func (d *Document) rewrite(times func(i int, start, end time.Duration) (time.Duration, time.Duration)) ([]byte, error) {
+	replacements := make([]replacement, 0, len(d.cues)*2)
+	for i, cue := range d.cues {
+		start, end := times(i, cue.start, cue.end)
 		if start < 0 {
 			start = 0
 		}
@@ -197,23 +188,24 @@ func (d *Document) rewrite(times func(start, end time.Duration) (time.Duration, 
 		if err != nil {
 			return nil, err
 		}
-		edits = append(edits, edit{cue.startTS, startText}, edit{cue.endTS, endText})
-	}
-	replacements := make([]struct {
-		span span
-		text []byte
-	}, 0, len(edits))
-	for _, edit := range edits {
-		replacements = append(replacements, struct {
-			span span
-			text []byte
-		}{edit.span, []byte(edit.text)})
+		replacements = append(replacements, replacement{cue.startTS, []byte(startText)}, replacement{cue.endTS, []byte(endText)})
 	}
 	out := splice(d.data, replacements)
 	if _, err := ParseDocument(out); err != nil {
 		return nil, fmt.Errorf("%w: rewritten subtitle is invalid: %v", ErrInvalid, err)
 	}
 	return out, nil
+}
+
+// Don't overwrite an edit made while a timing preview was waiting for review.
+func (d *Document) matchesTimingPreview(preview *Document) bool {
+	if len(d.cues) != len(preview.cues) {
+		return false
+	}
+	out, err := d.rewrite(func(i int, _, _ time.Duration) (time.Duration, time.Duration) {
+		return preview.cues[i].start, preview.cues[i].end
+	})
+	return err == nil && bytes.Equal(out, preview.data)
 }
 
 func (d *Document) formatTime(value time.Duration, centsecs bool) (string, error) {
@@ -235,21 +227,22 @@ func (d *Document) formatTime(value time.Duration, centsecs bool) (string, error
 	return fmt.Sprintf("%02d:%02d:%02d%s%03d", hours, minutes, seconds, separator, millis), nil
 }
 
-// splice applies non-overlapping replacements back to front so offsets stay valid.
-func splice(data []byte, replacements []struct {
+type replacement struct {
 	span span
 	text []byte
-}) []byte {
-	out := append([]byte(nil), data...)
-	for i := len(replacements) - 1; i >= 0; i-- {
-		replacement := replacements[i]
-		next := make([]byte, 0, len(out)-replacement.span.end+replacement.span.start+len(replacement.text))
-		next = append(next, out[:replacement.span.start]...)
-		next = append(next, replacement.text...)
-		next = append(next, out[replacement.span.end:]...)
-		out = next
+}
+
+// The parser records fields in file order, except for custom ASS column layouts.
+func splice(data []byte, replacements []replacement) []byte {
+	slices.SortFunc(replacements, func(a, b replacement) int { return a.span.start - b.span.start })
+	out := make([]byte, 0, len(data))
+	at := 0
+	for _, r := range replacements {
+		out = append(out, data[at:r.span.start]...)
+		out = append(out, r.text...)
+		at = r.span.end
 	}
-	return out
+	return append(out, data[at:]...)
 }
 
 func detectFormat(data []byte) Format {

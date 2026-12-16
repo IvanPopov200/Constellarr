@@ -22,6 +22,9 @@ RUN stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr-migrate ./cmd/constellarr-migrate
 
 FROM golang:1.27.1-bookworm AS native-backend
+ARG TARGETARCH
+RUN --mount=type=bind,source=scripts/install-lapse.sh,target=/tmp/install-lapse.sh \
+    sh /tmp/install-lapse.sh /out/subtitle-tools/bin
 WORKDIR /app/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -34,7 +37,6 @@ RUN stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=native" -o /out/bin/constellarr ./cmd/constellarr && \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/bin/constellarr-migrate ./cmd/constellarr-migrate
 COPY packaging/linux/ /out/
-ARG TARGETARCH
 ARG OMDB_PROXY_URL
 RUN echo "$VERSION" > /out/VERSION && echo "$TARGETARCH" > /out/ARCH && \
     sed -i "s|^Environment=OMDB_PROXY_URL=.*|Environment=OMDB_PROXY_URL=$OMDB_PROXY_URL|" /out/constellarr.service
@@ -47,6 +49,9 @@ COPY third_party/licenses /third_party/licenses
 COPY third_party/source-manifest.json third_party/collect_sources.py /third_party/
 
 FROM alpine:3.24 AS runtime
+ARG TARGETARCH
+RUN --mount=type=bind,source=scripts/install-lapse.sh,target=/tmp/install-lapse.sh \
+    sh /tmp/install-lapse.sh /opt/subtitle-tools/bin
 COPY requirements-subtitles.txt /tmp/requirements-subtitles.txt
 RUN apk add --no-cache ca-certificates libstdc++ par2cmdline=1.1.1-r0 ffmpeg python3 py3-numpy py3-pip && \
     apk add --no-cache --virtual .subtitle-build build-base python3-dev && \
