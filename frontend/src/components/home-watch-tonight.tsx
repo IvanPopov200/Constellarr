@@ -85,9 +85,7 @@ export function WatchTonight({ movies, series, jellyfinLinked }: { movies: Movie
           </h2>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
             {result
-              ? result.unwatchedOnly
-                ? `Picked from ${result.poolSize} unwatched titles in your library`
-                : `Picked from ${result.poolSize} available titles in your library`
+              ? `Picked from ${result.poolSize} ${result.unwatchedOnly ? 'unwatched' : 'available'} ${result.poolSize === 1 ? 'title' : 'titles'} in your library`
               : jellyfinLinked
                 ? 'Choose a mood to pick from unwatched movies and series ready on your server.'
                 : 'Choose a mood to pick from movies and series ready on your server.'}

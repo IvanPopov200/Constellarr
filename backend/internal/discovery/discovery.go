@@ -37,9 +37,9 @@ type Service struct {
 	queueMu      sync.Mutex
 	// approvals holds the IDs of requests whose approval is running, so one attempt runs at a time.
 	approvals sync.Map
-	// tailoredMu guards in-flight background tailored refreshes keyed by user and scope.
-	tailoredMu   sync.Mutex
-	tailoredBusy map[string]bool
+	// A zero retry time marks an in-flight refresh for this user and scope.
+	tailoredMu      sync.Mutex
+	tailoredRetryAt map[string]time.Time
 
 	startOnce sync.Once
 	cancelMu  sync.Mutex
@@ -104,17 +104,17 @@ func New(ctx context.Context, pool *db.Pool, movieService *movies.Service, tvSer
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &Service{
-		pool:       pool,
-		movies:     movieService,
-		tv:         tvService,
-		music:      musicHook(opts.Music),
-		AI:         aiService,
-		actorFn:    opts.Actor,
-		canFn:      opts.Can,
-		notifyFn:   opts.Notify,
-		userNameFn: opts.UserName,
-		now:          now,
-		explore:      exploreRegions{unmatched: map[string]bool{}, wake: make(chan struct{}, 1)},
-		tailoredBusy: map[string]bool{},
+		pool:            pool,
+		movies:          movieService,
+		tv:              tvService,
+		music:           musicHook(opts.Music),
+		AI:              aiService,
+		actorFn:         opts.Actor,
+		canFn:           opts.Can,
+		notifyFn:        opts.Notify,
+		userNameFn:      opts.UserName,
+		now:             now,
+		explore:         exploreRegions{unmatched: map[string]bool{}, wake: make(chan struct{}, 1)},
+		tailoredRetryAt: map[string]time.Time{},
 	}, nil
 }
