@@ -130,6 +130,10 @@ func TestAIStatusAndTailoredExplorePersonalizationAndDismiss(t *testing.T) {
 	if !got.Verified || got.TMDBID != 501 || got.ProviderID != "tt1234567" || got.Rating != 8.4 || got.Poster == "" {
 		t.Fatalf("TMDB-enriched candidate = %+v", got)
 	}
+	status, raw = env.call(t, http.MethodGet, "/api/v1/explore/tailored", "", callOptions{user: testUserA, perms: requesterRights})
+	if status != http.StatusOK || decode[discovery.TailoredView](t, raw).Refreshing {
+		t.Fatalf("reading a short Explore result triggered another generation: %d %s", status, raw)
+	}
 
 	// Verify the prompt carried the user's Jellyfin favorite and watched history.
 	prompts, _, _ := fixture.snapshot()
@@ -262,8 +266,34 @@ func TestMusicTailoredRecommendsVerifiedAlbumsAndExcludesOwned(t *testing.T) {
 	if !pick.Verified || pick.ProviderID != freshMBID || pick.Title != "Kid A" || pick.Artist != "Radiohead" {
 		t.Fatalf("music candidate = %+v", pick)
 	}
+	status, raw = env.call(t, http.MethodGet, "/api/v1/music/recommendations", "", callOptions{user: testUserA, perms: librarianRights})
+	if status != http.StatusOK || decode[discovery.TailoredView](t, raw).Refreshing {
+		t.Fatalf("reading a short music result triggered another generation: %d %s", status, raw)
+	}
 	prompts, _, _ := fixture.snapshot()
 	if len(prompts) == 0 || !strings.Contains(prompts[0], "Radiohead") || !strings.Contains(prompts[0], "OK Computer") {
 		t.Fatalf("music prompt missing library context: %v", prompts)
+	}
+}
+
+func TestFailedAutomaticRefreshBacksOffButAllowsManualRetry(t *testing.T) {
+	stub := newStubMusic()
+	stub.catalogArtists = []string{"Example Artist"}
+	env := newEnvironment(t, envOptions{withActor: true, music: stub})
+	fixture := newAIFixture(t, "")
+	configureAI(t, env, fixture, "synthetic-ai-secret")
+	fixture.set("", http.StatusServiceUnavailable)
+	const path = "/api/v1/music/recommendations"
+	opts := callOptions{user: testUserA, perms: librarianRights}
+	for _, want := range []bool{true, false} {
+		status, raw := env.call(t, http.MethodGet, path, "", opts)
+		if status != http.StatusOK || decode[discovery.TailoredView](t, raw).Refreshing != want {
+			t.Fatalf("expected refreshing=%t, got %d %s", want, status, raw)
+		}
+		env.service.Close()
+	}
+	fixture.set(`{"candidates":[{"title":"Test Album","artist":"Example Artist","mediaType":"music","year":2024}]}`, 0)
+	if status, raw := env.call(t, http.MethodPost, path+"/refresh", "{}", opts); status != http.StatusOK {
+		t.Fatalf("manual retry: %d %s", status, raw)
 	}
 }

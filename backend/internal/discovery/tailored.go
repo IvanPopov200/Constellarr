@@ -25,6 +25,7 @@ const (
 	tailoredExploreCount  = 6
 	tailoredMusicCount    = 6
 	tailoredMinActive     = 3
+	tailoredRetryInterval = time.Hour
 	tailoredRefreshBudget = 90 * time.Second
 	jellyfinTasteTimeout  = 4 * time.Second
 	watchTonightMaxPool   = 60
@@ -50,26 +51,41 @@ func (s *Service) jellyfinTaste(ctx context.Context, actor string) movies.Jellyf
 	return taste
 }
 
-func (s *Service) beginTailored(key string) bool {
+func (s *Service) refreshTailored(actor, scope string, needed bool, generate func(context.Context, string, bool) (Recommendation, error)) bool {
+	key := scope + ":" + actor
 	s.tailoredMu.Lock()
 	defer s.tailoredMu.Unlock()
-	if s.tailoredBusy[key] {
+	if retry, ok := s.tailoredRetryAt[key]; ok {
+		if retry.IsZero() {
+			return true
+		}
+		if s.now().Before(retry) {
+			return false
+		}
+		delete(s.tailoredRetryAt, key)
+	}
+	if !needed {
 		return false
 	}
-	s.tailoredBusy[key] = true
+	s.tailoredRetryAt[key] = time.Time{}
+	s.workers.Go(func() {
+		ctx, cancel := context.WithTimeout(s.baseContext(), tailoredRefreshBudget)
+		defer cancel()
+		_, err := generate(ctx, actor, false)
+		s.tailoredMu.Lock()
+		if err != nil {
+			s.tailoredRetryAt[key] = s.now().Add(tailoredRetryInterval)
+		} else {
+			delete(s.tailoredRetryAt, key)
+		}
+		s.tailoredMu.Unlock()
+		if err != nil {
+			logger.Warn("background recommendations failed", "scope", scope, "error", err)
+			return
+		}
+		events.Publish(events.Recommendations, actor)
+	})
 	return true
-}
-
-func (s *Service) endTailored(key string) {
-	s.tailoredMu.Lock()
-	delete(s.tailoredBusy, key)
-	s.tailoredMu.Unlock()
-}
-
-func (s *Service) tailoredRefreshing(key string) bool {
-	s.tailoredMu.Lock()
-	defer s.tailoredMu.Unlock()
-	return s.tailoredBusy[key]
 }
 
 // Dismiss hides one candidate from a stored recommendation and records it so future runs avoid it.
@@ -257,23 +273,12 @@ func (s *Service) TailoredExplore(ctx context.Context, actor string, perms Permi
 	if latest != nil {
 		s.filterExploreOwned(latest, profile)
 	}
-	key := "explore:" + actor
-	refreshing := s.tailoredRefreshing(key)
-	// A short Cloud result should not trigger another paid request on each event refresh.
-	stale := latest == nil || s.now().Sub(latest.CreatedAt) > tailoredTTL || custom && activeCandidateCount(latest, false) < tailoredMinActive
-	if status.Configured && stale && len(profile.signals) > 0 && !refreshing && s.beginTailored(key) {
-		refreshing = true
-		s.workers.Go(func() {
-			defer s.endTailored(key)
-			bg, cancel := context.WithTimeout(s.baseContext(), tailoredRefreshBudget)
-			defer cancel()
-			if _, err := s.generateExploreTailored(bg, actor, false); err != nil {
-				logger.Warn("background explore recommendations failed", "error", err)
-				return
-			}
-			events.Publish(events.Recommendations, actor)
-		})
+	ttl := tailoredTTL
+	if custom && activeCandidateCount(latest, false) < tailoredMinActive {
+		ttl = tailoredRetryInterval
 	}
+	stale := latest == nil || s.now().Sub(latest.CreatedAt) > ttl
+	refreshing := s.refreshTailored(actor, "explore", status.Configured && stale && len(profile.signals) > 0, s.generateExploreTailored)
 	return TailoredView{
 		Recommendation: latest,
 		AIConfigured:   status.Configured,
@@ -587,22 +592,12 @@ func (s *Service) TailoredMusic(ctx context.Context, actor string, perms Permiss
 			}
 		}
 	}
-	key := "music:" + actor
-	refreshing := s.tailoredRefreshing(key)
-	stale := latest == nil || s.now().Sub(latest.CreatedAt) > tailoredTTL || activeCandidateCount(latest, true) < tailoredMinActive
-	if status.Configured && stale && len(profile.signals) > 0 && !refreshing && s.beginTailored(key) {
-		refreshing = true
-		s.workers.Go(func() {
-			defer s.endTailored(key)
-			bg, cancel := context.WithTimeout(s.baseContext(), tailoredRefreshBudget)
-			defer cancel()
-			if _, err := s.generateMusicTailored(bg, actor, false); err != nil {
-				logger.Warn("background music recommendations failed", "error", err)
-				return
-			}
-			events.Publish(events.Recommendations, actor)
-		})
+	ttl := tailoredTTL
+	if activeCandidateCount(latest, true) < tailoredMinActive {
+		ttl = tailoredRetryInterval
 	}
+	stale := latest == nil || s.now().Sub(latest.CreatedAt) > ttl
+	refreshing := s.refreshTailored(actor, "music", status.Configured && stale && len(profile.signals) > 0, s.generateMusicTailored)
 	return TailoredView{
 		Recommendation: latest,
 		AIConfigured:   status.Configured,
@@ -814,9 +809,9 @@ func (s *Service) WatchTonight(ctx context.Context, actor string, input WatchTon
 				imdb := strings.ToLower(strings.TrimSpace(movie.Metadata.IMDbID))
 				watched := (imdb != "" && taste.WatchedIMDb[imdb]) || taste.WatchedTitles[MediaMovie+":"+strings.ToLower(strings.TrimSpace(movie.Metadata.Title))]
 				entry := libraryEntry{
-					key:    "m:" + movie.ID,
-					imdbID: imdb,
-					plot:   truncateRunes(strings.TrimSpace(movie.Metadata.Plot), 110),
+					key:     "m:" + movie.ID,
+					imdbID:  imdb,
+					plot:    truncateRunes(strings.TrimSpace(movie.Metadata.Plot), 110),
 					watched: watched,
 					pick: WatchTonightPick{
 						LibraryID: movie.ID, MediaType: MediaMovie, Title: movie.Metadata.Title,

@@ -226,6 +226,11 @@ configured metadata sources.
 
 ## AI configuration and recommendations API
 
+Explore and Music check for new picks when the current batch is a day old.
+With a custom AI provider, a batch with fewer than three usable picks becomes
+eligible after one hour. If an automatic request fails, the server waits an
+hour before trying again for that user and section. Manual refresh stays available.
+
 | Route | Purpose |
 | --- | --- |
 | `GET /api/v1/ai/status` | Reports whether a custom AI provider is configured for any `library.read` caller without exposing settings. |

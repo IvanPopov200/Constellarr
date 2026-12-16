@@ -304,6 +304,8 @@ func TestMoviePosterFallsBackToLookupPosterForFreeKeys(t *testing.T) {
 		case "tt0903747":
 			// A series fails the movie lookup by type, so the proxy retries it as a series.
 			fmt.Fprintf(w, `{"Response":"True","Title":"Breaking Bad","Type":"series","imdbID":"tt0903747","Poster":%q}`, art.URL+"/bb.jpg")
+		case "tt1234567":
+			fmt.Fprint(w, `{"Response":"True","Title":"No Artwork","Type":"movie","imdbID":"tt1234567","Poster":"N/A"}`)
 		default:
 			fmt.Fprint(w, `{"Response":"False","Error":"Incorrect IMDb ID."}`)
 		}
@@ -311,6 +313,10 @@ func TestMoviePosterFallsBackToLookupPosterForFreeKeys(t *testing.T) {
 	t.Setenv("OMDB_POSTER_URL", posterAPI.URL)
 	saveProviderConfig(t, service, metadataAPI.URL)
 
+	missing := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+"tt1234567", "", nil)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("title with no poster returned %d, want 404", missing.Code)
+	}
 	for _, id := range []string{"tt0133093", "tt0903747"} {
 		recorder := movieRequest(t, handler, http.MethodGet, posterProxyPrefix+id, "", nil)
 		if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != "image/jpeg" {
