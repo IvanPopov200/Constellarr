@@ -69,9 +69,15 @@ func registerMoviePosters(mux *http.ServeMux, service *movies.Service) {
 			}
 		}
 		// The poster API needs a paid OMDb key; free keys still get the public poster URL from the title lookup.
-		if fallback, ok := lookupPoster(r, cfg, id); ok && cachePoster(r, root, name, fallback) {
-			servePosterFile(w, r, root, id)
-			return
+		if poster, err := lookupPoster(r, cfg, id); err == nil {
+			if poster == "" {
+				if _, err := root.Stat(name); errors.Is(err, os.ErrNotExist) {
+					writeJSON(w, http.StatusNotFound, map[string]string{"error": "No poster for this title"})
+					return
+				}
+			} else if fallback, ok := posterSource(poster); ok && fallback.RawQuery == "" {
+				cachePoster(r, root, name, fallback)
+			}
 		}
 		servePosterFile(w, r, root, id)
 	})
@@ -134,20 +140,16 @@ func posterSource(raw string) (url.URL, bool) {
 	return *source, true
 }
 
-func lookupPoster(r *http.Request, cfg movies.Config, id string) (url.URL, bool) {
+func lookupPoster(r *http.Request, cfg movies.Config, id string) (string, error) {
 	client, err := cfg.MetadataClient()
 	if err != nil {
-		return url.URL{}, false
+		return "", err
 	}
 	title, err := client.Lookup(r.Context(), id)
 	if err != nil {
 		title, err = client.LookupSeries(r.Context(), id)
 	}
-	if err != nil {
-		return url.URL{}, false
-	}
-	source, ok := posterSource(title.Poster)
-	return source, ok && source.RawQuery == ""
+	return title.Poster, err
 }
 
 // cachePoster downloads one image into the cache, following redirects only within the source origin.
