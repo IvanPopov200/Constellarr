@@ -15,7 +15,6 @@ import {
   SettingsIcon,
   ShieldCheckIcon,
   SmartphoneIcon,
-  SparklesIcon,
   TvIcon,
   UsersIcon,
 } from 'lucide-react'
@@ -30,7 +29,6 @@ export type Route =
   | 'calendar'
   | 'requests'
   | 'explore'
-  | 'discover'
   | 'usenet'
   | 'torrents'
   | 'subtitles'
@@ -54,7 +52,6 @@ export const routes: Record<Route, RouteInfo> = {
   calendar: { label: 'Calendar', icon: CalendarDaysIcon, permission: 'library.read', keywords: 'schedule upcoming airing releases' },
   explore: { label: 'Explore', icon: CompassIcon, permission: 'library.read', keywords: 'browse trending popular streaming netflix upcoming tmdb watch' },
   requests: { label: 'Requests', icon: InboxIcon, permission: 'requests.approve', keywords: 'ask approve overseerr' },
-  discover: { label: 'Recommendations', icon: SparklesIcon, permission: 'library.read', keywords: 'discover ai suggestions' },
   usenet: { label: 'Usenet', icon: DownloadIcon, permission: 'downloads.read', keywords: 'downloads queue nzb sabnzbd' },
   torrents: { label: 'Torrents', icon: MagnetIcon, permission: 'downloads.read', keywords: 'downloads queue magnet seeding qbittorrent' },
   subtitles: { label: 'Subtitles', icon: CaptionsIcon, permission: 'subtitles.read', keywords: 'captions srt bazarr' },
@@ -87,7 +84,7 @@ export const settingsItem: NavItem = { id: 'settings', label: 'Settings', icon: 
 export const navGroups: { label: string; items: NavItem[] }[] = [
   { label: '', items: [page('overview')] },
   { label: 'Library', items: libraryRoutes.map(page) },
-  { label: 'Discover', items: [page('explore'), page('calendar'), page('requests'), page('discover')] },
+  { label: 'Discover', items: [page('explore'), page('calendar'), page('requests')] },
   { label: 'Activity', items: [downloadsItem, page('subtitles')] },
   { label: 'Settings', items: [settingsItem] },
 ]

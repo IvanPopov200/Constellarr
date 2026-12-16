@@ -230,8 +230,10 @@ and the accepted action.
 - `NewRequestDialog`: metadata search and submission.
 - `CalendarPage` + `CalendarMonth`: upcoming, list, and month views with type filters,
   date bounds, and the `.ics` link.
-- `RecommendationsPanel` and `AISettings`: taste selection, candidate acceptance, and
-  provider configuration. All four are exported for the app shell to mount.
+- `ExplorePage` + `RecommendationsShowcase`: surfaces saved AI recommendations inline
+  alongside TMDB discovery rails.
+- `AIProviderSection` (`recommendations-ai-settings.tsx`): provider configuration under
+  Settings › Connections.
 - `frontend/src/lib/discovery-api.ts` holds the typed client and the display helpers.
 - The request list and detail dialog show names (with `You` for the signed-in account) and
   never print internal IDs as prose; the catalog action is labelled for its section

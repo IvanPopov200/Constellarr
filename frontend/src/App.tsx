@@ -19,7 +19,6 @@ const CompanionPage = lazy(() => import('@/components/companion-page').then((mod
 const ExplorePage = lazy(() => import('@/components/explore-page').then((module) => ({ default: module.ExplorePage })))
 const RequestsPage = lazy(() => import('@/components/requests-page').then((module) => ({ default: module.RequestsPage })))
 const CalendarPage = lazy(() => import('@/components/calendar-page').then((module) => ({ default: module.CalendarPage })))
-const RecommendationsPanel = lazy(() => import('@/components/recommendations-panel').then((module) => ({ default: module.RecommendationsPanel })))
 const MigrationPage = lazy(() => import('@/components/migration-page').then((module) => ({ default: module.MigrationPage })))
 const DownloadQueue = lazy(() => import('@/components/download-queue').then((module) => ({ default: module.DownloadQueue })))
 const DownloadControls = lazy(() => import('@/components/download-controls').then((module) => ({ default: module.DownloadControls })))
@@ -47,7 +46,7 @@ function PageSkeleton() {
 // Dark is the only theme; mark the document so dark: utilities apply before first paint.
 document.documentElement.classList.add('dark')
 
-const routeAliases: Record<string, Route> = { '': 'overview', search: 'movies', downloads: 'usenet', settings: 'connections', recommendations: 'discover' }
+const routeAliases: Record<string, Route> = { '': 'overview', search: 'movies', downloads: 'usenet', settings: 'connections', discover: 'explore', recommendations: 'explore' }
 
 function readHash() {
   return window.location.hash
@@ -149,14 +148,7 @@ function App() {
   else if (route === 'explore') page = <ExplorePage />
   else if (route === 'requests') page = <RequestsPage />
   else if (route === 'calendar') page = <CalendarPage />
-  else if (route === 'discover') {
-    page = (
-      <div className="flex flex-col gap-6">
-        <PageHeader title="Recommendations" />
-        <RecommendationsPanel />
-      </div>
-    )
-  } else if (route === 'subtitles') page = <SubtitlesPage key={hash} target={subtitleTarget} />
+  else if (route === 'subtitles') page = <SubtitlesPage key={hash} target={subtitleTarget} />
   else if (route === 'usenet' || route === 'torrents') {
     page = (
       <DownloadsFrame route={route}>
