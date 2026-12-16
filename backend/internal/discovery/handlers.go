@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
+	"github.com/IvanPopov200/Constellarr/backend/internal/cloud"
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery/ai"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -42,6 +43,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/calendar", s.handleCalendar)
 	mux.HandleFunc("GET /api/v1/calendar.ics", s.handleCalendarICS)
 	mux.HandleFunc("GET /api/v1/ai/status", s.handleAIStatus)
+	mux.HandleFunc("GET /api/v1/cloud/personalization", s.handlePersonalization)
+	mux.HandleFunc("PUT /api/v1/cloud/personalization", s.handlePersonalization)
 	mux.HandleFunc("GET /api/v1/ai/config", s.handleAIConfig)
 	mux.HandleFunc("PUT /api/v1/ai/config", s.handleAISaveConfig)
 	mux.HandleFunc("POST /api/v1/ai/test", s.handleAITest)
@@ -272,6 +275,33 @@ func calendarQuery(r *http.Request) (CalendarQuery, error) {
 		return CalendarQuery{}, ErrInvalid
 	}
 	return query, nil
+}
+
+func (s *Service) handlePersonalization(w http.ResponseWriter, r *http.Request) {
+	actor, _, ok := s.caller(w, r)
+	if !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	ctx := r.Context()
+	hosted := s.movies.Store.Cloud
+	custom := s.AIStatus(ctx).Configured
+	if r.Method == http.MethodPut {
+		var input cloud.Preference
+		if !decodeBody(w, r, &input, true, "personalization") {
+			return
+		}
+		if hosted == nil || custom && input.Enabled {
+			s.respond(w, 0, nil, ErrNotConfigured)
+			return
+		}
+		if err := hosted.SetPersonalization(ctx, actor, input.Enabled); err != nil {
+			s.respond(w, 0, nil, err)
+			return
+		}
+	}
+	pref, err := hosted.Personalization(ctx, actor)
+	pref.Available = pref.Available && !custom
+	s.respond(w, http.StatusOK, pref, err)
 }
 
 func (s *Service) handleAIStatus(w http.ResponseWriter, r *http.Request) {
@@ -525,7 +555,7 @@ func (s *Service) respond(w http.ResponseWriter, status int, body any, err error
 		code = http.StatusBadRequest
 	case errors.Is(err, ErrConflict):
 		code = http.StatusConflict
-	case errors.Is(err, ErrNotConfigured), errors.Is(err, downloads.ErrNotConfigured), errors.Is(err, ai.ErrNotConfigured):
+	case errors.Is(err, ErrNotConfigured), errors.Is(err, downloads.ErrNotConfigured), errors.Is(err, ai.ErrNotConfigured), errors.Is(err, cloud.ErrPersonalization):
 		code = http.StatusServiceUnavailable
 	}
 	writeJSON(w, code, map[string]string{"error": publicMessage(err)})

@@ -1,3 +1,4 @@
+import { CloudConnection } from '@/components/cloud'
 import { AIProviderSection } from '@/components/recommendations-ai-settings'
 import { TorrentSourceSettings } from '@/components/torrent-source-settings'
 import { torrentsApi } from '@/lib/torrents-api'
@@ -52,6 +53,8 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
         </Loaded>
       </SettingsSection>
 
+      {canWrite && <CloudConnection onChanged={movie.reload} />}
+
       <SettingsSection
         title="Movie and TV metadata"
         description="OMDb supplies titles, ratings, and posters. Once OMDb is set up, TV episode lists come from TVmaze, which needs no key."
@@ -68,7 +71,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
                   id="metadata-key"
                   label="OMDb API key"
                   configured={saved.metadataKeyConfigured}
-                  hint={saved.metadataKeyConfigured ? undefined : saved.metadataConfigured ? 'Not needed for the metadata proxy.' : undefined}
+                  hint={saved.metadataKeyConfigured ? undefined : saved.metadataConfigured ? 'Leave blank to use a configured proxy or Cloud.' : undefined}
                   value={draft.metadataAPIKey}
                   onChange={metadataAPIKey => movie.set({ metadataAPIKey })}
                 />
@@ -86,7 +89,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
 
       <SettingsSection
         title="TMDB"
-        description="Explore’s trending, streaming, and upcoming rows, plus cinema, digital, and physical calendar dates, come from TMDB through the Constellarr metadata proxy. A personal TMDB API key or read access token calls TMDB directly instead."
+        description="Explore and calendar release dates use TMDB. Add a personal key to connect directly, or use Constellarr Cloud or your own metadata proxy."
         aside={<ServiceStatus doc={doc} service="tmdb" resource={movie} fields={['tmdbAPIKey', 'clearTMDBKey']} configured={saved => saved.tmdbConfigured} run={testMovies} />}
       >
         <Loaded resource={movie}>
@@ -100,7 +103,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
                     label="Personal TMDB key (optional)"
                     configured={keySaved}
                     value={draft.tmdbAPIKey}
-                    hint={keySaved ? undefined : draft.clearTMDBKey ? 'The saved key is removed when you save.' : 'Leave blank to use the metadata proxy.'}
+                    hint={keySaved ? undefined : draft.clearTMDBKey ? 'The saved key is removed when you save.' : 'Leave blank to use a configured proxy or Cloud.'}
                     onChange={tmdbAPIKey => movie.set({ tmdbAPIKey, clearTMDBKey: false })}
                   />
                   <Field
@@ -123,10 +126,10 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
                 </div>
                 {keySaved && canWrite && (
                   <Button type="button" variant="link" size="sm" className="self-start" onClick={() => movie.set({ tmdbAPIKey: '', clearTMDBKey: true })}>
-                    Remove the key and use the metadata proxy
+                    Remove the personal TMDB key
                   </Button>
                 )}
-                {!saved.tmdbConfigured && !draft.tmdbAPIKey && <Callout tone="warning">No metadata proxy is set up. Add a personal TMDB key to use Explore.</Callout>}
+                {!saved.tmdbConfigured && !draft.tmdbAPIKey && <Callout tone="warning">To use Explore, enable Cloud or configure a personal TMDB key or metadata proxy.</Callout>}
                 <ServiceError doc={doc} service="tmdb" />
               </>
             )

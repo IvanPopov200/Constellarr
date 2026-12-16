@@ -55,9 +55,6 @@ func New(ctx context.Context, pool *db.Pool, manager *downloads.Manager) (*Servi
 func defaultConfig(directory string) Config {
 	metadataURL := "https://www.omdbapi.com/"
 	metadataKey := strings.TrimSpace(os.Getenv("OMDB_API_KEY"))
-	if metadataKey == "" {
-		metadataURL = envValue("OMDB_PROXY_URL", metadataURL)
-	}
 	return Config{
 		RootFolders:         []RootFolder{{ID: "movies", Path: filepath.Join(directory, "library", "movies")}},
 		FolderTemplate:      "{title} ({year}) [imdb-{imdbId}]",
@@ -348,15 +345,15 @@ func (s *Service) TMDB(ctx context.Context) (*metadata.TMDB, error) {
 	if err != nil {
 		return nil, err
 	}
-	base, ok := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	base, ok := cfg.TMDBSource()
 	if !ok {
 		return nil, fmt.Errorf("%w: TMDB needs the Constellarr metadata proxy or a personal TMDB key in Settings › Connections", ErrNotConfigured)
 	}
-	return metadata.NewTMDB(s.Store.pool, base, cfg.TMDBAPIKey)
+	return cfg.TMDBClient(s.Store.pool, base)
 }
 
 func (s *Service) metadataConfigured(cfg Config) bool {
-	return metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
+	return cfg.HasMetadata()
 }
 
 func (s *Service) metadataClient(ctx context.Context) (*metadata.Client, error) {
@@ -367,7 +364,7 @@ func (s *Service) metadataClient(ctx context.Context) (*metadata.Client, error) 
 	if !s.metadataConfigured(cfg) {
 		return nil, fmt.Errorf("movies: OMDb API key is not configured: %w", ErrNotConfigured)
 	}
-	client, err := metadata.New(cfg.MetadataURL, cfg.MetadataAPIKey)
+	client, err := cfg.MetadataClient()
 	if err != nil {
 		return nil, fmt.Errorf("movies: %w", err)
 	}
@@ -376,7 +373,7 @@ func (s *Service) metadataClient(ctx context.Context) (*metadata.Client, error) 
 
 // lookup answers from the shared cache unless fresh, so adding a title just shown in search or a poster costs no request.
 func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string, fresh bool) (metadata.Title, error) {
-	client, err := metadata.New(cfg.MetadataURL, cfg.MetadataAPIKey)
+	client, err := cfg.MetadataClient()
 	if err != nil {
 		return metadata.Title{}, fmt.Errorf("movies: %w", err)
 	}
@@ -395,11 +392,11 @@ func (s *Service) lookup(ctx context.Context, cfg Config, imdbID string, fresh b
 
 // fetchReleaseDates reads TMDB release dates for the configured region.
 func (s *Service) fetchReleaseDates(ctx context.Context, cfg Config, imdbID string, fresh bool) (metadata.ReleaseDates, error) {
-	base, ok := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	base, ok := cfg.TMDBSource()
 	if !ok {
 		return metadata.ReleaseDates{}, ErrNotConfigured
 	}
-	client, err := metadata.NewTMDB(s.Store.pool, base, cfg.TMDBAPIKey)
+	client, err := cfg.TMDBClient(s.Store.pool, base)
 	if err != nil {
 		return metadata.ReleaseDates{}, fmt.Errorf("movies: %w", err)
 	}
@@ -1022,7 +1019,7 @@ func (s *Service) refresh(ctx context.Context, id string, skipOMDb bool) (Movie,
 		return Movie{}, err
 	}
 	omdbConfigured := s.metadataConfigured(cfg) && !skipOMDb
-	_, tmdbConfigured := metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	_, tmdbConfigured := cfg.TMDBSource()
 	if !omdbConfigured && !tmdbConfigured {
 		return Movie{}, fmt.Errorf("movies: OMDb API key is not configured: %w", ErrNotConfigured)
 	}
@@ -1478,13 +1475,13 @@ func (s *Service) ConfigView(ctx context.Context) (Config, error) {
 }
 
 func configView(cfg Config) Config {
-	metadataConfigured := metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
+	metadataConfigured := cfg.HasMetadata()
 	jellyfinConfigured := cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != ""
 	cfg.MetadataPausedUntil = nil
-	if until := metadata.PausedUntil(cfg.MetadataURL, cfg.MetadataAPIKey); metadataConfigured && !until.IsZero() {
+	if until := metadata.PausedUntil(cfg.omdbBase(), cfg.MetadataAPIKey); metadataConfigured && !until.IsZero() {
 		cfg.MetadataPausedUntil = &until
 	}
-	_, cfg.TMDBConfigured = metadata.TMDBSource(cfg.MetadataURL, cfg.TMDBAPIKey)
+	_, cfg.TMDBConfigured = cfg.TMDBSource()
 	cfg.MetadataKeyConfigured = strings.TrimSpace(cfg.MetadataAPIKey) != ""
 	cfg.TMDBKeyConfigured = cfg.TMDBAPIKey != ""
 	cfg.MetadataAPIKey = ""

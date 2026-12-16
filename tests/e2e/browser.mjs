@@ -31,6 +31,20 @@ async function createAdmin() {
   await button('Create account').click()
 }
 
+async function chooseCloud() {
+  const enable = button('Enable Constellarr Cloud')
+  await expect(enable).toBeDisabled()
+  for (const box of await page.getByRole('checkbox').all()) await expect(box).not.toBeChecked()
+  if (scenario === 'fresh') {
+    await page.getByRole('checkbox', { name: 'Cloud AI' }).check()
+    await page.getByRole('checkbox', { name: 'Usage statistics' }).check()
+    await page.getByRole('checkbox', { name: /^I agree to the Cloud terms/ }).check()
+    await enable.click()
+  } else {
+    await button('Continue without Cloud').click()
+  }
+}
+
 async function startFresh() {
   await page.getByRole('button', { name: /^Start fresh/ }).click()
   await page.getByRole('checkbox', { name: 'Torrents' }).check()
@@ -137,6 +151,13 @@ async function get(route) {
 async function verify() {
   assert.equal((await (await get('/auth/status')).json()).authenticated, true)
   assert.equal((await (await get('/onboarding')).json()).step, 'complete')
+  const cloud = await (await get('/cloud')).json()
+  assert.equal(cloud.decided, true)
+  assert.equal(cloud.enabled, scenario === 'fresh')
+  assert.equal(cloud.ai, scenario === 'fresh')
+  assert.equal(cloud.analytics, scenario === 'fresh')
+  assert.equal(cloud.pendingSync || cloud.diagnostics, false)
+  assert.equal((await (await get('/cloud/personalization')).json()).enabled, false)
   await expect.poll(async () => {
     const downloads = await (await get('/downloads')).json()
     const { jobs } = await (await get('/torrents')).json()
@@ -175,6 +196,7 @@ try {
   await page.goto('/')
   if (phase === 'setup') {
     await createAdmin()
+    await chooseCloud()
     if (scenario === 'fresh') await startFresh()
     else {
       await writeFile(path.join(dir, 'legacy.json'), JSON.stringify(await legacyFiles(true)))

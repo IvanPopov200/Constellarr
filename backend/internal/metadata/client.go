@@ -104,6 +104,8 @@ func New(baseURL, apiKey string) (*Client, error) {
 	return &Client{base: base, apiKey: apiKey, http: &http.Client{Timeout: requestTimeout, CheckRedirect: sameOrigin(base)}}, nil
 }
 
+func (c *Client) SetTransport(t http.RoundTripper) { c.http.Transport = t }
+
 func parseBaseURL(raw, fallback string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

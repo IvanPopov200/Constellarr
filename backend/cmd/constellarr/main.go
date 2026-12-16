@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -17,6 +18,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/api"
 	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
+	"github.com/IvanPopov200/Constellarr/backend/internal/cloud"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/discovery"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
@@ -146,6 +148,11 @@ func runServer(shutdown context.Context, addr, databasePath string, logStore *ap
 		return false, err
 	}
 	automation.add(movieLibrary.Close)
+	hosted, err := cloud.New(workersCtx, pool, operations.Version)
+	if err != nil {
+		return false, err
+	}
+	movieLibrary.Store.Cloud = hosted
 	tvLibrary, err := tv.New(workersCtx, pool, manager, movieLibrary.Store)
 	if err != nil {
 		return false, err
@@ -236,6 +243,8 @@ func runServer(shutdown context.Context, addr, databasePath string, logStore *ap
 		return false, err
 	}
 	ops.RegisterJobs(
+		operations.Job{Name: "cloud", Title: "Sync Cloud", Interval: cloud.Interval,
+			Detail: "Retries Cloud preference changes and sends opted-in reports.", Run: hosted.Sync},
 		operations.Job{Name: "movies", Title: "Movie automation", Interval: movies.AutomationInterval, Skip: []error{movies.ErrConflict},
 			Detail: "Imports finished downloads, syncs RSS and watchlists, searches for wanted movies and refreshes metadata.",
 			Run:    func(ctx context.Context) error { _, err := movieLibrary.Sync(ctx, true); return err }},
@@ -272,6 +281,23 @@ func runServer(shutdown context.Context, addr, databasePath string, logStore *ap
 	)
 	// Operations starts first so the workers' first passes are recorded.
 	ops.Start(shutdown)
+	var cloudWorker sync.WaitGroup
+	automation.add(cloudWorker.Wait)
+	cloudWorker.Go(func() {
+		ticker := time.NewTicker(cloud.Interval)
+		defer ticker.Stop()
+		for {
+			status := hosted.Status()
+			if status.Enabled || status.PendingRemoval {
+				_ = operations.TrackJob("cloud", func() error { return hosted.Sync(workersCtx) })
+			}
+			select {
+			case <-workersCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
 	for _, start := range []func(context.Context){
 		manager.Start, movieLibrary.Start, tvLibrary.Start, musicLibrary.Start,
 		transfers.Start, access.Start, requests.Start, captions.Start, migrator.Start,

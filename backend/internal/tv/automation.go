@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
-	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
@@ -479,7 +478,7 @@ func grabTarget(release Release, episodes []Episode) (Target, bool) {
 
 func (s *Service) refreshDueSeries(ctx context.Context, seriesList []Series, backgroundErrors *[]error) error {
 	sharedCfg, err := s.Shared.Config(ctx)
-	if err != nil || !metadata.Configured(sharedCfg.MetadataURL, sharedCfg.MetadataAPIKey) {
+	if err != nil || !sharedCfg.HasMetadata() {
 		return nil
 	}
 	refreshed := 0

@@ -2,9 +2,11 @@ package movies
 
 import (
 	"errors"
+	"time"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/cloud"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
-	"time"
 )
 
 var (
@@ -19,6 +21,7 @@ type RootFolder struct {
 }
 
 type Config struct {
+	cloud               *cloud.Service
 	RootFolders         []RootFolder `json:"rootFolders"`
 	FolderTemplate      string       `json:"folderTemplate"`
 	FileTemplate        string       `json:"fileTemplate"`

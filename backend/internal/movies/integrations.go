@@ -434,7 +434,7 @@ func (s *Service) TestConnections(ctx context.Context) (ConnectionTests, error) 
 	tests := ConnectionTests{}
 	if !s.metadataConfigured(cfg) {
 		tests.Metadata.Error = "OMDb API key is not configured"
-	} else if client, err := metadata.New(cfg.MetadataURL, cfg.MetadataAPIKey); err != nil {
+	} else if client, err := cfg.MetadataClient(); err != nil {
 		tests.Metadata.Error = sanitizeMessage(cfg, err.Error())
 	} else {
 		checkCtx, cancel := context.WithTimeout(ctx, providerTimeout)

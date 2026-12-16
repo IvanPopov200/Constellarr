@@ -241,6 +241,14 @@ func (p exploreProfile) exclude(c Candidate) bool {
 // TailoredExplore returns the caller's latest Explore picks and kicks off a background refresh when stale.
 func (s *Service) TailoredExplore(ctx context.Context, actor string, perms Permissions) (TailoredView, error) {
 	status := s.AIStatus(ctx)
+	custom := status.Configured
+	if !custom {
+		pref, err := s.movies.Store.Cloud.Personalization(ctx, actor)
+		if err != nil {
+			return TailoredView{}, err
+		}
+		status.Configured = pref.Available && pref.Enabled
+	}
 	latest, err := s.latestRecommendationForTypes(ctx, actor, []string{"any", MediaMovie, MediaTV})
 	if err != nil {
 		return TailoredView{}, err
@@ -251,7 +259,8 @@ func (s *Service) TailoredExplore(ctx context.Context, actor string, perms Permi
 	}
 	key := "explore:" + actor
 	refreshing := s.tailoredRefreshing(key)
-	stale := latest == nil || s.now().Sub(latest.CreatedAt) > tailoredTTL || activeCandidateCount(latest, false) < tailoredMinActive
+	// A short Cloud result should not trigger another paid request on each event refresh.
+	stale := latest == nil || s.now().Sub(latest.CreatedAt) > tailoredTTL || custom && activeCandidateCount(latest, false) < tailoredMinActive
 	if status.Configured && stale && len(profile.signals) > 0 && !refreshing && s.beginTailored(key) {
 		refreshing = true
 		s.workers.Go(func() {
@@ -292,7 +301,7 @@ func (s *Service) RefreshExploreTailored(ctx context.Context, actor string, perm
 }
 
 func (s *Service) generateExploreTailored(ctx context.Context, actor string, avoidPrevious bool) (Recommendation, error) {
-	client, err := s.AI.Client(ctx)
+	client, configured, err := s.AI.ConfiguredClient(ctx)
 	if err != nil {
 		return Recommendation{}, err
 	}
@@ -305,8 +314,16 @@ func (s *Service) generateExploreTailored(ctx context.Context, actor string, avo
 		}
 	}
 	profile := s.buildExploreProfile(ctx, actor, previous)
-	prompt := buildExplorePrompt(profile, tailoredExploreCount+4)
-	content, err := client.Complete(ctx, prompt)
+	var content, model string
+	if configured {
+		model = client.Model()
+		content, err = client.Complete(ctx, buildExplorePrompt(profile, tailoredExploreCount+4))
+	} else if hosted := s.movies.Store.Cloud; hosted != nil {
+		model = "Constellarr Cloud"
+		content, err = hosted.Recommend(ctx, actor, profile.topGenres, tailoredExploreCount+4)
+	} else {
+		return Recommendation{}, ErrNotConfigured
+	}
 	if err != nil {
 		return Recommendation{}, err
 	}
@@ -337,7 +354,7 @@ func (s *Service) generateExploreTailored(ctx context.Context, actor string, avo
 		warnings = append(warnings, "The model did not return fresh verified recommendations.")
 	}
 	rec := Recommendation{
-		ID: rand.Text(), UserID: actor, Model: client.Model(), MediaType: "any",
+		ID: rand.Text(), UserID: actor, Model: model, MediaType: "any",
 		Input:      RecommendationInput{MediaType: "any", UseHistory: true, Genres: profile.topGenres, Count: tailoredExploreCount},
 		Candidates: kept, Warnings: warnings,
 	}

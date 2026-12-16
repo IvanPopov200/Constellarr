@@ -24,8 +24,8 @@ services:
       - ${E2E_DIR:?}/config:/config
       - ${E2E_DIR:?}/data:/data
     environment:
-      OMDB_URL: http://127.0.0.1:41900/omdb/
-      OMDB_API_KEY: proof-api-key-2026
+      CONSTELLARR_CLOUD_URL: http://127.0.0.1:41900
+      OMDB_URL: ${E2E_METADATA_URL:-}
       TVMAZE_URL: http://127.0.0.1:41900/tvmaze
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]

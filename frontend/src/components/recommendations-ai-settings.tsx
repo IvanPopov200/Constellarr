@@ -18,6 +18,7 @@ export function AIProviderSection({ doc, ai }: { doc: SettingsDocument; ai: Reso
   return (
     <SettingsSection
       title="AI provider"
+      description="A custom provider takes priority over Cloud for Explore and enables Watch Tonight, music picks and subtitle translation."
       aside={<ServiceStatus doc={doc} service="ai" resource={ai} fields={aiFields} configured={saved => Boolean(saved.baseURL && saved.model)} optional run={testAI} />}
     >
       <Loaded resource={ai}>

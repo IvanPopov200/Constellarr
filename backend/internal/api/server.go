@@ -41,6 +41,9 @@ func New(pool *db.Pool, services ...Services) http.Handler {
 		registerDownloads(mux, services[0].Downloads)
 	}
 	if len(services) != 0 && services[0].Movies != nil {
+		if service := services[0].Movies.Store.Cloud; service != nil {
+			registerCloud(mux, service)
+		}
 		registerMovies(mux, services[0].Movies)
 		registerMoviePosters(mux, services[0].Movies)
 		registerTMDBImages(mux, services[0].Movies)

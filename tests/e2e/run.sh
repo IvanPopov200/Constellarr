@@ -37,6 +37,9 @@ for scenario in fresh import; do
   mkdir -p "$dir"/{config,data,fixtures}
   compose="$dir/compose"
   printf "E2E_DIR='%s'\nE2E_UID=%s\nE2E_GID=%s\n" "$dir" "$(id -u)" "$(id -g)" > "$dir/compose.env"
+  if [[ $scenario == import ]]; then
+    echo "E2E_METADATA_URL=http://127.0.0.1:41900/omdb/" >> "$dir/compose.env"
+  fi
   extra_compose=()
   if [[ -n ${E2E_APP_IMAGE:-} ]]; then
     printf "services:\n  app:\n    image: %s\n" "$E2E_APP_IMAGE" > "$dir/app-image.yaml"
@@ -44,7 +47,7 @@ for scenario in fresh import; do
   fi
   {
     echo '#!/usr/bin/env bash'
-    echo 'unset E2E_DIR E2E_UID E2E_GID'
+    echo 'unset E2E_DIR E2E_UID E2E_GID E2E_METADATA_URL'
     printf 'exec %q ' "${docker_cmd[0]}"
     printf '%q ' "${docker_cmd[@]:1}" compose --env-file "$dir/compose.env" -p "$project" -f "$suite/compose.yaml" "${extra_compose[@]}"
     printf '"$@"\n'

@@ -202,19 +202,22 @@ func TMDBSource(omdbURL, personalKey string) (string, bool) {
 		return TMDBAPIURL, true
 	}
 	proxy := strings.TrimSpace(omdbURL)
-	if officialOMDb(proxy) {
+	if OfficialOMDb(proxy) {
 		proxy = strings.TrimSpace(os.Getenv("OMDB_PROXY_URL"))
 	}
-	if proxy == "" || officialOMDb(proxy) {
+	if proxy == "" || OfficialOMDb(proxy) {
 		return "", false
 	}
 	return strings.TrimSuffix(proxy, "/") + "/tmdb/3", true
 }
 
-func officialOMDb(raw string) bool {
+func OfficialOMDb(raw string) bool {
 	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
 	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
-	return raw == "" || err != nil || host == "omdbapi.com" || strings.HasSuffix(host, ".omdbapi.com")
+	return raw == "" || host == "omdbapi.com" || strings.HasSuffix(host, ".omdbapi.com")
 }
 
 func NewTMDB(pool *db.Pool, baseURL, key string) (*TMDB, error) {
@@ -235,6 +238,8 @@ func NewTMDB(pool *db.Pool, baseURL, key string) (*TMDB, error) {
 	}
 	return &TMDB{base: base, key: key, pool: pool, http: client}, nil
 }
+
+func (c *TMDB) SetTransport(t http.RoundTripper) { c.http.Transport = t }
 
 type bearer string
 

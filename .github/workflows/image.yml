@@ -98,11 +98,10 @@ jobs:
           definition=$(jq -er '.entries[] | select(.id == "torrentleech") | .id' "$catalog")
           curl -fsS -b "$cookie" "$api/torrent-sources/private-catalog/$definition" | jq -e 'any(.fields[]; .type == "password")'
           if [ -z "$EXPECTED_URL" ]; then exit 0; fi
+          curl -fsS -b "$cookie" "$api/cloud" |
+            jq -e --arg url "${EXPECTED_URL%/}" '.available and .endpoint == $url and (.decided or .enabled | not)'
           curl -fsS -b "$cookie" "$api/movie-config" |
-            jq -e --arg url "$EXPECTED_URL" '.metadataConfigured and .metadataURL == $url'
-          curl -fsS -b "$cookie" "$api/movies/discover?q=The%20Matrix" | jq -e 'any(.[]; .imdbId == "tt0133093")'
-          curl -fsS -b "$cookie" "$api/movie-poster?imdbId=tt0133093&w=192" -o "$RUNNER_TEMP/poster"
-          file --mime-type -b "$RUNNER_TEMP/poster" | grep -Eq '^image/(jpeg|png|webp)$'
+            jq -e '(.metadataConfigured or .tmdbConfigured | not)'
 
       - name: Build the native Linux archive for ${{ matrix.arch }}
         uses: docker/build-push-action@v6

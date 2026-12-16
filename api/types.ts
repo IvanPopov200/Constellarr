@@ -174,6 +174,69 @@ export type AuthUser = {
     hasPassword: boolean;
 };
 
+// From cloud/types.go
+export type CloudDiagnosis = {
+    code: string;
+    advice: string;
+};
+
+// From cloud/types.go
+export type CloudFailure = {
+    code: string;
+    count: number;
+};
+
+// From cloud/types.go
+export type CloudPersonalization = {
+    available: boolean;
+    enabled: boolean;
+};
+
+// From cloud/types.go
+export type CloudPlatform = {
+    os: string;
+    arch: string;
+    completed: number;
+    failed: number;
+};
+
+// From cloud/types.go
+export type CloudPreference = {
+    enabled: boolean;
+};
+
+// From cloud/types.go
+export type CloudReport = {
+    version: string;
+    errors?: CloudFailure[];
+    platform?: CloudPlatform;
+};
+
+// From cloud/types.go
+export type CloudSettings = {
+    enabled: boolean;
+    policy: number;
+    diagnostics: boolean;
+    analytics: boolean;
+    ai: boolean;
+};
+
+// From cloud/types.go
+export type CloudStatus = CloudSettings & {
+    available: boolean;
+    endpoint: string;
+    decided: boolean;
+    legacy: boolean;
+    aiAvailable: boolean;
+    acceptedAt?: string;
+    pendingSync: boolean;
+    previousEndpoints?: string[];
+    pendingRemoval: boolean;
+    lastReportAt?: string;
+    report?: CloudReport;
+    diagnoses?: CloudDiagnosis[];
+};
+
 // From discovery/types.go
 export type DiscoveryAIStatus = {
     configured: boolean;

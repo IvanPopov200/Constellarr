@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/cloud"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -43,6 +44,7 @@ type rowScanner interface {
 type querier = db.Querier
 
 type Store struct {
+	Cloud    *cloud.Service
 	pool     *db.Pool
 	jellyfin jellyfinIndex
 }
@@ -732,7 +734,9 @@ func loadConfig(ctx context.Context, q querier) (Config, error) {
 }
 
 func (s *Store) Config(ctx context.Context) (Config, error) {
-	return loadConfig(ctx, s.pool)
+	cfg, err := loadConfig(ctx, s.pool)
+	cfg.cloud = s.Cloud
+	return cfg, err
 }
 
 func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
@@ -786,7 +790,8 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 	if err := validateConfig(cfg); err != nil {
 		return Config{}, err
 	}
-	cfg.MetadataConfigured = metadata.Configured(cfg.MetadataURL, cfg.MetadataAPIKey)
+	cfg.cloud = s.Cloud
+	cfg.MetadataConfigured = cfg.HasMetadata()
 	cfg.JellyfinConfigured = cfg.JellyfinURL != "" && cfg.JellyfinAPIKey != ""
 	encoded, err := encode(cfg)
 	if err != nil {
