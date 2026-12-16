@@ -40,7 +40,7 @@ type fakeJellyfin struct {
 	quickStarts int
 	approved    map[string]string
 	// onCreateUser runs right after POST /Users/New inserts a user, outside mu, so tests can inject races.
-	onCreateUser func(name string)
+	onCreateUser func(name, id string)
 	// resetPasswordSawTrue records if any Password call sent ResetPassword: true.
 	resetPasswordSawTrue bool
 	// infoStatus, authStatus, and emptyCreateID let tests inject error and malformed responses.
@@ -292,7 +292,7 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 		hook := fake.onCreateUser
 		fake.mu.Unlock()
 		if hook != nil {
-			hook(input.Name)
+			hook(input.Name, id)
 		}
 		_ = json.NewEncoder(w).Encode(created)
 	})
@@ -954,7 +954,7 @@ func TestBidirectionalUserLifecycleWithJellyfin(t *testing.T) {
 	}
 
 	// Compensation delete: if local SQLite insert hits a conflict after Jellyfin creates the user, Jellyfin user is rolled back.
-	fake.onCreateUser = func(name string) {
+	fake.onCreateUser = func(name, _ string) {
 		_, _ = e.pool.Exec(context.Background(),
 			`INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES ('race-id', ?1, ?2, '', true)`,
 			name, strings.ToLower(name))
@@ -1014,7 +1014,7 @@ func TestBidirectionalUserLifecycleWithJellyfin(t *testing.T) {
 	}
 	// Sign kara in with adminPassword (will JIT-link unless we block JIT; instead create a session directly).
 	karaSession := e.createSessionForTest(t, "race-pw")
-	fake.onCreateUser = func(name string) {
+	fake.onCreateUser = func(name, _ string) {
 		if strings.EqualFold(name, "kara") {
 			_, _ = e.pool.Exec(context.Background(), `UPDATE auth_users SET jellyfin_id = 'concurrent-link-id' WHERE id = 'race-pw'`)
 		}
@@ -1028,6 +1028,27 @@ func TestBidirectionalUserLifecycleWithJellyfin(t *testing.T) {
 	fake.onCreateUser = nil
 	if fake.userByName("kara") != nil {
 		t.Fatal("conflicted self password change must delete the orphaned Jellyfin user")
+	}
+	// If a concurrent link adopted the exact newly provisioned Jellyfin ID, cleanup must NOT delete it in Jellyfin.
+	if _, err := e.pool.Exec(context.Background(), `UPDATE auth_users SET jellyfin_id = NULL WHERE id = 'race-pw'`); err != nil {
+		t.Fatal(err)
+	}
+	var adoptedID string
+	fake.onCreateUser = func(name, id string) {
+		if strings.EqualFold(name, "kara") {
+			adoptedID = id
+			_, _ = e.pool.Exec(context.Background(), `UPDATE auth_users SET jellyfin_id = ?1 WHERE id = 'race-pw'`, id)
+		}
+	}
+	if rec := e.do(t, http.MethodPut, "/api/v1/auth/password", map[string]string{
+		"currentPassword": adminPassword,
+		"newPassword":     "kara-updated-99",
+	}, karaSession); rec.Code != http.StatusConflict {
+		t.Fatalf("same-ID concurrent link during self password change must return 409: %d %s", rec.Code, rec.Body.String())
+	}
+	fake.onCreateUser = nil
+	if adoptedID == "" || fake.userByID(adoptedID) == nil {
+		t.Fatalf("cleanup must not delete a Jellyfin user already adopted by a concurrent link: adoptedID=%q", adoptedID)
 	}
 
 	// Unreachable Jellyfin fails createUser with 502 and leaves no unlinked local user behind.

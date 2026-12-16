@@ -653,7 +653,10 @@ func (s *Service) updateUserPassword(ctx context.Context, id, password string, e
 	}
 	if err := s.savePasswordHash(ctx, id, hash, newJellyfinID, expectedJellyfinID); err != nil {
 		if newJellyfinID != "" {
-			_ = server.deleteUser(context.WithoutCancel(ctx), newJellyfinID)
+			var adopted bool
+			if qerr := s.pool.QueryRow(context.WithoutCancel(ctx), `SELECT EXISTS (SELECT 1 FROM auth_users WHERE jellyfin_id = ?1)`, newJellyfinID).Scan(&adopted); qerr == nil && !adopted {
+				_ = server.deleteUser(context.WithoutCancel(ctx), newJellyfinID)
+			}
 		}
 		return err
 	}
