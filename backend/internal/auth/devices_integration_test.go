@@ -126,7 +126,7 @@ func TestDeviceSignInWithJellyfin(t *testing.T) {
 	if recorder := e.deviceSignIn(t, "jellyfin", "alice", "wrong"); recorder.Code != http.StatusBadRequest {
 		t.Fatalf("wrong Jellyfin password: %d", recorder.Code)
 	}
-	access, phone := e.device(t, e.deviceSignIn(t, "jellyfin", "alice", "jf-alice"))
+	access, phone := e.device(t, e.deviceSignIn(t, "", "alice", "jf-alice"))
 	if access.User.Name != "Alice" || access.User.HasPassword {
 		t.Fatalf("Jellyfin device user = %+v", access.User)
 	}

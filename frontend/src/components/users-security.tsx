@@ -281,8 +281,11 @@ export function UsersSecurity() {
           <Button variant="outline" size="sm" onClick={() => void logout()}>Sign out</Button>
         </div>
       </SettingsSection>
-      <SettingsSection title="Password" description={user?.hasPassword === false ? 'Managed by Jellyfin.' : 'Changing it signs you out everywhere.'}>
-        {user?.hasPassword === false ? <p className="text-[13px] text-muted-foreground">You sign in with your Jellyfin password. Change it in Jellyfin.</p> : <ChangePassword />}
+      <SettingsSection
+        title="Password"
+        description={user?.jellyfinRemoved ? 'This account was removed in Jellyfin.' : 'Changing it updates your password everywhere and signs you out.'}
+      >
+        {user?.jellyfinRemoved ? <p className="text-[13px] text-muted-foreground">Your account was deleted in Jellyfin, so its password can no longer be changed.</p> : <ChangePassword />}
       </SettingsSection>
       <Devices tokens={tokens} aside={<Button asChild size="sm" variant="outline"><a href="#companion">Connect a phone</a></Button>} />
       <Tokens load={tokens} />

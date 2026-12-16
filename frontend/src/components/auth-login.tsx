@@ -10,7 +10,6 @@ import { useAuth } from '@/lib/auth-context'
 
 export function AuthLogin({ notice = '' }: { notice?: string }) {
   const { login, jellyfin } = useAuth()
-  const [viaJellyfin, setViaJellyfin] = useState(false)
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [visible, setVisible] = useState(false)
@@ -23,8 +22,8 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault()
     setSubmitted(true)
-    // Jellyfin allows accounts without a password.
-    const empty = { name: !name.trim(), password: !password && !viaJellyfin }
+    // Jellyfin allows non-admin accounts without a password.
+    const empty = { name: !name.trim(), password: !password && !jellyfin }
     setMissing(empty)
     if (empty.name || empty.password) {
       document.getElementById(empty.name ? 'login-name' : 'login-password')?.focus()
@@ -33,7 +32,7 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
     setBusy(true)
     setError('')
     try {
-      await login({ name: name.trim(), password }, viaJellyfin)
+      await login({ name: name.trim(), password })
     } catch (cause) {
       setError(errorMessage(cause))
       setBusy(false)
@@ -46,7 +45,7 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
   }
 
   return (
-    <AuthCard title={viaJellyfin ? 'Sign in with Jellyfin' : 'Sign in to Constellarr'} description={viaJellyfin ? 'Use your Jellyfin name and password.' : undefined}>
+    <AuthCard title="Sign in to Constellarr">
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
         {notice && !submitted && <Callout tone="warning" live>{notice}</Callout>}
         <Field label="Name" htmlFor="login-name" error={missing.name && 'Enter your name.'}>
@@ -95,25 +94,9 @@ export function AuthLogin({ notice = '' }: { notice?: string }) {
         </Field>
         <FormError message={error} />
         <Button type="submit" size="lg" className="mt-2 w-full" busy={busy}>
-          {viaJellyfin ? 'Sign in with Jellyfin' : 'Sign in'}
+          Sign in
         </Button>
-        {jellyfin && (
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            className="w-full"
-            disabled={busy}
-            onClick={() => {
-              setViaJellyfin(!viaJellyfin)
-              setError('')
-              setMissing({ name: false, password: false })
-            }}
-          >
-            {viaJellyfin ? 'Use a Constellarr account' : 'Sign in with Jellyfin'}
-          </Button>
-        )}
-        {error && !viaJellyfin && <p className="text-[13px] leading-relaxed text-muted-foreground">Forgot your password? Another administrator can reset it in Users & access.</p>}
+        {error && <p className="text-[13px] leading-relaxed text-muted-foreground">Forgot your password? Another administrator can reset it in Users & access.</p>}
       </form>
     </AuthCard>
   )

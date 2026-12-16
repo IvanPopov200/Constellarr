@@ -4,7 +4,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
-import { EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
+import { Callout, EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
@@ -69,12 +69,12 @@ function AccountDialog({ person, roles, self, jellyfin, onClose, onChange, onSav
   const [selected, setSelected] = useState(() => (person ? roleIdsFor(person, roles) : viewer ? [viewer.id] : []))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const fromJellyfin = Boolean(person?.jellyfinId && !person.hasPassword)
+  const removed = Boolean(person?.jellyfinRemoved)
   const changed = !person || name.trim() !== person.name || selected.join() !== roleIdsFor(person, roles).join()
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (name.trim().length < 2) return setError('Use a name of at least 2 characters.')
+    if (name.trim().length < 1) return setError('Enter a name.')
     if (!person && password.length < 8) return setError('Use a password of at least 8 characters.')
     setBusy(true)
     setError('')
@@ -107,71 +107,76 @@ function AccountDialog({ person, roles, self, jellyfin, onClose, onChange, onSav
     <FormDialog
       id="account-form"
       title={person ? person.name : 'New account'}
+      description={!person && jellyfin ? 'Also creates this account in Jellyfin.' : undefined}
       busy={busy}
       error={error}
       submitLabel={person ? 'Save' : 'Create account'}
+      readOnly={removed}
       canSubmit={changed}
       onSubmit={submit}
       onClose={onClose}
     >
-      <div className={person ? undefined : 'grid gap-4 sm:grid-cols-2'}>
-        <Field label="Name" htmlFor="account-name" hint={person ? (fromJellyfin ? 'Follows the Jellyfin name.' : undefined) : 'Used to sign in.'}>
-          <Input id="account-name" value={name} autoFocus autoComplete="off" spellCheck={false} disabled={fromJellyfin} onChange={event => setName(event.target.value)} />
-        </Field>
-        {!person && (
-          <Field label="Password" htmlFor="account-password" hint="At least 8 characters.">
-            <Input id="account-password" type="password" value={password} autoComplete="new-password" onChange={event => setPassword(event.target.value)} />
-          </Field>
-        )}
-      </div>
-      <RolePicker roles={roles} selected={selected} onChange={setSelected} />
+      {removed ? (
+        <Callout tone="warning">Removed in Jellyfin. This user was deleted in Jellyfin and can no longer sign in; you can delete the account here.</Callout>
+      ) : (
+        <>
+          <div className={person ? undefined : 'grid gap-4 sm:grid-cols-2'}>
+            <Field label="Name" htmlFor="account-name" hint={person ? undefined : 'Used to sign in.'}>
+              <Input id="account-name" value={name} autoFocus autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
+            </Field>
+            {!person && (
+              <Field label="Password" htmlFor="account-password" hint="At least 8 characters.">
+                <Input id="account-password" type="password" value={password} autoComplete="new-password" onChange={event => setPassword(event.target.value)} />
+              </Field>
+            )}
+          </div>
+          <RolePicker roles={roles} selected={selected} onChange={setSelected} />
+        </>
+      )}
+      {person && self && !removed && jellyfin && !person.jellyfinId && (
+        <List>
+          <ListRow
+            title="Jellyfin"
+            subtitle="Links to Jellyfin on next sign-in, or link now to a matching Jellyfin user."
+            trailing={<Button type="button" variant="outline" size="sm" onClick={() => void link()}>Link</Button>}
+          />
+        </List>
+      )}
       {person && !self && (
         <List>
-          {fromJellyfin ? (
-            <ListRow title="Password" subtitle="Managed by Jellyfin." />
-          ) : (
-            <ListRow
-              title="Password"
-              subtitle="Set a new one and sign them out."
-              trailing={<Button type="button" variant="outline" size="sm" onClick={() => onReset(person)}>Reset</Button>}
-            />
-          )}
-          {person.jellyfinId ? (
-            <ListRow
-              title="Jellyfin"
-              subtitle="Linked. Jellyfin disables this account when it disables or deletes the user."
-              trailing={!fromJellyfin && (
-                <ConfirmDialog
-                  trigger={<Button type="button" variant="outline" size="sm">Unlink</Button>}
-                  title={`Unlink ${person.name} from Jellyfin?`}
-                  description="Their phones stop playing from Jellyfin until the account is linked again."
-                  confirmLabel="Unlink"
-                  onConfirm={async () => onChange(await authApi.unlinkJellyfin(person.id))}
+          {!removed && (
+            <>
+              <ListRow
+                title="Password"
+                subtitle={jellyfin ? 'Set a new one in Constellarr and Jellyfin and sign them out.' : 'Set a new one and sign them out.'}
+                trailing={<Button type="button" variant="outline" size="sm" onClick={() => onReset(person)}>Reset</Button>}
+              />
+              {person.jellyfinId ? (
+                <ListRow title="Jellyfin" subtitle="Linked with Jellyfin." />
+              ) : jellyfin && (
+                <ListRow
+                  title="Jellyfin"
+                  subtitle="Links to Jellyfin on next sign-in, or link now to a matching Jellyfin user."
+                  trailing={<Button type="button" variant="outline" size="sm" onClick={() => void link()}>Link</Button>}
                 />
               )}
-            />
-          ) : jellyfin && (
-            <ListRow
-              title="Jellyfin"
-              subtitle="Link to the Jellyfin user with the same name."
-              trailing={<Button type="button" variant="outline" size="sm" onClick={() => void link()}>Link</Button>}
-            />
-          )}
-          <ListRow
-            title={person.active ? 'Sign-in allowed' : 'Disabled'}
-            subtitle={person.active ? `Last signed in ${person.lastLoginAt ? formatAge(person.lastLoginAt) : 'never'}.` : 'This account cannot sign in.'}
-            trailing={person.active ? (
-              <ConfirmDialog
-                trigger={<Button type="button" variant="outline" size="sm">Disable</Button>}
-                title={`Disable ${person.name}?`}
-                description="They are signed out everywhere and their API tokens stop working. Enabling the account later does not restore the tokens."
-                confirmLabel="Disable"
-                onConfirm={() => setActive(false)}
+              <ListRow
+                title={person.active ? 'Sign-in allowed' : 'Disabled'}
+                subtitle={person.active ? `Last signed in ${person.lastLoginAt ? formatAge(person.lastLoginAt) : 'never'}.` : 'This account cannot sign in.'}
+                trailing={person.active ? (
+                  <ConfirmDialog
+                    trigger={<Button type="button" variant="outline" size="sm">Disable</Button>}
+                    title={`Disable ${person.name}?`}
+                    description="They are signed out everywhere and their API tokens stop working. Enabling the account later does not restore the tokens."
+                    confirmLabel="Disable"
+                    onConfirm={() => setActive(false)}
+                  />
+                ) : (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setActive(true).catch(cause => toast(errorMessage(cause), { tone: 'error' }))}>Enable</Button>
+                )}
               />
-            ) : (
-              <Button type="button" variant="outline" size="sm" onClick={() => setActive(true).catch(cause => toast(errorMessage(cause), { tone: 'error' }))}>Enable</Button>
-            )}
-          />
+            </>
+          )}
           <ListRow
             title="Delete account"
             subtitle="Removes the account and its tokens."
@@ -179,7 +184,9 @@ function AccountDialog({ person, roles, self, jellyfin, onClose, onChange, onSav
               <ConfirmDialog
                 trigger={<Button type="button" variant="destructive" size="sm">Delete</Button>}
                 title={`Delete ${person.name}?`}
-                description="Their sessions and API tokens stop working immediately. This cannot be undone."
+                description={jellyfin && person.jellyfinId && !person.jellyfinRemoved
+                  ? 'This also deletes their Jellyfin account, watch history, and playlists. Disable the account instead to keep watch history. This cannot be undone.'
+                  : 'Their sessions and API tokens stop working immediately. This cannot be undone.'}
                 confirmLabel="Delete"
                 onConfirm={async () => {
                   await authApi.deleteUser(person.id)
@@ -266,7 +273,15 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
       </Toolbar>
 
       {jellyfin?.connected && (
-        <JellyfinUsers status={jellyfin} roles={roles} onChange={next => setData(current => (current ? [current[0], current[1], next] : current))} onSynced={retry} />
+        <JellyfinUsers
+          status={jellyfin}
+          roles={roles}
+          onChange={next => setData(current => (current ? [current[0], current[1], next] : current))}
+          onSynced={() => {
+            retry()
+            void refresh().catch(() => undefined)
+          }}
+        />
       )}
 
       {error && <ErrorNote onRetry={retry}>{error}</ErrorNote>}
@@ -280,7 +295,18 @@ export function UsersPeople({ currentUserId }: { currentUserId: string }) {
               key={person.id}
               leading={<Avatar name={person.name} className={person.active ? undefined : 'opacity-50'} />}
               title={person.name}
-              subtitle={[person.id === currentUserId && 'You', person.jellyfinId && 'Jellyfin', person.roles.map(roleName).join(', ') || 'No role', person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in'].filter(Boolean).join(' · ')}
+              subtitle={[
+                person.id === currentUserId && 'You',
+                person.jellyfinRemoved
+                  ? 'Removed in Jellyfin'
+                  : person.jellyfinId
+                    ? 'Jellyfin'
+                    : jellyfin?.conflicts.some(item => item.userId === person.id)
+                      ? 'Matches a Jellyfin user'
+                      : jellyfin?.connected && 'Links to Jellyfin on next sign-in',
+                person.roles.map(roleName).join(', ') || 'No role',
+                person.lastLoginAt ? `Signed in ${formatAge(person.lastLoginAt)}` : 'Never signed in',
+              ].filter(Boolean).join(' · ')}
               trailing={!person.active && <span className="text-faint-foreground">Disabled</span>}
               chevron
               onClick={() => setEditing(person)}

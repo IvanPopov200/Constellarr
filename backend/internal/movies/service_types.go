@@ -11,13 +11,18 @@ import (
 )
 
 type Service struct {
-	Store     *Store
-	Downloads *downloads.Manager
-	syncMu    sync.Mutex
-	startOnce sync.Once
-	cancel    context.CancelFunc
-	workers   sync.WaitGroup
-	wake      chan struct{}
+	Store            *Store
+	Downloads        *downloads.Manager
+	syncMu           sync.Mutex
+	startOnce        sync.Once
+	cancel           context.CancelFunc
+	workers          sync.WaitGroup
+	wake             chan struct{}
+	onJellyfinChange func(context.Context)
+}
+
+func (s *Service) SetJellyfinObserver(fn func(context.Context)) {
+	s.onJellyfinChange = fn
 }
 
 type Release struct {

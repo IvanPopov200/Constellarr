@@ -171,7 +171,7 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
           {(draft, saved) => (
             <>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Server URL" htmlFor="jellyfin-url" hint="Jellyfin refreshes its library after each import.">
+                <Field label="Server URL" htmlFor="jellyfin-url" hint="Jellyfin refreshes its library after each import and imports Jellyfin users automatically when saved.">
                   <Input id="jellyfin-url" type="url" spellCheck={false} value={draft.jellyfinURL} placeholder="http://jellyfin:8096" onChange={event => movie.set({ jellyfinURL: event.target.value })} />
                 </Field>
                 <SecretField id="jellyfin-key" label="Jellyfin API key" configured={saved.jellyfinConfigured} value={draft.jellyfinAPIKey} onChange={jellyfinAPIKey => movie.set({ jellyfinAPIKey })} />

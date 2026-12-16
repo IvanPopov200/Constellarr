@@ -56,8 +56,9 @@ type User struct {
 	Permissions []string   `json:"permissions"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`
-	JellyfinID  string     `json:"jellyfinId"`
-	HasPassword bool       `json:"hasPassword"`
+	JellyfinID      string     `json:"jellyfinId"`
+	JellyfinRemoved bool       `json:"jellyfinRemoved"`
+	HasPassword     bool       `json:"hasPassword"`
 }
 
 type Role struct {
@@ -126,7 +127,7 @@ const (
 	rolePermissionsSQL = `(SELECT json_group_array(permission) FROM (
 		SELECT rp.permission FROM auth_role_permissions rp WHERE rp.role_id = r.id ORDER BY rp.permission))`
 	userColumns = `u.id, u.name, u.active, u.created_at, u.last_login_at, ` + userRolesSQL + `, ` + userPermissionsSQL +
-		`, coalesce(u.jellyfin_id, ''), u.password_hash <> ''`
+		`, coalesce(u.jellyfin_id, ''), u.jellyfin_removed, u.password_hash <> ''`
 )
 
 // dbFailure keeps the cause for logs; handlers answer errDatabase with a generic message.
@@ -137,7 +138,7 @@ func dbFailure(op string, cause error) error {
 func scanUser(row rowScanner) (User, error) {
 	var user User
 	if err := row.Scan(&user.ID, &user.Name, &user.Active, &user.CreatedAt, &user.LastLoginAt,
-		(*textList)(&user.Roles), (*textList)(&user.Permissions), &user.JellyfinID, &user.HasPassword); err != nil {
+		(*textList)(&user.Roles), (*textList)(&user.Permissions), &user.JellyfinID, &user.JellyfinRemoved, &user.HasPassword); err != nil {
 		return User{}, err
 	}
 	user.Roles = nonNil(user.Roles)
@@ -248,6 +249,50 @@ func (s *Service) setup(ctx context.Context, name, password, clientIP, userAgent
 	return user, secret, expires, nil
 }
 
+// setupJellyfin atomically claims first-run setup with an existing Jellyfin administrator.
+func (s *Service) setupJellyfin(ctx context.Context, jellyfinID, name, hash, serverID, clientIP, userAgent string) (User, string, time.Time, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, "", time.Time{}, dbFailure("setup", err)
+	}
+	defer tx.Rollback(ctx)
+	var claimed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_users)`).Scan(&claimed); err != nil {
+		return User{}, "", time.Time{}, dbFailure("setup", err)
+	}
+	if claimed {
+		return User{}, "", time.Time{}, clientError(409, "setup has already been completed", ErrSetupComplete)
+	}
+	id := rand.Text()
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active, jellyfin_id) VALUES (?1, ?2, ?3, ?4, true, ?5)`,
+		id, name, strings.ToLower(name), hash, jellyfinID); err != nil {
+		return User{}, "", time.Time{}, dbFailure("setup", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_user_roles (user_id, role_id) VALUES (?1, ?2)`, id, roleAdmin); err != nil {
+		return User{}, "", time.Time{}, dbFailure("setup", err)
+	}
+	if serverID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE auth_jellyfin SET server_id = ?1`, serverID); err != nil {
+			return User{}, "", time.Time{}, dbFailure("setup", err)
+		}
+	}
+	secret, expires, err := insertSession(ctx, tx, id, clientIP, userAgent)
+	if err != nil {
+		return User{}, "", time.Time{}, err
+	}
+	if err := insertAudit(ctx, tx, id, name, "setup.jellyfin", name, "success"); err != nil {
+		return User{}, "", time.Time{}, dbFailure("setup", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, "", time.Time{}, dbFailure("setup", err)
+	}
+	user, err := s.userByID(ctx, s.pool, id)
+	if err != nil {
+		return User{}, "", time.Time{}, err
+	}
+	return user, secret, expires, nil
+}
+
 func (s *Service) DisplayName(ctx context.Context, id string) string {
 	var name string
 	if err := s.pool.QueryRow(ctx, `SELECT name FROM auth_users WHERE id = ?1`, id).Scan(&name); err != nil {
@@ -274,7 +319,26 @@ func (s *Service) accountByName(ctx context.Context, name string) (User, string,
 	)
 	err := s.pool.QueryRow(ctx, `SELECT `+userColumns+`, u.password_hash FROM auth_users u WHERE u.name_key = ?1`,
 		strings.ToLower(name)).Scan(&user.ID, &user.Name, &user.Active, &user.CreatedAt, &user.LastLoginAt,
-		(*textList)(&user.Roles), (*textList)(&user.Permissions), &user.JellyfinID, &user.HasPassword, &hash)
+		(*textList)(&user.Roles), (*textList)(&user.Permissions), &user.JellyfinID, &user.JellyfinRemoved, &user.HasPassword, &hash)
+	if errors.Is(err, db.ErrNoRows) {
+		return User{}, "", clientError(404, "account not found", ErrNotFound)
+	}
+	if err != nil {
+		return User{}, "", dbFailure("load account", err)
+	}
+	user.Roles = nonNil(user.Roles)
+	user.Permissions = orderPermissions(nonNil(user.Permissions))
+	return user, hash, nil
+}
+
+func (s *Service) accountByID(ctx context.Context, id string) (User, string, error) {
+	var (
+		user User
+		hash string
+	)
+	err := s.pool.QueryRow(ctx, `SELECT `+userColumns+`, u.password_hash FROM auth_users u WHERE u.id = ?1`,
+		id).Scan(&user.ID, &user.Name, &user.Active, &user.CreatedAt, &user.LastLoginAt,
+		(*textList)(&user.Roles), (*textList)(&user.Permissions), &user.JellyfinID, &user.JellyfinRemoved, &user.HasPassword, &hash)
 	if errors.Is(err, db.ErrNoRows) {
 		return User{}, "", clientError(404, "account not found", ErrNotFound)
 	}
@@ -314,30 +378,69 @@ func (s *Service) createUser(ctx context.Context, name, password string, active 
 		return User{}, err
 	}
 	roleIDs = normalizeIDs(roleIDs)
-	hash, err := hashPassword(password)
-	if err != nil {
+	if err := ensureRoles(ctx, s.pool, roleIDs); err != nil {
 		return User{}, err
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_users WHERE name_key = ?1)`, strings.ToLower(name)).Scan(&exists); err != nil {
+		return User{}, dbFailure("create user", err)
+	}
+	if exists {
+		return User{}, clientError(409, "a user with that name already exists", ErrConflict)
+	}
+	server, connected := s.jellyfin(ctx)
+	hash := ""
+	if !connected || contains(roleIDs, roleAdmin) {
+		var err error
+		hash, err = hashPassword(password)
+		if err != nil {
+			return User{}, err
+		}
+	}
+	var jellyfinID *string
+	if connected {
+		created, err := server.createUser(ctx, name, password)
+		if err != nil {
+			return User{}, jellyfinOpError(err, "a Jellyfin user with that name already exists")
+		}
+		if !active {
+			if err := server.setUserDisabled(ctx, created.ID, true); err != nil {
+				_ = server.deleteUser(context.WithoutCancel(ctx), created.ID)
+				return User{}, jellyfinOpError(err, "")
+			}
+		}
+		jellyfinID = &created.ID
+	}
+	compensate := func() {
+		if jellyfinID != nil {
+			_ = server.deleteUser(context.WithoutCancel(ctx), *jellyfinID)
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
+		compensate()
 		return User{}, dbFailure("create user", err)
 	}
 	defer tx.Rollback(ctx)
 	if err := ensureRoles(ctx, tx, roleIDs); err != nil {
+		compensate()
 		return User{}, err
 	}
 	id := rand.Text()
-	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES (?1, ?2, ?3, ?4, ?5)`,
-		id, name, strings.ToLower(name), hash, active); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO auth_users (id, name, name_key, password_hash, active, jellyfin_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+		id, name, strings.ToLower(name), hash, active, jellyfinID); err != nil {
+		compensate()
 		if db.IsUnique(err) {
 			return User{}, clientError(409, "a user with that name already exists", ErrConflict)
 		}
 		return User{}, dbFailure("create user", err)
 	}
 	if err := replaceUserRoles(ctx, tx, id, roleIDs); err != nil {
+		compensate()
 		return User{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
+		compensate()
 		return User{}, dbFailure("create user", err)
 	}
 	return s.userByID(ctx, s.pool, id)
@@ -351,12 +454,7 @@ type UserUpdate struct {
 }
 
 func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) (User, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return User{}, dbFailure("update user", err)
-	}
-	defer tx.Rollback(ctx)
-	current, err := s.userByID(ctx, tx, id)
+	current, err := s.userByID(ctx, s.pool, id)
 	if err != nil {
 		return User{}, err
 	}
@@ -367,13 +465,13 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 		}
 		name = *update.Name
 	}
-	roleIDs, err := userRoleIDs(ctx, tx, id)
+	roleIDs, err := userRoleIDs(ctx, s.pool, id)
 	if err != nil {
 		return User{}, err
 	}
 	if update.Roles != nil {
 		roleIDs = normalizeIDs(*update.Roles)
-		if err := ensureRoles(ctx, tx, roleIDs); err != nil {
+		if err := ensureRoles(ctx, s.pool, roleIDs); err != nil {
 			return User{}, err
 		}
 	}
@@ -381,13 +479,73 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 	if update.Active != nil {
 		active = *update.Active
 	}
-	if err := guardLastAdmin(ctx, tx, id, active && contains(roleIDs, roleAdmin)); err != nil {
+	if update.Active != nil && *update.Active && current.JellyfinRemoved {
+		return User{}, clientError(409, "this account was removed in Jellyfin and cannot be re-enabled", ErrConflict)
+	}
+	if err := guardLastAdmin(ctx, s.pool, id, active && contains(roleIDs, roleAdmin)); err != nil {
 		return User{}, err
 	}
+	if strings.ToLower(name) != strings.ToLower(current.Name) {
+		var clash bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_users WHERE name_key = ?1 AND id <> ?2)`, strings.ToLower(name), id).Scan(&clash); err != nil {
+			return User{}, dbFailure("update user", err)
+		}
+		if clash {
+			return User{}, clientError(409, "a user with that name already exists", ErrConflict)
+		}
+	}
+	server, connected := s.jellyfin(ctx)
+	renamed, toggled := false, false
+	if connected && current.JellyfinID != "" && !current.JellyfinRemoved {
+		if name != current.Name {
+			if err := server.renameUser(ctx, current.JellyfinID, name); err != nil {
+				return User{}, jellyfinOpError(err, "a Jellyfin user with that name already exists")
+			}
+			renamed = true
+		}
+		if active != current.Active {
+			if err := server.setUserDisabled(ctx, current.JellyfinID, !active); err != nil {
+				if renamed {
+					_ = server.renameUser(context.WithoutCancel(ctx), current.JellyfinID, current.Name)
+				}
+				return User{}, jellyfinOpError(err, "")
+			}
+			toggled = true
+		}
+	}
+	revertJellyfin := func() {
+		if toggled {
+			_ = server.setUserDisabled(context.WithoutCancel(ctx), current.JellyfinID, !current.Active)
+		}
+		if renamed {
+			_ = server.renameUser(context.WithoutCancel(ctx), current.JellyfinID, current.Name)
+		}
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		revertJellyfin()
+		return User{}, dbFailure("update user", err)
+	}
+	defer tx.Rollback(ctx)
+	if update.Roles != nil {
+		if err := ensureRoles(ctx, tx, roleIDs); err != nil {
+			revertJellyfin()
+			return User{}, err
+		}
+	}
+	if err := guardLastAdmin(ctx, tx, id, active && contains(roleIDs, roleAdmin)); err != nil {
+		revertJellyfin()
+		return User{}, err
+	}
+	// Linked non-admins never keep an offline fallback password hash.
+	clearHash := current.JellyfinID != "" && !contains(roleIDs, roleAdmin)
 	// An administrator's choice replaces any state the Jellyfin sync set.
 	if _, err := tx.Exec(ctx, `UPDATE auth_users SET name = ?2, name_key = ?3, active = ?4, updated_at = ?5,
-		jellyfin_disabled = jellyfin_disabled AND ?6 WHERE id = ?1`,
-		id, name, strings.ToLower(name), active, time.Now(), update.Active == nil); err != nil {
+		jellyfin_disabled = jellyfin_disabled AND ?6,
+		password_hash = CASE WHEN ?7 THEN '' ELSE password_hash END
+		WHERE id = ?1`,
+		id, name, strings.ToLower(name), active, time.Now(), update.Active == nil, clearHash); err != nil {
+		revertJellyfin()
 		if db.IsUnique(err) {
 			return User{}, clientError(409, "a user with that name already exists", ErrConflict)
 		}
@@ -395,15 +553,18 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 	}
 	if update.Roles != nil {
 		if err := replaceUserRoles(ctx, tx, id, roleIDs); err != nil {
+			revertJellyfin()
 			return User{}, err
 		}
 	}
 	if !active {
 		if err := revokeUserCredentials(ctx, tx, id); err != nil {
+			revertJellyfin()
 			return User{}, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
+		revertJellyfin()
 		return User{}, dbFailure("update user", err)
 	}
 	if !active {
@@ -413,6 +574,18 @@ func (s *Service) updateUser(ctx context.Context, id string, update UserUpdate) 
 }
 
 func (s *Service) deleteUser(ctx context.Context, id string) error {
+	user, err := s.userByID(ctx, s.pool, id)
+	if err != nil {
+		return err
+	}
+	if err := guardLastAdmin(ctx, s.pool, id, false); err != nil {
+		return err
+	}
+	if server, connected := s.jellyfin(ctx); connected && user.JellyfinID != "" && !user.JellyfinRemoved {
+		if err := server.deleteUser(ctx, user.JellyfinID); err != nil {
+			return jellyfinOpError(err, "Jellyfin refused to delete this user")
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return dbFailure("delete user", err)
@@ -435,21 +608,60 @@ func (s *Service) deleteUser(ctx context.Context, id string) error {
 	return nil
 }
 
-// setUserPassword replaces the password hash and revokes the account's sessions and devices.
+// setUserPassword replaces the password (syncing to Jellyfin when connected) and revokes sessions and devices.
 func (s *Service) setUserPassword(ctx context.Context, id, password string) error {
 	if err := validPassword(password); err != nil {
 		return err
 	}
-	hash, err := hashPassword(password)
+	user, err := s.userByID(ctx, s.pool, id)
 	if err != nil {
 		return err
 	}
+	server, connected := s.jellyfin(ctx)
+	newJellyfinID := ""
+	if connected {
+		if user.JellyfinRemoved {
+			return clientError(409, "this account was removed in Jellyfin", ErrConflict)
+		}
+		if user.JellyfinID != "" {
+			if err := server.setUserPassword(ctx, user.JellyfinID, password); err != nil {
+				return jellyfinOpError(err, "")
+			}
+		} else {
+			created, err := server.createUser(ctx, user.Name, password)
+			if err != nil {
+				return jellyfinOpError(err, "a Jellyfin user with this name already exists; link the account first")
+			}
+			newJellyfinID = created.ID
+		}
+	}
+	linkedID := user.JellyfinID
+	if newJellyfinID != "" {
+		linkedID = newJellyfinID
+	}
+	hash := ""
+	if contains(user.Roles, roleAdmin) || !connected || linkedID == "" {
+		hash, err = hashPassword(password)
+		if err != nil {
+			return err
+		}
+	}
+	return s.savePasswordHash(ctx, id, hash, newJellyfinID)
+}
+
+func (s *Service) savePasswordHash(ctx context.Context, id, hash, newJellyfinID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return dbFailure("set password", err)
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, updated_at = ?3 WHERE id = ?1`, id, hash, time.Now())
+	var tag db.CommandTag
+	if newJellyfinID != "" {
+		tag, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, jellyfin_id = ?3, jellyfin_disabled = false, jellyfin_removed = false, updated_at = ?4 WHERE id = ?1`,
+			id, hash, newJellyfinID, time.Now())
+	} else {
+		tag, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, updated_at = ?3 WHERE id = ?1`, id, hash, time.Now())
+	}
 	if err != nil {
 		return dbFailure("set password", err)
 	}
@@ -521,9 +733,9 @@ func replaceUserRoles(ctx context.Context, tx db.Tx, userID string, roleIDs []st
 
 // guardLastAdmin rejects changes that would leave no active administrator.
 // Immediate write transactions serialize concurrent guards.
-func guardLastAdmin(ctx context.Context, tx db.Tx, userID string, nextIsActiveAdmin bool) error {
+func guardLastAdmin(ctx context.Context, q querier, userID string, nextIsActiveAdmin bool) error {
 	var targetIsActiveAdmin bool
-	err := tx.QueryRow(ctx, `SELECT u.active AND EXISTS (
+	err := q.QueryRow(ctx, `SELECT u.active AND EXISTS (
 		SELECT 1 FROM auth_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ?2)
 		FROM auth_users u WHERE u.id = ?1`, userID, roleAdmin).Scan(&targetIsActiveAdmin)
 	if errors.Is(err, db.ErrNoRows) {
@@ -536,7 +748,7 @@ func guardLastAdmin(ctx context.Context, tx db.Tx, userID string, nextIsActiveAd
 		return nil
 	}
 	var activeAdmins int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM auth_users u WHERE u.active AND EXISTS (
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM auth_users u WHERE u.active AND EXISTS (
 		SELECT 1 FROM auth_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ?1)`, roleAdmin).Scan(&activeAdmins); err != nil {
 		return dbFailure("guard administrator", err)
 	}
@@ -1033,18 +1245,18 @@ func contains(values []string, wanted string) bool {
 
 func validName(name string) error {
 	if name != strings.TrimSpace(name) || utf8.RuneCountInString(name) < nameMinRunes || utf8.RuneCountInString(name) > nameMaxRunes {
-		return clientError(400, "names must be 2 to 64 characters", ErrInvalid)
+		return clientError(400, "names must be 1 to 64 characters without leading or trailing spaces", ErrInvalid)
 	}
-	for _, character := range name {
-		if unicode.IsControl(character) {
-			return clientError(400, "names cannot contain control characters", ErrInvalid)
+	for _, r := range name {
+		if !(unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsDigit(r) || r == '_' || r == ' ' || r == '-' || r == '\'' || r == '.' || r == '@' || r == '+') {
+			return clientError(400, "names can only contain letters, numbers, spaces, and - ' . _ @ +", ErrInvalid)
 		}
 	}
 	return nil
 }
 
 func validRoleName(name string) error {
-	if name != strings.TrimSpace(name) || utf8.RuneCountInString(name) < nameMinRunes || utf8.RuneCountInString(name) > nameMaxRunes {
+	if name != strings.TrimSpace(name) || utf8.RuneCountInString(name) < roleNameMinRunes || utf8.RuneCountInString(name) > nameMaxRunes {
 		return clientError(400, "role names must be 2 to 64 characters", ErrInvalid)
 	}
 	for _, character := range name {

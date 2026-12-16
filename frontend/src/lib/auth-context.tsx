@@ -7,6 +7,7 @@ import {
   hasPermission,
   UnauthorizedError,
   type AuthUser,
+  type JellyfinSetupInput,
   type LoginInput,
   type Session,
   type SetupInput,
@@ -28,11 +29,12 @@ export type AuthContextValue = {
   error: string
   jellyfin: boolean
   can: (permission: string | string[], mode?: 'all' | 'any') => boolean
-  login: (input: LoginInput, jellyfin?: boolean) => Promise<void>
+  login: (input: LoginInput) => Promise<void>
   logout: (message?: string) => Promise<void>
   refresh: () => Promise<void>
   retry: () => void
   completeSetup: (input: SetupInput) => Promise<void>
+  completeJellyfinSetup: (input: JellyfinSetupInput) => Promise<void>
 }
 
 const signedOut: AuthState = { status: 'anonymous', user: null, permissions: [], error: '' }
@@ -100,12 +102,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('constellarr:unauthorized', onUnauthorized)
   }, [clearSession])
 
-  const login = useCallback(async (input: LoginInput, viaJellyfin = false) => {
-    setState(sessionState(await (viaJellyfin ? authApi.jellyfinLogin(input) : authApi.login(input))))
+  const login = useCallback(async (input: LoginInput) => {
+    setState(sessionState(await authApi.login(input)))
   }, [])
 
   const completeSetup = useCallback(async (input: SetupInput) => {
     setState(sessionState(await authApi.setup(input)))
+  }, [])
+
+  const completeJellyfinSetup = useCallback(async (input: JellyfinSetupInput) => {
+    setState(sessionState(await authApi.setupJellyfin(input)))
+    setJellyfin(true)
   }, [])
 
   const logout = useCallback(
@@ -158,8 +165,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refresh,
       retry,
       completeSetup,
+      completeJellyfinSetup,
     }),
-    [state.status, state.user, state.permissions, state.error, jellyfin, can, login, logout, refresh, retry, completeSetup],
+    [state.status, state.user, state.permissions, state.error, jellyfin, can, login, logout, refresh, retry, completeSetup, completeJellyfinSetup],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

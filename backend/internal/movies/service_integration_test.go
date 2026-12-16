@@ -420,6 +420,51 @@ func TestConfigRetainsSecretsAndProtectsRoots(t *testing.T) {
 	}
 }
 
+func TestSetConfigNotifiesJellyfinObserverOnConnect(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	calls := 0
+	env.service.SetJellyfinObserver(func(ctx context.Context) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("observer context must have a bounded timeout")
+		}
+		calls++
+	})
+	cfg := env.config(t)
+	cfg.PollMinutes = 20
+	if _, err := env.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatalf("unrelated SetConfig: %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("observer fired %d times without Jellyfin change", calls)
+	}
+	cfg.JellyfinURL = "http://127.0.0.1:8096"
+	cfg.JellyfinAPIKey = "jf-key-1"
+	if _, err := env.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatalf("connect Jellyfin: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("observer fired %d times on connect, want 1", calls)
+	}
+	// Saving unrelated settings with blank key preserves the key and does not re-trigger.
+	cfg.JellyfinAPIKey = ""
+	cfg.PollMinutes = 25
+	if _, err := env.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatalf("unrelated save after connect: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("observer fired %d times on unchanged Jellyfin, want 1", calls)
+	}
+	// Rotating the API key triggers the observer again.
+	cfg.JellyfinAPIKey = "jf-key-2"
+	if _, err := env.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatalf("rotate Jellyfin key: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("observer fired %d times after key rotation, want 2", calls)
+	}
+}
+
 func TestGrabRejectsWrongFilmAndDuplicates(t *testing.T) {
 	ctx := context.Background()
 	indexer := indexerServer(t, map[string][]releaseFixture{
