@@ -563,6 +563,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
       {library === null && canLibrary && <p role="alert" className="-mt-6 text-[13px] text-destructive">Part of Home could not load. Reload the page to try again.</p>}
       {library && !emptyLibrary && <library.HomeHero movies={movieList} series={seriesList} />}
       {library && jellyfinLinked && (settled(watching) ? <library.JellyfinHome live={watching} movies={movieList} series={seriesList} /> : Array.from({ length: expectedRows }, (_, index) => <RailPlaceholder key={index} />))}
+      {library && canLibrary && !emptyLibrary && <library.WatchTonight movies={movieList} series={seriesList} jellyfinLinked={jellyfinLinked} />}
       {myRequests && <RequestsRail live={requests} />}
       {emptyLibrary ? (
         <EmptyState

@@ -15,6 +15,8 @@ import { jellyfinCardShown, type JellyfinItem, type JellyfinRows, type Movie, ty
 import { itemLink } from '@/lib/navigation'
 import type { Series } from '@/lib/tv-api'
 
+export { WatchTonight } from '@/components/home-watch-tonight'
+
 // Library cards, the hero, and Jellyfin rows need the movie and TV models, so Home loads this module beside its data instead of before first paint.
 
 const open = (href: string) => {

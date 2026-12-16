@@ -26,7 +26,7 @@ const module = "github.com/IvanPopov200/Constellarr/backend/internal/"
 var responses = map[string][]string{
 	"api":            {"folderListing", "healthResponse", "onboarding", "settingsResponse", "source", "testResult"},
 	"auth":           {"AuditEntry", "JellyfinStatus", "Role", "Token", "User", "deviceAccess", "playbackSession"},
-	"discovery":      {"AcceptResult", "AddOptions", "CalendarView", "Comment", "Detail", "Discover", "Explore", "ExploreRow", "ExploreSearch", "List", "MusicItem", "MusicRelease", "Recommendation", "RecommendationInput", "RecommendationList", "Request", "TitleView"},
+	"discovery":      {"AIStatus", "AcceptResult", "AddOptions", "CalendarView", "Comment", "Detail", "Discover", "Explore", "ExploreRow", "ExploreSearch", "List", "MusicItem", "MusicRelease", "Recommendation", "RecommendationInput", "RecommendationList", "Request", "TailoredView", "TitleView", "WatchTonightResult"},
 	"discovery/ai":   {"Config", "TestResult"},
 	"downloads":      {"Indexer", "IndexerFailure", "Job", "Storage", "StorageSettings"},
 	"events":         {"TorrentFigures", "Transfer", "Update"},
@@ -46,7 +46,7 @@ var responses = map[string][]string{
 // requests names the bodies handlers only read; their fields are optional unless listed in required.
 var requests = map[string][]string{
 	"auth":       {"signIn"},
-	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "ExploreInput", "RejectInput"},
+	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "DismissInput", "ExploreInput", "RejectInput", "WatchTonightInput"},
 	"migration":  {"Connection"},
 	"movies":     {"AddInput", "BulkInput", "ImportInput", "UpdateInput", "WatchlistInput"},
 	"music":      {"AddAlbumInput", "AddArtistInput", "AlbumMonitorInput", "ImportInput", "MonitorInput"},
@@ -102,6 +102,7 @@ var constants = map[string][]string{
 	"DiscoveryRecommendationList.types":         {"discovery.Media"},
 	"DiscoveryRequest.mediaType":                {"discovery.Media"},
 	"DiscoveryRequest.status":                   {"discovery.Status"},
+	"DiscoveryWatchTonightPick.mediaType":       {"discovery.MediaMovie", "discovery.MediaTV"},
 	"DownloadsJob.status":                       {"downloads.status", "media.stage"},
 	"DownloadsLink.mediaType":                   {"discovery.Media"},
 	"MigrationApplyResult.status":               {"migration.status"},

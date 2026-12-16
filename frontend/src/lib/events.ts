@@ -22,7 +22,7 @@ export type StreamData = {
 }
 type Listener = (topic: string, data: StreamData) => void
 
-const topics = ['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'alerts', 'updates', 'progress', 'resync']
+const topics = ['downloads', 'torrents', 'movies', 'tv', 'music', 'subtitles', 'requests', 'recommendations', 'alerts', 'updates', 'progress', 'resync']
 const listeners = new Set<Listener>()
 const liveListeners = new Set<() => void>()
 let source: EventSource | null = null

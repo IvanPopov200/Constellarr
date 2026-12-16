@@ -231,6 +231,7 @@ func (f *flexibleInt) UnmarshalJSON(raw []byte) error {
 
 type rawCandidate struct {
 	Title     string      `json:"title"`
+	Artist    string      `json:"artist"`
 	MediaType string      `json:"mediaType"`
 	Year      flexibleInt `json:"year"`
 	Reason    string      `json:"reason"`
@@ -262,11 +263,12 @@ func parseCandidates(content string, limit int) ([]Candidate, error) {
 		if err != nil {
 			continue
 		}
+		artist, _ := plainText(raw.Artist, tasteTitleRunes, false)
 		reason, err := plainText(raw.Reason, reasonRunes, false)
 		if err != nil {
 			continue
 		}
-		key := mediaType + "\x00" + normalizeTitle(title)
+		key := mediaType + "\x00" + normalizeTitle(artist) + "\x00" + normalizeTitle(title)
 		if seen[key] {
 			continue
 		}
@@ -276,7 +278,7 @@ func parseCandidates(content string, limit int) ([]Candidate, error) {
 			year = 0
 		}
 		candidates = append(candidates, Candidate{
-			Title: title, MediaType: mediaType, Year: year, Reason: reason,
+			Title: title, Artist: artist, MediaType: mediaType, Year: year, Reason: reason,
 			Verification: "Not confirmed by a metadata provider",
 		})
 	}

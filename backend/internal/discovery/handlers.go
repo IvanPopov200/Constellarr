@@ -34,8 +34,14 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/explore/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/explore/title", s.handleTitle)
 	mux.HandleFunc("GET /api/v1/explore/title/rows", s.handleTitleRows)
+	mux.HandleFunc("GET /api/v1/explore/tailored", s.handleExploreTailored)
+	mux.HandleFunc("POST /api/v1/explore/tailored/refresh", s.handleExploreTailoredRefresh)
+	mux.HandleFunc("GET /api/v1/music/recommendations", s.handleMusicTailored)
+	mux.HandleFunc("POST /api/v1/music/recommendations/refresh", s.handleMusicTailoredRefresh)
+	mux.HandleFunc("POST /api/v1/home/watch-tonight", s.handleWatchTonight)
 	mux.HandleFunc("GET /api/v1/calendar", s.handleCalendar)
 	mux.HandleFunc("GET /api/v1/calendar.ics", s.handleCalendarICS)
+	mux.HandleFunc("GET /api/v1/ai/status", s.handleAIStatus)
 	mux.HandleFunc("GET /api/v1/ai/config", s.handleAIConfig)
 	mux.HandleFunc("PUT /api/v1/ai/config", s.handleAISaveConfig)
 	mux.HandleFunc("POST /api/v1/ai/test", s.handleAITest)
@@ -44,6 +50,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/recommendations", s.handleRecommendList)
 	mux.HandleFunc("GET /api/v1/recommendations/{id}", s.handleRecommendGet)
 	mux.HandleFunc("POST /api/v1/recommendations/{id}/accept", s.handleRecommendAccept)
+	mux.HandleFunc("POST /api/v1/recommendations/{id}/dismiss", s.handleRecommendDismiss)
 }
 
 func (s *Service) handleRequestList(w http.ResponseWriter, r *http.Request) {
@@ -265,6 +272,85 @@ func calendarQuery(r *http.Request) (CalendarQuery, error) {
 		return CalendarQuery{}, ErrInvalid
 	}
 	return query, nil
+}
+
+func (s *Service) handleAIStatus(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.caller(w, r); !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.AIStatus(r.Context()))
+}
+
+func (s *Service) handleExploreTailored(w http.ResponseWriter, r *http.Request) {
+	actor, canApprove, ok := s.caller(w, r)
+	if !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	view, err := s.TailoredExplore(r.Context(), actor, s.permissions(r, canApprove))
+	s.respond(w, http.StatusOK, view, err)
+}
+
+func (s *Service) handleExploreTailoredRefresh(w http.ResponseWriter, r *http.Request) {
+	actor, canApprove, ok := s.caller(w, r)
+	if !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	if !decodeBody(w, r, &struct{}{}, false, "recommendation refresh") {
+		return
+	}
+	view, err := s.RefreshExploreTailored(r.Context(), actor, s.permissions(r, canApprove))
+	s.respond(w, http.StatusOK, view, err)
+}
+
+func (s *Service) handleMusicTailored(w http.ResponseWriter, r *http.Request) {
+	actor, canApprove, ok := s.caller(w, r)
+	if !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	view, err := s.TailoredMusic(r.Context(), actor, s.permissions(r, canApprove))
+	s.respond(w, http.StatusOK, view, err)
+}
+
+func (s *Service) handleMusicTailoredRefresh(w http.ResponseWriter, r *http.Request) {
+	actor, canApprove, ok := s.caller(w, r)
+	if !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	if !decodeBody(w, r, &struct{}{}, false, "music recommendation refresh") {
+		return
+	}
+	view, err := s.RefreshMusicTailored(r.Context(), actor, s.permissions(r, canApprove))
+	s.respond(w, http.StatusOK, view, err)
+}
+
+func (s *Service) handleWatchTonight(w http.ResponseWriter, r *http.Request) {
+	actor, _, ok := s.caller(w, r)
+	if !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	var input WatchTonightInput
+	if !decodeBody(w, r, &input, false, "watch tonight") {
+		return
+	}
+	result, err := s.WatchTonight(r.Context(), actor, input)
+	s.respond(w, http.StatusOK, result, err)
+}
+
+func (s *Service) handleRecommendDismiss(w http.ResponseWriter, r *http.Request) {
+	actor, _, ok := s.caller(w, r)
+	if !ok || !s.requireLibraryRead(w, r) {
+		return
+	}
+	id, ok := boundedID(w, r, "recommendation")
+	if !ok {
+		return
+	}
+	var input DismissInput
+	if !decodeBody(w, r, &input, true, "dismissal") {
+		return
+	}
+	rec, err := s.Dismiss(r.Context(), actor, id, input)
+	s.respond(w, http.StatusOK, rec, err)
 }
 
 func (s *Service) handleAIConfig(w http.ResponseWriter, r *http.Request) {

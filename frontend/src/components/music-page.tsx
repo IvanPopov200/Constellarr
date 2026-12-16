@@ -12,6 +12,7 @@ import { readRouteQuery, routeOf } from '@/lib/navigation'
 import { CalendarList, HistoryList, WantedList, type CalendarEntry } from '@/components/music-activity'
 import { AddMusicDialog } from '@/components/music-add-dialog'
 import { ArtistSheet } from '@/components/music-artist'
+import { MusicDiscover } from '@/components/music-discover'
 import { ImportDialog } from '@/components/music-import-dialog'
 import { MusicLibrary } from '@/components/music-library'
 import { RequestSearchDialog } from '@/components/request-search-dialog'
@@ -20,7 +21,7 @@ import { isActive, usePoll } from '@/components/music-shared'
 
 export { MusicSettings } from '@/components/music-settings'
 
-const tabIds = ['library', 'wanted', 'calendar', 'history', 'settings'] as const
+const tabIds = ['library', 'discover', 'wanted', 'calendar', 'history', 'settings'] as const
 type TabId = (typeof tabIds)[number]
 type Place = { tab: TabId; artist: string; album: string }
 
@@ -185,6 +186,7 @@ export function MusicPage() {
         onChange={(tab) => go({ tab })}
         items={[
           { id: 'library', label: 'Library' },
+          { id: 'discover', label: 'Discover' },
           { id: 'wanted', label: 'Wanted', count: wanted.length, tone: 'warning' },
           { id: 'calendar', label: 'Calendar' },
           { id: 'history', label: 'History' },
@@ -204,6 +206,16 @@ export function MusicPage() {
             onAdd={canWrite ? () => setDialog({ kind: 'add' }) : undefined}
             onOpenArtist={(artist) => go({ artist: artist.id, album: '' })}
             onOpenAlbum={openAlbum}
+          />
+        )}
+        {place.tab === 'discover' && (
+          <MusicDiscover
+            albums={albums}
+            canWrite={canWrite}
+            canRequest={canRequest}
+            canReadSettings={canReadSettings}
+            onOpenAlbum={openAlbum}
+            onChanged={refresh}
           />
         )}
         {place.tab === 'wanted' && <WantedList wanted={wanted} loaded={loaded} canWrite={canWrite} searchHours={config?.searchHours} onOpen={openAlbum} onChanged={refresh} />}

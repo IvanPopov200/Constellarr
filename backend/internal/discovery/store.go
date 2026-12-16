@@ -442,3 +442,85 @@ func (s *Service) markRecommendationAccepted(ctx context.Context, rec Recommenda
 	}
 	return nil
 }
+
+func (s *Service) updateRecommendationCandidates(ctx context.Context, id string, list []Candidate) error {
+	raw, err := encodeJSON(list)
+	if err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE discovery_recommendations SET candidates = ?2 WHERE id = ?1`, id, raw); err != nil {
+		return errors.New("discovery: the recommendation could not be updated")
+	}
+	return nil
+}
+
+func (s *Service) latestRecommendationForTypes(ctx context.Context, userID string, mediaTypes []string) (*Recommendation, error) {
+	marks := make([]string, len(mediaTypes))
+	args := make([]any, 0, len(mediaTypes)+1)
+	args = append(args, userID)
+	for i, mediaType := range mediaTypes {
+		args = append(args, mediaType)
+		marks[i] = "?" + strconv.Itoa(i+2)
+	}
+	rec, err := scanRecommendation(s.pool.QueryRow(ctx, `SELECT `+recommendationColumns+` FROM discovery_recommendations
+		WHERE user_id = ?1 AND media_type IN (`+strings.Join(marks, ", ")+`)
+		ORDER BY created_at DESC LIMIT 1`, args...))
+	if errors.Is(err, db.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func (s *Service) recordDismissal(ctx context.Context, userID, mediaType, titleKey, title, providerID string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO discovery_dismissals (user_id, media_type, title_key, title, provider_id, created_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+		ON CONFLICT (user_id, media_type, title_key) DO UPDATE SET title = EXCLUDED.title, provider_id = EXCLUDED.provider_id, created_at = ?6`,
+		userID, mediaType, titleKey, title, providerID, time.Now().UTC())
+	if err != nil {
+		return errors.New("discovery: dismissal could not be recorded")
+	}
+	return nil
+}
+
+func (s *Service) dismissals(ctx context.Context, userID string, mediaTypes []string, limit int) ([]string, map[string]bool, error) {
+	marks := make([]string, len(mediaTypes))
+	args := make([]any, 0, len(mediaTypes)+2)
+	args = append(args, userID)
+	for i, mediaType := range mediaTypes {
+		args = append(args, mediaType)
+		marks[i] = "?" + strconv.Itoa(i+2)
+	}
+	args = append(args, limit)
+	rows, err := s.pool.Query(ctx, `SELECT media_type, title_key, title, provider_id FROM discovery_dismissals
+		WHERE user_id = ?1 AND media_type IN (`+strings.Join(marks, ", ")+`)
+		ORDER BY created_at DESC LIMIT ?`+strconv.Itoa(len(args)), args...)
+	if err != nil {
+		return nil, map[string]bool{}, err
+	}
+	defer rows.Close()
+	titles := []string{}
+	keys := map[string]bool{}
+	for rows.Next() {
+		var mediaType, titleKey, title, providerID string
+		if err := rows.Scan(&mediaType, &titleKey, &title, &providerID); err != nil {
+			return nil, map[string]bool{}, err
+		}
+		keys[mediaType+"\x00"+titleKey] = true
+		if providerID != "" {
+			keys[mediaType+"\x00id:"+strings.ToLower(providerID)] = true
+		}
+		if title != "" {
+			titles = append(titles, title)
+		}
+	}
+	return titles, keys, rows.Err()
+}
+
+func (s *Service) userJellyfinID(ctx context.Context, userID string) string {
+	var jellyfinID string
+	_ = s.pool.QueryRow(ctx, `SELECT coalesce(jellyfin_id, '') FROM auth_users WHERE id = ?1`, userID).Scan(&jellyfinID)
+	return strings.TrimSpace(jellyfinID)
+}

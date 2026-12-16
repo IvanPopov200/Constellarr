@@ -27,6 +27,7 @@ import {
   type ExploreCard,
   type Recommendation,
   type RecommendationCandidate,
+  type TailoredView,
 } from '@/lib/discovery-api'
 import { useEvents } from '@/lib/events'
 import { exploreTitleOf } from '@/lib/navigation'
@@ -47,14 +48,14 @@ function browserRegion() {
 
 // Stale-while-revalidate caches keyed by authenticated user so switching accounts or signing out never leaks personalized data.
 const memoryCache = new Map<string, Explore>()
-const recommendationsCache = new Map<string, Recommendation[]>()
+const tailoredCache = new Map<string, TailoredView>()
 
 const cacheKey = (userId: string, region: string) => `${userId}:${region}`
 const storageKey = (userId: string, region: string) => `constellarr:explore:${userId}:${region}`
 
 function clearExploreCaches() {
   memoryCache.clear()
-  recommendationsCache.clear()
+  tailoredCache.clear()
 }
 
 if (typeof window !== 'undefined') {
@@ -138,7 +139,9 @@ export function ExplorePage() {
   })
 
   // Optional AI recommendations load independently so they never delay Explore.
-  const [recommendations, setRecommendations] = useState<Recommendation[] | null>(() => (userId ? recommendationsCache.get(userId) ?? null : null))
+  const [tailored, setTailored] = useState<TailoredView | null>(() => (userId ? tailoredCache.get(userId) ?? null : null))
+  const [tailoredTick, setTailoredTick] = useState(0)
+  const [refreshingTailored, setRefreshingTailored] = useState(false)
   const [acceptingKey, setAcceptingKey] = useState('')
   const [acceptedKeys, setAcceptedKeys] = useState<Record<string, boolean>>({})
 
@@ -147,12 +150,13 @@ export function ExplorePage() {
     setLoadedUser(userId)
     setData(readCache(userId, region))
     setError('')
-    setRecommendations(userId ? recommendationsCache.get(userId) ?? null : null)
+    setTailored(userId ? tailoredCache.get(userId) ?? null : null)
     setAcceptedKeys({})
     setSearchState({ key: '', loading: false, error: '', cards: [] })
   }
 
   const reload = useCallback(() => setTick((value) => value + 1), [])
+  const reloadTailored = useCallback(() => setTailoredTick((value) => value + 1), [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -185,18 +189,24 @@ export function ExplorePage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    discoveryApi.recommendations(controller.signal).then(
-      (list) => {
-        const items = list.recommendations ?? []
-        if (userId) recommendationsCache.set(userId, items)
-        setRecommendations(items)
+    discoveryApi.exploreTailored(controller.signal).then(
+      (view) => {
+        if (userId) tailoredCache.set(userId, view)
+        setTailored(view)
       },
       () => {
         // Recommendations are optional on Explore; ignore errors quietly.
       },
     )
     return () => controller.abort()
-  }, [userId])
+  }, [userId, tailoredTick])
+
+  // Poll briefly while a background tailored refresh is running in case the event stream is closed.
+  useEffect(() => {
+    if (!tailored?.refreshing) return
+    const timer = window.setInterval(reloadTailored, 4_000)
+    return () => window.clearInterval(timer)
+  }, [tailored?.refreshing, reloadTailored])
 
   // Debounced live search right inside Explore; refreshes silently on library/request events.
   const searchTick = useRef(tick)
@@ -232,6 +242,7 @@ export function ExplorePage() {
 
   const connected = useEvents((topic) => {
     if (['requests', 'movies', 'tv', 'resync'].includes(topic)) reload()
+    if (['recommendations', 'resync'].includes(topic)) reloadTailored()
   })
   if (connected !== streaming) setStreaming(connected)
 
@@ -291,9 +302,10 @@ export function ExplorePage() {
     try {
       const result = await discoveryApi.accept(recommendation.id, { candidate: index, action, monitored: false })
       setAcceptedKeys((current) => ({ ...current, [key]: true }))
-      setRecommendations((current) => {
-        const next = (current ?? []).map((item) => (item.id === recommendation.id ? result.recommendation : item))
-        if (userId) recommendationsCache.set(userId, next)
+      setTailored((current) => {
+        if (!current) return current
+        const next = { ...current, recommendation: result.recommendation }
+        if (userId) tailoredCache.set(userId, next)
         return next
       })
       toast(action === 'add' ? `Added ${candidate.title} to library.` : `Requested ${candidate.title}.`, { tone: 'success' })
@@ -301,6 +313,33 @@ export function ExplorePage() {
       toast(`${candidate.title}: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
       setAcceptingKey('')
+    }
+  }
+
+  const dismissCandidate = async (recommendation: Recommendation, index: number) => {
+    try {
+      const updated = await discoveryApi.dismiss(recommendation.id, index)
+      setTailored((current) => {
+        if (!current) return current
+        const next = { ...current, recommendation: updated }
+        if (userId) tailoredCache.set(userId, next)
+        return next
+      })
+    } catch (cause) {
+      toast(errorMessage(cause), { tone: 'error' })
+    }
+  }
+
+  const refreshTailored = async () => {
+    setRefreshingTailored(true)
+    try {
+      const view = await discoveryApi.refreshExploreTailored()
+      if (userId) tailoredCache.set(userId, view)
+      setTailored(view)
+    } catch (cause) {
+      toast(errorMessage(cause), { tone: 'error' })
+    } finally {
+      setRefreshingTailored(false)
     }
   }
 
@@ -377,11 +416,6 @@ export function ExplorePage() {
       return true
     })
   }, [allCards, mediaFilter, activeGenre])
-
-  const latestRecommendation = useMemo(
-    () => (recommendations ?? []).find((run) => (run.candidates ?? []).some((candidate) => candidate.verified && candidate.mediaType !== 'music')) ?? null,
-    [recommendations],
-  )
 
   const trimmedQuery = query.trim()
   const searchKey = `${mediaFilter}:${trimmedQuery}`
@@ -558,7 +592,10 @@ export function ExplorePage() {
 
         {/* 3. Recommendations & Critically Acclaimed showcase. */}
         <RecommendationsShowcase
-          recommendation={latestRecommendation}
+          tailored={tailored}
+          refreshing={refreshingTailored || Boolean(tailored?.refreshing)}
+          onRefresh={() => void refreshTailored()}
+          onDismissCandidate={(rec, index) => void dismissCandidate(rec, index)}
           gems={curated.gems}
           permissions={permissions}
           busy={cards.busy}

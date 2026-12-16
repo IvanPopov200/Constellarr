@@ -10,6 +10,11 @@ type musicSyncer interface {
 	Sync(ctx context.Context, force bool) error
 }
 
+// musicCatalog is the optional hook used to read existing library artists and albums for music discovery.
+type musicCatalog interface {
+	Catalog(ctx context.Context) (artists []string, albums []MusicItem, err error)
+}
+
 // MusicLibrary is the hook the music module implements; a nil hook reports music as unavailable.
 type MusicLibrary interface {
 	Search(ctx context.Context, query string, limit int) ([]MusicItem, error)

@@ -29,6 +29,11 @@ export type RecommendationList = Types.DiscoveryRecommendationList
 export type RecommendationInput = Types.DiscoveryRecommendationInput
 export type AcceptInput = Types.DiscoveryAcceptInput
 export type AcceptResult = Types.DiscoveryAcceptResult
+export type AIStatus = Types.DiscoveryAIStatus
+export type TailoredView = Types.DiscoveryTailoredView
+export type WatchTonightInput = Types.DiscoveryWatchTonightInput
+export type WatchTonightPick = Types.DiscoveryWatchTonightPick
+export type WatchTonightResult = Types.DiscoveryWatchTonightResult
 export type CalendarQuery = {
   from?: string
   to?: string
@@ -106,11 +111,61 @@ export const discoveryApi = {
   titleRows: (mediaType: 'movie' | 'tv', tmdbId: number, signal?: AbortSignal) => request<ExploreRow[]>(`/explore/title/rows?type=${mediaType}&tmdb=${tmdbId}`, { signal }),
   exploreAcquire: (input: ExploreAcquireInput) => request<ExploreCard>('/explore', { method: 'POST', body: input }),
   aiSettings: (signal?: AbortSignal) => request<AISettingsView>('/ai/config', { signal }),
+  aiStatus: (signal?: AbortSignal) => request<AIStatus>('/ai/status', { signal }),
   saveAISettings: (settings: AISettingsView) => request<AISettingsView>('/ai/config', { method: 'PUT', body: settings }),
   testAI: () => request<AITestResult>('/ai/test', { method: 'POST', body: {} }),
   aiModels: async (signal?: AbortSignal) => {
     const result = await request<{ models: string[] | null }>('/ai/models', { signal })
     return listValue(result?.models)
+  },
+  exploreTailored: async (signal?: AbortSignal): Promise<TailoredView> => {
+    const result = await request<TailoredView>('/explore/tailored', { signal })
+    return {
+      recommendation: result?.recommendation ?? null,
+      aiConfigured: Boolean(result?.aiConfigured),
+      refreshing: Boolean(result?.refreshing),
+      signals: listValue(result?.signals),
+      permissions: permissionValue(result?.permissions),
+    }
+  },
+  refreshExploreTailored: async (): Promise<TailoredView> => {
+    const result = await request<TailoredView>('/explore/tailored/refresh', { method: 'POST', body: {} })
+    return {
+      recommendation: result?.recommendation ?? null,
+      aiConfigured: Boolean(result?.aiConfigured),
+      refreshing: Boolean(result?.refreshing),
+      signals: listValue(result?.signals),
+      permissions: permissionValue(result?.permissions),
+    }
+  },
+  musicRecommendations: async (signal?: AbortSignal): Promise<TailoredView> => {
+    const result = await request<TailoredView>('/music/recommendations', { signal })
+    return {
+      recommendation: result?.recommendation ?? null,
+      aiConfigured: Boolean(result?.aiConfigured),
+      refreshing: Boolean(result?.refreshing),
+      signals: listValue(result?.signals),
+      permissions: permissionValue(result?.permissions),
+    }
+  },
+  refreshMusicRecommendations: async (): Promise<TailoredView> => {
+    const result = await request<TailoredView>('/music/recommendations/refresh', { method: 'POST', body: {} })
+    return {
+      recommendation: result?.recommendation ?? null,
+      aiConfigured: Boolean(result?.aiConfigured),
+      refreshing: Boolean(result?.refreshing),
+      signals: listValue(result?.signals),
+      permissions: permissionValue(result?.permissions),
+    }
+  },
+  watchTonight: async (input: WatchTonightInput, signal?: AbortSignal): Promise<WatchTonightResult> => {
+    const result = await request<WatchTonightResult>('/home/watch-tonight', { method: 'POST', body: input, signal })
+    return {
+      picks: listValue(result?.picks),
+      model: result?.model ?? '',
+      unwatchedOnly: Boolean(result?.unwatchedOnly),
+      poolSize: result?.poolSize ?? 0,
+    }
   },
   recommendations: async (signal?: AbortSignal): Promise<RecommendationList> => {
     const result = await request<RecommendationList>('/recommendations', { signal })
@@ -124,6 +179,8 @@ export const discoveryApi = {
   generate: (input: RecommendationInput) => request<Recommendation>('/recommendations', { method: 'POST', body: input }),
   accept: (id: string, input: AcceptInput) =>
     request<AcceptResult>(`/recommendations/${encodeURIComponent(id)}/accept`, { method: 'POST', body: input }),
+  dismiss: (id: string, candidate: number) =>
+    request<Recommendation>(`/recommendations/${encodeURIComponent(id)}/dismiss`, { method: 'POST', body: { candidate } }),
 }
 
 export type ExploreCard = Types.DiscoveryExploreCard

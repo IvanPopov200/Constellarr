@@ -10,9 +10,11 @@ import {
   FlameIcon,
   InfoIcon,
   PlusIcon,
+  RefreshCwIcon,
   SparklesIcon,
   StarIcon,
   TvIcon,
+  XIcon,
 } from 'lucide-react'
 import { cn } from 'cn'
 import { cardAction, cardKey, cardState } from '@/components/explore-card'
@@ -23,12 +25,14 @@ import { Poster, thumbnailSrc } from '@/components/ui/poster'
 import { ProgressBar } from '@/components/ui/progress'
 import {
   mediaTypeLabel,
+  relativeAge,
   requestNoteLine,
   type ExploreCard,
   type ExploreRow,
   type Permissions,
   type Recommendation,
   type RecommendationCandidate,
+  type TailoredView,
 } from '@/lib/discovery-api'
 import { exploreHref } from '@/lib/navigation'
 
@@ -994,9 +998,12 @@ export function StreamingHub({
   )
 }
 
-// Integrates AI Recommendations (if available) alongside curated high-rated gems right inside Explore.
+// Integrates personalized, self-updating AI recommendations alongside curated high-rated gems right inside Explore.
 export function RecommendationsShowcase({
-  recommendation,
+  tailored,
+  refreshing,
+  onRefresh,
+  onDismissCandidate,
   gems,
   permissions,
   busy,
@@ -1005,7 +1012,10 @@ export function RecommendationsShowcase({
   acceptingKey,
   acceptedKeys,
 }: {
-  recommendation: Recommendation | null
+  tailored: TailoredView | null
+  refreshing: boolean
+  onRefresh: () => void
+  onDismissCandidate: (recommendation: Recommendation, index: number) => void
   gems: ExploreCard[]
   permissions: Permissions
   busy: string
@@ -1014,88 +1024,155 @@ export function RecommendationsShowcase({
   acceptingKey: string
   acceptedKeys: Record<string, boolean>
 }) {
+  const recommendation = tailored?.recommendation ?? null
   const verified = (recommendation?.candidates ?? [])
     .map((candidate, index) => ({ candidate, index }))
-    .filter(({ candidate }) => candidate.verified && candidate.mediaType !== 'music')
+    .filter(({ candidate }) => candidate.verified && !candidate.dismissed && candidate.mediaType !== 'music')
 
+  const aiConfigured = Boolean(tailored?.aiConfigured)
+  const signals = (tailored?.signals ?? []).filter(Boolean)
   const primaryAction: 'add' | 'request' | null = permissions.libraryWrite ? 'add' : permissions.requestsWrite ? 'request' : null
 
-  if (verified.length === 0 && gems.length === 0) return null
+  const showAI = aiConfigured || verified.length > 0
+  if (!showAI && gems.length === 0) return null
+
+  const basis = signals.length > 0 ? `Based on ${signals.map((s) => s.toLowerCase()).join(', ')}` : 'Personalized picks for your library'
+  const age = recommendation?.createdAt ? relativeAge(recommendation.createdAt) : ''
 
   return (
     <section aria-label="Recommended and acclaimed" className="lazy-section flex flex-col gap-7">
-      {verified.length > 0 && recommendation && (
+      {showAI && (
         <div aria-label="Recommended for you" className="flex flex-col gap-4">
-          <div>
-            <p className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--hue-discover)]">
-              <SparklesIcon aria-hidden="true" className="size-3.5" />
-              Tailored by AI
-            </p>
-            <h2 className="mt-0.5 font-display text-[20px] tracking-[-0.02em] text-foreground sm:text-[24px]">
-              Recommended for you
-            </h2>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--hue-discover)]">
+                <SparklesIcon aria-hidden="true" className="size-3.5" />
+                Tailored by AI
+              </p>
+              <h2 className="mt-0.5 font-display text-[20px] tracking-[-0.02em] text-foreground sm:text-[24px]">
+                Recommended for you
+              </h2>
+              <p className="mt-0.5 text-[13px] text-muted-foreground">
+                {refreshing && verified.length === 0 ? 'Personalizing picks from your watch history and library…' : [basis, age].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+            {aiConfigured && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={refreshing}
+                onClick={onRefresh}
+                className="rounded-full border-white/12 bg-white/[0.03] hover:bg-white/[0.08]"
+              >
+                <RefreshCwIcon data-icon="inline-start" className={cn(refreshing && 'animate-spin')} />
+                {refreshing ? 'Refreshing' : 'Refresh picks'}
+              </Button>
+            )}
           </div>
 
-          <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-            {verified.slice(0, 6).map(({ candidate, index }) => {
-              const key = `${recommendation.id}-${index}`
-              const done = candidate.accepted || acceptedKeys[key]
-              const poster = candidate.poster || (candidate.provider === 'omdb' ? `/api/v1/movie-poster?imdbId=${encodeURIComponent(candidate.providerId)}` : '')
-              const href = candidate.mediaType === 'movie' || candidate.mediaType === 'tv' ? exploreHref(candidate.mediaType, candidate.providerId) : ''
-              return (
-                <article
-                  key={key}
-                  className="group/rec relative flex gap-4 overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-br from-white/[0.05] via-card to-card p-3.5 transition-all duration-200 hover:border-white/20 hover:bg-white/[0.06]"
-                >
-                  <a
-                    href={href || '#explore'}
-                    className="relative aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-xl bg-muted ring-1 ring-white/10 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          {verified.length > 0 && recommendation ? (
+            <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+              {verified.slice(0, 6).map(({ candidate, index }) => {
+                const key = `${recommendation.id}-${index}`
+                const done = candidate.accepted || acceptedKeys[key]
+                const poster = candidate.poster || (candidate.provider === 'omdb' ? `/api/v1/movie-poster?imdbId=${encodeURIComponent(candidate.providerId)}` : '')
+                const href = candidate.mediaType === 'movie' || candidate.mediaType === 'tv' ? exploreHref(candidate.mediaType, candidate.tmdbId || candidate.providerId) : ''
+                return (
+                  <article
+                    key={key}
+                    className="group/rec relative flex gap-4 overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-br from-white/[0.05] via-card to-card p-3.5 transition-all duration-200 hover:border-white/20 hover:bg-white/[0.06]"
                   >
-                    <Poster src={poster} title={candidate.title} kind={candidate.mediaType} width={96} className="absolute inset-0" />
-                  </a>
-                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
-                    <div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <a href={href || '#explore'} className="truncate font-display text-[15.5px] leading-snug text-foreground hover:underline">
-                          {candidate.title}
-                        </a>
-                        {candidate.year > 0 && <span className="figures shrink-0 text-[12px] text-faint-foreground">{candidate.year}</span>}
-                      </div>
-                      <p className="mt-0.5 text-[11.5px] font-medium text-muted-foreground">{mediaTypeLabel(candidate.mediaType)}</p>
-                      {candidate.reason && <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-foreground/75">{candidate.reason}</p>}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {done ? (
-                        <span className="inline-flex items-center gap-1 text-[12px] font-medium text-success">
-                          <CheckIcon aria-hidden="true" className="size-3.5" />
-                          Added
-                        </span>
-                      ) : (
-                        primaryAction && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            busy={acceptingKey === key}
-                            disabled={acceptingKey !== ''}
-                            onClick={() => onAcceptCandidate(recommendation, candidate, index, primaryAction)}
-                            className="h-7 rounded-full border-white/15 bg-white/[0.06] px-3 text-foreground hover:bg-white hover:text-black"
+                    <a
+                      href={href || '#explore'}
+                      className="relative aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-xl bg-muted ring-1 ring-white/10 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Poster src={poster} title={candidate.title} kind={candidate.mediaType} width={96} className="absolute inset-0" />
+                    </a>
+                    <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <a href={href || '#explore'} className="truncate font-display text-[15.5px] leading-snug text-foreground hover:underline">
+                            {candidate.title}
+                          </a>
+                          <button
+                            type="button"
+                            title="Not for me"
+                            aria-label={`Dismiss ${candidate.title}`}
+                            onClick={() => onDismissCandidate(recommendation, index)}
+                            className="-mt-0.5 -mr-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-white/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/rec:opacity-100 max-lg:opacity-75"
                           >
-                            <PlusIcon data-icon="inline-start" />
-                            {primaryAction === 'add' ? 'Add' : 'Request'}
-                          </Button>
-                        )
-                      )}
-                      {href && (
-                        <a href={href} className="text-[12px] text-muted-foreground hover:text-foreground">
-                          Details
-                        </a>
-                      )}
+                            <XIcon className="size-3.5" />
+                          </button>
+                        </div>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
+                          <span>{mediaTypeLabel(candidate.mediaType)}</span>
+                          {candidate.year > 0 && <span className="figures">· {candidate.year}</span>}
+                          {candidate.rating ? (
+                            <span className="figures inline-flex items-center gap-0.5 text-foreground/80">
+                              · <StarIcon aria-hidden="true" className="size-3 fill-amber-400 text-amber-400" />
+                              {candidate.rating.toFixed(1)}
+                            </span>
+                          ) : null}
+                          {candidate.genres?.[0] && <span>· {candidate.genres[0]}</span>}
+                        </p>
+                        {candidate.reason && <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-foreground/75">{candidate.reason}</p>}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {done ? (
+                          <span className="inline-flex items-center gap-1 text-[12px] font-medium text-success">
+                            <CheckIcon aria-hidden="true" className="size-3.5" />
+                            Added
+                          </span>
+                        ) : (
+                          primaryAction && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              busy={acceptingKey === key}
+                              disabled={acceptingKey !== ''}
+                              onClick={() => onAcceptCandidate(recommendation, candidate, index, primaryAction)}
+                              className="h-7 rounded-full border-white/15 bg-white/[0.06] px-3 text-foreground hover:bg-white hover:text-black"
+                            >
+                              <PlusIcon data-icon="inline-start" />
+                              {primaryAction === 'add' ? 'Add' : 'Request'}
+                            </Button>
+                          )
+                        )}
+                        {href && (
+                          <a href={href} className="text-[12px] text-muted-foreground hover:text-foreground">
+                            Details
+                          </a>
+                        )}
+                      </div>
                     </div>
+                  </article>
+                )
+              })}
+            </div>
+          ) : refreshing ? (
+            <div role="status" aria-busy="true" className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2].map((item) => (
+                <div key={item} className="flex gap-4 rounded-2xl border border-white/[0.08] bg-card p-3.5">
+                  <div className="relative aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-xl bg-muted">
+                    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/[0.05] to-transparent animate-shimmer" />
                   </div>
-                </article>
-              )
-            })}
-          </div>
+                  <div className="flex-1 space-y-2 py-1">
+                    <div className="h-4 w-3/4 rounded bg-muted" />
+                    <div className="h-3 w-1/3 rounded bg-muted/70" />
+                    <div className="h-3 w-full rounded bg-muted/60" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.02] px-5 py-4">
+              <p className="text-[13px] text-muted-foreground">No active picks left. Generate a fresh batch tailored to your taste.</p>
+              <Button size="sm" variant="outline" onClick={onRefresh} className="rounded-full">
+                <SparklesIcon data-icon="inline-start" className="text-[var(--hue-discover)]" />
+                Generate picks
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
