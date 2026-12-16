@@ -32,7 +32,7 @@ export type ToolContext = {
   detail: SubtitleDetail
   canWrite: boolean
   job: { task: Task; job: SubtitleJob } | null
-  note: Partial<Record<Task, string>>
+  note: Partial<Record<Task, { message: string; error?: boolean }>>
   produced: Partial<Record<Task, string>>
   run: (task: Task, label: string, create: () => Promise<SubtitleJob>, replaces?: SubtitleOutput[]) => Promise<void>
   cancel: () => void
@@ -43,6 +43,7 @@ export type ToolContext = {
 // On phones the action row sticks flush to the sheet bottom (past its padding); the wrapper dissolves so the whole panel bounds it.
 function TaskFooter({ task, ctx, children }: { task: Task; ctx: ToolContext; children: ReactNode }) {
   const staged = ctx.detail.outputs.filter((output) => output.jobId === ctx.produced[task])
+  const note = ctx.note[task]
   return (
     <div className="space-y-4 max-sm:contents sm:border-t sm:border-border sm:pt-5">
       {children && (
@@ -53,7 +54,7 @@ function TaskFooter({ task, ctx, children }: { task: Task; ctx: ToolContext; chi
         </div>
       )}
       {ctx.job?.task === task && <JobLine job={ctx.job.job} onCancel={ctx.cancel} />}
-      {ctx.note[task] && <p role="alert" className="text-[13px] text-destructive">{ctx.note[task]}</p>}
+      {note && <p role={note.error ? 'alert' : 'status'} className={cn('text-[13px]', note.error ? 'text-destructive' : 'text-muted-foreground')}>{note.message}</p>}
       {staged.length > 0 && <OutputList title="Ready to review" outputs={staged} sidecars={ctx.detail.sidecars} canWrite={ctx.canWrite} reveal defaultOpen onSettled={ctx.reload} />}
     </div>
   )
@@ -274,7 +275,7 @@ const syncModes: { value: SyncMode; label: string; hint: string }[] = [
   { value: 'offset', label: 'Offset', hint: 'Move every cue by the same amount. Positive shows subtitles later.' },
   { value: 'fps', label: 'Frame rate', hint: 'Rescale timing made for a different frame rate.' },
   { value: 'audio', label: 'Audio', hint: 'Match cues to speech in the video.' },
-  { value: 'reference', label: 'Reference', hint: 'Match cues to another subtitle that already fits.' },
+  { value: 'reference', label: 'Reference', hint: 'Choose a subtitle in any language that already matches this video.' },
 ]
 
 const nudges = [-1, -0.1, 0.1, 1]
@@ -286,17 +287,20 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
   const [fpsFrom, setFpsFrom] = useState<number | null>(25)
   const [fpsTo, setFpsTo] = useState<number | null>(23.976)
   const [reference, setReference] = useState(detail.sidecars.find((item) => item.path !== path)?.path ?? '')
+  const [advancedTiming, setAdvancedTiming] = useState(false)
   const [audio, setAudio] = useState('-1')
   const [maxOffset, setMaxOffset] = useState<number | null>(null)
   const [minScore, setMinScore] = useState<number | null>(null)
   const [golden, setGolden] = useState(false)
   const [keepRate, setKeepRate] = useState(false)
   const [review, setReview] = useState(true)
+  const advanced = mode === 'reference' && advancedTiming
+  const preview = advanced || review
   const source = useSubtitleText(ctx.kind, ctx.id, mode === 'offset' || mode === 'fps' ? path : '')
   const cues = useMemo(() => (typeof source === 'string' ? parseCues(source) : null), [source])
   // The reference can never be the file being adjusted; another file stands in when the two collide.
   const ref = reference && reference !== path ? reference : (detail.sidecars.find((item) => item.path !== path)?.path ?? '')
-  const earlier = review ? detail.outputs.filter((output) => output.originPath === path && output.detail.endsWith('sync preview')) : []
+  const earlier = preview ? detail.outputs.filter((output) => output.originPath === path && output.detail.endsWith('sync preview')) : []
   const sidecar = detail.sidecars.find((item) => item.path === path)
 
   // Offset and frame-rate changes are exact, so the result can be previewed before any job runs.
@@ -322,7 +326,7 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
     ctx.run('timing', 'Timing adjustment', () =>
       subtitlesApi.sync(ctx.kind, ctx.id, {
         path,
-        mode,
+        mode: advanced ? 'advanced' : mode,
         offsetSeconds: offset ?? 0,
         fpsFrom: fpsFrom ?? 0,
         fpsTo: fpsTo ?? 0,
@@ -331,8 +335,8 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
         maxOffsetSeconds: maxOffset ?? undefined,
         minScore: minScore ?? undefined,
         noFixFramerate: keepRate,
-        goldenSectionSearch: golden,
-        preview: review,
+        goldenSectionSearch: !advanced && golden,
+        preview,
       }),
       earlier,
     )
@@ -385,12 +389,20 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
         </div>
       )}
       {mode === 'reference' && (
-        <Field label="Reference file">
-          <Select className="w-full sm:max-w-sm" value={ref} onChange={(event) => setReference(event.target.value)}>
-            <option value="">Choose a file that already fits…</option>
-            {sidecarOptions(detail).filter((option) => option.key !== path)}
-          </Select>
-        </Field>
+        <>
+          <Field label="Reference file">
+            <Select className="w-full sm:max-w-sm" value={ref} onChange={(event) => setReference(event.target.value)}>
+              <option value="">Choose a file that already fits…</option>
+              {sidecarOptions(detail).filter((option) => option.key !== path)}
+            </Select>
+          </Field>
+          <Switch
+            label="Advanced timing"
+            description="Compare timing across scenes and adjust each section without changing the text. Review changes before saving."
+            checked={advancedTiming}
+            onChange={setAdvancedTiming}
+          />
+        </>
       )}
       {mode === 'audio' && (
         <Field label="Audio track">
@@ -417,7 +429,7 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
       )}
 
       {(mode === 'audio' || mode === 'reference') && (
-        <Disclosure title="Advanced options">
+        <Disclosure title="Sync options">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Largest offset to try" hint="Blank uses the configured limit.">
               <NumberInput value={maxOffset} onChange={setMaxOffset} min={0} max={600} step={0.1} suffix="s" />
@@ -425,18 +437,18 @@ export function TimingPanel({ ctx, path, onPath, streams }: { ctx: ToolContext; 
             <Field label="Minimum alignment score" hint="Lower accepts weaker matches.">
               <NumberInput value={minScore} onChange={setMinScore} min={0} step={0.1} />
             </Field>
-            <Switch label="Try frame rates step by step" description="Slower; handles unusual ratios." checked={golden} onChange={setGolden} />
-            <Switch label="Keep the frame rate" description="Only look for an offset." checked={keepRate} onChange={setKeepRate} />
+            {!advanced && <Switch label="Try frame rates step by step" description="Use a slower search for unusual frame rates." checked={golden} onChange={setGolden} />}
+            <Switch label="Keep the frame rate" description="Look for timing shifts only." checked={keepRate} onChange={setKeepRate} />
           </div>
         </Disclosure>
       )}
 
-      <ReviewSwitch checked={review} onChange={setReview} />
+      {!advanced && <ReviewSwitch checked={review} onChange={setReview} />}
       <TaskFooter task="timing" ctx={ctx}>
         <RunButton
-          review={review}
+          review={preview}
           file={sidecar ? `the ${variantText(sidecar)} subtitle` : 'the subtitle'}
-          label={earlier.length > 0 ? 'Replace result' : 'Adjust timing'}
+          label={earlier.length > 0 ? 'Replace result' : advanced ? 'Preview timing' : 'Adjust timing'}
           busy={ctx.job?.task === 'timing'}
           disabled={Boolean(reason) || ctx.job !== null}
           onRun={runSync}

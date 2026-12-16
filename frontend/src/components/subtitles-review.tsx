@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { SectionHeader } from '@/components/ui/page'
 import { TableCell, TableHeader, TableRow } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
-import { plural, signed, variantText } from '@/components/subtitles-ui'
+import { advancedTimingDetail, plural, signed, variantText } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import { absoluteTime, relativeTime, subtitlesApi, type SubtitleOutput, type SubtitleSidecar } from '@/lib/subtitles-api'
 
@@ -131,6 +131,8 @@ export function CueTable({ rows, className }: { rows: CueRow[]; className?: stri
 
 // What a staged result does, in words: the server only records the method in its detail.
 function outputLabel(output: SubtitleOutput, sidecars: SubtitleSidecar[], shift: number | null) {
+  const advanced = advancedTimingDetail(output.detail)
+  if (advanced) return `Advanced timing · ${advanced}`
   const mode = /^(\w+) sync preview/.exec(output.detail)?.[1]
   const origin = sidecars.find((sidecar) => sidecar.path === output.originPath)
   if (mode === 'offset') return shift === null ? 'Offset' : `Offset ${signed(shift)} s`

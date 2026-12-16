@@ -1,8 +1,8 @@
 # Subtitles
 
 The subtitle service inventories sidecar files for catalog movies and episodes,
-searches and downloads from subtitle providers, synchronizes timing with the bundled
-`ffsubsync` helper, translates with an OpenAI-compatible service, and persists wanted
+searches and downloads from subtitle providers, synchronizes timing with
+`ffsubsync` and LAPSE, translates with an OpenAI-compatible service, and persists wanted
 state, jobs, history, and failures so automation works without a browser.
 
 Backend package: `backend/internal/subtitles`
@@ -76,16 +76,46 @@ downloads, and rating; the auto-download cutoff defaults to 55.
 
 ## Synchronization
 
-Modes: `offset` and `fps` run in-process (byte-exact rewrite of timestamp fields only);
-`audio` and `reference` run `ffsubsync` with a video/audio reference or a reference
-subtitle. The helper is invoked with fixed arguments through `exec.CommandContext`
-(never a shell), a configurable timeout, a killed process group on timeout, and 64 KiB of
-captured output:
+### Advanced timing
+
+For subtitles from a different release, open **Timing → Reference** on the file to
+correct. Pick another subtitle that already matches the video, turn on **Advanced
+timing**, then choose **Preview timing**. The reference can be in any language.
+To use an embedded subtitle, extract and save it first. Check the shifts near
+scene changes before choosing **Save**. The reference stays untouched.
+
+The API accepts `mode: "advanced"`, `path`, and `referencePath` on the sync endpoint.
+Advanced timing always stages changes for review, even if `preview` is false.
+If the timing gain is too small, the job finishes without creating a preview.
+An unreliable match fails with a reason. Saving checks for edits to the original
+dialogue and formatting. No AI or cloud access is needed.
+
+Constellarr gives local helpers numbered SRT copies containing only timestamps
+and cue labels. It compares standard ffsubsync, a frame rate search, split
+alignment for different cuts, and confident LAPSE results when available.
+A nonzero minimum ffsubsync score excludes LAPSE because its scores use a
+different scale. All attempts share the configured timeout.
+
+Candidates must keep every cue in order and respect the offset and frame rate
+limits. The comparison samples dialogue across the track, measures the distance
+to nearby reference cue starts, and refines small shifts where neighboring
+samples agree. At least 60% of sampled starts must fall within one second, and
+the mean error capped at two seconds per sample must improve by at least 80 ms.
+Only timestamps in the original document change. This method needs full,
+ordered dialogue tracks within six hours. Sparse forced tracks and unrelated
+cuts may lack enough matching dialogue.
+
+### Other timing modes
+
+`offset` and `fps` rewrite timestamp fields in-process. `audio` and `reference`
+run `ffsubsync` with a video/audio reference or a reference subtitle. Helpers
+use fixed arguments through `exec.CommandContext`, a configurable timeout,
+process group cancellation, and 64 KiB of captured output.
 
 ```
 ffsubsync <reference> -i <input> -o <output> --max-offset-seconds N --output-encoding utf-8
   [--skip-sync-on-low-quality --min-score S --quality-max-offset-seconds Q]
-  [--max-framerate-deviation D] [--no-fix-framerate] [--gss] [--vad M] [--ffmpeg-path DIR]
+  [--max-framerate-deviation D] [--no-fix-framerate --skip-infer-framerate-ratio] [--gss] [--vad M] [--ffmpeg-path DIR]
 ```
 
 - `maxOffsetSeconds` bounds the search; `minScore` and `qualityMaxOffsetSeconds` enable the
@@ -173,7 +203,7 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | GET | `/subtitles/{kind}/{id}` | detail: sidecars, wanted, staged outputs, history |
 | POST | `/subtitles/{kind}/{id}/search` | provider search; optional `languages` override |
 | POST | `/subtitles/{kind}/{id}/download` | queue a provider result download |
-| POST | `/subtitles/{kind}/{id}/sync` | queue an offset/fps/audio/reference synchronization |
+| POST | `/subtitles/{kind}/{id}/sync` | queue an offset, fps, audio, reference, or advanced sync |
 | POST | `/subtitles/{kind}/{id}/translate` | queue an AI translation (staged for review) |
 | POST | `/subtitles/{kind}/{id}/extract` | extract an embedded subtitle stream |
 | GET | `/subtitles/{kind}/{id}/streams` | embedded audio/subtitle tracks |
@@ -214,8 +244,9 @@ provider, or profile endpoints. These permissions are enforced by
 - `go test ./internal/subtitles/` runs provider `httptest` contracts, cue-integrity and
   adversarial-path tests, offset/fps rewrites, scripted helper runs, and (when `ffmpeg` is
   installed) real stream probing/extraction.
-- `TEST_FFSUBSYNC_PATH=/path/to/ffsubsync [TEST_MEDIA_VIDEO=/path/video.mkv] go test ./internal/subtitles/ -run TestRealHelper`
-  is the opt-in real-helper check; the video is only read and outputs go to temporary directories.
+- `TEST_FFSUBSYNC_PATH=/path/to/ffsubsync TEST_LAPSE_PATH=/path/to/lapse go test ./internal/subtitles/ -run TestRealHelper`
+  exercises real alignment across a simulated cut. Set `TEST_MEDIA_VIDEO` to also
+  exercise stream extraction on a local video. Outputs go to temporary directories.
 - `TestCatalogExtractionSatisfiesWanted` builds a real movie catalog entry and a small MKV with
   plain/eng-SDH/forced tracks, then verifies stream flags, extraction, apply, and the wanted
   count dropping to zero; `TestLegacyZeroStreamIndexConfigStillExtracts` and the tracked-scan

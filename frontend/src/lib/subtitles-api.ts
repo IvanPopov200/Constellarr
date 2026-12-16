@@ -24,7 +24,7 @@ export type SubtitleStream = Types.SubtitlesStream
 export type SubtitleDetail = Filled<Types.SubtitlesVideoDetail, 'sidecars' | 'wanted' | 'outputs' | 'history'>
 export type SubtitleDownloadInput = Types.SubtitlesDownloadRequest
 // The server accepts these modes as literals rather than named constants.
-export type SubtitleSyncInput = Types.SubtitlesSyncRequest & { mode: 'offset' | 'fps' | 'audio' | 'reference' }
+export type SubtitleSyncInput = Types.SubtitlesSyncRequest & { mode: 'offset' | 'fps' | 'audio' | 'reference' | 'advanced' }
 export type SubtitleTranslateInput = Types.SubtitlesTranslateRequest
 export type SubtitleExtractInput = Types.SubtitlesExtractRequest
 
