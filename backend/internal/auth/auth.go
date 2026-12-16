@@ -24,7 +24,8 @@ const (
 	CleanupInterval   = time.Hour
 	defaultAuditLimit = 50
 	maxAuditLimit     = 200
-	nameMinRunes      = 2
+	nameMinRunes      = 1
+	roleNameMinRunes  = 2
 	nameMaxRunes      = 64
 	maxUserAgentRunes = 256
 )
@@ -38,6 +39,7 @@ type Service struct {
 	dummyHash     string
 
 	jellyfinServer  JellyfinServer
+	jellyfinSaver   JellyfinSaver
 	syncMu          sync.Mutex
 	playbackLocks   sync.Map
 	playbackLimiter *loginLimiter
@@ -306,7 +308,7 @@ func publicRoute(method, path string) bool {
 		return path == "/api/v1/auth/status"
 	case http.MethodPost:
 		switch path {
-		case "/api/v1/auth/setup", "/api/v1/auth/login", "/api/v1/auth/jellyfin", "/api/v1/auth/logout", "/api/v1/auth/devices", "/api/v1/auth/devices/pair":
+		case "/api/v1/auth/setup", "/api/v1/auth/setup/jellyfin", "/api/v1/auth/login", "/api/v1/auth/jellyfin", "/api/v1/auth/logout", "/api/v1/auth/devices", "/api/v1/auth/devices/pair":
 			return true
 		}
 	}

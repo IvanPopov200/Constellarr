@@ -15,6 +15,7 @@ const maxRequestBody = 16 << 10
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/auth/status", s.handleStatus)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleSetup)
+	mux.HandleFunc("POST /api/v1/auth/setup/jellyfin", s.handleJellyfinSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/jellyfin", s.handleJellyfinLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
@@ -56,7 +57,6 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	// The first administrator is always a local account, so Jellyfin sign-in waits for setup.
 	_, jellyfin := s.jellyfin(r.Context())
 	response := struct {
 		SetupRequired bool  `json:"setupRequired"`
@@ -83,6 +83,15 @@ type signIn struct {
 	Password string `json:"password"`
 }
 
+// jellyfinSetup connects an existing Jellyfin server and claims setup with a Jellyfin administrator.
+type jellyfinSetup struct {
+	URL       string `json:"url"`
+	APIKey    string `json:"apiKey"`
+	PublicURL string `json:"publicURL"`
+	Name      string `json:"name"`
+	Password  string `json:"password"`
+}
+
 func (s *Service) handleSetup(w http.ResponseWriter, r *http.Request) {
 	var input signIn
 	if !decode(w, r, &input) {
@@ -102,36 +111,9 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	if user, ok := s.checkPassword(w, r, input.Name, input.Password); ok {
+	if user, ok := s.checkCredentials(w, r, input.Name, input.Password); ok {
 		s.startSession(w, r, user)
 	}
-}
-
-// checkPassword verifies a local account and writes the error response when sign-in fails.
-func (s *Service) checkPassword(w http.ResponseWriter, r *http.Request, name, password string) (User, bool) {
-	name = strings.TrimSpace(name)
-	ip := clientIP(r)
-	if s.limited(w, name, ip) {
-		return User{}, false
-	}
-	if len(password) > passwordMaxBytes {
-		password = ""
-	}
-	user, hash, err := s.accountByName(r.Context(), name)
-	valid := err == nil && verifyPassword(password, hash)
-	if err != nil || hash == "" {
-		// Unknown accounts are verified against a dummy hash so login timing stays uniform.
-		verifyPassword(password, s.dummyHash)
-	}
-	if !valid || !user.Active {
-		s.limiter.fail(name, ip)
-		s.recordAudit(r.Context(), "", name, "login", name, "failure")
-		writeError(w, http.StatusBadRequest, "the name or password is incorrect")
-		return User{}, false
-	}
-	s.limiter.reset(name, ip)
-	s.recordAudit(r.Context(), user.ID, user.Name, "login", user.Name, "success")
-	return user, true
 }
 
 func (s *Service) limited(w http.ResponseWriter, name, ip string) bool {
@@ -203,14 +185,79 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
+	if err := validPassword(input.NewPassword); err != nil {
+		s.fail(w, err)
+		return
+	}
 	limitName := "password:" + principal.UserID
 	limitIP := clientIP(r)
 	if s.limited(w, limitName, limitIP) {
 		return
 	}
-	_, hash, err := s.accountByName(r.Context(), principal.Name)
+	ctx := r.Context()
+	user, hash, err := s.accountByID(ctx, principal.UserID)
 	if err != nil {
 		s.fail(w, err)
+		return
+	}
+	server, connected := s.jellyfin(ctx)
+	if connected && user.JellyfinID != "" {
+		if user.JellyfinRemoved {
+			writeError(w, http.StatusConflict, "this account was removed in Jellyfin")
+			return
+		}
+		raw, err := server.getUserRaw(ctx, user.JellyfinID)
+		if err != nil {
+			s.fail(w, jellyfinOpError(err, ""))
+			return
+		}
+		jfName, _ := raw["Name"].(string)
+		if jfName == "" {
+			jfName = user.Name
+		}
+		var result jellyfinSignIn
+		err = server.call(ctx, http.MethodPost, "/Users/AuthenticateByName", "", map[string]string{"Username": jfName, "Pw": input.CurrentPassword}, &result)
+		defer server.logout(ctx, result.AccessToken)
+		switch {
+		case err == nil && result.User.ID != user.JellyfinID:
+			writeError(w, http.StatusConflict, "the Jellyfin account changed during sign-in; try again")
+			return
+		case err == nil && result.User.Policy.IsDisabled:
+			forbid(w, "jellyfin_user_disabled", "this Jellyfin account is disabled", "")
+			return
+		case err == nil:
+		case errors.Is(err, errJellyfinRejected):
+			s.limiter.fail(limitName, limitIP)
+			s.recordAudit(ctx, user.ID, user.Name, "password.change", user.Name, "failure")
+			writeError(w, http.StatusBadRequest, "the current password is incorrect")
+			return
+		case errors.Is(err, errJellyfinForbidden):
+			forbid(w, "jellyfin_user_disabled", "this Jellyfin account is disabled", "")
+			return
+		default:
+			s.fail(w, jellyfinOpError(err, ""))
+			return
+		}
+		s.limiter.reset(limitName, limitIP)
+		if err := server.setUserPassword(ctx, user.JellyfinID, input.NewPassword); err != nil {
+			s.fail(w, jellyfinOpError(err, ""))
+			return
+		}
+		nextHash := ""
+		if contains(user.Roles, roleAdmin) {
+			nextHash, err = hashPassword(input.NewPassword)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+		}
+		if err := s.savePasswordHash(ctx, user.ID, nextHash, "", &user.JellyfinID); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.clearSessionCookie(w, r)
+		s.recordAudit(ctx, user.ID, user.Name, "password.change", user.Name, "success")
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if hash == "" {
@@ -219,17 +266,18 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 	}
 	if !verifyPassword(input.CurrentPassword, hash) {
 		s.limiter.fail(limitName, limitIP)
-		s.recordAudit(r.Context(), principal.UserID, principal.Name, "password.change", principal.Name, "failure")
+		s.recordAudit(ctx, user.ID, user.Name, "password.change", user.Name, "failure")
 		writeError(w, http.StatusBadRequest, "the current password is incorrect")
 		return
 	}
 	s.limiter.reset(limitName, limitIP)
-	if err := s.setUserPassword(r.Context(), principal.UserID, input.NewPassword); err != nil {
+	expectedLink := ""
+	if err := s.updateUserPassword(ctx, user.ID, input.NewPassword, &expectedLink); err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.clearSessionCookie(w, r)
-	s.recordAudit(r.Context(), principal.UserID, principal.Name, "password.change", principal.Name, "success")
+	s.recordAudit(ctx, user.ID, user.Name, "password.change", user.Name, "success")
 	w.WriteHeader(http.StatusNoContent)
 }
 

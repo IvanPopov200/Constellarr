@@ -22,7 +22,7 @@ import { useAuth } from '@/lib/auth-context'
 import { formatAge } from '@/lib/format'
 import { copyText } from '@/lib/clipboard'
 
-function ChangePassword() {
+function ChangePassword({ allowEmptyCurrent }: { allowEmptyCurrent: boolean }) {
   const { logout } = useAuth()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -32,7 +32,7 @@ function ChangePassword() {
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!current) return setError('Enter your current password.')
+    if (!current && !allowEmptyCurrent) return setError('Enter your current password.')
     if (next.length < 8) return setError('Use a new password of at least 8 characters.')
     if (next !== confirm) return setError('The new passwords do not match.')
     setBusy(true)
@@ -50,7 +50,7 @@ function ChangePassword() {
   return (
     <form onSubmit={submit} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Current password" htmlFor="password-current">
+        <Field label="Current password" htmlFor="password-current" hint={allowEmptyCurrent ? 'Leave blank if your account has no password.' : undefined}>
           <Input id="password-current" type="password" value={current} onChange={event => setCurrent(event.target.value)} autoComplete="current-password" />
         </Field>
         <Field label="New password" htmlFor="password-new" hint="At least 8 characters.">
@@ -61,7 +61,7 @@ function ChangePassword() {
         </Field>
       </div>
       <FormError message={error} />
-      <Button type="submit" variant="outline" size="sm" disabled={busy || !current || !next} busy={busy}>
+      <Button type="submit" variant="outline" size="sm" disabled={busy || (!current && !allowEmptyCurrent) || !next} busy={busy}>
         Change password
       </Button>
     </form>
@@ -265,7 +265,7 @@ function Tokens({ load }: { load: ReturnType<typeof useLoad<ApiToken[]>> }) {
 }
 
 export function UsersSecurity() {
-  const { user, logout, can } = useAuth()
+  const { user, logout, can, jellyfin } = useAuth()
   const tokens = useLoad(loadTokens)
   return (
     <div>
@@ -281,8 +281,11 @@ export function UsersSecurity() {
           <Button variant="outline" size="sm" onClick={() => void logout()}>Sign out</Button>
         </div>
       </SettingsSection>
-      <SettingsSection title="Password" description={user?.hasPassword === false ? 'Managed by Jellyfin.' : 'Changing it signs you out everywhere.'}>
-        {user?.hasPassword === false ? <p className="text-[13px] text-muted-foreground">You sign in with your Jellyfin password. Change it in Jellyfin.</p> : <ChangePassword />}
+      <SettingsSection
+        title="Password"
+        description={user?.jellyfinRemoved ? 'This account was removed in Jellyfin.' : 'Changing it updates your password everywhere and signs you out.'}
+      >
+        {user?.jellyfinRemoved ? <p className="text-[13px] text-muted-foreground">Your account was deleted in Jellyfin, so its password can no longer be changed.</p> : <ChangePassword allowEmptyCurrent={jellyfin && Boolean(user?.jellyfinId)} />}
       </SettingsSection>
       <Devices tokens={tokens} aside={<Button asChild size="sm" variant="outline"><a href="#companion">Connect a phone</a></Button>} />
       <Tokens load={tokens} />

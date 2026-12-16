@@ -268,4 +268,39 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 	if got := outboundCalls.Load(); got != 0 {
 		t.Fatalf("public plain HTTP must make zero outbound requests, made %d", got)
 	}
+
+	// Operators with settings.write but without users.manage may edit movie settings, not Jellyfin connection fields.
+	cfg.JellyfinURL, cfg.JellyfinAPIKey, cfg.JellyfinPublicURL = "", "", ""
+	if _, err := movieService.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := request(t, handler, http.MethodPost, "/api/v1/users",
+		`{"name":"op","password":"operator-lantern-42","roles":["operator"]}`, authed); code != http.StatusCreated {
+		t.Fatalf("create operator = %d %s", code, body)
+	}
+	opLogin := httptest.NewRecorder()
+	opReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/auth/login", strings.NewReader(`{"name":"op","password":"operator-lantern-42"}`))
+	opReq.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(opLogin, opReq)
+	if opLogin.Code != http.StatusOK || len(opLogin.Result().Cookies()) == 0 {
+		t.Fatalf("operator login = %d %s", opLogin.Code, opLogin.Body.String())
+	}
+	opCookie := map[string]string{"Cookie": opLogin.Result().Cookies()[0].Name + "=" + opLogin.Result().Cookies()[0].Value}
+
+	_, rawCfg := request(t, handler, http.MethodGet, "/api/v1/movie-config", "", opCookie)
+	var opCfg movies.Config
+	if err := json.Unmarshal(rawCfg, &opCfg); err != nil {
+		t.Fatal(err)
+	}
+	opCfg.PollMinutes = 25
+	encoded, _ := json.Marshal(opCfg)
+	if code, body := request(t, handler, http.MethodPut, "/api/v1/movie-config", string(encoded), opCookie); code != http.StatusOK {
+		t.Fatalf("operator saving non-Jellyfin movie config = %d %s", code, body)
+	}
+	opCfg.JellyfinURL = "https://attacker.example"
+	opCfg.JellyfinAPIKey = "attacker-key"
+	encoded, _ = json.Marshal(opCfg)
+	if code, body := request(t, handler, http.MethodPut, "/api/v1/movie-config", string(encoded), opCookie); code != http.StatusForbidden {
+		t.Fatalf("operator changing Jellyfin connection = %d %s, want 403", code, body)
+	}
 }

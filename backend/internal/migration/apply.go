@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
@@ -127,6 +128,8 @@ func applySecrets(input ApplyInput) []string {
 	return secrets
 }
 
+var errJellyfinPermission = errors.New("importing a Jellyfin connection requires account management permission")
+
 // Apply processes one bounded batch of pending items so a long import stays restartable.
 func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (ApplyResult, error) {
 	if err := input.validate(); err != nil {
@@ -135,6 +138,9 @@ func (s *Service) Apply(ctx context.Context, planID string, input ApplyInput) (A
 	plan, err := s.load(ctx, planID)
 	if err != nil {
 		return ApplyResult{}, err
+	}
+	if actor, ok := auth.FromContext(ctx); ok && plan.Jellyfin != nil && !actor.Can(auth.PermUsersManage) {
+		return ApplyResult{}, errJellyfinPermission
 	}
 	lock := s.applyLock(planID)
 	lock.Lock()

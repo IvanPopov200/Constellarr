@@ -26,7 +26,7 @@ The shared SQLite migrations define the auth tables. The auth package reapplies
 built-in role grants at every start.
 
 `Middleware` passes static assets and `/healthz` through, allows
-`/api/v1/auth/status`, `setup`, `login`, `jellyfin`, `logout`, `devices`, and
+`/api/v1/auth/status`, `setup`, `setup/jellyfin`, `login`, `jellyfin`, `logout`, `devices`, and
 `devices/pair` without credentials, and
 requires a valid session or API token for every other `/api` route and for
 `/metrics`. Unknown API routes are refused with 404 before any handler runs
@@ -58,10 +58,11 @@ tokens can still call any other route their scopes and roles allow, including
 | --- | --- |
 | `GET /api/v1/auth/status` | public: `setupRequired`, `authenticated`, `user` |
 | `POST /api/v1/auth/setup` | public until the first account exists |
+| `POST /api/v1/auth/setup/jellyfin` | public until the first account exists. Requires a Jellyfin server URL, API key and a Jellyfin administrator |
 | `POST /api/v1/auth/login` | public; 400 `the name or password is incorrect`, 429 when rate limited |
-| `POST /api/v1/auth/jellyfin` | public; signs in with Jellyfin credentials; 409 `jellyfin_cleartext` when Jellyfin uses plain HTTP on a public address |
+| `POST /api/v1/auth/jellyfin` | public alias for the unified login route, 409 `jellyfin_cleartext` when Jellyfin uses plain HTTP on a public address |
 | `POST /api/v1/auth/logout` | public; clears the session cookie |
-| `POST /api/v1/auth/devices` | public; `{name, password, method, device}` with `method` `local` or `jellyfin`; same checks, errors, limiter, and audit events as the sign-in routes; returns `{user, token, id}` and sets no cookie |
+| `POST /api/v1/auth/devices` | public; `{name, password, method, device}` with optional legacy `method` values `local` or `jellyfin`, same checks, errors, limiter, and audit events as the sign-in routes; returns `{user, token, id}` and sets no cookie |
 | `POST /api/v1/auth/devices/pair/start` | authenticated cookie session; returns `{code, expiresAt}`, single-use for ten minutes |
 | `POST /api/v1/auth/devices/pair` | public; `{code, device}` returns `{user, token, id}` for the account that started pairing; 400 for a used, expired, or unknown code, 429 when rate limited |
 | `DELETE /api/v1/auth/devices/current` | bearer token; revokes that token only |
@@ -72,7 +73,7 @@ tokens can still call any other route their scopes and roles allow, including
 | `PUT /api/v1/auth/password` | authenticated cookie session; revokes all sessions |
 | `GET/POST/PUT/DELETE /api/v1/auth/tokens*` | authenticated cookie session, self-scoped |
 | `GET/POST/PUT/DELETE /api/v1/users`, `/users/{id}`, `PUT /users/{id}/password` | `users.manage` |
-| `POST/DELETE /api/v1/users/{id}/jellyfin` | `users.manage`; links a local account to the Jellyfin user with the same name or unlinks it; accounts made from Jellyfin cannot be unlinked |
+| `POST/DELETE /api/v1/users/{id}/jellyfin` | `users.manage`; links a local account to the Jellyfin user with the same name or unlinks it when disconnected and a local password exists |
 | `GET/POST/PUT/DELETE /api/v1/roles`, `/roles/{id}`, `GET /api/v1/audit` | `users.manage` |
 | movies, tv, music, calendar, recommendations, posters, library files | `library.read` (GET) / `library.write` (writes, scans, imports, sync, grab, refresh, rename, monitor) |
 | `GET /api/v1/home/jellyfin` | `library.read`; the caller's own Jellyfin rows, see [Phone devices](#phone-devices) |
@@ -143,6 +144,22 @@ revokes its sessions and tokens. The last active administrator cannot be
 disabled, demoted, or deleted; concurrent account mutations are serialized by a SQLite write transaction. Built-in roles cannot be renamed,
 edited, or deleted, and a role still assigned to users cannot be deleted.
 
+## Linked Jellyfin accounts
+
+Connecting Jellyfin through Settings or applying a migration plan containing
+Jellyfin also requires `users.manage`. The server imports users immediately and
+syncs every 15 minutes. New users receive the configured default role. When
+names collide, an administrator must confirm the link in Users & access.
+Creating, renaming, disabling, resetting the password of or deleting a linked
+account changes it in Jellyfin too. Deletion removes Jellyfin watch history.
+
+The browser and phone share one sign-in flow. With Jellyfin connected, existing
+local accounts can sign in to provision a missing Jellyfin user. Linked accounts
+use Jellyfin credentials. Administrators with a cached password can still sign
+in if Jellyfin is unreachable or returns a server error. A rejected password
+never triggers this fallback. Switching Jellyfin servers clears old links and
+ends sessions and tokens for accounts that had no local password.
+
 ## Sessions and API tokens
 
 - Sessions use the HttpOnly `constellarr_session` cookie (SameSite=Lax, Path=/,
@@ -173,8 +190,8 @@ edited, or deleted, and a role still assigned to users cannot be deleted.
 ## Phone devices
 
 The phone app gets its own token in one of two ways. Signing in on the phone
-calls `POST /api/v1/auth/devices` with the account name, password, sign-in
-method, and the name the phone gives itself. Pairing starts in the browser on
+calls `POST /api/v1/auth/devices` with the account name, password and the
+name the phone gives itself. Pairing starts in the browser on
 **Settings → Connect a phone**, which shows a QR code and the same link as text,
 `constellarr://connect?server=<address>&code=<code>`; the app sends the code to
 `POST /api/v1/auth/devices/pair`. The address may include a base path, such as

@@ -127,6 +127,25 @@ async function importApps() {
   await button('Finish migration', confirm).click()
 }
 
+async function setupJellyfinAccounts() {
+  const users = await (await get('/users')).json()
+  const alice = users.find(user => user.name === 'Alice')
+  assert.equal(alice?.active, true, 'Alice automatically imported from Jellyfin')
+  assert.equal(alice?.jellyfinId, 'a1000000000000000000000000000001', 'Alice linked to Jellyfin')
+  await page.goto('/#users')
+  await button('New account').click()
+  await dialog.getByLabel('Name', { exact: true }).fill('Sam')
+  await dialog.getByLabel('Password', { exact: true }).fill(randomBytes(12).toString('hex'))
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/v1/users')),
+    button('Create account', dialog).click(),
+  ])
+  assert.ok(response.ok(), `Create Sam: HTTP ${response.status()} ${await response.text()}`)
+  const sam = await response.json()
+  assert.ok(sam.jellyfinId, 'Sam automatically created in Jellyfin')
+  await expect(dialog).toBeHidden()
+}
+
 async function grab(movie, protocol) {
   await page.goto('/#movies')
   await button('Add movie').first().click()
@@ -227,6 +246,14 @@ async function verify() {
       assert.equal(record.rootId, movieConfig.rootFolders[0].id, record.metadata.title)
       assert.equal(record.files[0].rootId, movieConfig.rootFolders[0].id, record.metadata.title)
     }
+    const users = await (await get('/users')).json()
+    const jfUsers = JSON.parse(await readFile(path.join(dir, 'fixtures/jellyfin-users.json')))
+    for (const name of ['Alice', 'Sam']) {
+      const account = users.find(u => u.name === name)
+      assert.equal(account?.active, true, `${name} stays active`)
+      assert.ok(account?.jellyfinId, `${name} stays linked to Jellyfin`)
+      assert.ok(jfUsers.some(u => u.Name === name && u.Id === account.jellyfinId), `${name} exists in Jellyfin fixture`)
+    }
   }
 }
 
@@ -241,6 +268,7 @@ try {
       await importApps()
     }
     await expect(page).toHaveURL(/#overview$/)
+    if (scenario === 'import') await setupJellyfinAccounts()
     await grab(releases[0], 'Usenet')
     await grab(releases[1], 'Torrent')
     await context.storageState({ path: session })

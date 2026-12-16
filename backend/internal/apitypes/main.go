@@ -46,7 +46,7 @@ var responses = map[string][]string{
 
 // requests names the bodies handlers only read; their fields are optional unless listed in required.
 var requests = map[string][]string{
-	"auth":       {"signIn"},
+	"auth":       {"signIn", "jellyfinSetup"},
 	"discovery":  {"AcceptInput", "ApproveInput", "CommentInput", "CreateInput", "DismissInput", "ExploreInput", "RejectInput", "WatchTonightInput"},
 	"migration":  {"Connection"},
 	"movies":     {"AddInput", "BulkInput", "ImportInput", "UpdateInput", "WatchlistInput"},
@@ -62,6 +62,7 @@ var requestParts []string
 
 // required names the request fields a handler rejects when missing, or overwrites with a zero value when absent.
 var required = map[string][]string{
+	"AuthJellyfinSetup":                {"url", "apiKey", "name", "password"},
 	"AuthSignIn":                       {"name", "password"},
 	"DiscoveryCommentInput":            {"body"},
 	"DiscoveryCreateInput":             {"mediaType", "providerId", "title"},

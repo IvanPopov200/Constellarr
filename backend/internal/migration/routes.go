@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/auth"
 	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 )
 
@@ -137,6 +138,12 @@ func (s *Service) handleApply(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result, err := s.Apply(r.Context(), id, input)
+	if errors.Is(err, errJellyfinPermission) {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": err.Error(), "code": "permission_denied", "permission": auth.PermUsersManage,
+		})
+		return
+	}
 	if err != nil {
 		respond(w, 0, nil, sanitizeErr(err, applySecrets(input)))
 		return

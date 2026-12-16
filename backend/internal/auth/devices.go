@@ -38,10 +38,8 @@ func (s *Service) handleDeviceSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	var user User
 	switch input.Method {
-	case "local":
-		user, ok = s.checkPassword(w, r, input.Name, input.Password)
-	case "jellyfin":
-		user, ok = s.checkJellyfin(w, r, input.Name, input.Password)
+	case "", "local", "jellyfin":
+		user, ok = s.checkCredentials(w, r, input.Name, input.Password)
 	default:
 		writeError(w, http.StatusBadRequest, "method must be local or jellyfin")
 		return

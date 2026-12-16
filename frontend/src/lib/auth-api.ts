@@ -10,7 +10,9 @@ export class ContractError extends ApiError {}
 
 // The decoders below fill absent lists, so decoded values always carry arrays.
 export type AuthUser = Filled<Types.AuthUser, 'roles' | 'permissions'>
-export type JellyfinSync = Filled<Types.AuthJellyfinStatus, 'notes'>
+export type JellyfinConflict = Types.AuthJellyfinConflict
+export type JellyfinSync = Filled<Types.AuthJellyfinStatus, 'notes' | 'conflicts'>
+export type JellyfinSetupInput = Types.AuthJellyfinSetup
 
 export type Session = { user: AuthUser; permissions: string[] }
 
@@ -156,8 +158,23 @@ function decodeUser(value: unknown): AuthUser {
     createdAt: optionalText(raw.createdAt),
     lastLoginAt: nullableText(raw.lastLoginAt),
     jellyfinId: optionalText(raw.jellyfinId),
+    jellyfinRemoved: flag(raw.jellyfinRemoved),
     hasPassword: raw.hasPassword !== false,
   }
+}
+
+function conflictList(value: unknown): JellyfinConflict[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new ContractError('The server response had invalid conflicts.')
+  return value.map(item => {
+    const raw = record(item, 'Jellyfin conflict')
+    return {
+      userId: text(raw.userId, 'userId'),
+      name: text(raw.name, 'name'),
+      jellyfinId: text(raw.jellyfinId, 'jellyfinId'),
+      jellyfinName: text(raw.jellyfinName, 'jellyfinName'),
+    }
+  })
 }
 
 function decodeJellyfin(value: unknown): JellyfinSync {
@@ -168,6 +185,7 @@ function decodeJellyfin(value: unknown): JellyfinSync {
     syncedAt: nullableText(raw.syncedAt),
     error: optionalText(raw.error),
     notes: stringList(raw.notes, 'notes'),
+    conflicts: conflictList(raw.conflicts),
   }
 }
 
@@ -287,8 +305,8 @@ export function permissionGroup(key: string) {
 export const authApi = {
   status: (signal?: AbortSignal) => http('/auth/status', { signal }).then(decodeStatus),
   setup: (body: SetupInput) => http('/auth/setup', { method: 'POST', body }).then(decodeSession),
+  setupJellyfin: (body: JellyfinSetupInput) => http('/auth/setup/jellyfin', { method: 'POST', body }).then(decodeSession),
   login: (body: LoginInput) => http('/auth/login', { method: 'POST', body }).then(decodeSession),
-  jellyfinLogin: (body: LoginInput) => http('/auth/jellyfin', { method: 'POST', body }).then(decodeSession),
   logout: () => http('/auth/logout', { method: 'POST' }),
   me: (signal?: AbortSignal) => http('/auth/me', { signal }).then(decodeSession),
   changePassword: (body: PasswordChangeInput) => http('/auth/password', { method: 'PUT', body }),
@@ -301,7 +319,6 @@ export const authApi = {
   resetUserPassword: (id: string, password: string) =>
     http(`/users/${encodeURIComponent(id)}/password`, { method: 'PUT', body: { password } }),
   linkJellyfin: (id: string) => http(`/users/${encodeURIComponent(id)}/jellyfin`, { method: 'POST', body: {} }).then(decodeUser),
-  unlinkJellyfin: (id: string) => http(`/users/${encodeURIComponent(id)}/jellyfin`, { method: 'DELETE' }).then(decodeUser),
   jellyfin: (signal?: AbortSignal) => http('/users/jellyfin', { signal }).then(decodeJellyfin),
   setJellyfinRole: (defaultRole: string) => http('/users/jellyfin', { method: 'PUT', body: { defaultRole } }).then(decodeJellyfin),
   syncJellyfin: () => http('/users/jellyfin/sync', { method: 'POST', body: {} }).then(decodeJellyfin),

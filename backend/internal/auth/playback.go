@@ -25,6 +25,7 @@ type playbackSession struct {
 
 type jellyfinSignIn struct {
 	User        jellyfinUser `json:"User"`
+	ServerID    string       `json:"ServerId"`
 	AccessToken string       `json:"AccessToken"`
 }
 
@@ -339,8 +340,11 @@ func (s *Service) revokeJellyfinTokens(ctx context.Context) {
 	}
 }
 
-// unlinkJellyfin detaches a local account from its Jellyfin user and ends its Jellyfin token.
+// unlinkJellyfin detaches an account from its Jellyfin user when Jellyfin is disconnected.
 func (s *Service) unlinkJellyfin(ctx context.Context, id string) (User, error) {
+	if _, connected := s.jellyfin(ctx); connected {
+		return User{}, clientError(409, "accounts stay linked while Jellyfin is connected", ErrConflict)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return User{}, dbFailure("unlink Jellyfin user", err)
@@ -355,7 +359,7 @@ func (s *Service) unlinkJellyfin(ctx context.Context, id string) (User, error) {
 	case !user.HasPassword:
 		return User{}, clientError(409, "accounts made from Jellyfin stay linked; disable or delete the account instead", ErrConflict)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE auth_users SET jellyfin_id = NULL, jellyfin_disabled = false, updated_at = ?2 WHERE id = ?1`, id, time.Now()); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE auth_users SET jellyfin_id = NULL, jellyfin_disabled = false, jellyfin_removed = false, updated_at = ?2 WHERE id = ?1`, id, time.Now()); err != nil {
 		return User{}, dbFailure("unlink Jellyfin user", err)
 	}
 	if err := retireJellyfinToken(ctx, tx, id); err != nil {

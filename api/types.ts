@@ -118,12 +118,31 @@ export type AuthDeviceAccess = {
 };
 
 // From auth/jellyfin.go
+export type AuthJellyfinConflict = {
+    userId: string;
+    name: string;
+    jellyfinId: string;
+    jellyfinName: string;
+};
+
+// From auth/routes.go
+// jellyfinSetup connects an existing Jellyfin server and claims setup with a Jellyfin administrator.
+export type AuthJellyfinSetup = {
+    url: string;
+    apiKey: string;
+    publicURL?: string;
+    name: string;
+    password: string;
+};
+
+// From auth/jellyfin.go
 export type AuthJellyfinStatus = {
     connected: boolean;
     defaultRole: string;
     syncedAt: string | null;
     error: string;
     notes: string[] | null;
+    conflicts: AuthJellyfinConflict[] | null;
 };
 
 // From auth/playback.go
@@ -171,6 +190,7 @@ export type AuthUser = {
     createdAt: string;
     lastLoginAt: string | null;
     jellyfinId: string;
+    jellyfinRemoved: boolean;
     hasPassword: boolean;
 };
 

@@ -1,17 +1,84 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 )
 
 const (
-	radarrKey   = "proof-radarr-key"
-	prowlarrKey = "proof-prowlarr-key"
-	sabKey      = "proof-sab-key"
-	jellyfinKey = "proof-jellyfin-key"
+	radarrKey               = "proof-radarr-key"
+	prowlarrKey             = "proof-prowlarr-key"
+	sabKey                  = "proof-sab-key"
+	jellyfinKey             = "proof-jellyfin-key"
+	jellyfinServerID        = "00000000000000000000000000000001"
+	defaultJellyfinProvider = "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider"
 )
+
+type jellyfinPolicy struct {
+	IsAdministrator          bool   `json:"IsAdministrator"`
+	IsDisabled               bool   `json:"IsDisabled"`
+	AuthenticationProviderId string `json:"AuthenticationProviderId"`
+}
+
+type jellyfinUser struct {
+	ID     string         `json:"Id"`
+	Name   string         `json:"Name"`
+	Policy jellyfinPolicy `json:"Policy"`
+}
+
+type jellyfinStore struct {
+	mu    sync.Mutex
+	users []jellyfinUser
+	next  int
+}
+
+func newJellyfinStore() *jellyfinStore {
+	s := &jellyfinStore{
+		users: []jellyfinUser{{
+			ID:     "a1000000000000000000000000000001",
+			Name:   "Alice",
+			Policy: jellyfinPolicy{AuthenticationProviderId: defaultJellyfinProvider},
+		}},
+		next: 2,
+	}
+	s.persistLocked()
+	return s
+}
+
+func (s *jellyfinStore) persistLocked() {
+	raw, err := json.Marshal(s.users)
+	if err != nil {
+		return
+	}
+	tmp := filepath.Join(root, "jellyfin-users.json.tmp")
+	if os.WriteFile(tmp, raw, 0644) == nil {
+		_ = os.Rename(tmp, filepath.Join(root, "jellyfin-users.json"))
+	}
+}
+
+func (s *jellyfinStore) nameTakenLocked(name string) bool {
+	return slices.ContainsFunc(s.users, func(u jellyfinUser) bool { return strings.EqualFold(u.Name, name) })
+}
+
+func jellyfinAuthorized(r *http.Request) bool {
+	return r.Header.Get("X-Emby-Token") == jellyfinKey || strings.Contains(r.Header.Get("Authorization"), `Token="`+jellyfinKey+`"`)
+}
+
+func jellyfinAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !jellyfinAuthorized(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
+}
 
 func (f *fixture) registerMigrationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /radarr/api/v3/system/status", arrStatus("Radarr", "6.1.1.10360", radarrKey))
@@ -83,26 +150,50 @@ func (f *fixture) registerMigrationRoutes(mux *http.ServeMux) {
 			http.Error(w, "unsupported mode", http.StatusBadRequest)
 		}
 	})
-	mux.HandleFunc("GET /jellyfin/System/Info", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Emby-Token") != jellyfinKey {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"ServerName": "Proof Jellyfin", "Version": "10.10.7", "ProductName": "Jellyfin Server"})
-	})
-	mux.HandleFunc("GET /jellyfin/Library/VirtualFolders", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Emby-Token") != jellyfinKey {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
+	jf := newJellyfinStore()
+	mux.HandleFunc("GET /jellyfin/System/Info", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"Id": jellyfinServerID, "ServerName": "Proof Jellyfin", "Version": "10.10.7", "ProductName": "Jellyfin Server",
+		})
+	}))
+	mux.HandleFunc("GET /jellyfin/Library/VirtualFolders", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, []map[string]any{
 			{"Name": "Movies", "CollectionType": "movies", "Locations": []string{"/media/movies"}},
 			{"Name": "Shows", "CollectionType": "tvshows", "Locations": []string{"/media/tv"}},
 		})
-	})
-	mux.HandleFunc("POST /jellyfin/Library/Refresh", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /jellyfin/Library/Refresh", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	})
+	}))
+	mux.HandleFunc("GET /jellyfin/Users", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
+		jf.mu.Lock()
+		users := slices.Clone(jf.users)
+		jf.mu.Unlock()
+		writeJSON(w, http.StatusOK, users)
+	}))
+	mux.HandleFunc("POST /jellyfin/Users/New", jellyfinAdmin(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Name, Password string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		body.Name = strings.TrimSpace(body.Name)
+		jf.mu.Lock()
+		defer jf.mu.Unlock()
+		if body.Name == "" || jf.nameTakenLocked(body.Name) {
+			http.Error(w, "invalid or duplicate name", http.StatusBadRequest)
+			return
+		}
+		user := jellyfinUser{
+			ID:     fmt.Sprintf("a1%030d", jf.next),
+			Name:   body.Name,
+			Policy: jellyfinPolicy{AuthenticationProviderId: defaultJellyfinProvider},
+		}
+		jf.next++
+		jf.users = append(jf.users, user)
+		jf.persistLocked()
+		writeJSON(w, http.StatusOK, user)
+	}))
 }
 
 func arrStatus(name, version, key string) http.HandlerFunc {

@@ -53,7 +53,7 @@ export function TestResult({ result }: { result?: { ok: boolean; error?: string 
 }
 
 // Credentials are never returned by the server, so a blank value keeps the saved one.
-export function SecretField({ id, label, configured, value, onChange, hint, className }: {
+export function SecretField({ id, label, configured, value, onChange, hint, className, disabled }: {
   id: string
   label: string
   configured: boolean
@@ -61,6 +61,7 @@ export function SecretField({ id, label, configured, value, onChange, hint, clas
   onChange: (value: string) => void
   hint?: string
   className?: string
+  disabled?: boolean
 }) {
   const [visible, setVisible] = useState(false)
   return (
@@ -70,6 +71,7 @@ export function SecretField({ id, label, configured, value, onChange, hint, clas
           id={id}
           type={visible ? 'text' : 'password'}
           value={value}
+          disabled={disabled}
           autoComplete="new-password"
           spellCheck={false}
           placeholder={configured ? '••••••••••••' : undefined}

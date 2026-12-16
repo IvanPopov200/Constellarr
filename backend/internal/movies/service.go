@@ -1511,6 +1511,12 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if s.onJellyfinChange != nil && saved.JellyfinURL != "" && strings.TrimSpace(saved.JellyfinAPIKey) != "" &&
+		(saved.JellyfinURL != current.JellyfinURL || saved.JellyfinAPIKey != current.JellyfinAPIKey) {
+		syncCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		s.onJellyfinChange(syncCtx)
+	}
 	return configView(saved), nil
 }
 

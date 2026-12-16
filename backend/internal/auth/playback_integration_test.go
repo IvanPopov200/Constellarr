@@ -51,26 +51,32 @@ func jellyfinTarget(current *atomic.Pointer[fakeJellyfin], public string) auth.O
 	})
 }
 
-// playbackEnv links a local account "dave" to the Jellyfin user Dave and signs a phone in as dave.
+// playbackEnv syncs Jellyfin so "Dave" is linked to daveJellyfinID and issues a paired device token without an initial playback token.
 func playbackEnv(t *testing.T, options ...auth.Option) (*env, credentials, auth.User, credentials) {
 	t.Helper()
 	e := newEnv(t, options...)
 	admin, _ := e.setupAdmin(t)
-	dave := e.createUser(t, admin, "dave", "dave-lantern-42", []string{"viewer"})
-	e.check(t, admin, http.MethodPost, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusOK)
-	_, phone := e.device(t, e.deviceSignIn(t, "local", "dave", "dave-lantern-42"))
+	e.syncJellyfin(t, admin)
+	dave := e.usersByName(t, admin)["Dave"]
+	phone := e.newDeviceToken(t, dave.ID, "Pixel 9")
 	return e, admin, dave, phone
 }
 
 func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 	fake := newFakeJellyfin(t)
 	var current atomic.Pointer[fakeJellyfin]
-	current.Store(fake)
-	e := newEnv(t, jellyfinTarget(&current, "https://media.example.com/jellyfin/"))
+	e := newEnv(t, auth.WithJellyfin(func(context.Context) (string, string, string, error) {
+		target := current.Load()
+		if target == nil {
+			return "", "", "", nil
+		}
+		return target.URL, jellyfinKey, "https://media.example.com/jellyfin/", nil
+	}))
 	admin, _ := e.setupAdmin(t)
 	dave := e.createUser(t, admin, "dave", "dave-lantern-42", []string{"viewer"})
 	_, adminPhone := e.device(t, e.deviceSignIn(t, "local", "admin", adminPassword))
 	_, phone := e.device(t, e.deviceSignIn(t, "local", "dave", "dave-lantern-42"))
+	current.Store(fake)
 
 	if got := e.playback(t, phone, "", http.StatusConflict); !strings.Contains(got.Error, "not linked") {
 		t.Fatalf("an unlinked account must explain itself: %+v", got)
@@ -123,17 +129,14 @@ func TestPlaybackSessionHandsJellyfinTokensToDevices(t *testing.T) {
 		t.Fatalf("two accounts must play as different Jellyfin devices, got %q and %q", aliceDevice, daveDevice)
 	}
 
-	// Unlinking and deleting end the tokens in Jellyfin.
-	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusOK)
-	if !fake.ended(daveJellyfinID) {
-		t.Fatal("unlinking must end the Jellyfin token")
-	}
-	e.playback(t, phone, "", http.StatusConflict)
+	// Unlinking is refused while Jellyfin is connected; deleting ends the Jellyfin tokens.
+	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusConflict)
 	e.playback(t, adminPhone, "", http.StatusConflict)
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID+"/jellyfin", http.StatusConflict)
+	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+dave.ID, http.StatusNoContent)
 	e.check(t, admin, http.MethodDelete, "/api/v1/users/"+access.User.ID, http.StatusNoContent)
-	if !fake.ended(access.User.JellyfinID) || !eventually(func() bool { return e.tokenRows(t) == 0 }) {
-		t.Fatal("deleting the account must end its Jellyfin token")
+	if !fake.ended(daveJellyfinID) || !fake.ended(access.User.JellyfinID) || !eventually(func() bool { return e.tokenRows(t) == 0 }) {
+		t.Fatal("deleting linked accounts must end their Jellyfin tokens")
 	}
 }
 
@@ -207,7 +210,7 @@ func TestPlaybackTokensStayBoundToTheirServer(t *testing.T) {
 func TestSigningOutAPhoneEndsItsJellyfinToken(t *testing.T) {
 	fake := newFakeJellyfin(t)
 	e, admin, dave, phone := playbackEnv(t, fake.option())
-	_, spare := e.device(t, e.deviceSignIn(t, "local", "dave", "dave-lantern-42"))
+	spare := e.newDeviceToken(t, dave.ID, "iPhone")
 	lost := e.playback(t, phone, "", http.StatusOK)
 
 	e.check(t, phone, http.MethodDelete, "/api/v1/auth/devices/current", http.StatusNoContent)
@@ -369,15 +372,24 @@ func TestPlaybackAndAuthRefusePublicCleartextHTTP(t *testing.T) {
 	http.DefaultTransport = tr
 	t.Cleanup(func() { http.DefaultTransport = base })
 
-	e, admin, _, phone := playbackEnv(t, auth.WithJellyfin(func(context.Context) (string, string, string, error) {
+	serverAddr.Store("")
+	publicAddr.Store("")
+	e := newEnv(t, auth.WithJellyfin(func(context.Context) (string, string, string, error) {
 		return serverAddr.Load().(string), jellyfinKey, publicAddr.Load().(string), nil
 	}))
-	// Obtain a saved token while Jellyfin is on loopback so the saved-token path is exercised too.
-	e.playback(t, phone, "", http.StatusOK)
+	admin, _ := e.setupAdmin(t)
+	dave := e.createUser(t, admin, "dave", "dave-lantern-42", []string{"viewer"})
+	phone := e.newDeviceToken(t, dave.ID, "Pixel 9")
 	unlinked := e.createUser(t, admin, "alice", "alice-lantern-42", []string{"viewer"})
-	_, unlinkedPhone := e.device(t, e.deviceSignIn(t, "local", "alice", "alice-lantern-42"))
-	e.check(t, admin, http.MethodPost, "/api/v1/users/"+unlinked.ID+"/jellyfin", http.StatusOK)
+	unlinkedPhone := e.newDeviceToken(t, unlinked.ID, "iPhone")
 	bob := e.createUser(t, admin, "bob", "bob-lantern-42", []string{"viewer"})
+
+	// Connect Jellyfin on loopback, link dave and alice, and obtain dave's saved token so the saved-token path is exercised too.
+	serverAddr.Store(fake.URL)
+	publicAddr.Store(fake.URL)
+	e.check(t, admin, http.MethodPost, "/api/v1/users/"+dave.ID+"/jellyfin", http.StatusOK)
+	e.check(t, admin, http.MethodPost, "/api/v1/users/"+unlinked.ID+"/jellyfin", http.StatusOK)
+	e.playback(t, phone, "", http.StatusOK)
 
 	// Switch to public plain HTTP and turn Quick Connect off; every credential-bearing endpoint must refuse before any outbound call.
 	fake.mu.Lock()
