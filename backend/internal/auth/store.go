@@ -604,12 +604,20 @@ func (s *Service) deleteUser(ctx context.Context, id string) error {
 
 // setUserPassword replaces the password (syncing to Jellyfin when connected) and revokes sessions and devices.
 func (s *Service) setUserPassword(ctx context.Context, id, password string) error {
+	return s.updateUserPassword(ctx, id, password, nil)
+}
+
+// updateUserPassword updates a password; when expectedJellyfinID is non-nil it rejects concurrent link changes.
+func (s *Service) updateUserPassword(ctx context.Context, id, password string, expectedJellyfinID *string) error {
 	if err := validPassword(password); err != nil {
 		return err
 	}
 	user, err := s.userByID(ctx, s.pool, id)
 	if err != nil {
 		return err
+	}
+	if expectedJellyfinID != nil && user.JellyfinID != *expectedJellyfinID {
+		return clientError(409, "your account's Jellyfin link changed; try again", ErrConflict)
 	}
 	server, connected := s.jellyfin(ctx)
 	newJellyfinID := ""
@@ -643,7 +651,7 @@ func (s *Service) setUserPassword(ctx context.Context, id, password string) erro
 			return err
 		}
 	}
-	if err := s.savePasswordHash(ctx, id, hash, newJellyfinID); err != nil {
+	if err := s.savePasswordHash(ctx, id, hash, newJellyfinID, expectedJellyfinID); err != nil {
 		if newJellyfinID != "" {
 			_ = server.deleteUser(context.WithoutCancel(ctx), newJellyfinID)
 		}
@@ -657,6 +665,10 @@ func provisionJellyfinUser(ctx context.Context, server jellyfin, name, password 
 	if err != nil {
 		return "", jellyfinOpError(err, conflictMsg)
 	}
+	created.ID = strings.TrimSpace(created.ID)
+	if created.ID == "" {
+		return "", clientError(502, "Jellyfin returned an invalid user ID", errors.New("empty Jellyfin user ID"))
+	}
 	if !active {
 		if err := server.setUserDisabled(ctx, created.ID, true); err != nil {
 			_ = server.deleteUser(context.WithoutCancel(ctx), created.ID)
@@ -666,23 +678,36 @@ func provisionJellyfinUser(ctx context.Context, server jellyfin, name, password 
 	return created.ID, nil
 }
 
-func (s *Service) savePasswordHash(ctx context.Context, id, hash, newJellyfinID string) error {
+func (s *Service) savePasswordHash(ctx context.Context, id, hash, newJellyfinID string, expectedJellyfinID *string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return dbFailure("set password", err)
 	}
 	defer tx.Rollback(ctx)
 	var tag db.CommandTag
-	if newJellyfinID != "" {
+	switch {
+	case newJellyfinID != "" && expectedJellyfinID != nil:
+		tag, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, jellyfin_id = ?3, jellyfin_disabled = false, jellyfin_removed = false, updated_at = ?4
+			WHERE id = ?1 AND coalesce(jellyfin_id, '') = ?5`, id, hash, newJellyfinID, time.Now(), *expectedJellyfinID)
+	case newJellyfinID != "":
 		tag, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, jellyfin_id = ?3, jellyfin_disabled = false, jellyfin_removed = false, updated_at = ?4 WHERE id = ?1`,
 			id, hash, newJellyfinID, time.Now())
-	} else {
+	case expectedJellyfinID != nil:
+		tag, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, updated_at = ?3 WHERE id = ?1 AND coalesce(jellyfin_id, '') = ?4`,
+			id, hash, time.Now(), *expectedJellyfinID)
+	default:
 		tag, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash = ?2, updated_at = ?3 WHERE id = ?1`, id, hash, time.Now())
 	}
 	if err != nil {
 		return dbFailure("set password", err)
 	}
 	if tag.RowsAffected() == 0 {
+		if expectedJellyfinID != nil {
+			var exists bool
+			if qerr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM auth_users WHERE id = ?1)`, id).Scan(&exists); qerr == nil && exists {
+				return clientError(409, "your account's Jellyfin link changed; try again", ErrConflict)
+			}
+		}
 		return clientError(404, "user not found", ErrNotFound)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = ?1`, id); err != nil {

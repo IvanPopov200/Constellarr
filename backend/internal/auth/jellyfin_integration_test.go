@@ -43,9 +43,10 @@ type fakeJellyfin struct {
 	onCreateUser func(name string)
 	// resetPasswordSawTrue records if any Password call sent ResetPassword: true.
 	resetPasswordSawTrue bool
-	// infoStatus and authStatus let tests inject HTTP errors on /System/Info and /Users/AuthenticateByName.
-	infoStatus int
-	authStatus int
+	// infoStatus, authStatus, and emptyCreateID let tests inject error and malformed responses.
+	infoStatus    int
+	authStatus    int
+	emptyCreateID bool
 	// approving, when set, is signalled as Quick Connect approval starts, which then waits for release.
 	approving, release chan struct{}
 	// logoutGate, when set, holds every logout until it closes; logoutDown then fails it.
@@ -265,6 +266,11 @@ func newFakeJellyfin(t *testing.T) *fakeJellyfin {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+		}
+		if fake.emptyCreateID {
+			fake.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"Name": input.Name, "Id": ""})
+			return
 		}
 		fake.nextID++
 		id := fmt.Sprintf("f000000000000000000000000000%04d", fake.nextID)
@@ -533,6 +539,18 @@ func (e *env) newDeviceToken(t *testing.T, userID, device string) credentials {
 		t.Fatalf("insert device token: %v", err)
 	}
 	return credentials{bearer: secret}
+}
+
+func (e *env) createSessionForTest(t *testing.T, userID string) credentials {
+	t.Helper()
+	secret := fmt.Sprintf("sess_test_%s_%d", userID, time.Now().UnixNano())
+	sum := sha256.Sum256([]byte(secret))
+	if _, err := e.pool.Exec(context.Background(),
+		`INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES (?1, ?2, ?3, ?4)`,
+		secret, userID, sum[:], time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+	return credentials{cookie: secret}
 }
 
 func TestJellyfinSyncConflictsLinkingAndRemovedUsers(t *testing.T) {
@@ -958,6 +976,58 @@ func TestBidirectionalUserLifecycleWithJellyfin(t *testing.T) {
 	}
 	if irisJF := fake.userByName("iris"); irisJF == nil || irisJF["Policy"].(map[string]any)["IsDisabled"] != true {
 		t.Fatalf("resetting disabled unlinked user must create disabled Jellyfin account: %+v", irisJF)
+	}
+
+	// Malformed Jellyfin creation response with empty ID must fail with 502 and create nothing locally.
+	fake.mu.Lock()
+	fake.emptyCreateID = true
+	fake.mu.Unlock()
+	if rec := e.do(t, http.MethodPost, "/api/v1/users", map[string]any{"name": "jules", "password": "jules-lantern-42", "roles": []string{"viewer"}}, admin); rec.Code != http.StatusBadGateway {
+		t.Fatalf("empty Jellyfin user ID must return 502: %d %s", rec.Code, rec.Body.String())
+	}
+	if e.usersByName(t, admin)["jules"].ID != "" {
+		t.Fatal("malformed empty Jellyfin ID must not create a local account")
+	}
+	fake.mu.Lock()
+	fake.emptyCreateID = false
+	fake.mu.Unlock()
+
+	// Concurrent link while an unlinked user changes their own password must return 409 and roll back the newly created Jellyfin user.
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO auth_users (id, name, name_key, password_hash, active) VALUES ('race-pw', 'kara', 'kara', '', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do(t, http.MethodPut, "/api/v1/users/race-pw/password", map[string]string{"password": "kara-lantern-42"}, admin); rec.Code != http.StatusNoContent {
+		t.Fatalf("seed kara password: %d %s", rec.Code, rec.Body.String())
+	}
+	// Unlink kara locally so kara starts unlinked with a valid local hash.
+	karaBefore := e.usersByName(t, admin)["kara"]
+	if _, err := e.pool.Exec(context.Background(), `UPDATE auth_users SET jellyfin_id = NULL WHERE id = 'race-pw'`); err != nil {
+		t.Fatal(err)
+	}
+	// Delete kara in Jellyfin so POST /Users/New succeeds and triggers onCreateUser, simulating a concurrent link before savePasswordHash.
+	fake.edit(func(users []map[string]any) []map[string]any {
+		return slices.DeleteFunc(users, func(u map[string]any) bool { return u["Id"] == karaBefore.JellyfinID })
+	})
+	karaHash, err := e.pool.Exec(context.Background(), `UPDATE auth_users SET password_hash = (SELECT password_hash FROM auth_users WHERE name = 'admin') WHERE id = 'race-pw'`)
+	if err != nil || karaHash.RowsAffected() != 1 {
+		t.Fatalf("copy hash for kara: %v", err)
+	}
+	// Sign kara in with adminPassword (will JIT-link unless we block JIT; instead create a session directly).
+	karaSession := e.createSessionForTest(t, "race-pw")
+	fake.onCreateUser = func(name string) {
+		if strings.EqualFold(name, "kara") {
+			_, _ = e.pool.Exec(context.Background(), `UPDATE auth_users SET jellyfin_id = 'concurrent-link-id' WHERE id = 'race-pw'`)
+		}
+	}
+	if rec := e.do(t, http.MethodPut, "/api/v1/auth/password", map[string]string{
+		"currentPassword": adminPassword,
+		"newPassword":     "kara-updated-99",
+	}, karaSession); rec.Code != http.StatusConflict {
+		t.Fatalf("concurrent link during self password change must return 409: %d %s", rec.Code, rec.Body.String())
+	}
+	fake.onCreateUser = nil
+	if fake.userByName("kara") != nil {
+		t.Fatal("conflicted self password change must delete the orphaned Jellyfin user")
 	}
 
 	// Unreachable Jellyfin fails createUser with 502 and leaves no unlinked local user behind.

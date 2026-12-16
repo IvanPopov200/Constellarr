@@ -246,7 +246,7 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if err := s.savePasswordHash(ctx, user.ID, nextHash, ""); err != nil {
+		if err := s.savePasswordHash(ctx, user.ID, nextHash, "", &user.JellyfinID); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -266,7 +266,8 @@ func (s *Service) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.reset(limitName, limitIP)
-	if err := s.setUserPassword(ctx, user.ID, input.NewPassword); err != nil {
+	expectedLink := ""
+	if err := s.updateUserPassword(ctx, user.ID, input.NewPassword, &expectedLink); err != nil {
 		s.fail(w, err)
 		return
 	}
