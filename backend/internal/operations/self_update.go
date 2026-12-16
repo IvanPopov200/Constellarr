@@ -342,9 +342,27 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 		}
 	}()
 
-	var backupID string
+	var (
+		backupID    string
+		archiveTemp string
+		stagedDir   string
+	)
+	cleanupWork := func() {
+		if archiveTemp != "" {
+			_ = os.Remove(archiveTemp)
+			archiveTemp = ""
+		}
+		if !committed && stagedDir != "" {
+			_ = os.RemoveAll(stagedDir)
+			stagedDir = ""
+		}
+	}
+	defer cleanupWork()
+
 	fail := func(message string) {
 		s.logger.Warn("operations: native self-update failed", "target", plan.targetVersion, "error", message)
+		// Remove temporary files before reporting failure so callers never observe leftover downloads.
+		cleanupWork()
 		releaseMaint()
 		s.setUpdateStage(updateStageFailed, plan.targetVersion, plan.fromVersion, backupID, message, plan.startedAt, true)
 		evCtx, evCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -362,12 +380,12 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 		return
 	}
 	releasesDir := filepath.Join(plan.appDir, "releases")
-	archiveTemp, actualSum, err := downloadArchive(ctx, client, plan.archiveURL, releasesDir)
+	var actualSum string
+	archiveTemp, actualSum, err = downloadArchive(ctx, client, plan.archiveURL, releasesDir)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	defer os.Remove(archiveTemp)
 
 	s.setUpdateStage(updateStageVerifying, plan.targetVersion, plan.fromVersion, "", "Verifying SHA-256 checksum…", plan.startedAt, false)
 	expectedSum, err := parseSHA256Sums(checksums, plan.archiveName)
@@ -381,21 +399,18 @@ func (s *Service) runNativeUpdate(plan nativeUpdatePlan) {
 	}
 
 	s.setUpdateStage(updateStageUnpacking, plan.targetVersion, plan.fromVersion, "", "Unpacking release and preparing tools…", plan.startedAt, false)
-	stagedDir, targetRel, err := allocateStageDir(releasesDir, plan.targetVersion)
+	var targetRel string
+	stagedDir, targetRel, err = allocateStageDir(releasesDir, plan.targetVersion)
 	if err != nil {
 		fail("Could not prepare the staging directory for " + plan.targetVersion + ".")
 		return
 	}
-	defer func() {
-		if !committed {
-			_ = os.RemoveAll(stagedDir)
-		}
-	}()
 	if err := unpackReleaseArchive(archiveTemp, stagedDir, plan.archiveStem); err != nil {
 		fail(err.Error())
 		return
 	}
 	_ = os.Remove(archiveTemp)
+	archiveTemp = ""
 
 	if err := validateStagedRelease(ctx, stagedDir, plan.targetVersion); err != nil {
 		fail(err.Error())
