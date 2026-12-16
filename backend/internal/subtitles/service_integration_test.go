@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
@@ -431,6 +432,51 @@ func TestServiceTranslateReviewThenApply(t *testing.T) {
 	}
 	if _, err := fixture.service.Output(ctx, outputs[0].ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("discarded output lookup error = %v", err)
+	}
+}
+
+type slowTranslator struct{}
+
+func (slowTranslator) Translate(ctx context.Context, req TranslationRequest) (TranslationReply, error) {
+	select {
+	case <-time.After(time.Minute):
+		return TranslationReply{Language: req.Language, Cues: req.Cues}, nil
+	case <-ctx.Done():
+		return TranslationReply{}, ctx.Err()
+	}
+}
+
+func TestServiceLongTranslationProgressAndCompletion(t *testing.T) {
+	fixture := newServiceFixture(t, nil)
+	fixture.allowTranslation(t, slowTranslator{})
+	sidecar := strings.TrimSuffix(fixture.video.Path, ".mkv") + ".en.srt"
+	data := strings.Repeat(sampleSRT+"\r\n", defaultChunkCues)
+	if err := os.WriteFile(filepath.Join(fixture.root, sidecar), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"done", "cancelled"} {
+		job, err := fixture.service.Translate(t.Context(), KindMovie, fixture.video.ID, TranslateRequest{Path: sidecar, Language: "de"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go fixture.service.execute(ctx, job)
+			time.Sleep(90 * time.Second)
+			stored, err := fixture.service.Job(ctx, job.ID)
+			if err != nil || stored.Status != "running" || stored.Progress != 50 {
+				t.Fatalf("after the first chunk, job = %+v, %v", stored, err)
+			}
+			if status == "cancelled" {
+				cancel()
+			}
+			time.Sleep(time.Minute)
+		})
+		stored, err := fixture.service.Job(t.Context(), job.ID)
+		if err != nil || stored.Status != status || stored.Progress != 100 {
+			t.Fatalf("want %s, job = %+v, %v", status, stored, err)
+		}
 	}
 }
 

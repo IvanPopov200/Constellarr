@@ -250,7 +250,7 @@ func (s *Service) enqueueDownload(ctx context.Context, video Video, request Down
 }
 
 // runDownload fetches one provider result, validates it, and installs the sidecar atomically.
-func (s *Service) runDownload(ctx context.Context, job Job, background context.Context) (string, error) {
+func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 	var payload downloadPayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -295,6 +295,8 @@ func (s *Service) runDownload(ctx context.Context, job Job, background context.C
 		return "", err
 	}
 	// Reconcile wanted variants immediately so HI/region matches and cutoffs update before the next scan.
+	background, cancel := context.WithTimeout(context.Background(), jobWriteTimeout)
+	defer cancel()
 	_ = s.reconcileWanted(background, video.Kind, video.ID)
 	detail := fmt.Sprintf("installed %s from %s", sidecar.Path, chosen.Name())
 	if downloaded.FileName != "" {
@@ -573,7 +575,7 @@ func (s *Service) Translate(ctx context.Context, kind, id string, request Transl
 	return job, nil
 }
 
-func (s *Service) runTranslate(ctx context.Context, job Job, background context.Context) (string, error) {
+func (s *Service) runTranslate(ctx context.Context, job Job) (string, error) {
 	var payload translatePayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -607,7 +609,7 @@ func (s *Service) runTranslate(ctx context.Context, job Job, background context.
 		if total > 0 {
 			percent = 5 + (done*90)/total
 		}
-		_ = s.store.UpdateJob(background, job.ID, "running", percent, fmt.Sprintf("translated %d of %d chunks", done, total), "")
+		s.jobProgress(ctx, job.ID, percent, fmt.Sprintf("translated %d of %d chunks", done, total))
 	}
 	output, result, err := TranslateDocument(ctx, translator, document, TranslateRequest{
 		Language: payload.Language, SourceLanguage: payload.SourceLanguage,

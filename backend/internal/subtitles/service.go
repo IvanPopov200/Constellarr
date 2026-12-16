@@ -40,6 +40,7 @@ const (
 	maxLibraryLimit      = 1000
 	maxQuotaEvents       = 200
 	SchedulerInterval    = 30 * time.Second
+	jobWriteTimeout      = 30 * time.Second
 	scanTimeout          = 5 * time.Minute
 	defaultSyncTimeout   = 600
 	defaultAITimeoutSecs = 120
@@ -1089,38 +1090,43 @@ func (s *Service) execute(parent context.Context, job Job) {
 		cancel()
 	}()
 
-	bg, bgCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer bgCancel()
-	started, err := s.store.StartJob(bg, job.ID)
+	startCtx, cancelStart := context.WithTimeout(ctx, jobWriteTimeout)
+	started, err := s.store.StartJob(startCtx, job.ID)
+	cancelStart()
 	if err != nil || !started {
 		return
 	}
-	detail, err := s.runJob(ctx, job, bg)
-	if ctx.Err() != nil {
-		_ = s.store.UpdateJob(bg, job.ID, "cancelled", 100, "cancelled", "")
-		return
+	detail, err := s.runJob(ctx, job)
+	status, message := "done", ""
+	switch {
+	case ctx.Err() != nil:
+		status, detail = "cancelled", "cancelled"
+	case err != nil:
+		status, message = "failed", publicError(err)
+		detail = publicDetail(detail, message)
 	}
-	if err != nil {
-		message := publicError(err)
-		if updateErr := s.store.UpdateJob(bg, job.ID, "failed", 100, publicDetail(detail, message), message); updateErr != nil {
-			s.logger.Error("subtitles: job failure could not be recorded", "job", job.ID, "error", updateErr)
-		}
-		return
-	}
-	if err := s.store.UpdateJob(bg, job.ID, "done", 100, detail, ""); err != nil {
-		s.logger.Error("subtitles: job completion could not be recorded", "job", job.ID, "error", err)
+	// Recording the outcome must still work after a long job or cancellation.
+	finishCtx, cancelFinish := context.WithTimeout(context.Background(), jobWriteTimeout)
+	defer cancelFinish()
+	if err := s.store.UpdateJob(finishCtx, job.ID, status, 100, detail, message); err != nil {
+		s.logger.Error("subtitles: job outcome could not be recorded", "job", job.ID, "status", status, "error", err)
 	}
 }
 
-// runJob dispatches one job payload; background is a separate context for durable progress writes.
-func (s *Service) runJob(ctx context.Context, job Job, background context.Context) (string, error) {
+func (s *Service) jobProgress(ctx context.Context, id string, percent int, detail string) {
+	writeCtx, cancel := context.WithTimeout(ctx, jobWriteTimeout)
+	defer cancel()
+	_ = s.store.UpdateJob(writeCtx, id, "running", percent, detail, "")
+}
+
+func (s *Service) runJob(ctx context.Context, job Job) (string, error) {
 	switch job.Kind {
 	case "download":
-		return s.runDownload(ctx, job, background)
+		return s.runDownload(ctx, job)
 	case "sync":
 		return s.runSync(ctx, job)
 	case "translate":
-		return s.runTranslate(ctx, job, background)
+		return s.runTranslate(ctx, job)
 	case "extract":
 		return s.runExtract(ctx, job)
 	default:
