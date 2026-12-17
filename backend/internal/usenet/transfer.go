@@ -51,6 +51,7 @@ func (c *serverClient) terminal502Error() error {
 
 type segmentTask struct {
 	file       int
+	segIndex   int
 	messageID  string
 	number     int
 	bytes      int64
@@ -76,13 +77,84 @@ type partRange struct {
 }
 
 type fileState struct {
-	index   int
-	nzb     *nzbFile
-	name    string
-	size    int64
-	ranges  []partRange
-	parts   []segment
-	missing int
+	index       int
+	nzb         *nzbFile
+	name        string
+	size        int64
+	ranges      []partRange
+	parts       []segment
+	completed   int
+	missing     int
+	settled     []bool
+	settledIdx  int
+	partBegin     []int64
+	damaged       int64
+	knownSize     int64
+	par2Protected bool
+	monotonicOK   bool
+}
+
+func newFileState(index int, nzb *nzbFile) *fileState {
+	n := len(nzb.segments)
+	partBegin := make([]int64, n)
+	monotonic := true
+	for i := range n {
+		partBegin[i] = -1
+		if nzb.segments[i].number != i+1 {
+			monotonic = false
+		}
+	}
+	return &fileState{
+		index:       index,
+		nzb:         nzb,
+		settled:     make([]bool, n),
+		partBegin:   partBegin,
+		monotonicOK: monotonic,
+	}
+}
+
+func (st *fileState) settle(segIndex int, partBegin int64) {
+	if segIndex < 0 || segIndex >= len(st.settled) {
+		return
+	}
+	st.settled[segIndex] = true
+	if partBegin >= 0 {
+		st.partBegin[segIndex] = partBegin
+	}
+	for st.settledIdx < len(st.settled) && st.settled[st.settledIdx] {
+		st.settledIdx++
+	}
+}
+
+// damagedSlices returns a provable lower bound on the number of damaged PAR2 slices for this file.
+func (st *fileState) damagedSlices(sliceSize int64) int64 {
+	if sliceSize <= 0 || st.missing == 0 {
+		return 0
+	}
+	if st.settledIdx == len(st.settled) {
+		if st.completed > 0 && st.size > 0 {
+			return uncoveredSlices(st.ranges, st.size, sliceSize)
+		}
+		if st.knownSize > 0 {
+			return (st.knownSize + sliceSize - 1) / sliceSize
+		}
+		return 1
+	}
+	if !st.monotonicOK || st.completed == 0 {
+		return 1
+	}
+	// Every segment before the highest settled completed part is already resolved, so gaps before its start are final.
+	bound := int64(-1)
+	for i := st.settledIdx - 1; i >= 0; i-- {
+		if st.partBegin[i] >= 0 {
+			bound = (st.partBegin[i] / sliceSize) * sliceSize
+			break
+		}
+	}
+	if bound <= 0 {
+		return 1
+	}
+	return max(int64(1), uncoveredSlices(st.ranges, bound, sliceSize))
 }
 
 // assemblyName prefers the NZB subject name; obfuscated posts vary the yEnc name per part.
@@ -363,8 +435,26 @@ func serverFatalError(err error) bool {
 	if strings.Contains(msg, "quota") {
 		return true
 	}
-	// nntppool returns an unexported authResponseError on AUTHINFO rejections instead of ErrAuthRejected; exclude 502/400 connection limits.
-	return strings.Contains(msg, "nntp auth: unexpected response") && !errors.Is(err, nntppool.ErrMaxConnections)
+	// nntppool returns an unexported authResponseError on AUTHINFO rejections and matches 502/400 as ErrMaxConnections;
+	// only real connection-limit replies are transient, while auth/account rejections trip the server immediately.
+	if strings.Contains(msg, "nntp auth: unexpected response") {
+		return !errors.Is(err, nntppool.ErrMaxConnections) || !isAuthConnectionLimit(msg)
+	}
+	return false
+}
+
+func isAuthConnectionLimit(msg string) bool {
+	for _, word := range []string{"authentication", "login", "password", "username", "credential", "expired", "denied", "invalid", "disabled", "suspended"} {
+		if strings.Contains(msg, word) {
+			return false
+		}
+	}
+	for _, word := range []string{"connection", "too many", "limit", "concurrent", "slot"} {
+		if strings.Contains(msg, word) {
+			return true
+		}
+	}
+	return false
 }
 
 func retryable(err error) bool {
