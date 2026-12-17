@@ -18,6 +18,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 )
 
 var (
@@ -258,6 +259,10 @@ func (s *Service) startRun(ctx context.Context, id string) {
 	if err != nil {
 		return
 	}
+	switch job.Status {
+	case statusCancelled, statusFailed, statusCompleted:
+		return
+	}
 	dir, err := s.dataDir(job.InfoHash)
 	if err != nil {
 		s.failRun(ctx, job.ID, "the torrent info hash is invalid")
@@ -318,11 +323,11 @@ func (s *Service) startRun(ctx context.Context, id string) {
 	s.runsMu.Lock()
 	s.runs[job.ID] = run
 	s.runsMu.Unlock()
-	// A pause, cancel or policy hold may have arrived while the torrent was being attached.
+	// A pause, cancel, reject or policy hold may have arrived while the torrent was being attached.
 	paused, cancelled := s.pausedByIntent(job.ID), s.cancelledByIntent(job.ID)
 	if fresh, err := s.jobByID(ctx, s.pool, job.ID); err == nil {
 		paused = paused || fresh.Status == statusPaused
-		cancelled = cancelled || fresh.Status == statusCancelled
+		cancelled = cancelled || fresh.Status == statusCancelled || fresh.Status == statusFailed
 	}
 	// Control calls can reach the registered run meanwhile, so their flags are merged rather than overwritten.
 	run.mu.Lock()
@@ -412,6 +417,10 @@ func (s *Service) failRun(ctx context.Context, id, message string) {
 	logger.Error("torrent job failed", "job", id, "error", message)
 	if err := s.markFailed(ctx, s.pool, id, message); err != nil {
 		s.setEngineError(err.Error())
+		return
+	}
+	if s.onImportReady != nil && downloads.ShouldFallback(message) {
+		s.onImportReady()
 	}
 }
 
@@ -811,7 +820,7 @@ func (s *Service) setEngineStatus(ctx context.Context, run *jobRun, status, mess
 	}
 	run.job.Status, run.job.Error, run.job.UpdatedAt = status, message, time.Now()
 	run.mu.Unlock()
-	if err := s.setStatusWhen(ctx, s.pool, run.job.ID, status, message, statusPaused, statusCancelled); err != nil {
+	if err := s.setStatusWhen(ctx, s.pool, run.job.ID, status, message, statusPaused, statusCancelled, statusFailed); err != nil {
 		s.setEngineError(err.Error())
 	}
 }

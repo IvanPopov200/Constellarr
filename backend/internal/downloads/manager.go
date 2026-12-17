@@ -23,12 +23,68 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("downloads: not found")
-	ErrConflict      = errors.New("downloads: conflict")
-	ErrNotConfigured = errors.New("downloads: source is not configured")
-	ErrInvalid       = errors.New("downloads: invalid input")
-	logger           = applog.New("downloads")
+	ErrNotFound           = errors.New("downloads: not found")
+	ErrConflict           = errors.New("downloads: conflict")
+	ErrNotConfigured      = errors.New("downloads: source is not configured")
+	ErrInvalid            = errors.New("downloads: invalid input")
+	ErrPreviouslyFailed   = errors.New("the download failed before; retry it with override")
+	ErrReleaseUnavailable = errors.New("downloads: release unavailable")
+	logger                = applog.New("downloads")
 )
+
+var nonReleaseFailurePatterns = []string{
+	"usenet source is not configured",
+	"no news server is enabled",
+	"every enabled server is a backup",
+	"no provider hosts are configured",
+	"password is required when a username is set",
+	"tls handshake failed",
+	"authentication failed",
+	"provider quota exceeded",
+	"provider did not respond in time",
+	"could not reach the provider",
+	"provider request failed",
+	"the server did not answer",
+	"bittorrent client could not start",
+	"par2 command line tool is not available",
+	"par2 verify failed to run",
+	"par2 repair failed to run",
+	"download directory is invalid",
+	"download directory is not valid",
+	"download directory could not be created",
+	"download directory contains a symbolic link",
+	"download input directory",
+	"download output directory",
+	"download output is not available",
+	"download output file could not be written",
+	"download media file could not be read",
+	"extraction directory is not valid",
+	"extraction directory could not be prepared",
+	"create download dir",
+	"create cache dir",
+	"cache write failed",
+	"cached part ",
+	"the disk is full",
+	"no space left",
+	"transfer progress could not be saved",
+	"could not allocate a temporary output name",
+	"database operation failed",
+	"database error",
+	"permission denied",
+	"read-only file system",
+	"input/output error",
+}
+
+// ShouldFallback reports whether a download failure is tied to the release itself rather than provider, config, or local storage issues.
+func ShouldFallback(message string) bool {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	for _, needle := range nonReleaseFailurePatterns {
+		if strings.Contains(lower, needle) {
+			return false
+		}
+	}
+	return true
+}
 
 const (
 	statusQueued      = "queued"
@@ -690,8 +746,15 @@ func (m *Manager) stopForControl(session *lockSession, id string, control *jobCo
 }
 
 func (m *Manager) recordFailure(session *lockSession, id, message string) {
-	if err := m.failJob(session.ctx, session.conn, id, message); err != nil && !errors.Is(err, ErrConflict) {
-		session.fail()
+	if err := m.failJob(session.ctx, session.conn, id, message); err != nil {
+		if !errors.Is(err, ErrConflict) {
+			session.fail()
+		}
+		return
+	}
+	// Wake library automation immediately only for release-specific failures so provider or disk outages do not burn candidates.
+	if ShouldFallback(message) {
+		m.NotifyFinished()
 	}
 }
 

@@ -187,13 +187,21 @@ func transferPercent(job downloads.Job) int {
 }
 
 func latestAcquisition(acquisitions []Acquisition) *Acquisition {
+	var fallback *Acquisition
 	for i := range acquisitions {
-		if acquisitions[i].Status == "superseded" {
+		status := acquisitions[i].Status
+		if status == "superseded" {
 			continue
 		}
-		return &acquisitions[i]
+		if fallback == nil {
+			fallback = &acquisitions[i]
+		}
+		// An active replacement outranks an older failure even if both share the same timestamp.
+		if status == "queued" || status == "downloading" || status == "paused" || status == "importing" || status == "" {
+			return &acquisitions[i]
+		}
 	}
-	return nil
+	return fallback
 }
 
 func annotateFiles(cfg Config, files []File) ([]File, []File) {
@@ -742,17 +750,32 @@ func (s *Service) Search(ctx context.Context, id string) ([]Release, error) {
 }
 
 func (s *Service) acquisitionsFor(ctx context.Context, movieID string) ([]Acquisition, error) {
+	acquisitions, _, err := s.acquisitionsWithUnsyncedFailures(ctx, movieID)
+	return acquisitions, err
+}
+
+func (s *Service) acquisitionsWithUnsyncedFailures(ctx context.Context, movieID string) ([]Acquisition, []Acquisition, error) {
 	all, err := s.Store.Acquisitions(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	acquisitions := make([]Acquisition, 0, 2)
+	var unsyncedFailed []Acquisition
 	for _, acquisition := range all {
-		if acquisition.MovieID == movieID {
-			acquisitions = append(acquisitions, acquisition)
+		if acquisition.MovieID != movieID {
+			continue
 		}
+		// Reflect a download that just failed before SyncDownloads has persisted the acquisition status.
+		if acquisition.Status == "queued" || acquisition.Status == "downloading" || acquisition.Status == "" {
+			if job, err := s.Downloads.Get(ctx, acquisition.JobID); err == nil && job.Status == "failed" {
+				acquisition.Status = "failed"
+				acquisition.Error = firstNonEmpty(job.Error, "the download failed")
+				unsyncedFailed = append(unsyncedFailed, acquisition)
+			}
+		}
+		acquisitions = append(acquisitions, acquisition)
 	}
-	return acquisitions, nil
+	return acquisitions, unsyncedFailed, nil
 }
 
 func duplicateReason(acquisitions []Acquisition, releaseID string) string {
@@ -929,7 +952,7 @@ func (s *Service) grab(ctx context.Context, id, releaseID string, override, feed
 		if err != nil {
 			return err
 		}
-		acquisitions, err := s.acquisitionsFor(ctx, movie.ID)
+		acquisitions, unsyncedFailed, err := s.acquisitionsWithUnsyncedFailures(ctx, movie.ID)
 		if err != nil {
 			return err
 		}
@@ -947,6 +970,15 @@ func (s *Service) grab(ctx context.Context, id, releaseID string, override, feed
 		}
 		if !decision.Allowed && !override {
 			return fmt.Errorf("%w: %s", ErrConflict, strings.Join(decision.Reasons, "; "))
+		}
+		// Persist any unsynced failure and blocklist it before saving the replacement so SyncDownloads does not overwrite ordering later.
+		for _, acquisition := range unsyncedFailed {
+			if acquisition.ReleaseID == releaseID {
+				continue
+			}
+			if err := s.failAcquisition(ctx, cfg, movie.ID, acquisition, acquisition.Error); err != nil {
+				return err
+			}
 		}
 		// Abandon stuck imports before the replacement so the scheduler cannot import them later.
 		for _, acquisition := range abandoned {
@@ -968,7 +1000,10 @@ func (s *Service) grab(ctx context.Context, id, releaseID string, override, feed
 		downloads.Committed(ctx)
 		if job.Status == "failed" || job.Status == "cancelled" {
 			if job.Status == "failed" && !override {
-				return fmt.Errorf("%w: the download failed before; retry it with override", ErrConflict)
+				if downloads.ShouldFallback(job.Error) {
+					return fmt.Errorf("%w: %w", ErrConflict, downloads.ErrPreviouslyFailed)
+				}
+				return fmt.Errorf("%w: %s", ErrConflict, downloads.ErrPreviouslyFailed)
 			}
 			job, err = s.Downloads.Retry(ctx, job.ID)
 			if err != nil {

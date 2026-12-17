@@ -118,6 +118,51 @@ func TestTorznabDownloadRedirectToMagnet(t *testing.T) {
 	}
 }
 
+func TestTorznabDownloadLinkErrors(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api":
+			fmt.Fprint(w, `<rss><channel>
+<item><title>Missing 404</title><guid>g404</guid><enclosure url="/dl/404"/></item>
+<item><title>Gone 410</title><guid>g410</guid><enclosure url="/dl/410"/></item>
+<item><title>Limited 429</title><guid>g429</guid><enclosure url="/dl/429"/></item>
+</channel></rss>`)
+		case "/dl/404":
+			http.Error(w, "not found", http.StatusNotFound)
+		case "/dl/410":
+			http.Error(w, "gone", http.StatusGone)
+		case "/dl/429":
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		}
+	}))
+	t.Cleanup(server.Close)
+	source, err := service.CreateSource(ctx, SourceInput{Name: "fixture", URL: server.URL + "/api", APIKey: fixtureKey, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := service.Search(ctx, "Film", source.ID)
+	if err != nil || len(response.Results) != 3 {
+		t.Fatalf("search: %v, %v", response, err)
+	}
+	for _, item := range response.Results {
+		_, err := service.AddFromResult(ctx, source.ID, item.ID, "")
+		if err == nil {
+			t.Fatalf("%s unexpectedly succeeded", item.Title)
+		}
+		wantUnavailable := item.Title != "Limited 429"
+		if errors.Is(err, ErrReleaseUnavailable) != wantUnavailable {
+			t.Fatalf("%s error = %v; Is(ErrReleaseUnavailable) = %v, want %v", item.Title, err, errors.Is(err, ErrReleaseUnavailable), wantUnavailable)
+		}
+	}
+}
+
 func TestTorznabKeepsTrackersServerSideAndHonoursPrivacy(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

@@ -85,13 +85,28 @@ func (s torrentSource) Cancel(ctx context.Context, id string) (downloads.Job, er
 	return s.Get(ctx, id)
 }
 
+func (s torrentSource) Reject(ctx context.Context, id string) (downloads.Job, error) {
+	if _, err := s.service.Reject(ctx, id); err != nil {
+		return downloads.Job{}, torrentError(err)
+	}
+	return s.Get(ctx, id)
+}
+
 func (s torrentSource) OutputDirectory(id string) (string, error) {
 	path, err := s.service.OutputDirectory(id)
 	return path, torrentError(err)
 }
 
+type releaseUnavailableError struct{ err error }
+
+func (e releaseUnavailableError) Error() string        { return e.err.Error() }
+func (e releaseUnavailableError) Unwrap() error        { return e.err }
+func (e releaseUnavailableError) Is(target error) bool { return target == downloads.ErrReleaseUnavailable }
+
 func torrentError(err error) error {
 	switch {
+	case errors.Is(err, torrents.ErrReleaseUnavailable):
+		return releaseUnavailableError{err: err}
 	case errors.Is(err, torrents.ErrNotFound):
 		return downloads.ErrNotFound
 	case errors.Is(err, torrents.ErrConflict):

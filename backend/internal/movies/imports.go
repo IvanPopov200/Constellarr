@@ -263,7 +263,7 @@ func (s *Service) failAcquisition(ctx context.Context, cfg Config, movieID strin
 	}); err != nil {
 		return err
 	}
-	if acquisition.ReleaseID != "" {
+	if acquisition.ReleaseID != "" && downloads.ShouldFallback(message) {
 		if err := s.Store.Block(ctx, movieID, acquisition.ReleaseID); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}

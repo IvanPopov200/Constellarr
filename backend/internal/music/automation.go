@@ -126,7 +126,7 @@ func (s *Service) rescheduleFailed(ctx context.Context, before map[string]string
 		return err
 	}
 	for _, acquisition := range acquisitions {
-		if acquisition.Status != "failed" || before[acquisition.JobID] == "failed" {
+		if acquisition.Status != "failed" || before[acquisition.JobID] == "failed" || !downloads.ShouldFallback(acquisition.Error) {
 			continue
 		}
 		album, err := s.Store.Album(ctx, acquisition.AlbumID)
@@ -261,11 +261,11 @@ func (s *Service) syncFeed(ctx context.Context, cfg Config, force bool, result *
 			if _, err := s.grab(ctx, album.ID, release.ID, &release, false); err == nil {
 				result.Queued++
 				break
-			} else if !errors.Is(err, ErrConflict) {
+			} else if downloads.ReleaseUnavailable(err) {
 				_ = s.Store.Block(ctx, album.ID, release.ID)
+			} else {
 				break
 			}
-			break
 		}
 	}
 	return nil
@@ -305,14 +305,23 @@ func (s *Service) SearchAutomatic(ctx context.Context, albumID string) (Automati
 	if err != nil {
 		return AutomaticResult{}, err
 	}
+	var grabErr error
 	for _, release := range releases {
-		if release.Decision.Allowed {
-			job, err := s.grab(work, albumID, release.ID, &release, false)
-			if err != nil {
-				return AutomaticResult{}, err
-			}
+		if !release.Decision.Allowed {
+			continue
+		}
+		job, err := s.grab(work, albumID, release.ID, &release, false)
+		if err == nil {
 			return AutomaticResult{Grabbed: &release, Job: &job, Considered: len(releases)}, nil
 		}
+		if !downloads.ReleaseUnavailable(err) || work.Err() != nil {
+			return AutomaticResult{}, err
+		}
+		grabErr = err
+		_ = s.Store.Block(work, albumID, release.ID)
+	}
+	if grabErr != nil {
+		return AutomaticResult{}, grabErr
 	}
 	// Another request may have queued a download while this one searched; its releases then read as already downloading.
 	if err := busy(); err != nil {
@@ -338,7 +347,7 @@ func (s *Service) runScheduledSearches(ctx context.Context, cfg Config, force bo
 		if !force && album.LastSearchAt != nil && time.Since(*album.LastSearchAt) < time.Duration(cfg.SearchHours)*time.Hour {
 			continue
 		}
-		if !cfg.RetryFailed && album.Error != "" {
+		if album.Error != "" && (!cfg.RetryFailed || !downloads.ShouldFallback(album.Error)) {
 			continue
 		}
 		// Stamp only the search time so a concurrent import or monitor change survives.
@@ -357,10 +366,12 @@ func (s *Service) runScheduledSearches(ctx context.Context, cfg Config, force bo
 			}
 			if _, err := s.grab(ctx, album.ID, release.ID, &release, false); err == nil {
 				result.Queued++
-			} else if !errors.Is(err, ErrConflict) {
+				break
+			} else if downloads.ReleaseUnavailable(err) {
 				_ = s.Store.Block(ctx, album.ID, release.ID)
+			} else {
+				break
 			}
-			break
 		}
 	}
 	return nil
@@ -387,6 +398,9 @@ func (s *Service) candidates(ctx context.Context, cfg Config) ([]Album, error) {
 	wanted := make([]Album, 0, 16)
 	for _, album := range albums {
 		if !album.Monitored || album.Status == "downloading" || held[album.ArtistID] {
+			continue
+		}
+		if album.Error != "" && (!cfg.RetryFailed || !downloads.ShouldFallback(album.Error)) {
 			continue
 		}
 		profile, _ := profileByID(cfg, album.ProfileID)

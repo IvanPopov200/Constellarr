@@ -19,6 +19,21 @@ import (
 	"github.com/PuerkitoBio/goquery"
 )
 
+// ErrReleaseUnavailable reports that a tracker download link returned 404 or 410.
+var ErrReleaseUnavailable = errors.New("release is no longer available")
+
+type httpStatusError struct{ code int }
+
+func (e httpStatusError) Error() string { return fmt.Sprintf("tracker returned HTTP %d", e.code) }
+
+func classifyDownloadError(err error) error {
+	var status httpStatusError
+	if errors.As(err, &status) && (status.code == http.StatusNotFound || status.code == http.StatusGone) {
+		return fmt.Errorf("%s: %w", err, ErrReleaseUnavailable)
+	}
+	return err
+}
+
 const (
 	maxResponseBytes = 8 << 20
 	maxRedirects     = 5
@@ -589,7 +604,7 @@ func (e *Executor) ResolveDownload(ctx context.Context, def *Definition, cfg map
 			beforeBody, c, bErr = e.doRequest(ctx, client, bMethod, bTarget, bBody, bHeaders, data, def.Encoding)
 			collected = append(collected, c...)
 			if bErr != nil && def.Download.InfoHash != nil && def.Download.InfoHash.UseBeforeResponse {
-				return nil, "", exportSession(jar, base, initial, collected), bErr
+				return nil, "", exportSession(jar, base, initial, collected), classifyDownloadError(bErr)
 			}
 		}
 
@@ -602,7 +617,7 @@ func (e *Executor) ResolveDownload(ctx context.Context, def *Definition, cfg map
 			headers := mergeHeaders(def.Search.Headers, def.Download.Headers)
 			pageBody, c, err := e.doRequest(ctx, client, http.MethodGet, target, nil, headers, data, def.Encoding)
 			if err != nil {
-				return nil, "", exportSession(jar, base, initial, collected), err
+				return nil, "", exportSession(jar, base, initial, collected), classifyDownloadError(err)
 			}
 			collected = append(collected, c...)
 			pageDoc, err = goquery.NewDocumentFromReader(bytes.NewReader(pageBody))
@@ -723,7 +738,7 @@ func (e *Executor) doRequest(ctx context.Context, client *http.Client, method st
 		return nil, res.Cookies(), errors.New("the source is rate limiting requests (HTTP 429)")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 400 {
-		return nil, res.Cookies(), fmt.Errorf("tracker returned HTTP %d", res.StatusCode)
+		return nil, res.Cookies(), httpStatusError{code: res.StatusCode}
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
@@ -765,6 +780,9 @@ func (e *Executor) doDownload(ctx context.Context, client *http.Client, method s
 		if strings.HasPrefix(strings.ToLower(loc), "magnet:") {
 			return nil, loc, res.Cookies(), nil
 		}
+	}
+	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone {
+		return nil, "", res.Cookies(), fmt.Errorf("torrent download returned HTTP %d: %w", res.StatusCode, ErrReleaseUnavailable)
 	}
 	if res.StatusCode != http.StatusOK {
 		return nil, "", res.Cookies(), fmt.Errorf("torrent download returned HTTP %d", res.StatusCode)

@@ -164,7 +164,7 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 	result := movies.AutoSearchResult{Jobs: []downloads.Job{}, Considered: len(releases)}
 	var conflict, stopped error
 	for _, release := range releases {
-		if len(wanted) == 0 || stopped != nil {
+		if len(wanted) == 0 || work.Err() != nil {
 			break
 		}
 		if !release.Decision.Allowed || !slices.ContainsFunc(release.EpisodeIDs, func(id string) bool { return wanted[id] }) {
@@ -172,6 +172,13 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 		}
 		job, err := s.Grab(work, seriesID, GrabInput{Target: target, ReleaseID: release.ID, FromSearch: true, Found: &release.Release})
 		switch {
+		case downloads.ReleaseUnavailable(err):
+			stopped = err
+			if work.Err() == nil {
+				_ = s.Store.Block(work, seriesID, release.ID)
+			}
+		case errors.Is(err, errFailedProvider):
+			stopped = err
 		// A release overlapping one grabbed above, or a grab racing the background pass, leaves the episodes to another release.
 		case errors.Is(err, ErrConflict):
 			conflict = err
@@ -184,10 +191,13 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 				delete(wanted, id)
 			}
 		}
+		if err != nil && !downloads.ReleaseUnavailable(err) && (!errors.Is(err, ErrConflict) || errors.Is(err, errFailedProvider)) {
+			break
+		}
 	}
 	if result.Grabbed > 0 {
 		// The downloads already queued are reported even when the time ran out or a later grab failed.
-		if stopped != nil {
+		if stopped != nil && len(wanted) > 0 {
 			logger.Warn("TV automatic search stopped early", "series", seriesID, "error", stopped)
 			cause := "a download could not be queued"
 			if work.Err() != nil {
@@ -384,13 +394,22 @@ func (s *Service) grabSearchResult(ctx context.Context, series Series, episode E
 		}
 		if _, err := s.Grab(ctx, series.ID, GrabInput{Target: target, ReleaseID: release.ID, Automatic: true, FromSearch: true}); err == nil {
 			result.Queued++
-		} else if !errors.Is(err, ErrConflict) {
-			logger.Warn("TV grab failed", "series", series.ID, "release", release.ID, "error", err)
+			for _, id := range covered {
+				active[id] = true
+			}
+			return
+		} else if downloads.ReleaseUnavailable(err) {
+			logger.Warn("TV release unavailable; trying next release", "series", series.ID, "release", release.ID, "error", err)
+			_ = s.Store.Block(ctx, series.ID, release.ID)
+		} else {
+			if !errors.Is(err, ErrConflict) {
+				logger.Warn("TV grab failed", "series", series.ID, "release", release.ID, "error", err)
+			}
+			for _, id := range covered {
+				active[id] = true
+			}
+			return
 		}
-		for _, id := range covered {
-			active[id] = true
-		}
-		return
 	}
 }
 
@@ -427,6 +446,8 @@ func (s *Service) acquireFromRSS(ctx context.Context, feed []indexer.Release, wo
 			candidates = append(candidates, item)
 		}
 		tvSortReleases(candidates)
+		var grabErr error
+		grabbed := false
 		for _, item := range candidates {
 			target, ok := grabTarget(item, series.wanted)
 			if !ok {
@@ -435,13 +456,26 @@ func (s *Service) acquireFromRSS(ctx context.Context, feed []indexer.Release, wo
 			if _, err := s.Grab(ctx, series.series.ID, GrabInput{Target: target, ReleaseID: item.ID, Automatic: true}); err == nil {
 				result.Queued++
 				queued += len(item.EpisodeIDs)
-			} else if !errors.Is(err, ErrConflict) {
-				problems = append(problems, err)
+				grabbed = true
+				for _, id := range item.EpisodeIDs {
+					active[id] = true
+				}
+				break
+			} else if downloads.ReleaseUnavailable(err) {
+				grabErr = err
+				_ = s.Store.Block(ctx, series.series.ID, item.ID)
+			} else {
+				if !errors.Is(err, ErrConflict) {
+					grabErr = err
+				}
+				for _, id := range item.EpisodeIDs {
+					active[id] = true
+				}
+				break
 			}
-			for _, id := range item.EpisodeIDs {
-				active[id] = true
-			}
-			break
+		}
+		if !grabbed && grabErr != nil {
+			problems = append(problems, grabErr)
 		}
 	}
 	return queued, errors.Join(problems...)
@@ -538,8 +572,10 @@ func (s *Service) seriesWork(ctx context.Context, cfg Config, seriesList []Serie
 func (s *Service) wantedEpisodes(cfg Config, profile quality.Profile, episodes []Episode) []Episode {
 	wanted := make([]Episode, 0, len(episodes))
 	for _, episode := range episodes {
-		if !cfg.RetryFailed && strings.TrimSpace(episode.Error) != "" && !strings.HasPrefix(episode.Error, missingEpisodeError) {
-			continue
+		if errMsg := strings.TrimSpace(episode.Error); errMsg != "" && !strings.HasPrefix(errMsg, missingEpisodeError) {
+			if !cfg.RetryFailed || !downloads.ShouldFallback(errMsg) {
+				continue
+			}
 		}
 		fresh := episode
 		fresh.Files = s.presentEpisodeFiles(cfg, episode.Files)
@@ -570,7 +606,7 @@ func (s *Service) resetFailedSearches(ctx context.Context, before []Acquisition)
 		old[acquisition.JobID] = acquisition.Status
 	}
 	for _, acquisition := range after {
-		if acquisition.Status != "failed" || old[acquisition.JobID] == "failed" {
+		if acquisition.Status != "failed" || old[acquisition.JobID] == "failed" || !downloads.ShouldFallback(acquisition.Error) {
 			continue
 		}
 		ids := normalizeList(acquisition.EpisodeIDs)

@@ -381,6 +381,32 @@ func (m *Manager) fetchNZB(ctx context.Context, releaseID string) ([]byte, error
 	return nzb, nil
 }
 
+// ReleaseUnavailable reports a grab error tied to the release itself (404/410, Newznab 300, oversized NZB,
+// missing torrent link, or a duplicate of an already-failed release) rather than rate limits, auth failures, or outages.
+func ReleaseUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrReleaseUnavailable) || errors.Is(err, ErrPreviouslyFailed) {
+		return true
+	}
+	var indexErr *indexer.Error
+	if errors.As(err, &indexErr) {
+		if indexErr.RateLimited() {
+			return false
+		}
+		switch {
+		case indexErr.Status == http.StatusNotFound || indexErr.Status == http.StatusGone:
+			return true
+		case indexErr.Code == 300:
+			return true
+		case indexErr.Op == "nzb" && indexErr.Kind == "response too large":
+			return true
+		}
+	}
+	return false
+}
+
 // TestIndexers checks every enabled indexer and updates their health.
 func (m *Manager) TestIndexers(ctx context.Context) error {
 	sources := m.enabledSources()

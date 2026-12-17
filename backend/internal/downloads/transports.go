@@ -47,6 +47,11 @@ type torrentFeed interface {
 	Feed(context.Context) ([]indexer.Release, error)
 }
 
+// torrentRejecter stops a torrent and marks it failed so its release is blocklisted.
+type torrentRejecter interface {
+	Reject(context.Context, string) (Job, error)
+}
+
 // rssMedia adds the torrent indexers' recent releases to the Usenet RSS feed.
 func (m *Manager) rssMedia(ctx context.Context, usenet func() ([]indexer.Release, error)) ([]indexer.Release, error) {
 	feed, ok := m.torrentSource().(torrentFeed)

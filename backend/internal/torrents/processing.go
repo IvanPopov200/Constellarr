@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
 )
@@ -207,7 +208,7 @@ func (s *Service) saveProcessing(ctx context.Context, q querier, row processingR
 	if err != nil {
 		return storeError("save processing state", err)
 	}
-	if s.onImportReady != nil && (row.state == processCompleted || row.state == processSkipped) {
+	if s.onImportReady != nil && (row.state == processCompleted || row.state == processSkipped || (row.state == processFailed && downloads.ShouldFallback(row.error))) {
 		s.onImportReady()
 	}
 	events.Publish(events.Torrents, row.jobID)

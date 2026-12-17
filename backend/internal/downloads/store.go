@@ -411,6 +411,30 @@ func (m *Manager) cancelJob(ctx context.Context, q querier, id string) (Job, err
 	return job, nil
 }
 
+// rejectJob marks a job failed so library automation blocklists its release instead of holding it cancelled.
+func (m *Manager) rejectJob(ctx context.Context, q querier, id string) (Job, error) {
+	job, err := scanJob(q.QueryRow(ctx,
+		`UPDATE downloads SET status = ?2, pause_reason = '', error = ?3, updated_at = `+db.Now+`
+		 WHERE id = ?1 AND status IN ('queued', 'paused', 'downloading', 'verifying', 'repairing', 'extracting', 'cancelled')
+		 RETURNING `+jobColumns,
+		id, statusFailed, "release rejected by user"))
+	if errors.Is(err, db.ErrNoRows) {
+		current, loadErr := m.jobByID(ctx, q, id)
+		if loadErr != nil {
+			return Job{}, loadErr
+		}
+		if current.Status == statusFailed {
+			return current, nil
+		}
+		return Job{}, ErrConflict
+	}
+	if err != nil {
+		return Job{}, dbError("reject download", err)
+	}
+	events.Publish(events.Downloads, job.ID)
+	return job, nil
+}
+
 // requeueHeld returns a job stopped by the global policy to the queue with its progress intact.
 func (m *Manager) requeueHeld(ctx context.Context, q querier, id string) error {
 	tag, err := q.Exec(ctx,
