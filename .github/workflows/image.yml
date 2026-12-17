@@ -12,7 +12,7 @@ concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  build:
+  build-docker:
     strategy:
       fail-fast: true
       matrix:
@@ -69,8 +69,8 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           outputs: type=image,name=${{ steps.existing.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
-          cache-from: type=gha,scope=release-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
+          cache-from: type=gha,scope=release-docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-docker-${{ matrix.arch }}
 
       - name: Test that exact image from a fresh installation
         env:
@@ -82,7 +82,7 @@ jobs:
           DOCKER_CONFIG=$(mktemp -d)
           export DOCKER_CONFIG APP_UID="$(id -u)" APP_GID="$(id -g)"
           mkdir -p data config
-          sed "s|^    build: [.]$|    image: $IMAGE@$DIGEST|" compose.yaml > smoke.yaml
+          sed -e "s|^    build: [.]$|    image: $IMAGE@$DIGEST|" -e 's|^      interval: 10s$|      interval: 1s|' compose.yaml > smoke.yaml
           trap 'docker compose -f smoke.yaml down -v' EXIT
           docker compose -f smoke.yaml pull
           docker compose -f smoke.yaml up -d --wait --wait-timeout 120
@@ -97,11 +97,38 @@ jobs:
           curl -fsS --retry 6 --retry-all-errors --retry-delay 3 --max-time 50 -b "$cookie" "$api/torrent-sources/private-catalog" -o "$catalog"
           definition=$(jq -er '.entries[] | select(.id == "torrentleech") | .id' "$catalog")
           curl -fsS -b "$cookie" "$api/torrent-sources/private-catalog/$definition" | jq -e 'any(.fields[]; .type == "password")'
-          if [ -z "$EXPECTED_URL" ]; then exit 0; fi
-          curl -fsS -b "$cookie" "$api/cloud" |
-            jq -e --arg url "${EXPECTED_URL%/}" '.available and .endpoint == $url and (.decided or .enabled | not)'
-          curl -fsS -b "$cookie" "$api/movie-config" |
-            jq -e '(.metadataConfigured or .tmdbConfigured | not)'
+          if [ -n "$EXPECTED_URL" ]; then
+            curl -fsS -b "$cookie" "$api/cloud" |
+              jq -e --arg url "${EXPECTED_URL%/}" '.available and .endpoint == $url and (.decided or .enabled | not)'
+            curl -fsS -b "$cookie" "$api/movie-config" |
+              jq -e '(.metadataConfigured or .tmdbConfigured | not)'
+          fi
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/artifacts/digest-${{ matrix.arch }}.txt"
+
+      - name: Upload tested image digest for ${{ matrix.arch }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-docker-${{ matrix.arch }}
+          retention-days: 1
+          path: ${{ runner.temp }}/artifacts/*
+
+  build-native:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Record build timestamp
+        id: meta
+        run: echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Build the native Linux archive for ${{ matrix.arch }}
         uses: docker/build-push-action@v6
@@ -113,31 +140,28 @@ jobs:
             OMDB_PROXY_URL=${{ vars.OMDB_PROXY_URL }}
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
-            BUILD_DATE=${{ steps.existing.outputs.build_date }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
           outputs: type=local,dest=${{ runner.temp }}/native-out
-          cache-from: type=gha,scope=release-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
+          cache-from: type=gha,scope=release-native-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=release-native-${{ matrix.arch }}
 
       - name: Package and test the native install on a fresh Debian system
-        env:
-          DIGEST: ${{ steps.existing.outputs.digest || steps.docker.outputs.digest }}
         run: |
           mkdir -p "$RUNNER_TEMP/artifacts"
           name="constellarr-$GITHUB_REF_NAME-linux-${{ matrix.arch }}"
           mv "$RUNNER_TEMP/native-out" "$RUNNER_TEMP/$name"
           tar -C "$RUNNER_TEMP" --owner=0 --group=0 -czf "$RUNNER_TEMP/artifacts/$name.tar.gz" "$name"
           tests/native-install.sh "$RUNNER_TEMP/artifacts/$name.tar.gz"
-          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/artifacts/digest-${{ matrix.arch }}.txt"
 
-      - name: Upload tested release artifacts for ${{ matrix.arch }}
+      - name: Upload tested native archive for ${{ matrix.arch }}
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.arch }}
+          name: release-native-${{ matrix.arch }}
           retention-days: 1
           path: ${{ runner.temp }}/artifacts/*
 
   publish:
-    needs: build
+    needs: [build-docker, build-native]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -22,6 +22,18 @@ permissions:
   contents: read
 
 jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm --prefix frontend ci --no-audit --no-fund --prefer-offline
+      - run: make check-frontend
+
   check:
     runs-on: ubuntu-latest
     services:
@@ -38,22 +50,16 @@ jobs:
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
       - uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: |
             backend/go.sum
             backend/internal/apitypes/go.sum
-      - run: npm --prefix frontend ci
       - name: Install native tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg par2 python3 python3-venv
+          sudo apt-get install -y --no-install-recommends ffmpeg par2
       - name: Cache subtitle tools and test media
         uses: actions/cache@v4
         with:
@@ -64,11 +70,11 @@ jobs:
       - run: make subtitle-tools
       - run: make doctor
       - run: make media-fixture
-      # make check discovers the helper and fixture above and enables the real-helper tests
-      - run: make check
+      # make check-backend discovers the helper and fixture above and enables the real-helper tests
+      - run: make check-backend
         env:
           TEST_LEGACY_DATABASE_URL: postgresql://constellarr_test:integration-test@127.0.0.1:5432/constellarr_test?sslmode=disable
-      - run: make build
+      - run: make build-backend
 
   e2e:
     runs-on: ubuntu-latest
@@ -88,12 +94,21 @@ jobs:
           tags: constellarr-ci:local
           cache-from: type=gha,scope=ci-app
           cache-to: type=gha,mode=max,scope=ci-app
+      - name: Build E2E fixture image once with BuildKit cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: tests/e2e/fixture/Dockerfile
+          load: true
+          tags: constellarr-fixture:local
+          cache-from: type=gha,scope=ci-fixture
+          cache-to: type=gha,mode=max,scope=ci-fixture
       - name: Verify the single-container installation survives a restart
         run: |
           export APP_UID="$(id -u)" APP_GID="$(id -g)"
           export CONFIG_DIR="$RUNNER_TEMP/constellarr-config" DOWNLOAD_DIR="$RUNNER_TEMP/constellarr-data"
           mkdir -m 700 "$CONFIG_DIR" "$DOWNLOAD_DIR"
-          sed 's|^    build: [.]$|    image: constellarr-ci:local|' compose.yaml > "$RUNNER_TEMP/compose.ci.yaml"
+          sed -e 's|^    build: [.]$|    image: constellarr-ci:local|' -e 's|^      interval: 10s$|      interval: 1s|' compose.yaml > "$RUNNER_TEMP/compose.ci.yaml"
           trap 'docker compose -f "$RUNNER_TEMP/compose.ci.yaml" down' EXIT
           docker compose -f "$RUNNER_TEMP/compose.ci.yaml" up -d --wait --wait-timeout 180
           api=http://127.0.0.1:8080/api/v1
@@ -114,6 +129,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
           E2E_APP_IMAGE: constellarr-ci:local
+          E2E_FIXTURE_IMAGE: constellarr-fixture:local
         run: make test-e2e
       - name: Save browser failure diagnostics
         if: failure() && steps.browser.outcome == 'failure'
