@@ -932,7 +932,7 @@ func (s *Service) failAcquisition(ctx context.Context, acquisition Acquisition, 
 	}); err != nil {
 		return err
 	}
-	if acquisition.ReleaseID != "" {
+	if acquisition.ReleaseID != "" && downloads.ShouldFallback(message) {
 		if err := s.Store.Block(ctx, acquisition.SeriesID, acquisition.ReleaseID); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}

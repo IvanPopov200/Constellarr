@@ -747,6 +747,7 @@ func (s *Service) Resume(ctx context.Context, id string) (Job, error) {
 	}
 	s.markPauseIntent(id, false)
 	if job.Status == statusFailed {
+		s.markCancelIntent(id, false)
 		if _, err := s.pool.Exec(ctx, `UPDATE torrent_jobs SET error = '' WHERE id = ?1`, id); err != nil {
 			return Job{}, storeError("resume job", err)
 		}
@@ -803,6 +804,51 @@ func (s *Service) Cancel(ctx context.Context, id string) (Job, error) {
 		return Job{}, err
 	}
 	job.Status, job.Error = statusCancelled, ""
+	return job, nil
+}
+
+// Reject stops a torrent and marks it failed so library automation blocklists its release and tries another when automatic downloads are on.
+func (s *Service) Reject(ctx context.Context, id string) (Job, error) {
+	unlock, err := s.lockJob(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	defer unlock()
+	job, err := s.jobByID(ctx, s.pool, id)
+	if err != nil {
+		return Job{}, err
+	}
+	if job.Status == statusFailed {
+		return job, nil
+	}
+	if job.Status == statusCompleted || job.Status == statusSeeding {
+		return Job{}, ErrConflict
+	}
+	s.markCancelIntent(id, true)
+	s.markPauseIntent(id, false)
+	s.cancelProcessing(id)
+	if run := s.run(id); run != nil {
+		run.mu.Lock()
+		run.cancelled = true
+		run.mu.Unlock()
+		if tor := run.torrent(); tor != nil {
+			tor.DisallowDataDownload()
+			tor.DisallowDataUpload()
+		}
+		s.persistRunNow(run)
+		s.detachRun(run)
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
+	const reason = "release rejected by user"
+	if err := s.setStatus(writeCtx, s.pool, id, statusFailed, reason); err != nil {
+		return Job{}, err
+	}
+	s.markCancelIntent(id, false)
+	job.Status, job.Error = statusFailed, reason
+	if s.onImportReady != nil {
+		s.onImportReady()
+	}
 	return job, nil
 }
 

@@ -1836,7 +1836,10 @@ func (s *Service) Grab(ctx context.Context, seriesID string, input GrabInput) (d
 		downloads.Committed(ctx)
 		if job.Status == "failed" || job.Status == "cancelled" {
 			if job.Status == "failed" && !input.Override {
-				return fmt.Errorf("%w: the download failed before; retry it with override", ErrConflict)
+				if downloads.ShouldFallback(job.Error) {
+					return fmt.Errorf("%w: %w", ErrConflict, downloads.ErrPreviouslyFailed)
+				}
+				return fmt.Errorf("%w: %w", ErrConflict, errFailedProvider)
 			}
 			job, err = s.Downloads.Retry(ctx, job.ID)
 			if err != nil {

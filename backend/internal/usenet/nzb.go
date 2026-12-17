@@ -25,7 +25,7 @@ const (
 	maxFileNameLen     = 200
 )
 
-var par2VolumePattern = regexp.MustCompile(`(?i)\.vol\d+[+\-]\d+\.par2$`)
+var par2VolumePattern = regexp.MustCompile(`(?i)\.vol(?:\d+[+\-]\d+|[+\-]?\d+)\.par2$`)
 
 type nzbSegment struct {
 	messageID string

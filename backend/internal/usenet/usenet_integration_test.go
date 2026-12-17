@@ -1150,6 +1150,167 @@ func TestDownloadReportsZeroSpeedOnErrorChatter(t *testing.T) {
 	}
 }
 
+func TestDownloadTrips502AuthBackupAndFastFailsMissingPAR2Release(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	backup := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "real-secret", nil)
+	backup.authCode = 502
+	backup.authMessage = "bonus.example: Authentication Failed"
+
+	dataIDs := make([]string, 60)
+	for i := range dataIDs {
+		dataIDs[i] = fmt.Sprintf("prod-miss-%d@test", i+1)
+	}
+	nzb := buildNZB(
+		nzbSpec{subject: `[1/3] "movie.vol-01.par2" yEnc (1/1)`, ids: []string{"prod-vol1@test"}},
+		nzbSpec{subject: `[2/3] "movie.part01.rar" yEnc (1/60)`, ids: dataIDs},
+		nzbSpec{subject: `[3/3] "movie.vol-02.par2" yEnc (1/2)`, ids: []string{"prod-vol2a@test", "prod-vol2b@test"}},
+	)
+	badBackup := backupServer(backup)
+	badBackup.Password = "wrong-secret"
+	cfg := Config{Servers: []Server{testServer(primary, 1), badBackup}}
+
+	_, err := Download(context.Background(), nzb, t.TempDir(), cfg, nil)
+	if err == nil || !strings.Contains(err.Error(), "missing articles") {
+		t.Fatalf("missing PAR2 release with 502-auth backup error = %v, want missing articles abort", err)
+	}
+	if conns := backup.connections(); conns > 2 {
+		t.Fatalf("502-auth backup received %d connections, want immediate circuit-breaker trip", conns)
+	}
+	fetched := 0
+	for _, id := range dataIDs {
+		fetched += primary.fetchCount(id)
+	}
+	if fetched >= 35 {
+		t.Fatalf("primary fetched %d of %d missing data segments, want early probe abort", fetched, len(dataIDs))
+	}
+	if primary.fetchCount("prod-vol2a@test") != 0 || primary.fetchCount("prod-vol2b@test") != 0 {
+		t.Fatal("deferred .vol-02.par2 was fetched for a completely missing release")
+	}
+}
+
+func TestDownloadAbortsWhenDamageExceedsPAR2Budget(t *testing.T) {
+	par2Bin, err := exec.LookPath("par2")
+	if err != nil {
+		t.Skip("par2 not installed")
+	}
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	const sliceSize = 16384
+	workDir := t.TempDir()
+	fileNames := []string{"part01.rar", "part02.rar", "part03.rar", "part04.rar", "part05.rar", "part06.rar"}
+	fileData := make([][]byte, len(fileNames))
+	for i, name := range fileNames {
+		fileData[i] = pattern(sliceSize)
+		if err := os.WriteFile(filepath.Join(workDir, name), fileData[i], 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := append([]string{"create", "-q", fmt.Sprintf("-s%d", sliceSize), "-c2", "-n1", "movie.par2"}, fileNames...)
+	cmd := exec.Command(par2Bin, args...)
+	cmd.Dir = workDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("par2 create: %v (%s)", err, out)
+	}
+
+	articles := map[string][]byte{}
+	var specs []nzbSpec
+	// Keep part01 and part06 present; drop part02..part05 (4 damaged blocks > 2 recovery blocks).
+	for i, name := range fileNames {
+		id := fmt.Sprintf("budget-data-%d@test", i+1)
+		if i == 0 || i == 5 {
+			articles[id] = yencPart(t, name, fileData[i], 1, 1, 0, int64(len(fileData[i])))
+		}
+		specs = append(specs, nzbSpec{subject: fmt.Sprintf(`[1/1] "%s" yEnc (1/1)`, name), ids: []string{id}})
+	}
+	var volID string
+	entries, err := os.ReadDir(workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nzb bytes.Buffer
+	nzb.WriteString(xml.Header)
+	nzb.WriteString(`<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">`)
+	for _, spec := range specs {
+		fmt.Fprintf(&nzb, `<file poster="t" date="1" subject="%s"><groups><group>alt.test</group></groups><segments>`, escaped(spec.subject))
+		for j, id := range spec.ids {
+			fmt.Fprintf(&nzb, `<segment bytes="%d" number="%d">%s</segment>`, sliceSize+512, j+1, escaped(id))
+		}
+		nzb.WriteString(`</segments></file>`)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".par2") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(workDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc := yencPart(t, name, raw, 1, 1, 0, int64(len(raw)))
+		id := "budget-" + name + "@test"
+		articles[id] = enc
+		if isPAR2Volume(name) {
+			volID = id
+		}
+		fmt.Fprintf(&nzb, `<file poster="t" date="1" subject="[1/1] &quot;%s&quot; yEnc"><groups><group>alt.test</group></groups><segments><segment bytes="%d" number="1">%s</segment></segments></file>`, escaped(name), len(enc), escaped(id))
+	}
+	nzb.WriteString(`</nzb>`)
+
+	server := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	_, err = Download(context.Background(), nzb.Bytes(), t.TempDir(), testConfig(server, 1), nil)
+	if err == nil || !strings.Contains(err.Error(), "damaged blocks exceed") {
+		t.Fatalf("unrepairable PAR2 download error = %v, want PAR2 budget abort", err)
+	}
+	if volID != "" && server.fetchCount(volID) != 0 {
+		t.Fatal("deferred PAR2 recovery volume was fetched even though damage already exceeded budget")
+	}
+	if server.fetchCount("budget-data-6@test") != 0 {
+		t.Fatal("download kept fetching later files after damage exceeded PAR2 budget")
+	}
+
+	// Missing optional sidecars outside the PAR2 recovery set must not trigger a budget abort.
+	sidecarArticles := map[string][]byte{}
+	var sidecarNZB bytes.Buffer
+	sidecarNZB.WriteString(xml.Header)
+	sidecarNZB.WriteString(`<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">`)
+	// 3 separate missing sidecars (> 2 recovery blocks), none listed in movie.par2.
+	for j := 1; j <= 3; j++ {
+		fmt.Fprintf(&sidecarNZB, `<file poster="t" date="1" subject="[1/1] &quot;release-%d.nfo&quot; yEnc"><groups><group>alt.test</group></groups><segments><segment bytes="%d" number="1">sidecar-miss-%d@test</segment></segments></file>`, j, sliceSize+512, j)
+	}
+	for i, name := range fileNames {
+		id := fmt.Sprintf("sidecar-data-%d@test", i+1)
+		sidecarArticles[id] = yencPart(t, name, fileData[i], 1, 1, 0, int64(len(fileData[i])))
+		fmt.Fprintf(&sidecarNZB, `<file poster="t" date="1" subject="[1/1] &quot;%s&quot; yEnc"><groups><group>alt.test</group></groups><segments><segment bytes="%d" number="1">%s</segment></segments></file>`, escaped(name), sliceSize+512, escaped(id))
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".par2") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(workDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc := yencPart(t, name, raw, 1, 1, 0, int64(len(raw)))
+		id := "sidecar-" + name + "@test"
+		sidecarArticles[id] = enc
+		fmt.Fprintf(&sidecarNZB, `<file poster="t" date="1" subject="[1/1] &quot;%s&quot; yEnc"><groups><group>alt.test</group></groups><segments><segment bytes="%d" number="1">%s</segment></segments></file>`, escaped(name), len(enc), escaped(id))
+	}
+	sidecarNZB.WriteString(`</nzb>`)
+	sidecarServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", sidecarArticles)
+	res, err := Download(context.Background(), sidecarNZB.Bytes(), t.TempDir(), testConfig(sidecarServer, 1), nil)
+	if err != nil {
+		t.Fatalf("missing unprotected sidecar caused abort: %v", err)
+	}
+	if len(res.Files) < len(fileNames) {
+		t.Fatalf("downloaded %d files, want at least %d protected files", len(res.Files), len(fileNames))
+	}
+}
+
 func testConfig(server *fakeNNTP, connections int) Config {
 	return Config{Servers: []Server{testServer(server, connections)}}
 }
@@ -1232,7 +1393,8 @@ type fakeNNTP struct {
 	delay time.Duration
 	// last holds this article until every other one has been flushed, so it provably arrives last.
 	last        string
-	authMessage  string
+	authCode    int
+	authMessage string
 	bodyError    string
 	bodyErrorFor map[string]string
 	mu          sync.Mutex
@@ -1356,7 +1518,11 @@ func (s *fakeNNTP) serve(conn net.Conn) {
 				authed = true
 				send("281 authentication accepted\r\n")
 			} else {
-				send("481 %s\r\n", s.authMessage)
+				code := s.authCode
+				if code == 0 {
+					code = 481
+				}
+				send("%d %s\r\n", code, s.authMessage)
 			}
 		case !authed:
 			send("480 authentication required\r\n")

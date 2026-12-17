@@ -31,6 +31,8 @@ const (
 	providerStallTimeout     = 25 * time.Second
 	testTimeout              = 30 * time.Second
 	fastFailMissingThreshold = 20
+	probeMinSegments         = 40
+	probeSampleSize          = 24
 	MaxConnections           = 100
 )
 
@@ -162,23 +164,38 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		verifyVol = smallestVol
 	}
 	cached := loadCachedSegments(partsDir, wanted)
+	hasExistingPAR2 := dirHasPAR2(dir)
 	states := make([]*fileState, len(files))
 	var (
-		mainTasks        []segmentTask
+		par2MainTasks    []segmentTask
+		dataTasks        []segmentTask
+		par2MainFiles    []int
 		par2Files        []int
-		totalNZBSegments int
-		allNamed         = true
+		totalNZBSegments    int
+		totalPAR2Bytes      int64
+		totalDataBytes      int64
+		dataCompleted       int
+		allNamed            = true
+		par2SizesUnreliable bool
 	)
 	enqueueFile := func(i int, par2Vol bool) []segmentTask {
 		var out []segmentTask
-		for _, s := range files[i].segments {
+		for segIdx, s := range files[i].segments {
 			state.totalBytes += s.bytes
 			state.totalSegments++
-			task := segmentTask{file: i, messageID: s.messageID, number: s.number, bytes: s.bytes, par2Volume: par2Vol}
+			task := segmentTask{file: i, segIndex: segIdx, messageID: s.messageID, number: s.number, bytes: s.bytes, par2Volume: par2Vol}
 			// Verified parts from an earlier run count before the first report, so a resumed job never shows 0%.
 			if part, ok := cached[s.messageID]; ok && task.matches(part) && states[i].accept(part) == nil {
+				if files[i].par2 && (s.bytes <= 0 || part.PartSize > s.bytes) {
+					par2SizesUnreliable = true
+				}
+				states[i].completed++
+				states[i].settle(segIdx, part.PartBegin)
 				state.completed++
 				state.downloaded += part.PartSize
+				if !files[i].par2 {
+					dataCompleted++
+				}
 				continue
 			}
 			out = append(out, task)
@@ -186,19 +203,41 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		return out
 	}
 	for i := range files {
-		states[i] = &fileState{index: i, nzb: &files[i]}
+		states[i] = newFileState(i, &files[i])
 		if files[i].name == "" {
 			allNamed = false
 		}
 		totalNZBSegments += len(files[i].segments)
+		var fileBytes int64
+		for _, s := range files[i].segments {
+			if files[i].par2 {
+				if s.bytes <= 0 {
+					par2SizesUnreliable = true
+				} else if part, ok := cached[s.messageID]; ok && part.PartSize > s.bytes {
+					par2SizesUnreliable = true
+				}
+			}
+			fileBytes += s.bytes
+		}
+		if files[i].par2 {
+			totalPAR2Bytes += fileBytes
+		} else {
+			totalDataBytes += fileBytes
+		}
 		if files[i].par2Volume && !cfg.IncludePAR2 && hasDataFiles && i != verifyVol {
 			par2Files = append(par2Files, i)
 			continue
 		}
-		mainTasks = append(mainTasks, enqueueFile(i, files[i].par2Volume)...)
+		tasks := enqueueFile(i, files[i].par2Volume)
+		if files[i].par2 {
+			par2MainFiles = append(par2MainFiles, i)
+			par2MainTasks = append(par2MainTasks, tasks...)
+		} else {
+			dataTasks = append(dataTasks, tasks...)
+		}
 	}
 	// Only releases provably lacking any .par2 file in the NZB or existing input dir can abort early on missing articles.
-	fastFailNoPAR2 := allNamed && !hasPAR2Index && smallestVol < 0 && !dirHasPAR2(dir) && totalNZBSegments > fastFailMissingThreshold
+	fastFailNoPAR2 := allNamed && !hasPAR2Index && smallestVol < 0 && !hasExistingPAR2 && totalNZBSegments > fastFailMissingThreshold
 	startedAt := time.Now()
 	logger.Info("usenet download started",
 		"files", len(files),
@@ -229,20 +268,108 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		damagedErr      error
 		fatal           error
 		missingArticles int
+		dataMissing     int
+		par2MainDone    int
+		par2MainMissing int
 		hardFailures    int
 		notFoundCount   int
 		crcErrors       int
 		badArticleCount int
+		noPAR2Available bool
+		budget          par2Budget
+		totalDamaged    int64
 	)
-	recordMissing := func(st *fileState) {
+	for _, i := range par2MainFiles {
+		par2MainDone += states[i].completed
+	}
+	updateDamage := func(st *fileState) {
+		if !budget.valid || st.nzb.par2 || !st.par2Protected {
+			return
+		}
+		next := st.damagedSlices(budget.sliceSize)
+		if next == st.damaged {
+			return
+		}
+		totalDamaged += next - st.damaged
+		st.damaged = next
+		if hardErr == nil && !hasExistingPAR2 && totalDamaged > budget.maxRecoveryBlocks {
+			fatal = fmt.Errorf("too many missing articles (%d damaged blocks exceed %d available PAR2 repair blocks)", totalDamaged, budget.maxRecoveryBlocks)
+			logger.Warn("usenet fast-fail triggered: damage exceeds PAR2 recovery budget",
+				"damaged_blocks", totalDamaged, "max_recovery_blocks", budget.maxRecoveryBlocks, "missing", state.missing)
+			jobCancel()
+		}
+	}
+	loadPAR2Budget := func() {
+		if hasExistingPAR2 || budget.valid || par2SizesUnreliable || totalPAR2Bytes <= 0 {
+			return
+		}
+		var (
+			setID     [16]byte
+			hasSet    bool
+			sliceSize int64
+			sizes     map[string]int64
+		)
+		for _, i := range par2MainFiles {
+			meta := inspectPAR2(partsDir, states[i])
+			if meta.multiple {
+				return
+			}
+			if meta.hasSet {
+				if !hasSet {
+					setID, hasSet = meta.setID, true
+				} else if meta.setID != setID {
+					return
+				}
+			}
+			if meta.sliceSize > 0 && (sliceSize == 0 || meta.sliceSize < sliceSize) {
+				sliceSize = meta.sliceSize
+			}
+			if len(meta.fileSizes) > 0 {
+				if sizes == nil {
+					sizes = meta.fileSizes
+				} else {
+					for k, v := range meta.fileSizes {
+						sizes[k] = v
+					}
+				}
+			}
+		}
+		if sliceSize <= 0 || len(sizes) == 0 {
+			return
+		}
+		budget = par2Budget{
+			sliceSize:         sliceSize,
+			maxRecoveryBlocks: totalPAR2Bytes / (sliceSize + par2RecoveryHeader),
+			valid:             true,
+		}
+		for _, st := range states {
+			if st.nzb.par2 {
+				continue
+			}
+			if size, ok := sizes[strings.ToLower(st.nzb.name)]; ok && size > 0 {
+				st.par2Protected = true
+				st.knownSize = size
+				updateDamage(st)
+			}
+		}
+	}
+	recordMissing := func(st *fileState, segIndex int) {
 		st.missing++
+		st.settle(segIndex, -1)
 		state.missing++
 		missingArticles++
-		if fastFailNoPAR2 && hardErr == nil && missingArticles >= fastFailMissingThreshold {
+		if st.nzb.par2 {
+			par2MainMissing++
+		} else {
+			dataMissing++
+		}
+		if (fastFailNoPAR2 || noPAR2Available) && hardErr == nil && missingArticles >= fastFailMissingThreshold {
 			fatal = errors.New("too many missing articles on the configured Usenet servers")
 			logger.Warn("usenet fast-fail triggered on release without PAR2",
 				"missing", missingArticles, "threshold", fastFailMissingThreshold, "total_segments", totalNZBSegments)
 			jobCancel()
+		} else {
+			updateDamage(st)
 		}
 		emit(onProgress, state.snapshot())
 	}
@@ -322,6 +449,7 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 						logger.Debug("usenet hard segment error", "file", st.nzb.name, "part", res.task.number, "message_id", res.task.messageID, "error", res.err)
 					}
 					st.missing++
+					st.settle(res.task.segIndex, -1)
 					state.missing++
 					emit(onProgress, state.snapshot())
 					continue
@@ -338,7 +466,7 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 				if damagedErr == nil {
 					damagedErr = res.err
 				}
-				recordMissing(st)
+				recordMissing(st, res.task.segIndex)
 				continue
 			}
 			if err := st.accept(res.seg); err != nil {
@@ -347,19 +475,63 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 				if damagedErr == nil {
 					damagedErr = err
 				}
-				recordMissing(st)
+				recordMissing(st, res.task.segIndex)
 				continue
 			}
+			// If a PAR2 segment exceeds its declared NZB bytes, NZB sizes cannot safely cap recovery blocks.
+			if st.nzb.par2 && (res.task.bytes <= 0 || res.seg.PartSize > res.task.bytes) {
+				par2SizesUnreliable = true
+				budget.valid = false
+			}
+			st.completed++
+			st.settle(res.task.segIndex, res.seg.PartBegin)
 			state.completed++
 			state.downloaded += res.seg.PartSize
+			if st.nzb.par2 {
+				par2MainDone++
+			} else {
+				dataCompleted++
+				updateDamage(st)
+			}
 			emit(onProgress, state.snapshot())
 		}
 	}
 
-	runBatch(mainTasks)
+	// Probe PAR2 index and evenly spaced data segments on large releases so dead NZBs fail in seconds with zero wasted work on healthy ones.
+	if len(dataTasks) > probeMinSegments {
+		var probeData []segmentTask
+		probeData, dataTasks = splitProbeTasks(dataTasks, probeSampleSize)
+		runBatch(append(par2MainTasks, probeData...))
+		if jobCtx.Err() == nil && fatal == nil {
+			if hardErr == nil && dataCompleted == 0 && dataMissing >= fastFailMissingThreshold {
+				fatal = errors.New("too many missing articles: release is unavailable on the configured Usenet servers")
+				logger.Warn("usenet fast-fail triggered on availability probe",
+					"sampled_missing", dataMissing, "total_segments", totalNZBSegments)
+				jobCancel()
+			} else {
+				loadPAR2Budget()
+			}
+		}
+	} else {
+		runBatch(par2MainTasks)
+		if jobCtx.Err() == nil && fatal == nil {
+			loadPAR2Budget()
+		}
+	}
+	// If every PAR2 file in the NZB was in the main batch and none succeeded, no PAR2 recovery exists on the servers.
+	if jobCtx.Err() == nil && fatal == nil && hardErr == nil && !hasExistingPAR2 && len(par2Files) == 0 && len(par2MainFiles) > 0 && par2MainDone == 0 && par2MainMissing > 0 {
+		noPAR2Available = true
+		if missingArticles >= fastFailMissingThreshold {
+			fatal = errors.New("too many missing articles on the configured Usenet servers")
+			logger.Warn("usenet fast-fail triggered: PAR2 files are also missing",
+				"missing", missingArticles, "total_segments", totalNZBSegments)
+			jobCancel()
+		}
+	}
+	runBatch(dataTasks)
 	deferredPAR2 := len(par2Files) > 0
-	// Skip deferred PAR2 recovery volumes on healthy releases; fetch them whenever any segment failed.
-	if ctx.Err() == nil && fatal == nil && state.missing > 0 && len(par2Files) > 0 {
+	// Skip deferred PAR2 recovery volumes on healthy releases or when no data was downloaded at all.
+	if ctx.Err() == nil && fatal == nil && state.missing > 0 && len(par2Files) > 0 && (dataCompleted > 0 || totalPAR2Bytes >= totalDataBytes) {
 		var par2Tasks []segmentTask
 		for _, i := range par2Files {
 			par2Tasks = append(par2Tasks, enqueueFile(i, true)...)
@@ -421,6 +593,29 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		logger.Info("usenet download finished", logAttrs...)
 	}
 	return result, nil
+}
+
+func splitProbeTasks(tasks []segmentTask, count int) (probe, rest []segmentTask) {
+	n := len(tasks)
+	if count <= 0 || count >= n {
+		return tasks, nil
+	}
+	picked := make([]bool, n)
+	probe = make([]segmentTask, 0, count)
+	for i := range count {
+		idx := i * (n - 1) / (count - 1)
+		if !picked[idx] {
+			picked[idx] = true
+			probe = append(probe, tasks[idx])
+		}
+	}
+	rest = make([]segmentTask, 0, n-len(probe))
+	for i, task := range tasks {
+		if !picked[i] {
+			rest = append(rest, task)
+		}
+	}
+	return probe, rest
 }
 
 func dirHasPAR2(dir string) bool {

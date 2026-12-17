@@ -193,6 +193,8 @@ export const api = {
     request<Job>(`/downloads/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   cancelDownload: (id: string) =>
     request<Job>(`/downloads/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  rejectDownload: (id: string) =>
+    request<Job>(`/downloads/${encodeURIComponent(id)}/reject`, { method: 'POST' }),
   getDownloadPolicy: (signal?: AbortSignal) =>
     request<DownloadPolicySnapshot>('/downloads/policy', { signal }),
   saveDownloadPolicy: (config: DownloadPolicyConfig) =>

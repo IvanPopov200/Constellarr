@@ -140,7 +140,7 @@ func (m *Manager) endJob(control *jobControl) {
 // settleStop decides a job's state after its worker stopped without failing.
 func (m *Manager) settleStop(ctx context.Context, q querier, id string, control *jobControl) error {
 	switch control.intentValue() {
-	case statusPaused, statusCancelled:
+	case statusPaused, statusCancelled, statusFailed:
 		return nil
 	}
 	// A policy hold keeps the job queued with its progress intact.
@@ -295,4 +295,36 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 	}
 	control.stop()
 	return cancelled, nil
+}
+
+// Reject stops a download and marks it failed so library automation blocklists the release and falls back when automatic downloads are enabled.
+func (m *Manager) Reject(ctx context.Context, id string) (Job, error) {
+	job, err := m.Get(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	if job.Protocol == "torrent" {
+		source, ok := m.torrentSource().(torrentRejecter)
+		if !ok {
+			return Job{}, ErrNotConfigured
+		}
+		live, err := source.Reject(ctx, id)
+		if err != nil {
+			return Job{}, err
+		}
+		saved, err := m.saveTorrent(ctx, live, job.ReleaseID)
+		if err == nil {
+			m.NotifyFinished()
+		}
+		return saved, err
+	}
+	control := m.noteIntent(id, statusFailed)
+	rejected, err := m.rejectJob(ctx, m.pool, id)
+	if err != nil {
+		m.clearIntent(control)
+		return Job{}, err
+	}
+	control.stop()
+	m.NotifyFinished()
+	return rejected, nil
 }

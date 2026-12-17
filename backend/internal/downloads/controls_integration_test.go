@@ -6,7 +6,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,12 +119,14 @@ func TestManagerPerJobControls(t *testing.T) {
 		"pause completed":  {completed.ID, func() (downloads.Job, error) { return manager.Pause(ctx, completed.ID) }, downloads.ErrConflict},
 		"resume completed": {completed.ID, func() (downloads.Job, error) { return manager.Resume(ctx, completed.ID) }, downloads.ErrConflict},
 		"cancel completed": {completed.ID, func() (downloads.Job, error) { return manager.Cancel(ctx, completed.ID) }, downloads.ErrConflict},
+		"reject completed": {completed.ID, func() (downloads.Job, error) { return manager.Reject(ctx, completed.ID) }, downloads.ErrConflict},
 		"retry completed":  {completed.ID, func() (downloads.Job, error) { return manager.Retry(ctx, completed.ID) }, downloads.ErrConflict},
 		"pause failed":     {failed.ID, func() (downloads.Job, error) { return manager.Pause(ctx, failed.ID) }, downloads.ErrConflict},
 		"resume failed":    {failed.ID, func() (downloads.Job, error) { return manager.Resume(ctx, failed.ID) }, downloads.ErrConflict},
 		"pause missing":    {"missing-job", func() (downloads.Job, error) { return manager.Pause(ctx, "missing-job") }, downloads.ErrNotFound},
 		"resume missing":   {"missing-job", func() (downloads.Job, error) { return manager.Resume(ctx, "missing-job") }, downloads.ErrNotFound},
 		"cancel missing":   {"missing-job", func() (downloads.Job, error) { return manager.Cancel(ctx, "missing-job") }, downloads.ErrNotFound},
+		"reject missing":   {"missing-job", func() (downloads.Job, error) { return manager.Reject(ctx, "missing-job") }, downloads.ErrNotFound},
 		"retry missing":    {"missing-job", func() (downloads.Job, error) { return manager.Retry(ctx, "missing-job") }, downloads.ErrNotFound},
 	} {
 		if _, err := tc.call(); !errors.Is(err, tc.want) {
@@ -132,6 +136,15 @@ func TestManagerPerJobControls(t *testing.T) {
 	retriedFailure, err := manager.Retry(ctx, failed.ID)
 	if err != nil || retriedFailure.Status != "queued" || retriedFailure.Error != "" {
 		t.Fatalf("Retry of a failed job = %+v, %v", retriedFailure, err)
+	}
+	var notified atomic.Int32
+	manager.OnFinished(func() { notified.Add(1) })
+	rejected, err := manager.Reject(ctx, retriedFailure.ID)
+	if err != nil || rejected.Status != "failed" || !strings.Contains(rejected.Error, "rejected") {
+		t.Fatalf("Reject of a queued job = %+v, %v", rejected, err)
+	}
+	if notified.Load() != 1 {
+		t.Fatalf("Reject triggered %d OnFinished callbacks, want 1", notified.Load())
 	}
 }
 

@@ -256,9 +256,9 @@ func (s *Service) setStatusWhen(ctx context.Context, q querier, id, status, mess
 	return nil
 }
 
-// setQueuedState requeues a held job unless a manual pause or cancel won the race.
+// setQueuedState requeues a held job unless a manual pause, cancel, or failure won the race.
 func (s *Service) setQueuedState(ctx context.Context, q querier, id, reason string) error {
-	return s.setStatusWhen(ctx, q, id, statusQueued, reason, statusPaused, statusCancelled)
+	return s.setStatusWhen(ctx, q, id, statusQueued, reason, statusPaused, statusCancelled, statusFailed)
 }
 
 // queueUnlessCancelled requeues a job and reports a conflict when a cancel won the race.
@@ -288,7 +288,7 @@ func (s *Service) setQueuedReason(ctx context.Context, q querier, id, reason str
 func (s *Service) markSeeding(ctx context.Context, q querier, id string, started time.Time, uploaded int64, bits []byte) error {
 	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = ?2, error = '', seeding_started_at = ?3,
 		bytes_done = bytes_total, pieces_done = pieces_total, uploaded = ?5, piece_bits = ?6,
-		updated_at = `+db.Now+` WHERE id = ?1 AND status <> ?4`, id, statusSeeding, started, statusCancelled, uploaded, bits)
+		updated_at = `+db.Now+` WHERE id = ?1 AND status NOT IN (?4, ?7)`, id, statusSeeding, started, statusCancelled, uploaded, bits, statusFailed)
 	if err != nil {
 		return storeError("start seeding", err)
 	}
@@ -299,8 +299,8 @@ func (s *Service) markSeeding(ctx context.Context, q querier, id string, started
 func (s *Service) markCompleted(ctx context.Context, q querier, id string, seedingSeconds, uploaded int64, bits []byte) error {
 	_, err := q.Exec(ctx, `UPDATE torrent_jobs SET status = ?2, error = '', seeding_started_at = NULL,
 		seeding_seconds = ?3, bytes_done = bytes_total, pieces_done = pieces_total, uploaded = ?5, piece_bits = ?6,
-		completed_at = `+db.Now+`, updated_at = `+db.Now+` WHERE id = ?1 AND status <> ?4`,
-		id, statusCompleted, seedingSeconds, statusCancelled, uploaded, bits)
+		completed_at = `+db.Now+`, updated_at = `+db.Now+` WHERE id = ?1 AND status NOT IN (?4, ?7)`,
+		id, statusCompleted, seedingSeconds, statusCancelled, uploaded, bits, statusFailed)
 	if err != nil {
 		return storeError("complete job", err)
 	}

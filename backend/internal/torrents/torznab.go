@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/cardigann"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
@@ -645,6 +646,9 @@ func (s *Service) AddFromResult(ctx context.Context, sourceID, resultID, title s
 	} else if source.source.DefinitionID != "" {
 		body, magnet, err := s.resolveDefinitionDownload(ctx, source, entry.url)
 		if err != nil {
+			if errors.Is(err, cardigann.ErrReleaseUnavailable) {
+				return Job{}, releaseUnavailableError{err: err}
+			}
 			return Job{}, err
 		}
 		if magnet != "" {
@@ -655,6 +659,10 @@ func (s *Service) AddFromResult(ctx context.Context, sourceID, resultID, title s
 	} else {
 		body, err := s.fetch(ctx, source, entry.url)
 		if err != nil {
+			var status statusError
+			if errors.As(err, &status) && (status.code == http.StatusNotFound || status.code == http.StatusGone) {
+				return Job{}, releaseUnavailableError{err: err}
+			}
 			return Job{}, err
 		}
 		if len(body) <= maxMagnetBytes && strings.HasPrefix(strings.ToLower(strings.TrimSpace(string(body))), "magnet:") {
@@ -726,6 +734,12 @@ func (s *Service) fetch(ctx context.Context, source storedSource, rawURL string)
 	}
 	return body, nil
 }
+
+type releaseUnavailableError struct{ err error }
+
+func (e releaseUnavailableError) Error() string        { return e.err.Error() }
+func (e releaseUnavailableError) Unwrap() error        { return e.err }
+func (e releaseUnavailableError) Is(target error) bool { return target == ErrReleaseUnavailable }
 
 // statusError reports an unexpected HTTP status and the wait a rate-limited source asked for.
 type statusError struct {

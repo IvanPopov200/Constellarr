@@ -82,10 +82,17 @@ export function sentence(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+export function isMissingReleaseError(error: string) {
+  return /missing segment|missing articles|damaged blocks exceed|release is unavailable|release rejected/i.test(error)
+}
+
 // The par2 stage's errors end in "retry the download", which only fits next to a Retry button; say what went wrong instead.
 export function failureText(error: string) {
   if (/missing segment\(s\) and no PAR2/i.test(error)) return 'Some articles are missing and the release has no repair data.'
   if (/missing segment\(s\) and PAR2 recovery could not repair/i.test(error)) return 'Some articles are missing and repair could not rebuild them.'
+  if (/damaged blocks exceed/i.test(error)) return 'Too many articles are missing for PAR2 repair to rebuild this release.'
+  if (/too many missing articles|release is unavailable/i.test(error)) return 'This release is missing or incomplete on the configured Usenet servers.'
+  if (/release rejected by user/i.test(error)) return 'Release rejected and blocklisted.'
   return sentence(error.replace(/; retry the download$/i, ''))
 }
 

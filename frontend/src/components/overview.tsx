@@ -5,7 +5,7 @@ import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { RequestSearchDialog } from '@/components/request-search-dialog'
 import { Thumb } from '@/components/requests-shared'
-import { displayStatus, isExtracting, torrentError } from '@/components/torrents-shared'
+import { displayStatus, failureText, isExtracting, isMissingReleaseError, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
 import { EmptyState, ErrorNote, Skeleton, SkeletonRows } from '@/components/ui/feedback'
@@ -22,7 +22,7 @@ import { useEvents } from '@/lib/events'
 import { formatAge, formatBytes } from '@/lib/format'
 import { jellyfinRowCount, moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { itemLink, jobLinkHref } from '@/lib/navigation'
+import { itemLink, jobLinkHref, jobReleasesHref } from '@/lib/navigation'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
 import { usePolicy } from '@/lib/use-downloads'
@@ -233,7 +233,7 @@ function NeedsAttention({ items }: { items: Attention[] }) {
 function failureReason(error: string) {
   const missing = /(\d+) missing segment/.exec(error)
   if (missing) return `Missing ${plural(Number(missing[1]), 'segment')} · ${error.includes('no PAR2') ? 'no repair data' : 'repair failed'}`
-  return sentence(error) || 'The download failed.'
+  return error ? failureText(error) : 'The download failed.'
 }
 
 // One neutral placeholder shaped like Home until every list it depends on has answered, so the layout swaps once.
@@ -486,7 +486,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
     const match = matchRelease(job.title, movieList, seriesList)
     const title = [match.title, match.detail].filter(Boolean).join(' · ')
     // Missing articles without enough repair data fail the same way again, so the title's page offers another release.
-    const another = canLibrary && job.link && /missing segment/.test(job.error ?? '') ? jobLinkHref(job.link) : ''
+    const another = canLibrary && job.link && isMissingReleaseError(job.error ?? '') ? jobReleasesHref(job.link) : ''
     const trailing = !can('downloads.write') ? undefined : another ? (
       <Button asChild size="sm" variant="outline">
         <a href={another} aria-label={`Choose release for ${title}`}>Choose release</a>

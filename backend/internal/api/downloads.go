@@ -75,6 +75,10 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		job, err := m.Cancel(r.Context(), r.PathValue("id"))
 		respond(w, http.StatusOK, job, err)
 	})
+	mux.HandleFunc("POST /api/v1/downloads/{id}/reject", func(w http.ResponseWriter, r *http.Request) {
+		job, err := m.Reject(r.Context(), r.PathValue("id"))
+		respond(w, http.StatusOK, job, err)
+	})
 	mux.HandleFunc("GET /api/v1/downloads/policy", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, m.PolicySnapshot())
 	})

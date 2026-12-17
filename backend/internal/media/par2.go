@@ -34,7 +34,7 @@ var (
 	// ErrPAR2Unreadable reports that the PAR2 files on disk have no usable verification metadata.
 	ErrPAR2Unreadable = errors.New("PAR2 recovery data is unreadable")
 	errPAR2Names      = errors.New("PAR2 recovery data contains unusable file names; refusing to repair")
-	par2VolumeName    = regexp.MustCompile(`(?i)\.vol[0-9]+[+\-][0-9]+\.par2$`)
+	par2VolumeName    = regexp.MustCompile(`(?i)\.vol(?:[0-9]+[+\-][0-9]+|[+\-]?[0-9]+)\.par2$`)
 )
 
 func verifyAndRepair(ctx context.Context, dir string, missingSegments int, setStage func(string)) error {

@@ -148,14 +148,24 @@ func (s *Service) AutoSearch(ctx context.Context, id string) (AutoSearchResult, 
 	if err != nil {
 		return AutoSearchResult{}, err
 	}
+	var grabErr error
 	for _, release := range releases {
-		if release.Decision.Allowed {
-			job, err := s.grab(work, id, release.ID, false, false, &release.Release)
-			if err != nil {
-				return AutoSearchResult{}, err
-			}
+		if !release.Decision.Allowed {
+			continue
+		}
+		job, err := s.grab(work, id, release.ID, false, false, &release.Release)
+		if err == nil {
 			return AutoSearchResult{Grabbed: 1, Jobs: []downloads.Job{job}, Considered: len(releases)}, nil
 		}
+		if !downloads.ReleaseUnavailable(err) || work.Err() != nil {
+			return AutoSearchResult{}, err
+		}
+		// Only release-specific grab failures are blocklisted so rate limits or outages never burn candidates.
+		grabErr = err
+		_ = s.Store.Block(work, id, release.ID)
+	}
+	if grabErr != nil {
+		return AutoSearchResult{}, grabErr
 	}
 	// Another request may have queued a download while this one searched; its releases then read as already downloading.
 	if err := busy(); err != nil {
@@ -206,7 +216,7 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 			old[acquisition.JobID] = acquisition.Status
 		}
 		for _, acquisition := range after {
-			if acquisition.Status == "failed" && old[acquisition.JobID] != "failed" {
+			if acquisition.Status == "failed" && old[acquisition.JobID] != "failed" && downloads.ShouldFallback(acquisition.Error) {
 				if _, err := s.Store.pool.Exec(ctx, `UPDATE movies SET data = json_set(data, '$.lastSearchAt', json('null')) WHERE id = ?1`, acquisition.MovieID); err != nil {
 					return result, errors.New("movie retry scheduling failed")
 				}
@@ -276,6 +286,8 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 					}
 					return releases[i].Decision.Score > releases[j].Decision.Score
 				})
+				var grabErr error
+				queued := false
 				for _, release := range releases {
 					blocked, err := s.Store.Blocked(ctx, movie.ID, release.ID)
 					if err != nil {
@@ -286,13 +298,20 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 					}
 					if _, err := s.Grab(ctx, movie.ID, release.ID, false); err == nil {
 						result.Queued++
+						queued = true
 						break
+					} else if downloads.ReleaseUnavailable(err) {
+						grabErr = err
+						_ = s.Store.Block(ctx, movie.ID, release.ID)
 					} else if errors.Is(err, ErrConflict) {
 						break
 					} else {
-						backgroundErrors = append(backgroundErrors, err)
+						grabErr = err
 						break
 					}
+				}
+				if !queued && grabErr != nil {
+					backgroundErrors = append(backgroundErrors, grabErr)
 				}
 			}
 		}
@@ -322,16 +341,28 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 			backgroundErrors = append(backgroundErrors, err)
 			continue
 		}
+		var grabErr error
+		queued := false
 		for _, release := range releases {
 			if !release.Decision.Allowed {
 				continue
 			}
 			if _, err := s.grab(ctx, movie.ID, release.ID, false, false, nil); err == nil {
 				result.Queued++
-			} else if !errors.Is(err, ErrConflict) {
-				backgroundErrors = append(backgroundErrors, err)
+				queued = true
+				break
+			} else if downloads.ReleaseUnavailable(err) {
+				grabErr = err
+				_ = s.Store.Block(ctx, movie.ID, release.ID)
+			} else if errors.Is(err, ErrConflict) {
+				break
+			} else {
+				grabErr = err
+				break
 			}
-			break
+		}
+		if !queued && grabErr != nil {
+			backgroundErrors = append(backgroundErrors, grabErr)
 		}
 	}
 	// While OMDb's daily limit is reached, scheduled refreshes skip OMDb but still refresh TMDB release dates when configured.
@@ -383,7 +414,7 @@ func (s *Service) recordTask(ctx context.Context, name string) error {
 }
 
 func automaticCandidate(movie Movie, cfg Config) bool {
-	if !movie.Monitored || !movie.AutoDownload || movie.Status == "downloading" || movie.Status == "paused" || movie.Status == "cancelled" || movie.Status == "importing" || movie.Status == "available" || movie.Status == "import-failed" || (!cfg.RetryFailed && movie.Error != "") {
+	if !movie.Monitored || !movie.AutoDownload || movie.Status == "downloading" || movie.Status == "paused" || movie.Status == "cancelled" || movie.Status == "importing" || movie.Status == "available" || movie.Status == "import-failed" || (movie.Error != "" && (!cfg.RetryFailed || !downloads.ShouldFallback(movie.Error))) {
 		return false
 	}
 	return availabilityReached(movie, cfg)

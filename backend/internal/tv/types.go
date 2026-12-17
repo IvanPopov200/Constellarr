@@ -17,7 +17,8 @@ import (
 var (
 	ErrNotFound = errors.New("TV record not found")
 	ErrInvalid  = errors.New("invalid TV request")
-	ErrConflict = errors.New("TV operation conflicts with current state")
+	ErrConflict       = errors.New("TV operation conflicts with current state")
+	errFailedProvider = errors.New("the download failed before; retry it with override")
 )
 
 type Config struct {

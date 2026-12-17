@@ -8,11 +8,12 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("torrents: not found")
-	ErrConflict      = errors.New("torrents: conflict")
-	ErrInvalid       = errors.New("torrents: invalid input")
-	ErrNotConfigured = errors.New("torrents: source is not configured")
-	ErrSchema        = errors.New("torrents: database schema is missing; start the downloads service first")
+	ErrNotFound           = errors.New("torrents: not found")
+	ErrConflict           = errors.New("torrents: conflict")
+	ErrInvalid            = errors.New("torrents: invalid input")
+	ErrNotConfigured      = errors.New("torrents: source is not configured")
+	ErrReleaseUnavailable = errors.New("torrents: release unavailable")
+	ErrSchema             = errors.New("torrents: database schema is missing; start the downloads service first")
 )
 
 // invalidError reports a user-fixable problem and maps to HTTP 400.

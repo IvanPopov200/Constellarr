@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { FileDownIcon, PauseIcon, PlayIcon, RotateCwIcon, SearchIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { toast } from '@/components/ui/toast'
@@ -13,7 +14,7 @@ import { api, downloadPage, errorMessage, isActiveJob, type Job, type JobLink, t
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
-import { jobLinkHref } from '@/lib/navigation'
+import { jobLinkHref, jobReleasesHref } from '@/lib/navigation'
 import { holdFocus, usePolicy, useRowAction } from '@/lib/use-downloads'
 
 const stages: Record<JobStatus, { label: string; tone: Tone }> = {
@@ -53,8 +54,9 @@ function linkLabel(link: JobLink) {
   return `${link.title} · ${code}`
 }
 
-function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel'> }) {
+function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel' | 'onReject'> }) {
   const [pending, run] = useRowAction(job.id)
+  const [blocklist, setBlocklist] = useState(false)
   const active = isActiveJob(job)
   const working = processing.includes(job.status)
   const percent = jobPercent(job)
@@ -126,21 +128,36 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
             )}
             {active && actions.onCancel && (
               <ConfirmDialog
-                trigger={<RowAction label="Cancel download" icon={XIcon} tone="destructive" disabled={pending !== null} />}
+                trigger={<RowAction label="Cancel download" icon={XIcon} tone="destructive" disabled={pending !== null} onClick={() => setBlocklist(false)} />}
                 title="Cancel this download?"
-                description="What has downloaded so far is kept, so a retry picks up where it stopped."
-                confirmLabel="Cancel download"
+                description={
+                  <>
+                    What has downloaded so far is kept, so a retry picks up where it stopped.
+                    {link && actions.onReject && (
+                      <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-foreground">
+                        <CheckboxInput checked={blocklist} onChange={(event) => setBlocklist(event.target.checked)} />
+                        Blocklist this release (automatic downloads will try another)
+                      </label>
+                    )}
+                  </>
+                }
+                confirmLabel={blocklist ? 'Cancel and blocklist' : 'Cancel download'}
                 onConfirm={async () => {
                   const restore = holdFocus(job.id)
-                  await actions.onCancel!(job)
-                  toast('Download cancelled')
+                  if (blocklist && actions.onReject) {
+                    await actions.onReject(job)
+                    toast('Release rejected and blocklisted')
+                  } else {
+                    await actions.onCancel!(job)
+                    toast('Download cancelled')
+                  }
                   restore()
                 }}
               />
             )}
             {failed && link && (
               <Button asChild size="icon-sm" variant="ghost" className="pointer-coarse:size-11">
-                <a href={jobLinkHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`} title="Choose another release">
+                <a href={jobReleasesHref(link)} aria-label={`Choose another release for ${linkLabel(link)}`} title="Choose another release">
                   <SearchIcon aria-hidden="true" />
                 </a>
               </Button>
@@ -198,6 +215,7 @@ type Props = {
   onPause?: (job: Job) => Promise<void>
   onResume?: (job: Job) => Promise<void>
   onCancel?: (job: Job) => Promise<void>
+  onReject?: (job: Job) => Promise<void>
   onRefresh: () => void
   limit?: number
   emptyAction?: { label: string; href: string }
@@ -206,7 +224,7 @@ type Props = {
   description?: string
 }
 
-export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCancel, onRefresh, limit, emptyAction }: Props) {
+export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCancel, onReject, onRefresh, limit, emptyAction }: Props) {
   const [historyShown, setHistoryShown] = useState(historyPage)
   // Finished jobs past the first page, fetched on request; null until a fetch says whether more exist.
   const [older, setOlder] = useState<Job[]>([])
@@ -223,7 +241,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const canWrite = can(accessPermissions.downloadsWrite)
   const effective = usePolicy().snapshot?.effective
   const held = !effective?.paused ? '' : effective.held ? 'waiting for disk space' : 'downloads are paused'
-  const actions = { onRetry, onPause, onResume, onCancel }
+  const actions = { onRetry, onPause, onResume, onCancel, onReject }
   const row = (job: Job, inHistory?: boolean) => <UsenetRow key={job.id} job={job} held={held} canWrite={canWrite} inHistory={inHistory} actions={actions} />
 
   const emptyLink = emptyAction && can(accessPermissions.libraryRead) && (

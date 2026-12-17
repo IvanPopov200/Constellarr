@@ -99,8 +99,8 @@ func (s *Service) failAcquisition(ctx context.Context, artistID string, acquisit
 	if err := s.Store.SaveAcquisition(ctx, acquisition); err != nil {
 		return err
 	}
-	// A failed release is never grabbed again automatically.
-	if acquisition.ReleaseID != "" {
+	// A release-specific failure is never grabbed again automatically; provider or disk errors leave the release available.
+	if acquisition.ReleaseID != "" && downloads.ShouldFallback(message) {
 		_ = s.Store.Block(ctx, acquisition.AlbumID, acquisition.ReleaseID)
 	}
 	_ = s.Store.Event(ctx, acquisition.AlbumID, artistID, "download-failed", "Download failed: "+message)

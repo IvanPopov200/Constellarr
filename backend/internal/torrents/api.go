@@ -43,6 +43,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/torrents/{id}/pause", s.handlePause)
 	mux.HandleFunc("POST /api/v1/torrents/{id}/resume", s.handleResume)
 	mux.HandleFunc("POST /api/v1/torrents/{id}/cancel", s.handleCancel)
+	mux.HandleFunc("POST /api/v1/torrents/{id}/reject", s.handleReject)
 	mux.HandleFunc("POST /api/v1/torrents/{id}/recheck", s.handleRecheck)
 	mux.HandleFunc("PUT /api/v1/torrents/{id}/limits", s.handleLimits)
 	mux.HandleFunc("GET /api/v1/torrents/{id}/file", s.handleFile)
@@ -118,6 +119,11 @@ func (s *Service) handleResume(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleCancel(w http.ResponseWriter, r *http.Request) {
 	job, err := s.Cancel(r.Context(), r.PathValue("id"))
+	respond(w, http.StatusOK, job, err)
+}
+
+func (s *Service) handleReject(w http.ResponseWriter, r *http.Request) {
+	job, err := s.Reject(r.Context(), r.PathValue("id"))
 	respond(w, http.StatusOK, job, err)
 }
 
