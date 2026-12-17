@@ -1,4 +1,4 @@
-.PHONY: setup subtitle-tools doctor media-fixture dev types check test test-integration test-e2e build up down help
+.PHONY: setup subtitle-tools doctor media-fixture dev types check check-frontend check-backend test test-integration test-e2e build build-backend up down help
 
 setup:
 	node scripts/setup.mjs
@@ -28,21 +28,26 @@ TEST_HELPERS = $(if $(wildcard $(SUBTITLE_HELPER)),TEST_FFSUBSYNC_PATH="$(SUBTIT
                $(if $(wildcard $(MEDIA_VIDEO)),TEST_MEDIA_VIDEO="$(MEDIA_VIDEO)")
 
 APITYPES := go -C backend/internal/apitypes run .
+GO_TAGS := nosqlite
 
 types:
 	$(APITYPES) > api/types.ts.tmp && mv api/types.ts.tmp api/types.ts
 
-check:
-	$(APITYPES) | diff -u api/types.ts - || { echo 'api/types.ts is stale: run "make types" and commit it.'; exit 1; }
+check: check-frontend check-backend
+
+check-frontend:
 	npm --prefix frontend run lint
 	npm --prefix frontend run build
 	node --test frontend/src/lib/*.test.ts
-	go -C backend vet ./...
+
+check-backend:
+	$(APITYPES) | diff -u api/types.ts - || { echo 'api/types.ts is stale: run "make types" and commit it.'; exit 1; }
+	go -C backend vet -tags $(GO_TAGS) ./...
 	go -C backend/internal/apitypes vet ./...
-	$(TEST_HELPERS) go -C backend test ./...
+	$(TEST_HELPERS) go -C backend test -tags $(GO_TAGS) -trimpath ./...
 
 test:
-	$(TEST_HELPERS) go -C backend test ./...
+	$(TEST_HELPERS) go -C backend test -tags $(GO_TAGS) -trimpath ./...
 
 test-integration:
 	node scripts/dev.mjs --test
@@ -54,9 +59,12 @@ build:
 	npm --prefix frontend run build
 	find backend/internal/web/dist -mindepth 1 ! -name .gitkeep -delete
 	cp -R frontend/dist/. backend/internal/web/dist/
+	$(MAKE) build-backend
+
+build-backend:
 	mkdir -p bin
-	CGO_ENABLED=1 go -C backend build -trimpath -ldflags="-s -w -X github.com/IvanPopov200/Constellarr/backend/internal/operations.Version=$(VERSION)" -o ../bin/constellarr ./cmd/constellarr
-	CGO_ENABLED=1 go -C backend build -trimpath -ldflags="-s -w" -o ../bin/constellarr-migrate ./cmd/constellarr-migrate
+	CGO_ENABLED=1 go -C backend build -tags $(GO_TAGS) -trimpath -ldflags="-s -w -X github.com/IvanPopov200/Constellarr/backend/internal/operations.Version=$(VERSION)" -o ../bin/constellarr ./cmd/constellarr
+	CGO_ENABLED=1 go -C backend build -tags $(GO_TAGS) -trimpath -ldflags="-s -w" -o ../bin/constellarr-migrate ./cmd/constellarr-migrate
 
 up:
 	docker compose up -d --build --wait

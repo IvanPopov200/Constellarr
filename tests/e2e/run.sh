@@ -41,9 +41,13 @@ for scenario in fresh import; do
     echo "E2E_METADATA_URL=http://127.0.0.1:41900/omdb/" >> "$dir/compose.env"
   fi
   extra_compose=()
-  if [[ -n ${E2E_APP_IMAGE:-} ]]; then
-    printf "services:\n  app:\n    image: %s\n" "$E2E_APP_IMAGE" > "$dir/app-image.yaml"
-    extra_compose=(-f "$dir/app-image.yaml")
+  if [[ -n ${E2E_APP_IMAGE:-} || -n ${E2E_FIXTURE_IMAGE:-} ]]; then
+    {
+      echo "services:"
+      if [[ -n ${E2E_APP_IMAGE:-} ]]; then printf "  app:\n    image: %s\n" "$E2E_APP_IMAGE"; fi
+      if [[ -n ${E2E_FIXTURE_IMAGE:-} ]]; then printf "  fixture:\n    image: %s\n" "$E2E_FIXTURE_IMAGE"; fi
+    } > "$dir/images.yaml"
+    extra_compose=(-f "$dir/images.yaml")
   fi
   {
     echo '#!/usr/bin/env bash'
@@ -54,7 +58,10 @@ for scenario in fresh import; do
   } > "$compose"
   chmod 700 "$compose"
   if [[ $scenario == fresh ]]; then
-    if [[ -n ${E2E_APP_IMAGE:-} ]]; then "$compose" build fixture; else "$compose" build; fi
+    build_services=()
+    if [[ -z ${E2E_APP_IMAGE:-} ]]; then build_services+=(app); fi
+    if [[ -z ${E2E_FIXTURE_IMAGE:-} ]]; then build_services+=(fixture); fi
+    if (( ${#build_services[@]} > 0 )); then "$compose" build "${build_services[@]}"; fi
   fi
   "$compose" up -d --wait --wait-timeout 90
   url="http://$("$compose" port fixture 8080)"

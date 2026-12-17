@@ -19,7 +19,7 @@ if (process.argv.includes("--test")) {
   } catch (error) {
     console.error(`The real-helper media fixture is unavailable: ${error.message}`);
   }
-  const result = spawnSync("go", ["-C", "backend", "test", "-count=1", "-v", "./..."], {
+  const result = spawnSync("go", ["-C", "backend", "test", "-tags=nosqlite", "-count=1", "-v", "./..."], {
     stdio: "inherit", env: testEnvironment,
   });
   process.exit(result.status ?? 1);
@@ -30,7 +30,7 @@ if (existsSync(subtitleBin)) environment.PATH = `${subtitleBin}${delimiter}${env
 
 const grouped = process.platform !== "win32";
 const children = [
-  spawn("go", ["-C", "backend", "run", "./cmd/constellarr"], { stdio: "inherit", env: environment, detached: grouped }),
+  spawn("go", ["-C", "backend", "run", "-tags=nosqlite", "./cmd/constellarr"], { stdio: "inherit", env: environment, detached: grouped }),
 ];
 let stopping = false;
 

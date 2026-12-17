@@ -1,12 +1,13 @@
 FROM --platform=$BUILDPLATFORM node:22.23.1-alpine AS frontend
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 COPY api/ ../api/
 RUN npm run build
 
 FROM golang:1.27.1-alpine AS backend
+ARG TARGETARCH
 RUN apk add --no-cache build-base
 WORKDIR /app/backend
 COPY backend/go.mod backend/go.sum ./
@@ -17,9 +18,10 @@ ARG VERSION=dev
 ARG COMMIT
 ARG BUILD_DATE
 ARG INSTALL
-RUN stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=$INSTALL" -o /constellarr ./cmd/constellarr && \
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /constellarr-migrate ./cmd/constellarr-migrate
+RUN --mount=type=cache,id=go-build-alpine-${TARGETARCH},target=/root/.cache/go-build \
+    stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
+    CGO_ENABLED=1 go build -tags nosqlite -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=$INSTALL" -o /constellarr ./cmd/constellarr && \
+    CGO_ENABLED=1 go build -tags nosqlite -trimpath -ldflags="-s -w" -o /constellarr-migrate ./cmd/constellarr-migrate
 
 FROM golang:1.27.1-bookworm AS native-backend
 ARG TARGETARCH
@@ -33,9 +35,10 @@ COPY --from=frontend /app/frontend/dist ./internal/web/dist
 ARG VERSION=dev
 ARG COMMIT
 ARG BUILD_DATE
-RUN stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=native" -o /out/bin/constellarr ./cmd/constellarr && \
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/bin/constellarr-migrate ./cmd/constellarr-migrate
+RUN --mount=type=cache,id=go-build-bookworm-${TARGETARCH},target=/root/.cache/go-build \
+    stamp=github.com/IvanPopov200/Constellarr/backend/internal/operations && \
+    CGO_ENABLED=1 go build -tags nosqlite -trimpath -ldflags="-s -w -X $stamp.Version=$VERSION -X $stamp.Commit=$COMMIT -X $stamp.BuildDate=$BUILD_DATE -X $stamp.Install=native" -o /out/bin/constellarr ./cmd/constellarr && \
+    CGO_ENABLED=1 go build -tags nosqlite -trimpath -ldflags="-s -w" -o /out/bin/constellarr-migrate ./cmd/constellarr-migrate
 COPY packaging/linux/ /out/
 ARG OMDB_PROXY_URL
 RUN echo "$VERSION" > /out/VERSION && echo "$TARGETARCH" > /out/ARCH && \
