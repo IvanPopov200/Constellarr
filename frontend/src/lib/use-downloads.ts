@@ -165,8 +165,9 @@ export function useDownloads(enabled = true) {
   const pause = useCallback(async (job: Job) => apply(await api.pauseDownload(job.id)), [apply])
   const resume = useCallback(async (job: Job) => apply(await api.resumeDownload(job.id)), [apply])
   const cancel = useCallback(async (job: Job) => apply(await api.cancelDownload(job.id)), [apply])
+  const reject = useCallback(async (job: Job) => apply(await api.rejectDownload(job.id)), [apply])
 
-  return { jobs, error, refresh, download, retry, pause, resume, cancel }
+  return { jobs, error, refresh, download, retry, pause, resume, cancel, reject }
 }
 
 type PolicyState = { snapshot: DownloadPolicySnapshot | null; error: string | null }

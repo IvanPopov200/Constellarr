@@ -83,6 +83,7 @@ export const torrentsApi = {
   pause: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
   resume: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   cancel: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  reject: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/reject`, { method: 'POST' }),
   recheck: (id: string) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/recheck`, { method: 'POST' }),
   setLimits: (id: string, limits: TorrentLimits) => request<TorrentJob>(`/torrents/${encodeURIComponent(id)}/limits`, { method: 'PUT', body: limits }),
   remove: (id: string, files: boolean) =>

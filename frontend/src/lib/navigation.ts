@@ -120,6 +120,14 @@ export function jobLinkHref(link: { mediaType: 'movie' | 'tv' | 'music'; library
   return itemLink(link.mediaType === 'movie' ? 'movies' : 'tv-shows', link.libraryId)
 }
 
+// Opens the item's release picker directly when supported, narrowing TV to the linked season when unambiguous.
+export function jobReleasesHref(link: { mediaType: 'movie' | 'tv' | 'music'; libraryId: string; episodes?: { season: number; episode: number }[] | null }) {
+  const base = jobLinkHref(link)
+  if (link.mediaType === 'music') return base
+  const seasons = link.mediaType === 'tv' ? [...new Set((link.episodes ?? []).map((ep) => ep.season))] : []
+  return `${base}&releases=1${seasons.length === 1 ? `&seasons=${seasons[0]}` : ''}`
+}
+
 // A title's page inside Explore by TMDB ID, such as #explore/movie/603, or by IMDb ID, such as #explore/movie/tt0133093.
 export const exploreHref = (mediaType: 'movie' | 'tv', id: number | string) => `#explore/${mediaType}/${id}`
 

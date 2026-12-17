@@ -100,7 +100,7 @@ function useUpdateAvailable(enabled: boolean) {
 
 function App() {
   const { can } = useAuth()
-  const { jobs, error, refresh, download, retry, pause, resume, cancel } = useDownloads(can('downloads.read'))
+  const { jobs, error, refresh, download, retry, pause, resume, cancel, reject } = useDownloads(can('downloads.read'))
   const hash = useSyncExternalStore(subscribeToHash, readHash, () => '#overview')
   const path = routeOf(hash)
   const alias = routeAliases[path]
@@ -156,7 +156,7 @@ function App() {
         {route === 'torrents' ? (
           <TorrentsPage />
         ) : (
-          <DownloadQueue jobs={jobs} error={error} onRetry={retry} onPause={pause} onResume={resume} onCancel={cancel} onRefresh={refresh} emptyAction={can('library.read') ? { label: 'Search releases', href: '#movies' } : undefined} />
+          <DownloadQueue jobs={jobs} error={error} onRetry={retry} onPause={pause} onResume={resume} onCancel={cancel} onReject={reject} onRefresh={refresh} emptyAction={can('library.read') ? { label: 'Search releases', href: '#movies' } : undefined} />
         )}
       </DownloadsFrame>
     )

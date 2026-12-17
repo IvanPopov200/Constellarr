@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CaptionsIcon, CheckIcon, DownloadIcon, FileIcon, ListIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react'
+import { CaptionsIcon, CheckIcon, DownloadIcon, FileIcon, ListIcon, RefreshCwIcon, RotateCwIcon, SearchIcon, Trash2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/checkbox'
@@ -11,7 +11,7 @@ import { MenuItem } from '@/components/ui/menu'
 import { SectionHeader } from '@/components/ui/page'
 import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
-import { failureText } from '@/components/torrents-shared'
+import { failureText, isMissingReleaseError } from '@/components/torrents-shared'
 import { activeStates, bestFile, formatDate, formatDateTime, movieState, movieStatus, pluralize, splitList, strings, titleOf, useLoad } from '@/components/movies-model'
 import { MovieReleases } from '@/components/movies-releases'
 import { ProfileSelect, RootSelect } from '@/components/movies-shared'
@@ -154,8 +154,14 @@ export function MovieDetail({
   }
 
   const releaseLabel = state === 'upgrade' ? 'Find an upgrade' : state === 'failed' ? 'Choose another release' : 'Choose a release'
+  const preferAnotherRelease = state === 'failed' && canWrite && isMissingReleaseError(movie.error)
   const primary =
-    (state === 'paused' || state === 'failed') && queued && can('downloads.write') ? (
+    preferAnotherRelease ? (
+      <Button onClick={chooseRelease}>
+        <SearchIcon data-icon="inline-start" />
+        Choose another release
+      </Button>
+    ) : (state === 'paused' || state === 'failed') && queued && can('downloads.write') ? (
       <Button busy={queueAction} onClick={() => void runQueueAction(state === 'paused' ? 'resume' : 'retry')}>
         {state === 'paused' ? 'Resume download' : 'Retry download'}
       </Button>
@@ -179,6 +185,12 @@ export function MovieDetail({
 
   const menu = (
     <>
+      {preferAnotherRelease && queued && can('downloads.write') && (
+        <MenuItem onSelect={() => void runQueueAction('retry')} disabled={queueAction}>
+          <RotateCwIcon />
+          Retry same release
+        </MenuItem>
+      )}
       {canWrite && (
         <MenuItem onSelect={chooseRelease}>
           <SearchIcon />
@@ -219,7 +231,11 @@ export function MovieDetail({
     <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
       <div className="flex min-w-0 flex-col gap-6">
         {state === 'failed' && movie.error && (
-          <Callout tone="danger" title="Download failed">
+          <Callout
+            tone="danger"
+            title="Download failed"
+            action={canWrite && !choosing ? <Button variant="outline" size="sm" onClick={chooseRelease}>Choose another release</Button> : undefined}
+          >
             {failureText(movie.error)}
           </Callout>
         )}
