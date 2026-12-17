@@ -226,7 +226,10 @@ user. Each item has `id`, `mediaType` (`movie` or `tv`), `title`, optional
 library title shares its IMDb ID (resolved through TMDB when Jellyfin knows the
 title only by TMDB or TVDB ID; a few uncached lookups run per request and the
 rest resolve on later requests). `season` 0 holds specials; `season` and `episode`
-are absent when Jellyfin has no numbering. `url` and Jellyfin `image` addresses
+are absent when Jellyfin has no numbering. On both rows `id` identifies the Jellyfin
+item. For TV, `libraryId` identifies the Constellarr series and `episodeId` identifies
+its episode when the season and episode numbers match a local record. Movies and
+unmatched or unnumbered episodes omit `episodeId`. `url` and Jellyfin `image` addresses
 use only the configured public Jellyfin URL and are empty without one; the
 server URL is never sent to clients. Matched cards still open their library
 title without a public URL. The response arrives within a few seconds even when

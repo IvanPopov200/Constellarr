@@ -157,6 +157,7 @@ Each event names a topic and carries only ids, never titles, paths, or secrets:
 | --- | --- | --- |
 | `downloads`, `torrents` | `{"id"}` of the changed job, or `{}` for the whole queue | `downloads.read` |
 | `movies`, `tv`, `music` | `{"id"}` of the movie, series, or album or artist | `library.read` |
+| `recommendations` | `{}` when this viewer’s Explore or Music picks finish refreshing, including unsuccessful background refreshes | `library.read` for the owning user |
 | `subtitles` | `{"id"}` of the subtitle job or video | `subtitles.read` |
 | `requests` | `{"id"}` of the request | `requests.read` |
 | `alerts` | `{"id"}` of the alert transition | `monitoring.read` |

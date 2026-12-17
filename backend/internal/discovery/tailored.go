@@ -81,7 +81,6 @@ func (s *Service) refreshTailored(actor, scope string, needed bool, generate fun
 		s.tailoredMu.Unlock()
 		if err != nil {
 			logger.Warn("background recommendations failed", "scope", scope, "error", err)
-			return
 		}
 		events.Publish(events.Recommendations, actor)
 	})
@@ -290,12 +289,12 @@ func (s *Service) TailoredExplore(ctx context.Context, actor string, perms Permi
 
 // RefreshExploreTailored generates a fresh personalized movie/TV batch for Explore right away.
 func (s *Service) RefreshExploreTailored(ctx context.Context, actor string, perms Permissions) (TailoredView, error) {
+	defer events.Publish(events.Recommendations, actor)
 	rec, err := s.generateExploreTailored(ctx, actor, true)
 	if err != nil {
 		return TailoredView{}, err
 	}
 	profile := s.buildExploreProfile(ctx, actor, nil)
-	events.Publish(events.Recommendations, actor)
 	return TailoredView{
 		Recommendation: &rec,
 		AIConfigured:   true,
@@ -612,12 +611,12 @@ func (s *Service) RefreshMusicTailored(ctx context.Context, actor string, perms 
 	if !s.typeAvailable(MediaMusic) {
 		return TailoredView{}, fmt.Errorf("%w: music recommendations are not configured on this server", ErrNotConfigured)
 	}
+	defer events.Publish(events.Recommendations, actor)
 	rec, err := s.generateMusicTailored(ctx, actor, true)
 	if err != nil {
 		return TailoredView{}, err
 	}
 	profile := s.buildMusicProfile(ctx, actor, nil)
-	events.Publish(events.Recommendations, actor)
 	return TailoredView{
 		Recommendation: &rec,
 		AIConfigured:   true,

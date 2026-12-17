@@ -204,6 +204,9 @@ func matchLibrary(ctx context.Context, item *movies.JellyfinItem, movieService *
 	} else if tvService != nil {
 		if series, err := tvService.Store.FindIMDb(ctx, item.IMDbID); err == nil {
 			id, title = series.ID, series.Metadata
+			if item.Season != nil && item.Episode != nil {
+				item.EpisodeID, _ = tvService.Store.EpisodeID(ctx, id, *item.Season, *item.Episode)
+			}
 		}
 	}
 	if id == "" {

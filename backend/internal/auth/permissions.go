@@ -44,16 +44,17 @@ var PermissionCatalog = []string{
 
 // EventPermissions names the permission a stream needs to receive each event topic; unlisted topics are never sent.
 var EventPermissions = map[string]string{
-	"downloads": PermDownloadsRead,
-	"torrents":  PermDownloadsRead,
-	"progress":  PermDownloadsRead,
-	"movies":    PermLibraryRead,
-	"tv":        PermLibraryRead,
-	"music":     PermLibraryRead,
-	"subtitles": PermSubtitlesRead,
-	"requests":  PermRequestsRead,
-	"alerts":    PermMonitoringRead,
-	"updates":   PermMonitoringRead,
+	"downloads":       PermDownloadsRead,
+	"torrents":        PermDownloadsRead,
+	"progress":        PermDownloadsRead,
+	"movies":          PermLibraryRead,
+	"tv":              PermLibraryRead,
+	"music":           PermLibraryRead,
+	"recommendations": PermLibraryRead,
+	"subtitles":       PermSubtitlesRead,
+	"requests":        PermRequestsRead,
+	"alerts":          PermMonitoringRead,
+	"updates":         PermMonitoringRead,
 }
 
 // Built-in roles are immutable and re-seeded from these identifiers.
