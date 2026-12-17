@@ -48,6 +48,7 @@ func torrentFromDir(t *testing.T, dir string) []byte {
 }
 
 func TestArchivedPayloadExtractsForImport(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -113,6 +114,7 @@ func TestArchivedPayloadExtractsForImport(t *testing.T) {
 }
 
 func TestLoosePayloadSkipsExtraction(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()

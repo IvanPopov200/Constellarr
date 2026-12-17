@@ -187,6 +187,7 @@ func jobByID(t *testing.T, service *torrents.Service, id string) torrents.Job {
 }
 
 func TestTwoPeerTransferSeedingAndRestart(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -308,6 +309,7 @@ func assertDownloaded(t *testing.T, service *torrents.Service, id, name string, 
 }
 
 func TestPathEscapeAndSymlinkAreRefused(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -435,6 +437,7 @@ func TestDuplicateAndInvalidInputs(t *testing.T) {
 }
 
 func TestSettingsValidationAndHealth(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	service := newService(t, pool, t.TempDir())
@@ -460,6 +463,7 @@ func TestSettingsValidationAndHealth(t *testing.T) {
 }
 
 func TestBridgeListsOnlyCompleteJobs(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	service := newService(t, pool, t.TempDir())
@@ -500,6 +504,7 @@ func TestBridgeListsOnlyCompleteJobs(t *testing.T) {
 }
 
 func TestDeleteRemovesDataDirectoryOnly(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -537,6 +542,7 @@ func TestDeleteRemovesDataDirectoryOnly(t *testing.T) {
 }
 
 func TestPrivateMagnetMovesToPrivateClient(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	service := newService(t, pool, t.TempDir())

@@ -126,6 +126,7 @@ func newAPI(t *testing.T, pool interface{}) (*httptest.Server, *torrents.Service
 }
 
 func TestTorrentAPI(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	directory := t.TempDir()
 	service := newService(t, pool, directory)
@@ -239,6 +240,7 @@ func TestTorrentAPI(t *testing.T) {
 }
 
 func TestTorrentAPISettingsAndSources(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	service := newService(t, pool, t.TempDir())
 	mux := http.NewServeMux()

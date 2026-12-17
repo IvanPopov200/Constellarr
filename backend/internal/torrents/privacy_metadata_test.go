@@ -108,6 +108,7 @@ func runClient(run *jobRun) (*torrent.Client, bool) {
 }
 
 func TestPrivateHintSurvivesMetadataAndRestart(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -158,6 +159,7 @@ func TestPrivateHintSurvivesMetadataAndRestart(t *testing.T) {
 }
 
 func TestPublicTrackerMagnetMovesToPublicAfterMetadata(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	service := productionService(t, pool, t.TempDir())

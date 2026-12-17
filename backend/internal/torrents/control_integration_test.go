@@ -87,6 +87,7 @@ func assertHeld(t *testing.T, service *torrents.Service, id string) {
 
 // TestPolicyHoldQueuesAndReleases covers a hold from queueing through a mid-transfer detach to seeding.
 func TestPolicyHoldQueuesAndReleases(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	policy := newFakePolicy(false, 128<<10)
@@ -165,6 +166,7 @@ func TestPolicyHoldQueuesAndReleases(t *testing.T) {
 
 // TestManualPauseSurvivesPolicyAndKeepsCapacity covers pause/hold/resume ordering and queue capacity.
 func TestManualPauseSurvivesPolicyAndKeepsCapacity(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	policy := newFakePolicy(true, rate.Inf)
@@ -233,6 +235,7 @@ func TestManualPauseSurvivesPolicyAndKeepsCapacity(t *testing.T) {
 
 // TestCancelStopsTransferAndSurvivesRestart covers cancel, idempotency, restart and explicit resume.
 func TestCancelStopsTransferAndSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -315,6 +318,7 @@ func TestCancelStopsTransferAndSurvivesRestart(t *testing.T) {
 
 // TestRealPolicyControllerHoldsDownloads exercises the shared controller itself, not a fake.
 func TestRealPolicyControllerHoldsDownloads(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -353,6 +357,7 @@ func TestRealPolicyControllerHoldsDownloads(t *testing.T) {
 
 // TestRealPolicyPausedStartKeepsEngineReady covers a process that starts under a paused policy.
 func TestRealPolicyPausedStartKeepsEngineReady(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -416,6 +421,7 @@ func TestRealPolicyPausedStartKeepsEngineReady(t *testing.T) {
 
 // TestMetadataDeadlineSurvivesHold covers a magnet that outlived added_at while a hold was active.
 func TestMetadataDeadlineSurvivesHold(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -453,6 +459,7 @@ func TestMetadataDeadlineSurvivesHold(t *testing.T) {
 
 // TestCancelRacesAttach cancels jobs while the engine is attaching them; cancelled stays terminal.
 func TestCancelRacesAttach(t *testing.T) {
+	t.Parallel()
 	pool := testSchema(t)
 	ctx := context.Background()
 	policy := newFakePolicy(true, rate.Inf)

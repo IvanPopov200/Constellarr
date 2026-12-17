@@ -12,6 +12,7 @@ import (
 )
 
 func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -112,6 +113,7 @@ func TestSeedRulesProtectPrivateTorrentsAcrossPausesAndRestarts(t *testing.T) {
 
 // TestPauseWaitsForTheEngineStep keeps an in-flight step from restarting seeding or failing a pause.
 func TestPauseWaitsForTheEngineStep(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
@@ -181,6 +183,7 @@ func TestPauseWaitsForTheEngineStep(t *testing.T) {
 }
 
 func TestSeedingNeverHoldsDownloadSlots(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	directory := t.TempDir()
@@ -230,6 +233,7 @@ func TestSeedingNeverHoldsDownloadSlots(t *testing.T) {
 
 // TestSeedingReportsUploadProgress streams a seeding torrent's upload figures when they change, paced per torrent, and nothing while idle.
 func TestSeedingReportsUploadProgress(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
@@ -300,6 +304,7 @@ func TestSeedingReportsUploadProgress(t *testing.T) {
 
 // TestEngineReachesJobsBeyondTheNewestHundred covers old seeds after a restart and the oldest queued job starting first.
 func TestEngineReachesJobsBeyondTheNewestHundred(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})

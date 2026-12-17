@@ -17,6 +17,7 @@ import (
 
 // TestRecheckIgnoresStaleEngineStep covers a tick that listed a run just before an API call dropped it.
 func TestRecheckIgnoresStaleEngineStep(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})

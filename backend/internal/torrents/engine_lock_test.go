@@ -10,6 +10,7 @@ import (
 
 // Two services on one database must not both drive a torrent; the waiting one takes over when the first closes.
 func TestOneEnginePerDatabaseTakesOverAfterClose(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	directory := t.TempDir()

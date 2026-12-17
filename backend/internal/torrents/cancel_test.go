@@ -13,6 +13,7 @@ import (
 
 // TestCancelIntentPersistsWhenItRacesTheAttach covers a cancel recorded before its status write.
 func TestCancelIntentPersistsWhenItRacesTheAttach(t *testing.T) {
+	t.Parallel()
 	pool := testPool(t)
 	ctx := context.Background()
 	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
