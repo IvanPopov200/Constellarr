@@ -330,3 +330,20 @@ func TestCancelKeepsFilesAndHistory(t *testing.T) {
 		}
 	}
 }
+
+// A database that cannot take a progress update must not end the session, which would restart the running transfer.
+func TestProgressSaveFailureKeepsTheSession(t *testing.T) {
+	pool := controlPool(t)
+	manager := controlManager(t, pool)
+	ctx, cancel := context.WithCancel(context.Background())
+	session := manager.holdLock(ctx, func() {})
+	defer session.close()
+	controlJob(t, ctx, pool, "busy", statusDownloading, "", 0)
+	pool.Close()
+	writer := &progressWriter{manager: manager, session: session, id: "busy"}
+	writer.report(usenet.Progress{TotalSegments: 8, CompletedSegments: 3})
+	cancel()
+	if session.lost.Load() {
+		t.Fatal("a failed progress update ended the coordinator session")
+	}
+}

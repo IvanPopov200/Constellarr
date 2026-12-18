@@ -899,8 +899,9 @@ func (p *progressWriter) saveLocked(ctx context.Context) {
 		p.pending = nil
 	}
 	p.last = time.Now()
+	// A busy database only delays the figures: ending the session over one would restart the transfer, and the next update saves them.
 	if err := p.manager.saveProgress(ctx, p.session.conn, p.id, p.latest); err != nil && !errors.Is(err, ErrConflict) {
-		p.session.fail()
+		logger.Debug("transfer progress was not saved", "job", p.id, "error", err)
 	}
 }
 
