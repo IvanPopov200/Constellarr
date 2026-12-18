@@ -261,9 +261,7 @@ func assembleFile(dir, partsDir string, st *fileState) (string, error) {
 			return "", err
 		}
 	}
-	if err := f.Sync(); err != nil {
-		return "", err
-	}
+	// No flush to disk: an interrupted job assembles every file again from the cached parts.
 	if err := f.Close(); err != nil {
 		return "", err
 	}
