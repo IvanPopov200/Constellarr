@@ -64,15 +64,19 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
   const rate = job.bytesPerSecond > 0 ? job.bytesPerSecond : 0
   const eta = rate > 0 && remaining > 0 ? formatETA(remaining / rate) : '—'
   const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
+  // A queued job carries an error only while the news servers keep it from downloading.
+  const stalled = job.status === 'queued' && !!job.error
   const stage = waiting
     ? { label: 'Held', tone: 'muted' as const }
-    : job.replaced
-      ? { label: 'Failed', tone: 'quiet' as const }
-      : job.status === 'completed' && job.link?.import === 'pending'
-        ? { label: 'Importing', tone: 'live' as const }
-        : job.status === 'completed' && job.link?.import === 'failed'
-          ? { label: 'Failed', tone: 'danger' as const }
-          : stages[job.status]
+    : stalled
+      ? { label: 'Waiting', tone: 'muted' as const }
+      : job.replaced
+        ? { label: 'Failed', tone: 'quiet' as const }
+        : job.status === 'completed' && job.link?.import === 'pending'
+          ? { label: 'Importing', tone: 'live' as const }
+          : job.status === 'completed' && job.link?.import === 'failed'
+            ? { label: 'Failed', tone: 'danger' as const }
+            : stages[job.status]
   const size = job.bytesTotal > 0 ? formatBytes(job.bytesTotal) : null
   const notice = job.error ? failureText(job.error) : job.status === 'completed' && job.link?.import === 'failed' ? 'The library could not import this download.' : null
   const failed = job.status === 'failed' && !job.replaced
@@ -86,9 +90,11 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
           ? [held]
           : job.status === 'paused'
             ? [`${percent}%`, job.pauseReason === 'manual' && 'by you']
-            : active
-              ? [`added ${formatAge(job.createdAt)}`]
-              : [formatAge(job.updatedAt), job.replaced && 'a newer download replaced it', !!job.files?.length && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
+            : stalled
+              ? ['retries by itself']
+              : active
+                ? [`added ${formatAge(job.createdAt)}`]
+                : [formatAge(job.updatedAt), job.replaced && 'a newer download replaced it', !!job.files?.length && `${job.files.length} ${job.files.length === 1 ? 'file' : 'files'}`]
 
   const link = job.link
   return (
