@@ -1,6 +1,7 @@
 package usenet
 
 import (
+	"errors"
 	"strings"
 )
 
@@ -12,6 +13,12 @@ type providerError struct {
 
 func (e *providerError) Error() string { return e.message }
 func (e *providerError) Unwrap() error { return e.cause }
+
+// Unavailable reports a failure of the news servers rather than of the release, which a later attempt can get past.
+func Unavailable(err error) bool {
+	var failure *providerError
+	return errors.As(err, &failure)
+}
 
 // sanitizeProviderError keeps a hostile server's response text, which can echo credentials, out of public errors.
 func sanitizeProviderError(prefix string, err error) error {

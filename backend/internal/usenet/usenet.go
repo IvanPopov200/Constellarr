@@ -31,9 +31,11 @@ const (
 	providerStallTimeout     = 25 * time.Second
 	testTimeout              = 30 * time.Second
 	fastFailMissingThreshold = 20
-	probeMinSegments         = 40
-	probeSampleSize          = 24
-	MaxConnections           = 100
+	// outageStreak is the least run of unanswered segments that counts as the servers being down.
+	outageStreak     = 20
+	probeMinSegments = 40
+	probeSampleSize  = 24
+	MaxConnections   = 100
 )
 
 // Server is one news server account. Backup accounts get no connections of their own and only serve articles the primaries lack.
@@ -167,10 +169,10 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	hasExistingPAR2 := dirHasPAR2(dir)
 	states := make([]*fileState, len(files))
 	var (
-		par2MainTasks    []segmentTask
-		dataTasks        []segmentTask
-		par2MainFiles    []int
-		par2Files        []int
+		par2MainTasks       []segmentTask
+		dataTasks           []segmentTask
+		par2MainFiles       []int
+		par2Files           []int
 		totalNZBSegments    int
 		totalPAR2Bytes      int64
 		totalDataBytes      int64
@@ -263,6 +265,10 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	}
 	defer closeClients(clients)
 
+	workers := 0
+	for _, server := range servers[:primaries] {
+		workers += connectionCount(server)
+	}
 	var (
 		hardErr         error
 		damagedErr      error
@@ -272,6 +278,10 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		par2MainDone    int
 		par2MainMissing int
 		hardFailures    int
+		hardStreak      int
+		fetched         int
+		again           []segmentTask
+		lastPass        bool
 		notFoundCount   int
 		crcErrors       int
 		badArticleCount int
@@ -431,10 +441,9 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 					continue
 				}
 				if res.fatal {
-					if res.provider {
-						fatal = providerErr(hosts, res.err)
-					} else {
-						fatal = res.err
+					fatal = res.err
+					if res.host != "" {
+						fatal = sanitizeProviderError(res.host+": ", res.err)
 					}
 					logger.Error("usenet fatal transfer error", "file", st.nzb.name, "part", res.task.number, "error", res.err)
 					jobCancel()
@@ -442,18 +451,30 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 				}
 				if res.hard {
 					hardFailures++
+					hardStreak++
 					if hardErr == nil {
 						hardErr = res.err
 						logger.Warn("usenet hard segment error", "file", st.nzb.name, "part", res.task.number, "message_id", res.task.messageID, "error", res.err)
 					} else {
 						logger.Debug("usenet hard segment error", "file", st.nzb.name, "part", res.task.number, "message_id", res.task.messageID, "error", res.err)
 					}
-					st.missing++
-					st.settle(res.task.segIndex, -1)
-					state.missing++
-					emit(onProgress, state.snapshot())
+					switch {
+					// A run of failures with nothing arriving in between is an outage, and says nothing about the release.
+					case hardStreak >= max(outageStreak, workers):
+						fatal = providerErr(hosts, res.err)
+						logger.Error("usenet servers stopped answering", "failures", hardStreak, "error", res.err)
+						jobCancel()
+					case lastPass:
+						st.missing++
+						st.settle(res.task.segIndex, -1)
+						state.missing++
+						emit(onProgress, state.snapshot())
+					default:
+						again = append(again, res.task)
+					}
 					continue
 				}
+				hardStreak = 0
 				switch {
 				case errors.Is(res.err, nntppool.ErrArticleNotFound):
 					notFoundCount++
@@ -483,6 +504,8 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 				par2SizesUnreliable = true
 				budget.valid = false
 			}
+			hardStreak = 0
+			fetched++
 			st.completed++
 			st.settle(res.task.segIndex, res.seg.PartBegin)
 			state.completed++
@@ -529,6 +552,13 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		}
 	}
 	runBatch(dataTasks)
+	// A segment no server answered for gets one more pass before it counts as missing.
+	lastPass = true
+	if len(again) > 0 && jobCtx.Err() == nil {
+		logger.Info("retrying segments no server answered for", "segments", len(again))
+		hardErr = nil
+		runBatch(again)
+	}
 	deferredPAR2 := len(par2Files) > 0
 	// Skip deferred PAR2 recovery volumes on healthy releases or when no data was downloaded at all.
 	if ctx.Err() == nil && fatal == nil && state.missing > 0 && len(par2Files) > 0 && (dataCompleted > 0 || totalPAR2Bytes >= totalDataBytes) {
@@ -552,10 +582,10 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if fatal != nil {
 		return Result{MissingSegments: state.missing}, fmt.Errorf("usenet: %w", fatal)
 	}
+	if fetched == 0 && hardErr != nil {
+		return Result{MissingSegments: state.missing}, fmt.Errorf("usenet: no segments could be downloaded: %w", providerErr(hosts, hardErr))
+	}
 	if state.completed == 0 {
-		if hardErr != nil {
-			return Result{MissingSegments: state.missing}, fmt.Errorf("usenet: no segments could be downloaded: %w", providerErr(hosts, hardErr))
-		}
 		if damagedErr != nil {
 			return Result{MissingSegments: state.missing}, fmt.Errorf("usenet: no usable segments: %w", damagedErr)
 		}
@@ -582,10 +612,6 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if err != nil {
 		logger.Warn("usenet assembly failed", append(logAttrs, "error", err)...)
 		return result, err
-	}
-	if hardErr != nil {
-		logger.Warn("usenet download failed with hard segment errors", append(logAttrs, "error", hardErr)...)
-		return result, fmt.Errorf("usenet: %d of %d segments failed: %w", state.missing, state.totalSegments, providerErr(hosts, hardErr))
 	}
 	if state.missing > 0 {
 		logger.Warn("usenet download finished with missing segments", logAttrs...)
@@ -676,7 +702,7 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter, paid *atomic.Int64) ([]*serverClient, error) {
 	clients := make([]*serverClient, 0, len(servers))
 	for _, server := range servers {
-		sc := &serverClient{host: server.Host}
+		sc := &serverClient{host: server.Host, backup: server.Backup}
 		pool, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter, paid, &sc.status502)}, nntppool.WithStatProbe(false))
 		if err != nil {
 			closeClients(clients)
