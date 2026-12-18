@@ -15,6 +15,8 @@ import (
 
 	"github.com/javi11/nntppool/v5"
 	"golang.org/x/time/rate"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
@@ -26,6 +28,7 @@ const (
 
 type serverClient struct {
 	host      string
+	name      string
 	backup    bool
 	pool      *nntppool.Client
 	tripped   atomic.Bool
@@ -38,6 +41,7 @@ type serverClient struct {
 func (c *serverClient) trip(err error) {
 	if c.tripErr.CompareAndSwap(nil, &err) {
 		logger.Warn("usenet server circuit breaker tripped", "host", c.host, "error", err)
+		operations.ReportProvider("usenet", c.name, sanitizeProviderError("", err))
 	}
 	c.tripped.Store(true)
 }

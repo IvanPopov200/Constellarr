@@ -702,7 +702,7 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 func newClients(ctx context.Context, servers []Server, limiter *rate.Limiter, paid *atomic.Int64) ([]*serverClient, error) {
 	clients := make([]*serverClient, 0, len(servers))
 	for _, server := range servers {
-		sc := &serverClient{host: server.Host, backup: server.Backup}
+		sc := &serverClient{host: server.Host, name: cmp.Or(server.Name, server.Host), backup: server.Backup}
 		pool, err := nntppool.NewClient(ctx, []nntppool.Provider{providerFor(server, limiter, paid, &sc.status502)}, nntppool.WithStatProbe(false))
 		if err != nil {
 			closeClients(clients)
