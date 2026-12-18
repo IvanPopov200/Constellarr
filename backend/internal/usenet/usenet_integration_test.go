@@ -99,8 +99,15 @@ func TestDownloadAssemblesMultipleFiles(t *testing.T) {
 		nzbSpec{subject: `[1/1] "movie.nfo" yEnc (1/1)`, ids: []string{"n1@test"}},
 		nzbSpec{subject: `[1/1] "unavailable.par2" yEnc (1/1)`, ids: []string{"gone@test"}},
 	)
+	// An interrupted run can leave volumes that PAR2 renamed; only its PAR2 files stay for the next one.
+	dir := t.TempDir()
+	for _, name := range []string{"renamed.part01.rar", "earlier.par2"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("left behind"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var progress []Progress
-	result, err := Download(context.Background(), nzb, t.TempDir(), testConfig(server, 3), func(p Progress) {
+	result, err := Download(context.Background(), nzb, dir, testConfig(server, 3), func(p Progress) {
 		progress = append(progress, p)
 	})
 	if err != nil {
@@ -108,6 +115,12 @@ func TestDownloadAssemblesMultipleFiles(t *testing.T) {
 	}
 	if result.MissingSegments != 1 || len(result.Files) != 2 {
 		t.Fatalf("got result %+v, want the two available files and one missing segment", result)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "renamed.part01.rar")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the earlier run's renamed volume is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "earlier.par2")); err != nil {
+		t.Fatalf("the earlier run's PAR2 file was removed: %v", err)
 	}
 	if filepath.Base(result.Files[0]) != "movie.mkv" || filepath.Base(result.Files[1]) != "movie.nfo" {
 		t.Fatalf("unexpected file order: %v", result.Files)

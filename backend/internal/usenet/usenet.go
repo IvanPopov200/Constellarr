@@ -136,6 +136,7 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if err := os.MkdirAll(partsDir, 0o700); err != nil {
 		return Result{}, fmt.Errorf("usenet: create cache dir: %w", err)
 	}
+	removeStale(dir, files)
 
 	state := &progressState{}
 	wanted := make(map[string]struct{})
@@ -642,6 +643,21 @@ func splitProbeTasks(tasks []segmentTask, count int) (probe, rest []segmentTask)
 		}
 	}
 	return probe, rest
+}
+
+// removeStale deletes what an earlier run left under names this one does not write, such as volumes PAR2 renamed, so they are not verified and extracted beside this run's copies.
+func removeStale(dir string, files []nzbFile) {
+	written := make(map[string]bool, len(files))
+	for i := range files {
+		written[strings.ToLower(files[i].name)] = true
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name())
+		if entry.Type().IsRegular() && !written[name] && !strings.HasSuffix(name, ".par2") {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }
 
 func dirHasPAR2(dir string) bool {
