@@ -117,8 +117,27 @@ func findArchives(entries []fs.DirEntry) []archiveSet {
 	return sets
 }
 
+// volumeFS finds a RAR volume by its number: indexers rename posts to part numbers of uneven width, such as part09 then part010, which the name computed for the next volume misses.
+type volumeFS struct{ fs.FS }
+
+func (v volumeFS) Open(name string) (fs.File, error) {
+	file, err := v.FS.Open(name)
+	want := partRARVolume.FindStringSubmatch(name)
+	if !errors.Is(err, fs.ErrNotExist) || want == nil {
+		return file, err
+	}
+	entries, _ := fs.ReadDir(v.FS, ".")
+	for _, entry := range entries {
+		got := partRARVolume.FindStringSubmatch(entry.Name())
+		if got != nil && strings.EqualFold(got[1], want[1]) && strings.TrimLeft(got[2], "0") == strings.TrimLeft(want[2], "0") {
+			return v.FS.Open(entry.Name())
+		}
+	}
+	return file, err
+}
+
 func extractRAR(ctx context.Context, in *os.Root, name string, w *writer) error {
-	rc, err := rardecode.OpenReader(name, rardecode.FileSystem(in.FS()))
+	rc, err := rardecode.OpenReader(name, rardecode.FileSystem(volumeFS{in.FS()}))
 	if err != nil {
 		return rarError(ctx, err)
 	}

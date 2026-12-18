@@ -75,11 +75,13 @@ func TestProcessRARMultipartExtraction(t *testing.T) {
 	cases := map[string][2]string{
 		"zeros":  {"Release.part01.rar", "Release.part02.rar"},
 		"single": {"Release.part1.rar", "Release.part2.rar"},
+		"uneven": {"Release.part09.rar", "Release.part010.rar"},
 	}
 	for name, volumes := range cases {
 		t.Run(name, func(t *testing.T) {
 			in := t.TempDir()
 			out := t.TempDir()
+			mustWrite(t, filepath.Join(out, ".tmp-INTERRUPTED"), payload)
 			first := rarEntry{name: "Movie.mkv", data: payload[:split], split: 0x0002, size: uint32(len(payload)), crc: crc32.ChecksumIEEE(payload)}
 			second := rarEntry{name: "Movie.mkv", data: payload[split:], split: 0x0001, size: uint32(len(payload)), crc: crc32.ChecksumIEEE(payload)}
 			if err := os.WriteFile(filepath.Join(in, volumes[0]), rarVolume([]rarEntry{first}, false, false), 0o600); err != nil {
@@ -98,6 +100,9 @@ func TestProcessRARMultipartExtraction(t *testing.T) {
 			got, err := os.ReadFile(filepath.Join(out, "Movie.mkv"))
 			if err != nil || !bytes.Equal(got, payload) {
 				t.Fatalf("multipart output content differs: %v", err)
+			}
+			if left, _ := os.ReadDir(out); len(left) != 1 {
+				t.Fatalf("output holds %d entries, want only the movie without the interrupted run's temporary file", len(left))
 			}
 		})
 	}
