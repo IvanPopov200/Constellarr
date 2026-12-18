@@ -3,6 +3,7 @@ package downloads
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
@@ -26,4 +27,11 @@ func ReportProgress(m *Manager, id string, updates ...usenet.Progress) {
 func ClaimNext(ctx context.Context, m *Manager) (string, error) {
 	job, _, err := m.claimNext(ctx, m.pool)
 	return job.ID, err
+}
+
+// SetProviderRetry shortens the first wait after a news server failure until the test ends.
+func SetProviderRetry(t *testing.T, wait time.Duration) {
+	real := providerRetry
+	providerRetry = wait
+	t.Cleanup(func() { providerRetry = real })
 }

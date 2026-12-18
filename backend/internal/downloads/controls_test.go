@@ -82,12 +82,12 @@ func TestGuardedWritesRespectControlStates(t *testing.T) {
 		{statusPaused, func() error { return manager.setStatus(ctx, pool, id, "verifying") }},
 		{statusPaused, func() error { return manager.complete(ctx, pool, id, outputs) }},
 		{statusPaused, func() error { return manager.failJob(ctx, pool, id, "late") }},
-		{statusPaused, func() error { return manager.requeueHeld(ctx, pool, id) }},
+		{statusPaused, func() error { return manager.requeueHeld(ctx, pool, id, "") }},
 		{statusCancelled, func() error { return manager.saveProgress(ctx, pool, id, progress) }},
 		{statusCancelled, func() error { return manager.setStatus(ctx, pool, id, "verifying") }},
 		{statusCancelled, func() error { return manager.complete(ctx, pool, id, outputs) }},
 		{statusCancelled, func() error { return manager.failJob(ctx, pool, id, "late") }},
-		{statusCancelled, func() error { return manager.requeueHeld(ctx, pool, id) }},
+		{statusCancelled, func() error { return manager.requeueHeld(ctx, pool, id, "") }},
 	} {
 		if _, err := pool.Exec(ctx, `UPDATE downloads SET status = ?2, pause_reason = '' WHERE id = ?1`, id, tc.state); err != nil {
 			t.Fatalf("set %s: %v", tc.state, err)
