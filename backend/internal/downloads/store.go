@@ -226,7 +226,7 @@ func (m *Manager) claimNext(ctx context.Context, q querier) (Job, []byte, error)
 	}
 	var nzb []byte
 	job, err := scanJob(q.QueryRow(ctx,
-		`UPDATE downloads SET status = ?2, updated_at = `+db.Now+` WHERE id = (
+		`UPDATE downloads SET status = ?2, error = '', updated_at = `+db.Now+` WHERE id = (
 			SELECT id FROM downloads WHERE protocol = 'usenet' AND status = ?1 ORDER BY created_at, id LIMIT 1)
 		 RETURNING `+jobColumns+`, nzb`,
 		statusQueued, statusDownloading), &nzb)
@@ -435,11 +435,11 @@ func (m *Manager) rejectJob(ctx context.Context, q querier, id string) (Job, err
 	return job, nil
 }
 
-// requeueHeld returns a job stopped by the global policy to the queue with its progress intact.
-func (m *Manager) requeueHeld(ctx context.Context, q querier, id string) error {
+// requeueHeld returns a stopped job to the queue with its progress intact; waiting says what it waits for, when that is not the global policy.
+func (m *Manager) requeueHeld(ctx context.Context, q querier, id, waiting string) error {
 	tag, err := q.Exec(ctx,
-		`UPDATE downloads SET status = ?2, updated_at = `+db.Now+` WHERE id = ?1 AND status IN `+activeStatuses,
-		id, statusQueued)
+		`UPDATE downloads SET status = ?2, error = ?3, updated_at = `+db.Now+` WHERE id = ?1 AND status IN `+activeStatuses,
+		id, statusQueued, waiting)
 	if err != nil {
 		return dbError("requeue download", err)
 	}

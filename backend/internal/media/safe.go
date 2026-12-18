@@ -38,6 +38,12 @@ func newWriter(dir string) (*writer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An extraction that was interrupted leaves its temporary file behind, as large as the media it was writing.
+	if stale, err := fs.Glob(root.FS(), ".tmp-*"); err == nil {
+		for _, name := range stale {
+			_ = root.Remove(name)
+		}
+	}
 	return &writer{root: root, index: make(map[string]int)}, nil
 }
 

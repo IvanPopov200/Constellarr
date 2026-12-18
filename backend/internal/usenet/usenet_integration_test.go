@@ -99,8 +99,15 @@ func TestDownloadAssemblesMultipleFiles(t *testing.T) {
 		nzbSpec{subject: `[1/1] "movie.nfo" yEnc (1/1)`, ids: []string{"n1@test"}},
 		nzbSpec{subject: `[1/1] "unavailable.par2" yEnc (1/1)`, ids: []string{"gone@test"}},
 	)
+	// An interrupted run can leave volumes that PAR2 renamed; only its PAR2 files stay for the next one.
+	dir := t.TempDir()
+	for _, name := range []string{"renamed.part01.rar", "earlier.par2"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("left behind"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var progress []Progress
-	result, err := Download(context.Background(), nzb, t.TempDir(), testConfig(server, 3), func(p Progress) {
+	result, err := Download(context.Background(), nzb, dir, testConfig(server, 3), func(p Progress) {
 		progress = append(progress, p)
 	})
 	if err != nil {
@@ -108,6 +115,12 @@ func TestDownloadAssemblesMultipleFiles(t *testing.T) {
 	}
 	if result.MissingSegments != 1 || len(result.Files) != 2 {
 		t.Fatalf("got result %+v, want the two available files and one missing segment", result)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "renamed.part01.rar")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the earlier run's renamed volume is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "earlier.par2")); err != nil {
+		t.Fatalf("the earlier run's PAR2 file was removed: %v", err)
 	}
 	if filepath.Base(result.Files[0]) != "movie.mkv" || filepath.Base(result.Files[1]) != "movie.nfo" {
 		t.Fatalf("unexpected file order: %v", result.Files)
@@ -821,7 +834,7 @@ func TestDownloadAbortsImmediatelyOnAuthFailureAcrossAllServers(t *testing.T) {
 	}
 }
 
-func TestDownloadTripsFailingPrimaryAndCompletesOnBackup(t *testing.T) {
+func TestDownloadNeedsAPrimaryAndIgnoresABrokenBackup(t *testing.T) {
 	tlsCfg, roots := testTLSMaterial(t)
 	withTestRoots(t, roots)
 
@@ -833,72 +846,108 @@ func TestDownloadTripsFailingPrimaryAndCompletesOnBackup(t *testing.T) {
 		ids[i] = fmt.Sprintf("breaker-%d@test", i+1)
 		articles[ids[i]] = yencPart(t, "breaker.mkv", content[i*100:(i+1)*100], i+1, count, int64(i*100), int64(len(content)))
 	}
-	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
-	backup := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	nzb := buildNZB(nzbSpec{subject: `[1/10] "breaker.mkv" yEnc`, ids: ids})
+	bodies := func(server *fakeNNTP) (total int) {
+		for _, id := range ids {
+			total += server.fetchCount(id)
+		}
+		return total
+	}
 
+	// A backup only fills gaps, so a primary that refuses every login stops the job without judging the release.
+	primary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	backup := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", map[string][]byte{})
 	cfg := testConfig(primary, 1)
 	cfg.Servers[0].Password = "wrong"
 	cfg.Servers = append(cfg.Servers, backupServer(backup))
-
-	result, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/10] "breaker.mkv" yEnc`, ids: ids}), t.TempDir(), cfg, nil)
-	if err != nil || result.MissingSegments != 0 || len(result.Files) != 1 {
-		t.Fatalf("download = %+v, %v; want clean completion via backup", result, err)
+	result, err := Download(context.Background(), nzb, t.TempDir(), cfg, nil)
+	if !Unavailable(err) || !strings.Contains(err.Error(), primary.host()+": authentication failed") || result.MissingSegments != 0 {
+		t.Fatalf("refusing primary = %+v, %v; want the primary's login failure and no missing segments", result, err)
 	}
-	got, err := os.ReadFile(result.Files[0])
-	if err != nil || !bytes.Equal(got, content) {
-		t.Fatalf("assembled bytes differ: %v", err)
+	if conns := primary.connections(); conns != tripAfter {
+		t.Fatalf("refusing primary received %d logins, want %d", conns, tripAfter)
 	}
-	if conns := primary.connections(); conns != 1 {
-		t.Fatalf("tripped primary received %d connections across %d segments, want 1", conns, count)
-	}
-	for _, id := range ids {
-		if backup.fetchCount(id) != 1 {
-			t.Fatalf("backup fetched %s %d times, want 1", id, backup.fetchCount(id))
-		}
+	if got := bodies(backup); got != 0 {
+		t.Fatalf("backup served %d requests in place of the refusing primary, want 0", got)
 	}
 
-	// Primary auth failure must not turn a backup 430 miss into a job-level hard error.
+	// A primary out of quota stops the job the same way, and names the quota.
+	quota := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
+	quota.bodyError = "502 " + strings.Repeat("x", 70) + " Download quota exceeded"
+	quotaCfg := testConfig(quota, 4)
+	quotaCfg.Servers = append(quotaCfg.Servers, backupServer(newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)))
+	_, err = Download(context.Background(), nzb, t.TempDir(), quotaCfg, nil)
+	if !Unavailable(err) || !strings.Contains(err.Error(), "quota") {
+		t.Fatalf("primary out of quota = %v, want a quota failure", err)
+	}
+	if got := bodies(quota); got > 4 {
+		t.Fatalf("server out of quota answered %d requests, want it dropped at once", got)
+	}
+
+	// A backup that refuses logins is left out, and what the primary lacks still counts as missing.
 	delete(articles, ids[0])
-	primaryMiss := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "real-secret", nil)
-	backupMiss := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
-	cfgMiss := testConfig(primaryMiss, 1)
-	cfgMiss.Servers[0].Password = "wrong"
-	cfgMiss.Servers = append(cfgMiss.Servers, backupServer(backupMiss))
-	result, err = Download(context.Background(), buildNZB(nzbSpec{subject: `[1/10] "breaker-miss.mkv" yEnc`, ids: ids}), t.TempDir(), cfgMiss, nil)
+	healthy := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	refusing := backupServer(newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles))
+	refusing.Password = "wrong"
+	cfg = testConfig(healthy, 2)
+	cfg.Servers = append(cfg.Servers, refusing)
+	result, err = Download(context.Background(), nzb, t.TempDir(), cfg, nil)
 	if err != nil || result.MissingSegments != 1 || len(result.Files) != 1 {
-		t.Fatalf("primary-auth + backup-430 = %+v, %v; want partial assembly with 1 missing segment and nil error", result, err)
+		t.Fatalf("refusing backup = %+v, %v; want the download assembled with 1 missing segment", result, err)
+	}
+}
+
+func TestDownloadRidesOutTransientServerTrouble(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+
+	const count = 30
+	content := pattern(count * 100)
+	ids := make([]string, count)
+	articles := make(map[string][]byte, count)
+	for i := range count {
+		ids[i] = fmt.Sprintf("transient-%d@test", i+1)
+		articles[ids[i]] = yencPart(t, "transient.mkv", content[i*100:(i+1)*100], i+1, count, int64(i*100), int64(len(content)))
+	}
+	nzb := buildNZB(nzbSpec{subject: `[1/30] "transient.mkv" yEnc`, ids: ids})
+
+	// A login refused once or twice among working ones is not an outage.
+	flaky := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	flaky.refuseLogins = tripAfter - 1
+	flaky.authCode, flaky.authMessage = 502, "Access denied to your node"
+	result, err := Download(context.Background(), nzb, t.TempDir(), testConfig(flaky, 1), nil)
+	if err != nil || result.MissingSegments != 0 || len(result.Files) != 1 {
+		t.Fatalf("download after refused logins = %+v, %v; want clean completion", result, err)
 	}
 
-	// Mid-session 502 quota response with "quota" past byte 64 must trip the breaker and preserve the quota reason.
-	quotaServer := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
-	quotaServer.bodyError = "502 " + strings.Repeat("x", 70) + " Download quota exceeded"
-	quotaIDs := make([]string, 20)
-	for i := range quotaIDs {
-		quotaIDs[i] = fmt.Sprintf("quota-%d@test", i+1)
+	// A segment the server failed to answer for is asked for again before it counts as missing.
+	slow := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	slow.failFirst = map[string]int{ids[3]: maxAttempts}
+	slow.bodyErrorFor = map[string]string{ids[7]: "503 backend unavailable"}
+	result, err = Download(context.Background(), nzb, t.TempDir(), testConfig(slow, 2), nil)
+	if err != nil || result.MissingSegments != 1 || len(result.Files) != 1 {
+		t.Fatalf("download with unanswered segments = %+v, %v; want only the segment that never arrives missing", result, err)
 	}
-	_, err = Download(context.Background(), buildNZB(nzbSpec{subject: `[1/20] "quota.mkv" yEnc`, ids: quotaIDs}), t.TempDir(), testConfig(quotaServer, 1), nil)
-	if err == nil || !strings.Contains(err.Error(), "quota") {
-		t.Fatalf("502 quota download error = %v, want quota error", err)
-	}
-	totalQuotaFetches := 0
-	for _, id := range quotaIDs {
-		totalQuotaFetches += quotaServer.fetchCount(id)
-	}
-	if totalQuotaFetches > 2 {
-		t.Fatalf("502 quota server fetched %d segments, want immediate circuit break", totalQuotaFetches)
+	if got := slow.fetchCount(ids[3]); got != maxAttempts+1 {
+		t.Fatalf("recovered segment was requested %d times, want %d", got, maxAttempts+1)
 	}
 
-	// Concurrent workers hitting primary 502 quota while backup returns 430 on one segment must not surface a hard error.
-	for run := range 8 {
-		concPrimary := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", nil)
-		concPrimary.bodyError = "502 Download quota exceeded"
-		concBackup := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
-		concCfg := testConfig(concPrimary, 4)
-		concCfg.Servers = append(concCfg.Servers, backupServer(concBackup))
-		res, err := Download(context.Background(), buildNZB(nzbSpec{subject: `[1/10] "concurrent-quota.mkv" yEnc`, ids: ids}), t.TempDir(), concCfg, nil)
-		if err != nil || res.MissingSegments != 1 || len(res.Files) != 1 {
-			t.Fatalf("run %d concurrent primary-502 + backup-430 = %+v, %v; want partial assembly with nil error", run, res, err)
-		}
+	// Servers that stop answering are an outage, so nothing is counted missing and the release is not judged.
+	down := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	down.failFirst = map[string]int{}
+	for _, id := range ids[5:] {
+		down.failFirst[id] = 1 << 30
+	}
+	dir := t.TempDir()
+	result, err = Download(context.Background(), nzb, dir, testConfig(down, 1), nil)
+	if !Unavailable(err) || strings.Contains(err.Error(), "missing") || result.MissingSegments != 0 {
+		t.Fatalf("download during an outage = %+v, %v; want a provider failure with nothing missing", result, err)
+	}
+	// What arrived before the outage is kept, so the next attempt only fetches the rest.
+	down.failFirst = nil
+	result, err = Download(context.Background(), nzb, dir, testConfig(down, 1), nil)
+	if err != nil || result.MissingSegments != 0 || down.fetchCount(ids[0]) != 1 {
+		t.Fatalf("download after the outage = %+v, %v with segment 1 requested %d times; want completion from the cache", result, err, down.fetchCount(ids[0]))
 	}
 }
 
@@ -1176,8 +1225,8 @@ func TestDownloadTrips502AuthBackupAndFastFailsMissingPAR2Release(t *testing.T) 
 	if err == nil || !strings.Contains(err.Error(), "missing articles") {
 		t.Fatalf("missing PAR2 release with 502-auth backup error = %v, want missing articles abort", err)
 	}
-	if conns := backup.connections(); conns > 2 {
-		t.Fatalf("502-auth backup received %d connections, want immediate circuit-breaker trip", conns)
+	if conns := backup.connections(); conns > tripAfter {
+		t.Fatalf("502-auth backup received %d connections, want it dropped after %d refusals", conns, tripAfter)
 	}
 	fetched := 0
 	for _, id := range dataIDs {
@@ -1392,13 +1441,17 @@ type fakeNNTP struct {
 	pass  string
 	delay time.Duration
 	// last holds this article until every other one has been flushed, so it provably arrives last.
-	last        string
-	authCode    int
-	authMessage string
+	last         string
+	authCode     int
+	authMessage  string
 	bodyError    string
 	bodyErrorFor map[string]string
-	mu          sync.Mutex
-	articles    map[string][]byte
+	// refuseLogins is how many logins are refused before the right password is accepted.
+	refuseLogins int
+	// failFirst answers the first requests for an article with a server error.
+	failFirst map[string]int
+	mu        sync.Mutex
+	articles  map[string][]byte
 	// statAvailable makes STAT answer 223 for articles this host does not actually hold.
 	statAvailable map[string]bool
 	fetches       map[string]int
@@ -1514,7 +1567,13 @@ func (s *fakeNNTP) serve(conn net.Conn) {
 				send("481 %s\r\n", s.authMessage)
 			}
 		case strings.HasPrefix(upper, "AUTHINFO PASS"):
-			if userSeen && strings.TrimSpace(cmd[len("AUTHINFO PASS"):]) == s.pass {
+			s.mu.Lock()
+			refuse := s.refuseLogins > 0
+			if refuse {
+				s.refuseLogins--
+			}
+			s.mu.Unlock()
+			if !refuse && userSeen && strings.TrimSpace(cmd[len("AUTHINFO PASS"):]) == s.pass {
 				authed = true
 				send("281 authentication accepted\r\n")
 			} else {
@@ -1543,8 +1602,13 @@ func (s *fakeNNTP) serve(conn net.Conn) {
 			id := messageIDArg(cmd)
 			s.mu.Lock()
 			s.fetches[id]++
+			failing := s.fetches[id] <= s.failFirst[id]
 			delay, others := s.delay, len(s.articles)-1
 			s.mu.Unlock()
+			if failing {
+				send("503 backend unavailable\r\n")
+				continue
+			}
 			if delay > 0 {
 				time.Sleep(delay)
 			}

@@ -15,18 +15,25 @@ import (
 
 	"github.com/javi11/nntppool/v5"
 	"golang.org/x/time/rate"
+
+	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 )
 
 const (
 	segmentTimeout = 60 * time.Second
 	maxAttempts    = 2
+	// tripAfter is how many refusals in a row give up on a server, so one refused login among many working connections does not.
+	tripAfter = 3
 )
 
 type serverClient struct {
 	host      string
+	name      string
+	backup    bool
 	pool      *nntppool.Client
 	tripped   atomic.Bool
 	tripErr   atomic.Pointer[error]
+	refused   atomic.Int32
 	status502 atomic.Int32
 }
 
@@ -34,6 +41,7 @@ type serverClient struct {
 func (c *serverClient) trip(err error) {
 	if c.tripErr.CompareAndSwap(nil, &err) {
 		logger.Warn("usenet server circuit breaker tripped", "host", c.host, "error", err)
+		operations.ReportProvider("usenet", c.name, sanitizeProviderError("", err))
 	}
 	c.tripped.Store(true)
 }
@@ -63,12 +71,13 @@ func (task segmentTask) matches(s segment) bool {
 }
 
 type segmentResult struct {
-	task     segmentTask
-	seg      segment
-	err      error
-	hard     bool
-	fatal    bool
-	provider bool
+	task  segmentTask
+	seg   segment
+	err   error
+	hard  bool
+	fatal bool
+	// host names the primary whose outage stopped the job.
+	host string
 }
 
 type partRange struct {
@@ -77,16 +86,16 @@ type partRange struct {
 }
 
 type fileState struct {
-	index       int
-	nzb         *nzbFile
-	name        string
-	size        int64
-	ranges      []partRange
-	parts       []segment
-	completed   int
-	missing     int
-	settled     []bool
-	settledIdx  int
+	index         int
+	nzb           *nzbFile
+	name          string
+	size          int64
+	ranges        []partRange
+	parts         []segment
+	completed     int
+	missing       int
+	settled       []bool
+	settledIdx    int
 	partBegin     []int64
 	damaged       int64
 	knownSize     int64
@@ -252,9 +261,7 @@ func assembleFile(dir, partsDir string, st *fileState) (string, error) {
 			return "", err
 		}
 	}
-	if err := f.Sync(); err != nil {
-		return "", err
-	}
+	// No flush to disk: an interrupted job assembles every file again from the cached parts.
 	if err := f.Close(); err != nil {
 		return "", err
 	}
@@ -311,57 +318,63 @@ func segmentContext(ctx context.Context, limiter *rate.Limiter) (context.Context
 	return context.WithCancel(ctx)
 }
 
+// primaryDown reports the outage that stops a job: backups only fill gaps, so they never stand in for primaries that all refuse to serve.
+func primaryDown(clients []*serverClient) (string, error) {
+	host, cause := "", error(nil)
+	for _, client := range clients {
+		if client.backup {
+			continue
+		}
+		if !client.tripped.Load() {
+			return "", nil
+		}
+		if p := client.tripErr.Load(); p != nil && (cause == nil || errors.Is(*p, nntppool.ErrQuotaExceeded)) {
+			host, cause = client.host, *p
+		}
+	}
+	return host, cause
+}
+
 // fetchSegment tries each configured host with a real BODY before concluding the article is missing.
 func fetchSegment(ctx context.Context, clients []*serverClient, limiter *rate.Limiter, task segmentTask) segmentResult {
 	actx, cancel := segmentContext(ctx, limiter)
 	defer cancel()
-	var hardErr, damagedErr, tripErr, lastErr error
-	allTripped := len(clients) > 0
+	var hardErr, damagedErr, lastErr error
 	for _, client := range clients {
+		if host, err := primaryDown(clients); err != nil {
+			return segmentResult{task: task, err: err, hard: true, fatal: true, host: host}
+		}
 		if client.tripped.Load() {
-			if p := client.tripErr.Load(); p != nil && tripErr == nil {
-				tripErr = *p
-			}
 			continue
 		}
 		if actx.Err() != nil {
 			return segmentResult{task: task, err: actx.Err(), hard: true}
 		}
-		s, err := fetchFromHost(actx, client.pool, task)
+		s, err := fetchFromHost(actx, client, task)
 		if err == nil {
 			return segmentResult{task: task, seg: s}
 		}
 		// Check wire-observed 502 and concurrent breaker state before classifying generic pool errors from torn-down slots.
 		if termErr := client.terminal502Error(); termErr != nil {
 			client.trip(termErr)
-			if tripErr == nil || errors.Is(termErr, nntppool.ErrQuotaExceeded) {
-				tripErr = termErr
-			}
 			continue
 		}
 		if client.tripped.Load() {
-			if p := client.tripErr.Load(); p != nil && tripErr == nil {
-				tripErr = *p
-			}
+			continue
+		}
+		if serverFatalError(err) && client.refused.Load() >= tripAfter {
+			client.trip(err)
 			continue
 		}
 		lastErr = err
-		if serverFatalError(err) {
-			client.trip(err)
-			if tripErr == nil {
-				tripErr = err
-			}
-			continue
-		}
-		allTripped = false
 		if hardError(err) {
 			hardErr = err
 		} else if damagedErr == nil {
 			damagedErr = err
 		}
 	}
-	if allTripped && tripErr != nil {
-		return segmentResult{task: task, err: tripErr, hard: true, fatal: true, provider: true}
+	if host, err := primaryDown(clients); err != nil {
+		return segmentResult{task: task, err: err, hard: true, fatal: true, host: host}
 	}
 	if hardErr != nil {
 		return segmentResult{task: task, err: hardErr, hard: true}
@@ -375,20 +388,31 @@ func fetchSegment(ctx context.Context, clients []*serverClient, limiter *rate.Li
 	return segmentResult{task: task, err: lastErr}
 }
 
-func fetchFromHost(ctx context.Context, client *nntppool.Client, task segmentTask) (segment, error) {
+func fetchFromHost(ctx context.Context, client *serverClient, task segmentTask) (segment, error) {
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		s, err := fetchOnce(ctx, client, task.messageID)
+	for attempt := 0; attempt < maxAttempts; {
+		s, err := fetchOnce(ctx, client.pool, task.messageID)
 		if err == nil && !task.matches(s) {
 			err = fmt.Errorf("%w: expected part %d, received part %d", errBadArticle, task.number, s.Part)
+		}
+		// Any answer about the article, even that it is missing, shows the server is serving.
+		if !hardError(err) {
+			client.refused.Store(0)
 		}
 		if err == nil {
 			return s, nil
 		}
 		lastErr = err
+		if serverFatalError(err) {
+			if client.terminal502Error() != nil || client.tripped.Load() || client.refused.Add(1) >= tripAfter || ctx.Err() != nil {
+				break
+			}
+			continue
+		}
 		if !retryable(err) {
 			break
 		}
+		attempt++
 	}
 	return segment{}, lastErr
 }

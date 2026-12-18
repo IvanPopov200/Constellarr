@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -638,6 +639,125 @@ func waitForStatus(t *testing.T, ctx context.Context, pool *db.Pool, id, status 
 	t.Fatalf("job %s never reached status %q", id, status)
 }
 
+func encodeYEnc(name string, raw []byte) []byte {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "=ybegin line=128 size=%d name=%s\r\n", len(raw), name)
+	col := 0
+	for _, b := range raw {
+		c := b + 42
+		if c == 0 || c == '\r' || c == '\n' || c == '=' || (col == 0 && c == '.') {
+			buf.WriteByte('=')
+			buf.WriteByte(c + 64)
+			col += 2
+		} else {
+			buf.WriteByte(c)
+			col++
+		}
+		if col >= 128 {
+			buf.WriteString("\r\n")
+			col = 0
+		}
+	}
+	if col > 0 {
+		buf.WriteString("\r\n")
+	}
+	fmt.Fprintf(&buf, "=yend size=%d crc32=%08x\r\n", len(raw), crc32.ChecksumIEEE(raw))
+	return buf.Bytes()
+}
+
+// A news server outage keeps the job queued with the reason and finishes it once the server answers again; it never fails the job.
+func TestManagerWaitsOutANewsServerOutage(t *testing.T) {
+	downloads.SetProviderRetry(t, 100*time.Millisecond)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	payload := bytes.Repeat([]byte("Constellarr"), 512)
+	var up atomic.Bool
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				if !up.Load() {
+					return
+				}
+				r, w := bufio.NewReader(c), bufio.NewWriter(c)
+				fmt.Fprint(w, "200 ready\r\n")
+				_ = w.Flush()
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if id, ok := strings.CutPrefix(strings.TrimSpace(line), "BODY "); ok {
+						fmt.Fprintf(w, "222 0 %s\r\n%s.\r\n", id, encodeYEnc("big.buck.bunny.mkv", payload))
+					} else {
+						fmt.Fprint(w, "500 unknown\r\n")
+					}
+					_ = w.Flush()
+				}
+			}(conn)
+		}
+	}()
+
+	pool := testSchema(t)
+	ctx := context.Background()
+	directory := t.TempDir()
+	manager, err := downloads.New(ctx, pool, downloads.Config{
+		Directory: directory,
+		Usenet: usenet.Config{Servers: []usenet.Server{{
+			ID: "local", Name: "local", Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Connections: 1, Enabled: true,
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(manager.Close)
+	insertJob(t, ctx, pool, "outage", "rel-outage", "queued", "[]")
+	manager.Start(context.Background())
+
+	waiting := func() (status, message string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT status, error FROM downloads WHERE id = 'outage'`).Scan(&status, &message); err != nil {
+			t.Fatal(err)
+		}
+		if status == "failed" {
+			t.Fatalf("the outage failed the job: %s", message)
+		}
+		return status, message
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if status, message := waiting(); status == "queued" && strings.Contains(message, "could not reach the provider") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the job never went back to the queue with the outage as its reason")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	up.Store(true)
+	for time.Now().Before(deadline) {
+		if status, _ := waiting(); status == "completed" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	job, err := manager.Get(ctx, "outage")
+	if err != nil || job.Status != "completed" || job.Error != "" {
+		t.Fatalf("job after the outage = %+v, %v; want it completed without an error", job, err)
+	}
+	got, err := os.ReadFile(filepath.Join(directory, "downloads", "outage", "output", "big.buck.bunny.mkv"))
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("downloaded file differs from the article (err=%v, len=%d)", err, len(got))
+	}
+}
+
 // A transfer that stalls right after a burst of updates must still store the newest one, not the first of the burst.
 func TestProgressSavesTheLastUpdateBeforeAStall(t *testing.T) {
 	pool := testSchema(t)
@@ -700,32 +820,6 @@ func TestManagerFetchesDeferredPAR2OnVerifyDamage(t *testing.T) {
 	corrupted := append([]byte(nil), original...)
 	for i := range 5 {
 		corrupted[i*1024] ^= 0xff
-	}
-
-	encodeYEnc := func(name string, raw []byte) []byte {
-		var buf bytes.Buffer
-		fmt.Fprintf(&buf, "=ybegin line=128 size=%d name=%s\r\n", len(raw), name)
-		col := 0
-		for _, b := range raw {
-			c := b + 42
-			if c == 0 || c == '\r' || c == '\n' || c == '=' || (col == 0 && c == '.') {
-				buf.WriteByte('=')
-				buf.WriteByte(c + 64)
-				col += 2
-			} else {
-				buf.WriteByte(c)
-				col++
-			}
-			if col >= 128 {
-				buf.WriteString("\r\n")
-				col = 0
-			}
-		}
-		if col > 0 {
-			buf.WriteString("\r\n")
-		}
-		fmt.Fprintf(&buf, "=yend size=%d crc32=%08x\r\n", len(raw), crc32.ChecksumIEEE(raw))
-		return buf.Bytes()
 	}
 
 	// stripFileDescPackets removes FileDesc packets so par2Set returns ErrPAR2Unreadable until a deferred volume arrives.

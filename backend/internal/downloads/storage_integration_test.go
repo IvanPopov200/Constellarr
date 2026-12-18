@@ -259,18 +259,17 @@ func TestSpaceHoldPausesQueueUntilSpaceReturns(t *testing.T) {
 	}
 	waitForStatus(t, ctx, pool, job.ID, "queued")
 
-	// Space returns; the job then fails only because no Usenet server listens.
+	// Space returns; the job then waits only because no Usenet server listens.
 	free.Store(100 << 30)
-	waitForStatus(t, ctx, pool, job.ID, "failed")
+	waitFor(t, "the wait for the news server", func() bool {
+		current, err := manager.Get(ctx, job.ID)
+		return err == nil && current.Status == "queued" && strings.Contains(current.Error, "could not reach the provider")
+	})
 	if snapshot := manager.PolicySnapshot(); snapshot.Effective.Held || snapshot.Effective.Paused {
 		t.Fatalf("policy after space returned = %+v", snapshot.Effective)
 	}
 	if _, hold := manager.SpaceStatus(); hold != "" {
 		t.Fatalf("hold after space returned = %q", hold)
-	}
-	failed, err := manager.Get(ctx, job.ID)
-	if err != nil || strings.Contains(failed.Error, "disk space") {
-		t.Fatalf("job after space returned = %+v, %v", failed, err)
 	}
 }
 

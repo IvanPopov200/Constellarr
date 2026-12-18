@@ -188,7 +188,7 @@ func (m *Manager) waitForSpace(session *lockSession, id, workspace string, size 
 		}
 	}
 	// Requeue first: the hold lifts by itself once its job is no longer queued.
-	if err := m.requeueHeld(session.ctx, session.conn, id); err != nil && !errors.Is(err, ErrConflict) {
+	if err := m.requeueHeld(session.ctx, session.conn, id, ""); err != nil && !errors.Is(err, ErrConflict) {
 		session.fail()
 		return true
 	}

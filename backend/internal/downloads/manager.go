@@ -106,7 +106,11 @@ const (
 	lockPoll          = 5 * time.Second
 	reconnectDelay    = time.Second
 	persistTimeout    = 3 * time.Second
+	providerRetryMax  = 15 * time.Minute
 )
+
+// providerRetry is the first wait after the news servers fail a job; each further failure doubles it up to providerRetryMax.
+var providerRetry = 30 * time.Second
 
 // SearchAndGrabTimeout bounds the search and grabs of one request, so the client hears back while it still waits.
 var SearchAndGrabTimeout = 45 * time.Second
@@ -243,6 +247,10 @@ type Manager struct {
 
 	controlsMu sync.Mutex
 	controls   map[string]*jobControl
+
+	providerMu       sync.Mutex
+	providerUntil    time.Time
+	providerFailures int
 
 	wake      chan struct{}
 	finished  []func()
@@ -458,6 +466,7 @@ func (m *Manager) Retry(ctx context.Context, id string) (Job, error) {
 	} else {
 		m.dropIntent(id)
 		job, err = m.requeueJob(ctx, m.pool, id)
+		m.retryProvider()
 	}
 	if err == nil {
 		logger.Info("download retried", "job", job.ID, "protocol", job.Protocol, "title", job.Title)
@@ -594,7 +603,7 @@ func (m *Manager) runQueue(session *lockSession) {
 		if session.ctx.Err() != nil {
 			return
 		}
-		if !m.policy.Allowed() {
+		if !m.policy.Allowed() || m.providerWait() > 0 {
 			if !sleep(session.ctx, claimPoll) {
 				return
 			}
@@ -655,12 +664,11 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			return
 		}
 		if !m.waitForSpace(session, job.ID, workspace, size, err) {
-			msg := safeError(err, cfg)
-			logger.Error("usenet job download failed", "job", job.ID, "title", job.Title, "missing_segments", result.MissingSegments, "message", msg, "error", err)
-			m.recordFailure(session, job.ID, msg)
+			m.downloadFailed(session, job, result, safeError(err, cfg), err)
 		}
 		return
 	}
+	m.retryProvider()
 	outputDir, ok := m.jobDir(job.ID, "output")
 	if !ok {
 		m.recordFailure(session, job.ID, "download directory is invalid")
@@ -705,9 +713,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			return
 		}
 		if !m.waitForSpace(session, job.ID, workspace, size, err) {
-			msg := safeError(err, cfg)
-			logger.Error("usenet job processing failed", "job", job.ID, "title", job.Title, "missing_segments", result.MissingSegments, "message", msg, "error", err)
-			m.recordFailure(session, job.ID, msg)
+			m.downloadFailed(session, job, result, safeError(err, cfg), err)
 		}
 		return
 	}
@@ -743,6 +749,40 @@ func (m *Manager) stopForControl(session *lockSession, id string, control *jobCo
 	if err := m.settleStop(session.ctx, session.conn, id, control); err != nil {
 		session.fail()
 	}
+}
+
+// downloadFailed fails a job for good unless the news servers failed it: then it stays queued and the Usenet queue waits, a little longer each time.
+func (m *Manager) downloadFailed(session *lockSession, job Job, result usenet.Result, message string, err error) {
+	if !usenet.Unavailable(err) {
+		logger.Error("usenet job failed", "job", job.ID, "title", job.Title, "missing_segments", result.MissingSegments, "message", message, "error", err)
+		m.recordFailure(session, job.ID, message)
+		return
+	}
+	if err := m.requeueHeld(session.ctx, session.conn, job.ID, message); err != nil {
+		if !errors.Is(err, ErrConflict) {
+			session.fail()
+		}
+		return
+	}
+	m.providerMu.Lock()
+	m.providerFailures++
+	wait := min(providerRetry<<min(m.providerFailures-1, 10), providerRetryMax)
+	m.providerUntil = time.Now().Add(wait)
+	m.providerMu.Unlock()
+	logger.Warn("usenet queue is waiting for the news servers", "job", job.ID, "title", job.Title, "retry_in", wait.String(), "message", message, "error", err)
+}
+
+func (m *Manager) providerWait() time.Duration {
+	m.providerMu.Lock()
+	defer m.providerMu.Unlock()
+	return time.Until(m.providerUntil)
+}
+
+// retryProvider ends the wait for the news servers, after they served a job or once something changed that may have fixed them.
+func (m *Manager) retryProvider() {
+	m.providerMu.Lock()
+	m.providerUntil, m.providerFailures = time.Time{}, 0
+	m.providerMu.Unlock()
 }
 
 func (m *Manager) recordFailure(session *lockSession, id, message string) {
@@ -859,8 +899,9 @@ func (p *progressWriter) saveLocked(ctx context.Context) {
 		p.pending = nil
 	}
 	p.last = time.Now()
+	// A busy database only delays the figures: ending the session over one would restart the transfer, and the next update saves them.
 	if err := p.manager.saveProgress(ctx, p.session.conn, p.id, p.latest); err != nil && !errors.Is(err, ErrConflict) {
-		p.session.fail()
+		logger.Debug("transfer progress was not saved", "job", p.id, "error", err)
 	}
 }
 

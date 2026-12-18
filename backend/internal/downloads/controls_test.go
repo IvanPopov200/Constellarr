@@ -82,12 +82,12 @@ func TestGuardedWritesRespectControlStates(t *testing.T) {
 		{statusPaused, func() error { return manager.setStatus(ctx, pool, id, "verifying") }},
 		{statusPaused, func() error { return manager.complete(ctx, pool, id, outputs) }},
 		{statusPaused, func() error { return manager.failJob(ctx, pool, id, "late") }},
-		{statusPaused, func() error { return manager.requeueHeld(ctx, pool, id) }},
+		{statusPaused, func() error { return manager.requeueHeld(ctx, pool, id, "") }},
 		{statusCancelled, func() error { return manager.saveProgress(ctx, pool, id, progress) }},
 		{statusCancelled, func() error { return manager.setStatus(ctx, pool, id, "verifying") }},
 		{statusCancelled, func() error { return manager.complete(ctx, pool, id, outputs) }},
 		{statusCancelled, func() error { return manager.failJob(ctx, pool, id, "late") }},
-		{statusCancelled, func() error { return manager.requeueHeld(ctx, pool, id) }},
+		{statusCancelled, func() error { return manager.requeueHeld(ctx, pool, id, "") }},
 	} {
 		if _, err := pool.Exec(ctx, `UPDATE downloads SET status = ?2, pause_reason = '' WHERE id = ?1`, id, tc.state); err != nil {
 			t.Fatalf("set %s: %v", tc.state, err)
@@ -328,5 +328,22 @@ func TestCancelKeepsFilesAndHistory(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("Retry removed %s: %v", path, err)
 		}
+	}
+}
+
+// A database that cannot take a progress update must not end the session, which would restart the running transfer.
+func TestProgressSaveFailureKeepsTheSession(t *testing.T) {
+	pool := controlPool(t)
+	manager := controlManager(t, pool)
+	ctx, cancel := context.WithCancel(context.Background())
+	session := manager.holdLock(ctx, func() {})
+	defer session.close()
+	controlJob(t, ctx, pool, "busy", statusDownloading, "", 0)
+	pool.Close()
+	writer := &progressWriter{manager: manager, session: session, id: "busy"}
+	writer.report(usenet.Progress{TotalSegments: 8, CompletedSegments: 3})
+	cancel()
+	if session.lost.Load() {
+		t.Fatal("a failed progress update ended the coordinator session")
 	}
 }

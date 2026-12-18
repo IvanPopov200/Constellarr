@@ -153,6 +153,7 @@ func (m *Manager) editSettings(ctx context.Context, edit func(Config) SettingsUp
 	m.configMu.Lock()
 	m.cfg, m.sources = merged, sources
 	m.configMu.Unlock()
+	m.retryProvider()
 	m.resetHealth(current.Indexers, merged.Indexers)
 	return nil
 }

@@ -481,6 +481,8 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   const attention: Attention[] = []
   if (canDownloads && effective?.held) attention.push({ id: 'disk', title: 'Downloads paused for disk space', detail: sentence(effective.reason), leading: mark(HardDriveIcon, 'text-signal'), href: '#usenet' })
+  const stalled = canDownloads ? (jobs ?? []).find((job) => job.status === 'queued' && job.error) : undefined
+  if (stalled) attention.push({ id: 'provider', title: 'Downloads are waiting for a news server', detail: failureText(stalled.error ?? ''), leading: mark(CircleAlertIcon, 'text-signal'), href: '#usenet' })
   const failed = canDownloads ? (jobs ?? []).filter(needsAttention) : []
   for (const job of failed.slice(0, 3)) {
     const match = matchRelease(job.title, movieList, seriesList)

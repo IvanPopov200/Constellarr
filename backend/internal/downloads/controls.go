@@ -144,7 +144,7 @@ func (m *Manager) settleStop(ctx context.Context, q querier, id string, control 
 		return nil
 	}
 	// A policy hold keeps the job queued with its progress intact.
-	if err := m.requeueHeld(ctx, q, id); err != nil && !errors.Is(err, ErrConflict) {
+	if err := m.requeueHeld(ctx, q, id, ""); err != nil && !errors.Is(err, ErrConflict) {
 		return err
 	}
 	return nil
@@ -214,6 +214,9 @@ func (m *Manager) SetPaused(ctx context.Context, paused bool) (transferpolicy.Sn
 	if snapshot.Effective.Paused {
 		m.holdActive()
 	}
+	if !paused {
+		m.retryProvider()
+	}
 	return snapshot, nil
 }
 
@@ -267,6 +270,7 @@ func (m *Manager) Resume(ctx context.Context, id string) (Job, error) {
 		return Job{}, err
 	}
 	m.clearIntent(control)
+	m.retryProvider()
 	return resumed, nil
 }
 

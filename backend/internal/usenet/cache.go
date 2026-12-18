@@ -149,7 +149,7 @@ func readString(r *bytes.Reader) (string, error) {
 	return string(buf), nil
 }
 
-// writeSegment fsyncs before rename so resume cannot trust a torn write.
+// writeSegment flushes to disk only a part without a CRC: resume rejects a torn write of any other, and a flush per article stalls the transfer whenever the disk is busy.
 func writeSegment(partsDir string, s segment) error {
 	path := cachePath(partsDir, s.MessageID)
 	f, err := os.CreateTemp(partsDir, ".tmp-seg-")
@@ -166,8 +166,10 @@ func writeSegment(partsDir string, s segment) error {
 	if _, err = f.Write(encodeSegment(s)); err != nil {
 		return err
 	}
-	if err = f.Sync(); err != nil {
-		return err
+	if !s.HasCRC {
+		if err = f.Sync(); err != nil {
+			return err
+		}
 	}
 	if err = f.Close(); err != nil {
 		return err
