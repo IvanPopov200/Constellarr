@@ -1,5 +1,5 @@
 import { useCallback, useState, useSyncExternalStore } from 'react'
-import { PlusIcon } from 'lucide-react'
+import { PauseIcon, PlayIcon, PlusIcon, RotateCwIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { Callout, EmptyState, ErrorNote } from '@/components/ui/feedback'
@@ -8,9 +8,11 @@ import { toast } from '@/components/ui/toast'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { isActiveTorrent, patchTorrent, torrentsApi, torrentTopics, type TorrentJob } from '@/lib/torrents-api'
-import { holdFocus, queueOrder, usePoll, useProgress } from '@/lib/use-downloads'
-import { QueueSection, QueueSkeletonRows } from '@/components/download-row'
+import { moveInQueue, withPositions, type QueueMove } from '@/lib/queue-order'
+import { forEachRow, holdFocus, queueOrder, usePoll, useProgress, useSelection } from '@/lib/use-downloads'
+import { QueueSection, QueueSkeletonRows, SelectionBar } from '@/components/download-row'
 import { DownloadActions } from '@/components/download-controls'
+import { pluralize } from '@/components/movies-model'
 import { formatRate, isFinishedTorrent } from '@/components/torrents-shared'
 import { TorrentQueueRow } from '@/components/torrents-queue-row'
 import { TorrentDetailDialog } from '@/components/torrents-detail'
@@ -33,7 +35,7 @@ function subscribeToHash(listener: () => void) {
 
 const sortTorrents = (jobs: TorrentJob[]) =>
   jobs
-    .map((job) => ({ job, createdAt: job.addedAt, updatedAt: job.completedAt ?? job.updatedAt, done: isFinishedTorrent(job) }))
+    .map((job) => ({ job, createdAt: job.addedAt, updatedAt: job.completedAt ?? job.updatedAt, done: isFinishedTorrent(job), position: job.queuePosition }))
     .sort(queueOrder)
     .map((entry) => entry.job)
 
@@ -54,6 +56,7 @@ export function TorrentsPage() {
   const sources = usePoll(torrentsApi.listSources, () => 60_000, canReadSettings)
   const { setData: setJobs, refresh } = queue
   useProgress('torrents', queue.data, patchTorrent, setJobs, refresh, canReadQueue)
+  const selection = useSelection(queue.data ?? [])
 
   const replace = useCallback(
     (job: TorrentJob) => {
@@ -96,7 +99,25 @@ export function TorrentsPage() {
     setDetailOpen(false)
     if (detailId) holdFocus(detailId, 'button')()
   }
-  const row = (job: TorrentJob, inHistory?: boolean) => <TorrentQueueRow key={job.id} job={job} canWrite={canWriteQueue} inHistory={inHistory} onOpen={openDetail} onChanged={replace} onRemoved={removeJob} />
+  const ticks = (rows: TorrentJob[]) => (canWriteQueue && rows.length > 0 ? { checked: rows.every(selection.has), onChange: (on: boolean) => selection.set(rows, on) } : undefined)
+  const row = (job: TorrentJob, inHistory?: boolean) => <TorrentQueueRow key={job.id} job={job} canWrite={canWriteQueue} inHistory={inHistory} selection={ticks([job])} onOpen={openDetail} onChanged={replace} onRemoved={removeJob} />
+  const picked = selection.selected
+  const running = picked.filter((job) => !isFinishedTorrent(job))
+  const move = async (to: QueueMove) => {
+    const ids = moveInQueue(active.map((job) => job.id), new Set(running.map((job) => job.id)), to)
+    await torrentsApi.reorder(ids)
+    setJobs((current) => current && sortTorrents(withPositions(current, ids)))
+    refresh()
+  }
+  // Each bulk action runs on the ticked rows it applies to, as the row buttons would, then lets go of the selection.
+  const bulk = (label: string, icon: typeof PauseIcon, rows: TorrentJob[], call: (id: string) => Promise<unknown>, done: string) => ({
+    label,
+    icon,
+    rows: rows.length,
+    run: () => forEachRow(rows, (job) => call(job.id), `${done} ${pluralize(rows.length, 'torrent')}`).then(selection.clear).finally(refresh),
+  })
+  const cancellable = running.filter((job) => job.status !== 'seeding')
+  const removable = picked.filter((job) => isFinishedTorrent(job) || job.status === 'seeding')
 
   return (
     <div className="flex flex-col gap-6">
@@ -125,6 +146,7 @@ export function TorrentsPage() {
           <QueueSection
             title="Active"
             count={jobs ? active.length : undefined}
+            selection={ticks(active)}
             aside={
               <>
                 {(down > 0 || up > 0) && <span className="figures font-medium text-foreground max-sm:hidden">{[down > 0 && `↓ ${formatRate(down)}`, up > 0 && `↑ ${formatRate(up)}`].filter(Boolean).join('  ')}</span>}
@@ -157,6 +179,7 @@ export function TorrentsPage() {
             <QueueSection
               title="Finished"
               count={finished.length}
+              selection={ticks(finished)}
               aside={
                 canWriteQueue &&
                 clearable.length > 0 && (
@@ -183,6 +206,26 @@ export function TorrentsPage() {
             >
               {finished.map((job) => row(job, true))}
             </QueueSection>
+          )}
+          {canWriteQueue && (
+            <SelectionBar
+              count={picked.length}
+              onClear={selection.clear}
+              onMove={running.length > 0 ? move : undefined}
+              actions={[
+                bulk('Resume', PlayIcon, picked.filter((job) => job.status === 'paused'), torrentsApi.resume, 'Resumed'),
+                bulk('Pause', PauseIcon, running.filter((job) => job.status !== 'paused'), torrentsApi.pause, 'Paused'),
+                bulk('Retry', RotateCwIcon, picked.filter((job) => job.status === 'failed' || job.status === 'cancelled'), torrentsApi.resume, 'Retrying'),
+                {
+                  ...bulk('Cancel downloads', XIcon, cancellable, torrentsApi.cancel, 'Cancelled'),
+                  confirm: { title: `Cancel ${pluralize(cancellable.length, 'torrent')}?`, description: 'They stop and stay in the list. Downloaded pieces are kept, so Retry picks up where they stopped.' },
+                },
+                {
+                  ...bulk('Remove', Trash2Icon, removable, (id) => torrentsApi.remove(id, false), 'Removed'),
+                  confirm: { title: `Remove ${pluralize(removable.length, 'torrent')}?`, description: 'They leave the list and stop seeding. Downloaded files stay on disk.' },
+                },
+              ]}
+            />
           )}
         </div>
       )}

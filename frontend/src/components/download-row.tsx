@@ -1,21 +1,38 @@
 import { Fragment, useId, useState } from 'react'
-import { CheckIcon, CopyIcon } from 'lucide-react'
+import { ArrowDownIcon, ArrowDownToLineIcon, ArrowUpIcon, ArrowUpToLineIcon, CheckIcon, CopyIcon } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Button } from '@/components/ui/button'
+import { CheckboxInput } from '@/components/ui/checkbox'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { Skeleton, Spinner } from '@/components/ui/feedback'
 import { ProgressBar } from '@/components/ui/progress'
 import { toast } from '@/components/ui/toast'
+import { errorMessage } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
+import type { QueueMove } from '@/lib/queue-order'
+
+// The state of a tick box for one row or a whole section.
+export type Tick = { checked: boolean; onChange: (checked: boolean) => void }
+
+// The padding gives fingers a larger target than the box.
+function SelectBox({ label, selection, className }: { label: string; selection: Tick; className?: string }) {
+  return (
+    <label className={cn('pointer-events-auto relative -m-2.5 flex shrink-0 cursor-pointer p-2.5', className)}>
+      <CheckboxInput aria-label={label} checked={selection.checked} onChange={(event) => selection.onChange(event.target.checked)} />
+    </label>
+  )
+}
 
 // A titled run of transfer rows separated by hairlines; no card, so the rows sit directly on the page.
-export function QueueSection({ title, count, aside, children }: { title: string; count?: number; aside?: ReactNode; children: ReactNode }) {
+export function QueueSection({ title, count, aside, selection, children }: { title: string; count?: number; aside?: ReactNode; selection?: Tick; children: ReactNode }) {
   const id = useId()
   return (
     <section aria-labelledby={id}>
-      <div className="flex min-h-10 items-center justify-between gap-4 border-b border-border-strong">
-        <h2 id={id} className="text-[13.5px] font-semibold">
+      <div className="flex min-h-10 items-center gap-3 border-b border-border-strong">
+        {selection && <SelectBox label={`Select all in ${title}`} selection={selection} />}
+        <h2 id={id} className="mr-auto text-[13.5px] font-semibold">
           {title}
           {count !== undefined && <span className="figures ml-2 font-normal text-faint-foreground">{count.toLocaleString()}</span>}
         </h2>
@@ -134,6 +151,7 @@ export function TransferRow({
   notice,
   details,
   onOpen,
+  selection,
 }: {
   id: string
   label: string
@@ -148,6 +166,7 @@ export function TransferRow({
   notice?: ReactNode
   details?: ReactNode
   onOpen?: () => void
+  selection?: Tick
 }) {
   const [open, setOpen] = useState(false)
   const detailsId = useId()
@@ -165,6 +184,7 @@ export function TransferRow({
         />
       )}
       <div className="pointer-events-none relative flex items-start gap-3">
+        {selection && <SelectBox label={`Select ${label}`} selection={selection} className="mt-0.5" />}
         {poster && <div className="pointer-events-auto shrink-0">{poster}</div>}
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-[14px] leading-snug font-medium [overflow-wrap:anywhere]">{title}</p>
@@ -184,5 +204,62 @@ export function TransferRow({
         </div>
       )}
     </li>
+  )
+}
+
+const moves: { to: QueueMove; label: string; icon: LucideIcon }[] = [
+  { to: 'top', label: 'Move to top', icon: ArrowUpToLineIcon },
+  { to: 'up', label: 'Move up', icon: ArrowUpIcon },
+  { to: 'down', label: 'Move down', icon: ArrowDownIcon },
+  { to: 'bottom', label: 'Move to bottom', icon: ArrowDownToLineIcon },
+]
+
+// One action on the ticked rows it applies to; rows is how many those are, and confirm asks first.
+export type BulkAction = { label: string; icon: LucideIcon; rows: number; run: () => Promise<unknown>; confirm?: { title: string; description: string } }
+
+// Floats over the list while rows are ticked: how many, a way out, the queue moves, and the actions that apply.
+export function SelectionBar({ count, onClear, onMove, actions }: { count: number; onClear: () => void; onMove?: (to: QueueMove) => Promise<unknown>; actions: BulkAction[] }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  if (count === 0) return null
+  const applicable = actions.filter((action) => action.rows > 0)
+  const run = async (name: string, action: () => Promise<unknown>) => {
+    setBusy(name)
+    try {
+      await action()
+    } catch (cause) {
+      toast(errorMessage(cause), { tone: 'error' })
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <div
+      role="region"
+      aria-label="Selected downloads"
+      className="sticky bottom-[calc(76px+env(safe-area-inset-bottom))] z-30 mx-auto flex w-full max-w-2xl flex-wrap items-center gap-1 rounded-xl border border-border-strong bg-popover py-1.5 pr-1.5 pl-3.5 shadow-overlay animate-in fade-in-0 slide-in-from-bottom-2 motion-reduce:animate-none lg:bottom-5"
+    >
+      <p className="figures text-[13.5px] font-medium">{count} selected</p>
+      <Button variant="ghost" size="sm" onClick={onClear}>
+        Clear
+      </Button>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+        {onMove && moves.map((move) => <RowAction key={move.to} label={move.label} icon={move.icon} busy={busy === move.to} disabled={busy !== null} onClick={() => void run(move.to, () => onMove(move.to))} />)}
+        {onMove && applicable.length > 0 && <span aria-hidden="true" className="mx-1 h-5 w-px bg-border-strong" />}
+        {applicable.map((action) =>
+          action.confirm ? (
+            <ConfirmDialog
+              key={action.label}
+              trigger={<RowAction label={action.label} icon={action.icon} tone="destructive" disabled={busy !== null} />}
+              title={action.confirm.title}
+              description={action.confirm.description}
+              confirmLabel={action.label}
+              onConfirm={action.run}
+            />
+          ) : (
+            <RowAction key={action.label} label={action.label} icon={action.icon} busy={busy === action.label} disabled={busy !== null} onClick={() => void run(action.label, action.run)} />
+          ),
+        )}
+      </div>
+    </div>
   )
 }

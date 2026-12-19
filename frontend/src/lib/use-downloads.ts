@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { toast } from '@/components/ui/toast'
 import { api, changedEvent, errorMessage, isActiveJob, type DownloadPolicySnapshot, type Job, type Release } from '@/lib/api'
 import { useEvents, type StreamData } from '@/lib/events'
+import { withPositions } from '@/lib/queue-order'
 
 // Polls load() on the delay interval() picks from the latest data; refresh() restarts it and drops any response in flight.
 // With topics, an open event stream replaces the timer: an event for one of them, or a resync, loads again instead.
@@ -113,15 +114,52 @@ export function useRowAction(row?: string) {
   return [pending, run] as const
 }
 
-// Live work keeps its queue order so rows never jump when paused; history shows the latest first.
-export function queueOrder(a: { createdAt: string; updatedAt: string; done: boolean }, b: { createdAt: string; updatedAt: string; done: boolean }) {
+// Rows ticked for a bulk action. Rows that left the list drop out, and Escape clears the rest unless a dialog is open.
+export function useSelection<T extends { id: string }>(rows: T[]) {
+  const [ids, setIds] = useState<Set<string>>(new Set())
+  const selected = rows.filter((row) => ids.has(row.id))
+  const count = selected.length
+  useEffect(() => {
+    if (count === 0) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]')) setIds(new Set())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [count])
+  // Ticks or clears several rows at once: one row's box, or a whole section's.
+  const set = (targets: T[], on: boolean) =>
+    setIds((current) => {
+      const next = new Set(current)
+      for (const row of targets) {
+        if (on) next.add(row.id)
+        else next.delete(row.id)
+      }
+      return next
+    })
+  return { selected, has: (row: T) => ids.has(row.id), set, clear: () => setIds(new Set()) }
+}
+
+// Runs one action over every row; a partial failure reports how many failed with the first reason.
+export async function forEachRow<T>(rows: T[], call: (row: T) => Promise<unknown>, done: string) {
+  const results = await Promise.allSettled(rows.map(call))
+  const failed = results.filter((result) => result.status === 'rejected')
+  if (failed.length > 0) throw new Error(`${failed.length} of ${rows.length} failed. ${errorMessage(failed[0].reason)}`)
+  toast(done, { tone: 'success' })
+}
+
+type Ordered = { createdAt: string; updatedAt: string; done: boolean; position?: number }
+
+// Live work keeps its queue order so rows never jump when paused: the places a user gave first, then the order added. History shows the latest first.
+export function queueOrder(a: Ordered, b: Ordered) {
   if (a.done !== b.done) return a.done ? 1 : -1
-  return a.done ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt) : Date.parse(a.createdAt) - Date.parse(b.createdAt)
+  if (a.done) return Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+  return (a.position ?? Infinity) - (b.position ?? Infinity) || Date.parse(a.createdAt) - Date.parse(b.createdAt)
 }
 
 const sortJobs = (jobs: Job[]) =>
   jobs
-    .map((job) => ({ job, createdAt: job.createdAt, updatedAt: job.finishedAt ?? job.updatedAt, done: !isActiveJob(job) }))
+    .map((job) => ({ job, createdAt: job.createdAt, updatedAt: job.finishedAt ?? job.updatedAt, done: !isActiveJob(job), position: job.queuePosition }))
     .sort(queueOrder)
     .map((entry) => entry.job)
 
@@ -166,8 +204,16 @@ export function useDownloads(enabled = true) {
   const resume = useCallback(async (job: Job) => apply(await api.resumeDownload(job.id)), [apply])
   const cancel = useCallback(async (job: Job) => apply(await api.cancelDownload(job.id)), [apply])
   const reject = useCallback(async (job: Job) => apply(await api.rejectDownload(job.id)), [apply])
+  const reorder = useCallback(
+    async (ids: string[]) => {
+      await api.reorderDownloads(ids)
+      setData((current) => current && sortJobs(withPositions(current, ids)))
+      refresh()
+    },
+    [refresh, setData],
+  )
 
-  return { jobs, error, refresh, download, retry, pause, resume, cancel, reject }
+  return { jobs, error, refresh, download, retry, pause, resume, cancel, reject, reorder }
 }
 
 type PolicyState = { snapshot: DownloadPolicySnapshot | null; error: string | null }

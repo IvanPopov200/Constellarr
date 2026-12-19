@@ -541,6 +541,10 @@ func TestManagerReorderRunsTheFirstJobNext(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add(%s): %v", release, err)
 		}
+		// Jobs added within one millisecond would otherwise start in any order.
+		if _, err := pool.Exec(ctx, `UPDATE downloads SET created_at = ?2 WHERE id = ?1`, job.ID, time.Date(2020, 1, 1, 0, 0, len(ids), 0, time.UTC)); err != nil {
+			t.Fatalf("set created_at: %v", err)
+		}
 		ids = append(ids, job.ID)
 	}
 	manager.Start(ctx)
