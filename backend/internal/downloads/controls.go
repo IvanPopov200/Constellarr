@@ -304,6 +304,44 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 	return cancelled, nil
 }
 
+// CancelFor stops the unfinished downloads grabbed for a movie, series or album that is being removed, since nothing could import them afterwards.
+// Finished downloads keep their history and seeding.
+func (m *Manager) CancelFor(ctx context.Context, mediaType, libraryID string) error {
+	rows, err := m.pool.Query(ctx, `SELECT d.id FROM downloads d JOIN (
+		SELECT job_id, 'movie' AS media_type, movie_id AS library_id FROM movie_acquisitions
+		UNION ALL SELECT job_id, 'tv', series_id FROM tv_acquisitions
+		UNION ALL SELECT job_id, 'music', album_id FROM music_acquisitions) a ON a.job_id = d.id
+		WHERE a.media_type = ?1 AND a.library_id = ?2 AND d.status NOT IN ('completed', 'cancelled')`, mediaType, libraryID)
+	if err != nil {
+		return dbError("list downloads to cancel", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return dbError("list downloads to cancel", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return dbError("list downloads to cancel", err)
+	}
+	for _, id := range ids {
+		// The stored status of a torrent can trail the engine, so the live one decides.
+		job, err := m.Get(ctx, id)
+		if err == nil && job.Status != statusCompleted && job.Status != statusCancelled {
+			_, err = m.Cancel(ctx, id)
+		}
+		// A download that finished or was removed in the meantime has nothing left to stop.
+		if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
 // Reorder puts the listed Usenet jobs first in the queue, in the given order.
 func (m *Manager) Reorder(ctx context.Context, ids []string) error {
 	if len(ids) == 0 || len(ids) > maxReorder {

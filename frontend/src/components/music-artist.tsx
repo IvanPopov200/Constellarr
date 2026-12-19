@@ -297,7 +297,7 @@ function ArtistView({
       {removing && (
         <MusicConfirm
           title={`Remove ${artist.name}?`}
-          description={`The artist and ${plural(albums.length, 'album')} leave your library and are no longer searched.`}
+          description={`The artist and ${plural(albums.length, 'album')} leave your library, are no longer searched, and their unfinished downloads are cancelled.`}
           confirmLabel="Remove artist"
           onClose={() => setRemoving(false)}
           onConfirm={async () => {

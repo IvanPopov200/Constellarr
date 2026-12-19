@@ -819,8 +819,11 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 	if err != nil {
 		return err
 	}
-	if deleteFiles {
-		for _, album := range artist.Albums {
+	for _, album := range artist.Albums {
+		if err := s.Downloads.CancelFor(ctx, "music", album.ID); err != nil {
+			return err
+		}
+		if deleteFiles {
 			if err := s.removeAlbumFiles(ctx, album); err != nil {
 				return err
 			}
@@ -1060,6 +1063,9 @@ func mergeTracks(existing, fresh []Track) []Track {
 func (s *Service) RemoveAlbum(ctx context.Context, id string, deleteFiles bool) error {
 	album, err := s.Store.Album(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := s.Downloads.CancelFor(ctx, "music", id); err != nil {
 		return err
 	}
 	if deleteFiles {

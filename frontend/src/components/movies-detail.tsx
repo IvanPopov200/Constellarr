@@ -436,7 +436,7 @@ export function MovieDetail({
         open={removing}
         onOpenChange={setRemoving}
         title={`Remove ${title}?`}
-        description="It leaves the catalog and stops being monitored. Files on disk and running downloads are left alone."
+        description="It leaves the catalog, stops being monitored, and its unfinished downloads are cancelled. Files on disk are left alone."
         confirmLabel="Remove"
         onConfirm={async () => {
           await onRemove(movie.id)
