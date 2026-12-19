@@ -1,6 +1,7 @@
 package subtitles
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -171,7 +172,7 @@ func openSubtitlesFixture(t *testing.T, payload string, hits *int) http.HandlerF
 			if r.Header.Get("Api-Key") != "test-key" {
 				t.Errorf("search Api-Key = %q", r.Header.Get("Api-Key"))
 			}
-			w.Write([]byte(`{"data":[{"attributes":{"subtitle_id":"7","language":"en","download_count":900,"hearing_impaired":false,"foreign_parts_only":false,"format":"srt","fps":23.976,"ratings":8.4,"release":"Film.2020.WEBDL","files":[{"file_id":42,"file_name":"film.2020.en.srt"}]}}]}`))
+			w.Write([]byte(`{"data":[{"attributes":{"subtitle_id":"7","language":"en","download_count":900,"hearing_impaired":false,"foreign_parts_only":false,"format":null,"fps":23.976,"ratings":8.4,"release":"Film.2020.1080p.WEBDL","files":[{"file_id":42,"file_name":"film.2020.en"}]}}]}`))
 		case "/download":
 			w.Write([]byte(`{"link":"http://` + r.Host + `/files/42.srt","file_name":"film.2020.en.srt","requests":1,"remaining":17,"reset_time_utc":"2026-10-06 00:00:00"}`))
 		case "/files/42.srt":
@@ -240,8 +241,14 @@ func TestServiceScanWantedAndAutoDownload(t *testing.T) {
 	}
 	// A sibling sidecar appearing rewrites the video, yet the downloaded row keeps its provider and date.
 	downloaded := func() (source string, at time.Time) {
-		if err := fixture.pool.QueryRow(ctx, `SELECT source, updated_at FROM subtitle_sidecars WHERE rel_path LIKE '%.en.srt'`).Scan(&source, &at); err != nil {
+		var score int
+		var matchedBy string
+		if err := fixture.pool.QueryRow(ctx, `SELECT source, updated_at, score, matched_by FROM subtitle_sidecars WHERE rel_path LIKE '%.en.srt'`).Scan(&source, &at, &score, &matchedBy); err != nil {
 			t.Fatal(err)
+		}
+		// Source and resolution agree with the video's file name, enough for an IMDb match to download unattended.
+		if score < defaultCutoffScore || matchedBy != matchRelease {
+			t.Fatalf("downloaded sidecar match = %d by %q", score, matchedBy)
 		}
 		return source, at
 	}
@@ -263,6 +270,74 @@ func TestServiceScanWantedAndAutoDownload(t *testing.T) {
 	history, err := fixture.service.History(ctx, KindMovie, "movie-1", 20)
 	if err != nil || len(history) == 0 || history[0].Action != "downloaded" {
 		t.Fatalf("history = %+v, %v", history, err)
+	}
+	fixture.service.VideosMoved(ctx, KindMovie, []movies.FileMove{{ID: "movie-1", From: fixture.video.Path, To: "Movies/Film (2020)/Film (2020).mkv"}})
+	if nextSource, _ := downloaded(); nextSource != source {
+		t.Fatalf("renamed sidecar source = %q", nextSource)
+	}
+}
+
+// Unattended search trusts the file's hash over popularity and declines a subtitle for a different cut.
+func TestServiceAutoSearchPrefersHashAndDeclinesOtherCut(t *testing.T) {
+	var hashes []string
+	hashMatch := true
+	fixture := newServiceFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/subtitles":
+			hashes = append(hashes, r.URL.Query().Get("moviehash"))
+			w.Write([]byte(`{"data":[
+				{"attributes":{"language":"en","format":"srt","download_count":90000,"ratings":10,"release":"Film.2020.Extended.1080p.WEBDL-GRP","files":[{"file_id":41,"file_name":"film.extended.srt"}]}},
+				{"attributes":{"language":"en","format":"srt","download_count":3,"moviehash_match":` + strconv.FormatBool(hashMatch) + `,"files":[{"file_id":42,"file_name":"film.srt"}]}}]}`))
+		case "/download":
+			w.Write([]byte(`{"link":"http://` + r.Host + `/files/42.srt","file_name":"film.srt","remaining":10}`))
+		case "/files/42.srt":
+			w.Write([]byte(sampleSRT))
+		default:
+			t.Errorf("unexpected provider path %s", r.URL.Path)
+		}
+	})
+	fixture.configureProviders(t, fixture.provider.URL)
+	ctx := context.Background()
+	data := make([]byte, 160<<10)
+	data[7] = 1
+	if err := os.WriteFile(filepath.Join(fixture.root, fixture.video.Path), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted, err := fixture.service.store.DueWanted(ctx, 10)
+	if err != nil || len(wanted) != 1 {
+		t.Fatalf("due wanted = %+v, %v", wanted, err)
+	}
+
+	hashMatch = false
+	fixture.service.autoSearchItem(ctx, cfg, wanted[0])
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 0 {
+		t.Fatalf("a different cut must not download unattended: %+v, %v", jobs, err)
+	}
+	if rows, _ := fixture.service.store.Wanted(ctx); !strings.Contains(rows[videoKey(KindMovie, "movie-1")][0].Error, "below the cutoff") {
+		t.Fatalf("declined search reason = %+v", rows)
+	}
+
+	hashMatch = true
+	fixture.service.autoSearchItem(ctx, cfg, wanted[0])
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if want := movieHash(bytes.NewReader(data), int64(len(data))); len(hashes) != 2 || hashes[1] != want || want == "" {
+		t.Fatalf("searches sent hashes %v, want %s", hashes, want)
+	}
+	var score int
+	var matchedBy string
+	if err := fixture.pool.QueryRow(ctx, `SELECT score, matched_by FROM subtitle_sidecars WHERE rel_path LIKE '%.en.srt'`).Scan(&score, &matchedBy); err != nil || score != 100 || matchedBy != matchHash {
+		t.Fatalf("hash-matched sidecar = %d by %q, %v", score, matchedBy, err)
 	}
 }
 

@@ -241,7 +241,7 @@ func (s *Store) Inventory(ctx context.Context) (map[string][]Sidecar, error) {
 
 func querySidecars(ctx context.Context, q querier, where string, args ...any) (map[string][]Sidecar, error) {
 	rows, err := q.Query(ctx,
-		`SELECT video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at
+		`SELECT video_kind, video_id, rel_path, language, format, forced, hi, source, size, score, matched_by, updated_at
 		 FROM subtitle_sidecars `+where+` ORDER BY video_kind, video_id, rel_path`, args...)
 	if err != nil {
 		return nil, dbError("list subtitle sidecars", err)
@@ -251,7 +251,7 @@ func querySidecars(ctx context.Context, q querier, where string, args ...any) (m
 	for rows.Next() {
 		var item Sidecar
 		if err := rows.Scan(&item.Kind, &item.VideoID, &item.Path, &item.Language, &item.Format,
-			&item.Forced, &item.HI, &item.Source, &item.Size, &item.UpdatedAt); err != nil {
+			&item.Forced, &item.HI, &item.Source, &item.Size, &item.Score, &item.MatchedBy, &item.UpdatedAt); err != nil {
 			return nil, dbError("list subtitle sidecars", err)
 		}
 		key := videoKey(item.Kind, item.VideoID)
@@ -478,7 +478,7 @@ func sameWanted(a, b []Wanted) bool {
 	return true
 }
 
-// replaceSidecars reconciles one video's stored sidecars with the files found on disk, keeping each row's source.
+// replaceSidecars reconciles one video's stored sidecars with the files found on disk, keeping each row's source and match.
 func replaceSidecars(ctx context.Context, tx db.Tx, kind, id string, sidecars []Sidecar) error {
 	paths := make([]string, 0, len(sidecars))
 	for _, sidecar := range sidecars {
@@ -526,13 +526,13 @@ func (s *Store) UpsertSidecar(ctx context.Context, sidecar Sidecar) error {
 
 func upsertSidecar(ctx context.Context, tx db.Tx, sidecar Sidecar) error {
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+		`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at, score, matched_by)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
 		 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
-		 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced,
-		     hi = EXCLUDED.hi, source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10`,
+		 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced, hi = EXCLUDED.hi,
+		     source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10, score = ?11, matched_by = ?12`,
 		sidecar.Kind, sidecar.VideoID, sidecar.Path, sidecar.Language, sidecar.Format,
-		sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC()); err != nil {
+		sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC(), sidecar.Score, sidecar.MatchedBy); err != nil {
 		return dbError("save subtitle sidecar", err)
 	}
 	return nil

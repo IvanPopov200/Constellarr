@@ -259,15 +259,15 @@ export function SubtitleLanguages({ className }: { className?: string }) {
                 ))}
               </Select>
             </Field>
-            <Field label="Minimum match score" htmlFor="subtitle-cutoff-score" hint="Automatic downloads need at least this score." error={scoreValue === null ? 'Enter a number.' : undefined}>
+            <Field label="Minimum match score" htmlFor="subtitle-cutoff-score" hint="Out of 100. Automatic downloads also need a file hash match, or an IMDb match that agrees with the video's release." error={scoreValue === null ? 'Enter a number.' : undefined}>
               <NumberInput
                 id="subtitle-cutoff-score"
                 value={scoreValue}
                 min={1}
-                max={200}
+                max={100}
                 onChange={setScore}
                 onBlur={() => {
-                  if (score === undefined || score === null || score < 1 || score > 200 || score === settings.cutoffScore) return
+                  if (score === undefined || score === null || score < 1 || score > 100 || score === settings.cutoffScore) return
                   void persist({ cutoffScore: score }, 'Minimum match score updated').then(() => setScore(undefined))
                 }}
                 onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}

@@ -63,7 +63,7 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 	}
 	// Config writes accept secrets but never return them.
 	configBody := `{"enabled":true,"autoSearch":true,"autoDownload":true,"scanMinutes":30,"searchIntervalHours":6,` +
-		`"retryMinutes":60,"cutoffScore":55,"providerTimeoutSeconds":20,"defaultProfileId":"default",` +
+		`"retryMinutes":60,"cutoffScore":60,"providerTimeoutSeconds":20,"defaultProfileId":"default",` +
 		`"providers":[{"id":"opensubtitles","name":"OpenSubtitles","type":"opensubtitles",` +
 		`"endpoint":"https://api.opensubtitles.com/api/v1","username":"user","password":"hunter2",` +
 		`"apiKey":"top-secret","enabled":true}],` +

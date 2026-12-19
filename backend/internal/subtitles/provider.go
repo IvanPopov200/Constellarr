@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
+	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
 const (
@@ -43,6 +46,8 @@ type SearchQuery struct {
 	Episode      int
 	Languages    []string
 	Limit        int
+	// MovieHash is the video's OpenSubtitles hash, empty when the file could not be hashed.
+	MovieHash string
 }
 
 // Downloaded is a provider subtitle payload with quota context.
@@ -344,9 +349,12 @@ func (p *openSubtitles) Search(ctx context.Context, query SearchQuery) ([]Result
 			params.Set("year", strconv.Itoa(query.Year))
 		}
 	}
-	matchedBy := "imdb"
+	if query.MovieHash != "" {
+		params.Set("moviehash", query.MovieHash)
+	}
+	matchedBy := matchID
 	if !params.Has("imdb_id") && !params.Has("parent_imdb_id") {
-		matchedBy = "title"
+		matchedBy = matchTitle
 		if query.Query == "" {
 			return nil, fmt.Errorf("%w: a video title or IMDb ID is needed to search", ErrInvalid)
 		}
@@ -367,13 +375,21 @@ func (p *openSubtitles) Search(ctx context.Context, query SearchQuery) ([]Result
 		if fileID == "" || fileID == "0" {
 			continue
 		}
+		format := strings.ToLower(attributes.Format)
+		if format == "" {
+			format = string(sidecarFormats[strings.ToLower(path.Ext(fileName))])
+		}
+		matched := matchedBy
+		if query.MovieHash != "" && attributes.MoviehashMatch {
+			matched = matchHash
+		}
 		results = append(results, Result{
 			ProviderID:   p.id,
 			ProviderName: p.name,
 			FileID:       fileID,
 			SubtitleID:   attributes.SubtitleID.String(),
 			Language:     attributes.Language,
-			Format:       strings.ToLower(attributes.Format),
+			Format:       format,
 			Forced:       attributes.ForeignPartsOnly,
 			HI:           attributes.HearingImpaired,
 			FPS:          attributes.FPS,
@@ -381,7 +397,7 @@ func (p *openSubtitles) Search(ctx context.Context, query SearchQuery) ([]Result
 			Rating:       attributes.Ratings,
 			Release:      truncate(attributes.Release, maxTextRunes),
 			FileName:     truncate(fileName, maxTextRunes),
-			MatchedBy:    matchedBy,
+			MatchedBy:    matched,
 		})
 	}
 	return results, nil
@@ -647,6 +663,24 @@ func boundedResults(limit int) int {
 	return limit
 }
 
+// movieHash is the OpenSubtitles file hash: the size plus the little-endian 64-bit word sums of the first and last 64 KiB.
+func movieHash(file io.ReaderAt, size int64) string {
+	const chunk = 64 << 10
+	if size < chunk {
+		return ""
+	}
+	sum, buffer := uint64(size), make([]byte, chunk)
+	for _, offset := range []int64{0, size - chunk} {
+		if _, err := file.ReadAt(buffer, offset); err != nil {
+			return ""
+		}
+		for i := 0; i < chunk; i += 8 {
+			sum += binary.LittleEndian.Uint64(buffer[i:])
+		}
+	}
+	return fmt.Sprintf("%016x", sum)
+}
+
 // numericIMDb converts tt0133093 to the numeric identifier OpenSubtitles expects.
 func numericIMDb(id string) string {
 	digits := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(id)), "tt")
@@ -657,47 +691,83 @@ func numericIMDb(id string) string {
 	return digits
 }
 
-// scoreResult ranks one provider result against a wanted language variant.
-func scoreResult(want LanguagePreference, result Result) int {
+const (
+	matchHash    = "hash"
+	matchRelease = "release"
+	matchTitle   = "title"
+	// matchID marks a provider result found by IMDb ID before scoring names how it matched the release.
+	matchID = "id"
+)
+
+// videoRelease is what results are matched against: the video file name's release details and its probed frame rate.
+type videoRelease struct {
+	quality.Details
+	FPS float64
+}
+
+// scoreResult rates a result from 0 to 100 against a wanted variant and the video on disk, and says why it matched.
+// Language and variant gate the result, a hash match is certain, release agreement earns most points, and popularity breaks ties.
+func scoreResult(want LanguagePreference, video videoRelease, result Result) (int, string) {
 	language, ok := NormalizeLanguage(result.Language)
 	if !ok {
-		return -1
+		return -1, ""
 	}
 	haveBase, haveRegion, _ := strings.Cut(strings.ToLower(language), "-")
 	wantBase, wantRegion, _ := strings.Cut(strings.ToLower(want.Code), "-")
-	if haveBase != wantBase {
-		return -1
+	if haveBase != wantBase || (haveRegion != "" && wantRegion != "" && haveRegion != wantRegion) {
+		return -1, ""
 	}
-	if haveRegion != "" && wantRegion != "" && haveRegion != wantRegion {
-		return -1
+	if result.Forced != want.Forced || (want.HI && !result.HI) {
+		return -1, ""
 	}
-	if result.Forced != want.Forced {
-		return -1
+	if result.MatchedBy == matchHash {
+		return 100, matchHash
 	}
-	score := 20
+	score := 25
 	if haveRegion == wantRegion {
-		score += 20
+		score += 4
 	}
 	if result.HI == want.HI {
-		score += 20
-	} else if want.HI {
-		return -1
+		score += 4
 	} else {
-		score -= 10
+		score -= 6
 	}
 	switch strings.ToLower(result.Format) {
-	case "srt":
-		score += 15
+	case "", "srt":
+		score += 4
 	case "vtt", "webvtt":
-		score += 10
+		score += 3
 	case "ass", "ssa":
-		score += 5
+		score += 2
 	}
-	score += min(10, result.Downloads/500)
-	if result.Rating > 0 {
-		score += int(math.Round(min(10, result.Rating)))
+	have := quality.Parse(cmp.Or(result.Release, strings.TrimSuffix(result.FileName, path.Ext(result.FileName))))
+	agreed := 0
+	for _, field := range []struct {
+		same   bool
+		points int
+	}{
+		{video.Group != "" && strings.EqualFold(video.Group, have.Group), 25},
+		{video.Source != "" && video.Source == have.Source, 15},
+		{video.Resolution > 0 && video.Resolution == have.Resolution, 10},
+		{video.Edition != "" && video.Edition == have.Edition, 10},
+	} {
+		if field.same {
+			score += field.points
+			agreed++
+		}
 	}
-	return score
+	// A different cut or frame rate means different timing, whatever else agrees.
+	if video.Edition != have.Edition {
+		score -= 40
+	}
+	if video.FPS > 0 && result.FPS > 0 && math.Abs(video.FPS-result.FPS) > 0.05 {
+		score -= 40
+	}
+	matchedBy := matchTitle
+	if agreed > 0 {
+		matchedBy = matchRelease
+	}
+	return max(0, min(99, score)), matchedBy
 }
 
 type osSearchResponse struct {
@@ -714,6 +784,7 @@ type osSearchResponse struct {
 			FPS              float64    `json:"fps"`
 			Ratings          float64    `json:"ratings"`
 			Release          string     `json:"release"`
+			MoviehashMatch   bool       `json:"moviehash_match"`
 			Files            []struct {
 				FileID   flexInt `json:"file_id"`
 				FileName string  `json:"file_name"`

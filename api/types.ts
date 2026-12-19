@@ -2320,6 +2320,8 @@ export type SubtitlesDownloadRequest = {
     forced?: boolean;
     hi?: boolean;
     fileName?: string;
+    score?: number;
+    matchedBy?: string;
 };
 
 // From subtitles/types.go
@@ -2490,6 +2492,7 @@ export type SubtitlesResult = {
     rating: number;
     release: string;
     fileName: string;
+    // MatchedBy is hash, release or title: how closely the result is known to fit the video file.
     matchedBy: string;
     score: number;
 };
@@ -2521,6 +2524,9 @@ export type SubtitlesSidecar = {
     hi: boolean;
     source: string;
     size: number;
+    // Score and MatchedBy record how a provider download matched the video when it was chosen.
+    score?: number;
+    matchedBy?: string;
     updatedAt: string;
 };
 
@@ -2536,6 +2542,8 @@ export type SubtitlesStream = {
     hi: boolean;
     default: boolean;
     channels?: number;
+    // FPS is the frame rate of a video stream.
+    fps?: number;
 };
 
 // From subtitles/types.go

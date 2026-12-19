@@ -32,7 +32,7 @@ const (
 	defaultScanMinutes   = 1440
 	defaultSearchHours   = 6
 	defaultRetryMinutes  = 60
-	defaultCutoffScore   = 55
+	defaultCutoffScore   = 60
 	defaultProviderSecs  = 20
 	maxProviders         = 8
 	maxProfileLanguages  = 8
@@ -905,7 +905,7 @@ func normalizeConfig(input Config) (Config, error) {
 	cfg.ScanMinutes = clamp(cfg.ScanMinutes, 5, 1440, defaultScanMinutes)
 	cfg.SearchIntervalHours = clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours)
 	cfg.RetryMinutes = clamp(cfg.RetryMinutes, 5, 1440, defaultRetryMinutes)
-	cfg.CutoffScore = clamp(cfg.CutoffScore, 0, 200, defaultCutoffScore)
+	cfg.CutoffScore = clamp(cfg.CutoffScore, 0, 100, defaultCutoffScore)
 	cfg.ProviderTimeoutSeconds = clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)
 	cfg.DefaultProfileID = strings.TrimSpace(cfg.DefaultProfileID)
 	if cfg.DefaultProfileID == movies.NoSubtitles || (cfg.DefaultProfileID != "" && !profileIDPattern.MatchString(cfg.DefaultProfileID)) {

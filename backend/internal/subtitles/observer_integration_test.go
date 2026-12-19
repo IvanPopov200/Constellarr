@@ -35,7 +35,7 @@ func TestLibraryChangesReachSubtitlesWithoutScan(t *testing.T) {
 		t.Fatalf("movie roots = %+v, %v", movieCfg.RootFolders, err)
 	}
 	root := movieCfg.RootFolders[0]
-	movie, err := movieService.Add(ctx, movies.AddInput{Metadata: metadata.Title{Title: "Fixture Movie", Year: 2020}, Monitored: true})
+	movie, err := movieService.Add(ctx, movies.AddInput{Metadata: metadata.Title{Title: "Fixture Movie", Year: 2020, IMDbID: "tt0000002"}, Monitored: true})
 	if err != nil {
 		t.Fatalf("add movie: %v", err)
 	}

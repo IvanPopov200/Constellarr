@@ -2,15 +2,18 @@ package subtitles
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -449,7 +452,7 @@ func probeAvailable(ffmpegPath string) bool {
 	return err == nil
 }
 
-// ProbeStreams lists embedded audio and subtitle streams for the UI.
+// ProbeStreams lists the main video stream with its frame rate, then embedded audio and subtitle streams for the UI.
 func ProbeStreams(ctx context.Context, ffmpegPath, videoPath string) ([]Stream, error) {
 	probe, err := resolveFFprobe(ffmpegPath)
 	if err != nil {
@@ -474,6 +477,9 @@ func ProbeStreams(ctx context.Context, ffmpegPath, videoPath string) ([]Stream, 
 	}
 	streams := make([]Stream, 0, len(parsed.Streams))
 	for _, item := range parsed.Streams {
+		if item.CodecType == "video" && item.Disposition["attached_pic"] == 0 && !slices.ContainsFunc(streams, func(stream Stream) bool { return stream.Type == "video" }) {
+			streams = append(streams, Stream{Index: item.Index, Type: "video", Codec: item.CodecName, FPS: frameRate(item.AvgFrameRate, item.RFrameRate)})
+		}
 		if item.CodecType != "audio" && item.CodecType != "subtitle" {
 			continue
 		}
@@ -595,14 +601,29 @@ func streamOrdinal(ctx context.Context, ffmpegPath, videoPath string, streamInde
 	return 0, fmt.Errorf("%w: %s stream %d does not exist", ErrNotFound, kind, streamIndex)
 }
 
+// frameRate reads the first usable ffprobe rate such as 24000/1001, rounded to three decimals.
+func frameRate(rates ...string) float64 {
+	for _, rate := range rates {
+		numerator, denominator, _ := strings.Cut(rate, "/")
+		top, err1 := strconv.ParseFloat(numerator, 64)
+		bottom, err2 := strconv.ParseFloat(cmp.Or(denominator, "1"), 64)
+		if err1 == nil && err2 == nil && top > 0 && bottom > 0 && top/bottom <= 240 {
+			return math.Round(top/bottom*1000) / 1000
+		}
+	}
+	return 0
+}
+
 type probeResponse struct {
 	Streams []struct {
-		Index       int               `json:"index"`
-		CodecType   string            `json:"codec_type"`
-		CodecName   string            `json:"codec_name"`
-		Channels    int               `json:"channels"`
-		Tags        map[string]string `json:"tags"`
-		Disposition map[string]int    `json:"disposition"`
+		Index        int               `json:"index"`
+		CodecType    string            `json:"codec_type"`
+		CodecName    string            `json:"codec_name"`
+		Channels     int               `json:"channels"`
+		AvgFrameRate string            `json:"avg_frame_rate"`
+		RFrameRate   string            `json:"r_frame_rate"`
+		Tags         map[string]string `json:"tags"`
+		Disposition  map[string]int    `json:"disposition"`
 	} `json:"streams"`
 }
 

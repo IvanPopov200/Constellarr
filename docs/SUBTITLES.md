@@ -95,8 +95,31 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401. No unofficial no-key provider is included because none is officially supported.
 
-Results are scored by language/region match, variant match (`forced`, HI), format,
-downloads, and rating; the auto-download cutoff defaults to 55.
+Every search also sends the video's OpenSubtitles hash (`moviehash`: the file size plus the
+64-bit little-endian word sums of its first and last 64 KiB) when the file is readable and at
+least 64 KiB, and reads the provider's `moviehash_match` flag.
+
+Results score from 0 to 100, and each carries `matchedBy`, shown beside the score in Find:
+
+- `hash`: the provider matched the file's hash. The score is 100.
+- `release`: the release group, source, resolution, or edition parsed from the result's
+  release name (or file name) agrees with the video's file name.
+- `title`: the result is for the movie or episode, with no release evidence.
+
+Language, region, and the forced and HI variants gate a result as before. Release agreement
+earns most points (group 25, source 15, resolution 10, edition 10). A different edition, or a
+frame rate that differs from the video's when both are known, costs 40 points. Format, region,
+and the HI fit add a few points. Downloads and rating only break ties between equal scores. The
+video's frame rate comes from the stored probe of the current file. Searching never starts
+ffprobe, so a file probed before frame rates were recorded counts its frame rate as unknown
+until the file changes.
+
+Automatic downloads need `cutoffScore` (default 60) and either a hash match or an IMDb-ID
+match with at least one agreeing release field. Title-only matches never download on their
+own. Upgrading keeps stored cutoffs, except the old default of 55, which becomes 60; values
+above 100 become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
+where they survive rescans and renames. Another save to the same path, such as a sync,
+upload, or extraction, clears them.
 
 ## Synchronization
 
@@ -295,8 +318,8 @@ to reconcile drift, and searches due wanted variants. A running migration blocks
 automatic search, import-triggered ones included.
 Desired languages come from the title's language profile (`languages[].forced`/`hi` add forced and
 hearing-impaired variants; `cutoff` stops searching once enough languages are satisfied).
-A download is queued only when `autoDownload` is enabled and the best score reaches
-`cutoffScore`. Failures are recorded per variant with attempt counters and a bounded retry
+A download is queued only when `autoDownload` is enabled and the best result that matched by
+hash, or by IMDb ID and release, reaches `cutoffScore`. Failures are recorded per variant with attempt counters and a bounded retry
 backoff; provider quota/rate-limit errors defer the retry instead of hot-looping. Wanted rows
 are recomputed on every scan, and `satisfied`/`cutoff`/`ignored` variants are not searched.
 
@@ -320,11 +343,11 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | GET/PUT | `/subtitle-profiles`, DELETE `/subtitle-profiles/{id}` | language profiles |
 | GET | `/subtitles/{kind}/{id}` | detail: sidecars, wanted, staged outputs, history, active jobs |
 | POST | `/subtitles/{kind}/{id}/search` | provider search; optional `languages` override |
-| POST | `/subtitles/{kind}/{id}/download` | queue a provider result download |
+| POST | `/subtitles/{kind}/{id}/download` | queue a provider result download; `score` and `matchedBy` from the result are stored with the sidecar |
 | POST | `/subtitles/{kind}/{id}/sync` | queue an offset, fps, audio, reference, or advanced sync |
 | POST | `/subtitles/{kind}/{id}/translate` | queue an AI translation (staged for review) |
 | POST | `/subtitles/{kind}/{id}/extract` | extract an embedded subtitle stream |
-| GET | `/subtitles/{kind}/{id}/streams` | embedded audio/subtitle tracks |
+| GET | `/subtitles/{kind}/{id}/streams` | embedded tracks: the main video stream with its `fps`, then audio and subtitle tracks |
 | GET | `/subtitles/{kind}/{id}/file?path=...` | download a sidecar scoped to the video |
 | DELETE | `/subtitles/{kind}/{id}/file?path=...` | recycle a sidecar of the video and forget it |
 | POST | `/subtitles/{kind}/{id}/upload` | install a file: `fileName`, base64 `data`, `language`, `forced`, `hi` (201 with the sidecar) |

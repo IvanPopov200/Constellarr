@@ -149,15 +149,18 @@ type Video struct {
 
 // Sidecar is one subtitle file stored next to a catalog video.
 type Sidecar struct {
-	Kind      string    `json:"kind"`
-	VideoID   string    `json:"videoId"`
-	Path      string    `json:"path"`
-	Language  string    `json:"language"`
-	Format    string    `json:"format"`
-	Forced    bool      `json:"forced"`
-	HI        bool      `json:"hi"`
-	Source    string    `json:"source"`
-	Size      int64     `json:"size"`
+	Kind     string `json:"kind"`
+	VideoID  string `json:"videoId"`
+	Path     string `json:"path"`
+	Language string `json:"language"`
+	Format   string `json:"format"`
+	Forced   bool   `json:"forced"`
+	HI       bool   `json:"hi"`
+	Source   string `json:"source"`
+	Size     int64  `json:"size"`
+	// Score and MatchedBy record how a provider download matched the video when it was chosen.
+	Score     int       `json:"score,omitempty"`
+	MatchedBy string    `json:"matchedBy,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
@@ -235,8 +238,11 @@ type Result struct {
 	Rating       float64 `json:"rating"`
 	Release      string  `json:"release"`
 	FileName     string  `json:"fileName"`
-	MatchedBy    string  `json:"matchedBy"`
-	Score        int     `json:"score"`
+	// MatchedBy is hash, release or title: how closely the result is known to fit the video file.
+	MatchedBy string `json:"matchedBy"`
+	Score     int    `json:"score"`
+	// automatic marks a result unattended search may download.
+	automatic bool
 }
 
 // WantedTitle is one video still missing wanted languages; Wanted holds only those missing variants.
@@ -279,6 +285,8 @@ type DownloadRequest struct {
 	Forced     bool   `json:"forced"`
 	HI         bool   `json:"hi"`
 	FileName   string `json:"fileName"`
+	Score      int    `json:"score"`
+	MatchedBy  string `json:"matchedBy"`
 }
 
 // UploadRequest installs a subtitle file chosen by the user; Data travels base64-encoded in JSON.
@@ -371,6 +379,8 @@ type Stream struct {
 	HI       bool   `json:"hi"`
 	Default  bool   `json:"default"`
 	Channels int    `json:"channels,omitempty"`
+	// FPS is the frame rate of a video stream.
+	FPS float64 `json:"fps,omitempty"`
 }
 
 // ExtractRequest describes embedded stream extraction; Forced and HI override the stream tags.

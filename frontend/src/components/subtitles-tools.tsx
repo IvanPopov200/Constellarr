@@ -109,6 +109,8 @@ function sidecarOptions(detail: SubtitleDetail) {
   ))
 }
 
+const matchReasons: Record<string, string> = { hash: 'Hash', release: 'Release', title: 'Title' }
+
 const variantKey = (item: { code: string; forced: boolean; hi: boolean }) => `${item.code}|${item.forced}|${item.hi}`
 
 export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx: ToolContext; active: boolean; providerReady?: boolean; onOpenSettings?: () => void }) {
@@ -233,8 +235,8 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
                         .join(' · ')}
                     </p>
                   </div>
-                  <span title="Match score" className="figures w-9 shrink-0 text-right text-[13px] text-muted-foreground">
-                    {result.score}
+                  <span title="How the result matched the video file, and its score out of 100" className="figures shrink-0 text-right text-[13px] text-muted-foreground">
+                    {matchReasons[result.matchedBy] ?? 'Title'} · {result.score}
                   </span>
                   <Button
                     size="sm"
@@ -253,6 +255,8 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
                           forced: result.forced,
                           hi: result.hi,
                           fileName: result.fileName,
+                          score: result.score,
+                          matchedBy: result.matchedBy,
                         }),
                       )
                     }}

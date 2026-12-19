@@ -294,6 +294,10 @@ func TestProbeAndExtractEmbeddedStreams(t *testing.T) {
 	var audioIndex, subtitleIndex = -1, -1
 	for _, stream := range streams {
 		switch stream.Type {
+		case "video":
+			if stream.FPS != 25 {
+				t.Fatalf("video frame rate = %g", stream.FPS)
+			}
 		case "audio":
 			audioIndex = stream.Index
 		case "subtitle":

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
+	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
 
 // job payloads are bounded JSON documents stored with each durable job.
@@ -103,10 +105,13 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	for _, pref := range prefs {
 		languages = append(languages, pref.Code)
 	}
+	release, hash := s.videoMatch(ctx, video)
+	query := searchQuery(video, languages, maxSearchResults)
+	query.MovieHash = hash
 	timeout := time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)) * time.Second
 	for _, provider := range providers {
 		providerCtx, cancel := context.WithTimeout(ctx, timeout)
-		results, err := provider.Search(providerCtx, searchQuery(video, languages, maxSearchResults))
+		results, err := provider.Search(providerCtx, query)
 		cancel()
 		if err != nil {
 			outcome.Warnings = append(outcome.Warnings, provider.Name()+": "+publicError(err))
@@ -115,11 +120,13 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 		}
 		s.clearProviderError(provider.ID(), 0, "")
 		for _, result := range results {
-			best, matched := scoreAgainstPrefs(prefs, result)
-			if !matched {
+			byID := result.MatchedBy == matchID
+			best, matchedBy := scoreAgainstPrefs(prefs, release, result)
+			if best < 0 {
 				continue
 			}
-			result.Score = best
+			result.Score, result.MatchedBy = best, matchedBy
+			result.automatic = matchedBy == matchHash || (byID && matchedBy == matchRelease)
 			if language, ok := NormalizeLanguage(result.Language); ok {
 				result.Language = language
 			}
@@ -132,6 +139,9 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 		}
 		if outcome.Results[i].Downloads != outcome.Results[j].Downloads {
 			return outcome.Results[i].Downloads > outcome.Results[j].Downloads
+		}
+		if outcome.Results[i].Rating != outcome.Results[j].Rating {
+			return outcome.Results[i].Rating > outcome.Results[j].Rating
 		}
 		return outcome.Results[i].FileID < outcome.Results[j].FileID
 	})
@@ -152,14 +162,39 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	return outcome
 }
 
-func scoreAgainstPrefs(prefs []LanguagePreference, result Result) (int, bool) {
-	best, matched := -1, false
+func scoreAgainstPrefs(prefs []LanguagePreference, video videoRelease, result Result) (int, string) {
+	best, matchedBy := -1, ""
 	for _, pref := range prefs {
-		if score := scoreResult(pref, result); score > best {
-			best, matched = score, true
+		if score, by := scoreResult(pref, video, result); score > best {
+			best, matchedBy = score, by
 		}
 	}
-	return best, matched
+	return best, matchedBy
+}
+
+// videoMatch reads the video's release details, stored frame rate and hash; an unreadable or tiny file only loses the hash.
+func (s *Service) videoMatch(ctx context.Context, video Video) (videoRelease, string) {
+	name := path.Base(filepath.ToSlash(video.Path))
+	release := videoRelease{Details: quality.Parse(strings.TrimSuffix(name, path.Ext(name)))}
+	handle, err := library.Open(video.rootPath, video.Path)
+	if err != nil {
+		return release, ""
+	}
+	defer handle.Close()
+	info, err := handle.Stat()
+	if err != nil {
+		return release, ""
+	}
+	// Only a probe of the current file is trusted; searching never starts ffprobe.
+	if record, ok, err := s.store.VideoTracks(ctx, video.Kind, video.ID); err == nil && ok && record.current(sidecarAbsPath(video, video.Path), info) {
+		for _, stream := range record.Streams {
+			if stream.Type == "video" && stream.FPS > 0 {
+				release.FPS = stream.FPS
+				break
+			}
+		}
+	}
+	return release, movieHash(handle, info.Size())
 }
 
 func searchQuery(video Video, languages []string, limit int) SearchQuery {
@@ -215,6 +250,9 @@ func (s *Service) Download(ctx context.Context, kind, id string, request Downloa
 	}
 	if !found {
 		return Job{}, fmt.Errorf("%w: provider %q is not enabled", ErrInvalid, request.ProviderID)
+	}
+	if request.Score < 0 || request.Score > 100 || !slices.Contains([]string{"", matchHash, matchRelease, matchTitle}, request.MatchedBy) {
+		return Job{}, fmt.Errorf("%w: the match score must be 0 to 100 from hash, release or title", ErrInvalid)
 	}
 	return s.enqueueDownload(ctx, video, request, "")
 }
@@ -282,6 +320,7 @@ func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 		return "", err
 	}
 	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
+	sidecar.Score, sidecar.MatchedBy = payload.Request.Score, payload.Request.MatchedBy
 	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
 		return "", err
 	}
@@ -341,17 +380,22 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 		return
 	}
 	best := outcome.Results[0]
-	if !cfg.AutoDownload || best.Score < cfg.CutoffScore {
+	// Unattended downloads need the file's hash, or its IMDb ID plus at least one agreeing release detail.
+	eligible := slices.IndexFunc(outcome.Results, func(result Result) bool { return result.automatic && result.Score >= cfg.CutoffScore })
+	if !cfg.AutoDownload || eligible < 0 {
 		message := fmt.Sprintf("best result scored %d, below the cutoff of %d", best.Score, cfg.CutoffScore)
 		if !cfg.AutoDownload {
 			message = fmt.Sprintf("automatic download is off; best result scored %d", best.Score)
+		} else if best.Score >= cfg.CutoffScore {
+			message = fmt.Sprintf("no result scoring %d or more matched the video file by hash or by IMDb ID and release", cfg.CutoffScore)
 		}
 		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", message, next)
 		return
 	}
+	best = outcome.Results[eligible]
 	job, err := s.enqueueDownload(ctx, video, DownloadRequest{
 		ProviderID: best.ProviderID, FileID: best.FileID, Language: item.Language,
-		Forced: item.Forced, HI: item.HI, FileName: best.FileName,
+		Forced: item.Forced, HI: item.HI, FileName: best.FileName, Score: best.Score, MatchedBy: best.MatchedBy,
 	}, "")
 	if err != nil {
 		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", publicError(err), next)
@@ -361,7 +405,7 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	_ = s.store.MarkWantedAttempt(ctx, item, "wanted", "", retry)
 	_ = s.store.Event(ctx, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "queued",
-		Language: item.Language, Message: fmt.Sprintf("queued %s (score %d, job %s)", best.FileName, best.Score, job.ID),
+		Language: item.Language, Message: fmt.Sprintf("queued %s (score %d by %s, job %s)", best.FileName, best.Score, best.MatchedBy, job.ID),
 	})
 }
 
