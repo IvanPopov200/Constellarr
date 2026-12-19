@@ -10,6 +10,7 @@ const basePath = '/api/v1'
 export type SubtitleJob = Types.SubtitlesJob
 export type SubtitleJobResult = Types.SubtitlesJobResult
 export type SubtitleLanguagePreference = Types.SubtitlesLanguagePreference
+export type SubtitleHearing = Types.SubtitlesHearing
 export type SubtitleProfile = Filled<Types.SubtitlesProfile, 'languages'>
 export type SubtitleProvider = Types.SubtitlesProvider
 export type SubtitleSyncConfig = Types.SubtitlesSyncConfig

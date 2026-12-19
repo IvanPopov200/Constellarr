@@ -159,9 +159,11 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
   the same host, port, and username only the password is refreshed. If the download
   client's server list changed since the preview, that server fails with a request
   to preview again instead of mixing two servers' settings.
-- Subtitles (Bazarr 1.x, read as Bazarr 1.5 returns it): language profiles with their
-  forced and hearing-impaired flags, the default profile, score cutoff, search
-  cadence, sync offset limit, and the OpenSubtitles account. A profile's cutoff
+- Subtitles (Bazarr 1.x, using the Bazarr 1.5 API) include language profiles, the
+  default profile, score cutoff, search cadence, sync offset limit and OpenSubtitles
+  account. Profiles keep forced flags and map hearing-impaired flags to `prefer`.
+  Audio exclusion for any language enables the rule for the whole profile. The
+  preview flags profiles where only some languages excluded audio. A profile's cutoff
   language becomes the number of languages that stop searching (Bazarr's "any
   language" cutoff stops after one). If the profile list cannot be read, the
   preview fails rather than importing Bazarr without its profiles.

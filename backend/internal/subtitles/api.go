@@ -139,11 +139,14 @@ func (s *Service) Register(mux *http.ServeMux) {
 		respondSubtitle(w, http.StatusOK, profiles, err)
 	})
 	mux.HandleFunc("PUT /api/v1/subtitle-profiles", func(w http.ResponseWriter, r *http.Request) {
-		var profile Profile
-		if !decodeSubtitleBody(w, r, &profile, true, "profile") {
+		var input struct {
+			Profile
+			SkipAudioLanguages *bool `json:"skipAudioLanguages"`
+		}
+		if !decodeSubtitleBody(w, r, &input, true, "profile") {
 			return
 		}
-		saved, err := s.SaveProfile(r.Context(), profile)
+		saved, err := s.saveProfile(r.Context(), input.Profile, input.SkipAudioLanguages)
 		respondSubtitle(w, http.StatusOK, saved, err)
 	})
 	mux.HandleFunc("DELETE /api/v1/subtitle-profiles/{id}", func(w http.ResponseWriter, r *http.Request) {

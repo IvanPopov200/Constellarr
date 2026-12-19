@@ -1481,14 +1481,18 @@ func (s *Service) applySubtitleProfile(ctx context.Context, plan *Plan, item Pla
 		return itemSkipped, "no supported languages in this profile"
 	}
 	profile := subtitles.Profile{
-		ID:     subtitleProfileID(source.Key),
-		Name:   subtitleProfileName(source),
-		Cutoff: source.Cutoff,
+		ID:                 subtitleProfileID(source.Key),
+		Name:               subtitleProfileName(source),
+		Cutoff:             source.Cutoff,
+		SkipAudioLanguages: source.SkipAudioLanguages,
 	}
+	// Bazarr's hi option asked for an extra hearing-impaired file; Constellarr wants one file per language and ranks HI first.
 	for _, language := range source.Languages {
-		profile.Languages = append(profile.Languages, subtitles.LanguagePreference{
-			Code: language.Code, Forced: language.Forced, HI: language.HI,
-		})
+		hearing := subtitles.HearingAny
+		if language.HI {
+			hearing = subtitles.HearingPrefer
+		}
+		profile.Languages = append(profile.Languages, subtitles.LanguagePreference{Code: language.Code, Forced: language.Forced, HearingImpaired: hearing})
 	}
 	saved, err := s.subtitles.SaveProfile(ctx, profile)
 	if err != nil {

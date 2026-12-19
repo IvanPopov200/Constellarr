@@ -207,3 +207,18 @@ func TestSubtitleErrorMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileAudioDefaultOnCreateAndUpdate(t *testing.T) {
+	_, handler := apiFixture(t)
+	for _, tc := range []struct {
+		setting string
+		want    bool
+	}{{"", true}, {",\"skipAudioLanguages\":false", false}, {"", false}} {
+		body := `{"id":"english","name":"English","languages":[{"code":"en"}]` + tc.setting + "}"
+		status, data := apiRequest(t, handler, http.MethodPut, "/api/v1/subtitle-profiles", body)
+		var saved Profile
+		if status != http.StatusOK || json.Unmarshal(data, &saved) != nil || saved.SkipAudioLanguages != tc.want {
+			t.Fatalf("PUT %s: %d %s, wanted skipAudioLanguages=%t", body, status, data, tc.want)
+		}
+	}
+}

@@ -341,6 +341,58 @@ func TestServiceAutoSearchPrefersHashAndDeclinesOtherCut(t *testing.T) {
 	}
 }
 
+// Preferring hearing-impaired subtitles downloads the HI result of two equal matches under its own .hi name, and it satisfies the language.
+func TestServiceAutoDownloadKeepsHearingImpairedName(t *testing.T) {
+	fixture := newServiceFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/subtitles":
+			w.Write([]byte(`{"data":[
+				{"attributes":{"language":"en","moviehash_match":true,"format":"srt","download_count":9000,"hearing_impaired":false,"release":"Film.2020.1080p.WEBDL","files":[{"file_id":41,"file_name":"film.srt"}]}},
+				{"attributes":{"language":"en","moviehash_match":true,"format":"srt","download_count":3,"hearing_impaired":true,"release":"Film.2020.1080p.WEBDL","files":[{"file_id":42,"file_name":"film.sdh.srt"}]}}]}`))
+		case "/download":
+			w.Write([]byte(`{"link":"http://` + r.Host + `/files/42.srt","file_name":"film.sdh.srt","remaining":10}`))
+		case "/files/42.srt":
+			w.Write([]byte(sampleSRT))
+		default:
+			t.Errorf("unexpected provider path %s", r.URL.Path)
+		}
+	})
+	if err := os.Truncate(filepath.Join(fixture.root, fixture.video.Path), 160<<10); err != nil {
+		t.Fatal(err)
+	}
+	fixture.configureProviders(t, fixture.provider.URL)
+	ctx := context.Background()
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "en", HearingImpaired: HearingPrefer}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wanted, err := fixture.service.store.DueWanted(ctx, 10)
+	if err != nil || len(wanted) != 1 || wanted[0].HI {
+		t.Fatalf("one plain-keyed English row must be due: %+v, %v", wanted, err)
+	}
+	fixture.service.autoSearchItem(ctx, cfg, wanted[0])
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if _, err := os.Stat(filepath.Join(fixture.root, "Movies", "Film (2020)", "Film (2020) [WEBDL-1080p].en.hi.srt")); err != nil {
+		t.Fatalf("the hearing-impaired download must keep its .hi name: %v", err)
+	}
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if missing := missingVariants(t, fixture.service, KindMovie, "movie-1"); missing != 0 {
+		t.Fatalf("missing variants after the HI download = %d", missing)
+	}
+}
+
 // A migration adopts live library folders, so no sidecar may be written there until the user finishes it.
 func TestServiceAutoSearchWaitsForMigrationHold(t *testing.T) {
 	hits := 0
@@ -779,7 +831,7 @@ func TestServiceProfilesFollowTitleSelection(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
 	ctx := context.Background()
 	profile, err := fixture.service.SaveProfile(ctx, Profile{
-		ID: "polish", Name: "Polish", Languages: []LanguagePreference{{Code: "pl"}, {Code: "en", Forced: true, HI: true}},
+		ID: "polish", Name: "Polish", Languages: []LanguagePreference{{Code: "pl"}, {Code: "en", Forced: true, HearingImpaired: HearingPrefer}},
 	})
 	if err != nil {
 		t.Fatalf("save profile: %v", err)
@@ -794,11 +846,11 @@ func TestServiceProfilesFollowTitleSelection(t *testing.T) {
 	if _, err := fixture.service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Base, forced, and hearing-impaired variants plus the plain Polish one are all wanted.
-	if detail, err := fixture.service.Detail(ctx, KindMovie, "movie-1", 10); err != nil || len(detail.Wanted) != 4 || detail.Profile != "polish" {
+	// One English subtitle and a forced one, preferring hearing-impaired cues, plus the plain Polish one are wanted.
+	if detail, err := fixture.service.Detail(ctx, KindMovie, "movie-1", 10); err != nil || len(detail.Wanted) != 3 || detail.Profile != "polish" {
 		t.Fatalf("detail = %+v, %v", detail, err)
 	}
-	if missing := missingVariants(t, fixture.service, KindMovie, "movie-1"); missing != 4 {
+	if missing := missingVariants(t, fixture.service, KindMovie, "movie-1"); missing != 3 {
 		t.Fatalf("missing variants = %d", missing)
 	}
 
@@ -985,6 +1037,7 @@ func buildSubtitleFixtureVideo(t *testing.T, target string) {
 		"-i", cue("plain.srt"), "-i", cue("sdh.srt"), "-i", cue("forced.srt"),
 		"-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s", "-map", "4:s",
 		"-c:v", "mpeg4", "-c:a", "aac", "-c:s", "srt",
+		"-metadata:s:a:0", "language=fra",
 		"-metadata:s:s:0", "language=eng",
 		"-metadata:s:s:1", "language=eng", "-metadata:s:s:1", "title=SDH",
 		"-metadata:s:s:2", "language=kor", "-disposition:s:2", "+forced",
@@ -1330,6 +1383,19 @@ func TestEmbeddedTracksSatisfyWantedAndProbeOnce(t *testing.T) {
 	}
 	if probes() != 2 {
 		t.Fatalf("probes after size change = %d, want 2", probes())
+	}
+
+	// Audio exclusion is independent of whether embedded subtitles count.
+	setEmbeddedSubtitles(t, service, false)
+	profile := Profile{ID: "default", SkipAudioLanguages: true, Languages: []LanguagePreference{{Code: "fr"}, {Code: "en"}}}
+	if _, err := service.SaveProfile(ctx, profile); err != nil {
+		t.Fatal(err)
+	}
+	if summary, err := service.Scan(ctx); err != nil || summary.Wanted != 1 || probes() != 2 {
+		t.Fatalf("French audio must leave only English wanted: %+v, %v", summary, err)
+	}
+	if err := service.reconcileWanted(ctx, KindMovie, movie.ID); err != nil || wantedStatus() != "wanted" {
+		t.Fatalf("audio exclusion after reconciliation: %v", err)
 	}
 }
 

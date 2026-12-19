@@ -791,6 +791,8 @@ type bazarrProfile struct {
 		Language string       `json:"language"`
 		Forced   bazarrScalar `json:"forced"`
 		HI       bazarrScalar `json:"hi"`
+		// AudioExclude skips the language when the audio already has it; older Bazarr builds omit it.
+		AudioExclude bazarrScalar `json:"audio_exclude"`
 	} `json:"items"`
 }
 
@@ -891,6 +893,7 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 		if plan.Key == "" {
 			plan.Key = plan.Name
 		}
+		excluded := 0
 		for _, item := range profile.Items {
 			code, ok := subtitles.NormalizeLanguage(item.Language)
 			if !ok {
@@ -898,12 +901,19 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 				continue
 			}
 			plan.Languages = append(plan.Languages, SubtitleLanguagePlan{Code: code, Forced: item.Forced.on(), HI: item.HI.on()})
+			if item.AudioExclude.on() {
+				excluded++
+			}
 			if profile.Cutoff != "" && profile.Cutoff == item.ID {
 				plan.Cutoff = len(plan.Languages)
 			}
 		}
 		if len(plan.Languages) == 0 {
 			plan.Unsupported = append(plan.Unsupported, "no supported languages")
+		}
+		plan.SkipAudioLanguages = excluded > 0
+		if excluded > 0 && excluded < len(plan.Languages) {
+			plan.Unsupported = append(plan.Unsupported, "audio exclusion for only some languages (Constellarr skips every language the audio already has)")
 		}
 		if profile.Cutoff == bazarrAnyLanguage {
 			plan.Cutoff = 1

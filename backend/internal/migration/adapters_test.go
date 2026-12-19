@@ -553,7 +553,7 @@ func TestDiscoverBazarrContract(t *testing.T) {
 		"/api/system/status":    `{"data":{"bazarr_version":"1.5.6"}}`,
 		"/api/system/languages": `[{"name":"English","code2":"en","enabled":true},{"name":"French","code2":"fr","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
 		// Bazarr 1.5.6 shapes: numeric ids and default profiles, "True"/"False" flags, and a cutoff naming an item id.
-		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":7,"items":[{"id":7,"language":"en","forced":"True","hi":"False"},{"id":8,"language":"fr","forced":"False","hi":"True"}]},
+		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":7,"items":[{"id":7,"language":"en","forced":"True","hi":"False","audio_exclude":"True"},{"id":8,"language":"fr","forced":"False","hi":"True"}]},
 			{"profileId":2,"name":"Odd","cutoff":65535,"items":[{"id":1,"language":"!!","forced":"False","hi":"False"}]}]`,
 		"/api/system/settings": `{"general":{"single_language":false,"language_equals":[],"adaptive_searching":true,"minimum_score":90,"minimum_score_movie":70,
 			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[["/tv","/data/tv"]],"serie_default_profile":1,"movie_default_profile":"","wanted_search_frequency":6},
@@ -583,6 +583,10 @@ func TestDiscoverBazarrContract(t *testing.T) {
 	anime := plan.Profiles[0]
 	if anime.Key != "1" || anime.Cutoff != 1 || len(anime.Languages) != 2 || !anime.Languages[0].Forced || anime.Languages[0].HI || !anime.Languages[1].HI {
 		t.Fatalf("profile mapping: %+v", anime)
+	}
+	// Bazarr excludes audio per language; one excluded language turns the rule on and the difference is reported.
+	if !anime.SkipAudioLanguages || len(anime.Unsupported) != 1 || plan.Profiles[1].SkipAudioLanguages {
+		t.Fatalf("audio exclusion mapping: %+v", plan.Profiles)
 	}
 	if len(plan.Profiles[1].Languages) != 0 || len(plan.Profiles[1].Unsupported) == 0 {
 		t.Fatalf("unsupported languages must be reported: %+v", plan.Profiles[1])

@@ -740,20 +740,18 @@ func scoreResult(want LanguagePreference, video videoRelease, result Result) (in
 	if haveBase != wantBase || (haveRegion != "" && wantRegion != "" && haveRegion != wantRegion) {
 		return -1, ""
 	}
-	if result.Forced != want.Forced || (want.HI && !result.HI) {
+	if result.Forced != want.Forced || !hearingAllows(want.HearingImpaired, result.HI) {
 		return -1, ""
 	}
 	if result.MatchedBy == matchHash {
 		return 100, matchHash
 	}
-	score := 25
+	score := 29
 	if haveRegion == wantRegion {
 		score += 4
 	}
-	if result.HI == want.HI {
-		score += 4
-	} else {
-		score -= 6
+	if want.HearingImpaired == HearingPrefer && result.HI {
+		score += 10
 	}
 	return scoreRelease(video, result, score)
 }

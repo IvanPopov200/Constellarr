@@ -85,11 +85,17 @@ func TestExtractionLanguageSatisfiesWantedVariant(t *testing.T) {
 	if !sidecarSatisfies([]Sidecar{{Language: "en", HI: true}}, LanguagePreference{Code: "en"}) {
 		t.Fatal("a hearing-impaired sidecar must satisfy a plain language request")
 	}
-	if !sidecarSatisfies([]Sidecar{{Language: "en", HI: true}}, LanguagePreference{Code: "en", HI: true}) {
+	if !sidecarSatisfies([]Sidecar{{Language: "en", HI: true}}, LanguagePreference{Code: "en", HearingImpaired: HearingRequire}) {
 		t.Fatal("a hearing-impaired sidecar must satisfy a HI request")
 	}
-	if sidecarSatisfies([]Sidecar{{Language: "en"}}, LanguagePreference{Code: "en", HI: true}) {
+	if sidecarSatisfies([]Sidecar{{Language: "en"}}, LanguagePreference{Code: "en", HearingImpaired: HearingRequire}) {
 		t.Fatal("a plain sidecar must not satisfy a HI request")
+	}
+	if sidecarSatisfies([]Sidecar{{Language: "en", HI: true}}, LanguagePreference{Code: "en", HearingImpaired: HearingAvoid}) {
+		t.Fatal("a hearing-impaired sidecar must not satisfy a language that avoids them")
+	}
+	if !sidecarSatisfies([]Sidecar{{Language: "en"}}, LanguagePreference{Code: "en", HearingImpaired: HearingPrefer}) {
+		t.Fatal("a plain sidecar must still satisfy a language that only prefers HI")
 	}
 	if sidecarSatisfies([]Sidecar{{Language: "en", HI: true, Forced: true}}, LanguagePreference{Code: "en"}) {
 		t.Fatal("a forced sidecar must not satisfy a full-dialogue request")

@@ -67,13 +67,37 @@ func (s *Service) resolveVideo(ctx context.Context, kind, id string) (Video, err
 	return video, nil
 }
 
-// wantedPreferences returns the profile variants for one video, in profile order.
-func (s *Service) wantedPreferences(ctx context.Context, cfg Config, video Video) ([]LanguagePreference, error) {
+func (s *Service) videoProfile(ctx context.Context, cfg Config, video Video) (Profile, error) {
 	profiles, err := s.store.Profiles(ctx)
+	if err != nil {
+		return Profile{}, err
+	}
+	return titleProfile(profiles, cfg, video.profileID), nil
+}
+
+func (s *Service) wantedPreferences(ctx context.Context, cfg Config, video Video) ([]LanguagePreference, error) {
+	profile, err := s.videoProfile(ctx, cfg, video)
 	if err != nil {
 		return nil, err
 	}
-	return profileVariants(titleProfile(profiles, cfg, video.profileID)), nil
+	var streams []Stream
+	if profile.SkipAudioLanguages {
+		streams, _, err = s.currentStreams(ctx, video)
+	}
+	return profileVariants(profile, audioLanguages(streams)), err
+}
+
+// variantPreference finds the profile's preference for one language and forced flag; outside the profile a hearing-impaired variant is required.
+func (s *Service) variantPreference(ctx context.Context, cfg Config, video Video, language string, forced, hi bool) (LanguagePreference, bool) {
+	prefs, err := s.wantedPreferences(ctx, cfg, video)
+	if i := slices.IndexFunc(prefs, func(pref LanguagePreference) bool { return pref.Code == language && pref.Forced == forced }); err == nil && i >= 0 {
+		return prefs[i], true
+	}
+	pref := LanguagePreference{Code: language, Forced: forced, HearingImpaired: HearingAny}
+	if hi {
+		pref.HearingImpaired = HearingRequire
+	}
+	return pref, false
 }
 
 // Search finds provider candidates for the requested variants, or for the video's wanted languages.
@@ -98,11 +122,10 @@ func (s *Service) Search(ctx context.Context, kind, id string, prefs []LanguageP
 		return SearchOutcome{}, fmt.Errorf("%w: at most %d languages can be searched at once", ErrInvalid, maxProfileLanguages)
 	}
 	for i, pref := range prefs {
-		language, ok := NormalizeLanguage(pref.Code)
-		if !ok {
-			return SearchOutcome{}, fmt.Errorf("%w: unsupported language code %q", ErrInvalid, pref.Code)
+		prefs[i], err = normalizePreference(pref)
+		if err != nil {
+			return SearchOutcome{}, err
 		}
-		prefs[i].Code = language
 	}
 	return s.searchVariants(ctx, cfg, video, prefs), nil
 }
@@ -145,11 +168,11 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 		s.clearProviderError(provider.ID(), 0, "")
 		for _, result := range results {
 			byID := result.MatchedBy == matchID
-			best, matchedBy := scoreAgainstPrefs(prefs, release, result)
+			best, matchedBy, preferred := scoreAgainstPrefs(prefs, release, result)
 			if best < 0 {
 				continue
 			}
-			result.Score, result.MatchedBy = best, matchedBy
+			result.Score, result.MatchedBy, result.preferred = best, matchedBy, preferred
 			result.automatic = matchedBy == matchHash || (byID && matchedBy == matchRelease)
 			if language, ok := NormalizeLanguage(result.Language); ok {
 				result.Language = language
@@ -160,6 +183,10 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	sort.SliceStable(outcome.Results, func(i, j int) bool {
 		if outcome.Results[i].Score != outcome.Results[j].Score {
 			return outcome.Results[i].Score > outcome.Results[j].Score
+		}
+		// Hash matches always score 100, so apply the profile preference before popularity.
+		if outcome.Results[i].preferred != outcome.Results[j].preferred {
+			return outcome.Results[i].preferred
 		}
 		if outcome.Results[i].Downloads != outcome.Results[j].Downloads {
 			return outcome.Results[i].Downloads > outcome.Results[j].Downloads
@@ -190,14 +217,16 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	return outcome
 }
 
-func scoreAgainstPrefs(prefs []LanguagePreference, video videoRelease, result Result) (int, string) {
-	best, matchedBy := -1, ""
+func scoreAgainstPrefs(prefs []LanguagePreference, video videoRelease, result Result) (int, string, bool) {
+	best, matchedBy, preferred := -1, "", false
 	for _, pref := range prefs {
-		if score, by := scoreResult(pref, video, result); score > best {
-			best, matchedBy = score, by
+		score, by := scoreResult(pref, video, result)
+		favorsHI := result.HI && pref.HearingImpaired == HearingPrefer
+		if score > best || (score == best && score >= 0 && favorsHI) {
+			best, matchedBy, preferred = score, by, favorsHI
 		}
 	}
-	return best, matchedBy
+	return best, matchedBy, preferred
 }
 
 // videoMatch reads the video's release details, stored frame rate and hash; an unreadable or tiny file only loses the hash.
@@ -314,10 +343,10 @@ func (s *Service) enqueueDownload(ctx context.Context, video Video, job download
 	return queued, nil
 }
 
-// automaticRequest turns a result picked for unattended download into a request for one wanted variant.
+// automaticRequest turns a result picked for unattended download into a request for one wanted variant, named by the file's own HI flag.
 func automaticRequest(result Result, pref LanguagePreference, replaces *replacedSidecar) downloadPayload {
 	return downloadPayload{Automatic: true, Replaces: replaces, Request: DownloadRequest{
-		ProviderID: result.ProviderID, FileID: result.FileID, Language: pref.Code, Forced: pref.Forced, HI: pref.HI,
+		ProviderID: result.ProviderID, FileID: result.FileID, Language: pref.Code, Forced: pref.Forced, HI: result.HI,
 		FileName: result.FileName, Score: result.Score, MatchedBy: result.MatchedBy,
 	}}
 }
@@ -569,8 +598,8 @@ func (s *Service) noteDownloadFailure(ctx context.Context, cfg Config, video Vid
 		s.noteProviderError(chosen.ID(), err)
 		s.pauseProvider(ctx, chosen.ID(), err)
 	}
-	rows, _ := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5`,
-		video.Kind, video.ID, request.Language, request.Forced, request.HI)
+	rows, _ := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4`,
+		video.Kind, video.ID, request.Language, request.Forced)
 	for _, row := range rows[videoKey(video.Kind, video.ID)] {
 		s.markMiss(ctx, cfg, row, message)
 	}
@@ -598,7 +627,10 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 		s.markMiss(ctx, cfg, item, "video file is not available")
 		return
 	}
-	pref := LanguagePreference{Code: item.Language, Forced: item.Forced, HI: item.HI}
+	pref, wanted := s.variantPreference(ctx, cfg, video, item.Language, item.Forced, item.HI)
+	if !wanted {
+		return
+	}
 	outcome := s.searchVariants(ctx, cfg, video, []LanguagePreference{pref})
 	best, message := pickResult(cfg, outcome, func(r Result) bool { return r.automatic })
 	if !cfg.AutoDownload && len(outcome.Results) > 0 {
@@ -1127,7 +1159,7 @@ func (s *Service) videoStreams(ctx context.Context, cfg Config, video Video) ([]
 	if err := s.store.SaveTracks(ctx, record); err != nil {
 		return nil, err
 	}
-	if cfg.EmbeddedSubtitles && s.reconcileWanted(ctx, video.Kind, video.ID) == nil {
+	if s.reconcileWanted(ctx, video.Kind, video.ID) == nil {
 		events.Publish(events.Subtitles, video.ID)
 	}
 	return record.Streams, probeErr
@@ -1428,10 +1460,10 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 	if err != nil {
 		return TryAnotherResult{}, err
 	}
-	pref := LanguagePreference{Code: sidecar.Language, Forced: sidecar.Forced, HI: sidecar.HI}
+	pref, _ := s.variantPreference(ctx, cfg, video, sidecar.Language, sidecar.Forced, sidecar.HI)
 	// Record this search on the variant's wanted row, if the profile wants it, so a scheduled search does not repeat it at once.
 	attempted := func(message string) {
-		rows, _ := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5`, kind, id, pref.Code, pref.Forced, pref.HI)
+		rows, _ := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4`, kind, id, pref.Code, pref.Forced)
 		for _, row := range rows[videoKey(kind, id)] {
 			if message != "" {
 				s.markMiss(ctx, cfg, row, message)
@@ -1494,9 +1526,8 @@ func (s *Service) searchUpgrades(ctx context.Context, cfg Config) {
 		if err != nil {
 			continue
 		}
-		pref := LanguagePreference{Code: current.Language, Forced: current.Forced, HI: current.HI}
-		prefs, err := s.wantedPreferences(ctx, cfg, video)
-		if err != nil || !slices.Contains(prefs, pref) {
+		pref, wanted := s.variantPreference(ctx, cfg, video, current.Language, current.Forced, current.HI)
+		if !wanted || !hearingAllows(pref.HearingImpaired, current.HI) {
 			continue
 		}
 		best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}), func(result Result) bool {

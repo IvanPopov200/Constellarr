@@ -1206,6 +1206,8 @@ export type MigrationSubtitleProfilePlan = {
     name: string;
     languages: MigrationSubtitleLanguagePlan[] | null;
     cutoff: number;
+    // SkipAudioLanguages comes from Bazarr's per-language audio exclusion, which Constellarr applies to the whole profile.
+    skipAudioLanguages?: boolean;
     unsupported?: string[];
 };
 
@@ -2354,6 +2356,10 @@ export type SubtitlesFailedJob = {
 };
 
 // From subtitles/types.go
+// Hearing is how a language treats hearing-impaired subtitles: require and avoid filter results, prefer ranks them first.
+export type SubtitlesHearing = "any" | "avoid" | "prefer" | "require";
+
+// From subtitles/types.go
 // HistoryEntry is one durable subtitle action record.
 export type SubtitlesHistoryEntry = {
     id: number;
@@ -2397,13 +2403,12 @@ export type SubtitlesJobResult = {
 };
 
 // From subtitles/types.go
-// LanguagePreference describes one wanted language variant of a video.
+// LanguagePreference describes one wanted language of a profile, or one variant to search for.
 export type SubtitlesLanguagePreference = {
     code: string;
     // Forced also wants a forced-only (foreign parts) sidecar.
     forced: boolean;
-    // HI requires a hearing-impaired sidecar instead of the plain variant.
-    hi: boolean;
+    hearingImpaired: SubtitlesHearing;
 };
 
 // From subtitles/types.go
@@ -2434,6 +2439,8 @@ export type SubtitlesProfile = {
     languages: SubtitlesLanguagePreference[] | null;
     // Cutoff stops automatic searching once this many languages are satisfied; zero means all.
     cutoff: number;
+    // SkipAudioLanguages stops wanting the plain subtitle of a language the video's tagged audio already has.
+    skipAudioLanguages: boolean;
 };
 
 // From subtitles/types.go
@@ -2689,6 +2696,7 @@ export type SubtitlesVideoDetail = {
     jobs: SubtitlesJob[] | null;
     // Profile is the language profile in effect, or none when the title turned subtitles off.
     profileId: string;
+    languages: SubtitlesLanguagePreference[] | null;
     // Monitored is derived from the title selection for older clients.
     monitored: boolean;
 };

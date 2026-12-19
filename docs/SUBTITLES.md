@@ -47,8 +47,9 @@ Sidecars sit next to the video and share its stem:
 - Languages are canonicalized to BCP-47 with `golang.org/x/text/language`, including ISO 639-2/3
   and bibliographic aliases (`eng` -> `en`, `gre` -> `el`, `rum` -> `ro`, `chi` -> `zh`), while
   region and script subtags are preserved (`pt_br` -> `pt-BR`, `zh-Hans` stays `zh-Hans`)
-- A hearing-impaired file satisfies a plain request; a plain file never satisfies a HI request,
-  and forced subtitles stay an exact variant
+- A file satisfies its language under the language's hearing-impaired preference: `require`
+  needs a HI file, `avoid` refuses one, and `any` or `prefer` take either; forced subtitles stay
+  an exact variant
 - With **Count subtitles inside the video file** on (`embeddedSubtitles`, the default), an
   embedded subtitle track of any codec, image-based included, satisfies its language under
   the same forced and HI rules. Tracks without a recognised language tag never count
@@ -155,11 +156,13 @@ Results score from 0 to 100, and each carries `matchedBy`, shown beside the scor
   release name (or file name) agrees with the video's file name.
 - `title`: the result is for the movie or episode, with no release evidence.
 
-Language, region, and the forced and HI variants gate a result as before. Release agreement
-earns most points (group 25, source 15, resolution 10, edition 10). A different edition, or a
-frame rate that differs from the video's when both are known, costs 40 points. Format, region,
-and the HI fit add a few points. Downloads and rating only break ties between equal scores. The
-video's frame rate comes from the stored probe of the current file. Searching never starts
+Language, region, the forced flag and the hearing-impaired filter determine eligibility.
+Release agreement earns most points (group 25, source 15, resolution 10, edition 10).
+A different edition costs 40 points. A frame rate mismatch costs another 40 when
+both rates are known.
+Format and region add a few points. `any` gives both kinds of subtitles equal weight.
+`prefer` adds 10 points for hearing-impaired files and breaks ties between hash matches
+before downloads and rating. The stored probe supplies the video frame rate. Searching never starts
 ffprobe, so a file probed before frame rates were recorded counts its frame rate as unknown
 until the file changes.
 
@@ -411,8 +414,19 @@ import; a failed refresh is recorded as well.
 `Start` schedules a library scan every `scanMinutes` (default 1440, stored values are kept)
 to reconcile drift, and searches due wanted variants. A running migration blocks every
 automatic search, import-triggered ones included.
-Desired languages come from the title's language profile (`languages[].forced`/`hi` add forced and
-hearing-impaired variants; `cutoff` stops searching once enough languages are satisfied).
+Each profile requests one subtitle per language and an additional forced track when
+`languages[].forced` is set. The cutoff stops searches once enough languages are satisfied.
+The `hearingImpaired` preference applies to full dialogue. Forced tracks can be plain
+or hearing-impaired. For full subtitles, the default `any` accepts both kinds,
+`prefer` favors hearing-impaired results, `avoid` excludes them and `require` accepts
+only those results. Existing `hi: true` choices load as `prefer`. Hearing-impaired files
+keep the `.hi` suffix.
+
+New profiles enable `skipAudioLanguages`. Existing profiles keep it off unless selected.
+A matching audio language suppresses full subtitles but leaves forced subtitles eligible.
+Audio matching uses the base language, ignores untagged tracks and works even when
+embedded subtitles do not count. Both rules share the same stored track probe.
+
 A download is queued only when `autoDownload` is enabled and the best result that matched by
 hash, or by IMDb ID and release, reaches `cutoffScore`. A variant with no usable result is
 searched again after `retryMinutes` (default 60), then 6 hours, a day, and weekly after that.

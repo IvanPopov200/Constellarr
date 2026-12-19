@@ -111,7 +111,9 @@ function sidecarOptions(detail: SubtitleDetail) {
 
 const matchReasons: Record<string, string> = { hash: 'Hash', release: 'Release', title: 'Title' }
 
-const variantKey = (item: { code: string; forced: boolean; hi: boolean }) => `${item.code}|${item.forced}|${item.hi}`
+type Variant = { code: string; forced: boolean; hi: boolean }
+
+const variantKey = (item: Variant) => `${item.code}|${item.forced}|${item.hi}`
 
 export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx: ToolContext; active: boolean; providerReady?: boolean; onOpenSettings?: () => void }) {
   const { detail } = ctx
@@ -120,7 +122,7 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
     return [...new Map(all.filter((item) => item.code).map((item) => [variantKey(item), item])).values()]
   }, [detail])
   const missing = detail.wanted.filter((row) => row.status === 'wanted').map((row) => variantKey({ code: row.language, forced: row.forced, hi: row.hi }))
-  const [extra, setExtra] = useState<SubtitleLanguagePreference[]>([])
+  const [extra, setExtra] = useState<Variant[]>([])
   const [chosen, setChosen] = useState<string[]>(() => (missing.length > 0 ? missing : candidates.map(variantKey)))
   const [results, setResults] = useState<SubtitleResult[] | null>(null)
   const [removed, setRemoved] = useState<SubtitleResult[]>([])
@@ -131,7 +133,10 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
   const [allowing, setAllowing] = useState('')
   const options = [...candidates, ...extra]
   const busy = ctx.job !== null
-  const languages = options.filter((item) => chosen.includes(variantKey(item)))
+  const languages = options.filter((item) => chosen.includes(variantKey(item))).map(({ hi, ...item }): SubtitleLanguagePreference => {
+    const preference = detail.languages?.find((pref) => pref.code === item.code && pref.forced === item.forced)
+    return { ...item, hearingImpaired: hi ? 'require' : preference?.hearingImpaired ?? 'any' }
+  })
 
   const search = async () => {
     setSearching(true)

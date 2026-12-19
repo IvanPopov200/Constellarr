@@ -247,7 +247,7 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 	bazarr := arrFixture(t, upstream, map[string]string{
 		"/api/system/status":             `{"data":{"bazarr_version":"1.5.6"}}`,
 		"/api/system/languages":          `[{"name":"English","code2":"en","enabled":true},{"name":"Polish","code2":"pl","enabled":true},{"name":"Afar","code2":"aa","enabled":false}]`,
-		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":1,"items":[{"id":1,"language":"en","forced":"True","hi":"False"},{"id":2,"language":"pl","forced":"False","hi":"False"}]}]`,
+		"/api/system/languages/profiles": `[{"profileId":1,"name":"Anime","cutoff":1,"items":[{"id":1,"language":"en","forced":"True","hi":"False"},{"id":2,"language":"pl","forced":"False","hi":"True","audio_exclude":"True"}]}]`,
 		"/api/system/settings": `{"general":{"single_language":false,"language_equals":[],"adaptive_searching":true,"minimum_score":90,"minimum_score_movie":70,
 			"upgrade_subs":true,"enabled_providers":["opensubtitlescom","subssabbz"],"path_mappings":[],"serie_default_profile":1,"movie_default_profile":"","wanted_search_frequency":6},
 			"subsync":{"use_subsync":true,"max_offset_seconds":60,"subsync_threshold":90,"subsync_movie_threshold":70},
@@ -619,6 +619,11 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if view.Subtitles == nil || view.Subtitles.MinimumScore != 90 || view.Subtitles.SearchHours != 6 || len(view.Subtitles.ProviderPlans) != 2 {
 		t.Fatalf("subtitle plan: %+v", view.Subtitles)
 	}
+	if !slices.ContainsFunc(view.Unsupported, func(entry Unsupported) bool {
+		return strings.Contains(entry.Detail, "Anime") && strings.Contains(entry.Detail, "audio exclusion")
+	}) {
+		t.Fatal("the migration preview must flag partial audio exclusion on the Anime profile")
+	}
 	if view.Torrents == nil || !view.Torrents.SpeedDownEnabled || view.Torrents.DownloadQueueSize != 5 {
 		t.Fatalf("torrent plan: %+v", view.Torrents)
 	}
@@ -824,7 +829,8 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 			migrated = &profiles[i]
 		}
 	}
-	if migrated == nil || len(migrated.Languages) != 2 || migrated.Cutoff != 1 {
+	if migrated == nil || len(migrated.Languages) != 2 || migrated.Cutoff != 1 || !migrated.SkipAudioLanguages ||
+		migrated.Languages[0].HearingImpaired != subtitles.HearingAny || migrated.Languages[1].HearingImpaired != subtitles.HearingPrefer {
 		t.Fatalf("subtitle profiles: %+v", profiles)
 	}
 	if subtitleCfg.DefaultProfileID != migrated.ID {

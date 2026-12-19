@@ -57,8 +57,10 @@ func (s *Store) seed(ctx context.Context, defaults Config) error {
 	profile := Profile{
 		ID:        "default",
 		Name:      "Default",
-		Languages: []LanguagePreference{{Code: "en"}},
+		Languages: []LanguagePreference{{Code: "en", HearingImpaired: HearingAny}},
 		Cutoff:    1,
+		// Only new installs skip the audio language; a stored default keeps its saved choice.
+		SkipAudioLanguages: true,
 	}
 	encodedProfile, err := encode(profile)
 	if err != nil {
@@ -187,6 +189,8 @@ func (s *Store) Profiles(ctx context.Context) ([]Profile, error) {
 		if err := json.Unmarshal(raw, &profile); err != nil {
 			return nil, dbError("decode subtitle profile", err)
 		}
+		profile.Languages = mergeProfileLanguages(profile.Languages)
+		profile.Cutoff = min(profile.Cutoff, len(profile.Languages))
 		profiles = append(profiles, profile)
 	}
 	return profiles, rows.Err()

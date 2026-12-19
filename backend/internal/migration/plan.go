@@ -310,11 +310,13 @@ type SubtitlePlan struct {
 }
 
 type SubtitleProfilePlan struct {
-	Key         string                 `json:"key"`
-	Name        string                 `json:"name"`
-	Languages   []SubtitleLanguagePlan `json:"languages"`
-	Cutoff      int                    `json:"cutoff"`
-	Unsupported []string               `json:"unsupported,omitempty"`
+	Key       string                 `json:"key"`
+	Name      string                 `json:"name"`
+	Languages []SubtitleLanguagePlan `json:"languages"`
+	Cutoff    int                    `json:"cutoff"`
+	// SkipAudioLanguages comes from Bazarr's per-language audio exclusion, which Constellarr applies to the whole profile.
+	SkipAudioLanguages bool     `json:"skipAudioLanguages,omitempty"`
+	Unsupported        []string `json:"unsupported,omitempty"`
 }
 
 type SubtitleLanguagePlan struct {
@@ -590,6 +592,11 @@ func (s *Service) buildPlan(ctx context.Context, found snapshot, connections []C
 		Unsupported{Area: "general", Detail: "source applications are only read; switch off their RSS sync, searches, and monitoring when you finish the migration so two tools never grab the same titles"},
 	)
 	if plan.Subtitles != nil {
+		for _, profile := range plan.Subtitles.Profiles {
+			if len(profile.Unsupported) > 0 {
+				plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "subtitles", Detail: fmt.Sprintf("Bazarr profile %q: %s", profile.Name, strings.Join(profile.Unsupported, ", "))})
+			}
+		}
 		if plan.Subtitles.MinimumScoreMovie > 0 && plan.Subtitles.MinimumScoreMovie != plan.Subtitles.MinimumScore {
 			plan.Unsupported = append(plan.Unsupported, Unsupported{Area: "subtitles", Detail: fmt.Sprintf("Bazarr's movie-only minimum score (%d) is not represented separately; the series score is applied", plan.Subtitles.MinimumScoreMovie)})
 		}

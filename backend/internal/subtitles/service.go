@@ -1,6 +1,7 @@
 package subtitles
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -348,7 +349,8 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	}
 	var tracks map[string]trackRecord
 	probesLeft := scanProbeLimit
-	if cfg.EmbeddedSubtitles && probeAvailable(cfg.Sync.FFmpegPath) {
+	canProbe := probeAvailable(cfg.Sync.FFmpegPath)
+	if cfg.EmbeddedSubtitles || slices.ContainsFunc(profiles, func(p Profile) bool { return p.SkipAudioLanguages }) {
 		if tracks, err = s.store.Tracks(ctx); err != nil {
 			return summary, err
 		}
@@ -385,14 +387,17 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 		summary.Sidecars += len(records)
 		key := videoKey(video.Kind, video.ID)
 		var embedded []Sidecar
+		var audio []string
 		var probed *trackRecord
-		probePending := tracks != nil
-		if probePending {
+		profile := titleProfile(profiles, cfg, video.profileID)
+		needTracks := cfg.EmbeddedSubtitles || profile.SkipAudioLanguages
+		probePending := needTracks && canProbe
+		if needTracks {
 			abs := sidecarAbsPath(video, video.Path)
 			if info, err := videoFileInfo(video); err == nil {
 				record, ok := tracks[key]
 				current := ok && record.current(abs, info)
-				if !current && probesLeft > 0 {
+				if !current && canProbe && probesLeft > 0 {
 					probesLeft--
 					record, _ = probeTracks(ctx, cfg.Sync.FFmpegPath, video, abs, info)
 					current = true
@@ -403,11 +408,14 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 				}
 				if current {
 					probePending = false
-					embedded = embeddedSidecars(record.Streams)
+					audio = audioLanguages(record.Streams)
+					if cfg.EmbeddedSubtitles {
+						embedded = embeddedSidecars(record.Streams)
+					}
 				}
 			}
 		}
-		rows := wantedRows(titleProfile(profiles, cfg, video.profileID), slices.Concat(records, embedded), probePending, video.importedAt)
+		rows := wantedRows(profile, slices.Concat(records, embedded), audio, probePending, video.importedAt)
 		for _, row := range rows {
 			if row.Status == "wanted" {
 				summary.Wanted++
@@ -507,8 +515,12 @@ func (s *Service) reconcileVideo(ctx context.Context, kind, id string) error {
 	if err != nil {
 		return err
 	}
+	profile, err := s.videoProfile(ctx, cfg, video)
+	if err != nil {
+		return err
+	}
 	var tracks *trackRecord
-	if cfg.EmbeddedSubtitles && probeAvailable(cfg.Sync.FFmpegPath) {
+	if (cfg.EmbeddedSubtitles || profile.SkipAudioLanguages) && probeAvailable(cfg.Sync.FFmpegPath) {
 		if info, err := videoFileInfo(video); err == nil {
 			abs := sidecarAbsPath(video, video.Path)
 			record, ok, err := s.store.VideoTracks(ctx, kind, id)
@@ -631,11 +643,11 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 	if err != nil {
 		return err
 	}
-	profiles, err := s.store.Profiles(ctx)
+	video, err := s.catalog.Video(ctx, kind, id)
 	if err != nil {
 		return err
 	}
-	video, err := s.catalog.Video(ctx, kind, id)
+	profile, err := s.videoProfile(ctx, cfg, video)
 	if err != nil {
 		return err
 	}
@@ -644,20 +656,32 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 		return err
 	}
 	sidecars := inventory[videoKey(kind, id)]
-	probePending := cfg.EmbeddedSubtitles && probeAvailable(cfg.Sync.FFmpegPath)
-	if probePending {
-		record, stored, err := s.store.VideoTracks(ctx, kind, id)
+	var streams []Stream
+	pending := false
+	if cfg.EmbeddedSubtitles || profile.SkipAudioLanguages {
+		var current bool
+		streams, current, err = s.currentStreams(ctx, video)
 		if err != nil {
 			return err
 		}
-		if stored {
-			if info, err := videoFileInfo(video); err == nil && record.current(sidecarAbsPath(video, video.Path), info) {
-				probePending = false
-				sidecars = slices.Concat(sidecars, embeddedSidecars(record.Streams))
-			}
+		pending = !current && probeAvailable(cfg.Sync.FFmpegPath)
+		if cfg.EmbeddedSubtitles {
+			sidecars = append(sidecars, embeddedSidecars(streams)...)
 		}
 	}
-	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(titleProfile(profiles, cfg, video.profileID), sidecars, probePending, video.importedAt))
+	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(profile, sidecars, audioLanguages(streams), pending, video.importedAt))
+}
+
+func (s *Service) currentStreams(ctx context.Context, video Video) ([]Stream, bool, error) {
+	record, stored, err := s.store.VideoTracks(ctx, video.Kind, video.ID)
+	if err != nil || !stored {
+		return nil, false, err
+	}
+	info, err := videoFileInfo(video)
+	if err != nil || !record.current(sidecarAbsPath(video, video.Path), info) {
+		return nil, false, nil
+	}
+	return record.Streams, true, nil
 }
 
 // probeTracks probes one video file and records the outcome, a failure included.
@@ -684,6 +708,18 @@ func embeddedSidecars(streams []Stream) []Sidecar {
 	return out
 }
 
+// audioLanguages lists the recognised languages of a video's audio tracks; untagged tracks match nothing.
+func audioLanguages(streams []Stream) []string {
+	out := []string{}
+	for _, stream := range streams {
+		if language, ok := NormalizeLanguage(stream.Language); ok && stream.Type == "audio" {
+			base, _, _ := strings.Cut(language, "-")
+			out = append(out, base)
+		}
+	}
+	return out
+}
+
 // titleProfile resolves a title's subtitle selection; an empty or unknown one follows the default, and none wants nothing.
 func titleProfile(profiles []Profile, cfg Config, selection string) Profile {
 	if selection == movies.NoSubtitles {
@@ -700,9 +736,9 @@ func titleProfile(profiles []Profile, cfg Config, selection string) Profile {
 	return Profile{}
 }
 
-// wantedRows computes the wanted variants of one video from its profile and sidecars.
-func wantedRows(profile Profile, sidecars []Sidecar, probePending bool, importedAt time.Time) []Wanted {
-	variants := profileVariants(profile)
+// wantedRows computes the wanted variants of one video from its profile, sidecars and audio languages.
+func wantedRows(profile Profile, sidecars []Sidecar, audio []string, probePending bool, importedAt time.Time) []Wanted {
+	variants := profileVariants(profile, audio)
 	if len(variants) == 0 {
 		return nil
 	}
@@ -730,7 +766,7 @@ func wantedRows(profile Profile, sidecars []Sidecar, probePending bool, imported
 	cutoffReached := covered >= cutoff
 	rows := make([]Wanted, 0, len(variants))
 	for _, variant := range variants {
-		row := Wanted{Language: variant.Code, Forced: variant.Forced, HI: variant.HI, Status: "wanted", importedAt: importedAt}
+		row := Wanted{Language: variant.Code, Forced: variant.Forced, HI: variant.HearingImpaired == HearingRequire, Status: "wanted", importedAt: importedAt}
 		switch {
 		case sidecarSatisfies(sidecars, variant):
 			row.Status = "satisfied"
@@ -750,8 +786,7 @@ func sidecarSatisfies(sidecars []Sidecar, want LanguagePreference) bool {
 		if sidecar.Language == "" || sidecar.Forced != want.Forced {
 			continue
 		}
-		// A hearing-impaired file still covers plain dialogue; a plain file never covers a HI request.
-		if want.HI && !sidecar.HI {
+		if !hearingAllows(want.HearingImpaired, sidecar.HI) {
 			continue
 		}
 		if languageMatches(sidecar.Language, want.Code) {
@@ -761,29 +796,41 @@ func sidecarSatisfies(sidecars []Sidecar, want LanguagePreference) bool {
 	return false
 }
 
-// profileVariants expands a profile into the wanted language variants.
-func profileVariants(profile Profile) []LanguagePreference {
-	variants := make([]LanguagePreference, 0, len(profile.Languages))
-	seen := map[string]bool{}
-	for _, item := range profile.Languages {
-		language, ok := NormalizeLanguage(item.Code)
-		if !ok {
+// hearingAllows reports whether a subtitle with or without hearing-impaired cues fits a preference.
+func hearingAllows(preference Hearing, hi bool) bool {
+	return !(preference == HearingRequire && !hi) && !(preference == HearingAvoid && hi)
+}
+
+// Older profiles and Bazarr can list the plain, forced and HI choices separately.
+func mergeProfileLanguages(languages []LanguagePreference) []LanguagePreference {
+	out := make([]LanguagePreference, 0, len(languages))
+	index := map[string]int{}
+	for _, item := range languages {
+		if i, ok := index[item.Code]; ok {
+			out[i].Forced = out[i].Forced || item.Forced
+			if out[i].HearingImpaired == HearingAny {
+				out[i].HearingImpaired = item.HearingImpaired
+			}
 			continue
 		}
-		candidates := []LanguagePreference{{Code: language}}
+		index[item.Code] = len(out)
+		out = append(out, item)
+	}
+	return out
+}
+
+func profileVariants(profile Profile, audio []string) []LanguagePreference {
+	variants := make([]LanguagePreference, 0, len(profile.Languages))
+	for _, item := range profile.Languages {
+		base, _, _ := strings.Cut(item.Code, "-")
+		if !profile.SkipAudioLanguages || !slices.Contains(audio, base) {
+			plain := item
+			plain.Forced = false
+			variants = append(variants, plain)
+		}
+		// Forced subtitles cover foreign dialogue even when the audio language matches.
 		if item.Forced {
-			candidates = append(candidates, LanguagePreference{Code: language, Forced: true})
-		}
-		if item.HI {
-			candidates = append(candidates, LanguagePreference{Code: language, HI: true})
-		}
-		for _, candidate := range candidates {
-			key := fmt.Sprintf("%s|%t|%t", candidate.Code, candidate.Forced, candidate.HI)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			variants = append(variants, candidate)
+			variants = append(variants, LanguagePreference{Code: item.Code, Forced: true, HearingImpaired: HearingAny})
 		}
 	}
 	return variants
@@ -867,7 +914,7 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	if err := s.store.ForgetProviderPauses(ctx, reconnected); err != nil {
 		s.logger.Warn("subtitles: provider pauses were kept", "error", err)
 	}
-	if saved.DefaultProfileID != previous.DefaultProfileID {
+	if saved.DefaultProfileID != previous.DefaultProfileID || saved.EmbeddedSubtitles != previous.EmbeddedSubtitles {
 		s.lastScan.Store(0)
 	}
 	if added {
@@ -1048,8 +1095,27 @@ func (s *Service) Profiles(ctx context.Context) ([]Profile, error) {
 	return s.store.Profiles(ctx)
 }
 
+func normalizePreference(pref LanguagePreference) (LanguagePreference, error) {
+	code, ok := NormalizeLanguage(pref.Code)
+	if !ok {
+		return LanguagePreference{}, fmt.Errorf("%w: unsupported language code %q", ErrInvalid, pref.Code)
+	}
+	pref.Code = code
+	pref.HearingImpaired = cmp.Or(pref.HearingImpaired, HearingAny)
+	switch pref.HearingImpaired {
+	case HearingAny, HearingPrefer, HearingAvoid, HearingRequire:
+		return pref, nil
+	default:
+		return LanguagePreference{}, fmt.Errorf("%w: hearing-impaired preference must be any, prefer, avoid or require", ErrInvalid)
+	}
+}
+
 // SaveProfile validates and stores one language profile.
 func (s *Service) SaveProfile(ctx context.Context, profile Profile) (Profile, error) {
+	return s.saveProfile(ctx, profile, &profile.SkipAudioLanguages)
+}
+
+func (s *Service) saveProfile(ctx context.Context, profile Profile, skipAudio *bool) (Profile, error) {
 	profiles, err := s.store.Profiles(ctx)
 	if err != nil {
 		return Profile{}, err
@@ -1069,30 +1135,28 @@ func (s *Service) SaveProfile(ctx context.Context, profile Profile) (Profile, er
 		return Profile{}, fmt.Errorf("%w: at most %d languages are supported per profile", ErrInvalid, maxProfileLanguages)
 	}
 	languages := make([]LanguagePreference, 0, len(profile.Languages))
-	seen := map[string]bool{}
 	for _, item := range profile.Languages {
-		language, ok := NormalizeLanguage(item.Code)
-		if !ok {
-			return Profile{}, fmt.Errorf("%w: unsupported language code %q", ErrInvalid, item.Code)
+		pref, err := normalizePreference(item)
+		if err != nil {
+			return Profile{}, err
 		}
-		key := fmt.Sprintf("%s|%t|%t", language, item.Forced, item.HI)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		languages = append(languages, LanguagePreference{Code: language, Forced: item.Forced, HI: item.HI})
+		languages = append(languages, pref)
 	}
 	if len(languages) == 0 {
 		return Profile{}, fmt.Errorf("%w: add at least one language to the profile", ErrInvalid)
 	}
-	profile.Languages = languages
-	profile.Cutoff = clamp(profile.Cutoff, 1, len(languages), len(languages))
+	profile.Languages = mergeProfileLanguages(languages)
+	profile.Cutoff = clamp(profile.Cutoff, 1, len(profile.Languages), len(profile.Languages))
 	previous, exists := findProfile(profiles, profile.ID)
+	profile.SkipAudioLanguages = !exists || previous.SkipAudioLanguages
+	if skipAudio != nil {
+		profile.SkipAudioLanguages = *skipAudio
+	}
 	if !exists && len(profiles) >= maxProfiles {
 		return Profile{}, fmt.Errorf("%w: at most %d profiles are supported", ErrInvalid, maxProfiles)
 	}
 	saved, err := s.store.SaveProfile(ctx, profile)
-	if err == nil && exists && (previous.Cutoff != profile.Cutoff || !slices.Equal(previous.Languages, profile.Languages)) {
+	if err == nil && exists && (previous.Cutoff != profile.Cutoff || previous.SkipAudioLanguages != profile.SkipAudioLanguages || !slices.Equal(previous.Languages, profile.Languages)) {
 		s.lastScan.Store(0)
 		err = s.store.RetryUnfound(ctx, &profile.ID)
 	}
@@ -1397,7 +1461,8 @@ type VideoDetail struct {
 	// Jobs is the queued and running subtitle work for this video.
 	Jobs []Job `json:"jobs"`
 	// Profile is the language profile in effect, or none when the title turned subtitles off.
-	Profile string `json:"profileId"`
+	Profile   string               `json:"profileId"`
+	Languages []LanguagePreference `json:"languages"`
 	// Monitored is derived from the title selection for older clients.
 	Monitored bool `json:"monitored"`
 }
@@ -1437,9 +1502,10 @@ func (s *Service) Detail(ctx context.Context, kind, id string, historyLimit int)
 		return VideoDetail{}, err
 	}
 	key := videoKey(kind, id)
+	profile := titleProfile(profiles, cfg, video.profileID)
 	detail := VideoDetail{
 		Video: video, Sidecars: sidecars[key], Wanted: wanted[key], Outputs: outputs,
-		History: history, Profile: titleProfile(profiles, cfg, video.profileID).ID,
+		History: history, Profile: profile.ID, Languages: profileVariants(profile, nil),
 		Monitored: video.profileID != movies.NoSubtitles, Jobs: jobs,
 	}
 	if detail.Sidecars == nil {

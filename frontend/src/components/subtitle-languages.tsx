@@ -16,7 +16,10 @@ import { toast } from '@/components/ui/toast'
 import { languageName, languageOptions } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import { useLive } from '@/lib/discovery-api'
-import { noSubtitles, subtitlesApi, type SubtitleConfig, type SubtitleProfile } from '@/lib/subtitles-api'
+import { noSubtitles, subtitlesApi, type SubtitleConfig, type SubtitleHearing, type SubtitleProfile } from '@/lib/subtitles-api'
+
+const hearingOptions: Record<SubtitleHearing, string> = { any: 'Any HI', prefer: 'Prefer HI', avoid: 'Avoid HI', require: 'Require HI' }
+const hearingSummary: Record<SubtitleHearing, string | false> = { any: false, prefer: 'prefers HI', avoid: 'avoids HI', require: 'HI only' }
 
 export function SubtitleProfileSelect({ value, profiles, onChange, className, ...props }: { value: string; profiles: Pick<SubtitleProfile, 'id' | 'name'>[]; onChange: (value: string) => void } & Pick<ComponentProps<'select'>, 'id' | 'aria-label' | 'className' | 'disabled'>) {
   const known = !value || value === noSubtitles || profiles.some((profile) => profile.id === value)
@@ -33,7 +36,7 @@ export function SubtitleProfileSelect({ value, profiles, onChange, className, ..
 }
 
 function blankProfile(): SubtitleProfile {
-  return { id: '', name: '', languages: [{ code: 'en', forced: false, hi: false }], cutoff: 1 }
+  return { id: '', name: '', languages: [{ code: 'en', forced: false, hearingImpaired: 'any' }], cutoff: 1, skipAudioLanguages: true }
 }
 
 function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleProfile; open: boolean; onClose: () => void; onSaved: () => void }) {
@@ -122,20 +125,29 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
                 <span className="figures w-4 text-[13px] text-faint-foreground">{index + 1}</span>
                 <Select aria-label={`Language ${index + 1}`} value={language.code} onChange={(event) => setLanguage(index, { code: event.target.value })} className="min-w-0 flex-1 basis-40">
                   {languageOptions([language.code]).map((option) => (
-                    <option key={option.code} value={option.code}>
+                    <option key={option.code} value={option.code} disabled={languages.some((item, at) => at !== index && item.code === option.code)}>
                       {option.name}
                     </option>
                   ))}
                 </Select>
-                <div className="flex items-center gap-4 max-sm:w-full max-sm:pl-8">
+                <div className="flex w-full flex-wrap items-center gap-3 pl-8">
                   <label className="flex cursor-pointer items-center gap-2 text-[13px]" title="Also look for forced subtitles that only translate foreign dialogue">
                     <CheckboxInput checked={language.forced} onChange={(event) => setLanguage(index, { forced: event.target.checked })} />
                     Forced
                   </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-[13px]" title="Also look for hearing-impaired subtitles">
-                    <CheckboxInput checked={language.hi} onChange={(event) => setLanguage(index, { hi: event.target.checked })} />
-                    HI
-                  </label>
+                  <Select
+                    aria-label={`Hearing-impaired subtitles for ${languageName(language.code)}`}
+                    title="HI means hearing-impaired subtitles. Prefer ranks them higher. Avoid and Require filter the results."
+                    value={language.hearingImpaired}
+                    onChange={(event) => setLanguage(index, { hearingImpaired: event.target.value as SubtitleHearing })}
+                    className="h-8 w-32 text-[13px] pointer-coarse:h-11"
+                  >
+                    {Object.entries(hearingOptions).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </Select>
                   <div className="ml-auto flex items-center">
                     <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Move ${languageName(language.code)} up`} disabled={index === 0} onClick={() => move(index, -1)}>
                       <ArrowUpIcon />
@@ -155,12 +167,18 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
             type="button"
             size="sm"
             variant="ghost"
-            onClick={() => setDraft({ ...draft, languages: [...languages, { code: languageOptions().find((option) => !languages.some((item) => item.code === option.code))?.code ?? 'en', forced: false, hi: false }] })}
+            onClick={() => setDraft({ ...draft, languages: [...languages, { code: languageOptions().find((option) => !languages.some((item) => item.code === option.code))?.code ?? 'en', forced: false, hearingImpaired: 'any' }] })}
           >
             <PlusIcon data-icon="inline-start" />
             Add language
           </Button>
         </fieldset>
+        <Switch
+          label="Skip a language the audio is already in"
+          description="Skip full subtitles when an audio track matches the language. Keep searching for requested forced subtitles."
+          checked={draft.skipAudioLanguages}
+          onChange={(skipAudioLanguages) => setDraft({ ...draft, skipAudioLanguages })}
+        />
         <Field label="Stop after" hint="Searching ends once this many languages are found." error={draft.cutoff ? undefined : 'Enter how many languages are enough.'}>
           <NumberInput
             className="w-40"
@@ -237,7 +255,7 @@ export function SubtitleLanguages({ className }: { className?: string }) {
                 <ListRow
                   key={profile.id}
                   title={profile.name}
-                  subtitle={`${profile.languages.map((item) => [languageName(item.code), item.forced && 'forced', item.hi && 'HI'].filter(Boolean).join(' + ')).join(', ')} · stops after ${profile.cutoff}`}
+                  subtitle={`${profile.languages.map((item) => [languageName(item.code), item.forced && 'forced', hearingSummary[item.hearingImpaired]].filter(Boolean).join(' + ')).join(', ')}${profile.skipAudioLanguages ? ' · skips audio language' : ''} · stops after ${profile.cutoff}`}
                   trailing={profile.id === defaultId ? <span className="text-faint-foreground">Default</span> : undefined}
                   chevron={canWrite}
                   onClick={canWrite ? () => setDialog({ profile, open: true, key: Date.now() }) : undefined}

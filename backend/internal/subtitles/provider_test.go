@@ -191,11 +191,17 @@ func TestScoreResultGatesWantedVariant(t *testing.T) {
 	}
 	plain := Result{Language: "en", Format: "srt", Downloads: 2000, Rating: 9}
 	hi := Result{Language: "en", Format: "srt", HI: true, Downloads: 3000}
-	if score(want, plain) <= score(want, hi) {
-		t.Fatal("plain subtitles must outrank hearing-impaired ones when HI is not wanted")
+	if score(want, plain) != score(want, hi) {
+		t.Fatal("any must treat hearing-impaired and plain results equally")
 	}
-	if score(LanguagePreference{Code: "en", HI: true}, plain) != -1 {
-		t.Fatal("plain subtitles must not satisfy a hearing-impaired request")
+	if score(LanguagePreference{Code: "en", HearingImpaired: HearingRequire}, plain) != -1 || score(LanguagePreference{Code: "en", HearingImpaired: HearingRequire}, hi) <= 0 {
+		t.Fatal("requiring hearing-impaired subtitles must drop plain ones")
+	}
+	if score(LanguagePreference{Code: "en", HearingImpaired: HearingAvoid}, hi) != -1 || score(LanguagePreference{Code: "en", HearingImpaired: HearingAvoid}, plain) <= 0 {
+		t.Fatal("avoiding hearing-impaired subtitles must drop them")
+	}
+	if prefer := (LanguagePreference{Code: "en", HearingImpaired: HearingPrefer}); score(prefer, hi) <= score(prefer, plain) {
+		t.Fatal("preferring hearing-impaired subtitles must rank them first")
 	}
 	if score(want, Result{Language: "en", Forced: true}) != -1 {
 		t.Fatal("forced result must not match a non-forced request")

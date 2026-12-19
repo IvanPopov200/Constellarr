@@ -2,6 +2,7 @@
 package subtitles
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -38,13 +39,42 @@ const (
 	maxSearchResults = 100
 )
 
-// LanguagePreference describes one wanted language variant of a video.
+// Hearing is how a language treats hearing-impaired subtitles: require and avoid filter results, prefer ranks them first.
+type Hearing string
+
+const (
+	HearingAny     Hearing = "any"
+	HearingPrefer  Hearing = "prefer"
+	HearingAvoid   Hearing = "avoid"
+	HearingRequire Hearing = "require"
+)
+
+// LanguagePreference describes one wanted language of a profile, or one variant to search for.
 type LanguagePreference struct {
 	Code string `json:"code"`
 	// Forced also wants a forced-only (foreign parts) sidecar.
-	Forced bool `json:"forced"`
-	// HI requires a hearing-impaired sidecar instead of the plain variant.
-	HI bool `json:"hi"`
+	Forced          bool    `json:"forced"`
+	HearingImpaired Hearing `json:"hearingImpaired"`
+}
+
+// UnmarshalJSON reads the earlier hi switch, which wanted an extra hearing-impaired file, as a preference.
+func (p *LanguagePreference) UnmarshalJSON(data []byte) error {
+	type plain LanguagePreference
+	var raw struct {
+		plain
+		HI bool `json:"hi"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*p = LanguagePreference(raw.plain)
+	if p.HearingImpaired == "" {
+		p.HearingImpaired = HearingAny
+		if raw.HI {
+			p.HearingImpaired = HearingPrefer
+		}
+	}
+	return nil
 }
 
 // Profile is a reusable set of desired subtitle languages with a cutoff.
@@ -54,6 +84,8 @@ type Profile struct {
 	Languages []LanguagePreference `json:"languages"`
 	// Cutoff stops automatic searching once this many languages are satisfied; zero means all.
 	Cutoff int `json:"cutoff"`
+	// SkipAudioLanguages stops wanting the plain subtitle of a language the video's tagged audio already has.
+	SkipAudioLanguages bool `json:"skipAudioLanguages"`
 }
 
 // Provider is one subtitle provider account; its type declares the settings, and secret settings are write-only.
@@ -276,6 +308,7 @@ type Result struct {
 	Score     int    `json:"score"`
 	// automatic marks a result unattended search may download.
 	automatic bool
+	preferred bool
 }
 
 // WantedTitle is one video still missing wanted languages; Wanted holds only those missing variants.
