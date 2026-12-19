@@ -3,6 +3,7 @@ package torrents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -337,5 +338,54 @@ func TestEngineReachesJobsBeyondTheNewestHundred(t *testing.T) {
 	}
 	if service.run("job000") == nil || service.run("job001") != nil {
 		t.Fatal("a newer queued job started before the oldest one")
+	}
+}
+
+// TestReorderStartsThePlacedJobFirst covers a queued torrent moved ahead of an older one taking the free slot.
+func TestReorderStartsThePlacedJobFirst(t *testing.T) {
+	t.Parallel()
+	pool := testPool(t)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Directory: t.TempDir(), Testing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	if _, err := service.UpdateSettings(ctx, SettingsUpdate{MaxActiveJobs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		hash := fmt.Sprintf("%040x", i+1)
+		if _, err := pool.Exec(ctx, `INSERT INTO torrent_jobs (id, info_hash, status, magnet_uri, added_at) VALUES (?1, ?2, ?3, ?4, ?5)`,
+			fmt.Sprintf("job%d", i), hash, statusQueued, "magnet:?xt=urn:btih:"+hash, time.Date(2020, 1, 1, 0, 0, i, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := service.Reorder(ctx, []string{"job2", "job0"}); err != nil {
+		t.Fatalf("Reorder: %v", err)
+	}
+	if err := service.startQueued(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if service.run("job2") == nil || len(service.runList()) != 1 {
+		t.Fatalf("the job placed first did not take the only slot: %d runs", len(service.runList()))
+	}
+	// The job left out of the order keeps no position and follows the placed ones.
+	jobs, err := service.List(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"job2": 0, "job0": 1, "job1": -1}
+	for _, job := range jobs {
+		got := -1
+		if job.QueuePosition != nil {
+			got = *job.QueuePosition
+		}
+		if got != want[job.ID] {
+			t.Errorf("%s position = %d, want %d", job.ID, got, want[job.ID])
+		}
+	}
+	if err := service.Reorder(ctx, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Reorder(nil) = %v, want ErrInvalid", err)
 	}
 }

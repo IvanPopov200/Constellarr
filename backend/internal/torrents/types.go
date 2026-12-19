@@ -88,6 +88,8 @@ type Job struct {
 	Processing     *Processing `json:"processing,omitempty"`
 	// Link is the library item the job was grabbed for; nil for a torrent added by hand.
 	Link *downloads.Link `json:"link,omitempty"`
+	// QueuePosition is the place a user gave the job; jobs without one follow in the order they were added.
+	QueuePosition *int `json:"queuePosition,omitempty"`
 
 	// The job's own seed limits; nil follows its source and then the defaults.
 	ratioOverride   *float64

@@ -38,6 +38,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/torrent-sources/private-catalog/{definition}", s.handlePrivateSchema)
 	mux.HandleFunc("POST /api/v1/torrent-sources/private-catalog/{definition}/connect", s.handleConnectPrivate)
 	mux.HandleFunc("POST /api/v1/torrent-sources/{id}/test", s.handleTestSource)
+	mux.HandleFunc("PUT /api/v1/torrents/order", s.handleReorder)
 	mux.HandleFunc("GET /api/v1/torrents/{id}", s.handleDetail)
 	mux.HandleFunc("DELETE /api/v1/torrents/{id}", s.handleDelete)
 	mux.HandleFunc("POST /api/v1/torrents/{id}/pause", s.handlePause)
@@ -105,6 +106,15 @@ func (s *Service) handleAdd(w http.ResponseWriter, r *http.Request) {
 func (s *Service) handleDetail(w http.ResponseWriter, r *http.Request) {
 	detail, err := s.Get(r.Context(), r.PathValue("id"))
 	respond(w, http.StatusOK, detail, err)
+}
+
+func (s *Service) handleReorder(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		IDs []string `json:"ids"`
+	}
+	if decodeBody(w, r, 256<<10, &input) {
+		respond(w, http.StatusOK, map[string]bool{"ok": true}, s.Reorder(r.Context(), input.IDs))
+	}
 }
 
 func (s *Service) handlePause(w http.ResponseWriter, r *http.Request) {

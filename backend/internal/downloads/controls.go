@@ -2,11 +2,14 @@ package downloads
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
 )
 
@@ -299,6 +302,35 @@ func (m *Manager) Cancel(ctx context.Context, id string) (Job, error) {
 	}
 	control.stop()
 	return cancelled, nil
+}
+
+// Reorder puts the listed Usenet jobs first in the queue, in the given order.
+func (m *Manager) Reorder(ctx context.Context, ids []string) error {
+	if len(ids) == 0 || len(ids) > maxReorder {
+		return fmt.Errorf("%w: list between 1 and %d downloads", ErrInvalid, maxReorder)
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	if _, err := m.pool.Exec(ctx,
+		`UPDATE downloads SET queue_position = (SELECT min(key) FROM json_each(?1) WHERE value = downloads.id)
+		 WHERE protocol = 'usenet' AND id IN (SELECT value FROM json_each(?1))`, string(encoded)); err != nil {
+		return dbError("reorder downloads", err)
+	}
+	events.Publish(events.Downloads, "")
+	// The transfer under way gives way to a queued job that now comes first, and requeues with its progress.
+	var yields bool
+	if err := m.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM downloads WHERE protocol = 'usenet' AND status = 'downloading') AND 'queued' = (
+			SELECT status FROM downloads WHERE protocol = 'usenet' AND status IN ('queued', 'downloading')
+			ORDER BY `+queueOrder+` LIMIT 1)`).Scan(&yields); err != nil {
+		return dbError("reorder downloads", err)
+	}
+	if yields {
+		m.holdActive()
+	}
+	return nil
 }
 
 // Reject stops a download and marks it failed so library automation blocklists the release and falls back when automatic downloads are enabled.

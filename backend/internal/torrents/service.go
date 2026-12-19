@@ -775,6 +775,20 @@ func (s *Service) resumeCancelled(ctx context.Context, job Job) (Job, error) {
 	return job, nil
 }
 
+// Reorder puts the listed jobs first in the queue, in the given order; queued ones start in it as slots free up.
+func (s *Service) Reorder(ctx context.Context, ids []string) error {
+	if len(ids) == 0 || len(ids) > maxReorder {
+		return invalid("list between 1 and " + strconv.Itoa(maxReorder) + " torrents")
+	}
+	if _, err := s.pool.Exec(ctx,
+		`UPDATE torrent_jobs SET queue_position = (SELECT min(key) FROM json_each(?1) WHERE value = torrent_jobs.id)
+		 WHERE id IN (SELECT value FROM json_each(?1))`, jsonList(ids)); err != nil {
+		return storeError("reorder jobs", err)
+	}
+	events.Publish(events.Torrents, "")
+	return nil
+}
+
 // Cancel stops a job's transfer and extraction without deleting its files; resume is the only way back.
 func (s *Service) Cancel(ctx context.Context, id string) (Job, error) {
 	job, err := s.jobByID(ctx, s.pool, id)

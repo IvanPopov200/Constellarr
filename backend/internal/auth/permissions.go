@@ -289,6 +289,7 @@ var routeRules = []routeRule{
 	}},
 	{permission: PermDownloadsWrite, methods: writeOnly, patterns: []string{
 		"/api/v1/downloads",
+		"/api/v1/downloads/order",
 		"/api/v1/downloads/pause",
 		"/api/v1/downloads/resume",
 		"/api/v1/downloads/{id}/pause",
@@ -297,6 +298,7 @@ var routeRules = []routeRule{
 		"/api/v1/downloads/{id}/reject",
 		"/api/v1/downloads/{id}/retry",
 		"/api/v1/torrents",
+		"/api/v1/torrents/order",
 		"/api/v1/torrents/{id}",
 		"/api/v1/torrents/{id}/limits",
 		"/api/v1/torrents/{id}/pause",

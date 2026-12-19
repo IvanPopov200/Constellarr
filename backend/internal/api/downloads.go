@@ -79,6 +79,14 @@ func registerDownloads(mux *http.ServeMux, m *downloads.Manager) {
 		job, err := m.Reject(r.Context(), r.PathValue("id"))
 		respond(w, http.StatusOK, job, err)
 	})
+	mux.HandleFunc("PUT /api/v1/downloads/order", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			IDs []string `json:"ids"`
+		}
+		if decodeMovieBody(w, r, &input, true, "queue order") {
+			respond(w, http.StatusOK, map[string]bool{"ok": true}, m.Reorder(r.Context(), input.IDs))
+		}
+	})
 	mux.HandleFunc("GET /api/v1/downloads/policy", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, m.PolicySnapshot())
 	})

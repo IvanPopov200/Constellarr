@@ -520,3 +520,56 @@ func TestManagerControlRaceKeepsOneRunnableJob(t *testing.T) {
 	}
 	waitForStatus(t, ctx, pool, job.ID, "failed")
 }
+
+// A queued job moved ahead of the running transfer takes its place; the transfer requeues and waits its turn.
+func TestManagerReorderRunsTheFirstJobNext(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	server := newNZBServer(t)
+	port := silentTCPServer(t)
+	manager, err := downloads.New(ctx, pool, downloads.Config{
+		IndexerURL: server.URL + "/api", APIKey: testAPIKey, Directory: t.TempDir(),
+		Usenet: usenet.Config{Servers: []usenet.Server{{Host: "127.0.0.1", Port: port, TLS: true, Username: "user", Password: "secret", Connections: 1, Enabled: true}}},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(manager.Close)
+	var ids []string
+	for _, release := range []string{"reorder-first", "reorder-second", "reorder-third"} {
+		job, err := manager.Add(ctx, release, release)
+		if err != nil {
+			t.Fatalf("Add(%s): %v", release, err)
+		}
+		ids = append(ids, job.ID)
+	}
+	manager.Start(ctx)
+	waitForStatus(t, ctx, pool, ids[0], "downloading")
+
+	if err := manager.Reorder(ctx, []string{ids[2], ids[0]}); err != nil {
+		t.Fatalf("Reorder: %v", err)
+	}
+	waitForStatus(t, ctx, pool, ids[2], "downloading")
+	jobs, err := manager.List(ctx, "usenet", 50, "")
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	// The job left out of the order keeps no position and follows the placed ones.
+	type state struct {
+		status   string
+		position int
+	}
+	want := map[string]state{ids[2]: {"downloading", 0}, ids[0]: {"queued", 1}, ids[1]: {"queued", -1}}
+	for _, job := range jobs {
+		got := state{job.Status, -1}
+		if job.QueuePosition != nil {
+			got.position = *job.QueuePosition
+		}
+		if got != want[job.ID] {
+			t.Errorf("%s after Reorder = %+v, want %+v", job.Title, got, want[job.ID])
+		}
+	}
+	if err := manager.Reorder(ctx, nil); !errors.Is(err, downloads.ErrInvalid) {
+		t.Fatalf("Reorder(nil) = %v, want ErrInvalid", err)
+	}
+}

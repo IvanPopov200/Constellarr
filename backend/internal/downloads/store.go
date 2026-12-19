@@ -29,7 +29,13 @@ func dbError(op string, _ error) error {
 }
 
 const jobColumns = `id, release_id, title, protocol, status, pause_reason, bytes_done, bytes_total, segments_done, ` +
-	`segments_total, missing_segments, error, files, created_at, updated_at, finished_at, bytes_per_second`
+	`segments_total, missing_segments, error, files, created_at, updated_at, finished_at, bytes_per_second, queue_position`
+
+// queueOrder runs the jobs a user placed first, in their given order, then the rest as they were added.
+const queueOrder = `queue_position IS NULL, queue_position, created_at, id`
+
+// maxReorder bounds the jobs one reorder request may place.
+const maxReorder = 1000
 
 // activeStatuses are the states a running worker may write through; anything else owns the row.
 const activeStatuses = `('downloading', 'verifying', 'repairing', 'extracting')`
@@ -46,7 +52,7 @@ func scanJob(row rowScanner, extra ...any) (Job, error) {
 	dest := []any{
 		&job.ID, &job.ReleaseID, &job.Title, &job.Protocol, &job.Status, &job.PauseReason, &job.BytesDone, &job.BytesTotal,
 		&job.SegmentsDone, &job.SegmentsTotal, &job.MissingSegments, &job.Error, &rawJSON,
-		&job.CreatedAt, &job.UpdatedAt, &job.FinishedAt, &job.BytesPerSecond,
+		&job.CreatedAt, &job.UpdatedAt, &job.FinishedAt, &job.BytesPerSecond, &job.QueuePosition,
 	}
 	dest = append(dest, extra...)
 	if err := row.Scan(dest...); err != nil {
@@ -218,7 +224,7 @@ func (m *Manager) insertJob(ctx context.Context, q querier, id, releaseID, title
 	return job, nil
 }
 
-// claimNext moves the oldest queued job to downloading in one statement, so two workers can never claim the same row.
+// claimNext moves the first queued job to downloading in one statement, so two workers can never claim the same row.
 func (m *Manager) claimNext(ctx context.Context, q querier) (Job, []byte, error) {
 	// A paused policy holds the whole queue; the caller polls again once it lifts.
 	if !m.policy.Allowed() {
@@ -227,7 +233,7 @@ func (m *Manager) claimNext(ctx context.Context, q querier) (Job, []byte, error)
 	var nzb []byte
 	job, err := scanJob(q.QueryRow(ctx,
 		`UPDATE downloads SET status = ?2, error = '', updated_at = `+db.Now+` WHERE id = (
-			SELECT id FROM downloads WHERE protocol = 'usenet' AND status = ?1 ORDER BY created_at, id LIMIT 1)
+			SELECT id FROM downloads WHERE protocol = 'usenet' AND status = ?1 ORDER BY `+queueOrder+` LIMIT 1)
 		 RETURNING `+jobColumns+`, nzb`,
 		statusQueued, statusDownloading), &nzb)
 	if errors.Is(err, db.ErrNoRows) {
