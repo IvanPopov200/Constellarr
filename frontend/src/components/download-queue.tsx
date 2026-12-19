@@ -5,8 +5,9 @@ import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote } from '@/components/ui/feedback'
 import { toast } from '@/components/ui/toast'
-import { CopyButton, QueueSection, QueueSkeleton, QueueSkeletonRows, ReleaseName, RowAction, StageMeta, TransferRow, type Tone } from '@/components/download-row'
+import { CopyButton, QueueSection, QueueSkeleton, QueueSkeletonRows, ReleaseName, RowAction, SelectionBar, StageMeta, TransferRow, type Tick, type Tone } from '@/components/download-row'
 import { DownloadActions } from '@/components/download-controls'
+import { pluralize } from '@/components/movies-model'
 import { failureText, formatETA, formatRate } from '@/components/torrents-shared'
 import { formatEpisodeCode } from '@/components/tv-shared'
 import { Poster } from '@/components/ui/poster'
@@ -15,7 +16,8 @@ import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
 import { jobLinkHref, jobReleasesHref } from '@/lib/navigation'
-import { holdFocus, usePolicy, useRowAction } from '@/lib/use-downloads'
+import { moveInQueue } from '@/lib/queue-order'
+import { forEachRow, holdFocus, usePolicy, useRowAction, useSelection } from '@/lib/use-downloads'
 
 const stages: Record<JobStatus, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'muted' },
@@ -54,7 +56,7 @@ function linkLabel(link: JobLink) {
   return `${link.title} · ${code}`
 }
 
-function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held: string; canWrite: boolean; inHistory?: boolean; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel' | 'onReject'> }) {
+function UsenetRow({ job, held, canWrite, inHistory, selection, actions }: { job: Job; held: string; canWrite: boolean; inHistory?: boolean; selection?: Tick; actions: Pick<Props, 'onRetry' | 'onPause' | 'onResume' | 'onCancel' | 'onReject'> }) {
   const [pending, run] = useRowAction(job.id)
   const [blocklist, setBlocklist] = useState(false)
   const active = isActiveJob(job)
@@ -100,6 +102,7 @@ function UsenetRow({ job, held, canWrite, inHistory, actions }: { job: Job; held
   return (
     <TransferRow
       id={job.id}
+      selection={selection}
       label={link ? linkLabel(link) : job.title}
       title={link ? linkLabel(link) : <ReleaseName text={job.title} />}
       subtitle={link && job.title}
@@ -222,6 +225,7 @@ type Props = {
   onResume?: (job: Job) => Promise<void>
   onCancel?: (job: Job) => Promise<void>
   onReject?: (job: Job) => Promise<void>
+  onReorder?: (ids: string[]) => Promise<void>
   onRefresh: () => void
   limit?: number
   emptyAction?: { label: string; href: string }
@@ -230,7 +234,7 @@ type Props = {
   description?: string
 }
 
-export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCancel, onReject, onRefresh, limit, emptyAction }: Props) {
+export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCancel, onReject, onReorder, onRefresh, limit, emptyAction }: Props) {
   const [historyShown, setHistoryShown] = useState(historyPage)
   // Finished jobs past the first page, fetched on request; null until a fetch says whether more exist.
   const [older, setOlder] = useState<Job[]>([])
@@ -248,7 +252,17 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const effective = usePolicy().snapshot?.effective
   const held = !effective?.paused ? '' : effective.held ? 'waiting for disk space' : 'downloads are paused'
   const actions = { onRetry, onPause, onResume, onCancel, onReject }
-  const row = (job: Job, inHistory?: boolean) => <UsenetRow key={job.id} job={job} held={held} canWrite={canWrite} inHistory={inHistory} actions={actions} />
+  const usenet = jobs ?? []
+  const active = usenet.filter(isActiveJob)
+  const recent = usenet.filter((job) => !isActiveJob(job))
+  // A pinned older failure on the first page takes its date-order place once older pages load.
+  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))].sort((a, b) => Date.parse(b.finishedAt ?? '') - Date.parse(a.finishedAt ?? '') || b.id.localeCompare(a.id))
+  const shown = finished.slice(0, historyShown)
+  const selection = useSelection([...active, ...shown])
+  // The Home embed only lists downloads; ticking rows belongs to the full queue.
+  const selectable = canWrite && limit === undefined
+  const ticks = (rows: Job[]) => (selectable && rows.length > 0 ? { checked: rows.every(selection.has), onChange: (on: boolean) => selection.set(rows, on) } : undefined)
+  const row = (job: Job, inHistory?: boolean) => <UsenetRow key={job.id} job={job} held={held} canWrite={canWrite} inHistory={inHistory} selection={ticks([job])} actions={actions} />
 
   const emptyLink = emptyAction && can(accessPermissions.libraryRead) && (
     <Button asChild size="sm" variant="outline">
@@ -268,11 +282,6 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
     )
   }
 
-  const usenet = jobs ?? []
-  const active = usenet.filter(isActiveJob)
-  const recent = usenet.filter((job) => !isActiveJob(job))
-  // A pinned older failure on the first page takes its date-order place once older pages load.
-  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))].sort((a, b) => Date.parse(b.finishedAt ?? '') - Date.parse(a.finishedAt ?? '') || b.id.localeCompare(a.id))
   const hasOlder = moreOlder ?? recent.length >= downloadPage
   const loadOlder = async () => {
     // The next page starts after the oldest job of the first page's finished history; older failures ride along on that page.
@@ -290,6 +299,18 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
     }
   }
   const totalRate = usenet.reduce((sum, job) => sum + (job.bytesPerSecond > 0 ? job.bytesPerSecond : 0), 0)
+  const picked = selection.selected
+  const queued = picked.filter(isActiveJob)
+  const pausable = queued.filter((job) => job.status !== 'paused')
+  const paused = queued.filter((job) => job.status === 'paused')
+  const stopped = picked.filter((job) => job.status === 'cancelled' || (job.status === 'failed' && !job.replaced))
+  // Each bulk action runs on the ticked rows it applies to, then lets go of the selection.
+  const bulk = (label: string, icon: typeof PauseIcon, rows: Job[], call: ((job: Job) => Promise<void>) | undefined, done: string) => ({
+    label,
+    icon,
+    rows: call ? rows.length : 0,
+    run: () => forEachRow(rows, call!, `${done} ${pluralize(rows.length, 'download')}`).then(selection.clear),
+  })
 
   return (
     <div className="flex flex-col gap-8">
@@ -297,6 +318,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
       <QueueSection
         title="Queue"
         count={jobs ? active.length : undefined}
+        selection={ticks(active)}
         aside={
           <>
             {totalRate > 0 && <span className="figures font-medium text-foreground max-sm:hidden">{formatRate(totalRate)}</span>}
@@ -316,8 +338,8 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
         )}
       </QueueSection>
       {finished.length > 0 && (
-        <QueueSection title="Finished" count={hasOlder ? undefined : finished.length}>
-          {finished.slice(0, historyShown).map((job) => row(job, true))}
+        <QueueSection title="Finished" count={hasOlder ? undefined : finished.length} selection={ticks(shown)}>
+          {shown.map((job) => row(job, true))}
           {(finished.length > historyShown || hasOlder) && (
             <li className="pt-2">
               {finished.length > historyShown ? (
@@ -332,6 +354,22 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
             </li>
           )}
         </QueueSection>
+      )}
+      {selectable && (
+        <SelectionBar
+          count={picked.length}
+          onClear={selection.clear}
+          onMove={onReorder && queued.length > 0 ? (to) => onReorder(moveInQueue(active.map((job) => job.id), new Set(queued.map((job) => job.id)), to)) : undefined}
+          actions={[
+            bulk('Resume', PlayIcon, paused, onResume, 'Resumed'),
+            bulk('Pause', PauseIcon, pausable, onPause, 'Paused'),
+            bulk('Retry', RotateCwIcon, stopped, onRetry, 'Retrying'),
+            {
+              ...bulk('Cancel downloads', XIcon, queued, onCancel, 'Cancelled'),
+              confirm: { title: `Cancel ${pluralize(queued.length, 'download')}?`, description: 'What has downloaded so far is kept, so a retry picks up where it stopped.' },
+            },
+          ]}
+        />
       )}
     </div>
   )

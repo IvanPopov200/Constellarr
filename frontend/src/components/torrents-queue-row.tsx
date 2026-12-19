@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { CheckboxInput } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { toast } from '@/components/ui/toast'
-import { ReleaseName, RowAction, StageMeta, TransferRow } from '@/components/download-row'
+import { ReleaseName, RowAction, StageMeta, TransferRow, type Tick } from '@/components/download-row'
 import { formatBytes } from '@/lib/format'
 import { jobReleasesHref } from '@/lib/navigation'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
@@ -94,7 +94,7 @@ export function TorrentActions({ job, labelled, onChanged, onRemoved }: ActionsP
   )
 }
 
-export function TorrentQueueRow({ job, canWrite, inHistory, onOpen, onChanged, onRemoved }: { job: TorrentJob; canWrite: boolean; inHistory?: boolean; onOpen: (id: string) => void; onChanged: (job: TorrentJob) => void; onRemoved: (id: string) => void }) {
+export function TorrentQueueRow({ job, canWrite, inHistory, selection, onOpen, onChanged, onRemoved }: { job: TorrentJob; canWrite: boolean; inHistory?: boolean; selection?: Tick; onOpen: (id: string) => void; onChanged: (job: TorrentJob) => void; onRemoved: (id: string) => void }) {
   const name = torrentName(job)
   const status = displayStatus(job)
   const tone = stageTones[status]
@@ -104,6 +104,7 @@ export function TorrentQueueRow({ job, canWrite, inHistory, onOpen, onChanged, o
   return (
     <TransferRow
       id={job.id}
+      selection={selection}
       label={name}
       title={<ReleaseName text={name} />}
       meta={<StageMeta stage={inHistory && status === 'completed' ? undefined : statusLabels[status]} tone={tone} parts={[...torrentParts(job), job.private && 'private']} />}

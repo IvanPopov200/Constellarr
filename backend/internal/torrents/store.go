@@ -20,7 +20,10 @@ const jobColumns = `id, info_hash, name, title, release_id, source_id, source, s
 // listColumns omits magnet URIs, metainfo and resume bitmaps so read paths cannot leak them.
 const listColumns = `id, info_hash, name, title, release_id, source_id, source, status, private, bytes_done,
 	uploaded, bytes_total, pieces_total, pieces_done, files, seed_ratio_limit,
-	seed_time_limit_minutes, seeding_started_at, seeding_seconds, error, added_at, updated_at, completed_at`
+	seed_time_limit_minutes, seeding_started_at, seeding_seconds, error, added_at, updated_at, completed_at, queue_position`
+
+// maxReorder bounds the jobs one reorder request may place.
+const maxReorder = 1000
 
 type querier interface {
 	Exec(context.Context, string, ...any) (db.CommandTag, error)
@@ -52,7 +55,7 @@ func (s *Service) scanJob(row interface{ Scan(...any) error }, extra ...any) (Jo
 	err := row.Scan(append([]any{&job.ID, &job.InfoHash, &job.Name, &job.Title, &job.ReleaseID, &job.SourceID, &job.Source,
 		&job.Status, &job.Private, &job.BytesDone, &job.Uploaded, &job.BytesTotal, &job.PiecesTotal,
 		&job.PiecesDone, &filesJSON, &job.ratioOverride, &job.minutesOverride, &seedingStarted,
-		&job.SeedingElapsed, &job.Error, &job.AddedAt, &job.UpdatedAt, &completedAt}, extra...)...)
+		&job.SeedingElapsed, &job.Error, &job.AddedAt, &job.UpdatedAt, &completedAt, &job.QueuePosition}, extra...)...)
 	if err != nil {
 		return Job{}, err
 	}
@@ -129,9 +132,9 @@ func (s *Service) storedByID(ctx context.Context, q querier, id string) (storedJ
 	return job, nil
 }
 
-// jobIDs returns the IDs of every job in status, oldest first, so the engine starts jobs in the order they were added.
+// jobIDs returns the IDs of every job in status in queue order: the ones a user placed first, then the rest as they were added.
 func (s *Service) jobIDs(ctx context.Context, status string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id FROM torrent_jobs WHERE status = ?1 ORDER BY added_at, id`, status)
+	rows, err := s.pool.Query(ctx, `SELECT id FROM torrent_jobs WHERE status = ?1 ORDER BY queue_position IS NULL, queue_position, added_at, id`, status)
 	if err != nil {
 		return nil, storeError("list jobs", err)
 	}

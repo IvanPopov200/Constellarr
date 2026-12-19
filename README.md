@@ -517,7 +517,10 @@ stays visible however many jobs finish after it. A failure is resolved by a retr
 `POST /api/v1/downloads/{id}/cancel`, which dismisses it, or by a newer grab for the same
 library item, which marks it `replaced`; `before=<finished job id>` pages further back
 through finished jobs, and `protocol=usenet|torrent` (default `usenet`) selects
-the queue. Each job grabbed for the library carries a `link` naming the movie,
+the queue. `PUT /api/v1/downloads/order` with `{"ids": [...]}` puts those Usenet jobs first
+in the queue in that order and reports each one's place as `queuePosition`; jobs left out
+follow in the order they were added, and a transfer under way gives way to a queued job
+moved ahead of it, then resumes where it stopped. Each job grabbed for the library carries a `link` naming the movie,
 series episodes, or album, its title, and a local artwork URL. Errors come back as
 `{"error": "..."}` with one readable sentence. `/api/v1/movies`, `/movie-profiles`, `/movie-config`, and `/movie-watchlists`
 expose catalog, profiles, import settings, and watchlists. `/api/v1/tv` and `/tv-config`

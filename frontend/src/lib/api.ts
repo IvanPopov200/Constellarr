@@ -195,6 +195,7 @@ export const api = {
     request<Job>(`/downloads/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   rejectDownload: (id: string) =>
     request<Job>(`/downloads/${encodeURIComponent(id)}/reject`, { method: 'POST' }),
+  reorderDownloads: (ids: string[]) => request<unknown>('/downloads/order', { method: 'PUT', body: { ids } }),
   getDownloadPolicy: (signal?: AbortSignal) =>
     request<DownloadPolicySnapshot>('/downloads/policy', { signal }),
   saveDownloadPolicy: (config: DownloadPolicyConfig) =>

@@ -210,6 +210,8 @@ type Job struct {
 	Link           *Link        `json:"link,omitempty"`
 	// Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
 	Replaced bool `json:"replaced,omitempty"`
+	// QueuePosition is the place a user gave the job; jobs without one follow in the order they were added.
+	QueuePosition *int `json:"queuePosition,omitempty"`
 }
 
 // Link is the library item a job was grabbed for; Poster is a local artwork URL when one exists.

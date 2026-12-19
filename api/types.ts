@@ -762,6 +762,8 @@ export type DownloadsJob = {
     link?: DownloadsLink;
     // Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
     replaced?: boolean;
+    // QueuePosition is the place a user gave the job; jobs without one follow in the order they were added.
+    queuePosition?: number;
 };
 
 // From downloads/manager.go
@@ -2692,6 +2694,8 @@ export type TorrentsJob = {
     processing?: TorrentsProcessing;
     // Link is the library item the job was grabbed for; nil for a torrent added by hand.
     link?: DownloadsLink;
+    // QueuePosition is the place a user gave the job; jobs without one follow in the order they were added.
+    queuePosition?: number;
 };
 
 // From torrents/private_catalog.go
