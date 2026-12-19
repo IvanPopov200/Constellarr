@@ -198,4 +198,10 @@ type Service struct {
 	cancel    context.CancelFunc
 	workers   sync.WaitGroup
 	wake      chan struct{}
+	observer  movies.LibraryObserver
+}
+
+// SetLibraryObserver must be called before Start.
+func (s *Service) SetLibraryObserver(observer movies.LibraryObserver) {
+	s.observer = observer
 }

@@ -583,9 +583,36 @@ func TestTVImportRejectsAmbiguousDownloadFiles(t *testing.T) {
 	}
 }
 
+// recordingObserver keeps the library changes the TV service reports.
+type recordingObserver struct {
+	mu                sync.Mutex
+	imported, removed []string
+	moved             []movies.FileMove
+}
+
+func (o *recordingObserver) VideosImported(_ context.Context, kind string, ids []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.imported = append(o.imported, ids...)
+}
+
+func (o *recordingObserver) VideosMoved(_ context.Context, kind string, moves []movies.FileMove) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.moved = append(o.moved, moves...)
+}
+
+func (o *recordingObserver) VideosRemoved(_ context.Context, kind string, ids []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.removed = append(o.removed, ids...)
+}
+
 func TestTVManualScanImportRenameAndOpenFile(t *testing.T) {
 	env := newTVEnv(t, library.ModeLink)
 	ctx := context.Background()
+	observer := &recordingObserver{}
+	env.service.SetLibraryObserver(observer)
 	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
 	env.addEpisode(t, series.ID, 1, 1)
 	env.addEpisode(t, series.ID, 1, 2)
@@ -711,6 +738,21 @@ func TestTVManualScanImportRenameAndOpenFile(t *testing.T) {
 	}
 	if env.exists(sharedFrom) {
 		t.Fatalf("rename left a stale source copy at %s", sharedFrom)
+	}
+	owners := []string{episode.ID, second.ID}
+	if !slices.Equal(observer.imported, owners) {
+		t.Fatalf("reported imports = %v, want %v", observer.imported, owners)
+	}
+	for _, id := range owners {
+		if !slices.Contains(observer.moved, movies.FileMove{ID: id, From: sharedFrom, To: sharedTo}) {
+			t.Fatalf("reported moves = %+v, want %s moved to %s", observer.moved, id, sharedTo)
+		}
+	}
+	if err := env.service.Remove(ctx, series.ID, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if !slices.Contains(observer.removed, episode.ID) || !slices.Contains(observer.removed, second.ID) {
+		t.Fatalf("reported removals = %v, want both episodes", observer.removed)
 	}
 }
 

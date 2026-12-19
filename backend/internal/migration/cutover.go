@@ -233,7 +233,7 @@ func (s *Service) Finish(ctx context.Context) (FinishResult, error) {
 		return FinishResult{}, errors.New("the migration could not be marked finished")
 	}
 	if s.movies != nil {
-		refreshed, err := s.movies.RefreshJellyfin(ctx)
+		refreshed, err := s.movies.Store.RefreshJellyfin(ctx)
 		result.JellyfinRefreshed = refreshed
 		if err != nil {
 			result.JellyfinError = sentence(err.Error())

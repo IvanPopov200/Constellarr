@@ -39,6 +39,9 @@ var errJellyfinNotFound = errors.New("Jellyfin returned HTTP status 404")
 var jellyfinTransport = &jellyfin.Transport{}
 
 func (s *Service) notifyImport(ctx context.Context, cfg Config, movie Movie, paths []string) {
+	if s.observer != nil {
+		s.observer.VideosImported(ctx, "movie", []string{movie.ID})
+	}
 	if cfg.JellyfinURL != "" && strings.TrimSpace(cfg.JellyfinAPIKey) != "" {
 		if err := jellyfinRefresh(ctx, cfg); err != nil {
 			_ = s.Store.Event(ctx, movie.ID, "jellyfin", sanitizeMessage(cfg, "Jellyfin refresh failed: "+err.Error()))
@@ -70,8 +73,8 @@ func (s *Service) PlaybackItem(ctx context.Context, id string) (string, error) {
 }
 
 // RefreshJellyfin asks Jellyfin for one library scan; it reports false when Jellyfin is not configured.
-func (s *Service) RefreshJellyfin(ctx context.Context) (bool, error) {
-	cfg, err := s.Store.Config(ctx)
+func (s *Store) RefreshJellyfin(ctx context.Context) (bool, error) {
+	cfg, err := s.Config(ctx)
 	if err != nil {
 		return false, err
 	}

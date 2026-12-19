@@ -2,6 +2,7 @@ package subtitles
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -226,7 +227,10 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 		if c.tv == nil {
 			return Video{}, ErrNotFound
 		}
-		episodes, err := c.tv.Store.Episodes(ctx, "")
+		episode, err := c.tv.Store.Episode(ctx, id)
+		if errors.Is(err, tv.ErrNotFound) {
+			return Video{}, ErrNotFound
+		}
 		if err != nil {
 			return Video{}, err
 		}
@@ -238,45 +242,39 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 		for _, root := range cfg.RootFolders {
 			roots[root.ID] = root.Path
 		}
-		for _, episode := range episodes {
-			if episode.ID != id {
+		parent, err := c.tv.Store.Get(ctx, episode.SeriesID)
+		if err != nil {
+			parent = tv.Series{ID: episode.SeriesID}
+		}
+		files := make([]movies.File, 0, len(episode.Files))
+		for _, file := range episode.Files {
+			if file.Path != "" {
+				files = append(files, file)
+			}
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].Size > files[j].Size })
+		for _, file := range files {
+			rootPath := roots[file.RootID]
+			if rootPath == "" {
 				continue
 			}
-			parent, err := c.tv.Store.Get(ctx, episode.SeriesID)
-			if err != nil {
-				parent = tv.Series{ID: episode.SeriesID}
-			}
-			files := make([]movies.File, 0, len(episode.Files))
-			for _, file := range episode.Files {
-				if file.Path != "" {
-					files = append(files, file)
-				}
-			}
-			sort.Slice(files, func(i, j int) bool { return files[i].Size > files[j].Size })
-			for _, file := range files {
-				rootPath := roots[file.RootID]
-				if rootPath == "" {
-					continue
-				}
-				if handle, err := library.Open(rootPath, file.Path); err == nil {
-					info, statErr := handle.Stat()
-					handle.Close()
-					if statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
-						imdb := parent.Metadata.IMDbID
-						if imdb == "" {
-							imdb = episode.IMDbID
-						}
-						return Video{
-							Kind: KindEpisode, ID: episode.ID, Title: episodeLabel(episode),
-							SeriesTitle: parent.Metadata.Title, Year: parent.Metadata.Year,
-							IMDbID: strings.ToLower(episode.IMDbID), SeriesIMDbID: strings.ToLower(imdb),
-							Season: episode.Season, Episode: episode.Number,
-							RootID: file.RootID, Path: file.Path, Size: info.Size(), rootPath: rootPath,
-						}, nil
+			if handle, err := library.Open(rootPath, file.Path); err == nil {
+				info, statErr := handle.Stat()
+				handle.Close()
+				if statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+					imdb := parent.Metadata.IMDbID
+					if imdb == "" {
+						imdb = episode.IMDbID
 					}
+					return Video{
+						Kind: KindEpisode, ID: episode.ID, Title: episodeLabel(episode),
+						SeriesTitle: parent.Metadata.Title, Year: parent.Metadata.Year,
+						IMDbID: strings.ToLower(episode.IMDbID), SeriesIMDbID: strings.ToLower(imdb),
+						Season: episode.Season, Episode: episode.Number,
+						RootID: file.RootID, Path: file.Path, Size: info.Size(), rootPath: rootPath,
+					}, nil
 				}
 			}
-			return Video{}, ErrNotFound
 		}
 		return Video{}, ErrNotFound
 	default:
@@ -301,6 +299,30 @@ func pad2(value int) string {
 		return "0" + strconv.Itoa(value)
 	}
 	return strconv.Itoa(value)
+}
+
+// Announce records a saved subtitle in its title's history and asks Jellyfin to rescan, as imports do.
+func (c *catalog) Announce(ctx context.Context, video Video, message string) {
+	var shared *movies.Store
+	var record func(kind, message string)
+	switch {
+	case video.Kind == KindMovie && c.movies != nil:
+		shared = c.movies.Store
+		record = func(kind, message string) { _ = shared.Event(ctx, video.ID, kind, message) }
+	case video.Kind == KindEpisode && c.tv != nil:
+		episode, err := c.tv.Store.Episode(ctx, video.ID)
+		if err != nil {
+			return
+		}
+		shared = c.tv.Shared
+		record = func(kind, message string) { _ = c.tv.Store.Event(ctx, episode.SeriesID, episode.ID, kind, message) }
+	default:
+		return
+	}
+	record("subtitle-saved", message)
+	if _, err := shared.RefreshJellyfin(ctx); err != nil {
+		record("integration-failed", "Jellyfin refresh failed: "+err.Error())
+	}
 }
 
 // videoFileInfo ensures the video is still a regular file below its library root.

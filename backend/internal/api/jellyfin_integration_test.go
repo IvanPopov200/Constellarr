@@ -244,7 +244,7 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal(raw, &tests) != nil || tests.Jellyfin.OK || tests.Jellyfin.Code != jellyfin.CleartextCode || !strings.Contains(tests.Jellyfin.Error, "unencrypted HTTP") || strings.Contains(tests.Jellyfin.Error, key) || tests.Metadata.Error == "" {
 		t.Fatalf("POST /api/v1/movie-config/test = %d %s", status, raw)
 	}
-	if _, err := movieService.RefreshJellyfin(ctx); !errors.Is(err, jellyfin.ErrCleartext) {
+	if _, err := movieService.Store.RefreshJellyfin(ctx); !errors.Is(err, jellyfin.ErrCleartext) {
 		t.Fatalf("RefreshJellyfin err = %v, want ErrCleartext", err)
 	}
 	if err := movieService.Store.RefreshJellyfinIndex(ctx); !errors.Is(err, jellyfin.ErrCleartext) {

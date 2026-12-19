@@ -586,7 +586,13 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 			}
 			s.forgetJournalFiles(ctx, cfg, movie.Files)
 		}
-		return s.Store.Delete(ctx, id)
+		if err := s.Store.Delete(ctx, id); err != nil {
+			return err
+		}
+		if s.observer != nil {
+			s.observer.VideosRemoved(ctx, "movie", []string{id})
+		}
+		return nil
 	})
 }
 
@@ -1218,6 +1224,13 @@ func (s *Service) renameFiles(ctx context.Context, cfg Config, movie Movie, appl
 	if apply && len(moved) > 0 {
 		if err := s.commitRename(ctx, movie.ID, files, moved); err != nil {
 			return restore(err)
+		}
+		if s.observer != nil {
+			moves := make([]FileMove, 0, len(moved))
+			for _, item := range moved {
+				moves = append(moves, FileMove{ID: movie.ID, From: item.from, To: item.to})
+			}
+			s.observer.VideosMoved(ctx, "movie", moves)
 		}
 	}
 	return result, nil

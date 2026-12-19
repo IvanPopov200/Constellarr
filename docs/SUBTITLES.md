@@ -57,12 +57,10 @@ Sidecars sit next to the video and share its stem:
 - Paths are resolved through `os.Root` and pinned, so traversal, symlinks, absolute
   paths, and files that do not belong to the video are rejected
 
-Helpers for moving and renaming sidecars:
-
-- `ParseSidecarName(videoRel, name)`, `SidecarFileName(videoRel, language, forced, hi, format)`
-- `MoveSidecars(rootPath, fromVideo, toVideo)` renames a video's sidecars after the video moved
-- `Service.MoveVideoSidecars(ctx, kind, id, from, to)` does the same and updates stored paths
-- `ValidateSidecarPath`, `ResolveRelativePath`, `NormalizeLanguage`
+Sidecar name helpers: `ParseSidecarName(videoRel, name)`,
+`SidecarFileName(videoRel, language, forced, hi, format)`, `ValidateSidecarPath`,
+`ResolveRelativePath`, `NormalizeLanguage`. During a rename, `library.Import` moves the sidecars on disk
+and the subtitle service updates the stored paths.
 
 ## Providers
 
@@ -183,7 +181,22 @@ through `POST /api/v1/subtitles/outputs/{id}/apply` (atomic publish with recycle
 
 ## Automation
 
-`Start` schedules a library scan every `scanMinutes` and searches due wanted variants.
+The movie and TV services report library changes through `movies.LibraryObserver`, which
+`cmd/constellarr` wires to the subtitle service:
+
+- An imported or replaced file is reconciled in the background (sidecars, embedded tracks,
+  wanted rows), its earlier search attempts are cleared, and its wanted variants are searched
+  at once. The import never waits for this or for a provider.
+- A rename rewrites the stored sidecar paths and keeps the probe result for the moved file.
+- Removing a movie, series or hand-added episode deletes its subtitle rows; files stay on disk.
+
+Each saved subtitle (provider download, sync, extraction, applied review) adds a
+`subtitle-saved` entry to the movie's or series' history and asks Jellyfin to rescan, like an
+import; a failed refresh is recorded as well.
+
+`Start` schedules a library scan every `scanMinutes` (default 1440, stored values are kept)
+to reconcile drift, and searches due wanted variants. A running migration blocks every
+automatic search, import-triggered ones included.
 Desired languages come from a language profile (`languages[].forced`/`hi` add forced and
 hearing-impaired variants; `cutoff` stops searching once enough languages are satisfied).
 A download is queued only when `autoDownload` is enabled and the best score reaches

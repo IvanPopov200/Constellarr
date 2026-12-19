@@ -419,68 +419,6 @@ func recycledName(rel string, attempt int) string {
 	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(base, ext), attempt, ext)
 }
 
-// MovedSidecar records one sidecar file renamed with its video.
-type MovedSidecar struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-// MoveSidecars renames every sidecar of a video after the video itself moved, without replacing files.
-func MoveSidecars(rootPath, fromVideo, toVideo string) ([]MovedSidecar, error) {
-	fromRel, err := cleanRel(fromVideo)
-	if err != nil {
-		return nil, err
-	}
-	toRel, err := cleanRel(toVideo)
-	if err != nil {
-		return nil, err
-	}
-	if path.Dir(fromRel) == path.Dir(toRel) && fromRel == toRel {
-		return nil, nil
-	}
-	root, err := os.OpenRoot(rootPath)
-	if err != nil {
-		return nil, fmt.Errorf("%w: library root is not readable", ErrUnsafe)
-	}
-	defer root.Close()
-	if err := verifyNoSymlinks(root, fromRel); err != nil {
-		return nil, err
-	}
-	entries, err := listSidecars(root, fromRel)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	toStem := strings.TrimSuffix(path.Base(toRel), path.Ext(toRel))
-	fromStem := strings.TrimSuffix(path.Base(fromRel), path.Ext(fromRel))
-	moved := make([]MovedSidecar, 0, len(entries))
-	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name, fromStem) {
-			continue
-		}
-		destName := toStem + strings.TrimPrefix(entry.Name, fromStem)
-		from := path.Join(path.Dir(fromRel), entry.Name)
-		to := path.Join(path.Dir(toRel), destName)
-		if dir := path.Dir(to); dir != "." && dir != path.Dir(from) {
-			if err := root.MkdirAll(dir, 0o755); err != nil {
-				return moved, err
-			}
-		}
-		if _, err := root.Lstat(to); err == nil {
-			return moved, fmt.Errorf("%w: %s already exists", ErrConflict, to)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return moved, err
-		}
-		if err := root.Rename(from, to); err != nil {
-			return moved, err
-		}
-		moved = append(moved, MovedSidecar{From: from, To: to})
-	}
-	return moved, nil
-}
-
 func cleanRel(name string) (string, error) {
 	if name == "" || strings.Contains(name, `\`) || strings.ContainsRune(name, 0) {
 		return "", fmt.Errorf("%w: %q", ErrUnsafe, name)

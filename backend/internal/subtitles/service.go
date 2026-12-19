@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	defaultScanMinutes   = 30
+	defaultScanMinutes   = 1440
 	defaultSearchHours   = 6
 	defaultRetryMinutes  = 60
 	defaultCutoffScore   = 55
@@ -79,6 +79,11 @@ type Service struct {
 
 	jobsMu sync.Mutex
 	jobs   map[string]context.CancelFunc
+
+	// Only serialize publication with moves and removals, never the probe itself.
+	libraryMu sync.Mutex
+	// searchMu keeps scheduled and import-triggered searches from picking the same wanted row.
+	searchMu sync.Mutex
 
 	lastScan    atomic.Int64
 	scanRunning atomic.Bool
@@ -233,14 +238,9 @@ func (s *Service) schedule(ctx context.Context) error {
 			}
 		}
 	}
-	if !cfg.AutoSearch {
-		return nil
-	}
-	// A running migration adopts live library folders; nothing writes sidecars there until the user finishes it.
-	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
-		return nil
-	}
-	if len(s.configuredProviders(cfg)) == 0 {
+	s.searchMu.Lock()
+	defer s.searchMu.Unlock()
+	if !s.autoSearchReady(ctx, cfg) {
 		return nil
 	}
 	due, err := s.store.DueWanted(ctx, 10)
@@ -257,6 +257,18 @@ func (s *Service) schedule(ctx context.Context) error {
 	return nil
 }
 
+// autoSearchReady reports whether automatic provider searches may run now.
+func (s *Service) autoSearchReady(ctx context.Context, cfg Config) bool {
+	if !cfg.AutoSearch {
+		return false
+	}
+	// A running migration adopts live library folders; nothing writes sidecars there until the user finishes it.
+	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
+		return false
+	}
+	return len(s.configuredProviders(cfg)) > 0
+}
+
 // Scan reconciles stored sidecars and wanted rows with the files on disk.
 func (s *Service) Scan(ctx context.Context) (ScanSummary, error) {
 	if !s.beginScan() {
@@ -271,27 +283,38 @@ func (s *Service) beginScan() bool { return s.scanRunning.CompareAndSwap(false, 
 
 // launchScan runs one tracked background scan under the service context so a restore can drain it.
 func (s *Service) launchScan() error {
+	if !s.beginScan() {
+		return fmt.Errorf("%w: a subtitle scan is already running", ErrConflict)
+	}
+	err := s.track(scanTimeout, func(ctx context.Context) {
+		defer s.scanRunning.Store(false)
+		if _, err := s.scan(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			s.logger.Error("subtitles: manual scan failed", "error", err)
+		}
+	})
+	if err != nil {
+		s.scanRunning.Store(false)
+	}
+	return err
+}
+
+// track runs fn in the background under the service context; Close cancels and waits for it.
+func (s *Service) track(timeout time.Duration, fn func(context.Context)) error {
 	s.scansMu.Lock()
 	defer s.scansMu.Unlock()
 	if s.closed {
 		return fmt.Errorf("%w: subtitles are shutting down", ErrUnavailable)
 	}
-	if !s.beginScan() {
-		return fmt.Errorf("%w: a subtitle scan is already running", ErrConflict)
-	}
 	base := s.runCtx
 	if base == nil {
 		base = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(base, scanTimeout)
+	ctx, cancel := context.WithTimeout(base, timeout)
 	s.scans.Add(1)
 	go func() {
 		defer s.scans.Done()
 		defer cancel()
-		defer s.scanRunning.Store(false)
-		if _, err := s.scan(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			s.logger.Error("subtitles: manual scan failed", "error", err)
-		}
+		fn(ctx)
 	}()
 	return nil
 }
@@ -319,11 +342,6 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 		return summary, err
 	}
 	stored, err := s.store.Wanted(ctx)
-	if err != nil {
-		return summary, err
-	}
-	// Read before the catalog so state recorded for a title added mid-scan is never taken for an orphan.
-	tracked, err := s.store.TrackedVideos(ctx)
 	if err != nil {
 		return summary, err
 	}
@@ -362,22 +380,10 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 			return summary, ctx.Err()
 		}
 		summary.Videos++
-		found, err := ListSidecars(video.rootPath, video.Path)
+		records, err := diskSidecars(video)
 		if err != nil {
 			// A missing or unreadable directory keeps the previous inventory instead of dropping it.
 			continue
-		}
-		records := make([]Sidecar, 0, len(found))
-		for _, file := range found {
-			rel := file.Name
-			if dir := path.Dir(video.Path); dir != "." {
-				rel = dir + "/" + file.Name
-			}
-			records = append(records, Sidecar{
-				Kind: video.Kind, VideoID: video.ID, Path: rel, Language: file.Language,
-				Format: string(file.Format), Forced: file.Forced, HI: file.HI,
-				Source: "scan", Size: file.Size, UpdatedAt: time.Now().UTC(),
-			})
 		}
 		summary.Sidecars += len(records)
 		assignment := assignments[videoKey(video.Kind, video.ID)]
@@ -438,6 +444,11 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	if err := flush(); err != nil {
 		return summary, err
 	}
+	// Read before listing titles so state recorded for a title added mid-scan is never taken for an orphan.
+	tracked, err := s.store.TrackedVideos(ctx)
+	if err != nil {
+		return summary, err
+	}
 	titles, err := s.catalog.Titles(ctx)
 	if err != nil {
 		return summary, err
@@ -457,6 +468,159 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	return summary, nil
 }
 
+// diskSidecars lists the subtitle files beside a video as root-relative records.
+func diskSidecars(video Video) ([]Sidecar, error) {
+	found, err := ListSidecars(video.rootPath, video.Path)
+	if err != nil {
+		return nil, err
+	}
+	records := make([]Sidecar, 0, len(found))
+	for _, file := range found {
+		rel := file.Name
+		if dir := path.Dir(video.Path); dir != "." {
+			rel = dir + "/" + file.Name
+		}
+		records = append(records, Sidecar{
+			Kind: video.Kind, VideoID: video.ID, Path: rel, Language: file.Language,
+			Format: string(file.Format), Forced: file.Forced, HI: file.HI,
+			Source: "scan", Size: file.Size, UpdatedAt: time.Now().UTC(),
+		})
+	}
+	return records, nil
+}
+
+// VideosImported reconciles imported or replaced files and searches their wanted languages in the background.
+func (s *Service) VideosImported(_ context.Context, kind string, ids []string) {
+	err := s.track(scanTimeout, func(ctx context.Context) {
+		ready := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := s.reconcileVideo(ctx, kind, id); err != nil {
+				if ctx.Err() == nil && !errors.Is(err, ErrNotFound) {
+					s.logger.Warn("subtitles: imported video could not be reconciled", "kind", kind, "id", id, "error", err)
+				}
+				continue
+			}
+			ready = append(ready, id)
+		}
+		s.searchVideos(ctx, kind, ready)
+	})
+	if err != nil {
+		s.logger.Warn("subtitles: imported videos were left to the next scan", "error", err)
+	}
+}
+
+// reconcileVideo refreshes one video's sidecars, embedded tracks and wanted rows, and makes its wanted rows due now.
+func (s *Service) reconcileVideo(ctx context.Context, kind, id string) error {
+	cfg, err := s.store.Config(ctx)
+	if err != nil || !cfg.Enabled {
+		return err
+	}
+	video, err := s.catalog.Video(ctx, kind, id)
+	if err != nil {
+		return err
+	}
+	var tracks *trackRecord
+	if cfg.EmbeddedSubtitles && probeAvailable(cfg.Sync.FFmpegPath) {
+		if info, err := videoFileInfo(video); err == nil {
+			abs := sidecarAbsPath(video, video.Path)
+			record, ok, err := s.store.VideoTracks(ctx, kind, id)
+			if err != nil {
+				return err
+			}
+			if !ok || !record.current(abs, info) {
+				record, _ = probeTracks(ctx, cfg.Sync.FFmpegPath, video, abs, info)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				tracks = &record
+			}
+		}
+	}
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	current, err := s.catalog.Video(ctx, kind, id)
+	if err != nil {
+		return err
+	}
+	if current.RootID != video.RootID || current.Path != video.Path || current.Size != video.Size {
+		return ErrConflict
+	}
+	records, err := diskSidecars(current)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SaveImport(ctx, kind, id, records, tracks); err != nil {
+		return err
+	}
+	if err := s.reconcileWanted(ctx, kind, id); err != nil {
+		return err
+	}
+	// Earlier attempts were made for the previous file.
+	return s.store.ResetWanted(ctx, kind, id)
+}
+
+// searchVideos runs the automatic search for the due wanted rows of the given videos.
+func (s *Service) searchVideos(ctx context.Context, kind string, ids []string) {
+	s.searchMu.Lock()
+	defer s.searchMu.Unlock()
+	cfg, err := s.store.Config(ctx)
+	if err != nil || !cfg.Enabled || !s.autoSearchReady(ctx, cfg) {
+		return
+	}
+	for _, id := range ids {
+		rows, err := queryWanted(ctx, s.store.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND status = 'wanted'
+			AND (next_attempt_at IS NULL OR next_attempt_at <= ?3)`, kind, id, time.Now().UTC())
+		if err != nil {
+			return
+		}
+		for _, item := range rows[videoKey(kind, id)] {
+			if ctx.Err() != nil {
+				return
+			}
+			s.autoSearchItem(ctx, cfg, item)
+		}
+	}
+}
+
+// VideosMoved points stored sidecars and probe results at the renamed library files.
+func (s *Service) VideosMoved(ctx context.Context, kind string, moves []movies.FileMove) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	for _, move := range moves {
+		if err := s.store.MoveSidecars(ctx, kind, move.ID, move.From, move.To); err != nil {
+			s.logger.Warn("subtitles: renamed sidecars could not be recorded", "kind", kind, "id", move.ID, "error", err)
+		}
+	}
+}
+
+// VideosRemoved forgets the subtitle state of deleted titles; files on disk are untouched.
+func (s *Service) VideosRemoved(ctx context.Context, kind string, ids []string) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	refs := make([]videoRef, 0, len(ids))
+	for _, id := range ids {
+		refs = append(refs, videoRef{Kind: kind, ID: id})
+	}
+	if err := s.store.ForgetVideos(ctx, refs); err != nil {
+		s.logger.Warn("subtitles: removed videos could not be forgotten", "kind", kind, "error", err)
+	}
+}
+
+// announcer records a saved subtitle on its title and asks Jellyfin to rescan.
+type announcer interface {
+	Announce(ctx context.Context, video Video, message string)
+}
+
+// announce runs in the background so a slow Jellyfin never holds up a job or request.
+func (s *Service) announce(video Video, message string) {
+	if target, ok := s.catalog.(announcer); ok {
+		_ = s.track(jobWriteTimeout, func(ctx context.Context) { target.Announce(ctx, video, message) })
+	}
+}
+
 // reconcileWanted updates one video's wanted rows immediately after a sidecar or profile change.
 func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 	cfg, err := s.store.Config(ctx)
@@ -471,7 +635,7 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 	if err != nil {
 		return err
 	}
-	inventory, err := s.store.Inventory(ctx)
+	inventory, err := querySidecars(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2`, kind, id)
 	if err != nil {
 		return err
 	}
@@ -1367,51 +1531,6 @@ func (s *Service) OpenSidecar(ctx context.Context, kind, id, rel string) (*os.Fi
 		return nil, fmt.Errorf("%w: subtitle file is not available", ErrNotFound)
 	}
 	return handle, nil
-}
-
-// MoveVideoSidecars renames sidecars after the video itself moved and updates stored paths.
-func (s *Service) MoveVideoSidecars(ctx context.Context, kind, id, fromVideo, toVideo string) ([]MovedSidecar, error) {
-	video, err := s.catalog.Video(ctx, kind, id)
-	if err != nil {
-		return nil, err
-	}
-	from, err := cleanRel(fromVideo)
-	if err != nil {
-		return nil, err
-	}
-	to, err := cleanRel(toVideo)
-	if err != nil {
-		return nil, err
-	}
-	if path.Dir(from) != path.Dir(video.Path) || path.Dir(to) != path.Dir(video.Path) {
-		return nil, fmt.Errorf("%w: sidecars can only move with their video directory", ErrUnsafe)
-	}
-	moved, err := MoveSidecars(video.rootPath, from, to)
-	if err != nil {
-		return moved, err
-	}
-	if len(moved) == 0 {
-		return moved, nil
-	}
-	sidecars, err := s.store.Inventory(ctx)
-	if err != nil {
-		return moved, err
-	}
-	for _, sidecar := range sidecars[videoKey(kind, id)] {
-		for _, item := range moved {
-			if sidecar.Path == item.From {
-				sidecar.Path = item.To
-				if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
-					return moved, err
-				}
-				if err := s.store.DeleteSidecar(ctx, kind, id, item.From); err != nil {
-					return moved, err
-				}
-				break
-			}
-		}
-	}
-	return moved, nil
 }
 
 // publicError renders an error for API responses without leaking database internals.

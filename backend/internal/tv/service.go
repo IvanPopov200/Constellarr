@@ -1460,6 +1460,9 @@ func (s *Service) RemoveEpisode(ctx context.Context, seriesID, episodeID string)
 		if err := s.Store.DeleteEpisode(ctx, episode.ID); err != nil {
 			return err
 		}
+		if s.observer != nil {
+			s.observer.VideosRemoved(ctx, "episode", []string{episode.ID})
+		}
 		_ = s.Store.Event(ctx, episode.SeriesID, "", "episode-removed", truncate("Removed "+tvEpisodeLabel(episode), maxTextRunes))
 		return nil
 	})
@@ -1572,12 +1575,12 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 		if err := s.Downloads.CancelFor(ctx, "tv", id); err != nil {
 			return err
 		}
+		episodes, err := s.Store.Episodes(ctx, id)
+		if err != nil {
+			return err
+		}
 		if deleteFiles {
 			cfg, err := s.Store.Config(ctx)
-			if err != nil {
-				return err
-			}
-			episodes, err := s.Store.Episodes(ctx, id)
 			if err != nil {
 				return err
 			}
@@ -1594,7 +1597,17 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 				return err
 			}
 		}
-		return s.Store.Delete(ctx, id)
+		if err := s.Store.Delete(ctx, id); err != nil {
+			return err
+		}
+		if s.observer != nil {
+			ids := make([]string, 0, len(episodes))
+			for _, episode := range episodes {
+				ids = append(ids, episode.ID)
+			}
+			s.observer.VideosRemoved(ctx, "episode", ids)
+		}
+		return nil
 	})
 }
 

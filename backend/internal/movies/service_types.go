@@ -19,10 +19,26 @@ type Service struct {
 	workers          sync.WaitGroup
 	wake             chan struct{}
 	onJellyfinChange func(context.Context)
+	observer         LibraryObserver
 }
 
 func (s *Service) SetJellyfinObserver(fn func(context.Context)) {
 	s.onJellyfinChange = fn
+}
+
+// FileMove is one library video file that moved to a new root-relative path.
+type FileMove struct{ ID, From, To string }
+
+// LibraryObserver follows imported, moved and removed library videos; kind is "movie" or "episode".
+type LibraryObserver interface {
+	VideosImported(ctx context.Context, kind string, ids []string)
+	VideosMoved(ctx context.Context, kind string, moves []FileMove)
+	VideosRemoved(ctx context.Context, kind string, ids []string)
+}
+
+// SetLibraryObserver must be called before Start.
+func (s *Service) SetLibraryObserver(observer LibraryObserver) {
+	s.observer = observer
 }
 
 type Release struct {

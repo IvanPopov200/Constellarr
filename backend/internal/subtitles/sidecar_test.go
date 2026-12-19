@@ -215,30 +215,6 @@ func TestListSidecarsFiltersForeignFiles(t *testing.T) {
 	}
 }
 
-func TestMoveSidecarsFollowsVideoRename(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "Old.Name.mkv"), "video")
-	writeFile(t, filepath.Join(root, "Old.Name.en.srt"), nszSRT)
-	writeFile(t, filepath.Join(root, "Old.Name.de.forced.srt"), nszSRT)
-	moved, err := MoveSidecars(root, "Old.Name.mkv", "New.Name.mkv")
-	if err != nil {
-		t.Fatalf("move: %v", err)
-	}
-	if len(moved) != 2 {
-		t.Fatalf("moved = %+v", moved)
-	}
-	for _, name := range []string{"New.Name.en.srt", "New.Name.de.forced.srt"} {
-		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
-	// A destination sidecar blocks the move instead of being replaced.
-	writeFile(t, filepath.Join(root, "Third.Name.en.srt"), nszSRT)
-	if _, err := MoveSidecars(root, "New.Name.mkv", "Third.Name.mkv"); err == nil {
-		t.Fatal("expected a conflict on an existing destination sidecar")
-	}
-}
-
 func TestValidateSidecarPath(t *testing.T) {
 	if err := ValidateSidecarPath("Show/S01/Show.S01E01.mkv", "Show/S01/Show.S01E01.en.srt"); err != nil {
 		t.Fatalf("valid sidecar rejected: %v", err)

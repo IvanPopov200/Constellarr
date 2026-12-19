@@ -309,6 +309,7 @@ func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 		Kind: video.Kind, VideoID: video.ID, Action: "downloaded",
 		Language: payload.Request.Language, Message: detail,
 	})
+	s.announce(video, fmt.Sprintf("Downloaded %s from %s", path.Base(sidecar.Path), chosen.Name()))
 	return detail, nil
 }
 
@@ -544,6 +545,7 @@ func (s *Service) runSync(ctx context.Context, job Job) (string, error) {
 		Kind: video.Kind, VideoID: video.ID, Action: "synced",
 		Language: name.Language, Message: detail,
 	})
+	s.announce(video, "Retimed "+path.Base(sidecar.Path))
 	return detail, nil
 }
 
@@ -788,6 +790,7 @@ func (s *Service) runExtract(ctx context.Context, job Job) (string, error) {
 	_ = s.store.Event(ctx, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "extracted", Language: normalized, Message: detail,
 	})
+	s.announce(video, "Extracted "+path.Base(sidecar.Path))
 	return detail, nil
 }
 
@@ -906,6 +909,7 @@ func (s *Service) ApplyOutput(ctx context.Context, id string) (Sidecar, error) {
 		Kind: video.Kind, VideoID: video.ID, Action: "applied",
 		Language: output.Language, Message: "saved " + sidecar.Path,
 	})
+	s.announce(video, "Saved reviewed "+path.Base(sidecar.Path))
 	return sidecar, nil
 }
 

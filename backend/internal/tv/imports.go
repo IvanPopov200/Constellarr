@@ -1217,6 +1217,9 @@ func seriesCandidateMatches(series Series, candidate library.TVCandidate) bool {
 }
 
 func (s *Service) notifyImported(ctx context.Context, series Series, episodeIDs, paths []string) {
+	if s.observer != nil {
+		s.observer.VideosImported(ctx, "episode", episodeIDs)
+	}
 	cfg, err := s.Shared.Config(ctx)
 	if err != nil {
 		return
@@ -1639,12 +1642,14 @@ func (s *Service) commitRename(ctx context.Context, episodes []Episode, planned 
 		return errors.New("tv: rename cannot reach the database")
 	}
 	defer tx.Rollback(ctx)
+	var moves []movies.FileMove
 	for i := range episodes {
 		owner := episodes[i]
 		changed := false
 		for j := range owner.Files {
 			for _, plan := range planned {
 				if owner.Files[j].RootID == plan.root.ID && owner.Files[j].Path == plan.from {
+					moves = append(moves, movies.FileMove{ID: owner.ID, From: plan.from, To: plan.to})
 					owner.Files[j].Path = plan.to
 					owner.Files[j].Size = plan.size
 					changed = true
@@ -1675,6 +1680,9 @@ func (s *Service) commitRename(ctx context.Context, episodes []Episode, planned 
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return errors.New("tv: rename could not be saved")
+	}
+	if s.observer != nil {
+		s.observer.VideosMoved(ctx, "episode", moves)
 	}
 	return nil
 }

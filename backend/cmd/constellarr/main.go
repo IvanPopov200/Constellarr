@@ -223,6 +223,8 @@ func runServer(shutdown context.Context, addr, databasePath string, logStore *ap
 		return false, err
 	}
 	automation.add(captions.Close)
+	movieLibrary.SetLibraryObserver(captions)
+	tvLibrary.SetLibraryObserver(captions)
 	migrator, err := migration.New(workersCtx, pool, migration.Options{
 		Movies: movieLibrary, TV: tvLibrary, Music: musicLibrary,
 		Subtitles: captions, Torrents: transfers, Downloads: manager,

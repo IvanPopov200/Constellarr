@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -304,11 +306,6 @@ func (s *Store) ApplyScan(ctx context.Context, changes []scanChange) error {
 	}
 	defer tx.Rollback(ctx)
 	for _, change := range changes {
-		if change.Tracks != nil {
-			if err := saveTracks(ctx, tx, *change.Tracks); err != nil {
-				return err
-			}
-		}
 		key := videoKey(change.Kind, change.VideoID)
 		sidecars, err := querySidecars(ctx, tx, `WHERE video_kind = ?1 AND video_id = ?2`, change.Kind, change.VideoID)
 		if err != nil {
@@ -321,6 +318,11 @@ func (s *Store) ApplyScan(ctx context.Context, changes []scanChange) error {
 		// Another writer touched this video since the snapshot; the next scan reconciles it from fresh state.
 		if !sameSidecars(sidecars[key], change.StoredSidecars) || !sameWanted(wanted[key], change.StoredWanted) {
 			continue
+		}
+		if change.Tracks != nil {
+			if err := saveTracks(ctx, tx, *change.Tracks); err != nil {
+				return err
+			}
 		}
 		if !sameSidecars(change.Sidecars, change.StoredSidecars) {
 			if err := replaceSidecars(ctx, tx, change.Kind, change.VideoID, change.Sidecars); err != nil {
@@ -567,6 +569,73 @@ func (s *Store) DeleteSidecar(ctx context.Context, kind, id, rel string) error {
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// SaveImport records the current files even if a scan changed wanted rows during the probe.
+func (s *Store) SaveImport(ctx context.Context, kind, id string, sidecars []Sidecar, tracks *trackRecord) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return dbError("save imported subtitles", err)
+	}
+	defer tx.Rollback(ctx)
+	if tracks != nil {
+		if err := saveTracks(ctx, tx, *tracks); err != nil {
+			return err
+		}
+	}
+	if err := replaceSidecars(ctx, tx, kind, id, sidecars); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError("save imported subtitles", err)
+	}
+	return nil
+}
+
+// MoveSidecars rewrites a video's stored sidecar and probe paths after its file moved along with its subtitles.
+func (s *Store) MoveSidecars(ctx context.Context, kind, id, from, to string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return dbError("move subtitle sidecars", err)
+	}
+	defer tx.Rollback(ctx)
+	sidecars, err := querySidecars(ctx, tx, `WHERE video_kind = ?1 AND video_id = ?2`, kind, id)
+	if err != nil {
+		return err
+	}
+	oldStem, newStem := strings.TrimSuffix(from, path.Ext(from)), strings.TrimSuffix(to, path.Ext(to))
+	for _, sidecar := range sidecars[videoKey(kind, id)] {
+		if !strings.HasPrefix(sidecar.Path, oldStem+".") {
+			continue
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE OR REPLACE subtitle_sidecars SET rel_path = ?4 WHERE video_kind = ?1 AND video_id = ?2 AND rel_path = ?3`,
+			kind, id, sidecar.Path, newStem+strings.TrimPrefix(sidecar.Path, oldStem)); err != nil {
+			return dbError("move subtitle sidecars", err)
+		}
+	}
+	// A rename keeps size and modification time, so the probe result stays valid at the new path.
+	sep := string(filepath.Separator)
+	if _, err := tx.Exec(ctx,
+		`UPDATE subtitle_tracks SET file_path = substr(file_path, 1, length(file_path) - length(?3)) || ?4
+		 WHERE video_kind = ?1 AND video_id = ?2 AND substr(file_path, -length(?3)) = ?3`,
+		kind, id, sep+filepath.FromSlash(from), sep+filepath.FromSlash(to)); err != nil {
+		return dbError("move subtitle sidecars", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError("move subtitle sidecars", err)
+	}
+	return nil
+}
+
+// ResetWanted clears one video's search attempts so a newly imported file is searched at once.
+func (s *Store) ResetWanted(ctx context.Context, kind, id string) error {
+	if _, err := s.pool.Exec(ctx,
+		`UPDATE subtitle_wanted SET attempts = 0, last_attempt_at = NULL, next_attempt_at = NULL, error = ''
+		 WHERE video_kind = ?1 AND video_id = ?2`, kind, id); err != nil {
+		return dbError("reset wanted subtitles", err)
 	}
 	return nil
 }
