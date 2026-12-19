@@ -170,3 +170,22 @@ func TestRetriedFailedGrabReadsPendingUntilImported(t *testing.T) {
 		t.Fatalf("retried download import = %q, want imported", got)
 	}
 }
+
+func TestRemovingAMovieCancelsItsUnfinishedDownload(t *testing.T) {
+	ctx := context.Background()
+	indexer := indexerServer(t, map[string][]releaseFixture{
+		"": {{title: "Removed Film 2005 1080p BluRay", guid: "removed-release", size: 2 << 30}},
+	})
+	env := newTestEnv(t, indexer.URL)
+	movie := env.manualMovie(t, "Removed Film", 2005, true)
+	job, err := env.service.Grab(ctx, movie.ID, "removed-release", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.service.Remove(ctx, movie.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if stopped, err := env.manager.Get(ctx, job.ID); err != nil || stopped.Status != "cancelled" {
+		t.Fatalf("download after its movie was removed = %q, %v; want cancelled", stopped.Status, err)
+	}
+}

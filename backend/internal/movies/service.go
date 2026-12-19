@@ -565,6 +565,9 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 		if err != nil {
 			return err
 		}
+		if err := s.Downloads.CancelFor(ctx, "movie", id); err != nil {
+			return err
+		}
 		if deleteFiles && len(movie.Files) > 0 {
 			for _, file := range movie.Files {
 				root, ok := rootByID(cfg, file.RootID)

@@ -224,3 +224,26 @@ func albumByID(albums []music.Album, albumID string) music.Album {
 	}
 	return music.Album{}
 }
+
+// Removing an album, or the artist it belongs to, stops the download still under way for it.
+func TestMusicRemovalCancelsUnfinishedDownloads(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t, []fakeRelease{{ID: "rel-flac-1", Title: "Muse - Absolution (2003) [FLAC]", Size: 400 << 20}}, "Muse", "Absolution")
+	env.libraryConfig(t)
+	for name, remove := range map[string]func(music.Album) error{
+		"album":  func(album music.Album) error { return env.service.RemoveAlbum(ctx, album.ID, false) },
+		"artist": func(album music.Album) error { return env.service.RemoveArtist(ctx, album.ArtistID, false) },
+	} {
+		album := env.addAlbum(t, "Muse", "Absolution", true)
+		job, err := env.service.Grab(ctx, album.ID, "rel-flac-1", false)
+		if err != nil || job.Status != "queued" {
+			t.Fatalf("Grab before removing the %s = %+v, %v", name, job, err)
+		}
+		if err := remove(album); err != nil {
+			t.Fatalf("remove %s: %v", name, err)
+		}
+		if stopped, err := env.manager.Get(ctx, job.ID); err != nil || stopped.Status != "cancelled" {
+			t.Fatalf("download after its %s was removed = %q, %v; want cancelled", name, stopped.Status, err)
+		}
+	}
+}

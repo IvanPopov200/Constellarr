@@ -259,7 +259,7 @@ export function AlbumView({
       {dialog === 'remove' && (
         <MusicConfirm
           title={`Remove ${album.title}?`}
-          description="The album leaves your library and is no longer searched."
+          description="The album leaves your library, is no longer searched, and its unfinished downloads are cancelled."
           confirmLabel="Remove"
           onClose={() => setDialog(null)}
           onConfirm={async () => {
