@@ -48,11 +48,6 @@ export function posterUrl(video: Pick<SubtitleVideo, 'imdbId' | 'seriesImdbId'>)
   return id ? `${basePath}/movie-poster?imdbId=${encodeURIComponent(id)}` : null
 }
 
-// The server's generated ids fail its own lowercase id pattern, so new profiles and providers get one here.
-export function newId(prefix: string) {
-  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
-}
-
 function videoPath(kind: string, id: string, suffix = '') {
   return `/subtitles/${encodeURIComponent(kind)}/${encodeURIComponent(id)}${suffix}`
 }

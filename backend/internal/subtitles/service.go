@@ -319,6 +319,11 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	if err != nil {
 		return summary, err
 	}
+	// Read before the catalog so state recorded for a title added mid-scan is never taken for an orphan.
+	tracked, err := s.store.TrackedVideos(ctx)
+	if err != nil {
+		return summary, err
+	}
 	videos, err := s.catalog.Videos(ctx)
 	if err != nil {
 		return summary, err
@@ -399,6 +404,21 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	}
 	if err := flush(); err != nil {
 		return summary, err
+	}
+	titles, err := s.catalog.Titles(ctx)
+	if err != nil {
+		return summary, err
+	}
+	orphans := []videoRef{}
+	for _, ref := range tracked {
+		if ids, listed := titles[ref.Kind]; listed && !ids[ref.ID] {
+			orphans = append(orphans, ref)
+		}
+	}
+	if len(orphans) > 0 {
+		if err := s.store.ForgetVideos(ctx, orphans); err != nil {
+			return summary, err
+		}
 	}
 	s.lastScan.Store(time.Now().Unix())
 	return summary, nil
@@ -806,7 +826,7 @@ func normalizeConfig(input Config) (Config, error) {
 	for _, item := range cfg.Providers {
 		item.ID = strings.TrimSpace(item.ID)
 		if item.ID == "" {
-			item.ID = providerTypeOpenSubtitles + "-" + rand.Text()[:6]
+			item.ID = providerTypeOpenSubtitles + "-" + strings.ToLower(rand.Text()[:6])
 		}
 		if !profileIDPattern.MatchString(item.ID) || seen[item.ID] {
 			return Config{}, fmt.Errorf("%w: provider id %q is invalid", ErrInvalid, item.ID)
@@ -902,7 +922,7 @@ func (s *Service) SaveProfile(ctx context.Context, profile Profile) (Profile, er
 	}
 	profile.ID = strings.TrimSpace(profile.ID)
 	if profile.ID == "" {
-		profile.ID = "profile-" + rand.Text()[:8]
+		profile.ID = "profile-" + strings.ToLower(rand.Text()[:8])
 	}
 	if !profileIDPattern.MatchString(profile.ID) {
 		return Profile{}, fmt.Errorf("%w: profile id is invalid", ErrInvalid)

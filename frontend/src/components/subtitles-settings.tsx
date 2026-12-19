@@ -20,7 +20,6 @@ import { languageName, languageOptions, plural } from '@/components/subtitles-ui
 import { errorMessage } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import {
-  newId,
   subtitlesApi,
   type SubtitleConfig,
   type SubtitleProfile,
@@ -67,7 +66,7 @@ function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleP
     setSaving(true)
     setError('')
     try {
-      const saved = await subtitlesApi.saveProfile({ ...draft, id: draft.id || newId('profile'), name: draft.name.trim(), cutoff: Math.min(draft.cutoff, languages.length) })
+      const saved = await subtitlesApi.saveProfile({ ...draft, name: draft.name.trim(), cutoff: Math.min(draft.cutoff, languages.length) })
       toast(`Saved ${saved.name}.`, { tone: 'success' })
       onSaved()
       onClose()
@@ -265,7 +264,7 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
     setSaving(true)
     setSaveError('')
     try {
-      const saved = await subtitlesApi.saveConfig({ ...draft, providers: providers.map((item) => ({ ...item, id: item.id || newId('opensubtitles') })) })
+      const saved = await subtitlesApi.saveConfig({ ...draft, providers })
       setConfig(saved)
       setBaseline(saved)
       setStatuses(await subtitlesApi.providers())

@@ -331,6 +331,56 @@ func (s *Store) ApplyScan(ctx context.Context, changes []scanChange) error {
 	return nil
 }
 
+// videoRef names one video that subtitle state is stored for.
+type videoRef struct{ Kind, ID string }
+
+// TrackedVideos lists every video with sidecars, wanted rows, an assignment or a pending output.
+func (s *Store) TrackedVideos(ctx context.Context) ([]videoRef, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT video_kind, video_id FROM subtitle_sidecars
+		 UNION SELECT video_kind, video_id FROM subtitle_wanted
+		 UNION SELECT video_kind, video_id FROM subtitle_assignments
+		 UNION SELECT video_kind, video_id FROM subtitle_outputs WHERE status = 'pending'`)
+	if err != nil {
+		return nil, dbError("list subtitle videos", err)
+	}
+	defer rows.Close()
+	out := []videoRef{}
+	for rows.Next() {
+		var ref videoRef
+		if err := rows.Scan(&ref.Kind, &ref.ID); err != nil {
+			return nil, dbError("list subtitle videos", err)
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}
+
+// ForgetVideos drops the subtitle state of videos removed from the library; files on disk are untouched.
+func (s *Store) ForgetVideos(ctx context.Context, refs []videoRef) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return dbError("forget subtitle videos", err)
+	}
+	defer tx.Rollback(ctx)
+	for _, ref := range refs {
+		for _, query := range []string{
+			`DELETE FROM subtitle_sidecars WHERE video_kind = ?1 AND video_id = ?2`,
+			`DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2`,
+			`DELETE FROM subtitle_assignments WHERE video_kind = ?1 AND video_id = ?2`,
+			`DELETE FROM subtitle_outputs WHERE video_kind = ?1 AND video_id = ?2 AND status = 'pending'`,
+		} {
+			if _, err := tx.Exec(ctx, query, ref.Kind, ref.ID); err != nil {
+				return dbError("forget subtitle videos", err)
+			}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError("forget subtitle videos", err)
+	}
+	return nil
+}
+
 func sameSidecars(a, b []Sidecar) bool {
 	if len(a) != len(b) {
 		return false
@@ -390,7 +440,9 @@ func replaceSidecars(ctx context.Context, tx db.Tx, kind, id string, sidecars []
 			 VALUES (?1, ?2, ?3, '', '', ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 			 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
 			 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced,
-			     hi = EXCLUDED.hi, size = EXCLUDED.size, updated_at = ?10`,
+			     hi = EXCLUDED.hi, size = EXCLUDED.size, updated_at = ?10
+			 WHERE language <> EXCLUDED.language OR format <> EXCLUDED.format OR forced <> EXCLUDED.forced
+			     OR hi <> EXCLUDED.hi OR size <> EXCLUDED.size`,
 			kind, id, sidecar.Path, sidecar.Language, sidecar.Format, sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC()); err != nil {
 			return dbError("save subtitle sidecars", err)
 		}

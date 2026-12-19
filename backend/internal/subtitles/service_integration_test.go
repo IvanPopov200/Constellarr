@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,14 @@ type fakeCatalog struct {
 }
 
 func (f *fakeCatalog) Videos(ctx context.Context) ([]Video, error) { return f.videos, nil }
+
+func (f *fakeCatalog) Titles(ctx context.Context) (map[string]map[string]bool, error) {
+	titles := map[string]map[string]bool{KindMovie: {}, KindEpisode: {}}
+	for _, video := range f.videos {
+		titles[video.Kind][video.ID] = true
+	}
+	return titles, nil
+}
 
 func (f *fakeCatalog) Video(ctx context.Context, kind, id string) (Video, error) {
 	for _, video := range f.videos {
@@ -214,6 +223,28 @@ func TestServiceScanWantedAndAutoDownload(t *testing.T) {
 	due, err := fixture.service.store.DueWanted(ctx, 10)
 	if err != nil || len(due) != 0 {
 		t.Fatalf("due wanted after download = %+v, %v", due, err)
+	}
+	// A sibling sidecar appearing rewrites the video, yet the downloaded row keeps its provider and date.
+	downloaded := func() (source string, at time.Time) {
+		if err := fixture.pool.QueryRow(ctx, `SELECT source, updated_at FROM subtitle_sidecars WHERE rel_path LIKE '%.en.srt'`).Scan(&source, &at); err != nil {
+			t.Fatal(err)
+		}
+		return source, at
+	}
+	source, at := downloaded()
+	if source != "provider:opensubtitles" {
+		t.Fatalf("downloaded sidecar source = %q", source)
+	}
+	if err := os.WriteFile(filepath.Join(fixture.root, "Movies", "Film (2020)", "Film (2020) [WEBDL-1080p].fr.srt"), []byte(payload), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if summary, err := fixture.service.Scan(ctx); err != nil || summary.Sidecars != 2 {
+			t.Fatalf("rescan = %+v, %v", summary, err)
+		}
+		if nextSource, nextAt := downloaded(); nextSource != source || !nextAt.Equal(at) {
+			t.Fatalf("downloaded sidecar became %q at %s, was %q at %s", nextSource, nextAt, source, at)
+		}
 	}
 	history, err := fixture.service.History(ctx, KindMovie, "movie-1", 20)
 	if err != nil || len(history) == 0 || history[0].Action != "downloaded" {
@@ -691,6 +722,22 @@ func TestServiceProfilesAndAssignments(t *testing.T) {
 	if err := fixture.service.DeleteProfile(ctx, "polish"); err != nil {
 		t.Fatalf("delete profile: %v", err)
 	}
+
+	// Blank ids are generated on the server in the form it accepts back.
+	generated, err := fixture.service.SaveProfile(ctx, Profile{Name: "Generated", Languages: []LanguagePreference{{Code: "de"}}})
+	if err != nil || !profileIDPattern.MatchString(generated.ID) {
+		t.Fatalf("generated profile = %+v, %v", generated, err)
+	}
+	if again, err := fixture.service.SaveProfile(ctx, generated); err != nil || again.ID != generated.ID {
+		t.Fatalf("resaved profile = %+v, %v", again, err)
+	}
+	cfg, err := fixture.service.SetConfig(ctx, Config{Providers: []Provider{{Name: "Second", Endpoint: "https://subtitles.invalid/api/v1"}}})
+	if err != nil || len(cfg.Providers) != 1 || !profileIDPattern.MatchString(cfg.Providers[0].ID) {
+		t.Fatalf("generated provider = %+v, %v", cfg.Providers, err)
+	}
+	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatalf("resaved provider: %v", err)
+	}
 }
 
 // gatedCatalog lets tests observe and hold a scan inside the catalog read.
@@ -719,6 +766,10 @@ func (g *gatedCatalog) Videos(ctx context.Context) ([]Video, error) {
 		g.sawCancel.Store(true)
 		return nil, ctx.Err()
 	}
+}
+
+func (g *gatedCatalog) Titles(ctx context.Context) (map[string]map[string]bool, error) {
+	return nil, nil
 }
 
 func (g *gatedCatalog) Video(ctx context.Context, kind, id string) (Video, error) {
@@ -885,6 +936,110 @@ func catalogFixture(t *testing.T, pool *db.Pool) (*movies.Service, movies.Movie,
 		t.Fatalf("attach movie file: %v", err)
 	}
 	return movieService, movie, root.Path
+}
+
+// Removing a title forgets its subtitle state on the next scan, while titles that merely lost access keep theirs.
+func TestScanForgetsRemovedTitlesOnly(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	t.Setenv("OMDB_API_KEY", "")
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatalf("downloads.New: %v", err)
+	}
+	movieService, err := movies.New(ctx, pool, manager)
+	if err != nil {
+		t.Fatalf("movies.New: %v", err)
+	}
+	cfg, err := movieService.ConfigView(ctx)
+	if err != nil || len(cfg.RootFolders) == 0 {
+		t.Fatalf("movie roots = %+v, %v", cfg.RootFolders, err)
+	}
+	root := cfg.RootFolders[0]
+	add := func(title string) movies.Movie {
+		rel := title + "/" + title + ".mkv"
+		for _, name := range []string{rel, title + "/" + title + ".en.srt"} {
+			if err := os.MkdirAll(filepath.Join(root.Path, title), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root.Path, filepath.FromSlash(name)), []byte("synthetic"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		movie, err := movieService.Add(ctx, movies.AddInput{Metadata: metadata.Title{Title: title, Year: 2020}, Monitored: true})
+		if err != nil {
+			t.Fatalf("add movie: %v", err)
+		}
+		if _, err := movieService.Store.Patch(ctx, movie.ID, map[string]any{"files": []movies.File{{
+			RootID: root.ID, Path: rel, Size: 9, Quality: "WEBDL-1080p", ImportedAt: time.Now().UTC(),
+		}}}); err != nil {
+			t.Fatalf("attach movie file: %v", err)
+		}
+		return movie
+	}
+	removed, locked, fileless := add("Removed"), add("Locked"), add("Fileless")
+	service, err := New(ctx, pool, Options{Movies: movieService})
+	if err != nil {
+		t.Fatalf("subtitles.New: %v", err)
+	}
+	t.Cleanup(service.Close)
+	profile, err := service.SaveProfile(ctx, Profile{Name: "Two languages", Languages: []LanguagePreference{{Code: "en"}, {Code: "fr"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, movie := range []movies.Movie{removed, locked, fileless} {
+		if _, err := service.SetAssignment(ctx, KindMovie, movie.ID, profile.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.store.SaveOutput(ctx, Output{VideoKind: KindMovie, VideoID: movie.ID, Language: "fr", Format: "srt", Payload: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if summary, err := service.Scan(ctx); err != nil || summary.Videos != 3 || summary.Sidecars != 3 {
+		t.Fatalf("first scan = %+v, %v", summary, err)
+	}
+	tables := []string{"subtitle_sidecars", "subtitle_wanted", "subtitle_assignments", "subtitle_outputs"}
+	counts := func(id string) []int {
+		out := make([]int, len(tables))
+		for i, table := range tables {
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE video_kind = 'movie' AND video_id = ?1`, id).Scan(&out[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	before := map[string][]int{}
+	for _, movie := range []movies.Movie{removed, locked, fileless} {
+		if before[movie.ID] = counts(movie.ID); slices.Contains(before[movie.ID], 0) {
+			t.Fatalf("%s state before removal = %v", movie.Metadata.Title, before[movie.ID])
+		}
+	}
+
+	if err := movieService.Remove(ctx, removed.ID, false); err != nil {
+		t.Fatalf("remove movie: %v", err)
+	}
+	if _, err := movieService.Store.Patch(ctx, fileless.ID, map[string]any{"files": []movies.File{}}); err != nil {
+		t.Fatal(err)
+	}
+	lockedDir := filepath.Join(root.Path, "Locked")
+	if err := os.Chmod(lockedDir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(lockedDir, 0o755) })
+	if _, err := service.Scan(ctx); err != nil {
+		t.Fatalf("scan after removal: %v", err)
+	}
+	if got := counts(removed.ID); !slices.Equal(got, []int{0, 0, 0, 0}) {
+		t.Fatalf("removed movie state = %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(root.Path, "Removed", "Removed.en.srt")); err != nil {
+		t.Fatalf("the removed movie's sidecar was touched: %v", err)
+	}
+	for _, movie := range []movies.Movie{locked, fileless} {
+		if got := counts(movie.ID); !slices.Equal(got, before[movie.ID]) {
+			t.Fatalf("%s state = %v, want %v", movie.Metadata.Title, got, before[movie.ID])
+		}
+	}
 }
 
 func TestCatalogExtractionSatisfiesWanted(t *testing.T) {

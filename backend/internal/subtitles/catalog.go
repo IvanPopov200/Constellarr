@@ -16,6 +16,8 @@ import (
 type Catalog interface {
 	Videos(ctx context.Context) ([]Video, error)
 	Video(ctx context.Context, kind, id string) (Video, error)
+	// Titles lists every catalog id by kind, with or without a usable file; a kind it cannot list is absent.
+	Titles(ctx context.Context) (map[string]map[string]bool, error)
 }
 
 // NewCatalog adapts the movie and TV services; either one may be nil.
@@ -145,6 +147,31 @@ func (c *catalog) Videos(ctx context.Context) ([]Video, error) {
 		return videos[i].Title < videos[j].Title
 	})
 	return videos, nil
+}
+
+func (c *catalog) Titles(ctx context.Context) (map[string]map[string]bool, error) {
+	titles := map[string]map[string]bool{}
+	if c.movies != nil {
+		movieList, err := c.movies.Store.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		titles[KindMovie] = map[string]bool{}
+		for _, movie := range movieList {
+			titles[KindMovie][movie.ID] = true
+		}
+	}
+	if c.tv != nil {
+		episodes, err := c.tv.Store.Episodes(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		titles[KindEpisode] = map[string]bool{}
+		for _, episode := range episodes {
+			titles[KindEpisode][episode.ID] = true
+		}
+	}
+	return titles, nil
 }
 
 func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
