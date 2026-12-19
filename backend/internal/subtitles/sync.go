@@ -428,12 +428,14 @@ func resolveFFmpeg(configured string) (string, error) {
 	return path, nil
 }
 
-func resolveFFprobe(ffmpegPath string) (string, error) {
-	if ffmpegPath != "" {
-		candidate := filepath.Join(filepath.Dir(ffmpegPath), "ffprobe")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, nil
-		}
+func resolveFFprobe(configured string) (string, error) {
+	ffmpeg, err := resolveFFmpeg(configured)
+	if err != nil {
+		return "", err
+	}
+	candidate := filepath.Join(filepath.Dir(ffmpeg), "ffprobe")
+	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		return candidate, nil
 	}
 	path, err := exec.LookPath("ffprobe")
 	if err != nil {
@@ -442,13 +444,14 @@ func resolveFFprobe(ffmpegPath string) (string, error) {
 	return path, nil
 }
 
+func probeAvailable(ffmpegPath string) bool {
+	_, err := resolveFFprobe(ffmpegPath)
+	return err == nil
+}
+
 // ProbeStreams lists embedded audio and subtitle streams for the UI.
 func ProbeStreams(ctx context.Context, ffmpegPath, videoPath string) ([]Stream, error) {
-	ffmpeg, err := resolveFFmpeg(ffmpegPath)
-	if err != nil {
-		return nil, err
-	}
-	probe, err := resolveFFprobe(ffmpeg)
+	probe, err := resolveFFprobe(ffmpegPath)
 	if err != nil {
 		return nil, err
 	}
@@ -482,7 +485,7 @@ func ProbeStreams(ctx context.Context, ffmpegPath, videoPath string) ([]Stream, 
 			Language: truncate(item.Tags["language"], 32),
 			Title:    truncate(item.Tags["title"], 200),
 			Forced:   item.Disposition["forced"] == 1 || forcedByTitle,
-			HI:       hiByTitle,
+			HI:       item.Disposition["hearing_impaired"] == 1 || hiByTitle,
 			Default:  item.Disposition["default"] == 1,
 			Channels: item.Channels,
 		})

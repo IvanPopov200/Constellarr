@@ -2289,6 +2289,7 @@ export type SubtitlesConfig = {
     enabled: boolean;
     autoSearch: boolean;
     autoDownload: boolean;
+    embeddedSubtitles: boolean;
     scanMinutes: number;
     searchIntervalHours: number;
     retryMinutes: number;

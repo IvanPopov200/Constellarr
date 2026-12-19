@@ -3,6 +3,7 @@ package subtitles
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -302,19 +303,19 @@ func pad2(value int) string {
 	return strconv.Itoa(value)
 }
 
-// verifyVideoFile ensures the video is still a regular file below its library root.
-func verifyVideoFile(video Video) error {
+// videoFileInfo ensures the video is still a regular file below its library root.
+func videoFileInfo(video Video) (os.FileInfo, error) {
 	if video.rootPath == "" {
-		return fmt.Errorf("%w: video is not below a configured library root", ErrUnsafe)
+		return nil, fmt.Errorf("%w: video is not below a configured library root", ErrUnsafe)
 	}
 	handle, err := library.Open(video.rootPath, video.Path)
 	if err != nil {
-		return fmt.Errorf("%w: video file is not available", ErrNotFound)
+		return nil, fmt.Errorf("%w: video file is not available", ErrNotFound)
 	}
 	defer handle.Close()
 	info, err := handle.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: video file is not available", ErrNotFound)
+		return nil, fmt.Errorf("%w: video file is not available", ErrNotFound)
 	}
-	return nil
+	return info, nil
 }

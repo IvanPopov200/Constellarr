@@ -355,6 +355,7 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
           <Switch label="Find subtitles automatically" description="Scan the library and look for the languages profiles ask for." checked={draft.enabled} onChange={(enabled) => patch({ enabled })} />
           <Switch label="Keep searching in the background" description="Retry on a schedule, without an open browser." checked={draft.autoSearch} onChange={(autoSearch) => patch({ autoSearch })} />
           <Switch label="Download the best match" description="Results at or above the score cutoff are saved without asking." checked={draft.autoDownload} onChange={(autoDownload) => patch({ autoDownload })} />
+          <Switch label="Count subtitles inside the video file" description="An embedded track in a wanted language counts like a subtitle file." checked={draft.embeddedSubtitles} onChange={(embeddedSubtitles) => patch({ embeddedSubtitles })} />
         </SettingsSection>
 
         <SettingsSection title="Providers" description="OpenSubtitles.com needs a free API key; signing in raises the daily download limit.">

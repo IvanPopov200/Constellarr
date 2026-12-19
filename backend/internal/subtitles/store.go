@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -291,6 +292,8 @@ type scanChange struct {
 	StoredWanted   []Wanted
 	Sidecars       []Sidecar
 	Wanted         []Wanted
+	// Tracks is a fresh probe result to store, or nil when the stored one still applies.
+	Tracks *trackRecord
 }
 
 // ApplyScan writes a batch of scan changes in one short transaction.
@@ -301,6 +304,11 @@ func (s *Store) ApplyScan(ctx context.Context, changes []scanChange) error {
 	}
 	defer tx.Rollback(ctx)
 	for _, change := range changes {
+		if change.Tracks != nil {
+			if err := saveTracks(ctx, tx, *change.Tracks); err != nil {
+				return err
+			}
+		}
 		key := videoKey(change.Kind, change.VideoID)
 		sidecars, err := querySidecars(ctx, tx, `WHERE video_kind = ?1 AND video_id = ?2`, change.Kind, change.VideoID)
 		if err != nil {
@@ -340,6 +348,7 @@ func (s *Store) TrackedVideos(ctx context.Context) ([]videoRef, error) {
 		`SELECT video_kind, video_id FROM subtitle_sidecars
 		 UNION SELECT video_kind, video_id FROM subtitle_wanted
 		 UNION SELECT video_kind, video_id FROM subtitle_assignments
+		 UNION SELECT video_kind, video_id FROM subtitle_tracks
 		 UNION SELECT video_kind, video_id FROM subtitle_outputs WHERE status = 'pending'`)
 	if err != nil {
 		return nil, dbError("list subtitle videos", err)
@@ -368,6 +377,7 @@ func (s *Store) ForgetVideos(ctx context.Context, refs []videoRef) error {
 			`DELETE FROM subtitle_sidecars WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_assignments WHERE video_kind = ?1 AND video_id = ?2`,
+			`DELETE FROM subtitle_tracks WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_outputs WHERE video_kind = ?1 AND video_id = ?2 AND status = 'pending'`,
 		} {
 			if _, err := tx.Exec(ctx, query, ref.Kind, ref.ID); err != nil {
@@ -377,6 +387,76 @@ func (s *Store) ForgetVideos(ctx context.Context, refs []videoRef) error {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return dbError("forget subtitle videos", err)
+	}
+	return nil
+}
+
+// trackRecord is one video file's probed streams, reused while its path, size and modification time hold.
+type trackRecord struct {
+	Kind, VideoID, Path string
+	Size, ModTime       int64
+	Streams             []Stream
+	Error               string
+	ProbedAt            time.Time
+}
+
+func (r trackRecord) current(path string, info os.FileInfo) bool {
+	return r.Path == path && r.Size == info.Size() && r.ModTime == info.ModTime().UnixNano() &&
+		(r.Error == "" || time.Since(r.ProbedAt) < probeRetryAfter)
+}
+
+// Tracks returns stored probe results keyed by kind and id.
+func (s *Store) Tracks(ctx context.Context) (map[string]trackRecord, error) {
+	return s.queryTracks(ctx, "")
+}
+
+// VideoTracks returns the stored probe result of one video.
+func (s *Store) VideoTracks(ctx context.Context, kind, id string) (trackRecord, bool, error) {
+	tracks, err := s.queryTracks(ctx, `WHERE video_kind = ?1 AND video_id = ?2`, kind, id)
+	record, ok := tracks[videoKey(kind, id)]
+	return record, ok, err
+}
+
+func (s *Store) queryTracks(ctx context.Context, where string, args ...any) (map[string]trackRecord, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT video_kind, video_id, file_path, size, mod_time, streams, error, probed_at FROM subtitle_tracks `+where, args...)
+	if err != nil {
+		return nil, dbError("list video tracks", err)
+	}
+	defer rows.Close()
+	out := map[string]trackRecord{}
+	for rows.Next() {
+		var item trackRecord
+		var streams string
+		if err := rows.Scan(&item.Kind, &item.VideoID, &item.Path, &item.Size, &item.ModTime, &streams, &item.Error, &item.ProbedAt); err != nil {
+			return nil, dbError("list video tracks", err)
+		}
+		if err := json.Unmarshal([]byte(streams), &item.Streams); err != nil {
+			return nil, dbError("decode video tracks", err)
+		}
+		out[videoKey(item.Kind, item.VideoID)] = item
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveTracks(ctx context.Context, record trackRecord) error {
+	return saveTracks(ctx, s.pool, record)
+}
+
+func saveTracks(ctx context.Context, q querier, record trackRecord) error {
+	encoded, err := encode(append([]Stream{}, record.Streams...))
+	if err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx,
+		`INSERT INTO subtitle_tracks (video_kind, video_id, file_path, size, mod_time, streams, error, probed_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+		 ON CONFLICT (video_kind, video_id) DO UPDATE
+		 SET file_path = EXCLUDED.file_path, size = EXCLUDED.size, mod_time = EXCLUDED.mod_time,
+		     streams = EXCLUDED.streams, error = EXCLUDED.error, probed_at = EXCLUDED.probed_at`,
+		record.Kind, record.VideoID, record.Path, record.Size, record.ModTime, string(encoded),
+		truncate(record.Error, maxTextRunes), record.ProbedAt.UTC()); err != nil {
+		return dbError("save video tracks", err)
 	}
 	return nil
 }

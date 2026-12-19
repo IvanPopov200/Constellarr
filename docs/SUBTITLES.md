@@ -48,6 +48,9 @@ Sidecars sit next to the video and share its stem:
   region and script subtags are preserved (`pt_br` -> `pt-BR`, `zh-Hans` stays `zh-Hans`)
 - A hearing-impaired file satisfies a plain request; a plain file never satisfies a HI request,
   and forced subtitles stay an exact variant
+- With **Count subtitles inside the video file** on (`embeddedSubtitles`, the default), an
+  embedded subtitle track of any codec, image-based included, satisfies its language under
+  the same forced and HI rules. Tracks without a recognised language tag never count
 - Recognized formats: `.srt`, `.vtt`, `.ass`, `.ssa`; payloads must be NUL-free UTF-8
 - Writes stage a temporary file, validate it, recycle the previous file into `root/.recycle`,
   then rename into place; a failed rename restores the recycled file
@@ -127,6 +130,11 @@ ffsubsync <reference> -i <input> -o <output> --max-offset-seconds N --output-enc
   against it; otherwise the video is passed directly for VAD.
 - `ffmpeg`/`ffprobe` also power `GET .../streams` and embedded subtitle extraction
   (`-map 0:s:N -f srt`). Temporary files live in the system temp directory and are removed.
+- Scans and `GET .../streams` reuse stored audio and subtitle tracks until the file's path,
+  size or modification time changes. With embedded counting enabled, each scan probes up
+  to 50 files. Missing variants stay `pending` until the file is checked, so automatic searches
+  wait for that check. Failed probes wait 24 hours before retrying. Without `ffprobe`, the streams
+  endpoint returns an empty list and only sidecars count.
 - Embedded stream variants come from the stream disposition plus title tokens (`SDH`, `HI`,
   `hearing impaired`, `forced`), so extracting an English SDH track stages `video.en.hi.srt`
   and a forced Korean track writes `video.ko.forced.srt`; the flags survive preview, apply, and

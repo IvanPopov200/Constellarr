@@ -940,6 +940,7 @@ func catalogFixture(t *testing.T, pool *db.Pool) (*movies.Service, movies.Movie,
 
 // Removing a title forgets its subtitle state on the next scan, while titles that merely lost access keep theirs.
 func TestScanForgetsRemovedTitlesOnly(t *testing.T) {
+	failingProbe(t)
 	ctx := context.Background()
 	pool := testPool(t)
 	t.Setenv("OMDB_API_KEY", "")
@@ -998,7 +999,7 @@ func TestScanForgetsRemovedTitlesOnly(t *testing.T) {
 	if summary, err := service.Scan(ctx); err != nil || summary.Videos != 3 || summary.Sidecars != 3 {
 		t.Fatalf("first scan = %+v, %v", summary, err)
 	}
-	tables := []string{"subtitle_sidecars", "subtitle_wanted", "subtitle_assignments", "subtitle_outputs"}
+	tables := []string{"subtitle_sidecars", "subtitle_wanted", "subtitle_assignments", "subtitle_outputs", "subtitle_tracks"}
 	counts := func(id string) []int {
 		out := make([]int, len(tables))
 		for i, table := range tables {
@@ -1029,7 +1030,7 @@ func TestScanForgetsRemovedTitlesOnly(t *testing.T) {
 	if _, err := service.Scan(ctx); err != nil {
 		t.Fatalf("scan after removal: %v", err)
 	}
-	if got := counts(removed.ID); !slices.Equal(got, []int{0, 0, 0, 0}) {
+	if got := counts(removed.ID); !slices.Equal(got, []int{0, 0, 0, 0, 0}) {
 		t.Fatalf("removed movie state = %v", got)
 	}
 	if _, err := os.Stat(filepath.Join(root.Path, "Removed", "Removed.en.srt")); err != nil {
@@ -1051,6 +1052,8 @@ func TestCatalogExtractionSatisfiesWanted(t *testing.T) {
 		t.Fatalf("subtitles.New: %v", err)
 	}
 	t.Cleanup(service.Close)
+	// The fixture's embedded English track would satisfy the profile on its own.
+	setEmbeddedSubtitles(t, service, false)
 	summary, err := service.Scan(ctx)
 	if err != nil || summary.Videos != 1 || summary.Wanted != 1 {
 		t.Fatalf("scan = %+v, %v", summary, err)
@@ -1130,8 +1133,128 @@ func TestCatalogExtractionSatisfiesWanted(t *testing.T) {
 	}
 }
 
+func setEmbeddedSubtitles(t *testing.T, service *Service, on bool) {
+	t.Helper()
+	cfg, err := service.Config(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.EmbeddedSubtitles = on
+	if _, err := service.SetConfig(context.Background(), cfg); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+}
+
+func TestEmbeddedTracksSatisfyWantedAndProbeOnce(t *testing.T) {
+	realProbe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe is not installed")
+	}
+	realFFmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	pool := testPool(t)
+	movieService, movie, root := catalogFixture(t, pool)
+	ctx := context.Background()
+	service, err := New(ctx, pool, Options{Movies: movieService})
+	if err != nil {
+		t.Fatalf("subtitles.New: %v", err)
+	}
+	t.Cleanup(service.Close)
+
+	// A counting ffprobe beside the configured ffmpeg records every probe.
+	helpers := t.TempDir()
+	calls := filepath.Join(helpers, "calls")
+	if err := os.Symlink(realFFmpeg, filepath.Join(helpers, "ffmpeg")); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho >> '" + calls + "'\nexec '" + realProbe + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(helpers, "ffprobe"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	probes := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "\n")
+	}
+	cfg, err := service.Config(ctx)
+	if err != nil || !cfg.EmbeddedSubtitles {
+		t.Fatalf("embedded subtitles default = %+v, %v", cfg.EmbeddedSubtitles, err)
+	}
+	cfg.Sync.FFmpegPath = helpers
+	if _, err := service.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	wantedStatus := func() string {
+		rows, err := service.store.Wanted(ctx)
+		if err != nil || len(rows[videoKey(KindMovie, movie.ID)]) != 1 {
+			t.Fatalf("wanted rows = %+v, %v", rows, err)
+		}
+		return rows[videoKey(KindMovie, movie.ID)][0].Status
+	}
+
+	if summary, err := service.Scan(ctx); err != nil || summary.Wanted != 0 || summary.Sidecars != 0 {
+		t.Fatalf("scan = %+v, %v", summary, err)
+	}
+	if status := wantedStatus(); status != "satisfied" || probes() != 1 {
+		t.Fatalf("English = %q after %d probes", status, probes())
+	}
+	for range 2 {
+		streams, err := service.Streams(ctx, KindMovie, movie.ID)
+		if err != nil || !slices.ContainsFunc(streams, func(s Stream) bool { return s.Type == "subtitle" && s.Language == "eng" }) {
+			t.Fatalf("streams = %+v, %v", streams, err)
+		}
+	}
+	if _, err := service.Scan(ctx); err != nil || probes() != 1 {
+		t.Fatalf("stored tracks were probed again: %d probes, %v", probes(), err)
+	}
+
+	setEmbeddedSubtitles(t, service, false)
+	if summary, err := service.Scan(ctx); err != nil || summary.Wanted != 1 || wantedStatus() != "wanted" {
+		t.Fatalf("scan with embedded tracks ignored = %+v, %v", summary, err)
+	}
+	setEmbeddedSubtitles(t, service, true)
+	if _, err := service.Scan(ctx); err != nil || wantedStatus() != "satisfied" || probes() != 1 {
+		t.Fatalf("scan with embedded tracks counted again = %q, %d probes, %v", wantedStatus(), probes(), err)
+	}
+
+	// Trailing bytes change the size, which forces one new probe.
+	file, err := os.OpenFile(filepath.Join(root, "Fixture Movie (2020)", "Fixture Movie (2020) [WEBDL-1080p].mkv"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	for range 2 {
+		if _, err := service.Streams(ctx, KindMovie, movie.ID); err != nil {
+			t.Fatalf("streams after change: %v", err)
+		}
+	}
+	if probes() != 2 {
+		t.Fatalf("probes after size change = %d, want 2", probes())
+	}
+}
+
+func failingProbe(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	t.Setenv("PATH", dir)
+	t.Setenv("PROBE_CALLS", calls)
+	for _, name := range []string{"ffmpeg", "ffprobe"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho x >> \"$PROBE_CALLS\"\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return calls
+}
+
 func TestScanLeavesRoomForOtherWritersAndSkipsUnchangedVideos(t *testing.T) {
 	ctx := context.Background()
+	// Without ffprobe the scan behaves as before: no embedded tracks and no errors.
+	t.Setenv("PATH", "")
 	fixture := newServiceFixture(t, nil)
 	season := filepath.Join(fixture.root, "Shows", "Show", "Season 01")
 	if err := os.MkdirAll(season, 0o755); err != nil {
@@ -1236,5 +1359,41 @@ func TestScanLeavesRoomForOtherWritersAndSkipsUnchangedVideos(t *testing.T) {
 	if err := fixture.pool.QueryRow(ctx, `SELECT source, size FROM subtitle_sidecars WHERE video_id = 'episode-7'`).Scan(&source, &size); err != nil ||
 		source != "provider:opensubtitles" || size != 6 {
 		t.Fatalf("changed sidecar = %q %d, %v", source, size, err)
+	}
+
+	// With ffprobe each pass probes at most 50 files, and files that failed wait instead of being probed again.
+	probed := func() (n int) {
+		if err := fixture.pool.QueryRow(ctx, `SELECT count(*) FROM subtitle_tracks WHERE error <> ''`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if probed() != 0 {
+		t.Fatalf("tracks were stored without ffprobe")
+	}
+	if streams, err := fixture.service.Streams(ctx, KindEpisode, videos[0].ID); err != nil || len(streams) != 0 {
+		t.Fatalf("streams without ffprobe = %+v, %v", streams, err)
+	}
+	// Episode 51 has no sidecar and must wait until the second batch before a provider can be searched.
+	if err := os.Remove(filepath.Join(season, "Show - S01E1050.en.srt")); err != nil {
+		t.Fatal(err)
+	}
+	calls := failingProbe(t)
+	for pass, want := range []int{50, 100} {
+		if _, err := fixture.service.Scan(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if due, err := fixture.service.store.DueWanted(ctx, 10); err != nil || len(due) != pass || (pass == 1 && due[0].VideoID != videos[50].ID) {
+			t.Fatalf("due after %d probes = %+v, %v", want, due, err)
+		}
+		if _, err := fixture.service.Streams(ctx, KindEpisode, videos[0].ID); err == nil {
+			t.Fatal("expected the stored probe failure")
+		}
+		if data, err := os.ReadFile(calls); err != nil || strings.Count(string(data), "x") != want {
+			t.Fatalf("expected %d probe calls, got %q, %v", want, data, err)
+		}
+		if got := probed(); got != want {
+			t.Fatalf("failed probes stored = %d, want %d", got, want)
+		}
 	}
 }

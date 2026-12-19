@@ -93,7 +93,13 @@ func (s *Service) Register(mux *http.ServeMux) {
 		respondSubtitle(w, http.StatusOK, cfg, err)
 	})
 	mux.HandleFunc("PUT /api/v1/subtitle-config", func(w http.ResponseWriter, r *http.Request) {
-		var input Config
+		current, err := s.Config(r.Context())
+		if err != nil {
+			respondSubtitle(w, 0, nil, err)
+			return
+		}
+		// Older clients omit the embedded subtitle switch when saving settings.
+		input := Config{EmbeddedSubtitles: current.EmbeddedSubtitles}
 		if !decodeSubtitleBody(w, r, &input, true, "config") {
 			return
 		}

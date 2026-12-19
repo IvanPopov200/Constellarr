@@ -74,7 +74,7 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 	if err := json.Unmarshal(raw, &view); err != nil {
 		t.Fatal(err)
 	}
-	if !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet {
+	if !view.EmbeddedSubtitles || !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet {
 		t.Fatalf("configured flags missing: %s", raw)
 	}
 	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/providers", "")

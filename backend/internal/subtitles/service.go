@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +45,8 @@ const (
 	scanTimeout          = 5 * time.Minute
 	scanBatchSize        = 50
 	scanWritePause       = 150 * time.Millisecond
+	scanProbeLimit       = 50
+	probeRetryAfter      = 24 * time.Hour
 	defaultSyncTimeout   = 600
 	defaultAITimeoutSecs = 120
 )
@@ -328,6 +331,13 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	if err != nil {
 		return summary, err
 	}
+	var tracks map[string]trackRecord
+	probesLeft := scanProbeLimit
+	if cfg.EmbeddedSubtitles && probeAvailable(cfg.Sync.FFmpegPath) {
+		if tracks, err = s.store.Tracks(ctx); err != nil {
+			return summary, err
+		}
+	}
 	pending, wrote := []scanChange{}, false
 	flush := func() error {
 		if len(pending) == 0 {
@@ -382,19 +392,42 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 		if _, ok := assignments[videoKey(video.Kind, video.ID)]; ok {
 			monitored = assignment.Monitored
 		}
-		rows := wantedRows(profile, records, monitored)
+		key := videoKey(video.Kind, video.ID)
+		var embedded []Sidecar
+		var probed *trackRecord
+		probePending := tracks != nil
+		if probePending {
+			abs := sidecarAbsPath(video, video.Path)
+			if info, err := videoFileInfo(video); err == nil {
+				record, ok := tracks[key]
+				current := ok && record.current(abs, info)
+				if !current && probesLeft > 0 {
+					probesLeft--
+					record, _ = probeTracks(ctx, cfg.Sync.FFmpegPath, video, abs, info)
+					current = true
+					if ctx.Err() != nil {
+						return summary, ctx.Err()
+					}
+					probed = &record
+				}
+				if current {
+					probePending = false
+					embedded = embeddedSidecars(record.Streams)
+				}
+			}
+		}
+		rows := wantedRows(profile, slices.Concat(records, embedded), monitored, probePending)
 		for _, row := range rows {
 			if row.Status == "wanted" {
 				summary.Wanted++
 			}
 		}
-		key := videoKey(video.Kind, video.ID)
-		if sameSidecars(records, inventory[key]) && sameWanted(rows, stored[key]) {
+		if probed == nil && sameSidecars(records, inventory[key]) && sameWanted(rows, stored[key]) {
 			continue
 		}
 		pending = append(pending, scanChange{
 			Kind: video.Kind, VideoID: video.ID, StoredSidecars: inventory[key], StoredWanted: stored[key],
-			Sidecars: records, Wanted: rows,
+			Sidecars: records, Wanted: rows, Tracks: probed,
 		})
 		if len(pending) >= scanBatchSize {
 			if err := flush(); err != nil {
@@ -451,11 +484,53 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 	if !ok && len(profiles) > 0 {
 		profile = profiles[0]
 	}
-	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(profile, inventory[key], !hasAssignment || assignment.Monitored))
+	sidecars := inventory[key]
+	probePending := cfg.EmbeddedSubtitles && probeAvailable(cfg.Sync.FFmpegPath)
+	if probePending {
+		record, stored, err := s.store.VideoTracks(ctx, kind, id)
+		if err != nil {
+			return err
+		}
+		if stored {
+			video, err := s.catalog.Video(ctx, kind, id)
+			if err != nil {
+				return err
+			}
+			if info, err := videoFileInfo(video); err == nil && record.current(sidecarAbsPath(video, video.Path), info) {
+				probePending = false
+				sidecars = slices.Concat(sidecars, embeddedSidecars(record.Streams))
+			}
+		}
+	}
+	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(profile, sidecars, !hasAssignment || assignment.Monitored, probePending))
+}
+
+// probeTracks probes one video file and records the outcome, a failure included.
+func probeTracks(ctx context.Context, ffmpegPath string, video Video, path string, info os.FileInfo) (trackRecord, error) {
+	streams, err := ProbeStreams(ctx, ffmpegPath, path)
+	record := trackRecord{
+		Kind: video.Kind, VideoID: video.ID, Path: path, Size: info.Size(),
+		ModTime: info.ModTime().UnixNano(), Streams: streams, ProbedAt: time.Now().UTC(),
+	}
+	if err != nil {
+		record.Error = err.Error()
+	}
+	return record, err
+}
+
+// embeddedSidecars lists the variants that embedded subtitle tracks with a recognised language satisfy.
+func embeddedSidecars(streams []Stream) []Sidecar {
+	out := []Sidecar{}
+	for _, stream := range streams {
+		if language, ok := NormalizeLanguage(stream.Language); ok && stream.Type == "subtitle" {
+			out = append(out, Sidecar{Language: language, Forced: stream.Forced, HI: stream.HI})
+		}
+	}
+	return out
 }
 
 // wantedRows computes the wanted variants of one video from its profile and sidecars.
-func wantedRows(profile Profile, sidecars []Sidecar, monitored bool) []Wanted {
+func wantedRows(profile Profile, sidecars []Sidecar, monitored, probePending bool) []Wanted {
 	variants := profileVariants(profile)
 	if len(variants) == 0 {
 		return nil
@@ -497,6 +572,9 @@ func wantedRows(profile Profile, sidecars []Sidecar, monitored bool) []Wanted {
 			row.Status = "satisfied"
 		case cutoffReached:
 			row.Status = "cutoff"
+		case probePending:
+			// Don't search providers until the current file has had its turn in the probe batch.
+			row.Status = "pending"
 		}
 		rows = append(rows, row)
 	}
@@ -763,6 +841,7 @@ func defaultConfig() Config {
 		Enabled:                true,
 		AutoSearch:             true,
 		AutoDownload:           true,
+		EmbeddedSubtitles:      true,
 		ScanMinutes:            defaultScanMinutes,
 		SearchIntervalHours:    defaultSearchHours,
 		RetryMinutes:           defaultRetryMinutes,

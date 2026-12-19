@@ -282,7 +282,7 @@ func TestProbeAndExtractEmbeddedStreams(t *testing.T) {
 		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
 		"-i", subtitle,
 		"-map", "0:v", "-map", "1:a", "-map", "2:s",
-		"-c:v", "mpeg4", "-c:a", "aac", "-c:s", "srt", "-shortest", video)
+		"-c:v", "mpeg4", "-c:a", "aac", "-c:s", "srt", "-disposition:s:0", "hearing_impaired", "-shortest", video)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("fixture build failed: %v %s", err, output)
 	}
@@ -297,6 +297,9 @@ func TestProbeAndExtractEmbeddedStreams(t *testing.T) {
 		case "audio":
 			audioIndex = stream.Index
 		case "subtitle":
+			if !stream.HI {
+				t.Fatal("lost hearing-impaired disposition")
+			}
 			subtitleIndex = stream.Index
 		}
 	}

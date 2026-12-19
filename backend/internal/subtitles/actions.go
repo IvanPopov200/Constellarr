@@ -43,7 +43,7 @@ func (s *Service) resolveVideo(ctx context.Context, kind, id string) (Video, err
 	if err != nil {
 		return Video{}, err
 	}
-	if err := verifyVideoFile(video); err != nil {
+	if _, err := videoFileInfo(video); err != nil {
 		return Video{}, err
 	}
 	return video, nil
@@ -708,7 +708,7 @@ func (s *Service) runExtract(ctx context.Context, job Job) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	streams, err := ProbeStreams(ctx, cfg.Sync.FFmpegPath, sidecarAbsPath(video, video.Path))
+	streams, err := s.videoStreams(ctx, cfg, video)
 	if err != nil {
 		return "", err
 	}
@@ -793,7 +793,7 @@ func (s *Service) runExtract(ctx context.Context, job Job) (string, error) {
 
 // Streams lists embedded audio and subtitle streams of one video.
 func (s *Service) Streams(ctx context.Context, kind, id string) ([]Stream, error) {
-	video, err := s.resolveVideo(ctx, kind, id)
+	video, err := s.catalog.Video(ctx, kind, id)
 	if err != nil {
 		return nil, err
 	}
@@ -801,7 +801,44 @@ func (s *Service) Streams(ctx context.Context, kind, id string) ([]Stream, error
 	if err != nil {
 		return nil, err
 	}
-	return ProbeStreams(ctx, cfg.Sync.FFmpegPath, sidecarAbsPath(video, video.Path))
+	streams, err := s.videoStreams(ctx, cfg, video)
+	if errors.Is(err, ErrUnavailable) && !probeAvailable(cfg.Sync.FFmpegPath) {
+		return []Stream{}, nil
+	}
+	return streams, err
+}
+
+// videoStreams answers from the stored probe of the current file and probes again only after the file changed.
+func (s *Service) videoStreams(ctx context.Context, cfg Config, video Video) ([]Stream, error) {
+	path := sidecarAbsPath(video, video.Path)
+	info, err := videoFileInfo(video)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := resolveFFprobe(cfg.Sync.FFmpegPath); err != nil {
+		return nil, err
+	}
+	record, ok, err := s.store.VideoTracks(ctx, video.Kind, video.ID)
+	if err != nil {
+		return nil, err
+	}
+	if ok && record.current(path, info) {
+		if record.Error != "" {
+			return nil, errors.New(record.Error)
+		}
+		return record.Streams, nil
+	}
+	record, probeErr := probeTracks(ctx, cfg.Sync.FFmpegPath, video, path, info)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.store.SaveTracks(ctx, record); err != nil {
+		return nil, err
+	}
+	if cfg.EmbeddedSubtitles {
+		_ = s.reconcileWanted(ctx, video.Kind, video.ID)
+	}
+	return record.Streams, probeErr
 }
 
 func (s *Service) Output(ctx context.Context, id string) (Output, error) {

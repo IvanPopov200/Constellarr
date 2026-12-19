@@ -105,6 +105,7 @@ type Config struct {
 	Enabled                bool       `json:"enabled"`
 	AutoSearch             bool       `json:"autoSearch"`
 	AutoDownload           bool       `json:"autoDownload"`
+	EmbeddedSubtitles      bool       `json:"embeddedSubtitles"`
 	ScanMinutes            int        `json:"scanMinutes"`
 	SearchIntervalHours    int        `json:"searchIntervalHours"`
 	RetryMinutes           int        `json:"retryMinutes"`
