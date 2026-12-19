@@ -43,6 +43,9 @@ metadata, piece bitmaps and indexer API keys) are never returned.
 - `GET /api/v1/torrents/{id}` – `{job, peers}` including files, `link`, and peer connections.
 - `POST /api/v1/torrents/{id}/pause|resume|cancel|recheck` – transfer control; recheck clears
   verified pieces and rehashes the data on disk before resuming.
+- `PUT /api/v1/torrents/order` – `{ids}` puts those torrents first in the queue in that order
+  and reports each one's place as `queuePosition`; queued ones start in it as download slots
+  free up, and torrents left out follow in the order they were added.
 - `PUT /api/v1/torrents/{id}/limits` – `{seedRatioLimit, seedTimeLimitMinutes}`; an omitted
   limit stays as it is, and `null` makes that limit follow the torrent's source and then the
   defaults again.
