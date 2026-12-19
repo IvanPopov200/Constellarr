@@ -28,6 +28,7 @@ function indexerHealth(status?: IndexerStatus): ReactNode[] {
 }
 
 function subtitleHealth(status?: SubtitleProviderStatus): ReactNode[] {
+  if (status?.pausedUntil) return [<span className="figures text-signal">Paused until {formatUntil(status.pausedUntil)}</span>, status.pauseReason]
   if (status?.rateLimited) return [<StatusLabel state={{ label: 'Rate limited', tone: 'signal' }} />]
   if (status?.lastError) return [<StatusLabel state={{ label: 'Failing', tone: 'destructive' }} />, status.lastError]
   return [status?.quotaRemaining !== undefined && `${status.quotaRemaining} ${status.quotaRemaining === 1 ? 'download' : 'downloads'} left`]

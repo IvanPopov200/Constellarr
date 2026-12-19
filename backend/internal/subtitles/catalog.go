@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -69,7 +70,7 @@ func (c *catalog) Videos(ctx context.Context) ([]Video, error) {
 			}
 			best := files[0]
 			video.RootID, video.Path, video.Size = best.RootID, best.Path, best.Size
-			video.rootPath = roots[best.RootID]
+			video.rootPath, video.importedAt = roots[best.RootID], latestImport(files)
 			if video.rootPath == "" {
 				continue
 			}
@@ -133,6 +134,7 @@ func (c *catalog) Videos(ctx context.Context) ([]Video, error) {
 				Path:         best.Path,
 				Size:         best.Size,
 				rootPath:     rootPath,
+				importedAt:   latestImport(files),
 				profileID:    seriesSubtitles(parent),
 			})
 		}
@@ -222,7 +224,7 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 						Kind: KindMovie, ID: movie.ID, Title: movie.Metadata.Title,
 						Year: movie.Metadata.Year, IMDbID: strings.ToLower(movie.Metadata.IMDbID),
 						RootID: file.RootID, Path: file.Path, Size: info.Size(), rootPath: rootPath,
-						profileID: movie.SubtitleProfileID,
+						importedAt: latestImport(files), profileID: movie.SubtitleProfileID,
 					}, nil
 				}
 			}
@@ -277,7 +279,7 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 						IMDbID: strings.ToLower(episode.IMDbID), SeriesIMDbID: strings.ToLower(imdb),
 						Season: episode.Season, Episode: episode.Number,
 						RootID: file.RootID, Path: file.Path, Size: info.Size(), rootPath: rootPath,
-						profileID: seriesSubtitles(parent),
+						importedAt: latestImport(files), profileID: seriesSubtitles(parent),
 					}, nil
 				}
 			}
@@ -286,6 +288,17 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 	default:
 		return Video{}, fmt.Errorf("%w: video kind must be movie or episode", ErrInvalid)
 	}
+}
+
+// latestImport is when the newest of a title's files arrived.
+func latestImport(files []movies.File) time.Time {
+	var latest time.Time
+	for _, file := range files {
+		if file.ImportedAt.After(latest) {
+			latest = file.ImportedAt
+		}
+	}
+	return latest.UTC().Round(time.Millisecond)
 }
 
 // seriesSubtitles is the subtitle selection every episode of a series inherits.

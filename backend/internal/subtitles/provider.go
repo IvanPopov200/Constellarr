@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -586,19 +587,37 @@ func (p *openSubtitles) doAttempt(ctx context.Context, method, path string, payl
 	return nil
 }
 
+// limitError is a provider quota or rate-limit refusal; reset is when it lifts, or zero when the provider did not say.
+type limitError struct {
+	kind    error
+	message string
+	reset   time.Time
+	wait    time.Duration
+}
+
+func (e *limitError) Error() string { return e.kind.Error() + ": " + e.message }
+func (e *limitError) Unwrap() error { return e.kind }
+
 // providerStatusError maps provider failures to typed, credential-free errors.
 func providerStatusError(status int, response *http.Response, secrets ...string) error {
-	message := readProviderMessage(response)
+	message, reset := readProviderMessage(response)
 	for _, secret := range secrets {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[redacted]")
 		}
 	}
 	switch {
-	case status == http.StatusTooManyRequests:
-		return fmt.Errorf("%w: %s", ErrRateLimited, message)
-	case status == http.StatusPaymentRequired || status == http.StatusNotAcceptable:
-		return fmt.Errorf("%w: %s", ErrQuota, message)
+	case status == http.StatusTooManyRequests || status == http.StatusPaymentRequired || status == http.StatusNotAcceptable:
+		limit := &limitError{kind: ErrQuota, message: message, reset: reset}
+		if status == http.StatusTooManyRequests {
+			limit.kind = ErrRateLimited
+		}
+		if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && seconds > 0 {
+			limit.wait = time.Duration(seconds) * time.Second
+		} else if at, err := http.ParseTime(response.Header.Get("Retry-After")); err == nil && limit.reset.IsZero() {
+			limit.reset = at
+		}
+		return limit
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return fmt.Errorf("%w: OpenSubtitles rejected the API key or credentials: %s", ErrNotConfigured, message)
 	default:
@@ -606,9 +625,10 @@ func providerStatusError(status int, response *http.Response, secrets ...string)
 	}
 }
 
-func readProviderMessage(response *http.Response) string {
+func readProviderMessage(response *http.Response) (string, time.Time) {
 	var body struct {
 		Message string `json:"message"`
+		Reset   string `json:"reset_time_utc"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 32<<10))
 	if err == nil {
@@ -621,7 +641,8 @@ func readProviderMessage(response *http.Response) string {
 	if len(message) > 200 {
 		message = message[:200]
 	}
-	return message
+	reset, _ := db.ParseTime(strings.TrimSpace(body.Reset))
+	return message, reset.UTC()
 }
 
 // secrets returns configured secrets so upstream error text can never echo them.

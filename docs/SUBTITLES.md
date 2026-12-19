@@ -68,8 +68,17 @@ and the subtitle service updates the stored paths.
 Providers are set up in Settings › Connections as one ordered list, like Usenet indexers:
 add one from the registered types, edit it in a dialog built from the type's declared
 fields, test a row, reorder, or remove it, and save with the page's save bar. Rows show
-health from `GET /subtitles/providers`: rate limited, failing with the last error, or the
+health from `GET /subtitles/providers`: paused until a time with its reason (for example
+"Paused until 02:00 · daily limit reached"), rate limited, failing with the last error, or the
 downloads left today.
+
+A quota (HTTP 402/406) or rate limit (HTTP 429) pauses that provider until the time given by
+`reset_time_utc` or `Retry-After`. Without a valid reset time, a rate limit lasts one hour
+and a quota lasts until the next UTC midnight. The pause survives restarts in
+`subtitle_provider_pauses`. Searches skip the provider and warn about it. Queued downloads
+and connection tests for that account report the pause without contacting it. Other accounts
+keep working. Changing or removing the provider's connection settings clears its pause.
+When all providers for a video are already paused, **Try another** keeps the current file.
 
 Each type in `providerTypes` (`provider.go`) declares an id, display name, one-line
 description, whether it covers movies, TV, or both, and its settings fields (key, label,
@@ -365,8 +374,12 @@ automatic search, import-triggered ones included.
 Desired languages come from the title's language profile (`languages[].forced`/`hi` add forced and
 hearing-impaired variants; `cutoff` stops searching once enough languages are satisfied).
 A download is queued only when `autoDownload` is enabled and the best result that matched by
-hash, or by IMDb ID and release, reaches `cutoffScore`. Failures are recorded per variant with attempt counters and a bounded retry
-backoff; provider quota/rate-limit errors defer the retry instead of hot-looping. Wanted rows
+hash, or by IMDb ID and release, reaches `cutoffScore`. A variant with no usable result is
+searched again after `retryMinutes` (default 60), then 6 hours, a day, and weekly after that.
+A new file, a change to the selected language profile, or a newly available provider resets
+the wait. While every provider for a video is paused, its variants wait for the first one to
+resume without counting an attempt. Due variants are searched newest import first
+(`subtitle_wanted.imported_at`, the latest import time of the title's files). Wanted rows
 are recomputed on every scan, and `satisfied`/`cutoff`/`ignored` variants are not searched.
 
 ## HTTP API

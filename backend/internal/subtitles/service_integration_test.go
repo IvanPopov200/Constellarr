@@ -399,6 +399,8 @@ func TestServiceDownloadFailureRecordsQuotaWithoutSidecar(t *testing.T) {
 	defer provider.Close()
 	fixture.configureProviders(t, provider.URL)
 	ctx := context.Background()
+	now := time.Date(2026, 3, 4, 21, 30, 0, 0, time.UTC)
+	fixture.service.store.now = func() time.Time { return now }
 	if _, err := fixture.service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -416,21 +418,17 @@ func TestServiceDownloadFailureRecordsQuotaWithoutSidecar(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(fixture.root, "Movies", "Film (2020)", "Film (2020) [WEBDL-1080p].en.srt")); !os.IsNotExist(err) {
 		t.Fatal("a failed download must not leave a sidecar")
 	}
-	wanted, err := fixture.service.store.DueWanted(ctx, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The failed attempt is deferred instead of retried immediately.
+	// A quota without a reset time pauses the only provider until the next UTC midnight, and the language waits without an attempt.
 	rows, err := fixture.service.store.Wanted(ctx)
 	if err != nil || len(rows[videoKey(KindMovie, "movie-1")]) != 1 {
 		t.Fatalf("wanted = %+v, %v", rows, err)
 	}
-	if rows[videoKey(KindMovie, "movie-1")][0].Attempts != 1 || !strings.Contains(rows[videoKey(KindMovie, "movie-1")][0].Error, "quota") {
-		t.Fatalf("wanted row = %+v", rows[videoKey(KindMovie, "movie-1")][0])
+	midnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC)
+	if row := rows[videoKey(KindMovie, "movie-1")][0]; row.Attempts != 0 || row.NextAttemptAt == nil || !row.NextAttemptAt.Equal(midnight) || !strings.Contains(row.Error, "quota") {
+		t.Fatalf("wanted row = %+v", row)
 	}
-	_ = wanted
 	statuses, err := fixture.service.Providers(ctx)
-	if err != nil || len(statuses) != 1 || !strings.Contains(statuses[0].LastError, "quota") {
+	if err != nil || len(statuses) != 1 || !strings.Contains(statuses[0].LastError, "quota") || statuses[0].PausedUntil == nil || !statuses[0].PausedUntil.Equal(midnight) || statuses[0].PauseReason != "daily limit reached" {
 		t.Fatalf("provider status = %+v, %v", statuses, err)
 	}
 }

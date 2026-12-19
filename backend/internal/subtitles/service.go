@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -269,6 +268,9 @@ func (s *Service) autoSearchReady(ctx context.Context, cfg Config) bool {
 	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return false
 	}
+	if _, paused := s.allPaused(ctx, cfg, ""); paused {
+		return false
+	}
 	return len(s.configuredProviders(cfg, "")) > 0
 }
 
@@ -405,7 +407,7 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 				}
 			}
 		}
-		rows := wantedRows(titleProfile(profiles, cfg, video.profileID), slices.Concat(records, embedded), probePending)
+		rows := wantedRows(titleProfile(profiles, cfg, video.profileID), slices.Concat(records, embedded), probePending, video.importedAt)
 		for _, row := range rows {
 			if row.Status == "wanted" {
 				summary.Wanted++
@@ -555,7 +557,7 @@ func (s *Service) searchVideos(ctx context.Context, kind string, ids []string) {
 	}
 	for _, id := range ids {
 		rows, err := queryWanted(ctx, s.store.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND status = 'wanted'
-			AND (next_attempt_at IS NULL OR next_attempt_at <= ?3)`, kind, id, time.Now().UTC())
+			AND (next_attempt_at IS NULL OR next_attempt_at <= ?3)`, kind, id, s.store.now().UTC())
 		if err != nil {
 			return
 		}
@@ -590,6 +592,10 @@ func (s *Service) SubtitleProfileChanged(ctx context.Context, kind string, ids [
 	}
 	// Publish once per profile edit, even for a series with hundreds of episodes.
 	if len(ids) > 0 {
+		// Languages the old selection could not find are worth searching again under the new one.
+		if err := s.store.ResetWanted(ctx, kind, ids...); err != nil {
+			s.logger.Warn("subtitles: searches keep their earlier backoff", "kind", kind, "error", err)
+		}
 		events.Publish(events.Subtitles, "")
 	}
 }
@@ -651,7 +657,7 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 			}
 		}
 	}
-	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(titleProfile(profiles, cfg, video.profileID), sidecars, probePending))
+	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(titleProfile(profiles, cfg, video.profileID), sidecars, probePending, video.importedAt))
 }
 
 // probeTracks probes one video file and records the outcome, a failure included.
@@ -695,7 +701,7 @@ func titleProfile(profiles []Profile, cfg Config, selection string) Profile {
 }
 
 // wantedRows computes the wanted variants of one video from its profile and sidecars.
-func wantedRows(profile Profile, sidecars []Sidecar, probePending bool) []Wanted {
+func wantedRows(profile Profile, sidecars []Sidecar, probePending bool, importedAt time.Time) []Wanted {
 	variants := profileVariants(profile)
 	if len(variants) == 0 {
 		return nil
@@ -724,7 +730,7 @@ func wantedRows(profile Profile, sidecars []Sidecar, probePending bool) []Wanted
 	cutoffReached := covered >= cutoff
 	rows := make([]Wanted, 0, len(variants))
 	for _, variant := range variants {
-		row := Wanted{Language: variant.Code, Forced: variant.Forced, HI: variant.HI, Status: "wanted"}
+		row := Wanted{Language: variant.Code, Forced: variant.Forced, HI: variant.HI, Status: "wanted", importedAt: importedAt}
 		switch {
 		case sidecarSatisfies(sidecars, variant):
 			row.Status = "satisfied"
@@ -845,13 +851,33 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	reconnected, added := []string{}, false
 	s.providerMu.Lock()
-	maps.DeleteFunc(s.providerStat, func(id string, _ ProviderStatus) bool {
-		before, _ := findProvider(previous, id)
-		after, ok := findProvider(saved, id)
-		return !ok || !after.sameSettings(before)
-	})
+	for _, before := range previous.Providers {
+		if after, ok := findProvider(saved, before.ID); !ok || !after.sameSettings(before) {
+			reconnected = append(reconnected, before.ID)
+			delete(s.providerStat, before.ID)
+		}
+	}
 	s.providerMu.Unlock()
+	for _, after := range saved.Providers {
+		before, ok := findProvider(previous, after.ID)
+		added = added || (usableProvider(after) && (!ok || !usableProvider(before) || !after.sameSettings(before)))
+	}
+	if err := s.store.ForgetProviderPauses(ctx, reconnected); err != nil {
+		s.logger.Warn("subtitles: provider pauses were kept", "error", err)
+	}
+	if saved.DefaultProfileID != previous.DefaultProfileID {
+		s.lastScan.Store(0)
+	}
+	if added {
+		err = s.store.RetryUnfound(ctx, nil)
+	} else if saved.DefaultProfileID != previous.DefaultProfileID {
+		err = s.store.RetryUnfound(ctx, new(""))
+	}
+	if err != nil {
+		s.logger.Warn("subtitles: unfound languages keep their backoff", "error", err)
+	}
 	return configView(saved), nil
 }
 
@@ -1061,10 +1087,16 @@ func (s *Service) SaveProfile(ctx context.Context, profile Profile) (Profile, er
 	}
 	profile.Languages = languages
 	profile.Cutoff = clamp(profile.Cutoff, 1, len(languages), len(languages))
-	if _, exists := findProfile(profiles, profile.ID); !exists && len(profiles) >= maxProfiles {
+	previous, exists := findProfile(profiles, profile.ID)
+	if !exists && len(profiles) >= maxProfiles {
 		return Profile{}, fmt.Errorf("%w: at most %d profiles are supported", ErrInvalid, maxProfiles)
 	}
-	return s.store.SaveProfile(ctx, profile)
+	saved, err := s.store.SaveProfile(ctx, profile)
+	if err == nil && exists && (previous.Cutoff != profile.Cutoff || !slices.Equal(previous.Languages, profile.Languages)) {
+		s.lastScan.Store(0)
+		err = s.store.RetryUnfound(ctx, &profile.ID)
+	}
+	return saved, err
 }
 
 func findProfile(profiles []Profile, id string) (Profile, bool) {
@@ -1092,6 +1124,7 @@ func (s *Service) Providers(ctx context.Context) ([]ProviderStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	pauses := s.providerPauses(ctx)
 	statuses := make([]ProviderStatus, 0, len(cfg.Providers))
 	for _, item := range cfg.Providers {
 		kind, ok := providerType(item.Type)
@@ -1107,6 +1140,9 @@ func (s *Service) Providers(ctx context.Context) ([]ProviderStatus, error) {
 			status.QuotaReset = known.QuotaReset
 		}
 		s.providerMu.Unlock()
+		if pause, ok := pauses[item.ID]; ok {
+			status.PausedUntil, status.PauseReason = &pause.Until, pause.Reason
+		}
 		statuses = append(statuses, status)
 	}
 	return statuses, nil
@@ -1146,10 +1182,17 @@ func (s *Service) testProvider(ctx context.Context, cfg Config, item Provider) P
 	if kind, known := providerType(item.Type); ok && known && kind.sameConnection(item, stored) {
 		item = kind.withSecrets(item, stored)
 	}
+	same := ok && item.sameSettings(stored)
+	if same {
+		if pause, paused := s.providerPauses(ctx)[item.ID]; paused {
+			return ProviderTest{ProviderID: item.ID, Name: item.Name, Error: pausedMessage(item.Name, pause)}
+		}
+	}
 	message, err := s.probeProvider(ctx, cfg, item)
-	if ok && item.sameSettings(stored) {
+	if same {
 		if err != nil {
 			s.noteProviderError(item.ID, err)
+			s.pauseProvider(ctx, item.ID, err)
 		} else {
 			s.clearProviderError(item.ID, 0, "")
 		}
@@ -1176,13 +1219,19 @@ func (s *Service) providerClient() *http.Client {
 	return &http.Client{}
 }
 
+// usableProvider reports whether a provider is enabled with every required setting.
+func usableProvider(item Provider) bool {
+	kind, ok := providerType(item.Type)
+	return item.Enabled && ok && kind.missing(item.Settings) == ""
+}
+
 // configuredProviders builds the enabled, credentialled provider clients covering a video kind, in saved order; an empty kind takes all.
 func (s *Service) configuredProviders(cfg Config, videoKind string) []provider {
 	client := s.providerClient()
 	out := []provider{}
 	for _, item := range cfg.Providers {
-		kind, ok := providerType(item.Type)
-		if !item.Enabled || !ok || !kind.covers(videoKind) || kind.missing(item.Settings) != "" {
+		kind, _ := providerType(item.Type)
+		if !usableProvider(item) || !kind.covers(videoKind) {
 			continue
 		}
 		if provider, err := kind.open(item, client); err == nil {
@@ -1190,6 +1239,66 @@ func (s *Service) configuredProviders(cfg Config, videoKind string) []provider {
 		}
 	}
 	return out
+}
+
+// pauseProvider keeps searches and downloads away from a provider that reported a quota or rate limit until it lifts:
+// when the provider says, else an hour for a rate limit and the next UTC midnight for a quota.
+func (s *Service) pauseProvider(ctx context.Context, id string, err error) {
+	var limit *limitError
+	if !errors.As(err, &limit) {
+		return
+	}
+	now := s.store.now().UTC()
+	pause := providerPause{Until: limit.reset, Reason: "rate limit reached"}
+	if limit.kind == ErrQuota {
+		pause.Reason = "daily limit reached"
+	}
+	if !pause.Until.After(now) && limit.wait > 0 {
+		pause.Until = now.Add(limit.wait)
+	}
+	switch {
+	case !pause.Until.After(now) && limit.kind == ErrQuota:
+		pause.Until = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC)
+	case !pause.Until.After(now):
+		pause.Until = now.Add(time.Hour)
+	}
+	if err := s.store.PauseProvider(ctx, id, pause); err != nil {
+		s.logger.Warn("subtitles: provider pause was not saved", "provider", id, "error", err)
+	}
+}
+
+// providerPauses lists the providers paused now; an unreadable table pauses none.
+func (s *Service) providerPauses(ctx context.Context) map[string]providerPause {
+	pauses, err := s.store.ProviderPauses(ctx)
+	if err != nil {
+		s.logger.Warn("subtitles: provider pauses could not be read", "error", err)
+		return map[string]providerPause{}
+	}
+	return pauses
+}
+
+// allPaused reports whether every provider for a video kind is paused, and when the first one resumes.
+func (s *Service) allPaused(ctx context.Context, cfg Config, videoKind string) (time.Time, bool) {
+	providers := s.configuredProviders(cfg, videoKind)
+	if len(providers) == 0 {
+		return time.Time{}, false
+	}
+	pauses := s.providerPauses(ctx)
+	var resume time.Time
+	for _, item := range providers {
+		pause, ok := pauses[item.ID()]
+		if !ok {
+			return time.Time{}, false
+		}
+		if resume.IsZero() || pause.Until.Before(resume) {
+			resume = pause.Until
+		}
+	}
+	return resume, true
+}
+
+func pausedMessage(name string, pause providerPause) string {
+	return fmt.Sprintf("%s is paused until %s: %s", name, pause.Until.UTC().Format("Jan 2 15:04 UTC"), pause.Reason)
 }
 
 func (s *Service) noteProviderError(id string, err error) {

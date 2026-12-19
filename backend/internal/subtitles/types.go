@@ -127,6 +127,9 @@ type ProviderStatus struct {
 	RateLimited    bool   `json:"rateLimited,omitempty"`
 	QuotaRemaining *int   `json:"quotaRemaining,omitempty"`
 	QuotaReset     string `json:"quotaReset,omitempty"`
+	// PausedUntil is when automatic and manual searches use the provider again after a quota or rate limit.
+	PausedUntil *time.Time `json:"pausedUntil,omitempty"`
+	PauseReason string     `json:"pauseReason,omitempty"`
 }
 
 // Video is a catalog-owned video file resolved through the movie or TV services.
@@ -145,7 +148,8 @@ type Video struct {
 	Path         string `json:"path"`
 	Size         int64  `json:"size"`
 
-	rootPath string
+	rootPath   string
+	importedAt time.Time
 	// profileID is the owning movie's or series' subtitle selection.
 	profileID string
 }
@@ -188,6 +192,9 @@ type Wanted struct {
 	LastAttemptAt *time.Time `json:"lastAttemptAt"`
 	NextAttemptAt *time.Time `json:"nextAttemptAt"`
 	Error         string     `json:"error"`
+
+	// importedAt orders automatic searches, newest file first.
+	importedAt time.Time
 }
 
 // HistoryEntry is one durable subtitle action record.

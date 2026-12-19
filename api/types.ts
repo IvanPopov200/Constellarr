@@ -2471,6 +2471,9 @@ export type SubtitlesProviderStatus = {
     rateLimited?: boolean;
     quotaRemaining?: number;
     quotaReset?: string;
+    // PausedUntil is when automatic and manual searches use the provider again after a quota or rate limit.
+    pausedUntil?: string;
+    pauseReason?: string;
 };
 
 // From subtitles/types.go

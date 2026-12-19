@@ -127,13 +127,19 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	query := searchQuery(video, languages, maxSearchResults)
 	query.MovieHash = hash
 	timeout := time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)) * time.Second
+	pauses := s.providerPauses(ctx)
 	for _, provider := range providers {
+		if pause, ok := pauses[provider.ID()]; ok {
+			outcome.Warnings = append(outcome.Warnings, pausedMessage(provider.Name(), pause))
+			continue
+		}
 		providerCtx, cancel := context.WithTimeout(ctx, timeout)
 		results, err := provider.Search(providerCtx, query)
 		cancel()
 		if err != nil {
 			outcome.Warnings = append(outcome.Warnings, provider.Name()+": "+publicError(err))
 			s.noteProviderError(provider.ID(), err)
+			s.pauseProvider(ctx, provider.ID(), err)
 			continue
 		}
 		s.clearProviderError(provider.ID(), 0, "")
@@ -362,6 +368,11 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 	if payload.Replaces != nil && !s.stillReplaceable(ctx, video, *payload.Replaces, cfg) {
 		return "kept " + payload.Replaces.Path + ": it changed after the better match was found", nil
 	}
+	if pause, ok := s.providerPauses(ctx)[chosen.ID()]; ok {
+		err := errors.New(pausedMessage(chosen.Name(), pause))
+		s.noteDownloadFailure(ctx, cfg, video, payload.Request, chosen, err)
+		return "", err
+	}
 	s.jobProgress(ctx, job.ID, 10, "Downloading")
 	// Bound the whole provider download: one API call plus the linked payload fetch.
 	downloadCtx, cancelDownload := context.WithTimeout(ctx, time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)*3)*time.Second)
@@ -549,23 +560,38 @@ func (s *Service) noteDownloadFailure(ctx context.Context, cfg Config, video Vid
 		Kind: video.Kind, VideoID: video.ID, Action: "download-failed",
 		Language: request.Language, Message: message,
 	})
-	next := time.Now().Add(time.Duration(clamp(cfg.RetryMinutes, 5, 1440, defaultRetryMinutes)) * time.Minute)
-	_ = s.store.MarkWantedAttempt(ctx, Wanted{
-		Kind: video.Kind, VideoID: video.ID, Language: request.Language,
-		Forced: request.Forced, HI: request.HI,
-	}, "wanted", message, next)
 	switch {
 	case errors.Is(err, ErrQuota), errors.Is(err, ErrRateLimited):
 		s.noteProviderError(chosen.ID(), err)
+		s.pauseProvider(ctx, chosen.ID(), err)
 	}
+	rows, _ := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5`,
+		video.Kind, video.ID, request.Language, request.Forced, request.HI)
+	for _, row := range rows[videoKey(video.Kind, video.ID)] {
+		s.markMiss(ctx, cfg, row, message)
+	}
+}
+
+// retryDelay backs off the searches of a variant nothing was found for: the retry interval, then 6 hours, a day, and weekly.
+func retryDelay(cfg Config, attempts int) time.Duration {
+	steps := []time.Duration{time.Duration(clamp(cfg.RetryMinutes, 5, 1440, defaultRetryMinutes)) * time.Minute, 6 * time.Hour, 24 * time.Hour, 7 * 24 * time.Hour}
+	return max(steps[0], steps[min(attempts, len(steps)-1)])
+}
+
+// markMiss schedules the next search of a wanted variant; while every provider for it is paused, it waits without counting an attempt.
+func (s *Service) markMiss(ctx context.Context, cfg Config, item Wanted, message string) {
+	if resume, paused := s.allPaused(ctx, cfg, item.Kind); paused {
+		_ = s.store.DeferWanted(ctx, item, message, resume)
+		return
+	}
+	_ = s.store.MarkWantedAttempt(ctx, item, "wanted", message, s.store.now().Add(retryDelay(cfg, item.Attempts)))
 }
 
 // autoSearchItem searches one wanted variant and queues the best result above the cutoff.
 func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	video, err := s.catalog.Video(ctx, item.Kind, item.VideoID)
-	next := time.Now().Add(time.Duration(clamp(cfg.RetryMinutes, 5, 1440, defaultRetryMinutes)) * time.Minute)
 	if err != nil {
-		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", "video file is not available", next)
+		s.markMiss(ctx, cfg, item, "video file is not available")
 		return
 	}
 	pref := LanguagePreference{Code: item.Language, Forced: item.Forced, HI: item.HI}
@@ -575,15 +601,15 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 		message = fmt.Sprintf("automatic download is off; best result scored %d", outcome.Results[0].Score)
 	}
 	if message != "" {
-		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", message, next)
+		s.markMiss(ctx, cfg, item, message)
 		return
 	}
 	job, err := s.enqueueDownload(ctx, video, automaticRequest(best, pref, nil), "")
 	if err != nil {
-		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", publicError(err), next)
+		s.markMiss(ctx, cfg, item, publicError(err))
 		return
 	}
-	retry := time.Now().Add(time.Duration(clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours)) * time.Hour)
+	retry := s.store.now().Add(time.Duration(clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours)) * time.Hour)
 	_ = s.store.MarkWantedAttempt(ctx, item, "wanted", "", retry)
 	_ = s.store.Event(ctx, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "queued",
@@ -1368,22 +1394,29 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 	// Hold the search slot so a scheduled search cannot queue the same variant between the removal and this search.
 	s.searchMu.Lock()
 	defer s.searchMu.Unlock()
+	if resume, paused := s.allPaused(ctx, cfg, kind); paused {
+		return TryAnotherResult{}, fmt.Errorf("%w: all subtitle providers are paused until %s", ErrRateLimited, resume.UTC().Format("Jan 2 15:04 UTC"))
+	}
 	sidecar, err := s.removeForReplacement(ctx, video, clean)
 	if err != nil {
 		return TryAnotherResult{}, err
 	}
 	pref := LanguagePreference{Code: sidecar.Language, Forced: sidecar.Forced, HI: sidecar.HI}
 	// Record this search on the variant's wanted row, if the profile wants it, so a scheduled search does not repeat it at once.
-	attempted := func(message string, next time.Time) {
+	attempted := func(message string) {
 		rows, _ := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5`, kind, id, pref.Code, pref.Forced, pref.HI)
 		for _, row := range rows[videoKey(kind, id)] {
-			_ = s.store.MarkWantedAttempt(ctx, row, row.Status, message, next)
+			if message != "" {
+				s.markMiss(ctx, cfg, row, message)
+			} else {
+				_ = s.store.MarkWantedAttempt(ctx, row, row.Status, "", s.store.now().Add(time.Duration(clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours))*time.Hour))
+			}
 		}
 	}
 	best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}), nil)
 	if message != "" {
 		message = "No other subtitle met the minimum score. " + message
-		attempted(message, time.Now().Add(time.Duration(clamp(cfg.RetryMinutes, 5, 1440, defaultRetryMinutes))*time.Minute))
+		attempted(message)
 		_ = s.store.Event(ctx, HistoryEntry{Kind: kind, VideoID: id, Action: "try-another", Language: pref.Code, Message: message})
 		return TryAnotherResult{Message: message}, nil
 	}
@@ -1391,7 +1424,7 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 	if err != nil {
 		return TryAnotherResult{}, err
 	}
-	attempted("", time.Now().Add(time.Duration(clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours))*time.Hour))
+	attempted("")
 	message = fmt.Sprintf("queued %s (score %d by %s)", cmp.Or(best.FileName, best.Release, "the next best subtitle"), best.Score, best.MatchedBy)
 	_ = s.store.Event(ctx, HistoryEntry{Kind: kind, VideoID: id, Action: "queued", Language: pref.Code, Message: message + ", job " + job.ID})
 	return TryAnotherResult{Job: &job, Message: message}, nil
@@ -1416,13 +1449,17 @@ func (s *Service) searchUpgrades(ctx context.Context, cfg Config) {
 	if cfg.UpgradeDays <= 0 || !cfg.AutoDownload {
 		return
 	}
-	now := time.Now()
+	now := s.store.now()
 	candidates, err := s.store.UpgradeCandidates(ctx, now.AddDate(0, 0, -cfg.UpgradeDays), now.Add(-24*time.Hour), 10)
 	if err != nil {
 		s.logger.Error("subtitles: upgrade candidates could not be read", "error", err)
 		return
 	}
 	for _, current := range candidates {
+		// Today's look waits for a provider to resume instead of being spent on paused ones.
+		if _, paused := s.allPaused(ctx, cfg, current.Kind); paused {
+			continue
+		}
 		if ctx.Err() != nil || s.store.MarkUpgradeSearched(ctx, current) != nil {
 			return
 		}

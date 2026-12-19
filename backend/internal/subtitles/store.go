@@ -30,13 +30,15 @@ type querier = db.Querier
 // Store persists subtitle configuration, inventory, wanted state, jobs, and history.
 type Store struct {
 	pool *db.Pool
+	// now is the scheduling clock; tests replace it.
+	now func() time.Time
 }
 
 func NewStore(ctx context.Context, pool *db.Pool, defaults Config) (*Store, error) {
 	if pool == nil {
 		return nil, errors.New("subtitles: a database pool is required")
 	}
-	store := &Store{pool: pool}
+	store := &Store{pool: pool, now: time.Now}
 	if err := store.seed(ctx, defaults); err != nil {
 		return nil, err
 	}
@@ -529,7 +531,7 @@ func sameSidecars(a, b []Sidecar) bool {
 }
 
 func sameWanted(a, b []Wanted) bool {
-	if len(a) != len(b) {
+	if len(a) != len(b) || (len(a) > 0 && !a[0].importedAt.Equal(b[0].importedAt)) {
 		return false
 	}
 	type variant struct {
@@ -698,14 +700,37 @@ func (s *Store) MoveSidecars(ctx context.Context, kind, id, from, to string) err
 	return nil
 }
 
-// ResetWanted clears one video's search attempts so a newly imported file is searched at once.
-func (s *Store) ResetWanted(ctx context.Context, kind, id string) error {
+// ResetWanted clears the search attempts of videos with a new file or subtitle profile so they are searched at once.
+func (s *Store) ResetWanted(ctx context.Context, kind string, ids ...string) error {
+	encoded, err := encode(ids)
+	if err != nil {
+		return err
+	}
 	if _, err := s.pool.Exec(ctx,
 		`UPDATE subtitle_wanted SET attempts = 0, last_attempt_at = NULL, next_attempt_at = NULL, error = ''
-		 WHERE video_kind = ?1 AND video_id = ?2`, kind, id); err != nil {
+		 WHERE video_kind = ?1 AND video_id IN (SELECT value FROM json_each(?2))`, kind, string(encoded)); err != nil {
 		return dbError("reset wanted subtitles", err)
 	}
-	events.Publish(events.Subtitles, id)
+	if len(ids) == 1 {
+		events.Publish(events.Subtitles, ids[0])
+	}
+	return nil
+}
+
+// RetryUnfound resets failed searches for one profile, titles inheriting the default (""), or all titles (nil).
+func (s *Store) RetryUnfound(ctx context.Context, profile *string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE subtitle_wanted SET attempts = 0, last_attempt_at = NULL, next_attempt_at = NULL, error = ''
+		 WHERE status = 'wanted' AND error <> '' AND (?1 IS NULL OR coalesce(CASE video_kind
+		     WHEN 'movie' THEN (SELECT data->>'subtitleProfileId' FROM movies WHERE id = video_id)
+		     WHEN 'episode' THEN (SELECT s.data->>'subtitleProfileId' FROM tv_episodes e JOIN tv_series s ON s.id = e.series_id WHERE e.id = video_id)
+		 END, '') IN (?1, CASE WHEN ?1 = (SELECT data->>'defaultProfileId' FROM subtitle_config) THEN '' END))`, profile)
+	if err != nil {
+		return dbError("reset wanted subtitles", err)
+	}
+	if tag.RowsAffected() > 0 {
+		events.Publish(events.Subtitles, "")
+	}
 	return nil
 }
 
@@ -716,7 +741,7 @@ func (s *Store) Wanted(ctx context.Context) (map[string][]Wanted, error) {
 
 func queryWanted(ctx context.Context, q querier, where string, args ...any) (map[string][]Wanted, error) {
 	rows, err := q.Query(ctx,
-		`SELECT video_kind, video_id, language, forced, hi, status, attempts, last_attempt_at, next_attempt_at, error
+		`SELECT video_kind, video_id, language, forced, hi, status, attempts, last_attempt_at, next_attempt_at, error, imported_at
 		 FROM subtitle_wanted `+where+` ORDER BY video_kind, video_id, language`, args...)
 	if err != nil {
 		return nil, dbError("list wanted subtitles", err)
@@ -725,9 +750,13 @@ func queryWanted(ctx context.Context, q querier, where string, args ...any) (map
 	out := map[string][]Wanted{}
 	for rows.Next() {
 		var item Wanted
+		var importedAt *time.Time
 		if err := rows.Scan(&item.Kind, &item.VideoID, &item.Language, &item.Forced, &item.HI,
-			&item.Status, &item.Attempts, &item.LastAttemptAt, &item.NextAttemptAt, &item.Error); err != nil {
+			&item.Status, &item.Attempts, &item.LastAttemptAt, &item.NextAttemptAt, &item.Error, &importedAt); err != nil {
 			return nil, dbError("list wanted subtitles", err)
+		}
+		if importedAt != nil {
+			item.importedAt = *importedAt
 		}
 		key := videoKey(item.Kind, item.VideoID)
 		out[key] = append(out[key], item)
@@ -869,9 +898,10 @@ func (s *Store) ReplaceWanted(ctx context.Context, kind, id string, rows []Wante
 }
 
 func replaceWanted(ctx context.Context, tx db.Tx, kind, id string, rows []Wanted) error {
+	// Keep retry history only while the same file and variant stay in the same state.
 	keys := make([][]any, 0, len(rows))
 	for _, row := range rows {
-		keys = append(keys, []any{row.Language, row.Forced, row.HI})
+		keys = append(keys, []any{row.Language, row.Forced, row.HI, row.Status})
 	}
 	if len(keys) == 0 {
 		if _, err := tx.Exec(ctx, `DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2`, kind, id); err != nil {
@@ -884,34 +914,32 @@ func replaceWanted(ctx context.Context, tx db.Tx, kind, id string, rows []Wanted
 		}
 		if _, err := tx.Exec(ctx,
 			`DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2
-			 AND (language, forced, hi) NOT IN (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?3))`,
-			kind, id, string(encodedKeys)); err != nil {
+			 AND (imported_at IS NOT ?4 OR (language, forced, hi, status) NOT IN
+			      (SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?3)))`,
+			kind, id, string(encodedKeys), optionalTime(rows[0].importedAt)); err != nil {
 			return dbError("save wanted subtitles", err)
 		}
 	}
 	for _, row := range rows {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO subtitle_wanted (video_kind, video_id, language, forced, hi, status, updated_at)
-			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-			 ON CONFLICT (video_kind, video_id, language, forced, hi) DO UPDATE
-			 SET status = EXCLUDED.status,
-			     error = CASE WHEN EXCLUDED.status = 'wanted' THEN subtitle_wanted.error ELSE '' END,
-			     updated_at = ?7`,
-			kind, id, row.Language, row.Forced, row.HI, row.Status, time.Now().UTC()); err != nil {
+			`INSERT INTO subtitle_wanted (video_kind, video_id, language, forced, hi, status, updated_at, imported_at)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+			 ON CONFLICT (video_kind, video_id, language, forced, hi) DO NOTHING`,
+			kind, id, row.Language, row.Forced, row.HI, row.Status, time.Now().UTC(), optionalTime(row.importedAt)); err != nil {
 			return dbError("save wanted subtitles", err)
 		}
 	}
 	return nil
 }
 
-// DueWanted lists wanted variants whose retry backoff has elapsed.
+// DueWanted lists wanted variants whose retry backoff has elapsed, the most recently imported files first.
 func (s *Store) DueWanted(ctx context.Context, limit int) ([]Wanted, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT video_kind, video_id, language, forced, hi, status, attempts, last_attempt_at, next_attempt_at, error
 		 FROM subtitle_wanted
 		 WHERE status = 'wanted' AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
-		 ORDER BY next_attempt_at NULLS FIRST, updated_at
-		 LIMIT ?1`, limit, time.Now().UTC())
+		 ORDER BY imported_at DESC NULLS LAST, video_kind, video_id, language, forced, hi
+		 LIMIT ?1`, limit, s.now().UTC())
 	if err != nil {
 		return nil, dbError("list due subtitles", err)
 	}
@@ -934,12 +962,78 @@ func (s *Store) MarkWantedAttempt(ctx context.Context, item Wanted, status, mess
 		`UPDATE subtitle_wanted SET attempts = attempts + 1, last_attempt_at = ?9, next_attempt_at = ?6,
 		 error = ?7, updated_at = ?9
 		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?8 AND status = ?5`,
-		item.Kind, item.VideoID, item.Language, item.Forced, status, next.UTC(), truncate(message, maxTextRunes), item.HI, time.Now().UTC())
+		item.Kind, item.VideoID, item.Language, item.Forced, status, next.UTC(), truncate(message, maxTextRunes), item.HI, s.now().UTC())
 	if err != nil {
 		return dbError("update wanted subtitles", err)
 	}
 	if tag.RowsAffected() > 0 {
 		events.Publish(events.Subtitles, item.VideoID)
+	}
+	return nil
+}
+
+// DeferWanted moves a wanted variant's next search without counting an attempt, while its providers are paused.
+func (s *Store) DeferWanted(ctx context.Context, item Wanted, message string, next time.Time) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE subtitle_wanted SET next_attempt_at = ?6, error = ?7
+		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5 AND status = 'wanted'`,
+		item.Kind, item.VideoID, item.Language, item.Forced, item.HI, next.UTC(), truncate(message, maxTextRunes))
+	if err != nil {
+		return dbError("update wanted subtitles", err)
+	}
+	if tag.RowsAffected() > 0 {
+		events.Publish(events.Subtitles, item.VideoID)
+	}
+	return nil
+}
+
+// providerPause is a stored quota or rate-limit pause.
+type providerPause struct {
+	Until  time.Time
+	Reason string
+}
+
+// PauseProvider records when a provider may be asked again.
+func (s *Store) PauseProvider(ctx context.Context, id string, pause providerPause) error {
+	if _, err := s.pool.Exec(ctx,
+		`INSERT INTO subtitle_provider_pauses (provider_id, paused_until, reason) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (provider_id) DO UPDATE SET paused_until = EXCLUDED.paused_until, reason = EXCLUDED.reason`,
+		id, pause.Until.UTC(), pause.Reason); err != nil {
+		return dbError("pause subtitle provider", err)
+	}
+	return nil
+}
+
+// ProviderPauses returns the pauses that have not lifted yet, by provider id.
+func (s *Store) ProviderPauses(ctx context.Context) (map[string]providerPause, error) {
+	rows, err := s.pool.Query(ctx, `SELECT provider_id, paused_until, reason FROM subtitle_provider_pauses WHERE paused_until > ?1`, s.now().UTC())
+	if err != nil {
+		return nil, dbError("list subtitle provider pauses", err)
+	}
+	defer rows.Close()
+	out := map[string]providerPause{}
+	for rows.Next() {
+		var id string
+		var pause providerPause
+		if err := rows.Scan(&id, &pause.Until, &pause.Reason); err != nil {
+			return nil, dbError("list subtitle provider pauses", err)
+		}
+		out[id] = pause
+	}
+	return out, rows.Err()
+}
+
+// ForgetProviderPauses drops the pauses of removed or reconnected providers.
+func (s *Store) ForgetProviderPauses(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	encoded, err := encode(ids)
+	if err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM subtitle_provider_pauses WHERE provider_id IN (SELECT value FROM json_each(?1))`, string(encoded)); err != nil {
+		return dbError("forget subtitle provider pauses", err)
 	}
 	return nil
 }
@@ -1252,4 +1346,12 @@ func truncate(text string, limit int) string {
 		text = text[:len(text)-size]
 	}
 	return text
+}
+
+// optionalTime stores an unknown time as NULL.
+func optionalTime(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	return &at
 }
