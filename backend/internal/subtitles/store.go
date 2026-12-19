@@ -260,9 +260,13 @@ func (s *Store) DeleteAssignment(ctx context.Context, kind, id string) error {
 
 // Inventory returns persisted sidecars grouped by kind and id.
 func (s *Store) Inventory(ctx context.Context) (map[string][]Sidecar, error) {
-	rows, err := s.pool.Query(ctx,
+	return querySidecars(ctx, s.pool, "")
+}
+
+func querySidecars(ctx context.Context, q querier, where string, args ...any) (map[string][]Sidecar, error) {
+	rows, err := q.Query(ctx,
 		`SELECT video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at
-		 FROM subtitle_sidecars ORDER BY video_kind, video_id, rel_path`)
+		 FROM subtitle_sidecars `+where+` ORDER BY video_kind, video_id, rel_path`, args...)
 	if err != nil {
 		return nil, dbError("list subtitle sidecars", err)
 	}
@@ -280,13 +284,93 @@ func (s *Store) Inventory(ctx context.Context) (map[string][]Sidecar, error) {
 	return out, rows.Err()
 }
 
-// ReplaceSidecars reconciles the stored sidecar list for one video with the files found on disk.
-func (s *Store) ReplaceSidecars(ctx context.Context, kind, id string, sidecars []Sidecar) error {
+// scanChange is one video whose scanned state differs from the stored snapshot the scan compared it against.
+type scanChange struct {
+	Kind, VideoID  string
+	StoredSidecars []Sidecar
+	StoredWanted   []Wanted
+	Sidecars       []Sidecar
+	Wanted         []Wanted
+}
+
+// ApplyScan writes a batch of scan changes in one short transaction.
+func (s *Store) ApplyScan(ctx context.Context, changes []scanChange) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return dbError("save subtitle sidecars", err)
+		return dbError("save subtitle scan", err)
 	}
 	defer tx.Rollback(ctx)
+	for _, change := range changes {
+		key := videoKey(change.Kind, change.VideoID)
+		sidecars, err := querySidecars(ctx, tx, `WHERE video_kind = ?1 AND video_id = ?2`, change.Kind, change.VideoID)
+		if err != nil {
+			return err
+		}
+		wanted, err := queryWanted(ctx, tx, `WHERE video_kind = ?1 AND video_id = ?2`, change.Kind, change.VideoID)
+		if err != nil {
+			return err
+		}
+		// Another writer touched this video since the snapshot; the next scan reconciles it from fresh state.
+		if !sameSidecars(sidecars[key], change.StoredSidecars) || !sameWanted(wanted[key], change.StoredWanted) {
+			continue
+		}
+		if !sameSidecars(change.Sidecars, change.StoredSidecars) {
+			if err := replaceSidecars(ctx, tx, change.Kind, change.VideoID, change.Sidecars); err != nil {
+				return err
+			}
+		}
+		if !sameWanted(change.Wanted, change.StoredWanted) {
+			if err := replaceWanted(ctx, tx, change.Kind, change.VideoID, change.Wanted); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError("save subtitle scan", err)
+	}
+	return nil
+}
+
+func sameSidecars(a, b []Sidecar) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	byPath := make(map[string]Sidecar, len(a))
+	for _, item := range a {
+		byPath[item.Path] = item
+	}
+	for _, item := range b {
+		other, ok := byPath[item.Path]
+		if !ok || other.Language != item.Language || other.Format != item.Format ||
+			other.Forced != item.Forced || other.HI != item.HI || other.Size != item.Size {
+			return false
+		}
+	}
+	return true
+}
+
+func sameWanted(a, b []Wanted) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	type variant struct {
+		language   string
+		forced, hi bool
+	}
+	status := make(map[variant]string, len(a))
+	for _, row := range a {
+		status[variant{row.Language, row.Forced, row.HI}] = row.Status
+	}
+	for _, row := range b {
+		if current, ok := status[variant{row.Language, row.Forced, row.HI}]; !ok || current != row.Status {
+			return false
+		}
+	}
+	return true
+}
+
+// replaceSidecars reconciles one video's stored sidecars with the files found on disk, keeping each row's source.
+func replaceSidecars(ctx context.Context, tx db.Tx, kind, id string, sidecars []Sidecar) error {
 	paths := make([]string, 0, len(sidecars))
 	for _, sidecar := range sidecars {
 		paths = append(paths, sidecar.Path)
@@ -306,13 +390,10 @@ func (s *Store) ReplaceSidecars(ctx context.Context, kind, id string, sidecars [
 			 VALUES (?1, ?2, ?3, '', '', ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 			 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
 			 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced,
-			     hi = EXCLUDED.hi, source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10`,
+			     hi = EXCLUDED.hi, size = EXCLUDED.size, updated_at = ?10`,
 			kind, id, sidecar.Path, sidecar.Language, sidecar.Format, sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC()); err != nil {
 			return dbError("save subtitle sidecars", err)
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return dbError("save subtitle sidecars", err)
 	}
 	return nil
 }
@@ -360,9 +441,13 @@ func (s *Store) DeleteSidecar(ctx context.Context, kind, id, rel string) error {
 
 // Wanted returns persisted wanted rows grouped by kind and id.
 func (s *Store) Wanted(ctx context.Context) (map[string][]Wanted, error) {
-	rows, err := s.pool.Query(ctx,
+	return queryWanted(ctx, s.pool, "")
+}
+
+func queryWanted(ctx context.Context, q querier, where string, args ...any) (map[string][]Wanted, error) {
+	rows, err := q.Query(ctx,
 		`SELECT video_kind, video_id, language, forced, hi, status, attempts, last_attempt_at, next_attempt_at, error
-		 FROM subtitle_wanted ORDER BY video_kind, video_id, language`)
+		 FROM subtitle_wanted `+where+` ORDER BY video_kind, video_id, language`, args...)
 	if err != nil {
 		return nil, dbError("list wanted subtitles", err)
 	}
@@ -387,6 +472,16 @@ func (s *Store) ReplaceWanted(ctx context.Context, kind, id string, rows []Wante
 		return dbError("save wanted subtitles", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := replaceWanted(ctx, tx, kind, id, rows); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError("save wanted subtitles", err)
+	}
+	return nil
+}
+
+func replaceWanted(ctx context.Context, tx db.Tx, kind, id string, rows []Wanted) error {
 	keys := make([][]any, 0, len(rows))
 	for _, row := range rows {
 		keys = append(keys, []any{row.Language, row.Forced, row.HI})
@@ -418,9 +513,6 @@ func (s *Store) ReplaceWanted(ctx context.Context, kind, id string, rows []Wante
 			kind, id, row.Language, row.Forced, row.HI, row.Status, time.Now().UTC()); err != nil {
 			return dbError("save wanted subtitles", err)
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return dbError("save wanted subtitles", err)
 	}
 	return nil
 }

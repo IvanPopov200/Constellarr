@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -971,5 +972,114 @@ func TestCatalogExtractionSatisfiesWanted(t *testing.T) {
 	forcedPath := filepath.Join(root, "Fixture Movie (2020)", "Fixture Movie (2020) [WEBDL-1080p].ko.forced.srt")
 	if _, err := os.Stat(forcedPath); err != nil {
 		t.Fatalf("forced sidecar missing: %v", err)
+	}
+}
+
+func TestScanLeavesRoomForOtherWritersAndSkipsUnchangedVideos(t *testing.T) {
+	ctx := context.Background()
+	fixture := newServiceFixture(t, nil)
+	season := filepath.Join(fixture.root, "Shows", "Show", "Season 01")
+	if err := os.MkdirAll(season, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	videos := []Video{}
+	for i := range 400 {
+		name := "Show - S01E" + strconv.Itoa(1000+i)
+		for _, file := range []string{name + ".mkv", name + ".en.srt"} {
+			if err := os.WriteFile(filepath.Join(season, file), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		videos = append(videos, Video{Kind: KindEpisode, ID: "episode-" + strconv.Itoa(i), RootID: "tv",
+			Path: "Shows/Show/Season 01/" + name + ".mkv", rootPath: fixture.root})
+	}
+	fixture.catalog.videos = videos
+	if _, err := fixture.pool.Exec(ctx, `CREATE TABLE neighbour_writes (n integer)`); err != nil {
+		t.Fatal(err)
+	}
+
+	// The neighbour gives up after 200ms of waiting, far less than the production busy timeout.
+	writer, err := fixture.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec(ctx, `PRAGMA busy_timeout = 200`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var writes, refusals atomic.Int64
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			if _, err := writer.Exec(ctx, `INSERT INTO neighbour_writes (n) VALUES (1)`); err != nil {
+				refusals.Add(1)
+			} else {
+				writes.Add(1)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	})
+	summary, err := fixture.service.Scan(ctx)
+	close(done)
+	wg.Wait()
+	if _, err := writer.Exec(ctx, `PRAGMA busy_timeout = 10000`); err != nil {
+		t.Fatal(err)
+	}
+	writer.Release()
+	if err != nil || summary.Videos != 400 || summary.Sidecars != 400 || summary.Wanted != 0 {
+		t.Fatalf("first scan = %+v, %v", summary, err)
+	}
+	if refusals.Load() != 0 || writes.Load() == 0 {
+		t.Fatalf("neighbour writes = %d, refused = %d", writes.Load(), refusals.Load())
+	}
+	var rows int
+	if err := fixture.pool.QueryRow(ctx, `SELECT count(*) FROM subtitle_sidecars`).Scan(&rows); err != nil || rows != 400 {
+		t.Fatalf("stored sidecars = %d, %v", rows, err)
+	}
+
+	// data_version changes on this connection only when another connection commits.
+	watch, err := fixture.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watch.Release()
+	version := func() (v int64) {
+		if err := watch.QueryRow(ctx, `PRAGMA data_version`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := version()
+	started := time.Now()
+	if summary, err := fixture.service.Scan(ctx); err != nil || summary.Sidecars != 400 {
+		t.Fatalf("unchanged scan = %+v, %v", summary, err)
+	}
+	if after := version(); after != before {
+		t.Fatalf("an unchanged library was written (data_version %d -> %d)", before, after)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("unchanged scan took %s", elapsed)
+	}
+
+	// A changed sidecar is rewritten without losing the provider that supplied it.
+	if _, err := fixture.pool.Exec(ctx, `UPDATE subtitle_sidecars SET source = 'provider:opensubtitles' WHERE video_id = 'episode-7'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(season, "Show - S01E1007.en.srt"), []byte("longer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var source string
+	var size int64
+	if err := fixture.pool.QueryRow(ctx, `SELECT source, size FROM subtitle_sidecars WHERE video_id = 'episode-7'`).Scan(&source, &size); err != nil ||
+		source != "provider:opensubtitles" || size != 6 {
+		t.Fatalf("changed sidecar = %q %d, %v", source, size, err)
 	}
 }

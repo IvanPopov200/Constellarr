@@ -42,6 +42,8 @@ const (
 	SchedulerInterval    = 30 * time.Second
 	jobWriteTimeout      = 30 * time.Second
 	scanTimeout          = 5 * time.Minute
+	scanBatchSize        = 50
+	scanWritePause       = 150 * time.Millisecond
 	defaultSyncTimeout   = 600
 	defaultAITimeoutSecs = 120
 )
@@ -309,9 +311,36 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	if err != nil {
 		return summary, err
 	}
+	inventory, err := s.store.Inventory(ctx)
+	if err != nil {
+		return summary, err
+	}
+	stored, err := s.store.Wanted(ctx)
+	if err != nil {
+		return summary, err
+	}
 	videos, err := s.catalog.Videos(ctx)
 	if err != nil {
 		return summary, err
+	}
+	pending, wrote := []scanChange{}, false
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		if wrote {
+			// A waiting writer's busy handler sleeps up to 100ms between retries; pausing longer guarantees it a turn.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(scanWritePause):
+			}
+		}
+		if err := s.store.ApplyScan(ctx, pending); err != nil {
+			return err
+		}
+		pending, wrote = pending[:0], true
+		return nil
 	}
 	for _, video := range videos {
 		if ctx.Err() != nil {
@@ -335,9 +364,6 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 				Source: "scan", Size: file.Size, UpdatedAt: time.Now().UTC(),
 			})
 		}
-		if err := s.store.ReplaceSidecars(ctx, video.Kind, video.ID, records); err != nil {
-			return summary, err
-		}
 		summary.Sidecars += len(records)
 		assignment := assignments[videoKey(video.Kind, video.ID)]
 		profile := byID[assignment.ProfileID]
@@ -352,14 +378,27 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 			monitored = assignment.Monitored
 		}
 		rows := wantedRows(profile, records, monitored)
-		if err := s.store.ReplaceWanted(ctx, video.Kind, video.ID, rows); err != nil {
-			return summary, err
-		}
 		for _, row := range rows {
 			if row.Status == "wanted" {
 				summary.Wanted++
 			}
 		}
+		key := videoKey(video.Kind, video.ID)
+		if sameSidecars(records, inventory[key]) && sameWanted(rows, stored[key]) {
+			continue
+		}
+		pending = append(pending, scanChange{
+			Kind: video.Kind, VideoID: video.ID, StoredSidecars: inventory[key], StoredWanted: stored[key],
+			Sidecars: records, Wanted: rows,
+		})
+		if len(pending) >= scanBatchSize {
+			if err := flush(); err != nil {
+				return summary, err
+			}
+		}
+	}
+	if err := flush(); err != nil {
+		return summary, err
 	}
 	s.lastScan.Store(time.Now().Unix())
 	return summary, nil
