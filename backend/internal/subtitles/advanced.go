@@ -37,7 +37,7 @@ func writeTimingFile(path string, cues []Cue) error {
 	var data []byte
 	for i, cue := range cues {
 		if cue.End > 6*time.Hour || cue.Start >= cue.End || i > 0 && cue.Start < cues[i-1].Start {
-			return fmt.Errorf("%w: advanced timing needs ordered, positive-length cues within six hours", ErrInvalid)
+			return fmt.Errorf("%w: timing alignment needs ordered, positive-length cues within six hours", ErrInvalid)
 		}
 		start, _ := srt.formatTime(cue.Start, false)
 		end, _ := srt.formatTime(cue.End, false)

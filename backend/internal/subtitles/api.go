@@ -118,8 +118,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 			respondSubtitle(w, 0, nil, err)
 			return
 		}
-		// Older clients omit the embedded subtitle switch when saving settings.
-		input := Config{EmbeddedSubtitles: current.EmbeddedSubtitles}
+		// Older clients omit newer switches when saving settings.
+		input := Config{EmbeddedSubtitles: current.EmbeddedSubtitles, AutoSync: current.AutoSync}
 		if !decodeSubtitleBody(w, r, &input, true, "config") {
 			return
 		}

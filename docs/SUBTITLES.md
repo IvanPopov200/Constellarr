@@ -118,10 +118,25 @@ Automatic downloads need `cutoffScore` (default 60) and either a hash match or a
 match with at least one agreeing release field. Title-only matches never download on their
 own. Upgrading keeps stored cutoffs, except the old default of 55, which becomes 60; values
 above 100 become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
-where they survive rescans and renames. Another save to the same path, such as a sync,
-upload, or extraction, clears them.
+where they survive rescans and renames. Automatic timing keeps them. Another save to the
+same path, such as a manual sync, upload, or extraction, clears them.
 
 ## Synchronization
+
+### Automatic timing
+
+**Sync timing automatically** under Profiles → Subtitle languages is on by default.
+With `autoSync` on, a provider download that did not match by file hash is aligned to the video's
+audio in the same job. The job reports `Downloading`, then `Syncing`. It uses the `audio` mode
+below with the configured `maxOffsetSeconds`, `minScore` and `qualityMaxOffsetSeconds`
+guards. Only cue timing changes. The sidecar keeps its format, dialogue and match details
+and records `syncOffsetSeconds` and `framerateCorrected`. The title's subtitle list shows them,
+for example "Synced −1.2 s".
+
+Forced subtitles are too sparse to align, so they keep their timing, as do downloads when
+`ffsubsync` or `ffmpeg` is unavailable. A rejected or failed alignment keeps the downloaded
+file as it was. In each case the download still succeeds, and its history entry and the
+job's `result.syncSkipped` give the reason. Subtitles already on disk are not synced.
 
 ### Advanced timing
 
@@ -240,8 +255,8 @@ selects cannot be deleted (409).
 
 The web UI edits profiles under **Profiles → Subtitle languages** in Movies and TV, together with
 the default profile, **Download subtitles automatically** (on sets `enabled`, `autoSearch` and
-`autoDownload`; off clears `autoSearch`), **Minimum match score** (`cutoffScore`) and **Count
-subtitles inside the video file**. A **Subtitles** select sits beside the quality profile in the
+`autoDownload`; off clears `autoSearch`), **Minimum match score** (`cutoffScore`), **Sync
+timing automatically** (`autoSync`) and **Count subtitles inside the video file**. A **Subtitles** select sits beside the quality profile in the
 movie and series settings, both add dialogs, the Explore and request add options, and the movie
 bulk edit.
 
@@ -362,7 +377,8 @@ effect or `none`, and episode videos carry `seriesId`.
 
 `subtitle_config`, `subtitle_profiles`, `subtitle_sidecars`,
 `subtitle_wanted`, `subtitle_history`, `subtitle_jobs`, `subtitle_outputs`,
-`subtitle_failures`. Jobs and outputs are durable, so translation and download work survives
+`subtitle_failures`. A finished job carries a structured `result` (sync mode, `offsetSeconds`,
+`scale`, `cues`, `track`, `outputId`, `syncSkipped`) for clients. Jobs and outputs are durable, so translation and download work survives
 a restart; running jobs are requeued at startup. Configuration rows loaded from the database
 are filled with the same defaults as a fresh seed, so a stored zero (for example
 `sync.maxEmbeddedStreamIndex`, default 64) behaves like an unset value. Job and output state is

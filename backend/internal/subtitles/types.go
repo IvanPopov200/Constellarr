@@ -101,6 +101,7 @@ type Config struct {
 	Enabled                bool       `json:"enabled"`
 	AutoSearch             bool       `json:"autoSearch"`
 	AutoDownload           bool       `json:"autoDownload"`
+	AutoSync               bool       `json:"autoSync"`
 	EmbeddedSubtitles      bool       `json:"embeddedSubtitles"`
 	ScanMinutes            int        `json:"scanMinutes"`
 	SearchIntervalHours    int        `json:"searchIntervalHours"`
@@ -159,9 +160,12 @@ type Sidecar struct {
 	Source   string `json:"source"`
 	Size     int64  `json:"size"`
 	// Score and MatchedBy record how a provider download matched the video when it was chosen.
-	Score     int       `json:"score,omitempty"`
-	MatchedBy string    `json:"matchedBy,omitempty"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Score     int    `json:"score,omitempty"`
+	MatchedBy string `json:"matchedBy,omitempty"`
+	// SyncOffset is the shift automatic timing applied, and FramerateCorrected whether it also rescaled the cues.
+	SyncOffset         *float64  `json:"syncOffsetSeconds,omitempty"`
+	FramerateCorrected bool      `json:"framerateCorrected,omitempty"`
+	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
 // Wanted is the search state of one wanted language variant.
@@ -191,17 +195,31 @@ type HistoryEntry struct {
 
 // Job is a durable background operation.
 type Job struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	VideoKind string    `json:"videoKind"`
-	VideoID   string    `json:"videoId"`
-	Language  string    `json:"language"`
-	Status    string    `json:"status"`
-	Progress  int       `json:"progress"`
-	Detail    string    `json:"detail"`
-	Error     string    `json:"error"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"`
+	VideoKind string     `json:"videoKind"`
+	VideoID   string     `json:"videoId"`
+	Language  string     `json:"language"`
+	Status    string     `json:"status"`
+	Progress  int        `json:"progress"`
+	Detail    string     `json:"detail"`
+	Error     string     `json:"error"`
+	Result    *JobResult `json:"result,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+}
+
+// JobResult is the structured outcome of a finished job.
+type JobResult struct {
+	// Sync is the timing mode applied: offset, fps, audio, reference or advanced.
+	Sync     string  `json:"sync,omitempty"`
+	Offset   float64 `json:"offsetSeconds,omitempty"`
+	Scale    float64 `json:"scale,omitempty"`
+	Cues     int     `json:"cues,omitempty"`
+	Track    *int    `json:"track,omitempty"`
+	OutputID string  `json:"outputId,omitempty"`
+	// SyncSkipped explains why a provider download kept its original timing.
+	SyncSkipped string `json:"syncSkipped,omitempty"`
 }
 
 // Output is a proposed subtitle awaiting review and application.

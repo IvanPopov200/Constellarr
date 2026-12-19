@@ -241,7 +241,7 @@ func (s *Store) Inventory(ctx context.Context) (map[string][]Sidecar, error) {
 
 func querySidecars(ctx context.Context, q querier, where string, args ...any) (map[string][]Sidecar, error) {
 	rows, err := q.Query(ctx,
-		`SELECT video_kind, video_id, rel_path, language, format, forced, hi, source, size, score, matched_by, updated_at
+		`SELECT video_kind, video_id, rel_path, language, format, forced, hi, source, size, score, matched_by, sync_offset, framerate_corrected, updated_at
 		 FROM subtitle_sidecars `+where+` ORDER BY video_kind, video_id, rel_path`, args...)
 	if err != nil {
 		return nil, dbError("list subtitle sidecars", err)
@@ -251,7 +251,7 @@ func querySidecars(ctx context.Context, q querier, where string, args ...any) (m
 	for rows.Next() {
 		var item Sidecar
 		if err := rows.Scan(&item.Kind, &item.VideoID, &item.Path, &item.Language, &item.Format,
-			&item.Forced, &item.HI, &item.Source, &item.Size, &item.Score, &item.MatchedBy, &item.UpdatedAt); err != nil {
+			&item.Forced, &item.HI, &item.Source, &item.Size, &item.Score, &item.MatchedBy, &item.SyncOffset, &item.FramerateCorrected, &item.UpdatedAt); err != nil {
 			return nil, dbError("list subtitle sidecars", err)
 		}
 		key := videoKey(item.Kind, item.VideoID)
@@ -526,13 +526,14 @@ func (s *Store) UpsertSidecar(ctx context.Context, sidecar Sidecar) error {
 
 func upsertSidecar(ctx context.Context, tx db.Tx, sidecar Sidecar) error {
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at, score, matched_by)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+		`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at, score, matched_by, sync_offset, framerate_corrected)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
 		 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
 		 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced, hi = EXCLUDED.hi,
-		     source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10, score = ?11, matched_by = ?12`,
-		sidecar.Kind, sidecar.VideoID, sidecar.Path, sidecar.Language, sidecar.Format,
-		sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC(), sidecar.Score, sidecar.MatchedBy); err != nil {
+		     source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10, score = ?11, matched_by = ?12,
+		     sync_offset = ?13, framerate_corrected = ?14`,
+		sidecar.Kind, sidecar.VideoID, sidecar.Path, sidecar.Language, sidecar.Format, sidecar.Forced, sidecar.HI,
+		sidecar.Source, sidecar.Size, time.Now().UTC(), sidecar.Score, sidecar.MatchedBy, sidecar.SyncOffset, sidecar.FramerateCorrected); err != nil {
 		return dbError("save subtitle sidecar", err)
 	}
 	return nil
@@ -927,12 +928,7 @@ func (s *Store) CreateJob(ctx context.Context, job Job, payload []byte) (Job, er
 }
 
 func (s *Store) Job(ctx context.Context, id string) (Job, error) {
-	var job Job
-	err := s.pool.QueryRow(ctx,
-		`SELECT id, kind, video_kind, video_id, language, status, progress, detail, error, created_at, updated_at
-		 FROM subtitle_jobs WHERE id = ?1`, id).
-		Scan(&job.ID, &job.Kind, &job.VideoKind, &job.VideoID, &job.Language, &job.Status,
-			&job.Progress, &job.Detail, &job.Error, &job.CreatedAt, &job.UpdatedAt)
+	job, err := scanJob(s.pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM subtitle_jobs WHERE id = ?1`, id))
 	if errors.Is(err, db.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
@@ -965,16 +961,15 @@ func (s *Store) Jobs(ctx context.Context, limit int, activeOnly bool) ([]Job, er
 }
 
 func (s *Store) queryJobs(ctx context.Context, clause string, args ...any) ([]Job, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, kind, video_kind, video_id, language, status, progress, detail, error, created_at, updated_at FROM subtitle_jobs `+clause, args...)
+	rows, err := s.pool.Query(ctx, `SELECT `+jobColumns+` FROM subtitle_jobs `+clause, args...)
 	if err != nil {
 		return nil, dbError("list subtitle jobs", err)
 	}
 	defer rows.Close()
 	out := []Job{}
 	for rows.Next() {
-		var job Job
-		if err := rows.Scan(&job.ID, &job.Kind, &job.VideoKind, &job.VideoID, &job.Language, &job.Status,
-			&job.Progress, &job.Detail, &job.Error, &job.CreatedAt, &job.UpdatedAt); err != nil {
+		job, err := scanJob(rows)
+		if err != nil {
 			return nil, dbError("list subtitle jobs", err)
 		}
 		out = append(out, job)
@@ -982,10 +977,25 @@ func (s *Store) queryJobs(ctx context.Context, clause string, args ...any) ([]Jo
 	return out, rows.Err()
 }
 
+const jobColumns = `id, kind, video_kind, video_id, language, status, progress, detail, error, result, created_at, updated_at`
+
+func scanJob(row interface{ Scan(...any) error }) (Job, error) {
+	var job Job
+	var result []byte
+	if err := row.Scan(&job.ID, &job.Kind, &job.VideoKind, &job.VideoID, &job.Language, &job.Status,
+		&job.Progress, &job.Detail, &job.Error, &result, &job.CreatedAt, &job.UpdatedAt); err != nil {
+		return Job{}, err
+	}
+	if len(result) > 0 && json.Unmarshal(result, &job.Result) != nil {
+		job.Result = nil
+	}
+	return job, nil
+}
+
 // StartJob marks a queued job running; false means it was cancelled or already claimed.
 func (s *Store) StartJob(ctx context.Context, id string) (bool, error) {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_jobs SET status = 'running', progress = 5, detail = '', error = '', updated_at = ?2
+		`UPDATE subtitle_jobs SET status = 'running', progress = 5, detail = '', error = '', result = NULL, updated_at = ?2
 		 WHERE id = ?1 AND status = 'queued'`, id, time.Now().UTC())
 	if err != nil {
 		return false, dbError("start subtitle job", err)
@@ -993,10 +1003,19 @@ func (s *Store) StartJob(ctx context.Context, id string) (bool, error) {
 	return tag.RowsAffected() > 0, nil
 }
 
-func (s *Store) UpdateJob(ctx context.Context, id, status string, progress int, detail, jobError string) error {
+// UpdateJob records progress or an outcome; a nil result stores none.
+func (s *Store) UpdateJob(ctx context.Context, id, status string, progress int, detail, jobError string, result *JobResult) error {
+	var encoded any
+	if result != nil {
+		raw, err := encode(result)
+		if err != nil {
+			return err
+		}
+		encoded = string(raw)
+	}
 	_, err := s.pool.Exec(ctx,
-		`UPDATE subtitle_jobs SET status = ?2, progress = ?3, detail = ?4, error = ?5, updated_at = ?6 WHERE id = ?1`,
-		id, status, progress, truncate(detail, maxTextRunes), truncate(jobError, maxTextRunes), time.Now().UTC())
+		`UPDATE subtitle_jobs SET status = ?2, progress = ?3, detail = ?4, error = ?5, result = ?7, updated_at = ?6 WHERE id = ?1`,
+		id, status, progress, truncate(detail, maxTextRunes), truncate(jobError, maxTextRunes), time.Now().UTC(), encoded)
 	if err != nil {
 		return dbError("update subtitle job", err)
 	}

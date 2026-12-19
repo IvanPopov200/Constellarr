@@ -857,6 +857,7 @@ func defaultConfig() Config {
 		Enabled:                true,
 		AutoSearch:             true,
 		AutoDownload:           true,
+		AutoSync:               true,
 		EmbeddedSubtitles:      true,
 		ScanMinutes:            defaultScanMinutes,
 		SearchIntervalHours:    defaultSearchHours,
@@ -1232,19 +1233,20 @@ func (s *Service) execute(parent context.Context, job Job) {
 	if err != nil || !started {
 		return
 	}
-	detail, err := s.runJob(ctx, job)
+	result := &JobResult{}
+	detail, err := s.runJob(ctx, job, result)
 	status, message := "done", ""
 	switch {
 	case ctx.Err() != nil:
-		status, detail = "cancelled", "cancelled"
+		status, detail, result = "cancelled", "cancelled", nil
 	case err != nil:
-		status, message = "failed", publicError(err)
+		status, message, result = "failed", publicError(err), nil
 		detail = publicDetail(detail, message)
 	}
 	// Recording the outcome must still work after a long job or cancellation.
 	finishCtx, cancelFinish := context.WithTimeout(context.Background(), jobWriteTimeout)
 	defer cancelFinish()
-	if err := s.store.UpdateJob(finishCtx, job.ID, status, 100, detail, message); err != nil {
+	if err := s.store.UpdateJob(finishCtx, job.ID, status, 100, detail, message, result); err != nil {
 		s.logger.Error("subtitles: job outcome could not be recorded", "job", job.ID, "status", status, "error", err)
 	}
 }
@@ -1252,19 +1254,20 @@ func (s *Service) execute(parent context.Context, job Job) {
 func (s *Service) jobProgress(ctx context.Context, id string, percent int, detail string) {
 	writeCtx, cancel := context.WithTimeout(ctx, jobWriteTimeout)
 	defer cancel()
-	_ = s.store.UpdateJob(writeCtx, id, "running", percent, detail, "")
+	_ = s.store.UpdateJob(writeCtx, id, "running", percent, detail, "", nil)
 }
 
-func (s *Service) runJob(ctx context.Context, job Job) (string, error) {
+// runJob runs one job, filling result with the figures the UI shows once it is done.
+func (s *Service) runJob(ctx context.Context, job Job, result *JobResult) (string, error) {
 	switch job.Kind {
 	case "download":
-		return s.runDownload(ctx, job)
+		return s.runDownload(ctx, job, result)
 	case "sync":
-		return s.runSync(ctx, job)
+		return s.runSync(ctx, job, result)
 	case "translate":
-		return s.runTranslate(ctx, job)
+		return s.runTranslate(ctx, job, result)
 	case "extract":
-		return s.runExtract(ctx, job)
+		return s.runExtract(ctx, job, result)
 	default:
 		return "", fmt.Errorf("%w: unsupported job kind %q", ErrInvalid, job.Kind)
 	}

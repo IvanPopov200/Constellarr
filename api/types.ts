@@ -2299,6 +2299,7 @@ export type SubtitlesConfig = {
     enabled: boolean;
     autoSearch: boolean;
     autoDownload: boolean;
+    autoSync: boolean;
     embeddedSubtitles: boolean;
     scanMinutes: number;
     searchIntervalHours: number;
@@ -2374,8 +2375,23 @@ export type SubtitlesJob = {
     progress: number;
     detail: string;
     error: string;
+    result?: SubtitlesJobResult;
     createdAt: string;
     updatedAt: string;
+};
+
+// From subtitles/types.go
+// JobResult is the structured outcome of a finished job.
+export type SubtitlesJobResult = {
+    // Sync is the timing mode applied: offset, fps, audio, reference or advanced.
+    sync?: string;
+    offsetSeconds?: number;
+    scale?: number;
+    cues?: number;
+    track?: number;
+    outputId?: string;
+    // SyncSkipped explains why a provider download kept its original timing.
+    syncSkipped?: string;
 };
 
 // From subtitles/types.go
@@ -2527,6 +2543,9 @@ export type SubtitlesSidecar = {
     // Score and MatchedBy record how a provider download matched the video when it was chosen.
     score?: number;
     matchedBy?: string;
+    // SyncOffset is the shift automatic timing applied, and FramerateCorrected whether it also rescaled the cues.
+    syncOffsetSeconds?: number;
+    framerateCorrected?: boolean;
     updatedAt: string;
 };
 

@@ -281,6 +281,12 @@ export function SubtitleLanguages({ className }: { className?: string }) {
             onChange={(on) => void persist(on ? { enabled: true, autoSearch: true, autoDownload: true } : { autoSearch: false }, on ? 'Subtitles download automatically' : 'Automatic subtitle downloads off')}
           />
           <Switch
+            label="Sync timing automatically"
+            description="Align downloads that did not match the file's hash to its audio. Forced subtitles keep their timing."
+            checked={settings.autoSync}
+            onChange={(autoSync) => void persist({ autoSync }, autoSync ? 'Subtitle timing syncs automatically' : 'Automatic subtitle timing off')}
+          />
+          <Switch
             label="Count subtitles inside the video file"
             description="An embedded track in a wanted language counts like a subtitle file."
             checked={settings.embeddedSubtitles}

@@ -12,6 +12,7 @@ import {
   type SubtitleDetail,
   type SubtitleHistoryEntry,
   type SubtitleJob,
+  type SubtitleJobResult,
   type SubtitleSidecar,
   type SubtitleStream,
   type SubtitleVideo,
@@ -73,31 +74,37 @@ const jobFailedLabels: Record<string, string> = {
   extract: 'Extraction failed',
 }
 
-export function signed(value: number) {
-  const rounded = Math.round(value * 1000) / 1000
-  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${Math.abs(rounded).toFixed(3)}`
+export function signed(value: number, digits = 3) {
+  const rounded = Number(value.toFixed(digits))
+  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : '±'}${Math.abs(rounded).toFixed(digits)}`
+}
+
+// Automatic timing applied to a download, e.g. "Synced −1.2 s".
+export function syncedText({ syncOffsetSeconds, framerateCorrected }: SubtitleSidecar) {
+  if (syncOffsetSeconds === undefined) return ''
+  return `Synced ${signed(syncOffsetSeconds, 1)} s${framerateCorrected ? ', frame rate corrected' : ''}`
 }
 
 export function advancedTimingDetail(detail: string) {
   return /^Advanced timing · (.+?)(?:; review output \S+| sync preview)?$/.exec(detail)?.[1]
 }
 
-// Finished jobs only carry the server's free-form detail, so the figures worth showing are read out of it.
-function jobResult(job: SubtitleJob, waiting: boolean) {
-  const { detail } = job
-  const offset = /shifted every cue by (-?[\d.]+)s/.exec(detail)
-  const fps = /from ([\d.]+) fps to ([\d.]+) fps/.exec(detail)
-  const aligned = /aligned against (\S.*?)(?: \(score|;|$)/.exec(detail)
-  const cues = /translated (\d+) cues/.exec(detail)
-  const track = /stream (\d+)/.exec(detail)
+function timingResult({ sync, offsetSeconds = 0, scale = 1 }: SubtitleJobResult) {
+  if (!sync || sync === 'advanced') return undefined
+  if (sync === 'offset') return `offset ${signed(offsetSeconds)} s`
+  if (sync === 'fps') return `rescaled ×${scale.toFixed(4)}`
+  return [`matched to ${sync === 'reference' ? 'another subtitle' : 'the audio'}`, `offset ${signed(offsetSeconds)} s`, scale !== 1 && 'frame rate corrected'].filter(Boolean).join(' · ')
+}
+
+export function jobResult(job: SubtitleJob, waiting: boolean) {
+  const result = job.result ?? {}
   return [
     job.language && languageName(job.language),
-    advancedTimingDetail(detail),
-    offset && `offset ${signed(Number(offset[1]))} s`,
-    fps && `${fps[1]} → ${fps[2]} fps`,
-    aligned && (/\.(srt|ass|ssa|vtt|sub)$/i.test(aligned[1]) ? 'matched to another subtitle' : 'matched to the audio'),
-    cues && plural(Number(cues[1]), 'cue'),
-    job.kind === 'extract' && track && `track ${track[1]}`,
+    advancedTimingDetail(job.detail),
+    timingResult(result),
+    result.syncSkipped && `sync skipped: ${result.syncSkipped}`,
+    result.cues && plural(result.cues, 'cue'),
+    result.track !== undefined && `track ${result.track}`,
     waiting && 'ready to review',
   ]
     .filter(Boolean)
@@ -213,8 +220,9 @@ export function JobLine({ job, title, waiting = false, onCancel }: { job: Subtit
   const failed = job.status === 'failed'
   const advanced = advancedTimingDetail(job.detail)
   const completed = advanced ? 'Advanced timing' : (jobDoneLabels[job.kind] ?? 'Done')
+  // A running download reports its stage, Downloading then Syncing.
   const state = running
-    ? jobKindLabel(job.kind)
+    ? (job.kind === 'download' && job.status === 'running' && job.detail) || jobKindLabel(job.kind)
     : failed
       ? (jobFailedLabels[job.kind] ?? 'Failed')
       : job.status === 'cancelled'
@@ -247,7 +255,6 @@ export function JobLine({ job, title, waiting = false, onCancel }: { job: Subtit
   )
 }
 
-// What happened, to which video and language; the server's message is shown only when it explains a failure.
 export function HistoryRow({ entry, title }: { entry: SubtitleHistoryEntry; title?: string }) {
   const action = historyActionLabels[entry.action] ?? entry.action
   const failed = entry.action.includes('failed')
@@ -257,7 +264,7 @@ export function HistoryRow({ entry, title }: { entry: SubtitleHistoryEntry; titl
         <p className="truncate text-[13.5px] font-medium">{title ?? action}</p>
         <p className={cn('mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>
           {[title && action, entry.language && languageName(entry.language)].filter(Boolean).join(' · ')}
-          {failed && entry.message && `: ${entry.message}`}
+          {(failed || entry.action === 'downloaded') && entry.message && `: ${entry.message}`}
         </p>
       </div>
       <time title={absoluteTime(entry.createdAt)} className="figures shrink-0 pt-0.5 text-xs text-faint-foreground">
@@ -283,7 +290,7 @@ export function MissingLine({ row }: { row: SubtitleWanted }) {
 export function SubtitleTracks({ detail, streams }: { detail: SubtitleDetail; streams: SubtitleStream[] }) {
   const rows = [
     ...streams.filter((stream) => stream.type === 'subtitle').map((stream) => ({ key: `track-${stream.index}`, variant: stream, origin: ['In the video file', stream.codec, stream.title].filter(Boolean).join(' · ') })),
-    ...detail.sidecars.map((sidecar) => ({ key: sidecar.path, variant: sidecar, origin: `${sourceLabel(sidecar.source)} · ${sidecar.format.toUpperCase()}` })),
+    ...detail.sidecars.map((sidecar) => ({ key: sidecar.path, variant: sidecar, origin: [sourceLabel(sidecar.source), sidecar.format.toUpperCase(), syncedText(sidecar)].filter(Boolean).join(' · ') })),
   ]
   const missing = detail.wanted.filter((row) => row.status === 'wanted')
   if (rows.length + missing.length + detail.jobs.length === 0) return <p className="text-[13px] text-muted-foreground">No subtitles yet.</p>

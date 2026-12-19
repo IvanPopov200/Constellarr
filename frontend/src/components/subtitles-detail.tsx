@@ -8,7 +8,7 @@ import { ErrorNote, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { HistoryRow, MissingLine, Thumb, activeJob, advancedTimingDetail, sourceLabel, variantText } from '@/components/subtitles-ui'
+import { HistoryRow, MissingLine, Thumb, activeJob, advancedTimingDetail, jobResult, sourceLabel, syncedText, variantText } from '@/components/subtitles-ui'
 import { OutputList } from '@/components/subtitles-review'
 import { ExtractPanel, FindPanel, TimingPanel, TranslatePanel, UploadPanel, type Task, type ToolContext } from '@/components/subtitles-tools'
 import { errorMessage } from '@/lib/api'
@@ -155,13 +155,16 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
     }
     setJob(null)
     const next = await reload()
+    const outputId = current.result?.outputId
     if (current.status === 'failed') {
       const message = `${label} failed: ${current.error || current.detail || 'no reason given'}`
       setNote((notes) => ({ ...notes, [scope]: { message, error: true } }))
     } else if (current.status === 'cancelled') toast(`${label} cancelled.`)
     else if (!next) toast(`${label} finished. Reopen this video to check the result.`)
-    else if (next.outputs.some((output) => output.jobId === current.id)) {
-      setProduced((done) => ({ ...done, [scope]: current.id }))
+    else if (outputId && next.outputs.some((output) => output.id === outputId)) {
+      setProduced((done) => ({ ...done, [scope]: outputId }))
+      const message = jobResult(current, true)
+      setNote((notes) => ({ ...notes, [scope]: { message } }))
       toast(`${label} is ready to review.`, { tone: 'success' })
       if (replaces.length > 0) {
         await Promise.allSettled(replaces.map((output) => subtitlesApi.discardOutput(output.id)))
@@ -171,7 +174,11 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
       setProduced((done) => ({ ...done, [scope]: undefined }))
       const message = replaces.length ? `${current.detail} Your earlier result is still in Overview.` : current.detail
       setNote((notes) => ({ ...notes, [scope]: { message } }))
-    } else toast(`${label} finished and was saved.`, { tone: 'success' })
+    } else {
+      const message = jobResult(current, false)
+      if (message) setNote((notes) => ({ ...notes, [scope]: { message } }))
+      toast(`${label} finished and was saved.`, { tone: 'success' })
+    }
   }
 
   const cancel = async () => {
@@ -318,6 +325,7 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
                   </p>
                   <p className="figures mt-0.5 text-[12.5px] text-muted-foreground">
                     {sidecar.format.toUpperCase()} · {formatBytes(sidecar.size)} · {sourceLabel(sidecar.source)} ·{' '}
+                    {syncedText(sidecar) && `${syncedText(sidecar)} · `}
                     <time title={absoluteTime(sidecar.updatedAt)}>{relativeTime(sidecar.updatedAt)}</time>
                   </p>
                 </div>

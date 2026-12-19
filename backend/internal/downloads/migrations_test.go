@@ -48,12 +48,12 @@ func TestMigrateConcurrentlyOnceWithSeeds(t *testing.T) {
 	close(states)
 	applied := 0
 	for state := range states {
-		if state.Version != 47 {
-			t.Fatalf("schema version = %d, want 47", state.Version)
+		if state.Version != 48 {
+			t.Fatalf("schema version = %d, want 48", state.Version)
 		}
 		applied += len(state.Applied)
 	}
-	if applied != 15 {
+	if applied != 16 {
 		t.Fatalf("migrations applied %d times, want each once", applied)
 	}
 	var rules, configs, policies, storage int

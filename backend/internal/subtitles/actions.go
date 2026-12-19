@@ -279,7 +279,7 @@ func (s *Service) enqueueDownload(ctx context.Context, video Video, request Down
 }
 
 // runDownload fetches one provider result, validates it, and installs the sidecar atomically.
-func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
+func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (string, error) {
 	var payload downloadPayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -302,6 +302,7 @@ func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 	if chosen == nil {
 		return "", fmt.Errorf("%w: provider %q is not configured", ErrNotConfigured, payload.Request.ProviderID)
 	}
+	s.jobProgress(ctx, job.ID, 10, "Downloading")
 	// Bound the whole provider download: one API call plus the linked payload fetch.
 	downloadCtx, cancelDownload := context.WithTimeout(ctx, time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)*3)*time.Second)
 	defer cancelDownload()
@@ -311,6 +312,7 @@ func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 		return "", err
 	}
 	s.clearProviderError(chosen.ID(), downloaded.Remaining, downloaded.ResetAt)
+	timing := s.autoSync(ctx, cfg, job.ID, video, payload.Request, &downloaded, result)
 	sidecar, err := PublishSidecar(ctx, PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path,
 		Language: payload.Request.Language, Forced: payload.Request.Forced, HI: payload.Request.HI,
@@ -321,6 +323,9 @@ func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 	}
 	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
 	sidecar.Score, sidecar.MatchedBy = payload.Request.Score, payload.Request.MatchedBy
+	if result.Sync != "" {
+		sidecar.SyncOffset, sidecar.FramerateCorrected = &result.Offset, result.Scale != 1
+	}
 	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
 		return "", err
 	}
@@ -335,12 +340,87 @@ func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 	if downloaded.Remaining > 0 {
 		detail = fmt.Sprintf("%s; %d provider downloads remain today", detail, downloaded.Remaining)
 	}
+	if timing != "" {
+		detail = timing + "; " + detail
+	}
 	_ = s.store.Event(background, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "downloaded",
 		Language: payload.Request.Language, Message: detail,
 	})
 	s.announce(video, fmt.Sprintf("Downloaded %s from %s", path.Base(sidecar.Path), chosen.Name()))
 	return detail, nil
+}
+
+// autoSync aligns a provider download that did not match by file hash to the audio and describes the outcome.
+// A skipped, rejected or failed alignment keeps the downloaded file and never fails the download.
+func (s *Service) autoSync(ctx context.Context, cfg Config, jobID string, video Video, request DownloadRequest, downloaded *Downloaded, result *JobResult) string {
+	if !cfg.AutoSync || request.MatchedBy == matchHash {
+		return ""
+	}
+	var reason string
+	if request.Forced {
+		reason = "forced subtitles are too sparse to align"
+	} else if _, err := resolveHelper(cfg.Sync.HelperPath); err != nil {
+		reason = "ffsubsync is not available"
+	} else if _, err := resolveFFmpeg(cfg.Sync.FFmpegPath); err != nil {
+		reason = "ffmpeg is not available"
+	} else {
+		s.jobProgress(ctx, jobID, 50, "Syncing")
+		err := alignDownload(ctx, cfg, video, downloaded, result)
+		if err == nil {
+			corrected := ""
+			if result.Scale != 1 {
+				corrected = ", frame rate corrected"
+			}
+			return fmt.Sprintf("synced to the audio (offset %.3fs%s)", result.Offset, corrected)
+		}
+		reason = publicError(err)
+		if ctx.Err() != nil {
+			reason = "the job was cancelled"
+		}
+	}
+	result.SyncSkipped = reason
+	return "sync skipped: " + reason
+}
+
+// Align only timestamps in private storage, then publish once in the original subtitle format.
+func alignDownload(ctx context.Context, cfg Config, video Video, downloaded *Downloaded, result *JobResult) error {
+	doc, err := ParseDocument(downloaded.Data)
+	if err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp("", "constellarr-timing-")
+	if err != nil {
+		return errors.New("subtitles: a timing directory could not be created")
+	}
+	defer os.RemoveAll(work)
+	input := filepath.Join(work, "input.srt")
+	source := doc.Cues()
+	if err := writeTimingFile(input, source); err != nil {
+		return err
+	}
+	opts := syncOptions(cfg, video, SyncRequest{Mode: "audio", MinScore: cfg.Sync.MinScore}, input)
+	synced, output, err := RunSync(ctx, opts)
+	if err != nil {
+		return err
+	}
+	aligned, err := ParseDocument(output)
+	if err != nil || len(aligned.cues) != len(source) {
+		return ErrLowQualitySync
+	}
+	cues := aligned.Cues()
+	if !normalizeTiming(source, cues, synced.Scale, opts.MaxOffset, time.Millisecond) {
+		return ErrLowQualitySync
+	}
+	data, err := doc.rewrite(func(i int, _, _ time.Duration) (time.Duration, time.Duration) {
+		return cues[i].Start, cues[i].End
+	})
+	if err != nil {
+		return err
+	}
+	downloaded.Data = data
+	result.Sync, result.Offset, result.Scale = synced.Mode, synced.Offset, synced.Scale
+	return nil
 }
 
 func (s *Service) noteDownloadFailure(ctx context.Context, cfg Config, video Video, request DownloadRequest, chosen provider, err error) {
@@ -475,7 +555,7 @@ func (s *Service) Sync(ctx context.Context, kind, id string, request SyncRequest
 }
 
 // runSync executes one synchronization and publishes or stages the result.
-func (s *Service) runSync(ctx context.Context, job Job) (string, error) {
+func (s *Service) runSync(ctx context.Context, job Job, result *JobResult) (string, error) {
 	var payload syncPayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -502,9 +582,76 @@ func (s *Service) runSync(ctx context.Context, job Job) (string, error) {
 			return "", err
 		}
 	}
+	options := syncOptions(cfg, video, request, sidecarAbsPath(video, inputRel))
+	if request.Mode == "reference" || request.Mode == "advanced" {
+		reference, err := s.validateReference(video, request.ReferencePath)
+		if err != nil {
+			return "", err
+		}
+		options.Reference = sidecarAbsPath(video, reference)
+	}
+	if request.Mode == "advanced" {
+		options.MinScore = firstNonZero(request.MinScore, cfg.Sync.MinScore)
+		options.progress = func(percent int, detail string) {
+			s.jobProgress(ctx, job.ID, percent, advancedTimingPrefix+detail)
+		}
+	}
+	synced, output, err := RunSync(ctx, options)
+	if err != nil {
+		return "", err
+	}
+	result.Sync, result.Offset, result.Scale = request.Mode, synced.Offset, synced.Scale
+	if request.Mode == "advanced" && !synced.Changed {
+		return synced.Detail, nil
+	}
+	parsed, err := ParseDocument(output)
+	if err != nil {
+		return "", err
+	}
+	name, _ := ParseSidecarName(video.Path, path.Base(inputRel))
+	if request.Preview || request.Mode == "advanced" {
+		detail := request.Mode
+		if request.Mode == "advanced" {
+			detail = synced.Detail
+		}
+		staged, err := s.store.SaveOutput(ctx, Output{
+			JobID: job.ID, VideoKind: video.Kind, VideoID: video.ID,
+			Language: name.Language, Forced: name.Forced, HI: name.HI, Format: string(parsed.Format),
+			OriginPath: inputRel, TargetPath: inputRel, Payload: string(output),
+			Detail: detail + " sync preview",
+		})
+		if err != nil {
+			return "", err
+		}
+		result.OutputID = staged.ID
+		return fmt.Sprintf("%s; review output %s", synced.Detail, staged.ID), nil
+	}
+	sidecar, err := PublishSidecar(ctx, PublishTarget{
+		RootPath: video.rootPath, VideoPath: video.Path, Language: name.Language,
+		Forced: name.Forced, HI: name.HI, Format: parsed.Format, Source: "sync",
+		Data: output, Path: inputRel,
+	})
+	if err != nil {
+		return "", err
+	}
+	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
+	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
+		return "", err
+	}
+	detail := fmt.Sprintf("synced %s: %s (offset %.3fs, scale %.4f)", sidecar.Path, synced.Detail, synced.Offset, synced.Scale)
+	_ = s.store.Event(ctx, HistoryEntry{
+		Kind: video.Kind, VideoID: video.ID, Action: "synced",
+		Language: name.Language, Message: detail,
+	})
+	s.announce(video, "Retimed "+path.Base(sidecar.Path))
+	return detail, nil
+}
+
+// syncOptions resolves one timing request against the configured limits; audio mode aligns to the video itself.
+func syncOptions(cfg Config, video Video, request SyncRequest, input string) SyncOptions {
 	options := SyncOptions{
 		Mode:            request.Mode,
-		Input:           sidecarAbsPath(video, inputRel),
+		Input:           input,
 		Offset:          request.OffsetSeconds,
 		FPSFrom:         request.FPSFrom,
 		FPSTo:           request.FPSTo,
@@ -522,69 +669,10 @@ func (s *Service) runSync(ctx context.Context, job Job) (string, error) {
 		FFmpegPath:      cfg.Sync.FFmpegPath,
 		RootPath:        video.rootPath,
 	}
-	if request.Mode == "reference" || request.Mode == "advanced" {
-		reference, err := s.validateReference(video, request.ReferencePath)
-		if err != nil {
-			return "", err
-		}
-		options.Reference = sidecarAbsPath(video, reference)
-	}
-	if request.Mode == "advanced" {
-		options.MinScore = firstNonZero(request.MinScore, cfg.Sync.MinScore)
-		options.progress = func(percent int, detail string) {
-			s.jobProgress(ctx, job.ID, percent, advancedTimingPrefix+detail)
-		}
-	}
 	if request.Mode == "audio" {
 		options.Reference = sidecarAbsPath(video, video.Path)
 	}
-	result, output, err := RunSync(ctx, options)
-	if err != nil {
-		return "", err
-	}
-	if request.Mode == "advanced" && !result.Changed {
-		return result.Detail, nil
-	}
-	parsed, err := ParseDocument(output)
-	if err != nil {
-		return "", err
-	}
-	name, _ := ParseSidecarName(video.Path, path.Base(inputRel))
-	if request.Preview || request.Mode == "advanced" {
-		detail := request.Mode
-		if request.Mode == "advanced" {
-			detail = result.Detail
-		}
-		staged, err := s.store.SaveOutput(ctx, Output{
-			JobID: job.ID, VideoKind: video.Kind, VideoID: video.ID,
-			Language: name.Language, Forced: name.Forced, HI: name.HI, Format: string(parsed.Format),
-			OriginPath: inputRel, TargetPath: inputRel, Payload: string(output),
-			Detail: detail + " sync preview",
-		})
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("%s; review output %s", result.Detail, staged.ID), nil
-	}
-	sidecar, err := PublishSidecar(ctx, PublishTarget{
-		RootPath: video.rootPath, VideoPath: video.Path, Language: name.Language,
-		Forced: name.Forced, HI: name.HI, Format: parsed.Format, Source: "sync",
-		Data: output, Path: inputRel,
-	})
-	if err != nil {
-		return "", err
-	}
-	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
-	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
-		return "", err
-	}
-	detail := fmt.Sprintf("synced %s: %s (offset %.3fs, scale %.4f)", sidecar.Path, result.Detail, result.Offset, result.Scale)
-	_ = s.store.Event(ctx, HistoryEntry{
-		Kind: video.Kind, VideoID: video.ID, Action: "synced",
-		Language: name.Language, Message: detail,
-	})
-	s.announce(video, "Retimed "+path.Base(sidecar.Path))
-	return detail, nil
+	return options
 }
 
 // Translate queues an AI translation that is staged for review before it is saved.
@@ -633,7 +721,7 @@ func (s *Service) Translate(ctx context.Context, kind, id string, request Transl
 	return job, nil
 }
 
-func (s *Service) runTranslate(ctx context.Context, job Job) (string, error) {
+func (s *Service) runTranslate(ctx context.Context, job Job, result *JobResult) (string, error) {
 	var payload translatePayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -669,7 +757,7 @@ func (s *Service) runTranslate(ctx context.Context, job Job) (string, error) {
 		}
 		s.jobProgress(ctx, job.ID, percent, fmt.Sprintf("translated %d of %d chunks", done, total))
 	}
-	output, result, err := TranslateDocument(ctx, translator, document, TranslateRequest{
+	output, translated, err := TranslateDocument(ctx, translator, document, TranslateRequest{
 		Language: payload.Language, SourceLanguage: payload.SourceLanguage,
 	}, cfg.AI, progress)
 	if err != nil {
@@ -689,7 +777,8 @@ func (s *Service) runTranslate(ctx context.Context, job Job) (string, error) {
 		return "", err
 	}
 	detail := fmt.Sprintf("translated %d cues into %s with %d requests and %d tokens; review output %s",
-		result.Cues, payload.Language, result.Requests, result.Tokens, staged.ID)
+		translated.Cues, payload.Language, translated.Requests, translated.Tokens, staged.ID)
+	result.Cues, result.OutputID = translated.Cues, staged.ID
 	_ = s.store.Event(ctx, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "translated",
 		Language: payload.Language, Message: detail,
@@ -735,7 +824,7 @@ func (s *Service) Extract(ctx context.Context, kind, id string, request ExtractR
 	return job, nil
 }
 
-func (s *Service) runExtract(ctx context.Context, job Job) (string, error) {
+func (s *Service) runExtract(ctx context.Context, job Job, result *JobResult) (string, error) {
 	var payload extractPayload
 	if err := s.store.JobPayload(ctx, job.ID, &payload); err != nil {
 		return "", err
@@ -783,6 +872,7 @@ func (s *Service) runExtract(ctx context.Context, job Job) (string, error) {
 		hi = *payload.HI
 	}
 	variant := variantDetail(normalized, forced, hi)
+	result.Track = &payload.StreamIndex
 	work, err := os.CreateTemp("", "constellarr-extract-*.srt")
 	if err != nil {
 		return "", errors.New("subtitles: a temporary file could not be created")
@@ -810,6 +900,7 @@ func (s *Service) runExtract(ctx context.Context, job Job) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		result.OutputID = staged.ID
 		return fmt.Sprintf("extracted stream %d (%s); review output %s", payload.StreamIndex, variant, staged.ID), nil
 	}
 	sidecar, err := PublishSidecar(ctx, PublishTarget{

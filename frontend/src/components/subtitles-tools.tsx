@@ -43,7 +43,7 @@ export type ToolContext = {
 // Shared tail of every task panel: the action, the job it started, an error, and the result once it lands.
 // On phones the action row sticks flush to the sheet bottom (past its padding); the wrapper dissolves so the whole panel bounds it.
 function TaskFooter({ task, ctx, children }: { task: Task; ctx: ToolContext; children: ReactNode }) {
-  const staged = ctx.detail.outputs.filter((output) => output.jobId === ctx.produced[task])
+  const staged = ctx.detail.outputs.filter((output) => output.id === ctx.produced[task])
   const note = ctx.note[task]
   return (
     <div className="space-y-4 max-sm:contents sm:border-t sm:border-border sm:pt-5">
