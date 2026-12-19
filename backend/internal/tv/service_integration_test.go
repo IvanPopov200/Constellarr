@@ -1232,6 +1232,43 @@ func TestRemoveArchivesOwnedFilesAndClearsJournal(t *testing.T) {
 	}
 }
 
+func TestRemoveCancelsUnfinishedDownloads(t *testing.T) {
+	ctx := context.Background()
+	env := newTVEnv(t, library.ModeLink)
+	series := env.addSeries(t, "Queued Show", 2012, "tt7000001")
+	other := env.addSeries(t, "Other Show", 2013, "tt7000002")
+	jobs := []struct{ seriesID, episodeID, status, acquisition, want string }{
+		{series.ID, "", "queued", "queued", "cancelled"},
+		{series.ID, "", "downloading", "downloading", "cancelled"},
+		{series.ID, "", "paused", "paused", "cancelled"},
+		{series.ID, "", "extracting", "downloading", "cancelled"},
+		{series.ID, "", "failed", "failed", "cancelled"},
+		{series.ID, "", "completed", "queued", "completed"},
+		{series.ID, "", "completed", "imported", "completed"},
+		{other.ID, env.addEpisode(t, other.ID, 1, 1).ID, "queued", "queued", "queued"},
+	}
+	for number, job := range jobs {
+		if job.episodeID == "" {
+			job.episodeID = env.addEpisode(t, series.ID, 1, number+1).ID
+		}
+		jobID := fmt.Sprintf("job-%d", number)
+		env.insertJob(t, jobID, "rel-"+jobID, "Release "+jobID, job.status, "", nil)
+		env.saveAcquisition(t, tv.Acquisition{SeriesID: job.seriesID, EpisodeIDs: []string{job.episodeID}, JobID: jobID, ReleaseID: "rel-" + jobID, Status: job.acquisition})
+	}
+	if err := env.service.Remove(ctx, series.ID, true); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	for number, job := range jobs {
+		got, err := env.manager.Get(ctx, fmt.Sprintf("job-%d", number))
+		if err != nil {
+			t.Fatalf("Get(job-%d): %v", number, err)
+		}
+		if got.Status != job.want {
+			t.Errorf("%s job of acquisition %q after Remove = %q, want %q", job.status, job.acquisition, got.Status, job.want)
+		}
+	}
+}
+
 func tvTestJournal(t *testing.T, env *tvTestEnv, jobID, releaseID, path string, size int64) {
 	t.Helper()
 	ctx := context.Background()

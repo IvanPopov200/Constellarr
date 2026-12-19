@@ -747,7 +747,7 @@ export function SeriesDetail({
         title={`Remove ${title}?`}
         description={
           <>
-            It leaves your library and stops all monitoring. Files stay on disk unless you choose otherwise.
+            It leaves your library, stops all monitoring, and cancels its unfinished downloads. Files stay on disk unless you choose otherwise.
             <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-foreground">
               <CheckboxInput checked={deleteFiles} onChange={(event) => setDeleteFiles(event.target.checked)} />
               Also move its files to .recycle

@@ -1563,10 +1563,38 @@ func (s *Service) tvForgetJournal(ctx context.Context, files []tvOwnedFile) erro
 	return nil
 }
 
+// cancelSeriesDownloads stops a series' unfinished downloads, which nothing could import once it is removed.
+func (s *Service) cancelSeriesDownloads(ctx context.Context, seriesID string) error {
+	acquisitions, err := s.tvSeriesAcquisitions(ctx, seriesID)
+	if err != nil {
+		return err
+	}
+	for _, acquisition := range acquisitions {
+		if acquisition.Status == "imported" || acquisition.Status == "superseded" {
+			continue
+		}
+		job, err := s.Downloads.Get(ctx, acquisition.JobID)
+		if errors.Is(err, downloads.ErrNotFound) {
+			continue
+		}
+		if err == nil && job.Status != "completed" && job.Status != "cancelled" {
+			_, err = s.Downloads.Cancel(ctx, job.ID)
+		}
+		// A download that finished in the meantime has nothing left to stop.
+		if err != nil && !errors.Is(err, downloads.ErrConflict) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error {
 	id = strings.TrimSpace(id)
 	return s.withSeriesLock(ctx, id, func(ctx context.Context) error {
 		if _, err := s.Store.Get(ctx, id); err != nil {
+			return err
+		}
+		if err := s.cancelSeriesDownloads(ctx, id); err != nil {
 			return err
 		}
 		if deleteFiles {
