@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -98,7 +99,7 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 
 	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/provider-types", "")
 	var types []ProviderType
-	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 4 || types[3].ID != "fakesubs" || !types[3].Fields[0].Secret || types[3].TV {
+	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 6 || types[5].ID != "fakesubs" || !types[5].Fields[0].Secret || types[5].TV {
 		t.Fatalf("provider types: %d %s", status, raw)
 	}
 	for i, id := range []string{providerTypeOpenSubtitles, providerTypeSubDL, providerTypeSubsource} {
@@ -108,6 +109,11 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 	}
 	if fields := types[1].Fields; len(fields) != 2 || fields[1].Key != "endpoint" || fields[1].Default != subDLEndpoint || types[2].Fields[1].Default != subsourceEndpoint {
 		t.Fatalf("SubDL and Subsource fields = %+v %+v", types[1].Fields, types[2].Fields)
+	}
+	for i, id := range []string{providerTypeSubsSab, providerTypeSubsunacs} {
+		if kind := types[3+i]; kind.ID != id || !kind.Movies || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default == "" {
+			t.Fatalf("Bulgarian site type %d = %+v", i, kind)
+		}
 	}
 
 	// A draft is tested without saving; nothing is stored yet, so a blank token cannot borrow one.
@@ -296,5 +302,74 @@ func TestSearchMergesOpenSubtitlesAndSubDLAndWarnsAboutAFailingProvider(t *testi
 	}
 	if pauses := fixture.service.providerPauses(ctx); len(pauses) != 0 {
 		t.Fatalf("a rejected key must not pause the provider: %+v", pauses)
+	}
+}
+
+func TestBulgarianSearchRanksSitesBesideOpenSubtitlesAndSkipsThemForOtherLanguages(t *testing.T) {
+	fastLimiters(t)
+	opensubs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":[{"attributes":{"language":"bg","download_count":5,"release":"Film.2020.DVDRip-OLD","files":[{"file_id":42,"file_name":"film.bg"}]}}]}`))
+	}))
+	defer opensubs.Close()
+	siteHits := map[string]int{}
+	site := func(kind string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			siteHits[kind]++
+			if r.FormValue("l") == "1" || r.FormValue("select-language") == "1" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			serveWindows1251(t, w, kind+"/search_movie.html")
+		}))
+	}
+	sab, sunacs := site(providerTypeSubsSab), site(providerTypeSubsunacs)
+	defer sab.Close()
+	defer sunacs.Close()
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	cfg, err := fixture.service.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Providers = []Provider{
+		{ID: "opensubtitles", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles, Enabled: true, Settings: map[string]string{"endpoint": opensubs.URL, "apiKey": "test-key"}},
+		{ID: "sab", Name: "Subs.sab.bz", Type: providerTypeSubsSab, Enabled: true, Settings: map[string]string{"endpoint": sab.URL}},
+		{ID: "sunacs", Name: "Subsunacs", Type: providerTypeSubsunacs, Enabled: true, Settings: map[string]string{"endpoint": sunacs.URL}},
+	}
+	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "bg", HearingImpaired: HearingAny}})
+	if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != 5 {
+		t.Fatalf("Bulgarian search = %+v, %v", outcome, err)
+	}
+	order := []string{}
+	for i, result := range outcome.Results {
+		order = append(order, result.ProviderID+"/"+result.FileID)
+		if i > 0 && result.Score > outcome.Results[i-1].Score {
+			t.Fatalf("results are not ranked by score: %+v", outcome.Results)
+		}
+	}
+	// The WEB-DL release agrees with the WEBDL-1080p file's source and the Blu-ray with its resolution.
+	if order[0] != "sunacs/Film-15041" || order[1] != "sab/7212" || !slices.Contains(order, "opensubtitles/42") {
+		t.Fatalf("Bulgarian order = %v", order)
+	}
+
+	outcome, err = fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "bg"}, {Code: "en"}})
+	if err != nil || len(outcome.Warnings) != 2 || len(outcome.Results) != 5 {
+		t.Fatalf("a failed English search lost Bulgarian results: %+v, %v", outcome, err)
+	}
+
+	before := maps.Clone(siteHits)
+	if _, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "fr"}}); err != nil || !maps.Equal(before, siteHits) {
+		t.Fatalf("a French search contacted the Bulgarian sites: %v, %v", siteHits, err)
+	}
+	cfg.Providers = cfg.Providers[1:]
+	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SearchMissing(ctx, SearchMissingRequest{MovieID: "movie-1"}); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("manual providers cannot fill missing subtitles automatically: %v", err)
 	}
 }

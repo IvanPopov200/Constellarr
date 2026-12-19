@@ -242,6 +242,7 @@ func (s *Service) schedule(ctx context.Context) error {
 	}
 	s.searchMu.Lock()
 	defer s.searchMu.Unlock()
+	cfg.Providers = cfg.automaticProviders()
 	if !s.autoSearchReady(ctx, cfg) {
 		return nil
 	}
@@ -258,6 +259,14 @@ func (s *Service) schedule(ctx context.Context) error {
 	}
 	s.searchUpgrades(ctx, cfg)
 	return nil
+}
+
+// Title-only providers cannot qualify for unattended downloads, so avoid crawling them on library scans.
+func (cfg Config) automaticProviders() []Provider {
+	return slices.DeleteFunc(slices.Clone(cfg.Providers), func(item Provider) bool {
+		kind, _ := providerType(item.Type)
+		return kind.manualOnly
+	})
 }
 
 // autoSearchReady reports whether automatic provider searches may run now.
@@ -564,6 +573,7 @@ func (s *Service) searchVideos(ctx context.Context, kind string, ids []string) {
 	s.searchMu.Lock()
 	defer s.searchMu.Unlock()
 	cfg, err := s.store.Config(ctx)
+	cfg.Providers = cfg.automaticProviders()
 	if err != nil || !cfg.Enabled || !s.autoSearchReady(ctx, cfg) {
 		return
 	}
@@ -907,7 +917,7 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 		}
 	}
 	s.providerMu.Unlock()
-	for _, after := range saved.Providers {
+	for _, after := range saved.automaticProviders() {
 		before, ok := findProvider(previous, after.ID)
 		added = added || (usableProvider(after) && (!ok || !usableProvider(before) || !after.sameSettings(before)))
 	}
