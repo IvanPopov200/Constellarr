@@ -608,6 +608,8 @@ func (o *recordingObserver) VideosRemoved(_ context.Context, kind string, ids []
 	o.removed = append(o.removed, ids...)
 }
 
+func (o *recordingObserver) SubtitleProfileChanged(context.Context, string, []string) {}
+
 func TestTVManualScanImportRenameAndOpenFile(t *testing.T) {
 	env := newTVEnv(t, library.ModeLink)
 	ctx := context.Background()

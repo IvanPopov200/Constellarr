@@ -16,6 +16,10 @@ The implementation scope is:
   **Search now** searches the movies with automatic downloads; the rest wait for a
   release choice.
   Upgrades below the cutoff are wanted only for monitored movies.
+- `subtitleProfileId` picks the movie's subtitle languages: empty follows the default
+  subtitle profile and `none` turns subtitles off. Add, `PUT /movies/{id}` and bulk edits
+  accept it; an omitted value keeps the saved one, and an unknown profile is refused.
+  A change recomputes the movie's wanted subtitle languages at once (see [Subtitles](SUBTITLES.md)).
 - Ordered quality profiles, upgrade cutoffs, size and language limits, and scored
   release rules for codecs, audio, HDR, editions, and preferred or rejected terms.
   A name with a resolution but no source, such as `1080p.x264`, counts as HDTV at

@@ -268,6 +268,7 @@ export type DiscoveryAcceptInput = {
     action?: string;
     message?: string;
     profileId?: string;
+    subtitleProfileId?: string;
     rootId?: string;
     monitored?: boolean | null;
     monitorMode?: string;
@@ -285,6 +286,7 @@ export type DiscoveryAcceptResult = {
 // AddOptions carries only the profile and root folder choices an adder needs, without the settings behind them.
 export type DiscoveryAddOptions = {
     profiles: DiscoveryAddProfile[] | null;
+    subtitleProfiles: DiscoveryAddProfile[] | null;
     movieRoots: MoviesRootFolder[] | null;
     tvRoots: MoviesRootFolder[] | null;
 };
@@ -299,6 +301,8 @@ export type DiscoveryAddProfile = {
 // ApprovalState records the approver's edits so an interrupted approval can resume unchanged.
 export type DiscoveryApprovalState = {
     profileId?: string;
+    // SubtitleProfileID is a subtitle profile or movies.NoSubtitles; empty keeps the title's selection or the default.
+    subtitleProfileId?: string;
     rootId?: string;
     monitored: boolean;
     monitorMode?: string;
@@ -309,6 +313,7 @@ export type DiscoveryApprovalState = {
 // From discovery/types.go
 export type DiscoveryApproveInput = {
     profileId?: string;
+    subtitleProfileId?: string;
     rootId?: string;
     monitored?: boolean | null;
     monitorMode?: string;
@@ -499,6 +504,7 @@ export type DiscoveryExploreInput = {
     tmdbId: number;
     action?: string;
     profileId?: string;
+    subtitleProfileId?: string;
     rootId?: string;
     monitored?: boolean | null;
     monitorMode?: string;
@@ -1327,6 +1333,7 @@ export type MoviesAddInput = {
     // AutoDownload omitted follows Monitored, which is what monitoring meant before the two were separate.
     autoDownload?: boolean | null;
     profileId?: string;
+    subtitleProfileId?: string;
     rootId?: string;
     tags?: string[] | null;
     collection?: string;
@@ -1347,6 +1354,7 @@ export type MoviesBulkInput = {
     monitored?: boolean | null;
     autoDownload?: boolean | null;
     profileId?: string | null;
+    subtitleProfileId?: string | null;
     rootId?: string | null;
     tags?: string[] | null;
     collection?: string | null;
@@ -1456,6 +1464,8 @@ export type MoviesMovie = {
     monitored: boolean;
     autoDownload: boolean;
     profileId: string;
+    // SubtitleProfileID picks the subtitle language profile; empty follows the default and NoSubtitles turns subtitles off.
+    subtitleProfileId: string;
     rootId: string;
     tags: string[] | null;
     collection: string;
@@ -1512,9 +1522,10 @@ export type MoviesTestResult = {
 };
 
 // From movies/types.go
-// UpdateInput takes a whole movie; an omitted autoDownload keeps the saved choice for clients that predate it.
-export type MoviesUpdateInput = Omit<MoviesMovie, "autoDownload"> & {
+// UpdateInput takes a whole movie; an omitted autoDownload or subtitleProfileId keeps the saved choice for clients that predate it.
+export type MoviesUpdateInput = Omit<MoviesMovie, "autoDownload" | "subtitleProfileId"> & {
     autoDownload?: boolean | null;
+    subtitleProfileId?: string | null;
 };
 
 // From movies/types.go
@@ -2275,15 +2286,6 @@ export type SubtitlesAIConfig = {
 };
 
 // From subtitles/types.go
-// Assignment binds a language profile and monitoring flag to one video.
-export type SubtitlesAssignment = {
-    kind: string;
-    videoId: string;
-    profileId: string;
-    monitored: boolean;
-};
-
-// From subtitles/types.go
 // Config is the persisted subtitle service configuration.
 export type SubtitlesConfig = {
     enabled: boolean;
@@ -2367,7 +2369,9 @@ export type SubtitlesLibraryItem = {
     sidecars: SubtitlesSidecar[] | null;
     wanted: SubtitlesWanted[] | null;
     outputs: SubtitlesOutput[] | null;
+    // Profile is the language profile in effect, or none when the title turned subtitles off.
     profileId: string;
+    // Monitored is derived from the title selection for older clients.
     monitored: boolean;
     missing: number;
 };
@@ -2571,6 +2575,7 @@ export type SubtitlesVideo = {
     kind: string;
     id: string;
     title: string;
+    seriesId?: string;
     seriesTitle?: string;
     year: number;
     imdbId: string;
@@ -2590,7 +2595,9 @@ export type SubtitlesVideoDetail = {
     wanted: SubtitlesWanted[] | null;
     outputs: SubtitlesOutput[] | null;
     history: SubtitlesHistoryEntry[] | null;
+    // Profile is the language profile in effect, or none when the title turned subtitles off.
     profileId: string;
+    // Monitored is derived from the title selection for older clients.
     monitored: boolean;
 };
 
@@ -2902,6 +2909,7 @@ export type TvAddInput = {
     // AutoDownload omitted downloads automatically, as series always did before the choice existed.
     autoDownload?: boolean | null;
     profileId?: string;
+    subtitleProfileId?: string;
     rootId?: string;
     tags?: string[] | null;
 };
@@ -3021,6 +3029,8 @@ export type TvSeries = {
     // AutoDownload lets automation search and grab monitored episodes; reads always set it, and an omitted value keeps the saved choice.
     autoDownload: boolean | null;
     profileId: string;
+    // SubtitleProfileID picks the subtitle languages of every episode, later imports included: empty follows the default and movies.NoSubtitles turns subtitles off. Reads always set it; an omitted value keeps the saved choice.
+    subtitleProfileId: string | null;
     rootId: string;
     tags: string[] | null;
     addedAt: string;

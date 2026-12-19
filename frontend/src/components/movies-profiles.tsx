@@ -13,6 +13,7 @@ import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { pluralize, strings } from '@/components/movies-model'
+import { SubtitleLanguages } from '@/components/subtitle-languages'
 import { errorMessage } from '@/lib/api'
 import { moviesApi, type MovieProfile, type QualityRule } from '@/lib/movies-api'
 
@@ -308,6 +309,8 @@ export function QualityProfilesTab({ profiles, canWrite, onChanged }: { profiles
           <p className="text-[13px] text-muted-foreground">Your role can view profiles but not change them.</p>
         )}
       </form>
+
+      <SubtitleLanguages className="mt-4 lg:col-span-2" />
     </div>
   )
 }

@@ -238,32 +238,6 @@ func (s *Service) Register(mux *http.ServeMux) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		http.ServeContent(w, r, name, info.ModTime(), file)
 	})
-	mux.HandleFunc("POST /api/v1/subtitles/{kind}/{id}/assignment", func(w http.ResponseWriter, r *http.Request) {
-		kind, id, ok := videoPath(w, r)
-		if !ok {
-			return
-		}
-		var input struct {
-			ProfileID string `json:"profileId"`
-			Monitored bool   `json:"monitored"`
-		}
-		if !decodeSubtitleBody(w, r, &input, true, "assignment") {
-			return
-		}
-		assignment, err := s.SetAssignment(r.Context(), kind, id, input.ProfileID, input.Monitored)
-		respondSubtitle(w, http.StatusOK, assignment, err)
-	})
-	mux.HandleFunc("DELETE /api/v1/subtitles/{kind}/{id}/assignment", func(w http.ResponseWriter, r *http.Request) {
-		kind, id, ok := videoPath(w, r)
-		if !ok {
-			return
-		}
-		if err := s.ResetAssignment(r.Context(), kind, id); err != nil {
-			respondSubtitle(w, 0, nil, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
 	mux.HandleFunc("GET /api/v1/subtitles/outputs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		output, err := s.Output(r.Context(), r.PathValue("id"))
 		respondSubtitle(w, http.StatusOK, output, err)
@@ -321,10 +295,12 @@ func libraryFilter(w http.ResponseWriter, r *http.Request) (LibraryFilter, bool)
 		return filter, false
 	}
 	switch status := strings.ToLower(strings.TrimSpace(query.Get("status"))); status {
-	case "", "missing", "satisfied", "unmonitored":
+	case "unmonitored":
+		filter.Status = "off"
+	case "", "missing", "satisfied", "off":
 		filter.Status = status
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Status must be missing, satisfied, or unmonitored"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Status must be missing, satisfied, or off"})
 		return filter, false
 	}
 	filter.Missing = query.Get("missing") == "1" || query.Get("missing") == "true"

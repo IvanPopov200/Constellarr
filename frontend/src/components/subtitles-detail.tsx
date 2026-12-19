@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DownloadIcon, LanguagesIcon, TimerIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/checkbox'
 import { DialogClose, DialogDescription, DialogShell, DialogTitle } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
 import { ErrorNote, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
-import { Select } from '@/components/ui/select'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { HistoryRow, Thumb, activeJob, advancedTimingDetail, sourceLabel, variantText } from '@/components/subtitles-ui'
@@ -14,9 +12,11 @@ import { OutputList } from '@/components/subtitles-review'
 import { ExtractPanel, FindPanel, TimingPanel, TranslatePanel, type Task, type ToolContext } from '@/components/subtitles-tools'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
+import { itemLink } from '@/lib/navigation'
 import {
   absoluteTime,
   relativeTime,
+  subtitleProfileName,
   subtitlesApi,
   type SubtitleDetail,
   type SubtitleJob,
@@ -231,7 +231,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
       )}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
         <div {...tabPanelProps('subtitle-task', 'overview', task === 'overview')}>
-          <Overview ctx={ctx} profiles={profiles} open={open} onChanged={onChanged} reload={reload} />
+          <Overview ctx={ctx} profiles={profiles} open={open} />
         </div>
         {canWrite && (
           <>
@@ -274,49 +274,13 @@ function NoFiles({ open }: { open: (task: Task) => void }) {
   )
 }
 
-function Overview({
-  ctx,
-  profiles,
-  open,
-  onChanged,
-  reload,
-}: {
-  ctx: ToolContext
-  profiles: SubtitleProfile[]
-  open: (task: Task, path?: string) => void
-  onChanged: () => void
-  reload: () => Promise<SubtitleDetail | null>
-}) {
+function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: SubtitleProfile[]; open: (task: Task, path?: string) => void }) {
   const { detail, canWrite } = ctx
-  const [assignment, setAssignment] = useState({ profileId: detail.profileId, monitored: detail.monitored })
-  const [saving, setSaving] = useState(false)
+  const owner = detail.video.kind === 'episode' ? itemLink('tv-shows', detail.video.seriesId ?? '') : itemLink('movies', detail.video.id)
   const missing = detail.wanted.filter((row) => row.status === 'wanted')
   const notNeeded = detail.wanted.filter((row) => row.status === 'cutoff')
   // Icon actions keep their labels on phones, where there is no hover tooltip.
   const fileAction = 'pointer-coarse:h-11 sm:w-8 sm:px-0'
-
-  // Profile and monitoring apply as soon as they change; a failure puts the previous choice back.
-  const assign = async (next: typeof assignment) => {
-    const previous = assignment
-    setAssignment(next)
-    setSaving(true)
-    try {
-      await subtitlesApi.setAssignment(ctx.kind, ctx.id, next.profileId, next.monitored)
-      toast(
-        next.monitored !== previous.monitored
-          ? next.monitored ? 'Automatic search is on for this video.' : 'Automatic search is off for this video.'
-          : `Now using ${profiles.find((profile) => profile.id === next.profileId)?.name ?? 'the selected profile'}.`,
-        { tone: 'success' },
-      )
-      await reload()
-      onChanged()
-    } catch (cause) {
-      setAssignment(previous)
-      toast(errorMessage(cause), { tone: 'error' })
-    } finally {
-      setSaving(false)
-    }
-  }
 
   return (
     <div className="space-y-8">
@@ -388,32 +352,13 @@ function Overview({
         )}
       </section>
 
-      <section className="space-y-3">
-        <SectionHeader title="Language profile" />
-        <div className="grid gap-4 sm:grid-cols-2 sm:items-center">
-          {profiles.length > 0 && (
-            <Select
-              aria-label="Language profile"
-              className="w-full"
-              value={assignment.profileId}
-              disabled={!canWrite || saving}
-              onChange={(event) => void assign({ ...assignment, profileId: event.target.value })}
-            >
-              {!profiles.some((profile) => profile.id === assignment.profileId) && <option value={assignment.profileId}>Default profile</option>}
-              {profiles.map((profile) => (
-                <option key={profile.id} value={profile.id}>
-                  {profile.name}
-                </option>
-              ))}
-            </Select>
-          )}
-          <Switch
-            label="Search automatically"
-            checked={assignment.monitored}
-            disabled={!canWrite || saving}
-            onChange={(monitored) => void assign({ ...assignment, monitored })}
-          />
-        </div>
+      <section className="space-y-1">
+        <SectionHeader title="Subtitle languages" />
+        <p className="text-[13px] text-muted-foreground">
+          {subtitleProfileName(detail.profileId, profiles)}, chosen in the{' '}
+          {detail.video.kind === 'episode' ? (detail.video.seriesId ? <a href={owner} className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">series settings</a> : 'series settings') : <a href={owner} className="text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">movie settings</a>}
+          .
+        </p>
       </section>
 
       {detail.history.length > 0 && (

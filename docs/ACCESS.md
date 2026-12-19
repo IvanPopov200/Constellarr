@@ -77,7 +77,7 @@ tokens can still call any other route their scopes and roles allow, including
 | `GET/POST/PUT/DELETE /api/v1/roles`, `/roles/{id}`, `GET /api/v1/audit` | `users.manage` |
 | movies, tv, music, calendar, recommendations, posters, library files | `library.read` (GET) / `library.write` (writes, scans, imports, sync, grab, refresh, rename, monitor) |
 | `GET /api/v1/home/jellyfin` | `library.read`; the caller's own Jellyfin rows, see [Phone devices](#phone-devices) |
-| subtitles, subtitle config, subtitle profiles, subtitle jobs and outputs | `subtitles.read` (GET, streams, downloads) / `subtitles.write` (search, extract, sync, translate, apply, assignments, cancel, config, profiles) |
+| subtitles, subtitle config, subtitle profiles, subtitle jobs and outputs | `subtitles.read` (GET, streams, downloads) / `subtitles.write` (search, extract, sync, translate, apply, cancel, config, profiles) |
 | downloads, releases, torrents, torrent files | `downloads.read` (GET, search, health) / `downloads.write` (create, retry, pause, resume, recheck, limits, delete) |
 | `GET /api/v1/requests`, `/requests/discover`, `/requests/{id}` | `requests.read` |
 | `POST /api/v1/requests`, `/requests/{id}/cancel`, `/requests/{id}/comments`, `POST /api/v1/recommendations/{id}/accept` | `requests.write` |

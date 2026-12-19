@@ -35,6 +35,7 @@ import {
   type MovieState,
 } from '@/components/movies-model'
 import { FilterChip, MovieDialog, Thumb } from '@/components/movies-shared'
+import { noSubtitles, useSubtitleProfiles } from '@/lib/subtitles-api'
 import { errorMessage } from '@/lib/api'
 import { formatBytes } from '@/lib/format'
 import type { BulkEditInput, Movie, MovieProfile, RootFolder } from '@/lib/movies-api'
@@ -117,7 +118,7 @@ const subscribeHover = (onChange: () => void) => {
   return () => media.removeEventListener('change', onChange)
 }
 
-const emptyBulk = { monitored: 'keep', autoDownload: 'keep', profileId: 'keep', rootId: 'keep', tags: '', clearTags: false, collection: '', clearCollection: false }
+const emptyBulk = { monitored: 'keep', autoDownload: 'keep', profileId: 'keep', subtitleProfileId: 'keep', rootId: 'keep', tags: '', clearTags: false, collection: '', clearCollection: false }
 
 export function LibraryView({
   movies,
@@ -514,6 +515,7 @@ function BulkEditDialog({
   onApply: (changes: Omit<BulkEditInput, 'ids'>) => Promise<void>
 }) {
   const [bulk, setBulk] = useState(emptyBulk)
+  const subtitleProfiles = useSubtitleProfiles(canReadSettings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -521,6 +523,7 @@ function BulkEditDialog({
   if (bulk.monitored !== 'keep') changes.monitored = bulk.monitored === 'monitored'
   if (bulk.autoDownload !== 'keep') changes.autoDownload = bulk.autoDownload === 'on'
   if (bulk.profileId !== 'keep') changes.profileId = bulk.profileId
+  if (bulk.subtitleProfileId !== 'keep') changes.subtitleProfileId = bulk.subtitleProfileId
   if (bulk.rootId !== 'keep') changes.rootId = bulk.rootId
   if (bulk.clearTags) changes.tags = []
   else if (bulk.tags.trim()) changes.tags = splitList(bulk.tags)
@@ -583,6 +586,14 @@ function BulkEditDialog({
               <Select id="bulk-profile" className="w-full" value={bulk.profileId} onChange={(event) => setBulk({ ...bulk, profileId: event.target.value })}>
                 <option value="keep">Keep as is</option>
                 {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Subtitles" htmlFor="bulk-subtitles">
+              <Select id="bulk-subtitles" className="w-full" value={bulk.subtitleProfileId} onChange={(event) => setBulk({ ...bulk, subtitleProfileId: event.target.value })}>
+                <option value="keep">Keep as is</option>
+                <option value="">Default languages</option>
+                {subtitleProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                <option value={noSubtitles}>No subtitles</option>
               </Select>
             </Field>
             <Field label="Root folder" htmlFor="bulk-root">

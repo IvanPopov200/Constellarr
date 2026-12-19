@@ -55,19 +55,7 @@ func (s *Service) wantedPreferences(ctx context.Context, cfg Config, video Video
 	if err != nil {
 		return nil, err
 	}
-	assignments, err := s.store.Assignments(ctx)
-	if err != nil {
-		return nil, err
-	}
-	profileID := assignments[videoKey(video.Kind, video.ID)].ProfileID
-	if profileID == "" {
-		profileID = cfg.DefaultProfileID
-	}
-	profile, ok := findProfile(profiles, profileID)
-	if !ok && len(profiles) > 0 {
-		profile = profiles[0]
-	}
-	return profileVariants(profile), nil
+	return profileVariants(titleProfile(profiles, cfg, video.profileID)), nil
 }
 
 // Search finds provider candidates for the requested variants, or for the video's wanted languages.

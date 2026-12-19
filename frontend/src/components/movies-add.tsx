@@ -12,6 +12,8 @@ import { Rating } from '@/components/ui/media'
 import { toast } from '@/components/ui/toast'
 import { imdbPattern, readStored, splitList, strings, writeStored } from '@/components/movies-model'
 import { MovieDialog, PosterThumb, ProfileSelect, RootSelect } from '@/components/movies-shared'
+import { SubtitleProfileSelect } from '@/components/subtitle-languages'
+import { noSubtitles, useSubtitleProfiles } from '@/lib/subtitles-api'
 import { errorMessage } from '@/lib/api'
 import { moviesApi, type AddMovieInput, type Movie, type MovieProfile, type RootFolder, type Title } from '@/lib/movies-api'
 
@@ -81,7 +83,10 @@ export function AddMovieDialog({
   const [adding, setAdding] = useState('')
   const [addError, setAddError] = useState<{ key: string; message: string } | null>(null)
   const [addedKeys, setAddedKeys] = useState<Set<string>>(new Set())
-  const [options, setOptions] = useState(() => readStored(optionsKey, { monitored: true, autoDownload: false, profileId: '', rootId: '' }))
+  const [options, setOptions] = useState(() => readStored(optionsKey, { monitored: true, autoDownload: false, profileId: '', subtitleProfileId: '', rootId: '' }))
+  const subtitleProfiles = useSubtitleProfiles(canReadSettings)
+  // A remembered profile deleted since falls back to the default instead of failing the add.
+  const subtitleProfileId = options.subtitleProfileId === noSubtitles || subtitleProfiles.some((profile) => profile.id === options.subtitleProfileId) ? options.subtitleProfileId : ''
   const [extra, setExtra] = useState({ tags: '', collection: '' })
   const [moreOpen, setMoreOpen] = useState(false)
   const [fields, setFields] = useState<ManualFields>(() => Object.fromEntries(manualKeys.map((key) => [key, ''])) as ManualFields)
@@ -121,11 +126,11 @@ export function AddMovieDialog({
     }
   }
 
-  const add = async (key: string, input: Omit<AddMovieInput, 'monitored' | 'autoDownload' | 'profileId' | 'rootId'>) => {
+  const add = async (key: string, input: Omit<AddMovieInput, 'monitored' | 'autoDownload' | 'profileId' | 'subtitleProfileId' | 'rootId'>) => {
     setAdding(key)
     setAddError(null)
     try {
-      const movie = await onAdded({ ...input, monitored: options.monitored, autoDownload: options.monitored && options.autoDownload, profileId: options.profileId, rootId: options.rootId, tags: splitList(extra.tags), collection: extra.collection.trim() })
+      const movie = await onAdded({ ...input, monitored: options.monitored, autoDownload: options.monitored && options.autoDownload, profileId: options.profileId, subtitleProfileId, rootId: options.rootId, tags: splitList(extra.tags), collection: extra.collection.trim() })
       setAddedKeys((previous) => new Set(previous).add(key))
       toast(`Added ${movie.metadata.title || 'movie'}`, { tone: 'success', action: { label: 'Open', run: () => (onClose(), onOpenMovie(movie.id)) } })
       return true
@@ -154,7 +159,7 @@ export function AddMovieDialog({
     } else if (value.length >= 2) timer.current = window.setTimeout(() => void search(value), 400)
   }
 
-  const row = (key: string, title: string, subtitle: React.ReactNode, poster: string | undefined, input: Omit<AddMovieInput, 'monitored' | 'autoDownload' | 'profileId' | 'rootId'>, match?: Movie, plot?: string) => (
+  const row = (key: string, title: string, subtitle: React.ReactNode, poster: string | undefined, input: Omit<AddMovieInput, 'monitored' | 'autoDownload' | 'profileId' | 'subtitleProfileId' | 'rootId'>, match?: Movie, plot?: string) => (
     <li key={key} className="flex items-center gap-3 py-2.5">
       <PosterThumb src={poster} title={title} className="w-11" />
       <div className="min-w-0 flex-1">
@@ -197,6 +202,7 @@ export function AddMovieDialog({
         />
         <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
           {canReadSettings && <ProfileSelect aria-label="Quality profile" value={options.profileId} profiles={profiles} onChange={(profileId) => setOption({ profileId })} className="min-w-0 flex-1 basis-36" />}
+          {canReadSettings && <SubtitleProfileSelect aria-label="Subtitles" value={subtitleProfileId} profiles={subtitleProfiles} onChange={(value) => setOption({ subtitleProfileId: value })} className="min-w-0 flex-1 basis-36" />}
           {canReadSettings && <RootSelect aria-label="Root folder" value={options.rootId} roots={roots} onChange={(rootId) => setOption({ rootId })} className="min-w-0 flex-1 basis-36" />}
           <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:shrink-0">
             <Switch id="add-monitored" label="Monitor" checked={options.monitored} onChange={(monitored) => setOption({ monitored })} className="items-center sm:pl-1" />

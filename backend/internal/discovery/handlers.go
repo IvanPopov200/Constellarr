@@ -157,7 +157,7 @@ func (s *Service) handleRequestApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Choosing how the title is added and searched is library work; a plain approval keeps the stored choices.
-	if (input.Search != "" || input.ProfileID != "" || input.RootID != "" || input.Monitored != nil || input.MonitorMode != "") && !s.permits(r, PermissionLibraryWrite) {
+	if (input.Search != "" || input.ProfileID != "" || input.SubtitleProfileID != "" || input.RootID != "" || input.Monitored != nil || input.MonitorMode != "") && !s.permits(r, PermissionLibraryWrite) {
 		s.respond(w, 0, nil, missingPermission{PermissionLibraryWrite, "choosing add and search options needs the library.write permission"})
 		return
 	}

@@ -122,6 +122,9 @@ func (s *Service) approvalState(input ApproveInput, previous *ApprovalState) (Ap
 	if value := strings.TrimSpace(input.RootID); value != "" {
 		state.RootID = value
 	}
+	if value := strings.TrimSpace(input.SubtitleProfileID); value != "" {
+		state.SubtitleProfileID = value
+	}
 	if value := strings.ToLower(strings.TrimSpace(input.MonitorMode)); value != "" {
 		if !validMonitorMode(value) {
 			return ApprovalState{}, fmt.Errorf("%w: monitor mode must be all, future, missing, existing, first, latest, or none", ErrInvalid)
@@ -157,9 +160,19 @@ func (s *Service) validateEdits(ctx context.Context, mediaType string, state App
 		if state.MonitorMode != "" && mediaType != MediaTV {
 			return fmt.Errorf("%w: a monitor mode applies to TV requests only", ErrInvalid)
 		}
+		shared := s.tv.Shared
+		if mediaType == MediaMovie {
+			shared = s.movies.Store
+		}
+		if _, err := shared.SubtitleProfile(ctx, state.SubtitleProfileID); err != nil {
+			if errors.Is(err, movies.ErrInvalid) {
+				return fmt.Errorf("%w: subtitle profile does not exist", ErrInvalid)
+			}
+			return err
+		}
 	case MediaMusic:
-		if state.ProfileID != "" || state.RootID != "" || state.MonitorMode != "" {
-			return fmt.Errorf("%w: music requests cannot set a quality profile, root folder, or monitor mode", ErrInvalid)
+		if state.ProfileID != "" || state.SubtitleProfileID != "" || state.RootID != "" || state.MonitorMode != "" {
+			return fmt.Errorf("%w: music requests cannot set a quality profile, subtitles, root folder, or monitor mode", ErrInvalid)
 		}
 	}
 	return nil
@@ -302,10 +315,11 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 				IMDbID: request.ProviderID, Title: request.Title, Year: request.Year,
 				Type: MediaMovie, Poster: request.Poster,
 			},
-			Monitored:    state.Monitored,
-			AutoDownload: &automatic,
-			ProfileID:    state.ProfileID,
-			RootID:       state.RootID,
+			Monitored:         state.Monitored,
+			AutoDownload:      &automatic,
+			ProfileID:         state.ProfileID,
+			RootID:            state.RootID,
+			SubtitleProfileID: state.SubtitleProfileID,
 		})
 		if err != nil {
 			return "", err
@@ -318,7 +332,7 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		if _, err := s.movies.Update(ctx, movie.ID, movies.UpdateInput{Movie: movies.Movie{
 			Monitored: movie.Monitored || state.Monitored, ProfileID: state.ProfileID, RootID: state.RootID,
 			Tags: movie.Tags, Collection: movie.Collection,
-		}, AutoDownload: enabled(automatic)}); err != nil {
+		}, AutoDownload: enabled(automatic), SubtitleProfileID: chosen(state.SubtitleProfileID)}); err != nil {
 			return "", err
 		}
 		return movie.ID, nil
@@ -333,7 +347,7 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 				Type: "series", Poster: request.Poster,
 			},
 			Monitored: state.Monitored && !seasons, MonitorMode: mode, AutoDownload: &automatic,
-			ProfileID: state.ProfileID, RootID: state.RootID,
+			ProfileID: state.ProfileID, SubtitleProfileID: state.SubtitleProfileID, RootID: state.RootID,
 		}
 		if seasons {
 			input.MonitorMode = "none"
@@ -345,7 +359,7 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		if state.Direct {
 			return series.ID, nil
 		}
-		edit := tv.Series{Monitored: series.Monitored || input.Monitored, ProfileID: state.ProfileID, RootID: state.RootID, Tags: series.Tags}
+		edit := tv.Series{Monitored: series.Monitored || input.Monitored, ProfileID: state.ProfileID, SubtitleProfileID: chosen(state.SubtitleProfileID), RootID: state.RootID, Tags: series.Tags}
 		// Approving seasons of a series that already monitors others keeps its automatic-download setting; the seasons follow the approval.
 		if state.Monitored && (!seasons || !series.Monitored) {
 			edit.AutoDownload = enabled(automatic)
@@ -384,6 +398,14 @@ func (s *Service) addToLibrary(ctx context.Context, request Request, state Appro
 		return request.ProviderID, nil
 	}
 	return "", fmt.Errorf("%w: unknown media type", ErrInvalid)
+}
+
+// chosen leaves a title's subtitle selection alone unless the approver picked one.
+func chosen(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 // enabled turns a true choice into a setting and leaves a false one unset, so the saved value stays.

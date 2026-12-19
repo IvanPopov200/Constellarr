@@ -16,6 +16,7 @@ import { HistoryRow, JobLine, Thumb, VideoRow, activeJob, jobKindLabel, language
 import { errorMessage } from '@/lib/api'
 import { discoveryApi } from '@/lib/discovery-api'
 import {
+  noSubtitles,
   relativeTime,
   subtitlesApi,
   type SubtitleConfig,
@@ -27,20 +28,21 @@ import {
 } from '@/lib/subtitles-api'
 
 type Tab = 'library' | 'missing' | 'activity' | 'settings'
-type Status = '' | 'missing' | 'review' | 'complete' | 'unmonitored'
+type Status = '' | 'missing' | 'review' | 'complete' | 'off'
 type Target = { kind: string; id: string; mode: 'detail' | 'search' }
 
 const libraryLimit = 1000
 const historyPage = 50
 
-const isMissing = (item: SubtitleLibraryItem) => item.monitored && item.missing > 0
+const isMissing = (item: SubtitleLibraryItem) => item.missing > 0
+const isOff = (item: SubtitleLibraryItem) => item.profileId === noSubtitles
 
 const statusMatches: Record<Status, (item: SubtitleLibraryItem) => boolean> = {
   '': () => true,
   missing: isMissing,
   review: (item) => item.outputs.length > 0,
-  complete: (item) => item.monitored && item.missing === 0 && item.sidecars.length > 0,
-  unmonitored: (item) => !item.monitored,
+  complete: (item) => item.missing === 0 && item.sidecars.length > 0,
+  off: isOff,
 }
 
 // One status word per row: live work and results to review carry the signal; missing stays quiet because the Missing tab collects it.
@@ -50,7 +52,7 @@ function statusFor(items: SubtitleLibraryItem[], job?: SubtitleJob): ReactNode {
   if (job) return <StatusDot tone="primary" pulse className="justify-end text-[13px] font-normal">{jobKindLabel(job.kind)}</StatusDot>
   if (review > 0) return <span className="text-signal">{review} to review</span>
   if (missing > 0) return <span className="text-muted-foreground">{items.length > 1 ? `${missing} missing` : 'Missing'}</span>
-  if (items.every((item) => !item.monitored)) return <span className="text-faint-foreground">Unmonitored</span>
+  if (items.every(isOff)) return <span className="text-faint-foreground">Subtitles off</span>
   return null
 }
 
@@ -227,7 +229,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
 
   const setupNote =
     (tab === 'library' || tab === 'missing') && settings ? (
-      settings.profiles.length === 0 ? 'Add a language profile so Constellarr knows which languages to look for.' : providerReady === false ? 'Connect a subtitle provider to search and download subtitles.' : ''
+      settings.profiles.length === 0 ? 'Add subtitle languages under Profiles in Movies or TV so Constellarr knows what to look for.' : providerReady === false ? 'Connect a subtitle provider to search and download subtitles.' : ''
     ) : ''
 
   const titleButton = (job: SubtitleJob) => {
@@ -299,7 +301,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
                 <option value="missing">Missing</option>
                 <option value="review">Waiting for review</option>
                 <option value="complete">Has subtitles</option>
-                <option value="unmonitored">Unmonitored</option>
+                <option value="off">Subtitles off</option>
               </Select>
               {pendingReview > 0 && status !== 'review' && (
                 <Button variant="ghost" size="sm" className="ml-auto text-signal hover:text-signal pointer-coarse:h-11" onClick={() => setStatus('review')}>
@@ -383,7 +385,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
           (items === null ? (
             <SkeletonRows rows={6} label="Loading missing subtitles" />
           ) : missing.length === 0 ? (
-            <EmptyState compact title="Nothing is missing." description="Every monitored video has the languages its profile asks for." />
+            <EmptyState compact title="Nothing is missing." description="Every video has the languages its movie or series asks for." />
           ) : (
             <List>
               {missingGroups.map((group) => {
@@ -466,7 +468,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
           </div>
         )}
 
-        {tab === 'settings' && canSettingsRead && <SubtitleSettings profiles={settings?.profiles ?? []} onChanged={() => void load()} />}
+        {tab === 'settings' && canSettingsRead && <SubtitleSettings onChanged={() => void load()} />}
       </div>
 
       <SubtitleDetailDialog

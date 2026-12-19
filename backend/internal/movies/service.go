@@ -438,6 +438,10 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 	if err != nil {
 		return Movie{}, err
 	}
+	subtitleProfileID, err := s.Store.SubtitleProfile(ctx, input.SubtitleProfileID)
+	if err != nil {
+		return Movie{}, err
+	}
 	imdbID := strings.ToLower(strings.TrimSpace(input.IMDbID))
 	if imdbID == "" {
 		imdbID = strings.ToLower(strings.TrimSpace(input.Metadata.IMDbID))
@@ -455,15 +459,16 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Movie, error) {
 		}
 	}
 	movie := Movie{
-		ID:           rand.Text(),
-		Metadata:     input.Metadata,
-		Monitored:    input.Monitored,
-		AutoDownload: input.Monitored,
-		ProfileID:    profile.ID,
-		RootID:       root.ID,
-		Tags:         normalizeList(input.Tags),
-		Collection:   strings.TrimSpace(input.Collection),
-		Files:        []File{},
+		ID:                rand.Text(),
+		Metadata:          input.Metadata,
+		Monitored:         input.Monitored,
+		AutoDownload:      input.Monitored,
+		ProfileID:         profile.ID,
+		RootID:            root.ID,
+		Tags:              normalizeList(input.Tags),
+		SubtitleProfileID: subtitleProfileID,
+		Collection:        strings.TrimSpace(input.Collection),
+		Files:             []File{},
 	}
 	if input.AutoDownload != nil {
 		movie.AutoDownload = *input.AutoDownload
@@ -548,9 +553,24 @@ func (s *Service) Update(ctx context.Context, id string, input UpdateInput) (Mov
 		}
 		fields["rootId"] = rootID
 	}
+	subtitlesChanged := false
+	if input.SubtitleProfileID != nil {
+		subtitleProfileID, err := s.Store.SubtitleProfile(ctx, *input.SubtitleProfileID)
+		if err != nil {
+			return Movie{}, err
+		}
+		current, err := s.Store.Get(ctx, id)
+		if err != nil {
+			return Movie{}, err
+		}
+		fields["subtitleProfileId"], subtitlesChanged = subtitleProfileID, subtitleProfileID != current.SubtitleProfileID
+	}
 	saved, err := s.Store.Patch(ctx, id, fields)
 	if err != nil {
 		return Movie{}, err
+	}
+	if subtitlesChanged && s.observer != nil {
+		s.observer.SubtitleProfileChanged(ctx, "movie", []string{saved.ID})
 	}
 	return s.decorated(ctx, saved)
 }
@@ -634,6 +654,12 @@ func (s *Service) Bulk(ctx context.Context, input BulkInput) ([]Movie, error) {
 			return nil, fmt.Errorf("%w: root folder does not exist", ErrInvalid)
 		}
 	}
+	subtitleProfileID := ""
+	if input.SubtitleProfileID != nil {
+		if subtitleProfileID, err = s.Store.SubtitleProfile(ctx, *input.SubtitleProfileID); err != nil {
+			return nil, err
+		}
+	}
 	// Validate every ID before writing so a missing movie cannot leave a partial batch behind.
 	for _, id := range ids {
 		if _, err := s.Store.Get(ctx, id); err != nil {
@@ -652,6 +678,9 @@ func (s *Service) Bulk(ctx context.Context, input BulkInput) ([]Movie, error) {
 	}
 	if input.RootID != nil {
 		fields["rootId"] = rootID
+	}
+	if input.SubtitleProfileID != nil {
+		fields["subtitleProfileId"] = subtitleProfileID
 	}
 	if input.Tags != nil {
 		fields["tags"] = normalizeList(*input.Tags)
@@ -674,6 +703,9 @@ func (s *Service) Bulk(ctx context.Context, input BulkInput) ([]Movie, error) {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errors.New("movies: bulk update failed")
+	}
+	if input.SubtitleProfileID != nil && s.observer != nil {
+		s.observer.SubtitleProfileChanged(ctx, "movie", ids)
 	}
 	return s.decorate(ctx, movies)
 }

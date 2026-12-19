@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { PlusIcon, SearchIcon } from 'lucide-react'
 import { readStored, writeStored } from '@/components/movies-model'
 import { ProfileSelect, RootSelect } from '@/components/movies-shared'
+import { SubtitleProfileSelect } from '@/components/subtitle-languages'
+import { noSubtitles, subtitleProfileName } from '@/lib/subtitles-api'
 import { libraryHref } from '@/components/requests-media'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
@@ -24,20 +26,22 @@ const monitorChoices = {
   ],
 }
 
-type Stored = { monitor: string; profileId: string; rootId: string }
+type Stored = { monitor: string; profileId: string; subtitleProfileId: string; rootId: string }
 
-// The monitor, profile, and folder an adder last chose for a kind of title, shared by Explore and the Requests page.
+// The monitor, profiles, and folder an adder last chose for a kind of title, shared by Explore and the Requests page.
 // options is what Add sends; summary shows the choices with a Change link that opens editor, which the caller renders once.
 // Callers that cannot add pass enabled false, so the add options are not fetched.
 export function useAddChoices(kind: AddKind, enabled = true) {
   const storageKey = `constellarr.explore.add.${kind}`
-  const [stored, setStored] = useState<Stored>(() => readStored(storageKey, { monitor: monitorChoices[kind][0].value, profileId: '', rootId: '' }))
+  const [stored, setStored] = useState<Stored>(() => readStored(storageKey, { monitor: monitorChoices[kind][0].value, profileId: '', subtitleProfileId: '', rootId: '' }))
   const [choosing, setChoosing] = useState(false)
   const settings = useLive(`add-options-${enabled}`, (signal) => (enabled ? discoveryApi.addOptions(signal).catch(() => null) : Promise.resolve(null)))
   const profiles = settings.data?.profiles ?? []
   const roots = (kind === 'movie' ? settings.data?.movieRoots : settings.data?.tvRoots) ?? []
   // Stale choices from another session fall back to the server defaults instead of failing the add.
   const profileId = profiles.some((profile) => profile.id === stored.profileId) ? stored.profileId : ''
+  const subtitleProfiles = settings.data?.subtitleProfiles ?? []
+  const subtitleProfileId = stored.subtitleProfileId === noSubtitles || subtitleProfiles.some((profile) => profile.id === stored.subtitleProfileId) ? stored.subtitleProfileId : ''
   const rootId = roots.some((root) => root.id === stored.rootId) ? stored.rootId : ''
   const choice = monitorChoices[kind].find((item) => item.value === stored.monitor) ?? monitorChoices[kind][0]
   const monitored = choice.value !== 'off' && choice.value !== 'none'
@@ -51,7 +55,12 @@ export function useAddChoices(kind: AddKind, enabled = true) {
   const summaryAs = (scope: string) => (
     <>
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        {[scope, profiles.find((profile) => profile.id === profileId)?.name ?? 'Default profile', roots.find((root) => root.id === rootId)?.path ?? 'Default folder'].join(' · ')}
+        {[
+          scope,
+          profiles.find((profile) => profile.id === profileId)?.name ?? 'Default profile',
+          subtitleProfileId && subtitleProfileName(subtitleProfileId, subtitleProfiles),
+          roots.find((root) => root.id === rootId)?.path ?? 'Default folder',
+        ].filter(Boolean).join(' · ')}
       </span>
       <Button variant="link" size="xs" className="h-auto px-0 text-foreground" onClick={() => setChoosing(true)}>
         Change<span className="sr-only"> {kind === 'movie' ? 'movie' : 'series'} add options</span>
@@ -78,6 +87,9 @@ export function useAddChoices(kind: AddKind, enabled = true) {
             <Field label="Quality profile" htmlFor={`${id}-profile`}>
               <ProfileSelect id={`${id}-profile`} value={profileId} profiles={profiles} onChange={(value) => change({ profileId: value })} />
             </Field>
+            <Field label="Subtitles" htmlFor={`${id}-subtitles`}>
+              <SubtitleProfileSelect id={`${id}-subtitles`} value={subtitleProfileId} profiles={subtitleProfiles} onChange={(value) => change({ subtitleProfileId: value })} />
+            </Field>
             <Field label="Root folder" htmlFor={`${id}-root`}>
               <RootSelect id={`${id}-root`} value={rootId} roots={roots} onChange={(value) => change({ rootId: value })} />
             </Field>
@@ -90,7 +102,7 @@ export function useAddChoices(kind: AddKind, enabled = true) {
   return {
     choice: choice.value,
     monitored,
-    options: { monitored, monitorMode: kind === 'tv' ? choice.value : undefined, profileId, rootId },
+    options: { monitored, monitorMode: kind === 'tv' ? choice.value : undefined, profileId, subtitleProfileId, rootId },
     summary: summaryAs(choice.label),
     summaryAs,
     editor,

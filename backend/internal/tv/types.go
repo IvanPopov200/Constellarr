@@ -40,6 +40,8 @@ type Series struct {
 	// AutoDownload lets automation search and grab monitored episodes; reads always set it, and an omitted value keeps the saved choice.
 	AutoDownload  *bool      `json:"autoDownload"`
 	ProfileID     string     `json:"profileId"`
+	// SubtitleProfileID picks the subtitle languages of every episode, later imports included: empty follows the default and movies.NoSubtitles turns subtitles off. Reads always set it; an omitted value keeps the saved choice.
+	SubtitleProfileID *string `json:"subtitleProfileId"`
 	RootID        string     `json:"rootId"`
 	Tags          []string   `json:"tags"`
 	AddedAt       time.Time  `json:"addedAt"`
@@ -89,10 +91,11 @@ type AddInput struct {
 	Monitored   bool           `json:"monitored"`
 	MonitorMode string         `json:"monitorMode"`
 	// AutoDownload omitted downloads automatically, as series always did before the choice existed.
-	AutoDownload *bool    `json:"autoDownload"`
-	ProfileID    string   `json:"profileId"`
-	RootID       string   `json:"rootId"`
-	Tags         []string `json:"tags"`
+	AutoDownload      *bool    `json:"autoDownload"`
+	ProfileID         string   `json:"profileId"`
+	SubtitleProfileID string   `json:"subtitleProfileId"`
+	RootID            string   `json:"rootId"`
+	Tags              []string `json:"tags"`
 }
 
 type BulkInput struct {

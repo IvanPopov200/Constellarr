@@ -18,6 +18,8 @@ import { useDialog } from '@/components/tv-dialog'
 import { readRouteQuery } from '@/lib/navigation'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
+import { SubtitleProfileSelect } from '@/components/subtitle-languages'
+import { subtitleProfileName, useSubtitleProfiles } from '@/lib/subtitles-api'
 import { TitlePage, type TitleTab } from '@/components/title-page'
 import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
@@ -58,7 +60,7 @@ import {
 } from '@/lib/tv-api'
 import { cn } from 'cn'
 
-type Settings = Partial<Pick<Series, 'monitored' | 'monitorMode' | 'monitoredSeasons' | 'autoDownload' | 'profileId' | 'rootId' | 'tags'>>
+type Settings = Partial<Pick<Series, 'monitored' | 'monitorMode' | 'monitoredSeasons' | 'autoDownload' | 'profileId' | 'subtitleProfileId' | 'rootId' | 'tags'>>
 
 function MonitorToggle({ state, label, disabled, onToggle }: { state: boolean | 'mixed'; label: string; disabled: boolean; onToggle: () => void }) {
   return (
@@ -364,6 +366,7 @@ export function SeriesDetail({
   const [historyKey, setHistoryKey] = useState(0)
   const [tab, setTab] = useState<TitleTab>('overview')
   const [removing, setRemoving] = useState(false)
+  const subtitleProfiles = useSubtitleProfiles(canReadSettings)
 
   // Optimistic edits stay on screen until the saved series or reloaded episodes replace them.
   const series = { ...stored, ...pending }
@@ -635,6 +638,15 @@ export function SeriesDetail({
                   </Select>
                 ) : (
                   profiles.find((profile) => profile.id === series.profileId)?.name || 'Default'
+                )}
+              </MetaRow>
+            )}
+            {canReadSettings && (
+              <MetaRow label="Subtitles" className={cn(canWrite && 'items-center')}>
+                {canWrite ? (
+                  <SubtitleProfileSelect aria-label="Subtitles" className="max-w-64" value={series.subtitleProfileId ?? ''} profiles={subtitleProfiles} onChange={(subtitleProfileId) => void save({ subtitleProfileId }, 'Subtitle languages updated', 'subtitle languages')} />
+                ) : (
+                  subtitleProfileName(series.subtitleProfileId, subtitleProfiles)
                 )}
               </MetaRow>
             )}

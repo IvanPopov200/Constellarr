@@ -113,7 +113,7 @@ const variantKey = (item: { code: string; forced: boolean; hi: boolean }) => `${
 export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx: ToolContext; active: boolean; providerReady?: boolean; onOpenSettings?: () => void }) {
   const { detail } = ctx
   const candidates = useMemo(() => {
-    const all = [...detail.wanted.filter((row) => row.status !== 'ignored'), ...detail.sidecars].map((item) => ({ code: item.language, forced: item.forced, hi: item.hi }))
+    const all = [...detail.wanted, ...detail.sidecars].map((item) => ({ code: item.language, forced: item.forced, hi: item.hi }))
     return [...new Map(all.filter((item) => item.code).map((item) => [variantKey(item), item])).values()]
   }, [detail])
   const missing = detail.wanted.filter((row) => row.status === 'wanted').map((row) => variantKey({ code: row.language, forced: row.forced, hi: row.hi }))

@@ -7,7 +7,7 @@ state, jobs, history, and failures so automation works without a browser.
 
 Backend package: `backend/internal/subtitles`
 Schema: `backend/internal/downloads/migrations/`
-Frontend: `frontend/src/lib/subtitles-api.ts`, `frontend/src/components/subtitles-*.tsx`
+Frontend: `frontend/src/lib/subtitles-api.ts`, `frontend/src/components/subtitles-*.tsx`, `frontend/src/components/subtitle-languages.tsx`
 
 ## Integration
 
@@ -27,6 +27,7 @@ subtitlesService.Register(mux)   // routes below /api/v1
 ```
 
 - `New(ctx, pool, opts)` seeds `subtitle_config` and a default `en` language profile.
+  `none` is reserved: `SaveProfile` refuses it as a profile id.
   It must run after the shared migrations are applied (`downloads.New` runs them).
 - `Options.Catalog` overrides the movie/TV adapters and `Options.Translator` injects a
   shared AI provider; `Service.SetTranslator` replaces it at runtime. Without one,
@@ -179,6 +180,37 @@ Budgets (`ai.maxRequests`, `ai.maxTotalTokens`, `ai.maxTokens`, `ai.maxCharacter
 job when exceeded. Finished translations are staged as `subtitle_outputs` and must be applied
 through `POST /api/v1/subtitles/outputs/{id}/apply` (atomic publish with recycle) or discarded.
 
+## Subtitle languages per title
+
+Movies and series store their subtitle selection in `subtitleProfileId`. An empty value follows
+the default profile (`defaultProfileId`, else the first profile). A profile ID selects that
+profile, and `none` turns subtitles off. Episodes always
+use their series' choice, including episodes imported later. The catalog adapter passes the
+choice with each video, so scans, imports and manual searches derive the wanted rows from it.
+
+Changing a title's choice calls `SubtitleProfileChanged` through `movies.LibraryObserver`,
+which recomputes the wanted rows of every affected video with a file at once; `none` clears
+them, and searching such a title needs explicit languages. A profile that a movie or series
+selects cannot be deleted (409).
+
+The web UI edits profiles under **Profiles → Subtitle languages** in Movies and TV, together with
+the default profile, **Download subtitles automatically** (on sets `enabled`, `autoSearch` and
+`autoDownload`; off clears `autoSearch`), **Minimum match score** (`cutoffScore`) and **Count
+subtitles inside the video file**. A **Subtitles** select sits beside the quality profile in the
+movie and series settings, both add dialogs, the Explore and request add options, and the movie
+bulk edit.
+
+For existing API clients, `status=unmonitored` still selects titles with subtitles off.
+The library and detail responses derive `monitored` from the title's selection.
+
+Migration 046 replaces the per-video `subtitle_assignments` table. An existing profile with the
+reserved ID `none` gets a new ID and keeps its references. A movie keeps its assigned
+profile, or `none` when the assignment was unmonitored. A series takes the most common choice
+among its assigned episodes, counting an unmonitored episode as `none`. Ties prefer a profile
+over `none`, then the lowest profile id (an empty id, the default, sorts first). Titles
+without assignments keep the default. Wanted rows marked `ignored` are dropped and the first
+scan after startup recomputes the rest.
+
 ## Automation
 
 The movie and TV services report library changes through `movies.LibraryObserver`, which
@@ -189,6 +221,7 @@ The movie and TV services report library changes through `movies.LibraryObserver
   at once. The import never waits for this or for a provider.
 - A rename rewrites the stored sidecar paths and keeps the probe result for the moved file.
 - Removing a movie, series or hand-added episode deletes its subtitle rows; files stay on disk.
+- A changed subtitle choice recomputes wanted rows at once, as described above.
 
 Each saved subtitle (provider download, sync, extraction, applied review) adds a
 `subtitle-saved` entry to the movie's or series' history and asks Jellyfin to rescan, like an
@@ -197,7 +230,7 @@ import; a failed refresh is recorded as well.
 `Start` schedules a library scan every `scanMinutes` (default 1440, stored values are kept)
 to reconcile drift, and searches due wanted variants. A running migration blocks every
 automatic search, import-triggered ones included.
-Desired languages come from a language profile (`languages[].forced`/`hi` add forced and
+Desired languages come from the title's language profile (`languages[].forced`/`hi` add forced and
 hearing-impaired variants; `cutoff` stops searching once enough languages are satisfied).
 A download is queued only when `autoDownload` is enabled and the best score reaches
 `cutoffScore`. Failures are recorded per variant with attempt counters and a bounded retry
@@ -212,7 +245,7 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| GET | `/subtitles` | library inventory; filters `q`, `kind`, `status`, `missing`, `limit` |
+| GET | `/subtitles` | library inventory; filters `q`, `kind`, `status` (`missing`, `satisfied`, `off`), `missing`, `limit` |
 | POST | `/subtitles/scan` | start an inventory scan (202; 409 when one is running) |
 | GET | `/subtitles/wanted` | pending wanted variants with video identity |
 | GET | `/subtitles/history` | history; optional `kind`, `id`, `limit` |
@@ -229,15 +262,15 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | POST | `/subtitles/{kind}/{id}/extract` | extract an embedded subtitle stream |
 | GET | `/subtitles/{kind}/{id}/streams` | embedded audio/subtitle tracks |
 | GET | `/subtitles/{kind}/{id}/file?path=...` | download a sidecar scoped to the video |
-| POST/DELETE | `/subtitles/{kind}/{id}/assignment` | bind or reset the language profile |
 | GET | `/subtitles/outputs/{id}`, POST `/subtitles/outputs/{id}/apply`, DELETE `/subtitles/outputs/{id}` | review staged subtitles |
 
-`kind` is `movie` or `episode`. Configuration responses replace `password`/`apiKey` with
+`kind` is `movie` or `episode`. Library items and details report `profileId`, the profile in
+effect or `none`, and episode videos carry `seriesId`. Configuration responses replace `password`/`apiKey` with
 `passwordSet`/`apiKeySet`; blank secrets on save keep the stored value.
 
 ## Persistence
 
-`subtitle_config`, `subtitle_profiles`, `subtitle_assignments`, `subtitle_sidecars`,
+`subtitle_config`, `subtitle_profiles`, `subtitle_sidecars`,
 `subtitle_wanted`, `subtitle_history`, `subtitle_jobs`, `subtitle_outputs`,
 `subtitle_failures`. Jobs and outputs are durable, so translation and download work survives
 a restart; running jobs are requeued at startup. Configuration rows loaded from the database
@@ -254,7 +287,7 @@ drains HTTP and then stops workers cannot leave a subtitle scan writing to the d
 
 The UI gates itself with the central permissions: inventory, detail, history, jobs, wanted,
 streams, and file reads need `subtitles.read`; search, download, sync, translate, extract,
-scan, job cancel, output apply/discard, and assignments need `subtitles.write`; subtitle
+scan, job cancel, and output apply/discard need `subtitles.write`; subtitle
 configuration, language profiles, and provider settings need `settings.read` /
 `settings.write`. Accounts without `settings.read` never request configuration,
 provider, or profile endpoints. These permissions are enforced by

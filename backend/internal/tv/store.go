@@ -460,6 +460,7 @@ type storedSeries struct {
 	AutoDownload     *bool          `json:"autoDownload,omitempty"`
 	MonitoredSeasons []int          `json:"monitoredSeasons,omitempty"`
 	ProfileID        string         `json:"profileId"`
+	SubtitleProfile  string         `json:"subtitleProfileId,omitempty"`
 	RootID           string         `json:"rootId"`
 	Tags             []string       `json:"tags"`
 	LastRefreshAt    *time.Time     `json:"lastRefreshAt"`
@@ -467,6 +468,10 @@ type storedSeries struct {
 }
 
 func storedSeriesOf(series Series) storedSeries {
+	subtitleProfile := ""
+	if series.SubtitleProfileID != nil {
+		subtitleProfile = strings.TrimSpace(*series.SubtitleProfileID)
+	}
 	return storedSeries{
 		Metadata:         series.Metadata,
 		Monitored:        series.Monitored,
@@ -474,6 +479,7 @@ func storedSeriesOf(series Series) storedSeries {
 		AutoDownload:     series.AutoDownload,
 		MonitoredSeasons: series.MonitoredSeasons,
 		ProfileID:        series.ProfileID,
+		SubtitleProfile:  subtitleProfile,
 		RootID:           series.RootID,
 		Tags:             series.Tags,
 		LastRefreshAt:    series.LastRefreshAt,
@@ -574,6 +580,7 @@ func scanSeries(row rowScanner) (Series, error) {
 	if series.ProfileID == "" {
 		series.ProfileID = profileID
 	}
+	series.SubtitleProfileID = &stored.SubtitleProfile
 	series.RootID = stored.RootID
 	series.Tags = stored.Tags
 	series.LastRefreshAt = stored.LastRefreshAt
@@ -684,7 +691,7 @@ func (s *Store) Create(ctx context.Context, series Series) (Series, error) {
 var seriesPatchFields = map[string]bool{
 	"metadata": true, "monitored": true, "monitorMode": true, "profileId": true,
 	"rootId": true, "tags": true, "lastRefreshAt": true, "error": true, "autoDownload": true,
-	"monitoredSeasons": true,
+	"monitoredSeasons": true, "subtitleProfileId": true,
 }
 
 func (s *Store) Patch(ctx context.Context, id string, fields map[string]any) (Series, error) {

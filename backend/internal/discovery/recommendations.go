@@ -509,7 +509,7 @@ func (s *Service) acquire(ctx context.Context, actor string, perms Permissions, 
 			return AcceptResult{}, fmt.Errorf("%w: %s is not configured on this server", ErrNotConfigured, item.MediaType)
 		}
 		state, err := s.approvalState(ApproveInput{
-			ProfileID: input.ProfileID, RootID: input.RootID, Monitored: input.Monitored, MonitorMode: input.MonitorMode,
+			ProfileID: input.ProfileID, SubtitleProfileID: input.SubtitleProfileID, RootID: input.RootID, Monitored: input.Monitored, MonitorMode: input.MonitorMode,
 		}, nil)
 		if err != nil {
 			return AcceptResult{}, err

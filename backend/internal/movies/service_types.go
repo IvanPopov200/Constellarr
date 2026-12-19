@@ -34,7 +34,12 @@ type LibraryObserver interface {
 	VideosImported(ctx context.Context, kind string, ids []string)
 	VideosMoved(ctx context.Context, kind string, moves []FileMove)
 	VideosRemoved(ctx context.Context, kind string, ids []string)
+	// SubtitleProfileChanged follows a changed subtitle language selection of the titles owning these videos.
+	SubtitleProfileChanged(ctx context.Context, kind string, ids []string)
 }
+
+// NoSubtitles is the subtitle selection that turns subtitles off for a title.
+const NoSubtitles = "none"
 
 // SetLibraryObserver must be called before Start.
 func (s *Service) SetLibraryObserver(observer LibraryObserver) {

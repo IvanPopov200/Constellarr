@@ -323,7 +323,6 @@ var routeRules = []routeRule{
 		"/api/v1/subtitles/jobs/{id}/cancel",
 		"/api/v1/subtitles/outputs/{id}",
 		"/api/v1/subtitles/outputs/{id}/apply",
-		"/api/v1/subtitles/{kind}/{id}/assignment",
 		"/api/v1/subtitles/{kind}/{id}/download",
 		"/api/v1/subtitles/{kind}/{id}/extract",
 		"/api/v1/subtitles/{kind}/{id}/search",

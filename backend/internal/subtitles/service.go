@@ -329,14 +329,6 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	if err != nil {
 		return summary, err
 	}
-	byID := map[string]Profile{}
-	for _, profile := range profiles {
-		byID[profile.ID] = profile
-	}
-	assignments, err := s.store.Assignments(ctx)
-	if err != nil {
-		return summary, err
-	}
 	inventory, err := s.store.Inventory(ctx)
 	if err != nil {
 		return summary, err
@@ -386,18 +378,6 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 			continue
 		}
 		summary.Sidecars += len(records)
-		assignment := assignments[videoKey(video.Kind, video.ID)]
-		profile := byID[assignment.ProfileID]
-		if profile.ID == "" {
-			profile = byID[cfg.DefaultProfileID]
-		}
-		if profile.ID == "" && len(profiles) > 0 {
-			profile = profiles[0]
-		}
-		monitored := true
-		if _, ok := assignments[videoKey(video.Kind, video.ID)]; ok {
-			monitored = assignment.Monitored
-		}
 		key := videoKey(video.Kind, video.ID)
 		var embedded []Sidecar
 		var probed *trackRecord
@@ -422,7 +402,7 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 				}
 			}
 		}
-		rows := wantedRows(profile, slices.Concat(records, embedded), monitored, probePending)
+		rows := wantedRows(titleProfile(profiles, cfg, video.profileID), slices.Concat(records, embedded), probePending)
 		for _, row := range rows {
 			if row.Status == "wanted" {
 				summary.Wanted++
@@ -596,6 +576,17 @@ func (s *Service) VideosMoved(ctx context.Context, kind string, moves []movies.F
 	}
 }
 
+// SubtitleProfileChanged recomputes the wanted languages of videos whose title changed its subtitle selection; videos without a file are skipped.
+func (s *Service) SubtitleProfileChanged(ctx context.Context, kind string, ids []string) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	for _, id := range ids {
+		if err := s.reconcileWanted(ctx, kind, id); err != nil && !errors.Is(err, ErrNotFound) {
+			s.logger.Warn("subtitles: wanted languages were left to the next scan", "kind", kind, "id", id, "error", err)
+		}
+	}
+}
+
 // VideosRemoved forgets the subtitle state of deleted titles; files on disk are untouched.
 func (s *Service) VideosRemoved(ctx context.Context, kind string, ids []string) {
 	s.libraryMu.Lock()
@@ -631,7 +622,7 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 	if err != nil {
 		return err
 	}
-	assignments, err := s.store.Assignments(ctx)
+	video, err := s.catalog.Video(ctx, kind, id)
 	if err != nil {
 		return err
 	}
@@ -639,16 +630,7 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 	if err != nil {
 		return err
 	}
-	key := videoKey(kind, id)
-	assignment, hasAssignment := assignments[key]
-	profile, ok := findProfile(profiles, assignment.ProfileID)
-	if !ok {
-		profile, ok = findProfile(profiles, cfg.DefaultProfileID)
-	}
-	if !ok && len(profiles) > 0 {
-		profile = profiles[0]
-	}
-	sidecars := inventory[key]
+	sidecars := inventory[videoKey(kind, id)]
 	probePending := cfg.EmbeddedSubtitles && probeAvailable(cfg.Sync.FFmpegPath)
 	if probePending {
 		record, stored, err := s.store.VideoTracks(ctx, kind, id)
@@ -656,17 +638,13 @@ func (s *Service) reconcileWanted(ctx context.Context, kind, id string) error {
 			return err
 		}
 		if stored {
-			video, err := s.catalog.Video(ctx, kind, id)
-			if err != nil {
-				return err
-			}
 			if info, err := videoFileInfo(video); err == nil && record.current(sidecarAbsPath(video, video.Path), info) {
 				probePending = false
 				sidecars = slices.Concat(sidecars, embeddedSidecars(record.Streams))
 			}
 		}
 	}
-	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(profile, sidecars, !hasAssignment || assignment.Monitored, probePending))
+	return s.store.ReplaceWanted(ctx, kind, id, wantedRows(titleProfile(profiles, cfg, video.profileID), sidecars, probePending))
 }
 
 // probeTracks probes one video file and records the outcome, a failure included.
@@ -693,18 +671,27 @@ func embeddedSidecars(streams []Stream) []Sidecar {
 	return out
 }
 
+// titleProfile resolves a title's subtitle selection; an empty or unknown one follows the default, and none wants nothing.
+func titleProfile(profiles []Profile, cfg Config, selection string) Profile {
+	if selection == movies.NoSubtitles {
+		return Profile{ID: movies.NoSubtitles}
+	}
+	for _, id := range []string{selection, cfg.DefaultProfileID} {
+		if profile, ok := findProfile(profiles, id); ok {
+			return profile
+		}
+	}
+	if len(profiles) > 0 {
+		return profiles[0]
+	}
+	return Profile{}
+}
+
 // wantedRows computes the wanted variants of one video from its profile and sidecars.
-func wantedRows(profile Profile, sidecars []Sidecar, monitored, probePending bool) []Wanted {
+func wantedRows(profile Profile, sidecars []Sidecar, probePending bool) []Wanted {
 	variants := profileVariants(profile)
 	if len(variants) == 0 {
 		return nil
-	}
-	if !monitored {
-		rows := make([]Wanted, 0, len(variants))
-		for _, variant := range variants {
-			rows = append(rows, Wanted{Language: variant.Code, Forced: variant.Forced, HI: variant.HI, Status: "ignored"})
-		}
-		return rows
 	}
 	languageOrder := []string{}
 	satisfiedLanguages := map[string]bool{}
@@ -799,14 +786,6 @@ func (s *Service) Library(ctx context.Context, filter LibraryFilter) ([]LibraryI
 	if err != nil {
 		return nil, err
 	}
-	byID := map[string]Profile{}
-	for _, profile := range profiles {
-		byID[profile.ID] = profile
-	}
-	assignments, err := s.store.Assignments(ctx)
-	if err != nil {
-		return nil, err
-	}
 	sidecars, err := s.store.Inventory(ctx)
 	if err != nil {
 		return nil, err
@@ -835,25 +814,13 @@ func (s *Service) Library(ctx context.Context, filter LibraryFilter) ([]LibraryI
 	items := make([]LibraryItem, 0, len(videos))
 	for _, video := range videos {
 		key := videoKey(video.Kind, video.ID)
-		assignment := assignments[key]
-		profileID := assignment.ProfileID
-		if profileID == "" {
-			profileID = cfg.DefaultProfileID
-		}
-		if profileID == "" && len(profiles) > 0 {
-			profileID = profiles[0].ID
-		}
-		monitored := true
-		if _, ok := assignments[key]; ok {
-			monitored = assignment.Monitored
-		}
 		item := LibraryItem{
 			Video:     video,
 			Sidecars:  sidecars[key],
 			Wanted:    wanted[key],
 			Outputs:   outputsByVideo[key],
-			Profile:   profileID,
-			Monitored: monitored,
+			Profile:   titleProfile(profiles, cfg, video.profileID).ID,
+			Monitored: video.profileID != movies.NoSubtitles,
 		}
 		if item.Sidecars == nil {
 			item.Sidecars = []Sidecar{}
@@ -893,8 +860,8 @@ func matchesLibraryFilter(item LibraryItem, filter LibraryFilter) bool {
 		if item.Missing != 0 {
 			return false
 		}
-	case "unmonitored":
-		if item.Monitored {
+	case "off":
+		if item.Profile != movies.NoSubtitles {
 			return false
 		}
 	}
@@ -1055,7 +1022,7 @@ func normalizeConfig(input Config) (Config, error) {
 	cfg.CutoffScore = clamp(cfg.CutoffScore, 0, 200, defaultCutoffScore)
 	cfg.ProviderTimeoutSeconds = clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)
 	cfg.DefaultProfileID = strings.TrimSpace(cfg.DefaultProfileID)
-	if cfg.DefaultProfileID != "" && !profileIDPattern.MatchString(cfg.DefaultProfileID) {
+	if cfg.DefaultProfileID == movies.NoSubtitles || (cfg.DefaultProfileID != "" && !profileIDPattern.MatchString(cfg.DefaultProfileID)) {
 		return Config{}, fmt.Errorf("%w: default profile id is invalid", ErrInvalid)
 	}
 	if len(cfg.Providers) == 0 {
@@ -1167,7 +1134,7 @@ func (s *Service) SaveProfile(ctx context.Context, profile Profile) (Profile, er
 	if profile.ID == "" {
 		profile.ID = "profile-" + strings.ToLower(rand.Text()[:8])
 	}
-	if !profileIDPattern.MatchString(profile.ID) {
+	if !profileIDPattern.MatchString(profile.ID) || profile.ID == movies.NoSubtitles {
 		return Profile{}, fmt.Errorf("%w: profile id is invalid", ErrInvalid)
 	}
 	profile.Name = truncate(profile.Name, 64)
@@ -1211,59 +1178,9 @@ func findProfile(profiles []Profile, id string) (Profile, bool) {
 	return Profile{}, false
 }
 
-// DeleteProfile removes a language profile that is not assigned to a video.
+// DeleteProfile removes a language profile that no movie or series selects.
 func (s *Service) DeleteProfile(ctx context.Context, id string) error {
-	assignments, err := s.store.Assignments(ctx)
-	if err != nil {
-		return err
-	}
-	for _, assignment := range assignments {
-		if assignment.ProfileID == id {
-			return fmt.Errorf("%w: the profile is assigned to a video", ErrConflict)
-		}
-	}
 	return s.store.DeleteProfile(ctx, id)
-}
-
-// SetAssignment binds a language profile to one catalog video.
-func (s *Service) SetAssignment(ctx context.Context, kind, id, profileID string, monitored bool) (Assignment, error) {
-	video, err := s.catalog.Video(ctx, kind, id)
-	if err != nil {
-		return Assignment{}, err
-	}
-	profiles, err := s.store.Profiles(ctx)
-	if err != nil {
-		return Assignment{}, err
-	}
-	cfg, err := s.store.Config(ctx)
-	if err != nil {
-		return Assignment{}, err
-	}
-	if profileID == "" {
-		profileID = cfg.DefaultProfileID
-	}
-	if _, ok := findProfile(profiles, profileID); !ok {
-		return Assignment{}, fmt.Errorf("%w: language profile does not exist", ErrInvalid)
-	}
-	item := Assignment{Kind: video.Kind, VideoID: video.ID, ProfileID: profileID, Monitored: monitored}
-	if err := s.store.SetAssignment(ctx, item); err != nil {
-		return Assignment{}, err
-	}
-	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
-	return item, nil
-}
-
-// ResetAssignment reverts a video to the default profile and monitoring.
-func (s *Service) ResetAssignment(ctx context.Context, kind, id string) error {
-	video, err := s.catalog.Video(ctx, kind, id)
-	if err != nil {
-		return err
-	}
-	if err := s.store.DeleteAssignment(ctx, kind, id); err != nil {
-		return err
-	}
-	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
-	return nil
 }
 
 // Providers reports provider health and quota without exposing credentials.
@@ -1438,13 +1355,15 @@ func (s *Service) runJob(ctx context.Context, job Job) (string, error) {
 
 // VideoDetail is one video with its subtitle state and recent history.
 type VideoDetail struct {
-	Video     Video          `json:"video"`
-	Sidecars  []Sidecar      `json:"sidecars"`
-	Wanted    []Wanted       `json:"wanted"`
-	Outputs   []Output       `json:"outputs"`
-	History   []HistoryEntry `json:"history"`
-	Profile   string         `json:"profileId"`
-	Monitored bool           `json:"monitored"`
+	Video    Video          `json:"video"`
+	Sidecars []Sidecar      `json:"sidecars"`
+	Wanted   []Wanted       `json:"wanted"`
+	Outputs  []Output       `json:"outputs"`
+	History  []HistoryEntry `json:"history"`
+	// Profile is the language profile in effect, or none when the title turned subtitles off.
+	Profile string `json:"profileId"`
+	// Monitored is derived from the title selection for older clients.
+	Monitored bool `json:"monitored"`
 }
 
 // Detail returns one catalog video with its stored subtitle state.
@@ -1458,10 +1377,6 @@ func (s *Service) Detail(ctx context.Context, kind, id string, historyLimit int)
 		return VideoDetail{}, err
 	}
 	profiles, err := s.store.Profiles(ctx)
-	if err != nil {
-		return VideoDetail{}, err
-	}
-	assignments, err := s.store.Assignments(ctx)
 	if err != nil {
 		return VideoDetail{}, err
 	}
@@ -1482,21 +1397,10 @@ func (s *Service) Detail(ctx context.Context, kind, id string, historyLimit int)
 		return VideoDetail{}, err
 	}
 	key := videoKey(kind, id)
-	assignment := assignments[key]
-	profileID := assignment.ProfileID
-	if profileID == "" {
-		profileID = cfg.DefaultProfileID
-	}
-	if _, ok := findProfile(profiles, profileID); !ok && len(profiles) > 0 {
-		profileID = profiles[0].ID
-	}
-	monitored := true
-	if _, ok := assignments[key]; ok {
-		monitored = assignment.Monitored
-	}
 	detail := VideoDetail{
 		Video: video, Sidecars: sidecars[key], Wanted: wanted[key], Outputs: outputs,
-		History: history, Profile: profileID, Monitored: monitored,
+		History: history, Profile: titleProfile(profiles, cfg, video.profileID).ID,
+		Monitored: video.profileID != movies.NoSubtitles,
 	}
 	if detail.Sidecars == nil {
 		detail.Sidecars = []Sidecar{}

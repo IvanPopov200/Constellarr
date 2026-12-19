@@ -1,4 +1,5 @@
 import { request, type Filled } from '@/lib/api'
+import { useLive } from '@/lib/discovery-api'
 import { formatAge } from '@/lib/format'
 import type * as Types from '@api/types'
 
@@ -136,13 +137,6 @@ export const subtitlesApi = {
     request<SubtitleJob>(videoPath(kind, id, '/extract'), { method: 'POST', body: input }),
   streams: async (kind: string, id: string, signal?: AbortSignal) =>
     list(await request<SubtitleStream[] | null>(videoPath(kind, id, '/streams'), { signal })),
-  setAssignment: (kind: string, id: string, profileId: string, monitored: boolean) =>
-    request<Types.SubtitlesAssignment>(videoPath(kind, id, '/assignment'), {
-      method: 'POST',
-      body: { profileId, monitored },
-    }),
-  resetAssignment: (kind: string, id: string) =>
-    request<{ ok: boolean }>(videoPath(kind, id, '/assignment'), { method: 'DELETE' }),
   output: (id: string, signal?: AbortSignal) => request<SubtitleOutput>(`/subtitles/outputs/${encodeURIComponent(id)}`, { signal }),
   applyOutput: (id: string) =>
     request<SubtitleSidecar>(`/subtitles/outputs/${encodeURIComponent(id)}/apply`, { method: 'POST', body: {} }),
@@ -150,4 +144,17 @@ export const subtitlesApi = {
     request<{ ok: boolean }>(`/subtitles/outputs/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive }),
   fileUrl: (kind: string, id: string, path: string) =>
     `${basePath}${videoPath(kind, id, '/file')}?path=${encodeURIComponent(path)}`,
+}
+
+// The reserved title selection that turns subtitles off; an empty selection follows the default profile.
+export const noSubtitles = 'none'
+
+export function useSubtitleProfiles(enabled = true) {
+  return useLive(`subtitle-profiles-${enabled}`, (signal) => (enabled ? subtitlesApi.profiles(signal) : Promise.resolve([]))).data ?? []
+}
+
+export function subtitleProfileName(value: string | null | undefined, profiles: Pick<SubtitleProfile, 'id' | 'name'>[]) {
+  if (!value) return 'Default languages'
+  if (value === noSubtitles) return 'No subtitles'
+  return profiles.find((profile) => profile.id === value)?.name ?? 'Selected profile'
 }

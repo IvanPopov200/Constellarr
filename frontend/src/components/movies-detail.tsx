@@ -15,12 +15,13 @@ import { failureText, isMissingReleaseError } from '@/components/torrents-shared
 import { activeStates, bestFile, formatDate, formatDateTime, movieState, movieStatus, pluralize, splitList, strings, titleOf, useLoad } from '@/components/movies-model'
 import { MovieReleases } from '@/components/movies-releases'
 import { ProfileSelect, RootSelect } from '@/components/movies-shared'
+import { SubtitleProfileSelect } from '@/components/subtitle-languages'
 import { TitlePage, type TitleTab } from '@/components/title-page'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
 import { moviesApi, type Movie, type MovieFile, type MovieProfile, type RenameResult, type RootFolder } from '@/lib/movies-api'
-import { subtitlesApi } from '@/lib/subtitles-api'
+import { subtitlesApi, useSubtitleProfiles } from '@/lib/subtitles-api'
 
 export type DetailTab = TitleTab | 'releases'
 
@@ -80,6 +81,7 @@ export function MovieDetail({
   const [rename, setRename] = useState<RenameResult | null>(null)
   const [removing, setRemoving] = useState(false)
   const [queueAction, setQueueAction] = useState(false)
+  const subtitleProfiles = useSubtitleProfiles(canWrite && canReadSettings)
   const history = useLoad((signal) => moviesApi.history(movie.id, signal), `${movie.id}:${movie.updatedAt}:${movie.status}`)
   const files = movie.files ?? []
   const best = bestFile(movie)
@@ -349,6 +351,11 @@ export function MovieDetail({
               {canReadSettings && (
                 <Field label="Quality" htmlFor="movie-profile">
                   <ProfileSelect id="movie-profile" value={movie.profileId} profiles={profiles} onChange={(profileId) => void save({ profileId }, 'Quality profile updated')} />
+                </Field>
+              )}
+              {canReadSettings && (
+                <Field label="Subtitles" htmlFor="movie-subtitles">
+                  <SubtitleProfileSelect id="movie-subtitles" value={movie.subtitleProfileId} profiles={subtitleProfiles} onChange={(subtitleProfileId) => void save({ subtitleProfileId }, 'Subtitle languages updated')} />
                 </Field>
               )}
               {canReadSettings && (

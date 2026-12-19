@@ -573,6 +573,10 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Series, error) {
 	if err != nil {
 		return Series{}, err
 	}
+	subtitleProfileID, err := s.Shared.SubtitleProfile(ctx, input.SubtitleProfileID)
+	if err != nil {
+		return Series{}, err
+	}
 	title, imdbID, looked, err := s.tvAddMetadata(ctx, input)
 	if err != nil {
 		return Series{}, err
@@ -595,7 +599,7 @@ func (s *Service) Add(ctx context.Context, input AddInput) (Series, error) {
 	}
 	series := Series{
 		ID: rand.Text(), Metadata: title, Monitored: input.Monitored, MonitorMode: mode, AutoDownload: input.AutoDownload,
-		ProfileID: profile.ID, RootID: root.ID, Tags: normalizeList(input.Tags),
+		ProfileID: profile.ID, SubtitleProfileID: &subtitleProfileID, RootID: root.ID, Tags: normalizeList(input.Tags),
 	}
 	saved, err := s.Store.Create(ctx, series)
 	if err != nil {
@@ -1170,6 +1174,15 @@ func (s *Service) Update(ctx context.Context, id string, input Series) (Series, 
 			return Series{}, fmt.Errorf("%w: root folder does not exist", ErrInvalid)
 		}
 	}
+	var subtitleProfileID *string
+	if input.SubtitleProfileID != nil {
+		checked, err := s.Shared.SubtitleProfile(ctx, *input.SubtitleProfileID)
+		if err != nil {
+			return Series{}, err
+		}
+		subtitleProfileID = &checked
+	}
+	subtitlesChanged := false
 	mode := tvNormalizeMode(input.MonitorMode)
 	var saved Series
 	err := s.withSeriesLock(ctx, id, func(ctx context.Context) error {
@@ -1183,6 +1196,9 @@ func (s *Service) Update(ctx context.Context, id string, input Series) (Series, 
 			return err
 		}
 		fields := tvEditFields(input, profileID, rootID)
+		if subtitleProfileID != nil {
+			fields["subtitleProfileId"], subtitlesChanged = *subtitleProfileID, *subtitleProfileID != *current.SubtitleProfileID
+		}
 		monitors := map[string]bool{}
 		// A new mode, or an explicitly empty season list such as a monitoring choice that keeps the mode, replaces approved seasons.
 		if changed || input.MonitoredSeasons != nil && len(input.MonitoredSeasons) == 0 && len(current.MonitoredSeasons) > 0 {
@@ -1209,6 +1225,19 @@ func (s *Service) Update(ctx context.Context, id string, input Series) (Series, 
 	})
 	if err != nil {
 		return Series{}, err
+	}
+	if subtitlesChanged && s.observer != nil {
+		episodes, err := s.Store.Episodes(ctx, id)
+		if err != nil {
+			return Series{}, err
+		}
+		ids := make([]string, 0, len(episodes))
+		for _, episode := range episodes {
+			if len(episode.Files) != 0 {
+				ids = append(ids, episode.ID)
+			}
+		}
+		s.observer.SubtitleProfileChanged(ctx, "episode", ids)
 	}
 	return s.tvDecorateOne(ctx, saved)
 }

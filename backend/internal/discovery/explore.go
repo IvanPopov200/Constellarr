@@ -61,13 +61,14 @@ type Explore struct {
 
 // ExploreInput adds or requests a title; an add follows the library defaults unless it names a profile, folder, or monitoring.
 type ExploreInput struct {
-	MediaType   string `json:"mediaType"`
-	TMDBID      int    `json:"tmdbId"`
-	Action      string `json:"action"`
-	ProfileID   string `json:"profileId"`
-	RootID      string `json:"rootId"`
-	Monitored   *bool  `json:"monitored"`
-	MonitorMode string `json:"monitorMode"`
+	MediaType         string `json:"mediaType"`
+	TMDBID            int    `json:"tmdbId"`
+	Action            string `json:"action"`
+	ProfileID         string `json:"profileId"`
+	SubtitleProfileID string `json:"subtitleProfileId"`
+	RootID            string `json:"rootId"`
+	Monitored         *bool  `json:"monitored"`
+	MonitorMode       string `json:"monitorMode"`
 	// Search is auto, the default, to search right after adding, or manual to leave choosing a release to the caller.
 	Search string `json:"search"`
 	// Seasons limits a series request to these seasons.
@@ -339,7 +340,7 @@ func (s *Service) ExploreAcquire(ctx context.Context, actor string, perms Permis
 	_, err = s.acquire(ctx, actor, perms, CreateInput{
 		MediaType: card.MediaType, Provider: "omdb", ProviderID: card.IMDbID, Title: card.Title, Year: card.Year, Poster: card.Poster, Seasons: input.Seasons,
 	}, AcceptInput{
-		Action: input.Action, ProfileID: input.ProfileID, RootID: input.RootID, Monitored: input.Monitored,
+		Action: input.Action, ProfileID: input.ProfileID, SubtitleProfileID: input.SubtitleProfileID, RootID: input.RootID, Monitored: input.Monitored,
 		MonitorMode: input.MonitorMode, Manual: input.Search == "manual",
 	})
 	if err != nil {
@@ -473,9 +474,10 @@ func (s *Service) handleExploreAcquire(w http.ResponseWriter, r *http.Request) {
 
 // AddOptions carries only the profile and root folder choices an adder needs, without the settings behind them.
 type AddOptions struct {
-	Profiles   []AddProfile        `json:"profiles"`
-	MovieRoots []movies.RootFolder `json:"movieRoots"`
-	TVRoots    []movies.RootFolder `json:"tvRoots"`
+	Profiles         []AddProfile        `json:"profiles"`
+	SubtitleProfiles []AddProfile        `json:"subtitleProfiles"`
+	MovieRoots       []movies.RootFolder `json:"movieRoots"`
+	TVRoots          []movies.RootFolder `json:"tvRoots"`
 }
 
 type AddProfile struct {
@@ -500,7 +502,20 @@ func (s *Service) AddOptions(ctx context.Context) (AddOptions, error) {
 	for _, profile := range profiles {
 		options.Profiles = append(options.Profiles, AddProfile{ID: profile.ID, Name: profile.Name})
 	}
-	return options, nil
+	rows, err := s.pool.Query(ctx, `SELECT id, coalesce(data->>'name', id) FROM subtitle_profiles ORDER BY id`)
+	if err != nil {
+		return AddOptions{}, err
+	}
+	defer rows.Close()
+	options.SubtitleProfiles = []AddProfile{}
+	for rows.Next() {
+		var profile AddProfile
+		if err := rows.Scan(&profile.ID, &profile.Name); err != nil {
+			return AddOptions{}, err
+		}
+		options.SubtitleProfiles = append(options.SubtitleProfiles, profile)
+	}
+	return options, rows.Err()
 }
 
 func (s *Service) handleAddOptions(w http.ResponseWriter, r *http.Request) {

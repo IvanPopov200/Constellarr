@@ -67,7 +67,9 @@ api.New(pool, api.Services{
   offers `Sync`), so the selected album is searched without waiting for the next tick;
   catalogued albums without files are reused instead of being added twice.
 - Approving a movie or series that is already catalogued without files applies the
-  approver's monitoring, TV monitor mode, quality profile, and folder to that entry.
+  approver's monitoring, TV monitor mode, quality profile, subtitle languages, and folder to
+  that entry. Explore adds, accepted recommendations and approvals take `subtitleProfileId`
+  like the profile, and `GET /explore/add-options` lists `subtitleProfiles` by id and name.
 - `subtitles.Options{Translator: sharedTranslator{service: requests.AI}}`
   (`cmd/constellarr/shared_translator.go`) runs subtitle translation through the same
   stored provider as recommendations. The client is rebuilt per request, so saving a

@@ -1,28 +1,24 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { PlusIcon, Trash2Icon } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { StatusDot } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CheckboxInput, Switch } from '@/components/ui/checkbox'
-import { ConfirmDialog } from '@/components/ui/confirm'
-import { DialogShell } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/checkbox'
 import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState, ErrorNote, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { List, ListRow } from '@/components/ui/list'
 import { NumberInput } from '@/components/ui/number-input'
 import { SaveBar } from '@/components/ui/save-bar'
 import { Select } from '@/components/ui/select'
 import { SettingsSection } from '@/components/ui/settings-section'
 import { toast } from '@/components/ui/toast'
-import { languageName, languageOptions, plural } from '@/components/subtitles-ui'
+import { plural } from '@/components/subtitles-ui'
 import { errorMessage } from '@/lib/api'
 import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import {
   subtitlesApi,
   type SubtitleConfig,
-  type SubtitleProfile,
   type SubtitleProvider,
   type SubtitleProviderStatus,
   type SubtitleProviderTest,
@@ -36,152 +32,7 @@ const vadOptions = [
   { value: 'fused', label: 'Combined' },
 ]
 
-function blankProfile(): SubtitleProfile {
-  return { id: '', name: '', languages: [{ code: 'en', forced: false, hi: false }], cutoff: 1 }
-}
-
-function ProfileDialog({ profile, open, onClose, onSaved }: { profile: SubtitleProfile; open: boolean; onClose: () => void; onSaved: () => void }) {
-  const [draft, setDraft] = useState(profile)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const languages = draft.languages
-  const setLanguage = (index: number, update: Partial<SubtitleProfile['languages'][number]>) =>
-    setDraft({ ...draft, languages: languages.map((item, at) => (at === index ? { ...item, ...update } : item)) })
-  const remove = (index: number) => {
-    const next = languages.filter((_, at) => at !== index)
-    setDraft({ ...draft, languages: next, cutoff: Math.min(draft.cutoff, next.length) })
-  }
-  const move = (index: number, by: -1 | 1) => {
-    const next = [...languages]
-    ;[next[index], next[index + by]] = [next[index + by], next[index]]
-    setDraft({ ...draft, languages: next })
-    // Focus follows the moved language so repeated presses keep moving the same one.
-    const name = languageName(languages[index].code)
-    const [ahead, back] = by < 0 ? ['up', 'down'] : ['down', 'up']
-    requestAnimationFrame(() => (document.querySelector<HTMLElement>(`[aria-label="Move ${name} ${ahead}"]:not(:disabled)`) ?? document.querySelector<HTMLElement>(`[aria-label="Move ${name} ${back}"]`))?.focus())
-  }
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    setSaving(true)
-    setError('')
-    try {
-      const saved = await subtitlesApi.saveProfile({ ...draft, name: draft.name.trim(), cutoff: Math.min(draft.cutoff, languages.length) })
-      toast(`Saved ${saved.name}.`, { tone: 'success' })
-      onSaved()
-      onClose()
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const deleteProfile = async () => {
-    await subtitlesApi.deleteProfile(profile.id)
-    toast(`Deleted ${profile.name}.`)
-    onSaved()
-    onClose()
-  }
-
-  return (
-    <DialogShell
-      open={open}
-      onClose={onClose}
-      size="sm"
-      title={profile.id ? 'Edit profile' : 'New profile'}
-      footer={
-        <>
-          {profile.id && (
-            <ConfirmDialog
-              trigger={
-                <Button variant="ghost" className="mr-auto text-destructive hover:text-destructive">
-                  Delete
-                </Button>
-              }
-              title={`Delete ${profile.name}?`}
-              description="Videos that use this profile must be moved to another one first."
-              confirmLabel="Delete profile"
-              onConfirm={deleteProfile}
-            />
-          )}
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" form="subtitle-profile-form" busy={saving} disabled={!draft.name.trim() || languages.length === 0 || !draft.cutoff}>
-            Save profile
-          </Button>
-        </>
-      }
-    >
-      <form id="subtitle-profile-form" onSubmit={save} className="space-y-5">
-        <Field label="Name">
-          <Input value={draft.name} autoFocus placeholder="English and German" onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-        </Field>
-        <fieldset className="space-y-2">
-          <legend className="mb-1.5 text-[13px] font-medium text-foreground/90">Languages, in order of preference</legend>
-          <ul className="divide-y divide-border border-y border-border">
-            {languages.map((language, index) => (
-              <li key={index} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
-                <span className="figures w-4 text-[13px] text-faint-foreground">{index + 1}</span>
-                <Select aria-label={`Language ${index + 1}`} value={language.code} onChange={(event) => setLanguage(index, { code: event.target.value })} className="min-w-0 flex-1 basis-40">
-                  {languageOptions([language.code]).map((option) => (
-                    <option key={option.code} value={option.code}>
-                      {option.name}
-                    </option>
-                  ))}
-                </Select>
-                <div className="flex items-center gap-4 max-sm:w-full max-sm:pl-8">
-                  <label className="flex cursor-pointer items-center gap-2 text-[13px]" title="Also look for forced subtitles that only translate foreign dialogue">
-                    <CheckboxInput checked={language.forced} onChange={(event) => setLanguage(index, { forced: event.target.checked })} />
-                    Forced
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 text-[13px]" title="Also look for hearing-impaired subtitles">
-                    <CheckboxInput checked={language.hi} onChange={(event) => setLanguage(index, { hi: event.target.checked })} />
-                    HI
-                  </label>
-                  <div className="ml-auto flex items-center">
-                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Move ${languageName(language.code)} up`} disabled={index === 0} onClick={() => move(index, -1)}>
-                      <ArrowUpIcon />
-                    </Button>
-                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Move ${languageName(language.code)} down`} disabled={index === languages.length - 1} onClick={() => move(index, 1)}>
-                      <ArrowDownIcon />
-                    </Button>
-                    <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label={`Remove ${languageName(language.code)}`} disabled={languages.length === 1} onClick={() => remove(index)}>
-                      <Trash2Icon />
-                    </Button>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => setDraft({ ...draft, languages: [...languages, { code: languageOptions().find((option) => !languages.some((item) => item.code === option.code))?.code ?? 'en', forced: false, hi: false }] })}
-          >
-            <PlusIcon data-icon="inline-start" />
-            Add language
-          </Button>
-        </fieldset>
-        <Field label="Stop after" hint="Searching ends once this many languages are found." error={draft.cutoff ? undefined : 'Enter how many languages are enough.'}>
-          <NumberInput
-            className="w-40"
-            value={draft.cutoff || null}
-            onChange={(cutoff) => setDraft({ ...draft, cutoff: cutoff ?? 0 })}
-            min={1}
-            max={Math.max(1, languages.length)}
-            suffix={languages.length === 1 ? 'language' : 'languages'}
-          />
-        </Field>
-        {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
-      </form>
-    </DialogShell>
-  )
-}
-
-export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitleProfile[]; onChanged: () => void }) {
+export function SubtitleSettings({ onChanged }: { onChanged: () => void }) {
   const { can } = useAuth()
   const canRead = can('settings.read')
   const canWrite = can('settings.write')
@@ -195,7 +46,6 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [invalid, setInvalid] = useState<string[]>([])
-  const [dialog, setDialog] = useState<{ profile: SubtitleProfile; open: boolean; key: number } | null>(null)
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -316,48 +166,9 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
 
   return (
     <div>
+      <p className="pb-4 text-[13px] text-muted-foreground">Subtitle languages and automatic downloads are set under Profiles in Movies and TV.</p>
       {!canWrite && <p className="pb-4 text-[13px] text-muted-foreground">You can view these settings but not change them.</p>}
       <fieldset disabled={!canWrite} className="m-0 min-w-0 border-0 p-0">
-        <SettingsSection title="Languages" description="Profiles decide which subtitle languages each video gets.">
-          {profiles.length === 0 ? (
-            <p className="text-[13px] text-muted-foreground">No profiles yet.</p>
-          ) : (
-            <List>
-              {profiles.map((profile) => (
-                <ListRow
-                  key={profile.id}
-                  title={profile.name}
-                  subtitle={`${profile.languages.map((item) => [languageName(item.code), item.forced && 'forced', item.hi && 'HI'].filter(Boolean).join(' + ')).join(', ')} · stops after ${profile.cutoff}`}
-                  trailing={profile.id === (draft.defaultProfileId || profiles[0]?.id) ? <span className="text-faint-foreground">Used by default</span> : undefined}
-                  chevron={canWrite}
-                  onClick={canWrite ? () => setDialog({ profile, open: true, key: Date.now() }) : undefined}
-                />
-              ))}
-            </List>
-          )}
-          <Button variant="ghost" size="sm" onClick={() => setDialog({ profile: blankProfile(), open: true, key: Date.now() })}>
-            <PlusIcon data-icon="inline-start" />
-            New profile
-          </Button>
-          <Field label="Default profile" hint="For videos without their own." className="sm:max-w-xs">
-            <Select className="w-full" value={draft.defaultProfileId} onChange={(event) => patch({ defaultProfileId: event.target.value })}>
-              <option value="">First profile</option>
-              {profiles.map((profile) => (
-                <option key={profile.id} value={profile.id}>
-                  {profile.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </SettingsSection>
-
-        <SettingsSection title="Automation">
-          <Switch label="Find subtitles automatically" description="Scan the library and look for the languages profiles ask for." checked={draft.enabled} onChange={(enabled) => patch({ enabled })} />
-          <Switch label="Keep searching in the background" description="Retry on a schedule, without an open browser." checked={draft.autoSearch} onChange={(autoSearch) => patch({ autoSearch })} />
-          <Switch label="Download the best match" description="Results at or above the score cutoff are saved without asking." checked={draft.autoDownload} onChange={(autoDownload) => patch({ autoDownload })} />
-          <Switch label="Count subtitles inside the video file" description="An embedded track in a wanted language counts like a subtitle file." checked={draft.embeddedSubtitles} onChange={(embeddedSubtitles) => patch({ embeddedSubtitles })} />
-        </SettingsSection>
-
         <SettingsSection title="Providers" description="OpenSubtitles.com needs a free API key; signing in raises the daily download limit.">
           {providers.length === 0 && <p className="text-[13px] text-muted-foreground">No provider yet.</p>}
           {providers.map((provider, index) => {
@@ -449,13 +260,12 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
 
         <SettingsSection title="Advanced">
           <div className="[&>details:first-child]:border-t-0">
-            <Disclosure title="Schedule and scoring" description={`Library scan every ${draft.scanMinutes ?? '–'} min`}>
+            <Disclosure title="Schedule" description={`Library scan every ${draft.scanMinutes ?? '–'} min`}>
               <div className="grid gap-4 sm:grid-cols-2">
                 {numberField('Scan the library every', draft.scanMinutes, (scanMinutes) => patch({ scanMinutes }), { suffix: 'min' })}
                 {numberField('Search again every', draft.searchIntervalHours, (searchIntervalHours) => patch({ searchIntervalHours }), { suffix: 'h' })}
                 {numberField('Retry a failed search after', draft.retryMinutes, (retryMinutes) => patch({ retryMinutes }), { suffix: 'min' })}
                 {numberField('Provider timeout', draft.providerTimeoutSeconds, (providerTimeoutSeconds) => patch({ providerTimeoutSeconds }), { suffix: 's' })}
-                {numberField('Auto-download score', draft.cutoffScore, (cutoffScore) => patch({ cutoffScore }), { hint: 'Combines language, variant, format, popularity, and rating.' })}
               </div>
             </Disclosure>
             <Disclosure title="Timing sync" description="Bundled ffsubsync and ffmpeg">
@@ -500,16 +310,6 @@ export function SubtitleSettings({ profiles, onChanged }: { profiles: SubtitlePr
             setSaveError('')
           }}
           onSave={() => void save()}
-        />
-      )}
-
-      {dialog && (
-        <ProfileDialog
-          key={dialog.key}
-          profile={dialog.profile}
-          open={dialog.open}
-          onClose={() => setDialog({ ...dialog, open: false })}
-          onSaved={onChanged}
         />
       )}
     </div>

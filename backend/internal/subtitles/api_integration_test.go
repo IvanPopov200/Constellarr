@@ -52,6 +52,12 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(raw), `"language":"en"`) {
 		t.Fatalf("wanted: %d %s", status, raw)
 	}
+	fixture.catalog.videos[0].profileID = "none"
+	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles?status=unmonitored", "")
+	if status != http.StatusOK || !strings.Contains(string(raw), `"monitored":false`) {
+		t.Fatalf("legacy filter for titles with subtitles off: %d %s", status, raw)
+	}
+	fixture.catalog.videos[0].profileID = ""
 	// Config writes accept secrets but never return them.
 	configBody := `{"enabled":true,"autoSearch":true,"autoDownload":true,"scanMinutes":30,"searchIntervalHours":6,` +
 		`"retryMinutes":60,"cutoffScore":55,"providerTimeoutSeconds":20,"defaultProfileId":"default",` +
@@ -158,17 +164,8 @@ func TestSubtitleAPIValidationAndErrorShape(t *testing.T) {
 		t.Fatalf("traversal file: %d %s", status, raw)
 	}
 	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/movie/movie-1", "")
-	if status != http.StatusOK || !strings.Contains(string(raw), `"sidecars"`) {
+	if status != http.StatusOK || !strings.Contains(string(raw), `"sidecars"`) || !strings.Contains(string(raw), `"profileId":"default"`) {
 		t.Fatalf("detail: %d %s", status, raw)
-	}
-	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/movie/movie-1/assignment",
-		`{"profileId":"default","monitored":false}`)
-	if status != http.StatusOK || !strings.Contains(string(raw), `"monitored":false`) {
-		t.Fatalf("assignment: %d %s", status, raw)
-	}
-	status, raw = apiRequest(t, handler, http.MethodDelete, "/api/v1/subtitles/movie/movie-1/assignment", "")
-	if status != http.StatusOK {
-		t.Fatalf("reset assignment: %d %s", status, raw)
 	}
 }
 

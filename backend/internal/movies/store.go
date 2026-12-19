@@ -259,6 +259,7 @@ func normalizeMovie(movie *Movie) {
 	movie.ReleaseDates.Digital = strings.TrimSpace(movie.ReleaseDates.Digital)
 	movie.ReleaseDates.Physical = strings.TrimSpace(movie.ReleaseDates.Physical)
 	movie.ProfileID = strings.TrimSpace(movie.ProfileID)
+	movie.SubtitleProfileID = strings.TrimSpace(movie.SubtitleProfileID)
 	movie.RootID = strings.TrimSpace(movie.RootID)
 	movie.Tags = normalizeList(movie.Tags)
 	if movie.Files == nil {
@@ -342,6 +343,22 @@ func validateReferences(ctx context.Context, q querier, profileID string, rootID
 		}
 	}
 	return nil
+}
+
+// SubtitleProfile checks a title's subtitle selection: empty, NoSubtitles, or a saved subtitle language profile.
+func (s *Store) SubtitleProfile(ctx context.Context, id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || id == NoSubtitles {
+		return id, nil
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM subtitle_profiles WHERE id = ?1)`, id).Scan(&exists); err != nil {
+		return "", dbError("validate subtitle profile", err)
+	}
+	if !exists {
+		return "", fmt.Errorf("%w: subtitle profile does not exist", ErrInvalid)
+	}
+	return id, nil
 }
 
 func savedRootIDs(ctx context.Context, q querier) (map[string]bool, error) {

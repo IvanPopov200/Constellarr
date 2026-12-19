@@ -122,10 +122,12 @@ type Delivery struct {
 
 // ApprovalState records the approver's edits so an interrupted approval can resume unchanged.
 type ApprovalState struct {
-	ProfileID   string `json:"profileId,omitempty"`
-	RootID      string `json:"rootId,omitempty"`
-	Monitored   bool   `json:"monitored"`
-	MonitorMode string `json:"monitorMode,omitempty"`
+	ProfileID string `json:"profileId,omitempty"`
+	// SubtitleProfileID is a subtitle profile or movies.NoSubtitles; empty keeps the title's selection or the default.
+	SubtitleProfileID string `json:"subtitleProfileId,omitempty"`
+	RootID            string `json:"rootId,omitempty"`
+	Monitored         bool   `json:"monitored"`
+	MonitorMode       string `json:"monitorMode,omitempty"`
 	// Manual turns off automatic downloads so a release is chosen by hand; it is kept so a resumed approval stays manual.
 	Manual bool `json:"manual,omitempty"`
 	// Direct adds leave an existing library entry as it is; approvals apply the approver's choices to it.
@@ -166,11 +168,12 @@ type CreateInput struct {
 }
 
 type ApproveInput struct {
-	ProfileID   string `json:"profileId"`
-	RootID      string `json:"rootId"`
-	Monitored   *bool  `json:"monitored"`
-	MonitorMode string `json:"monitorMode"`
-	Note        string `json:"note"`
+	ProfileID         string `json:"profileId"`
+	SubtitleProfileID string `json:"subtitleProfileId"`
+	RootID            string `json:"rootId"`
+	Monitored         *bool  `json:"monitored"`
+	MonitorMode       string `json:"monitorMode"`
+	Note              string `json:"note"`
 	// Search is "auto" (the default) to search right away or "manual" to leave the release to the approver.
 	Search string `json:"search"`
 }
@@ -327,13 +330,14 @@ type RecommendationList struct {
 }
 
 type AcceptInput struct {
-	Candidate   *int   `json:"candidate"`
-	Action      string `json:"action"`
-	Message     string `json:"message"`
-	ProfileID   string `json:"profileId"`
-	RootID      string `json:"rootId"`
-	Monitored   *bool  `json:"monitored"`
-	MonitorMode string `json:"monitorMode"`
+	Candidate         *int   `json:"candidate"`
+	Action            string `json:"action"`
+	Message           string `json:"message"`
+	ProfileID         string `json:"profileId"`
+	SubtitleProfileID string `json:"subtitleProfileId"`
+	RootID            string `json:"rootId"`
+	Monitored         *bool  `json:"monitored"`
+	MonitorMode       string `json:"monitorMode"`
 	// Manual adds without searching, for callers that let the person pick a release.
 	Manual bool `json:"-"`
 }

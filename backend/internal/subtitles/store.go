@@ -209,56 +209,21 @@ func (s *Store) SaveProfile(ctx context.Context, profile Profile) (Profile, erro
 	return profile, nil
 }
 
+// DeleteProfile removes a profile in one statement, so a title cannot select it between the check and the delete.
 func (s *Store) DeleteProfile(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM subtitle_profiles WHERE id = ?1`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM subtitle_profiles WHERE id = ?1
+		AND NOT EXISTS (SELECT 1 FROM movies WHERE data->>'subtitleProfileId' = ?1)
+		AND NOT EXISTS (SELECT 1 FROM tv_series WHERE data->>'subtitleProfileId' = ?1)`, id)
 	if err != nil {
 		return dbError("delete subtitle profile", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if tag.RowsAffected() > 0 {
+		return nil
 	}
-	return nil
-}
-
-// Assignments returns per-video profile bindings keyed by kind and id.
-func (s *Store) Assignments(ctx context.Context) (map[string]Assignment, error) {
-	rows, err := s.pool.Query(ctx, `SELECT video_kind, video_id, profile_id, monitored FROM subtitle_assignments`)
-	if err != nil {
-		return nil, dbError("list subtitle assignments", err)
+	if _, err := s.Profile(ctx, id); err != nil {
+		return err
 	}
-	defer rows.Close()
-	out := map[string]Assignment{}
-	for rows.Next() {
-		var item Assignment
-		if err := rows.Scan(&item.Kind, &item.VideoID, &item.ProfileID, &item.Monitored); err != nil {
-			return nil, dbError("list subtitle assignments", err)
-		}
-		out[videoKey(item.Kind, item.VideoID)] = item
-	}
-	return out, rows.Err()
-}
-
-// SetAssignment stores one video's language profile binding.
-func (s *Store) SetAssignment(ctx context.Context, item Assignment) error {
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO subtitle_assignments (video_kind, video_id, profile_id, monitored, updated_at)
-		 VALUES (?1, ?2, ?3, ?4, ?5)
-		 ON CONFLICT (video_kind, video_id) DO UPDATE
-		 SET profile_id = EXCLUDED.profile_id, monitored = EXCLUDED.monitored, updated_at = ?5`,
-		item.Kind, item.VideoID, item.ProfileID, item.Monitored, time.Now().UTC())
-	if err != nil {
-		return dbError("save subtitle assignment", err)
-	}
-	return nil
-}
-
-// DeleteAssignment reverts a video to the default profile and monitoring.
-func (s *Store) DeleteAssignment(ctx context.Context, kind, id string) error {
-	if _, err := s.pool.Exec(ctx,
-		`DELETE FROM subtitle_assignments WHERE video_kind = ?1 AND video_id = ?2`, kind, id); err != nil {
-		return dbError("delete subtitle assignment", err)
-	}
-	return nil
+	return fmt.Errorf("%w: a movie or series uses this profile", ErrConflict)
 }
 
 // Inventory returns persisted sidecars grouped by kind and id.
@@ -344,12 +309,11 @@ func (s *Store) ApplyScan(ctx context.Context, changes []scanChange) error {
 // videoRef names one video that subtitle state is stored for.
 type videoRef struct{ Kind, ID string }
 
-// TrackedVideos lists every video with sidecars, wanted rows, an assignment or a pending output.
+// TrackedVideos lists every video with sidecars, wanted rows, probed tracks or a pending output.
 func (s *Store) TrackedVideos(ctx context.Context) ([]videoRef, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT video_kind, video_id FROM subtitle_sidecars
 		 UNION SELECT video_kind, video_id FROM subtitle_wanted
-		 UNION SELECT video_kind, video_id FROM subtitle_assignments
 		 UNION SELECT video_kind, video_id FROM subtitle_tracks
 		 UNION SELECT video_kind, video_id FROM subtitle_outputs WHERE status = 'pending'`)
 	if err != nil {
@@ -378,7 +342,6 @@ func (s *Store) ForgetVideos(ctx context.Context, refs []videoRef) error {
 		for _, query := range []string{
 			`DELETE FROM subtitle_sidecars WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2`,
-			`DELETE FROM subtitle_assignments WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_tracks WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_outputs WHERE video_kind = ?1 AND video_id = ?2 AND status = 'pending'`,
 		} {

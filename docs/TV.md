@@ -20,6 +20,10 @@ built-in Usenet queue. Jellyfin remains the player.
   ("Download automatically"). `POST /tv` without it downloads automatically, as series
   always did; edits without it keep the saved value. A monitored series with it off and
   wanted episodes reads **Waiting for a release** until one is searched or chosen by hand.
+- `subtitleProfileId` picks the subtitle languages of every episode, including ones imported
+  later: empty follows the default subtitle profile and `none` turns subtitles off. `POST /tv`
+  and `PUT /tv/{id}` accept it, an edit without it keeps the saved value, and a change
+  recomputes the wanted subtitle languages of every episode with a file at once.
 - `POST /api/v1/tv/{id}/search/auto` (`library.write`) takes the interactive search's
   `{ "season": n, "episode": n }` target (season `-1` for the whole series, episode `0` for a
   season), searches once, and grabs the best allowed release for each monitored, aired episode

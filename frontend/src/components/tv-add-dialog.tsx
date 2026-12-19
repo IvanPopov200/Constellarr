@@ -13,6 +13,8 @@ import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
 import { errorMessage } from '@/lib/api'
 import { folderLabel, monitorLabel, monitorModes, splitList, strings } from '@/components/tv-shared'
+import { SubtitleProfileSelect } from '@/components/subtitle-languages'
+import { subtitleProfileName, useSubtitleProfiles } from '@/lib/subtitles-api'
 import { cn } from 'cn'
 import { tvApi, type AddSeriesInput, type MovieProfile, type RootFolder, type Series, type SeriesTitle } from '@/lib/tv-api'
 
@@ -82,7 +84,8 @@ export function AddSeriesDialog({
   const [rowError, setRowError] = useState<{ key: string; message: string } | null>(null)
   const [imdbId, setImdbId] = useState('')
   const [monitor, setMonitor] = useState(storedMonitor)
-  const [options, setOptions] = useState({ profileId: '', rootId: '', tags: '' })
+  const [options, setOptions] = useState({ profileId: '', subtitleProfileId: '', rootId: '', tags: '' })
+  const subtitleProfiles = useSubtitleProfiles(canReadSettings)
   const [fields, setFields] = useState<ManualFields>({ title: '', year: '', imdbId: '', totalSeasons: '', poster: '' })
   const controller = useRef<AbortController | null>(null)
   const inLibrary = new Map(library.filter((item) => item.metadata.imdbId).map((item) => [item.metadata.imdbId, item.id]))
@@ -103,6 +106,7 @@ export function AddSeriesDialog({
     monitored: monitor !== 'off',
     monitorMode: monitor === 'off' ? 'none' : monitor,
     profileId: options.profileId,
+    subtitleProfileId: options.subtitleProfileId,
     rootId: options.rootId,
     tags: splitList(options.tags),
   }
@@ -147,8 +151,11 @@ export function AddSeriesDialog({
   const summary = [
     monitorLabel(monitor),
     profiles.find((profile) => profile.id === options.profileId)?.name ?? 'Default profile',
+    options.subtitleProfileId && subtitleProfileName(options.subtitleProfileId, subtitleProfiles),
     folderLabel(roots.find((root) => root.id === options.rootId)?.path ?? 'Default folder'),
-  ].join(' · ')
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const notConfigured = /not configured/i.test(error)
 
   return (
@@ -188,6 +195,11 @@ export function AddSeriesDialog({
                   </option>
                 ))}
               </Select>
+            </Field>
+          )}
+          {canReadSettings && (
+            <Field label="Subtitles" htmlFor="tv-add-subtitles">
+              <SubtitleProfileSelect id="tv-add-subtitles" value={options.subtitleProfileId} profiles={subtitleProfiles} onChange={(subtitleProfileId) => setOptions({ ...options, subtitleProfileId })} />
             </Field>
           )}
           {canReadSettings && (

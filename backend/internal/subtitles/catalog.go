@@ -54,6 +54,8 @@ func (c *catalog) Videos(ctx context.Context) ([]Video, error) {
 				Title:  movie.Metadata.Title,
 				Year:   movie.Metadata.Year,
 				IMDbID: strings.ToLower(movie.Metadata.IMDbID),
+
+				profileID: movie.SubtitleProfileID,
 			}
 			files := make([]movies.File, 0, len(movie.Files))
 			for _, file := range movie.Files {
@@ -120,6 +122,7 @@ func (c *catalog) Videos(ctx context.Context) ([]Video, error) {
 				Kind:         KindEpisode,
 				ID:           episode.ID,
 				Title:        episodeLabel(episode),
+				SeriesID:     episode.SeriesID,
 				SeriesTitle:  parent.Metadata.Title,
 				Year:         parent.Metadata.Year,
 				IMDbID:       strings.ToLower(episode.IMDbID),
@@ -130,6 +133,7 @@ func (c *catalog) Videos(ctx context.Context) ([]Video, error) {
 				Path:         best.Path,
 				Size:         best.Size,
 				rootPath:     rootPath,
+				profileID:    seriesSubtitles(parent),
 			})
 		}
 	}
@@ -218,6 +222,7 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 						Kind: KindMovie, ID: movie.ID, Title: movie.Metadata.Title,
 						Year: movie.Metadata.Year, IMDbID: strings.ToLower(movie.Metadata.IMDbID),
 						RootID: file.RootID, Path: file.Path, Size: info.Size(), rootPath: rootPath,
+						profileID: movie.SubtitleProfileID,
 					}, nil
 				}
 			}
@@ -268,10 +273,11 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 					}
 					return Video{
 						Kind: KindEpisode, ID: episode.ID, Title: episodeLabel(episode),
-						SeriesTitle: parent.Metadata.Title, Year: parent.Metadata.Year,
+						SeriesID: episode.SeriesID, SeriesTitle: parent.Metadata.Title, Year: parent.Metadata.Year,
 						IMDbID: strings.ToLower(episode.IMDbID), SeriesIMDbID: strings.ToLower(imdb),
 						Season: episode.Season, Episode: episode.Number,
 						RootID: file.RootID, Path: file.Path, Size: info.Size(), rootPath: rootPath,
+						profileID: seriesSubtitles(parent),
 					}, nil
 				}
 			}
@@ -280,6 +286,14 @@ func (c *catalog) Video(ctx context.Context, kind, id string) (Video, error) {
 	default:
 		return Video{}, fmt.Errorf("%w: video kind must be movie or episode", ErrInvalid)
 	}
+}
+
+// seriesSubtitles is the subtitle selection every episode of a series inherits.
+func seriesSubtitles(series tv.Series) string {
+	if series.SubtitleProfileID == nil {
+		return ""
+	}
+	return *series.SubtitleProfileID
 }
 
 // episodeLabel names an episode without repeating the series, which the UI shows separately.

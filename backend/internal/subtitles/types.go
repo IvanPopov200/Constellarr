@@ -134,6 +134,7 @@ type Video struct {
 	Kind         string `json:"kind"`
 	ID           string `json:"id"`
 	Title        string `json:"title"`
+	SeriesID     string `json:"seriesId,omitempty"`
 	SeriesTitle  string `json:"seriesTitle,omitempty"`
 	Year         int    `json:"year"`
 	IMDbID       string `json:"imdbId"`
@@ -145,6 +146,8 @@ type Video struct {
 	Size         int64  `json:"size"`
 
 	rootPath string
+	// profileID is the owning movie's or series' subtitle selection.
+	profileID string
 }
 
 // Sidecar is one subtitle file stored next to a catalog video.
@@ -173,14 +176,6 @@ type Wanted struct {
 	LastAttemptAt *time.Time `json:"lastAttemptAt"`
 	NextAttemptAt *time.Time `json:"nextAttemptAt"`
 	Error         string     `json:"error"`
-}
-
-// Assignment binds a language profile and monitoring flag to one video.
-type Assignment struct {
-	Kind      string `json:"kind"`
-	VideoID   string `json:"videoId"`
-	ProfileID string `json:"profileId"`
-	Monitored bool   `json:"monitored"`
 }
 
 // HistoryEntry is one durable subtitle action record.
@@ -249,13 +244,15 @@ type Result struct {
 
 // LibraryItem is one catalog video with its subtitle state.
 type LibraryItem struct {
-	Video     Video     `json:"video"`
-	Sidecars  []Sidecar `json:"sidecars"`
-	Wanted    []Wanted  `json:"wanted"`
-	Outputs   []Output  `json:"outputs"`
-	Profile   string    `json:"profileId"`
-	Monitored bool      `json:"monitored"`
-	Missing   int       `json:"missing"`
+	Video    Video     `json:"video"`
+	Sidecars []Sidecar `json:"sidecars"`
+	Wanted   []Wanted  `json:"wanted"`
+	Outputs  []Output  `json:"outputs"`
+	// Profile is the language profile in effect, or none when the title turned subtitles off.
+	Profile string `json:"profileId"`
+	// Monitored is derived from the title selection for older clients.
+	Monitored bool `json:"monitored"`
+	Missing   int  `json:"missing"`
 }
 
 // LibraryFilter narrows the subtitle library listing.

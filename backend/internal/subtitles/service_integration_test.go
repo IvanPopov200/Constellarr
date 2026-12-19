@@ -689,7 +689,7 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	}
 }
 
-func TestServiceProfilesAndAssignments(t *testing.T) {
+func TestServiceProfilesFollowTitleSelection(t *testing.T) {
 	fixture := newServiceFixture(t, nil)
 	ctx := context.Background()
 	profile, err := fixture.service.SaveProfile(ctx, Profile{
@@ -701,23 +701,34 @@ func TestServiceProfilesAndAssignments(t *testing.T) {
 	if profile.Cutoff != 2 {
 		t.Fatalf("profile = %+v", profile)
 	}
-	assignment, err := fixture.service.SetAssignment(ctx, KindMovie, "movie-1", "polish", true)
-	if err != nil || assignment.ProfileID != "polish" {
-		t.Fatalf("assignment = %+v, %v", assignment, err)
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "none", Languages: []LanguagePreference{{Code: "en"}}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("the reserved none id must be refused: %v", err)
 	}
+	fixture.catalog.videos[0].profileID = "polish"
 	if _, err := fixture.service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
 	items, err := fixture.service.Library(ctx, LibraryFilter{})
 	// Base, forced, and hearing-impaired variants plus the plain Polish one are all wanted.
-	if err != nil || len(items) != 1 || len(items[0].Wanted) != 4 || items[0].Missing != 4 {
+	if err != nil || len(items) != 1 || len(items[0].Wanted) != 4 || items[0].Missing != 4 || items[0].Profile != "polish" {
 		t.Fatalf("library = %+v, %v", items, err)
 	}
-	if err := fixture.service.DeleteProfile(ctx, "polish"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("deleting an assigned profile error = %v", err)
+
+	// Turning subtitles off clears the wanted rows at once, without a scan.
+	fixture.catalog.videos[0].profileID = movies.NoSubtitles
+	fixture.service.SubtitleProfileChanged(ctx, KindMovie, []string{"movie-1", "missing-file"})
+	off, err := fixture.service.Library(ctx, LibraryFilter{Status: "off"})
+	if err != nil || len(off) != 1 || len(off[0].Wanted) != 0 || off[0].Profile != movies.NoSubtitles {
+		t.Fatalf("library with subtitles off = %+v, %v", off, err)
 	}
-	if err := fixture.service.ResetAssignment(ctx, KindMovie, "movie-1"); err != nil {
-		t.Fatalf("reset assignment: %v", err)
+	if _, err := fixture.service.Search(ctx, KindMovie, "movie-1", nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("searching a title with subtitles off needs explicit languages: %v", err)
+	}
+	fixture.catalog.videos[0].profileID = ""
+	fixture.service.SubtitleProfileChanged(ctx, KindMovie, []string{"movie-1"})
+	detail, err := fixture.service.Detail(ctx, KindMovie, "movie-1", 10)
+	if err != nil || detail.Profile != "default" || len(detail.Wanted) != 1 || detail.Wanted[0].Language != "en" {
+		t.Fatalf("detail on the default profile = %+v, %v", detail, err)
 	}
 	if err := fixture.service.DeleteProfile(ctx, "polish"); err != nil {
 		t.Fatalf("delete profile: %v", err)
@@ -989,7 +1000,7 @@ func TestScanForgetsRemovedTitlesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, movie := range []movies.Movie{removed, locked, fileless} {
-		if _, err := service.SetAssignment(ctx, KindMovie, movie.ID, profile.ID, true); err != nil {
+		if _, err := movieService.Store.Patch(ctx, movie.ID, map[string]any{"subtitleProfileId": profile.ID}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := service.store.SaveOutput(ctx, Output{VideoKind: KindMovie, VideoID: movie.ID, Language: "fr", Format: "srt", Payload: "x"}); err != nil {
@@ -999,7 +1010,7 @@ func TestScanForgetsRemovedTitlesOnly(t *testing.T) {
 	if summary, err := service.Scan(ctx); err != nil || summary.Videos != 3 || summary.Sidecars != 3 {
 		t.Fatalf("first scan = %+v, %v", summary, err)
 	}
-	tables := []string{"subtitle_sidecars", "subtitle_wanted", "subtitle_assignments", "subtitle_outputs", "subtitle_tracks"}
+	tables := []string{"subtitle_sidecars", "subtitle_wanted", "subtitle_outputs", "subtitle_tracks"}
 	counts := func(id string) []int {
 		out := make([]int, len(tables))
 		for i, table := range tables {
@@ -1030,7 +1041,7 @@ func TestScanForgetsRemovedTitlesOnly(t *testing.T) {
 	if _, err := service.Scan(ctx); err != nil {
 		t.Fatalf("scan after removal: %v", err)
 	}
-	if got := counts(removed.ID); !slices.Equal(got, []int{0, 0, 0, 0, 0}) {
+	if got := counts(removed.ID); !slices.Equal(got, []int{0, 0, 0, 0}) {
 		t.Fatalf("removed movie state = %v", got)
 	}
 	if _, err := os.Stat(filepath.Join(root.Path, "Removed", "Removed.en.srt")); err != nil {
