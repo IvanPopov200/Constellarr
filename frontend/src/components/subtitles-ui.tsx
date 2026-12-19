@@ -122,6 +122,9 @@ const historyActionLabels: Record<string, string> = {
   discarded: 'Discarded',
   uploaded: 'Uploaded',
   deleted: 'Deleted',
+  upgraded: 'Replaced with a better match',
+  allowed: 'Allowed again',
+  'try-another': 'Nothing else to try',
 }
 
 export const commonLanguages = [
@@ -264,7 +267,7 @@ export function HistoryRow({ entry, title }: { entry: SubtitleHistoryEntry; titl
         <p className="truncate text-[13.5px] font-medium">{title ?? action}</p>
         <p className={cn('mt-0.5 text-[12.5px] break-words', failed ? 'text-destructive' : 'text-muted-foreground')}>
           {[title && action, entry.language && languageName(entry.language)].filter(Boolean).join(' · ')}
-          {(failed || entry.action === 'downloaded') && entry.message && `: ${entry.message}`}
+          {(failed || ['downloaded', 'upgraded', 'try-another'].includes(entry.action)) && entry.message && `: ${entry.message}`}
         </p>
       </div>
       <time title={absoluteTime(entry.createdAt)} className="figures shrink-0 pt-0.5 text-xs text-faint-foreground">

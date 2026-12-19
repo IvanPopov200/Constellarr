@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DownloadIcon, LanguagesIcon, TimerIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { DownloadIcon, LanguagesIcon, RefreshCwIcon, TimerIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogClose, DialogDescription, DialogShell, DialogTitle } from '@/components/ui/dialog'
@@ -10,7 +10,7 @@ import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { HistoryRow, MissingLine, Thumb, activeJob, advancedTimingDetail, jobResult, sourceLabel, syncedText, variantText } from '@/components/subtitles-ui'
 import { OutputList } from '@/components/subtitles-review'
-import { ExtractPanel, FindPanel, TimingPanel, TranslatePanel, UploadPanel, type Task, type ToolContext } from '@/components/subtitles-tools'
+import { ExtractPanel, FindPanel, TaskFooter, TimingPanel, TranslatePanel, UploadPanel, type Task, type ToolContext } from '@/components/subtitles-tools'
 import { errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, useLive } from '@/lib/discovery-api'
@@ -138,6 +138,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
     }
     setJob({ task: scope, job: current })
     onChanged()
+    if (scope === 'overview') await reload() // Try another already recycled the previous file.
     for (let polls = 0; alive.current && activeJob(current) && polls < 500; polls++) {
       await sleep(1200)
       try {
@@ -249,7 +250,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
         {canWrite && (
           <>
             <div {...tabPanelProps('subtitle-task', 'find', task === 'find')}>
-              <FindPanel ctx={ctx} active={task === 'find'} providerReady={providerReady} onOpenSettings={onOpenSettings} />
+              <FindPanel key={detail.history.find((entry) => entry.action === 'deleted')?.id} ctx={ctx} active={task === 'find'} providerReady={providerReady} onOpenSettings={onOpenSettings} />
             </div>
             <div {...tabPanelProps('subtitle-task', 'upload', task === 'upload')}>
               <UploadPanel ctx={ctx} onDone={() => setTask('overview')} />
@@ -329,7 +330,7 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
                     <time title={absoluteTime(sidecar.updatedAt)}>{relativeTime(sidecar.updatedAt)}</time>
                   </p>
                 </div>
-                <div className="flex items-center gap-1 max-sm:-ml-3">
+                <div className="flex flex-wrap items-center gap-1 max-sm:-ml-3">
                   <Button asChild variant="ghost" size="sm" className={fileAction}>
                     <a href={subtitlesApi.fileUrl(sidecar.kind, sidecar.videoId, sidecar.path)} download aria-label={`Download the ${variantText(sidecar)} file`} title="Download file">
                       <DownloadIcon />
@@ -346,6 +347,26 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
                         <LanguagesIcon />
                         <span className="sm:sr-only">Translate</span>
                       </Button>
+                      {sidecar.fileId && (
+                        <ConfirmDialog
+                          trigger={
+                            <Button variant="ghost" size="sm" className={fileAction} disabled={ctx.job !== null} aria-label={`Try another ${variantText(sidecar)} subtitle`} title="Try another">
+                              <RefreshCwIcon />
+                              <span className="sm:sr-only">Try another</span>
+                            </Button>
+                          }
+                          title={`Try another ${variantText(sidecar)} subtitle?`}
+                          description="This file moves to the library's .recycle folder and later searches skip it. The next match at or above the minimum score takes its place. If none qualifies, the language stays missing."
+                          confirmLabel="Try another"
+                          tone="default"
+                          onConfirm={async () => {
+                            const { job, message } = await subtitlesApi.tryAnother(sidecar.kind, sidecar.videoId, sidecar.path)
+                            toast(job ? `Downloading another ${variantText(sidecar)} subtitle.` : message)
+                            if (job) void ctx.run('overview', 'Download', async () => job)
+                            else ctx.reload()
+                          }}
+                        />
+                      )}
                       <ConfirmDialog
                         trigger={
                           <Button variant="ghost" size="sm" className={fileAction} aria-label={`Delete ${variantText(sidecar)}`} title="Delete file">
@@ -354,7 +375,7 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
                           </Button>
                         }
                         title={`Delete the ${variantText(sidecar)} subtitles?`}
-                        description="The file moves to the library's .recycle folder, where you can restore it by hand."
+                        description={`The file moves to the library's .recycle folder, where you can restore it by hand.${sidecar.fileId ? ' Later searches skip this download. You can allow it again in Find.' : ''}`}
                         confirmLabel="Delete"
                         onConfirm={async () => {
                           await subtitlesApi.deleteFile(sidecar.kind, sidecar.videoId, sidecar.path)
@@ -377,6 +398,7 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
             ))}
           </ul>
         )}
+        {(ctx.job?.task === 'overview' || ctx.note.overview) && <TaskFooter task="overview" ctx={ctx}>{null}</TaskFooter>}
         {notNeeded.length > 0 && (
           <p className="text-[12.5px] text-faint-foreground">Not needed once the profile has enough languages: {notNeeded.map(variantText).join(', ')}</p>
         )}

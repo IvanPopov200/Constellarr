@@ -33,6 +33,8 @@ const (
 	defaultSearchHours   = 6
 	defaultRetryMinutes  = 60
 	defaultCutoffScore   = 60
+	defaultUpgradeDays   = 7
+	maxUpgradeDays       = 30
 	defaultProviderSecs  = 20
 	maxProviders         = 8
 	maxProfileLanguages  = 8
@@ -254,6 +256,7 @@ func (s *Service) schedule(ctx context.Context) error {
 		}
 		s.autoSearchItem(ctx, cfg, item)
 	}
+	s.searchUpgrades(ctx, cfg)
 	return nil
 }
 
@@ -863,6 +866,7 @@ func defaultConfig() Config {
 		SearchIntervalHours:    defaultSearchHours,
 		RetryMinutes:           defaultRetryMinutes,
 		CutoffScore:            defaultCutoffScore,
+		UpgradeDays:            defaultUpgradeDays,
 		ProviderTimeoutSeconds: defaultProviderSecs,
 		DefaultProfileID:       "default",
 		Providers: []Provider{{
@@ -907,6 +911,7 @@ func normalizeConfig(input Config) (Config, error) {
 	cfg.SearchIntervalHours = clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours)
 	cfg.RetryMinutes = clamp(cfg.RetryMinutes, 5, 1440, defaultRetryMinutes)
 	cfg.CutoffScore = clamp(cfg.CutoffScore, 0, 100, defaultCutoffScore)
+	cfg.UpgradeDays = min(max(cfg.UpgradeDays, 0), maxUpgradeDays)
 	cfg.ProviderTimeoutSeconds = clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)
 	cfg.DefaultProfileID = strings.TrimSpace(cfg.DefaultProfileID)
 	if cfg.DefaultProfileID == movies.NoSubtitles || (cfg.DefaultProfileID != "" && !profileIDPattern.MatchString(cfg.DefaultProfileID)) {

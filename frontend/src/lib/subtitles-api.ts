@@ -121,8 +121,12 @@ export const subtitlesApi = {
       body: { languages },
       signal,
     })
-    return { results: list(outcome.results), warnings: list(outcome.warnings) }
+    return { results: list(outcome.results), removed: list(outcome.removed), warnings: list(outcome.warnings) }
   },
+  tryAnother: (kind: string, id: string, path: string) =>
+    request<Types.SubtitlesTryAnotherResult>(videoPath(kind, id, '/try-another'), { method: 'POST', body: { path } }),
+  allowAgain: (kind: string, id: string, providerId: string, fileId: string) =>
+    request<{ ok: boolean }>(videoPath(kind, id, `/removed/${encodeURIComponent(providerId)}/${encodeURIComponent(fileId)}`), { method: 'DELETE' }),
   download: (kind: string, id: string, input: SubtitleDownloadInput) =>
     request<SubtitleJob>(videoPath(kind, id, '/download'), { method: 'POST', body: input }),
   sync: (kind: string, id: string, input: SubtitleSyncInput) =>

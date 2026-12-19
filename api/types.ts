@@ -2305,6 +2305,8 @@ export type SubtitlesConfig = {
     searchIntervalHours: number;
     retryMinutes: number;
     cutoffScore: number;
+    // UpgradeDays keeps searching daily for a better match after a provider download without a hash match. Zero turns it off.
+    upgradeDays: number;
     providerTimeoutSeconds: number;
     defaultProfileId: string;
     providers: SubtitlesProvider[] | null;
@@ -2522,9 +2524,10 @@ export type SubtitlesSearchMissingRequest = {
 };
 
 // From subtitles/types.go
-// SearchOutcome is a provider search with per-provider warnings.
+// SearchOutcome is a provider search with per-provider warnings; Removed holds results a person removed from this video.
 export type SubtitlesSearchOutcome = {
     results: SubtitlesResult[] | null;
+    removed: SubtitlesResult[] | null;
     warnings: string[] | null;
 };
 
@@ -2543,6 +2546,9 @@ export type SubtitlesSidecar = {
     // Score and MatchedBy record how a provider download matched the video when it was chosen.
     score?: number;
     matchedBy?: string;
+    // ProviderID and FileID name the provider file a download came from, kept through retiming.
+    providerId?: string;
+    fileId?: string;
     // SyncOffset is the shift automatic timing applied, and FramerateCorrected whether it also rescaled the cues.
     syncOffsetSeconds?: number;
     framerateCorrected?: boolean;
@@ -2631,6 +2637,13 @@ export type SubtitlesTranslateResult = {
     language: string;
     applied: boolean;
     sidecarPath?: string;
+};
+
+// From subtitles/types.go
+// TryAnotherResult is the download queued in place of a removed subtitle, or why there is none.
+export type SubtitlesTryAnotherResult = {
+    job?: SubtitlesJob;
+    message: string;
 };
 
 // From subtitles/types.go

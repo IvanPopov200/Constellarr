@@ -328,9 +328,11 @@ var routeRules = []routeRule{
 		"/api/v1/subtitles/{kind}/{id}/download",
 		"/api/v1/subtitles/{kind}/{id}/extract",
 		"/api/v1/subtitles/{kind}/{id}/file",
+		"/api/v1/subtitles/{kind}/{id}/removed/{provider}/{file}",
 		"/api/v1/subtitles/{kind}/{id}/search",
 		"/api/v1/subtitles/{kind}/{id}/sync",
 		"/api/v1/subtitles/{kind}/{id}/translate",
+		"/api/v1/subtitles/{kind}/{id}/try-another",
 		"/api/v1/subtitles/{kind}/{id}/upload",
 	}},
 	{permission: PermRequestsRead, methods: getOnly, patterns: []string{

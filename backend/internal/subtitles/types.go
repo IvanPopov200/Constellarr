@@ -98,15 +98,17 @@ type AIConfig struct {
 
 // Config is the persisted subtitle service configuration.
 type Config struct {
-	Enabled                bool       `json:"enabled"`
-	AutoSearch             bool       `json:"autoSearch"`
-	AutoDownload           bool       `json:"autoDownload"`
-	AutoSync               bool       `json:"autoSync"`
-	EmbeddedSubtitles      bool       `json:"embeddedSubtitles"`
-	ScanMinutes            int        `json:"scanMinutes"`
-	SearchIntervalHours    int        `json:"searchIntervalHours"`
-	RetryMinutes           int        `json:"retryMinutes"`
-	CutoffScore            int        `json:"cutoffScore"`
+	Enabled             bool `json:"enabled"`
+	AutoSearch          bool `json:"autoSearch"`
+	AutoDownload        bool `json:"autoDownload"`
+	AutoSync            bool `json:"autoSync"`
+	EmbeddedSubtitles   bool `json:"embeddedSubtitles"`
+	ScanMinutes         int  `json:"scanMinutes"`
+	SearchIntervalHours int  `json:"searchIntervalHours"`
+	RetryMinutes        int  `json:"retryMinutes"`
+	CutoffScore         int  `json:"cutoffScore"`
+	// UpgradeDays keeps searching daily for a better match after a provider download without a hash match. Zero turns it off.
+	UpgradeDays            int        `json:"upgradeDays"`
 	ProviderTimeoutSeconds int        `json:"providerTimeoutSeconds"`
 	DefaultProfileID       string     `json:"defaultProfileId"`
 	Providers              []Provider `json:"providers"`
@@ -162,10 +164,16 @@ type Sidecar struct {
 	// Score and MatchedBy record how a provider download matched the video when it was chosen.
 	Score     int    `json:"score,omitempty"`
 	MatchedBy string `json:"matchedBy,omitempty"`
+	// ProviderID and FileID name the provider file a download came from, kept through retiming.
+	ProviderID string `json:"providerId,omitempty"`
+	FileID     string `json:"fileId,omitempty"`
 	// SyncOffset is the shift automatic timing applied, and FramerateCorrected whether it also rescaled the cues.
 	SyncOffset         *float64  `json:"syncOffsetSeconds,omitempty"`
 	FramerateCorrected bool      `json:"framerateCorrected,omitempty"`
 	UpdatedAt          time.Time `json:"updatedAt"`
+
+	// Only unmodified provider downloads with a known digest can be upgraded.
+	downloadDigest string
 }
 
 // Wanted is the search state of one wanted language variant.
@@ -331,10 +339,17 @@ type EpisodeSubtitles struct {
 	Wanted   []Wanted  `json:"wanted"`
 }
 
-// SearchOutcome is a provider search with per-provider warnings.
+// SearchOutcome is a provider search with per-provider warnings; Removed holds results a person removed from this video.
 type SearchOutcome struct {
 	Results  []Result `json:"results"`
+	Removed  []Result `json:"removed"`
 	Warnings []string `json:"warnings"`
+}
+
+// TryAnotherResult is the download queued in place of a removed subtitle, or why there is none.
+type TryAnotherResult struct {
+	Job     *Job   `json:"job,omitempty"`
+	Message string `json:"message"`
 }
 
 // SyncRequest describes a subtitle timing job. Advanced mode always stages a preview.

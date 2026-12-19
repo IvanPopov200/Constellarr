@@ -1,7 +1,9 @@
 package subtitles
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,17 @@ import (
 // job payloads are bounded JSON documents stored with each durable job.
 type downloadPayload struct {
 	Request DownloadRequest `json:"request"`
+	// Automatic marks a result Constellarr chose; such a job never overwrites a subtitle it did not expect.
+	Automatic bool `json:"automatic,omitempty"`
+	// Replaces names the provider download an upgrade swaps out, as it was when the upgrade was queued.
+	Replaces *replacedSidecar `json:"replaces,omitempty"`
+}
+
+type replacedSidecar struct {
+	Path       string `json:"path"`
+	ProviderID string `json:"providerId"`
+	FileID     string `json:"fileId"`
+	Digest     string `json:"digest"`
 }
 
 type syncPayload struct {
@@ -95,7 +108,7 @@ func (s *Service) Search(ctx context.Context, kind, id string, prefs []LanguageP
 }
 
 func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, prefs []LanguagePreference) SearchOutcome {
-	outcome := SearchOutcome{Results: []Result{}, Warnings: []string{}}
+	outcome := SearchOutcome{Results: []Result{}, Removed: []Result{}, Warnings: []string{}}
 	providers := s.configuredProviders(cfg, video.Kind)
 	if len(providers) == 0 {
 		outcome.Warnings = append(outcome.Warnings, "no subtitle provider is enabled and configured")
@@ -104,6 +117,11 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	languages := make([]string, 0, len(prefs))
 	for _, pref := range prefs {
 		languages = append(languages, pref.Code)
+	}
+	blocked, err := s.store.Blocked(ctx, video.Kind, video.ID)
+	if err != nil {
+		outcome.Warnings = append(outcome.Warnings, publicError(err))
+		return outcome
 	}
 	release, hash := s.videoMatch(ctx, video)
 	query := searchQuery(video, languages, maxSearchResults)
@@ -146,19 +164,23 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 		return outcome.Results[i].FileID < outcome.Results[j].FileID
 	})
 	seen := map[string]bool{}
-	deduped := make([]Result, 0, len(outcome.Results))
+	deduped, removed := make([]Result, 0, len(outcome.Results)), []Result{}
 	for _, result := range outcome.Results {
 		key := result.ProviderID + "/" + result.FileID
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
+		if blocked[key] {
+			removed = append(removed, result)
+			continue
+		}
 		deduped = append(deduped, result)
 		if len(deduped) >= maxSearchResults {
 			break
 		}
 	}
-	outcome.Results = deduped
+	outcome.Results, outcome.Removed = deduped, removed
 	return outcome
 }
 
@@ -254,11 +276,19 @@ func (s *Service) Download(ctx context.Context, kind, id string, request Downloa
 	if request.Score < 0 || request.Score > 100 || !slices.Contains([]string{"", matchHash, matchRelease, matchTitle}, request.MatchedBy) {
 		return Job{}, fmt.Errorf("%w: the match score must be 0 to 100 from hash, release or title", ErrInvalid)
 	}
-	return s.enqueueDownload(ctx, video, request, "")
+	blocked, err := s.store.Blocked(ctx, video.Kind, video.ID)
+	if err != nil {
+		return Job{}, err
+	}
+	if blocked[request.ProviderID+"/"+request.FileID] {
+		return Job{}, fmt.Errorf("%w: this subtitle was removed from the video earlier; allow it again first", ErrConflict)
+	}
+	return s.enqueueDownload(ctx, video, downloadPayload{Request: request}, "")
 }
 
-func (s *Service) enqueueDownload(ctx context.Context, video Video, request DownloadRequest, detail string) (Job, error) {
-	payload, err := json.Marshal(downloadPayload{Request: request})
+func (s *Service) enqueueDownload(ctx context.Context, video Video, job downloadPayload, detail string) (Job, error) {
+	request := job.Request
+	payload, err := json.Marshal(job)
 	if err != nil {
 		return Job{}, fmt.Errorf("%w: download request could not be encoded", ErrInvalid)
 	}
@@ -268,14 +298,41 @@ func (s *Service) enqueueDownload(ctx context.Context, video Video, request Down
 			detail = "queued " + truncate(request.FileName, 120)
 		}
 	}
-	job, err := s.store.CreateJob(ctx, Job{
+	queued, err := s.store.CreateJob(ctx, Job{
 		Kind: "download", VideoKind: video.Kind, VideoID: video.ID, Language: request.Language, Detail: detail,
 	}, payload)
 	if err != nil {
 		return Job{}, err
 	}
 	s.wakeup()
-	return job, nil
+	return queued, nil
+}
+
+// automaticRequest turns a result picked for unattended download into a request for one wanted variant.
+func automaticRequest(result Result, pref LanguagePreference, replaces *replacedSidecar) downloadPayload {
+	return downloadPayload{Automatic: true, Replaces: replaces, Request: DownloadRequest{
+		ProviderID: result.ProviderID, FileID: result.FileID, Language: pref.Code, Forced: pref.Forced, HI: pref.HI,
+		FileName: result.FileName, Score: result.Score, MatchedBy: result.MatchedBy,
+	}}
+}
+
+// Try another needs only the cutoff. Unattended searches also require a hash or an ID and release match.
+func pickResult(cfg Config, outcome SearchOutcome, accept func(Result) bool) (Result, string) {
+	if len(outcome.Results) == 0 {
+		if len(outcome.Warnings) > 0 {
+			return Result{}, outcome.Warnings[0]
+		}
+		return Result{}, "no subtitles found"
+	}
+	if i := slices.IndexFunc(outcome.Results, func(result Result) bool {
+		return result.Score >= cfg.CutoffScore && (accept == nil || accept(result))
+	}); i >= 0 {
+		return outcome.Results[i], ""
+	}
+	if best := outcome.Results[0]; best.Score < cfg.CutoffScore {
+		return Result{}, fmt.Sprintf("best result scored %d, below the cutoff of %d", best.Score, cfg.CutoffScore)
+	}
+	return Result{}, fmt.Sprintf("no result scoring %d or more matched the video file by hash or by IMDb ID and release", cfg.CutoffScore)
 }
 
 // runDownload fetches one provider result, validates it, and installs the sidecar atomically.
@@ -302,6 +359,9 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 	if chosen == nil {
 		return "", fmt.Errorf("%w: provider %q is not configured", ErrNotConfigured, payload.Request.ProviderID)
 	}
+	if payload.Replaces != nil && !s.stillReplaceable(ctx, video, *payload.Replaces, cfg) {
+		return "kept " + payload.Replaces.Path + ": it changed after the better match was found", nil
+	}
 	s.jobProgress(ctx, job.ID, 10, "Downloading")
 	// Bound the whole provider download: one API call plus the linked payload fetch.
 	downloadCtx, cancelDownload := context.WithTimeout(ctx, time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)*3)*time.Second)
@@ -313,21 +373,66 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 	}
 	s.clearProviderError(chosen.ID(), downloaded.Remaining, downloaded.ResetAt)
 	timing := s.autoSync(ctx, cfg, job.ID, video, payload.Request, &downloaded, result)
-	sidecar, err := PublishSidecar(ctx, PublishTarget{
+	target := PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path,
 		Language: payload.Request.Language, Forced: payload.Request.Forced, HI: payload.Request.HI,
-		Format: downloaded.Format, Source: "provider:" + chosen.ID(), Data: downloaded.Data,
-	})
+		Format: cmp.Or(downloaded.Format, FormatSRT), Source: "provider:" + chosen.ID(), Data: downloaded.Data,
+	}
+	// Uploads, removals and edits can happen during a provider request or timing correction.
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	blocked, err := s.store.Blocked(ctx, video.Kind, video.ID)
+	if err != nil {
+		return "", err
+	}
+	if blocked[chosen.ID()+"/"+payload.Request.FileID] {
+		return "", fmt.Errorf("%w: this subtitle was removed while the download was pending", ErrConflict)
+	}
+	if payload.Replaces != nil {
+		latest, err := s.store.Config(ctx)
+		if err != nil {
+			return "", err
+		}
+		if !s.stillReplaceable(ctx, video, *payload.Replaces, latest) {
+			return "kept " + payload.Replaces.Path + ": no longer eligible for upgrade", nil
+		}
+	}
+	if payload.Automatic {
+		rel, err := publishRel(video.Path, target)
+		if err != nil {
+			return "", err
+		}
+		if payload.Replaces == nil || payload.Replaces.Path != rel {
+			if _, err := os.Lstat(sidecarAbsPath(video, rel)); !errors.Is(err, fs.ErrNotExist) {
+				return "kept " + rel + ": a subtitle was saved there while the download waited", nil
+			}
+		}
+	}
+	sidecar, err := PublishSidecar(ctx, target)
 	if err != nil {
 		return "", err
 	}
 	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
 	sidecar.Score, sidecar.MatchedBy = payload.Request.Score, payload.Request.MatchedBy
+	sidecar.ProviderID, sidecar.FileID = chosen.ID(), payload.Request.FileID
+	if sidecar.MatchedBy == matchRelease || sidecar.MatchedBy == matchTitle {
+		sidecar.downloadDigest = fmt.Sprintf("%x", sha256.Sum256(downloaded.Data))
+	}
 	if result.Sync != "" {
 		sidecar.SyncOffset, sidecar.FramerateCorrected = &result.Offset, result.Scale != 1
 	}
 	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
 		return "", err
+	}
+	action := "downloaded"
+	if payload.Replaces != nil {
+		action = "upgraded"
+		// A better match in another format lands beside the old file, which is recycled like a same-name replacement.
+		if payload.Replaces.Path != sidecar.Path {
+			if err := s.recycleSidecar(ctx, video, payload.Replaces.Path, false); err != nil {
+				s.logger.Warn("subtitles: replaced subtitle could not be recycled", "path", payload.Replaces.Path, "error", err)
+			}
+		}
 	}
 	// Reconcile wanted variants immediately so HI/region matches and cutoffs update before the next scan.
 	background, cancel := context.WithTimeout(context.Background(), jobWriteTimeout)
@@ -344,11 +449,25 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 		detail = timing + "; " + detail
 	}
 	_ = s.store.Event(background, HistoryEntry{
-		Kind: video.Kind, VideoID: video.ID, Action: "downloaded",
+		Kind: video.Kind, VideoID: video.ID, Action: action,
 		Language: payload.Request.Language, Message: detail,
 	})
 	s.announce(video, fmt.Sprintf("Downloaded %s from %s", path.Base(sidecar.Path), chosen.Name()))
 	return detail, nil
+}
+
+// stillReplaceable reports whether the provider download an upgrade replaces is still the untouched file it was.
+func (s *Service) stillReplaceable(ctx context.Context, video Video, replaced replacedSidecar, cfg Config) bool {
+	if !cfg.Enabled || !cfg.AutoSearch || !cfg.AutoDownload || cfg.UpgradeDays <= 0 {
+		return false
+	}
+	current, err := s.store.Sidecar(ctx, video.Kind, video.ID, replaced.Path)
+	if err != nil || current.downloadDigest == "" || current.downloadDigest != replaced.Digest ||
+		current.ProviderID != replaced.ProviderID || current.FileID != replaced.FileID || current.UpdatedAt.Before(time.Now().AddDate(0, 0, -cfg.UpgradeDays)) {
+		return false
+	}
+	data, err := ReadSubtitle(video.rootPath, replaced.Path)
+	return err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == replaced.Digest
 }
 
 // autoSync aligns a provider download that did not match by file hash to the audio and describes the outcome.
@@ -451,32 +570,15 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	}
 	pref := LanguagePreference{Code: item.Language, Forced: item.Forced, HI: item.HI}
 	outcome := s.searchVariants(ctx, cfg, video, []LanguagePreference{pref})
-	if len(outcome.Results) == 0 {
-		message := "no subtitles found"
-		if len(outcome.Warnings) > 0 {
-			message = outcome.Warnings[0]
-		}
+	best, message := pickResult(cfg, outcome, func(r Result) bool { return r.automatic })
+	if !cfg.AutoDownload && len(outcome.Results) > 0 {
+		message = fmt.Sprintf("automatic download is off; best result scored %d", outcome.Results[0].Score)
+	}
+	if message != "" {
 		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", message, next)
 		return
 	}
-	best := outcome.Results[0]
-	// Unattended downloads need the file's hash, or its IMDb ID plus at least one agreeing release detail.
-	eligible := slices.IndexFunc(outcome.Results, func(result Result) bool { return result.automatic && result.Score >= cfg.CutoffScore })
-	if !cfg.AutoDownload || eligible < 0 {
-		message := fmt.Sprintf("best result scored %d, below the cutoff of %d", best.Score, cfg.CutoffScore)
-		if !cfg.AutoDownload {
-			message = fmt.Sprintf("automatic download is off; best result scored %d", best.Score)
-		} else if best.Score >= cfg.CutoffScore {
-			message = fmt.Sprintf("no result scoring %d or more matched the video file by hash or by IMDb ID and release", cfg.CutoffScore)
-		}
-		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", message, next)
-		return
-	}
-	best = outcome.Results[eligible]
-	job, err := s.enqueueDownload(ctx, video, DownloadRequest{
-		ProviderID: best.ProviderID, FileID: best.FileID, Language: item.Language,
-		Forced: item.Forced, HI: item.HI, FileName: best.FileName, Score: best.Score, MatchedBy: best.MatchedBy,
-	}, "")
+	job, err := s.enqueueDownload(ctx, video, automaticRequest(best, pref, nil), "")
 	if err != nil {
 		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", publicError(err), next)
 		return
@@ -626,6 +728,8 @@ func (s *Service) runSync(ctx context.Context, job Job, result *JobResult) (stri
 		result.OutputID = staged.ID
 		return fmt.Sprintf("%s; review output %s", synced.Detail, staged.ID), nil
 	}
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
 	sidecar, err := PublishSidecar(ctx, PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path, Language: name.Language,
 		Forced: name.Forced, HI: name.HI, Format: parsed.Format, Source: "sync",
@@ -635,6 +739,7 @@ func (s *Service) runSync(ctx context.Context, job Job, result *JobResult) (stri
 		return "", err
 	}
 	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
+	s.keepProviderFile(ctx, &sidecar)
 	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
 		return "", err
 	}
@@ -903,6 +1008,8 @@ func (s *Service) runExtract(ctx context.Context, job Job, result *JobResult) (s
 		result.OutputID = staged.ID
 		return fmt.Sprintf("extracted stream %d (%s); review output %s", payload.StreamIndex, variant, staged.ID), nil
 	}
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
 	sidecar, err := PublishSidecar(ctx, PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path, Language: normalized,
 		Forced: forced, HI: hi, Format: document.Format, Source: "embedded", Data: data,
@@ -982,6 +1089,8 @@ func (s *Service) Output(ctx context.Context, id string) (Output, error) {
 
 // ApplyOutput installs a reviewed output as its sidecar, recycling any previous file.
 func (s *Service) ApplyOutput(ctx context.Context, id string) (Sidecar, error) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
 	output, err := s.store.Output(ctx, id)
 	if err != nil {
 		return Sidecar{}, err
@@ -1022,10 +1131,11 @@ func (s *Service) ApplyOutput(ctx context.Context, id string) (Sidecar, error) {
 	if err != nil {
 		return Sidecar{}, err
 	}
-	if output.TargetPath != "" {
-		_ = s.store.DeleteSidecar(ctx, video.Kind, video.ID, output.TargetPath)
-	}
 	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
+	if output.TargetPath != "" {
+		s.keepProviderFile(ctx, &sidecar)
+		_ = s.store.DeleteSidecar(ctx, video.Kind, video.ID, output.TargetPath, false)
+	}
 	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
 		return Sidecar{}, err
 	}
@@ -1156,7 +1266,15 @@ func sidecarAbsPath(video Video, rel string) string {
 	return filepath.Join(video.rootPath, filepath.FromSlash(rel))
 }
 
-// DeleteSidecarFile moves one subtitle file of a video into the library's recycle folder and forgets it.
+// keepProviderFile carries the provider file of a retimed subtitle, so removing it later still keeps that file out of searches.
+func (s *Service) keepProviderFile(ctx context.Context, sidecar *Sidecar) {
+	if previous, err := s.store.Sidecar(ctx, sidecar.Kind, sidecar.VideoID, sidecar.Path); err == nil {
+		sidecar.ProviderID, sidecar.FileID = previous.ProviderID, previous.FileID
+	}
+}
+
+// DeleteSidecarFile moves one subtitle file of a video into the library's recycle folder and forgets it;
+// a provider download also stays out of the video's later searches.
 func (s *Service) DeleteSidecarFile(ctx context.Context, kind, id, rel string) error {
 	video, err := s.catalog.Video(ctx, kind, id)
 	if err != nil {
@@ -1171,6 +1289,12 @@ func (s *Service) DeleteSidecarFile(ctx context.Context, kind, id, rel string) e
 	}
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()
+	return s.recycleSidecar(ctx, video, clean, true)
+}
+
+// recycleSidecar runs with libraryMu held through the move and database update.
+func (s *Service) recycleSidecar(ctx context.Context, video Video, clean string, block bool) error {
+	stored, _ := s.store.Sidecar(ctx, video.Kind, video.ID, clean)
 	root, err := os.OpenRoot(video.rootPath)
 	if err != nil {
 		return fmt.Errorf("%w: library root is not readable", ErrUnsafe)
@@ -1188,18 +1312,150 @@ func (s *Service) DeleteSidecarFile(ctx context.Context, kind, id, rel string) e
 		return fmt.Errorf("%w: subtitle file is not usable", ErrInvalid)
 	}
 	// A file already gone from disk still leaves a stale row to remove.
-	if err := s.store.DeleteSidecar(ctx, kind, id, clean); err != nil && (archived == "" || !errors.Is(err, ErrNotFound)) {
+	if err := s.store.DeleteSidecar(ctx, video.Kind, video.ID, clean, block); err != nil && (archived == "" || !errors.Is(err, ErrNotFound)) {
 		return err
 	}
-	_ = s.reconcileWanted(ctx, kind, id)
+	if !block {
+		return nil // The upgrade records and announces the replacement.
+	}
+	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
 	name, _ := ParseSidecarName(video.Path, path.Base(clean))
 	message := "removed " + clean
 	if archived != "" {
 		message = fmt.Sprintf("moved %s to %s", clean, archived)
 	}
-	_ = s.store.Event(ctx, HistoryEntry{Kind: kind, VideoID: id, Action: "deleted", Language: name.Language, Message: message})
+	if stored.FileID != "" {
+		message += "; searches skip this provider file from now on"
+	}
+	_ = s.store.Event(ctx, HistoryEntry{Kind: video.Kind, VideoID: video.ID, Action: "deleted", Language: name.Language, Message: message})
 	s.announce(video, "Deleted "+path.Base(clean))
 	return nil
+}
+
+func (s *Service) removeForReplacement(ctx context.Context, video Video, clean string) (Sidecar, error) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	sidecar, err := s.store.Sidecar(ctx, video.Kind, video.ID, clean)
+	if err != nil {
+		return Sidecar{}, err
+	}
+	if sidecar.FileID == "" {
+		return Sidecar{}, fmt.Errorf("%w: only a subtitle downloaded from a provider can be swapped; delete this one instead", ErrConflict)
+	}
+	return sidecar, s.recycleSidecar(ctx, video, clean, true)
+}
+
+// TryAnother recycles the download and queues the best remaining result at or above the cutoff for the same variant.
+func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnotherResult, error) {
+	video, err := s.resolveVideo(ctx, kind, id)
+	if err != nil {
+		return TryAnotherResult{}, err
+	}
+	if err := ValidateSidecarPath(video.Path, rel); err != nil {
+		return TryAnotherResult{}, err
+	}
+	clean, err := cleanRel(rel)
+	if err != nil {
+		return TryAnotherResult{}, err
+	}
+	cfg, err := s.store.Config(ctx)
+	if err != nil {
+		return TryAnotherResult{}, err
+	}
+	if len(s.configuredProviders(cfg, kind)) == 0 {
+		return TryAnotherResult{}, fmt.Errorf("%w: connect a subtitle provider first", ErrNotConfigured)
+	}
+	// Hold the search slot so a scheduled search cannot queue the same variant between the removal and this search.
+	s.searchMu.Lock()
+	defer s.searchMu.Unlock()
+	sidecar, err := s.removeForReplacement(ctx, video, clean)
+	if err != nil {
+		return TryAnotherResult{}, err
+	}
+	pref := LanguagePreference{Code: sidecar.Language, Forced: sidecar.Forced, HI: sidecar.HI}
+	// Record this search on the variant's wanted row, if the profile wants it, so a scheduled search does not repeat it at once.
+	attempted := func(message string, next time.Time) {
+		rows, _ := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5`, kind, id, pref.Code, pref.Forced, pref.HI)
+		for _, row := range rows[videoKey(kind, id)] {
+			_ = s.store.MarkWantedAttempt(ctx, row, row.Status, message, next)
+		}
+	}
+	best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}), nil)
+	if message != "" {
+		message = "No other subtitle met the minimum score. " + message
+		attempted(message, time.Now().Add(time.Duration(clamp(cfg.RetryMinutes, 5, 1440, defaultRetryMinutes))*time.Minute))
+		_ = s.store.Event(ctx, HistoryEntry{Kind: kind, VideoID: id, Action: "try-another", Language: pref.Code, Message: message})
+		return TryAnotherResult{Message: message}, nil
+	}
+	job, err := s.enqueueDownload(ctx, video, automaticRequest(best, pref, nil), "")
+	if err != nil {
+		return TryAnotherResult{}, err
+	}
+	attempted("", time.Now().Add(time.Duration(clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours))*time.Hour))
+	message = fmt.Sprintf("queued %s (score %d by %s)", cmp.Or(best.FileName, best.Release, "the next best subtitle"), best.Score, best.MatchedBy)
+	_ = s.store.Event(ctx, HistoryEntry{Kind: kind, VideoID: id, Action: "queued", Language: pref.Code, Message: message + ", job " + job.ID})
+	return TryAnotherResult{Job: &job, Message: message}, nil
+}
+
+// AllowAgain returns a removed provider result to a video's searches.
+func (s *Service) AllowAgain(ctx context.Context, kind, id, providerID, fileID string) error {
+	if providerID == "" || len(providerID) > maxProviderBytes || fileID == "" || len(fileID) > 32 {
+		return fmt.Errorf("%w: a provider and file ID are required", ErrInvalid)
+	}
+	if _, err := s.catalog.Video(ctx, kind, id); err != nil {
+		return err
+	}
+	if err := s.store.Allow(ctx, kind, id, providerID, fileID); err != nil {
+		return err
+	}
+	return s.store.Event(ctx, HistoryEntry{Kind: kind, VideoID: id, Action: "allowed", Message: fmt.Sprintf("searches include file %s from %s again", fileID, providerID)})
+}
+
+// searchUpgrades looks once a day, inside the upgrade window, for a strictly better match for provider downloads and queues the replacement.
+func (s *Service) searchUpgrades(ctx context.Context, cfg Config) {
+	if cfg.UpgradeDays <= 0 || !cfg.AutoDownload {
+		return
+	}
+	now := time.Now()
+	candidates, err := s.store.UpgradeCandidates(ctx, now.AddDate(0, 0, -cfg.UpgradeDays), now.Add(-24*time.Hour), 10)
+	if err != nil {
+		s.logger.Error("subtitles: upgrade candidates could not be read", "error", err)
+		return
+	}
+	for _, current := range candidates {
+		if ctx.Err() != nil || s.store.MarkUpgradeSearched(ctx, current) != nil {
+			return
+		}
+		video, err := s.catalog.Video(ctx, current.Kind, current.VideoID)
+		if err != nil {
+			continue
+		}
+		pref := LanguagePreference{Code: current.Language, Forced: current.Forced, HI: current.HI}
+		prefs, err := s.wantedPreferences(ctx, cfg, video)
+		if err != nil || !slices.Contains(prefs, pref) {
+			continue
+		}
+		best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}), func(result Result) bool {
+			return result.automatic && matchRank(result.MatchedBy) > matchRank(current.MatchedBy) && (result.ProviderID != current.ProviderID || result.FileID != current.FileID)
+		})
+		if message != "" {
+			continue
+		}
+		replaces := &replacedSidecar{Path: current.Path, ProviderID: current.ProviderID, FileID: current.FileID, Digest: current.downloadDigest}
+		job, err := s.enqueueDownload(ctx, video, automaticRequest(best, pref, replaces), "")
+		if err != nil {
+			continue
+		}
+		_ = s.store.Event(ctx, HistoryEntry{
+			Kind: video.Kind, VideoID: video.ID, Action: "queued", Language: pref.Code,
+			Message: fmt.Sprintf("queued %s to replace %s: matched by %s instead of %s (job %s)", best.FileName, path.Base(current.Path), best.MatchedBy, cmp.Or(current.MatchedBy, "an unknown match"), job.ID),
+		})
+	}
+}
+
+// matchRank orders how a subtitle matched its video: hash over release over title.
+func matchRank(matchedBy string) int {
+	return slices.Index([]string{matchTitle, matchRelease, matchHash}, matchedBy)
 }
 
 // Upload validates a user-supplied subtitle and installs it next to the video like a provider download.
@@ -1216,6 +1472,8 @@ func (s *Service) Upload(ctx context.Context, kind, id string, request UploadReq
 	if !ok {
 		return Sidecar{}, fmt.Errorf("%w: choose the subtitle language", ErrInvalid)
 	}
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
 	sidecar, err := PublishSidecar(ctx, PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path, Language: language,
 		Forced: request.Forced, HI: request.HI, Format: format, Source: "upload", Data: request.Data,

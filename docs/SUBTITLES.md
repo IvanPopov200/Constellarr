@@ -121,6 +121,35 @@ above 100 become 100. A provider download stores its `score` and `matchedBy` wit
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
 same path, such as a manual sync, upload, or extraction, clears them.
 
+### Removed results and upgrades
+
+Provider downloads store their `providerId` and `fileId`. Retiming keeps that identity so
+deleting the file still blocks it. Migration 049 recovers the identity of earlier downloads
+from the latest finished job that installed them at the same path. Those files lack an
+original content digest and are never upgraded.
+
+- Deleting a provider download adds that provider file to the video's `subtitle_blocklist`.
+  Automatic searches, upgrades and **Try another** skip it. A manual search returns it under
+  `removed` instead of `results`, and Find shows it dimmed as **Removed earlier** with **Allow
+  again**. Downloading it is refused (409) until it is allowed again. Removing the video drops
+  its list. The list belongs to the video, so it survives renames, rescans and a replaced file.
+- **Try another** removes the download the same way, recycles it, and searches that language
+  variant again. It queues the best remaining result at or above `cutoffScore`, even when
+  automatic downloads are off. If nothing qualifies, it says so and leaves the language
+  missing. The wanted row records the search so the scheduler does not repeat it at once.
+- `upgradeDays` defaults to 7, accepts up to 30 days, and turns upgrades off at 0. Starting
+  the day after a provider download, including a selection in Find, the scheduler checks
+  the variant at most once a day. It remembers the last check across restarts. A hash beats
+  a release, which beats a title. Only a strictly better eligible match replaces a download.
+  The old file goes to the recycle folder even when the new one has a different format.
+  Replacements record an `upgraded` history entry. A hash match ends the search. Other
+  replacements start a new window.
+- Automatic work never overwrites a subtitle placed by hand, uploaded, extracted or saved
+  after review. A queued upgrade checks the original provider identity and file content
+  before downloading and again before publishing, so same-size edits are safe. Automatic
+  downloads also check for files saved at the target path while the job was waiting.
+  If the file changed, the job finishes as `kept ...` without writing.
+
 ## Synchronization
 
 ### Automatic timing
@@ -255,8 +284,8 @@ selects cannot be deleted (409).
 
 The web UI edits profiles under **Profiles → Subtitle languages** in Movies and TV, together with
 the default profile, **Download subtitles automatically** (on sets `enabled`, `autoSearch` and
-`autoDownload`; off clears `autoSearch`), **Minimum match score** (`cutoffScore`), **Sync
-timing automatically** (`autoSync`) and **Count subtitles inside the video file**. A **Subtitles** select sits beside the quality profile in the
+`autoDownload`; off clears `autoSearch`), **Minimum match score** (`cutoffScore`), **Look for better subtitles for**
+(`upgradeDays`), **Sync timing automatically** (`autoSync`) and **Count subtitles inside the video file**. A **Subtitles** select sits beside the quality profile in the
 movie and series settings, both add dialogs, the Explore and request add options, and the movie
 bulk edit.
 
@@ -289,7 +318,9 @@ Subtitles are managed where the title lives; the URL stays on the movie or serie
   replacing and recycling an existing file of that variant).
 - Deleting a sidecar moves it into `root/.recycle` like a replaced file, removes its row,
   recomputes wanted variants and records a `deleted` history entry. A deleted language that the
-  profile still wants can be downloaded again by automation.
+  profile still wants can be downloaded again by automation, but never the same provider file.
+- A provider download offers **Try another**, which swaps it for the next best match at or above the cutoff
+  and follows the download in the sheet.
 
 ## Wanted and Home
 
@@ -357,8 +388,10 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | GET/PUT | `/subtitle-config`, POST `/subtitle-config/test` | configuration; secrets are write-only |
 | GET/PUT | `/subtitle-profiles`, DELETE `/subtitle-profiles/{id}` | language profiles |
 | GET | `/subtitles/{kind}/{id}` | detail: sidecars, wanted, staged outputs, history, active jobs |
-| POST | `/subtitles/{kind}/{id}/search` | provider search; optional `languages` override |
-| POST | `/subtitles/{kind}/{id}/download` | queue a provider result download; `score` and `matchedBy` from the result are stored with the sidecar |
+| POST | `/subtitles/{kind}/{id}/search` | provider search; optional `languages` override; `removed` lists blocklisted results apart from `results` |
+| POST | `/subtitles/{kind}/{id}/try-another` | `{path}`: blocklist and recycle a provider download, then queue the next result meeting the cutoff; `{job?, message}` |
+| DELETE | `/subtitles/{kind}/{id}/removed/{providerId}/{fileId}` | allow a removed provider result again |
+| POST | `/subtitles/{kind}/{id}/download` | queue a provider result download; `score` and `matchedBy` from the result are stored with the sidecar; 409 for a removed result |
 | POST | `/subtitles/{kind}/{id}/sync` | queue an offset, fps, audio, reference, or advanced sync |
 | POST | `/subtitles/{kind}/{id}/translate` | queue an AI translation (staged for review) |
 | POST | `/subtitles/{kind}/{id}/extract` | extract an embedded subtitle stream |
@@ -375,7 +408,7 @@ effect or `none`, and episode videos carry `seriesId`.
 
 ## Persistence
 
-`subtitle_config`, `subtitle_profiles`, `subtitle_sidecars`,
+`subtitle_config`, `subtitle_profiles`, `subtitle_sidecars`, `subtitle_blocklist`,
 `subtitle_wanted`, `subtitle_history`, `subtitle_jobs`, `subtitle_outputs`,
 `subtitle_failures`. A finished job carries a structured `result` (sync mode, `offsetSeconds`,
 `scale`, `cues`, `track`, `outputId`, `syncSkipped`) for clients. Jobs and outputs are durable, so translation and download work survives
@@ -393,7 +426,7 @@ drains HTTP and then stops workers cannot leave a subtitle scan writing to the d
 
 The UI gates itself with the central permissions: inventory, detail, history, jobs, wanted,
 streams, series state, and file reads need `subtitles.read`; search, search-missing, download,
-upload, file delete, sync, translate, extract, scan, job cancel, and output apply/discard need
+try another, allow again, upload, file delete, sync, translate, extract, scan, job cancel, and output apply/discard need
 `subtitles.write`; subtitle
 configuration, language profiles, and provider settings need `settings.read` /
 `settings.write`. Accounts without `settings.read` never request configuration,

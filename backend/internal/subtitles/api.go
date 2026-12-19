@@ -119,7 +119,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 			return
 		}
 		// Older clients omit newer switches when saving settings.
-		input := Config{EmbeddedSubtitles: current.EmbeddedSubtitles, AutoSync: current.AutoSync}
+		input := Config{EmbeddedSubtitles: current.EmbeddedSubtitles, AutoSync: current.AutoSync, UpgradeDays: current.UpgradeDays}
 		if !decodeSubtitleBody(w, r, &input, true, "config") {
 			return
 		}
@@ -273,6 +273,31 @@ func (s *Service) Register(mux *http.ServeMux) {
 			return
 		}
 		if err := s.DeleteSidecarFile(r.Context(), kind, id, rel); err != nil {
+			respondSubtitle(w, 0, nil, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/v1/subtitles/{kind}/{id}/try-another", func(w http.ResponseWriter, r *http.Request) {
+		kind, id, ok := videoPath(w, r)
+		if !ok {
+			return
+		}
+		var input struct {
+			Path string `json:"path"`
+		}
+		if !decodeSubtitleBody(w, r, &input, true, "try another") {
+			return
+		}
+		result, err := s.TryAnother(r.Context(), kind, id, input.Path)
+		respondSubtitle(w, http.StatusOK, result, err)
+	})
+	mux.HandleFunc("DELETE /api/v1/subtitles/{kind}/{id}/removed/{provider}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		kind, id, ok := videoPath(w, r)
+		if !ok {
+			return
+		}
+		if err := s.AllowAgain(r.Context(), kind, id, r.PathValue("provider"), r.PathValue("file")); err != nil {
 			respondSubtitle(w, 0, nil, err)
 			return
 		}

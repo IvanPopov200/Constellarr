@@ -185,6 +185,7 @@ export function SubtitleLanguages({ className }: { className?: string }) {
   const config = useLive('subtitle-language-config', subtitlesApi.config)
   const [saving, setSaving] = useState(false)
   const [score, setScore] = useState<number | null | undefined>(undefined)
+  const [upgradeDays, setUpgradeDays] = useState<number | null | undefined>(undefined)
   const [dialog, setDialog] = useState<{ profile: SubtitleProfile; open: boolean; key: number } | null>(null)
 
   const persist = async (update: Partial<SubtitleConfig>, message: string) => {
@@ -206,6 +207,7 @@ export function SubtitleLanguages({ className }: { className?: string }) {
   const defaultId = list.find((profile) => profile.id === settings?.defaultProfileId)?.id ?? list[0]?.id ?? ''
   const automatic = Boolean(settings?.enabled && settings.autoSearch && settings.autoDownload)
   const scoreValue = score === undefined ? (settings?.cutoffScore ?? null) : score
+  const upgradeValue = upgradeDays === undefined ? (settings?.upgradeDays ?? null) : upgradeDays
 
   return (
     <section aria-labelledby="subtitle-languages-title" className={cn('grid min-w-0 items-start gap-x-10 gap-y-6 border-t border-border pt-8 lg:grid-cols-[15rem_minmax(0,1fr)]', className)}>
@@ -269,6 +271,20 @@ export function SubtitleLanguages({ className }: { className?: string }) {
                 onBlur={() => {
                   if (score === undefined || score === null || score < 1 || score > 100 || score === settings.cutoffScore) return
                   void persist({ cutoffScore: score }, 'Minimum match score updated').then(() => setScore(undefined))
+                }}
+                onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+              />
+            </Field>
+            <Field label="Look for better subtitles for" htmlFor="subtitle-upgrade-days" hint="Days to check for a closer match after a provider download, including one picked in Find. Set to 0 to turn off upgrades." error={upgradeValue === null ? 'Enter a number of days.' : undefined}>
+              <NumberInput
+                id="subtitle-upgrade-days"
+                value={upgradeValue}
+                min={0}
+                max={30}
+                onChange={setUpgradeDays}
+                onBlur={() => {
+                  if (upgradeDays === undefined || upgradeDays === null || upgradeDays < 0 || upgradeDays > 30 || upgradeDays === settings.upgradeDays) return
+                  void persist({ upgradeDays }, upgradeDays ? `Looking for better subtitles for ${upgradeDays} days` : 'No longer looking for better subtitles').then(() => setUpgradeDays(undefined))
                 }}
                 onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
               />

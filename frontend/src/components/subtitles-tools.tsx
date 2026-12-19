@@ -42,7 +42,7 @@ export type ToolContext = {
 
 // Shared tail of every task panel: the action, the job it started, an error, and the result once it lands.
 // On phones the action row sticks flush to the sheet bottom (past its padding); the wrapper dissolves so the whole panel bounds it.
-function TaskFooter({ task, ctx, children }: { task: Task; ctx: ToolContext; children: ReactNode }) {
+export function TaskFooter({ task, ctx, children }: { task: Task; ctx: ToolContext; children: ReactNode }) {
   const staged = ctx.detail.outputs.filter((output) => output.id === ctx.produced[task])
   const note = ctx.note[task]
   return (
@@ -123,10 +123,12 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
   const [extra, setExtra] = useState<SubtitleLanguagePreference[]>([])
   const [chosen, setChosen] = useState<string[]>(() => (missing.length > 0 ? missing : candidates.map(variantKey)))
   const [results, setResults] = useState<SubtitleResult[] | null>(null)
+  const [removed, setRemoved] = useState<SubtitleResult[]>([])
   const [warnings, setWarnings] = useState<string[]>([])
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
   const [downloading, setDownloading] = useState('')
+  const [allowing, setAllowing] = useState('')
   const options = [...candidates, ...extra]
   const busy = ctx.job !== null
   const languages = options.filter((item) => chosen.includes(variantKey(item)))
@@ -137,6 +139,7 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
     try {
       const outcome = await subtitlesApi.search(ctx.kind, ctx.id, languages)
       setResults(outcome.results)
+      setRemoved(outcome.removed)
       setWarnings(outcome.warnings)
     } catch (cause) {
       setError(errorMessage(cause))
@@ -210,21 +213,23 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
       ))}
       <section aria-labelledby="subtitle-results" className="space-y-1">
         <h3 id="subtitle-results" role="status" className="figures text-[13px] text-muted-foreground">
-          {searching ? 'Searching providers…' : results === null ? (languages.length === 0 && providerReady !== false ? 'Choose at least one language.' : '') : results.length === 0 ? 'No subtitles found for these languages.' : plural(results.length, 'result')}
+          {searching ? 'Searching providers…' : results === null ? (languages.length === 0 && providerReady !== false ? 'Choose at least one language.' : '') : results.length + removed.length === 0 ? 'No subtitles found for these languages.' : [plural(results.length, 'result'), removed.length > 0 && `${removed.length} removed earlier`].filter(Boolean).join(' · ')}
         </h3>
-        {results && results.length > 0 && (
+        {results && results.length + removed.length > 0 && (
           <ul className={cn('divide-y divide-border transition-opacity duration-200', searching && 'opacity-50')}>
-            {results.map((result) => {
+            {[...results, ...removed].map((result) => {
               const key = `${result.providerId}-${result.fileId}`
               const name = result.release || result.fileName || `Subtitle from ${result.providerName}`
+              const isRemoved = removed.includes(result)
               return (
                 <li key={key} className="flex items-center gap-3 py-2.5">
-                  <div className="min-w-0 flex-1">
+                  <div className={cn('min-w-0 flex-1', isRemoved && 'opacity-60')}>
                     <p className="line-clamp-2 text-[13.5px] font-medium [overflow-wrap:anywhere]" title={name}>
                       {name}
                     </p>
                     <p className="figures mt-0.5 text-[12.5px] text-muted-foreground">
                       {[
+                        isRemoved && 'Removed earlier',
                         variantText(result),
                         (result.format || 'srt').toUpperCase(),
                         result.fps > 0 && `${result.fps} fps`,
@@ -235,34 +240,60 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
                         .join(' · ')}
                     </p>
                   </div>
-                  <span title="How the result matched the video file, and its score out of 100" className="figures shrink-0 text-right text-[13px] text-muted-foreground">
+                  <span title="How the result matched the video file, and its score out of 100" className={cn('figures shrink-0 text-right text-[13px] text-muted-foreground', isRemoved && 'opacity-60')}>
                     {matchReasons[result.matchedBy] ?? 'Title'} · {result.score}
                   </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="pointer-coarse:h-11"
-                    busy={ctx.job?.task === 'find' && downloading === key}
-                    disabled={busy}
-                    aria-label={`Download ${name}`}
-                    onClick={() => {
-                      setDownloading(key)
-                      void ctx.run('find', 'Download', () =>
-                        subtitlesApi.download(ctx.kind, ctx.id, {
-                          providerId: result.providerId,
-                          fileId: result.fileId,
-                          language: result.language,
-                          forced: result.forced,
-                          hi: result.hi,
-                          fileName: result.fileName,
-                          score: result.score,
-                          matchedBy: result.matchedBy,
-                        }),
-                      )
-                    }}
-                  >
-                    Download
-                  </Button>
+                  {isRemoved ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="pointer-coarse:h-11"
+                      busy={allowing === key}
+                      disabled={allowing !== ''}
+                      aria-label={`Allow ${name} again`}
+                      onClick={async () => {
+                        setAllowing(key)
+                        try {
+                          await subtitlesApi.allowAgain(ctx.kind, ctx.id, result.providerId, result.fileId)
+                          setRemoved((current) => current.filter((item) => item !== result))
+                          setResults((current) => [...(current ?? []), result].sort((a, b) => b.score - a.score))
+                          toast(`${name} is back in searches.`)
+                        } catch (cause) {
+                          toast(errorMessage(cause), { tone: 'error' })
+                        } finally {
+                          setAllowing('')
+                        }
+                      }}
+                    >
+                      Allow again
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="pointer-coarse:h-11"
+                      busy={ctx.job?.task === 'find' && downloading === key}
+                      disabled={busy}
+                      aria-label={`Download ${name}`}
+                      onClick={() => {
+                        setDownloading(key)
+                        void ctx.run('find', 'Download', () =>
+                          subtitlesApi.download(ctx.kind, ctx.id, {
+                            providerId: result.providerId,
+                            fileId: result.fileId,
+                            language: result.language,
+                            forced: result.forced,
+                            hi: result.hi,
+                            fileName: result.fileName,
+                            score: result.score,
+                            matchedBy: result.matchedBy,
+                          }),
+                        )
+                      }}
+                    >
+                      Download
+                    </Button>
+                  )}
                 </li>
               )
             })}

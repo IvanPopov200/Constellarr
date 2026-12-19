@@ -241,8 +241,8 @@ func (s *Store) Inventory(ctx context.Context) (map[string][]Sidecar, error) {
 
 func querySidecars(ctx context.Context, q querier, where string, args ...any) (map[string][]Sidecar, error) {
 	rows, err := q.Query(ctx,
-		`SELECT video_kind, video_id, rel_path, language, format, forced, hi, source, size, score, matched_by, sync_offset, framerate_corrected, updated_at
-		 FROM subtitle_sidecars `+where+` ORDER BY video_kind, video_id, rel_path`, args...)
+		`SELECT video_kind, video_id, rel_path, language, format, forced, hi, source, size, score, matched_by, sync_offset, framerate_corrected, updated_at,
+		 provider_id, file_id, download_digest FROM subtitle_sidecars `+where+` ORDER BY video_kind, video_id, rel_path`, args...)
 	if err != nil {
 		return nil, dbError("list subtitle sidecars", err)
 	}
@@ -251,13 +251,81 @@ func querySidecars(ctx context.Context, q querier, where string, args ...any) (m
 	for rows.Next() {
 		var item Sidecar
 		if err := rows.Scan(&item.Kind, &item.VideoID, &item.Path, &item.Language, &item.Format,
-			&item.Forced, &item.HI, &item.Source, &item.Size, &item.Score, &item.MatchedBy, &item.SyncOffset, &item.FramerateCorrected, &item.UpdatedAt); err != nil {
+			&item.Forced, &item.HI, &item.Source, &item.Size, &item.Score, &item.MatchedBy, &item.SyncOffset, &item.FramerateCorrected, &item.UpdatedAt,
+			&item.ProviderID, &item.FileID, &item.downloadDigest); err != nil {
 			return nil, dbError("list subtitle sidecars", err)
 		}
 		key := videoKey(item.Kind, item.VideoID)
 		out[key] = append(out[key], item)
 	}
 	return out, rows.Err()
+}
+
+// Sidecar returns one stored sidecar of a video.
+func (s *Store) Sidecar(ctx context.Context, kind, id, rel string) (Sidecar, error) {
+	rows, err := querySidecars(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND rel_path = ?3`, kind, id, rel)
+	if err != nil {
+		return Sidecar{}, err
+	}
+	if found := rows[videoKey(kind, id)]; len(found) > 0 {
+		return found[0], nil
+	}
+	return Sidecar{}, ErrNotFound
+}
+
+// UpgradeCandidates returns the oldest due downloads in the upgrade window.
+func (s *Store) UpgradeCandidates(ctx context.Context, since, before time.Time, limit int) ([]Sidecar, error) {
+	rows, err := querySidecars(ctx, s.pool, `WHERE rowid IN (
+		SELECT rowid FROM subtitle_sidecars WHERE download_digest <> '' AND updated_at >= ?1 AND date(updated_at) < date('now')
+		AND (upgrade_searched_at IS NULL OR upgrade_searched_at <= ?2)
+		ORDER BY upgrade_searched_at, updated_at LIMIT ?3)`, since.UTC(), before.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	out := []Sidecar{}
+	for _, list := range rows {
+		out = append(out, list...)
+	}
+	return out, nil
+}
+
+// MarkUpgradeSearched records an upgrade search so a restart or failing provider never repeats it within the day.
+func (s *Store) MarkUpgradeSearched(ctx context.Context, sidecar Sidecar) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE subtitle_sidecars SET upgrade_searched_at = ?4 WHERE video_kind = ?1 AND video_id = ?2 AND rel_path = ?3`,
+		sidecar.Kind, sidecar.VideoID, sidecar.Path, time.Now().UTC()); err != nil {
+		return dbError("record subtitle upgrade search", err)
+	}
+	return nil
+}
+
+// Blocked returns the provider results removed from one video, keyed by provider and file id.
+func (s *Store) Blocked(ctx context.Context, kind, id string) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT provider_id, file_id FROM subtitle_blocklist WHERE video_kind = ?1 AND video_id = ?2`, kind, id)
+	if err != nil {
+		return nil, dbError("list removed subtitles", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var provider, file string
+		if err := rows.Scan(&provider, &file); err != nil {
+			return nil, dbError("list removed subtitles", err)
+		}
+		out[provider+"/"+file] = true
+	}
+	return out, rows.Err()
+}
+
+// Allow returns a removed provider result to one video's searches.
+func (s *Store) Allow(ctx context.Context, kind, id, provider, file string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM subtitle_blocklist WHERE video_kind = ?1 AND video_id = ?2 AND provider_id = ?3 AND file_id = ?4`, kind, id, provider, file)
+	if err != nil {
+		return dbError("allow subtitle again", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // scanChange is one video whose scanned state differs from the stored snapshot the scan compared it against.
@@ -326,6 +394,7 @@ func (s *Store) TrackedVideos(ctx context.Context) ([]videoRef, error) {
 		`SELECT video_kind, video_id FROM subtitle_sidecars
 		 UNION SELECT video_kind, video_id FROM subtitle_wanted
 		 UNION SELECT video_kind, video_id FROM subtitle_tracks
+		 UNION SELECT video_kind, video_id FROM subtitle_blocklist
 		 UNION SELECT video_kind, video_id FROM subtitle_outputs WHERE status = 'pending'`)
 	if err != nil {
 		return nil, dbError("list subtitle videos", err)
@@ -354,6 +423,7 @@ func (s *Store) ForgetVideos(ctx context.Context, refs []videoRef) error {
 			`DELETE FROM subtitle_sidecars WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_wanted WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_tracks WHERE video_kind = ?1 AND video_id = ?2`,
+			`DELETE FROM subtitle_blocklist WHERE video_kind = ?1 AND video_id = ?2`,
 			`DELETE FROM subtitle_outputs WHERE video_kind = ?1 AND video_id = ?2 AND status = 'pending'`,
 		} {
 			if _, err := tx.Exec(ctx, query, ref.Kind, ref.ID); err != nil {
@@ -479,6 +549,7 @@ func sameWanted(a, b []Wanted) bool {
 }
 
 // replaceSidecars reconciles one video's stored sidecars with the files found on disk, keeping each row's source and match.
+// A file whose size changed outside Constellarr was edited by hand, so it is never replaced automatically.
 func replaceSidecars(ctx context.Context, tx db.Tx, kind, id string, sidecars []Sidecar) error {
 	paths := make([]string, 0, len(sidecars))
 	for _, sidecar := range sidecars {
@@ -499,7 +570,7 @@ func replaceSidecars(ctx context.Context, tx db.Tx, kind, id string, sidecars []
 			 VALUES (?1, ?2, ?3, '', '', ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 			 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
 			 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced,
-			     hi = EXCLUDED.hi, size = EXCLUDED.size, updated_at = ?10
+			     hi = EXCLUDED.hi, size = EXCLUDED.size, updated_at = ?10, download_digest = CASE WHEN size = EXCLUDED.size THEN download_digest ELSE '' END
 			 WHERE language <> EXCLUDED.language OR format <> EXCLUDED.format OR forced <> EXCLUDED.forced
 			     OR hi <> EXCLUDED.hi OR size <> EXCLUDED.size`,
 			kind, id, sidecar.Path, sidecar.Language, sidecar.Format, sidecar.Forced, sidecar.HI, sidecar.Source, sidecar.Size, time.Now().UTC()); err != nil {
@@ -526,27 +597,46 @@ func (s *Store) UpsertSidecar(ctx context.Context, sidecar Sidecar) error {
 
 func upsertSidecar(ctx context.Context, tx db.Tx, sidecar Sidecar) error {
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at, score, matched_by, sync_offset, framerate_corrected)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+		`INSERT INTO subtitle_sidecars (video_kind, video_id, rel_path, language, format, forced, hi, source, size, updated_at, score, matched_by, sync_offset, framerate_corrected,
+		     provider_id, file_id, download_digest)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
 		 ON CONFLICT (video_kind, video_id, rel_path) DO UPDATE
 		 SET language = EXCLUDED.language, format = EXCLUDED.format, forced = EXCLUDED.forced, hi = EXCLUDED.hi,
 		     source = EXCLUDED.source, size = EXCLUDED.size, updated_at = ?10, score = ?11, matched_by = ?12,
-		     sync_offset = ?13, framerate_corrected = ?14`,
+		     sync_offset = ?13, framerate_corrected = ?14, provider_id = ?15, file_id = ?16, download_digest = ?17, upgrade_searched_at = NULL`,
 		sidecar.Kind, sidecar.VideoID, sidecar.Path, sidecar.Language, sidecar.Format, sidecar.Forced, sidecar.HI,
-		sidecar.Source, sidecar.Size, time.Now().UTC(), sidecar.Score, sidecar.MatchedBy, sidecar.SyncOffset, sidecar.FramerateCorrected); err != nil {
+		sidecar.Source, sidecar.Size, time.Now().UTC(), sidecar.Score, sidecar.MatchedBy, sidecar.SyncOffset, sidecar.FramerateCorrected,
+		sidecar.ProviderID, sidecar.FileID, sidecar.downloadDigest); err != nil {
 		return dbError("save subtitle sidecar", err)
 	}
 	return nil
 }
 
-func (s *Store) DeleteSidecar(ctx context.Context, kind, id, rel string) error {
-	tag, err := s.pool.Exec(ctx,
+// DeleteSidecar forgets one sidecar; block also keeps its provider file out of the video's later searches.
+func (s *Store) DeleteSidecar(ctx context.Context, kind, id, rel string, block bool) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return dbError("delete subtitle sidecar", err)
+	}
+	defer tx.Rollback(ctx)
+	if block {
+		if _, err := tx.Exec(ctx, `INSERT INTO subtitle_blocklist (video_kind, video_id, provider_id, file_id)
+			SELECT video_kind, video_id, provider_id, file_id FROM subtitle_sidecars
+			WHERE video_kind = ?1 AND video_id = ?2 AND rel_path = ?3 AND file_id <> ''
+			ON CONFLICT DO NOTHING`, kind, id, rel); err != nil {
+			return dbError("remove subtitle from searches", err)
+		}
+	}
+	tag, err := tx.Exec(ctx,
 		`DELETE FROM subtitle_sidecars WHERE video_kind = ?1 AND video_id = ?2 AND rel_path = ?3`, kind, id, rel)
 	if err != nil {
 		return dbError("delete subtitle sidecar", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return dbError("delete subtitle sidecar", err)
 	}
 	return nil
 }
@@ -838,17 +928,19 @@ func (s *Store) DueWanted(ctx context.Context, limit int) ([]Wanted, error) {
 	return out, rows.Err()
 }
 
-// MarkWantedAttempt records one search attempt with its next retry time.
+// MarkWantedAttempt records a retry only if the language still has the expected status.
 func (s *Store) MarkWantedAttempt(ctx context.Context, item Wanted, status, message string, next time.Time) error {
-	_, err := s.pool.Exec(ctx,
+	tag, err := s.pool.Exec(ctx,
 		`UPDATE subtitle_wanted SET attempts = attempts + 1, last_attempt_at = ?9, next_attempt_at = ?6,
-		 status = ?5, error = ?7, updated_at = ?9
-		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?8`,
+		 error = ?7, updated_at = ?9
+		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?8 AND status = ?5`,
 		item.Kind, item.VideoID, item.Language, item.Forced, status, next.UTC(), truncate(message, maxTextRunes), item.HI, time.Now().UTC())
 	if err != nil {
 		return dbError("update wanted subtitles", err)
 	}
-	events.Publish(events.Subtitles, item.VideoID)
+	if tag.RowsAffected() > 0 {
+		events.Publish(events.Subtitles, item.VideoID)
+	}
 	return nil
 }
 
