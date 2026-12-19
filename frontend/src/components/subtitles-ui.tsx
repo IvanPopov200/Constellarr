@@ -42,6 +42,7 @@ const sourceLabels: Record<string, string> = {
   review: 'Saved after review',
   scan: 'Found on disk',
   upload: 'Uploaded',
+  translated: 'Machine translated',
 }
 
 export function sourceLabel(source: string) {

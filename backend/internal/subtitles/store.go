@@ -123,6 +123,7 @@ func applyConfigDefaults(cfg Config) Config {
 	fillInt(&cfg.AI.MaxTotalTokens, defaults.AI.MaxTotalTokens)
 	fillInt(&cfg.AI.MaxCharacters, defaults.AI.MaxCharacters)
 	fillFloat(&cfg.AI.Temperature, defaults.AI.Temperature)
+	fillInt(&cfg.AI.AutoDailyLimit, defaults.AI.AutoDailyLimit)
 	cfg.AI.BaseURL, cfg.AI.APIKey, cfg.AI.Model = "", "", ""
 	return cfg
 }
@@ -282,7 +283,7 @@ func (s *Store) Sidecar(ctx context.Context, kind, id, rel string) (Sidecar, err
 // UpgradeCandidates returns the oldest due downloads in the upgrade window.
 func (s *Store) UpgradeCandidates(ctx context.Context, since, before time.Time, limit int) ([]Sidecar, error) {
 	rows, err := querySidecars(ctx, s.pool, `WHERE rowid IN (
-		SELECT rowid FROM subtitle_sidecars WHERE download_digest <> '' AND updated_at >= ?1 AND date(updated_at) < date('now')
+		SELECT rowid FROM subtitle_sidecars WHERE download_digest <> '' AND source <> 'translated' AND updated_at >= ?1 AND date(updated_at) < date('now')
 		AND (upgrade_searched_at IS NULL OR upgrade_searched_at <= ?2)
 		ORDER BY upgrade_searched_at, updated_at LIMIT ?3)`, since.UTC(), before.UTC(), limit)
 	if err != nil {
@@ -725,7 +726,7 @@ func (s *Store) ResetWanted(ctx context.Context, kind string, ids ...string) err
 func (s *Store) RetryUnfound(ctx context.Context, profile *string) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE subtitle_wanted SET attempts = 0, last_attempt_at = NULL, next_attempt_at = NULL, error = ''
-		 WHERE status = 'wanted' AND error <> '' AND (?1 IS NULL OR coalesce(CASE video_kind
+		 WHERE status IN ('wanted', 'translated') AND error <> '' AND (?1 IS NULL OR coalesce(CASE video_kind
 		     WHEN 'movie' THEN (SELECT data->>'subtitleProfileId' FROM movies WHERE id = video_id)
 		     WHEN 'episode' THEN (SELECT s.data->>'subtitleProfileId' FROM tv_episodes e JOIN tv_series s ON s.id = e.series_id WHERE e.id = video_id)
 		 END, '') IN (?1, CASE WHEN ?1 = (SELECT data->>'defaultProfileId' FROM subtitle_config) THEN '' END))`, profile)
@@ -941,7 +942,7 @@ func (s *Store) DueWanted(ctx context.Context, limit int) ([]Wanted, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT video_kind, video_id, language, forced, hi, status, attempts, last_attempt_at, next_attempt_at, error
 		 FROM subtitle_wanted
-		 WHERE status = 'wanted' AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
+		 WHERE status IN ('wanted', 'translated') AND (next_attempt_at IS NULL OR next_attempt_at <= ?2)
 		 ORDER BY imported_at DESC NULLS LAST, video_kind, video_id, language, forced, hi
 		 LIMIT ?1`, limit, s.now().UTC())
 	if err != nil {
@@ -980,7 +981,7 @@ func (s *Store) MarkWantedAttempt(ctx context.Context, item Wanted, status, mess
 func (s *Store) DeferWanted(ctx context.Context, item Wanted, message string, next time.Time) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE subtitle_wanted SET next_attempt_at = ?6, error = ?7
-		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5 AND status = 'wanted'`,
+		 WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND hi = ?5 AND status IN ('wanted', 'translated')`,
 		item.Kind, item.VideoID, item.Language, item.Forced, item.HI, next.UTC(), truncate(message, maxTextRunes))
 	if err != nil {
 		return dbError("update wanted subtitles", err)
@@ -989,6 +990,23 @@ func (s *Store) DeferWanted(ctx context.Context, item Wanted, message string, ne
 		events.Publish(events.Subtitles, item.VideoID)
 	}
 	return nil
+}
+
+// AutoTranslations reports whether a variant has an automatic translation queued, running or saved, and how many were queued since.
+// Failed, skipped and cancelled ones leave the variant to a later search.
+func (s *Store) AutoTranslations(ctx context.Context, item Wanted, stamp string, since time.Time) (bool, int, error) {
+	var exists bool
+	var count int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT coalesce(max(video_kind = ?1 AND video_id = ?2 AND language = ?3 AND coalesce(payload->>'$.forced', false) = ?4
+		     AND payload->>'$.videoStamp' = ?6
+		     AND (status IN ('queued', 'running') OR (status = 'done' AND coalesce(result->>'$.cues', 0) > 0))), false),
+		     count(*) FILTER (WHERE created_at >= ?5)
+		 FROM subtitle_jobs WHERE kind = 'translate' AND payload->>'$.automatic'`,
+		item.Kind, item.VideoID, item.Language, item.Forced, since.UTC(), stamp).Scan(&exists, &count); err != nil {
+		return false, 0, dbError("count automatic translations", err)
+	}
+	return exists, count, nil
 }
 
 // providerPause is a stored quota or rate-limit pause.

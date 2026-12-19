@@ -382,8 +382,39 @@ Integrity rules enforced before anything is saved:
   closed with no partial output
 
 Budgets (`ai.maxRequests`, `ai.maxTotalTokens`, `ai.maxTokens`, `ai.maxCharacters`) abort a
-job when exceeded. Finished translations are staged as `subtitle_outputs` and must be applied
+job when exceeded. Translations started by hand are staged as `subtitle_outputs` and must be applied
 through `POST /api/v1/subtitles/outputs/{id}/apply` (atomic publish with recycle) or discarded.
+
+### Automatic translation
+
+In Connections, configure the shared AI provider and turn on **Allow subtitle translation**
+before enabling **Translate when nothing is found** (`ai.autoTranslate`, off by default).
+Starting with the third automatic search attempt for a missing language, Constellarr can
+queue a translation if the search finds no usable result. A search that returns only
+provider errors cannot trigger a translation. If all providers are paused, the search
+waits without counting an attempt.
+
+Constellarr looks for a text subtitle in another language, trying the profile's languages
+in order, then English, then any other language. A sidecar takes priority over an embedded
+track of equal rank. FFmpeg extracts embedded text tracks to a private temporary file.
+The source must match the forced flag and hearing-impaired requirements. Image subtitles
+and machine translations are ineligible.
+
+The daily limit (`ai.autoDailyLimit`) defaults to 20 automatic jobs and accepts 1 to 1000.
+Each job counts on the UTC day it enters the queue, even if it later fails, skips work or
+is cancelled. The usual translation budgets also apply. When the daily limit is reached,
+the next search checks again. Manual translations still require review.
+
+The job checks that automatic translation is enabled and the language is still missing.
+It saves the result beside the video with source `translated`, shown as **Machine translated**
+on the title page. Deleting the translation prevents automatic translation of that variant
+again for the same video file. A replacement import can qualify again.
+
+A machine translation counts as present for the profile cutoff and the Wanted list.
+Automatic searches continue on the usual schedule. With automatic downloads enabled,
+a provider result that meets `cutoffScore` can replace the translation regardless of match
+class or upgrade window. Constellarr checks the file digest before replacement to protect
+edits and moves the original translation to the recycle folder.
 
 ## Subtitle languages per title
 
@@ -498,7 +529,8 @@ A new file, a change to the selected language profile, or a newly available prov
 the wait. While every provider for a video is paused, its variants wait for the first one to
 resume without counting an attempt. Due variants are searched newest import first
 (`subtitle_wanted.imported_at`, the latest import time of the title's files). Wanted rows
-are recomputed on every scan, and `satisfied`/`cutoff`/`ignored` variants are not searched.
+are recomputed on every scan, and `satisfied`/`cutoff`/`ignored` variants are not searched;
+`translated` variants are, as described under Automatic translation.
 
 ## HTTP API
 

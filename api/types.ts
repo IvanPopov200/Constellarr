@@ -2285,6 +2285,10 @@ export type SubtitlesAIConfig = {
     maxCharacters: number;
     temperature: number;
     overrideExisting: boolean;
+    // AutoTranslate saves a machine translation, without review, for a wanted language automatic searches keep missing.
+    autoTranslate: boolean;
+    // AutoDailyLimit caps the automatic translations queued per UTC day.
+    autoDailyLimit: number;
 };
 
 // From subtitles/types.go
@@ -2702,7 +2706,8 @@ export type SubtitlesVideoDetail = {
 };
 
 // From subtitles/types.go
-// Wanted is the search state of one wanted language variant.
+// Wanted is the search state of one wanted language variant. Status translated means only a machine translation
+// covers it: it counts as present, and searches continue for a provider subtitle to replace it.
 export type SubtitlesWanted = {
     kind: string;
     videoId: string;

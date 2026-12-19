@@ -61,6 +61,12 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 	if status, _ := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles", ""); status != http.StatusNotFound {
 		t.Fatalf("retired library listing answered %d", status)
 	}
+	// A client that predates automatic translation must preserve the switch and spending limit.
+	cfg, _ := fixture.service.Config(ctx)
+	cfg.AI.Enabled, cfg.AI.AutoTranslate, cfg.AI.AutoDailyLimit = true, true, 3
+	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
 	// Config writes accept secrets but never return them.
 	configBody := `{"enabled":true,"autoSearch":true,"autoDownload":true,"scanMinutes":30,"searchIntervalHours":6,` +
 		`"retryMinutes":60,"cutoffScore":60,"providerTimeoutSeconds":20,"defaultProfileId":"default",` +
@@ -70,7 +76,7 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 		`"sync":{"helperPath":"","ffmpegPath":"","timeoutSeconds":600,"maxOffsetSeconds":60,"minScore":0,` +
 		`"qualityMaxOffsetSeconds":30,"maxFramerateDeviation":0.1,"vad":"","audioReferenceSeconds":3600,` +
 		`"maxEmbeddedStreamIndex":64},` +
-		`"ai":{"enabled":false,"baseURL":"","model":"","timeoutSeconds":120,"maxTokens":4096,` +
+		`"ai":{"enabled":true,"baseURL":"","model":"","timeoutSeconds":120,"maxTokens":4096,` +
 		`"maxRequests":200,"maxTotalTokens":300000,"maxCharacters":6000,"temperature":0.2,"overrideExisting":false}}`
 	status, raw = apiRequest(t, handler, http.MethodPut, "/api/v1/subtitle-config", configBody)
 	if status != http.StatusOK {
@@ -82,6 +88,9 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 	var view Config
 	if err := json.Unmarshal(raw, &view); err != nil {
 		t.Fatal(err)
+	}
+	if !view.AI.AutoTranslate || view.AI.AutoDailyLimit != 3 {
+		t.Fatalf("legacy save changed automatic translation settings: %s", raw)
 	}
 	if !view.AutoSync || !view.EmbeddedSubtitles || !slices.Equal(view.Providers[0].SecretsSet, []string{"apiKey", "password"}) || view.Providers[0].Settings["username"] != "user" {
 		t.Fatalf("configured flags missing: %s", raw)

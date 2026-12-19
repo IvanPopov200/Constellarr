@@ -217,13 +217,31 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
       <AIProviderSection doc={doc} ai={ai}>
         <Loaded resource={subtitles} rows={1}>
           {draft => (
-            <Switch
-              label="Allow subtitle translation"
-              description={aiReady ? 'Translations always wait for review before they are saved.' : 'Set up and save an AI provider first.'}
-              checked={draft.translation}
-              disabled={!aiReady && !draft.translation}
-              onChange={translation => subtitles.set({ translation })}
-            />
+            <div className="space-y-4">
+              <Switch
+                label="Allow subtitle translation"
+                description={aiReady ? 'Translations you start wait for review before they are saved.' : 'Set up and save an AI provider first.'}
+                checked={draft.translation}
+                disabled={!aiReady && !draft.translation}
+                onChange={translation => subtitles.set({ translation, autoTranslate: translation && draft.autoTranslate })}
+              />
+              <Switch
+                label="Translate when nothing is found"
+                description={
+                  aiReady && draft.translation
+                    ? 'After three unsuccessful searches, translate an existing subtitle and save it without review. Keep searching for a provider subtitle to replace it.'
+                    : 'Needs an AI provider and Allow subtitle translation.'
+                }
+                checked={draft.autoTranslate}
+                disabled={(!aiReady || !draft.translation) && !draft.autoTranslate}
+                onChange={autoTranslate => subtitles.set({ autoTranslate })}
+              />
+              {draft.autoTranslate && (
+                <Field label="Automatic translations per day" htmlFor="subtitle-auto-daily" hint="The limit resets at midnight UTC." error={doc.fieldError('subtitle-auto-daily')} className="sm:max-w-[calc(50%-0.5rem)]">
+                  <NumberInput id="subtitle-auto-daily" min={1} max={1000} value={draft.autoDailyLimit} onChange={autoDailyLimit => subtitles.set({ autoDailyLimit })} />
+                </Field>
+              )}
+            </div>
           )}
         </Loaded>
       </AIProviderSection>

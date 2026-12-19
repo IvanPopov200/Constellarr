@@ -3,13 +3,19 @@ package subtitles
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"path"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,6 +34,9 @@ const (
 )
 
 var labelPattern = regexp.MustCompile(`[\[(]([A-Z0-9][A-Z0-9 '.,!?&/+-]{0,38})[\])]`)
+
+// textCodecs are the embedded subtitle codecs ffmpeg can turn into SRT; image subtitles cannot be translated.
+var textCodecs = map[string]bool{"subrip": true, "srt": true, "ass": true, "ssa": true, "webvtt": true, "mov_text": true, "text": true}
 
 // TranslationRequest is one bounded chunk of cues sent to a translator.
 type TranslationRequest struct {
@@ -413,6 +422,209 @@ func verifyChunkReply(chunk []Cue, reply TranslationReply) error {
 		seen[cue.ID] = true
 		if !equalMarkers(markers(source.Text), markers(cue.Text)) || !preservesLabels(source.Text, cue.Text) {
 			return fmt.Errorf("%w: cue %s did not preserve formatting or labels", ErrCueIntegrity, truncate(cue.ID, 64))
+		}
+	}
+	return nil
+}
+
+// translationSource is the subtitle an automatic translation reads: a sidecar path or an embedded stream.
+type translationSource struct {
+	path     string
+	stream   *int
+	language string
+	hi       bool
+}
+
+// A replacement import may reuse the catalog ID and path of an earlier translation.
+func translationVideoStamp(video Video) string {
+	info, err := videoFileInfo(video)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+}
+
+// autoTranslate queues a machine translation of a variant whose automatic searches keep finding nothing usable,
+// and returns a note for the variant's search message.
+func (s *Service) autoTranslate(ctx context.Context, cfg Config, video Video, item Wanted, pref LanguagePreference) string {
+	if !cfg.Enabled || !cfg.AI.AutoTranslate || item.Status != "wanted" || item.Attempts+1 < autoTranslateAfter {
+		return ""
+	}
+	translator, err := s.translatorFor(cfg)
+	if err != nil {
+		return ""
+	}
+	if t, ok := translator.(interface{ Ready(context.Context) bool }); ok && !t.Ready(ctx) {
+		return "set up the shared AI provider in Connections"
+	}
+	stamp := translationVideoStamp(video)
+	if stamp == "" {
+		return ""
+	}
+	now := s.store.now().UTC()
+	exists, today, err := s.store.AutoTranslations(ctx, item, stamp, now.Truncate(24*time.Hour))
+	if err != nil || exists {
+		return ""
+	}
+	source, ok := s.translationSource(ctx, cfg, video, pref)
+	if !ok {
+		return ""
+	}
+	if today >= cfg.AI.AutoDailyLimit {
+		return fmt.Sprintf("automatic translation waits: the daily limit of %d is reached", cfg.AI.AutoDailyLimit)
+	}
+	payload, err := json.Marshal(translatePayload{
+		Path: source.path, StreamIndex: source.stream, Language: item.Language, SourceLanguage: source.language,
+		Automatic: true, VideoStamp: stamp, Forced: item.Forced, HI: source.hi,
+	})
+	if err != nil {
+		return ""
+	}
+	from := source.language + " " + path.Base(source.path)
+	if source.stream != nil {
+		from = fmt.Sprintf("%s embedded stream %d", source.language, *source.stream)
+	}
+	job, err := s.store.CreateJob(ctx, Job{
+		Kind: "translate", VideoKind: video.Kind, VideoID: video.ID, Language: item.Language,
+		Detail: fmt.Sprintf("queued machine translation into %s from %s", variantDetail(item.Language, item.Forced, source.hi), from),
+	}, payload)
+	if err != nil {
+		s.logger.Warn("subtitles: automatic translation could not be queued", "kind", video.Kind, "id", video.ID, "error", err)
+		return ""
+	}
+	s.wakeup()
+	_ = s.store.Event(ctx, HistoryEntry{
+		Kind: video.Kind, VideoID: video.ID, Action: "queued", Language: item.Language,
+		Message: fmt.Sprintf("nothing found after %d searches; queued machine translation from %s (job %s)", item.Attempts+1, from, job.ID),
+	})
+	return "queued a machine translation from " + source.language
+}
+
+// translationSource picks the text subtitle to translate into a variant: the profile's other languages in order, then English,
+// then any other language; a sidecar wins over an embedded track of the same rank. Machine translations are never a source.
+func (s *Service) translationSource(ctx context.Context, cfg Config, video Video, pref LanguagePreference) (translationSource, bool) {
+	profile, err := s.videoProfile(ctx, cfg, video)
+	if err != nil {
+		return translationSource{}, false
+	}
+	order := []string{}
+	for _, item := range profile.Languages {
+		order = append(order, item.Code)
+	}
+	order = append(order, "en")
+	rank := func(language string, forced, hi bool) int {
+		if language == "" || sameBaseLanguage(language, pref.Code) || forced != pref.Forced || !hearingAllows(pref.HearingImpaired, hi) {
+			return -1
+		}
+		if i := slices.IndexFunc(order, func(code string) bool { return languageMatches(language, code) }); i >= 0 {
+			return i
+		}
+		return len(order)
+	}
+	best, bestRank := translationSource{}, -1
+	consider := func(candidate translationSource, r int) {
+		if r >= 0 && (bestRank < 0 || r < bestRank) {
+			best, bestRank = candidate, r
+		}
+	}
+	sidecars, err := querySidecars(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND source <> 'translated'`, video.Kind, video.ID)
+	if err != nil {
+		return translationSource{}, false
+	}
+	for _, sidecar := range sidecars[videoKey(video.Kind, video.ID)] {
+		consider(translationSource{path: sidecar.Path, language: sidecar.Language, hi: sidecar.HI}, rank(sidecar.Language, sidecar.Forced, sidecar.HI))
+	}
+	streams, _, err := s.currentStreams(ctx, video)
+	if err != nil {
+		return translationSource{}, false
+	}
+	for _, stream := range streams {
+		language, ok := NormalizeLanguage(stream.Language)
+		if ok && stream.Type == "subtitle" && textCodecs[strings.ToLower(stream.Codec)] {
+			consider(translationSource{stream: &stream.Index, language: language, hi: stream.HI}, rank(language, stream.Forced, stream.HI))
+		}
+	}
+	return best, bestRank >= 0
+}
+
+// translationInput reads the subtitle a translation job translates, extracting an embedded track first.
+func (s *Service) translationInput(ctx context.Context, cfg Config, video Video, payload translatePayload) ([]byte, string, error) {
+	if payload.StreamIndex != nil {
+		data, err := extractStream(ctx, cfg, video, *payload.StreamIndex)
+		return data, "", err
+	}
+	rel, err := s.validateSidecarInput(video, payload.Path)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := ReadSubtitle(video.rootPath, rel, video.Path)
+	return data, rel, err
+}
+
+// stillWanted reports whether an automatic translation's variant is still missing.
+func (s *Service) stillWanted(ctx context.Context, video Video, payload translatePayload) bool {
+	if translationVideoStamp(video) != payload.VideoStamp {
+		return false
+	}
+	rows, err := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND language = ?3 AND forced = ?4 AND status = 'wanted'`,
+		video.Kind, video.ID, payload.Language, payload.Forced)
+	return err == nil && len(rows) > 0
+}
+
+// publishTranslation saves an automatic translation without review, never over a file that appeared while it ran.
+func (s *Service) publishTranslation(ctx context.Context, video Video, payload translatePayload, format Format, data []byte, translated TranslateResult, result *JobResult) (string, error) {
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	current, err := s.catalog.Video(ctx, video.Kind, video.ID)
+	if err != nil || current.RootID != video.RootID || current.Path != video.Path || !s.stillWanted(ctx, current, payload) {
+		return "discarded the translation: the video or its missing subtitles changed", nil
+	}
+	target := PublishTarget{
+		RootPath: video.rootPath, VideoPath: video.Path, Language: payload.Language, Forced: payload.Forced, HI: payload.HI,
+		Format: format, Source: sourceTranslated, Data: data,
+	}
+	rel, err := publishRel(video.Path, target)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(sidecarAbsPath(video, rel)); !errors.Is(err, fs.ErrNotExist) {
+		return "kept " + rel + ": a subtitle was saved there while the translation ran", nil
+	}
+	sidecar, err := PublishSidecar(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	saved, err := readSubtitleFile(video.rootPath, sidecar.Path)
+	if err != nil {
+		return "", err
+	}
+	// The digest lets a provider subtitle replace the file later only while nobody has edited it.
+	sidecar.Kind, sidecar.VideoID, sidecar.downloadDigest = video.Kind, video.ID, fmt.Sprintf("%x", sha256.Sum256(saved))
+	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
+		return "", err
+	}
+	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
+	from := payload.SourceLanguage + " " + path.Base(payload.Path)
+	if payload.StreamIndex != nil {
+		from = payload.SourceLanguage + " embedded stream " + strconv.Itoa(*payload.StreamIndex)
+	}
+	detail := fmt.Sprintf("machine translated %d cues from %s with %d requests and %d tokens; saved %s",
+		translated.Cues, from, translated.Requests, translated.Tokens, sidecar.Path)
+	result.Cues = translated.Cues
+	_ = s.store.Event(ctx, HistoryEntry{Kind: video.Kind, VideoID: video.ID, Action: "translated", Language: payload.Language, Message: detail})
+	s.announce(video, "Machine translated "+path.Base(sidecar.Path))
+	return detail, nil
+}
+
+// machineTranslation names the untouched machine translation covering a variant, for a provider subtitle to replace.
+func (s *Service) machineTranslation(ctx context.Context, video Video, pref LanguagePreference) *replacedSidecar {
+	sidecars, err := querySidecars(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND source = 'translated'`, video.Kind, video.ID)
+	if err != nil {
+		return nil
+	}
+	for _, sidecar := range sidecars[videoKey(video.Kind, video.ID)] {
+		if machineTranslated(sidecar) && sidecarSatisfies([]Sidecar{sidecar}, pref) {
+			return &replacedSidecar{Path: sidecar.Path, Digest: sidecar.downloadDigest}
 		}
 	}
 	return nil

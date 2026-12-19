@@ -288,7 +288,7 @@ export const aiSpec: ResourceSpec<AISettingsView, AIDraft> = {
 
 export type SubtitleProviderDraft = SubtitleProvider & { key: string; settings: Record<string, string>; status?: SubtitleProviderStatus }
 export type SubtitleConnections = { config: SubtitleConfig; statuses: SubtitleProviderStatus[]; types: SubtitleProviderType[] }
-export type SubtitleDraft = { providers: SubtitleProviderDraft[]; translation: boolean }
+export type SubtitleDraft = { providers: SubtitleProviderDraft[]; translation: boolean; autoTranslate: boolean; autoDailyLimit: number | null }
 
 export const subtitleProviderInput = ({ id, name, type, enabled, settings }: SubtitleProviderDraft): SubtitleProvider => ({ id, name, type, enabled, settings })
 
@@ -303,7 +303,19 @@ export const subtitleSpec: ResourceSpec<SubtitleConnections, SubtitleDraft> = {
   toDraft: ({ config, statuses }) => ({
     providers: config.providers.map(provider => ({ ...provider, settings: provider.settings ?? {}, key: provider.id, status: statuses.find(status => status.providerId === provider.id) })),
     translation: config.ai.enabled,
+    autoTranslate: config.ai.autoTranslate,
+    autoDailyLimit: config.ai.autoDailyLimit,
   }),
-  save: async ({ providers, translation }) =>
-    loadSubtitles(await subtitlesApi.updateConfig(fresh => ({ ...fresh, providers: providers.map(subtitleProviderInput), ai: { ...fresh.ai, enabled: translation } }))),
+  save: async ({ providers, translation, autoTranslate, autoDailyLimit }) => {
+    if (autoTranslate && (!Number.isInteger(autoDailyLimit) || !autoDailyLimit || autoDailyLimit < 1 || autoDailyLimit > 1000)) {
+      throw new FieldError('Enter a whole number from 1 to 1000.', 'subtitle-auto-daily')
+    }
+    return loadSubtitles(
+      await subtitlesApi.updateConfig(fresh => ({
+        ...fresh,
+        providers: providers.map(subtitleProviderInput),
+        ai: { ...fresh.ai, enabled: translation, autoTranslate, autoDailyLimit: autoTranslate && autoDailyLimit ? autoDailyLimit : fresh.ai.autoDailyLimit },
+      })),
+    )
+  },
 }

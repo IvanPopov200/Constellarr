@@ -51,6 +51,10 @@ const (
 	probeRetryAfter      = 24 * time.Hour
 	defaultSyncTimeout   = 600
 	defaultAITimeoutSecs = 120
+	defaultAutoDaily     = 20
+	// autoTranslateAfter is the number of empty automatic searches before a missing language is machine translated.
+	autoTranslateAfter = 3
+	sourceTranslated   = "translated"
 )
 
 var profileIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -350,7 +354,7 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	var tracks map[string]trackRecord
 	probesLeft := scanProbeLimit
 	canProbe := probeAvailable(cfg.Sync.FFmpegPath)
-	if cfg.EmbeddedSubtitles || slices.ContainsFunc(profiles, func(p Profile) bool { return p.SkipAudioLanguages }) {
+	if cfg.EmbeddedSubtitles || (cfg.AI.Enabled && cfg.AI.AutoTranslate) || slices.ContainsFunc(profiles, func(p Profile) bool { return p.SkipAudioLanguages }) {
 		if tracks, err = s.store.Tracks(ctx); err != nil {
 			return summary, err
 		}
@@ -386,13 +390,14 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 		}
 		summary.Sidecars += len(records)
 		key := videoKey(video.Kind, video.ID)
+		withStoredOrigin(records, inventory[key])
 		var embedded []Sidecar
 		var audio []string
 		var probed *trackRecord
 		profile := titleProfile(profiles, cfg, video.profileID)
-		needTracks := cfg.EmbeddedSubtitles || profile.SkipAudioLanguages
-		probePending := needTracks && canProbe
-		if needTracks {
+		tracksAffectWanted := cfg.EmbeddedSubtitles || profile.SkipAudioLanguages
+		probePending := tracksAffectWanted && canProbe
+		if tracksAffectWanted || (cfg.AI.Enabled && cfg.AI.AutoTranslate) {
 			abs := sidecarAbsPath(video, video.Path)
 			if info, err := videoFileInfo(video); err == nil {
 				record, ok := tracks[key]
@@ -461,6 +466,15 @@ func (s *Service) scan(ctx context.Context) (ScanSummary, error) {
 	return summary, nil
 }
 
+// withStoredOrigin carries the recorded source and digest of unchanged files, so a machine translation is still told apart.
+func withStoredOrigin(records, stored []Sidecar) {
+	for i, record := range records {
+		if j := slices.IndexFunc(stored, func(item Sidecar) bool { return item.Path == record.Path && item.Size == record.Size }); j >= 0 {
+			records[i].Source, records[i].downloadDigest = stored[j].Source, stored[j].downloadDigest
+		}
+	}
+}
+
 // diskSidecars lists the subtitle files beside a video as root-relative records.
 func diskSidecars(video Video) ([]Sidecar, error) {
 	found, err := ListSidecars(video.rootPath, video.Path)
@@ -520,7 +534,7 @@ func (s *Service) reconcileVideo(ctx context.Context, kind, id string) error {
 		return err
 	}
 	var tracks *trackRecord
-	if (cfg.EmbeddedSubtitles || profile.SkipAudioLanguages) && probeAvailable(cfg.Sync.FFmpegPath) {
+	if (cfg.EmbeddedSubtitles || profile.SkipAudioLanguages || (cfg.AI.Enabled && cfg.AI.AutoTranslate)) && probeAvailable(cfg.Sync.FFmpegPath) {
 		if info, err := videoFileInfo(video); err == nil {
 			abs := sidecarAbsPath(video, video.Path)
 			record, ok, err := s.store.VideoTracks(ctx, kind, id)
@@ -568,7 +582,7 @@ func (s *Service) searchVideos(ctx context.Context, kind string, ids []string) {
 		return
 	}
 	for _, id := range ids {
-		rows, err := queryWanted(ctx, s.store.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND status = 'wanted'
+		rows, err := queryWanted(ctx, s.store.pool, `WHERE video_kind = ?1 AND video_id = ?2 AND status IN ('wanted', 'translated')
 			AND (next_attempt_at IS NULL OR next_attempt_at <= ?3)`, kind, id, s.store.now().UTC())
 		if err != nil {
 			return
@@ -753,6 +767,8 @@ func wantedRows(profile Profile, sidecars []Sidecar, audio []string, probePendin
 			satisfiedLanguages[variant.Code] = true
 		}
 	}
+	// An untouched machine translation counts as present but leaves the variant open to a provider subtitle.
+	written := slices.DeleteFunc(slices.Clone(sidecars), machineTranslated)
 	cutoff := profile.Cutoff
 	if cutoff <= 0 || cutoff > len(languageOrder) {
 		cutoff = len(languageOrder)
@@ -768,8 +784,10 @@ func wantedRows(profile Profile, sidecars []Sidecar, audio []string, probePendin
 	for _, variant := range variants {
 		row := Wanted{Language: variant.Code, Forced: variant.Forced, HI: variant.HearingImpaired == HearingRequire, Status: "wanted", importedAt: importedAt}
 		switch {
-		case sidecarSatisfies(sidecars, variant):
+		case sidecarSatisfies(written, variant):
 			row.Status = "satisfied"
+		case sidecarSatisfies(sidecars, variant):
+			row.Status = sourceTranslated
 		case cutoffReached:
 			row.Status = "cutoff"
 		case probePending:
@@ -794,6 +812,11 @@ func sidecarSatisfies(sidecars []Sidecar, want LanguagePreference) bool {
 		}
 	}
 	return false
+}
+
+// machineTranslated reports an automatic translation nobody has edited since it was saved.
+func machineTranslated(sidecar Sidecar) bool {
+	return sidecar.Source == sourceTranslated && sidecar.downloadDigest != ""
 }
 
 // hearingAllows reports whether a subtitle with or without hearing-impaired cues fits a preference.
@@ -914,7 +937,7 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	if err := s.store.ForgetProviderPauses(ctx, reconnected); err != nil {
 		s.logger.Warn("subtitles: provider pauses were kept", "error", err)
 	}
-	if saved.DefaultProfileID != previous.DefaultProfileID || saved.EmbeddedSubtitles != previous.EmbeddedSubtitles {
+	if saved.DefaultProfileID != previous.DefaultProfileID || saved.EmbeddedSubtitles != previous.EmbeddedSubtitles || saved.AI.AutoTranslate != previous.AI.AutoTranslate {
 		s.lastScan.Store(0)
 	}
 	if added {
@@ -962,6 +985,7 @@ func defaultConfig() Config {
 			MaxTotalTokens: defaultTotalTokens,
 			MaxCharacters:  defaultChunkChars,
 			Temperature:    0.2,
+			AutoDailyLimit: defaultAutoDaily,
 		},
 	}
 }
@@ -1032,6 +1056,10 @@ func normalizeConfig(input Config) (Config, error) {
 	cfg.AI.MaxTotalTokens = clamp(cfg.AI.MaxTotalTokens, 1000, 2_000_000, defaultTotalTokens)
 	cfg.AI.MaxCharacters = clamp(cfg.AI.MaxCharacters, 500, maxChunkChars, defaultChunkChars)
 	cfg.AI.Temperature = clampFloat(cfg.AI.Temperature, 0, 2, 0.2)
+	cfg.AI.AutoDailyLimit = clamp(cfg.AI.AutoDailyLimit, 1, 1000, defaultAutoDaily)
+	if !cfg.AI.Enabled {
+		cfg.AI.AutoTranslate = false
+	}
 	return cfg, nil
 }
 

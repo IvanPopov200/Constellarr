@@ -46,6 +46,12 @@ type translatePayload struct {
 	Path           string `json:"path"`
 	Language       string `json:"language"`
 	SourceLanguage string `json:"sourceLanguage"`
+	// Automatic saves the translation for the wanted variant without review; StreamIndex reads an embedded track instead of Path.
+	Automatic   bool   `json:"automatic,omitempty"`
+	VideoStamp  string `json:"videoStamp,omitempty"`
+	Forced      bool   `json:"forced,omitempty"`
+	HI          bool   `json:"hi,omitempty"`
+	StreamIndex *int   `json:"streamIndex,omitempty"`
 }
 
 type extractPayload struct {
@@ -502,12 +508,14 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 
 // stillReplaceable reports whether the provider download an upgrade replaces is still the untouched file it was.
 func (s *Service) stillReplaceable(ctx context.Context, video Video, replaced replacedSidecar, cfg Config) bool {
-	if !cfg.Enabled || !cfg.AutoSearch || !cfg.AutoDownload || cfg.UpgradeDays <= 0 {
+	if !cfg.Enabled || !cfg.AutoSearch || !cfg.AutoDownload {
 		return false
 	}
 	current, err := s.store.Sidecar(ctx, video.Kind, video.ID, replaced.Path)
-	if err != nil || current.downloadDigest == "" || current.downloadDigest != replaced.Digest ||
-		current.ProviderID != replaced.ProviderID || current.FileID != replaced.FileID || current.UpdatedAt.Before(time.Now().AddDate(0, 0, -cfg.UpgradeDays)) {
+	// A machine translation gives way to any provider subtitle for as long as it stays untouched.
+	upgrade := err == nil && current.Source != sourceTranslated
+	if err != nil || current.downloadDigest == "" || current.downloadDigest != replaced.Digest || current.ProviderID != replaced.ProviderID ||
+		current.FileID != replaced.FileID || (upgrade && (cfg.UpgradeDays <= 0 || current.UpdatedAt.Before(time.Now().AddDate(0, 0, -cfg.UpgradeDays)))) {
 		return false
 	}
 	data, err := readSubtitleFile(video.rootPath, replaced.Path)
@@ -617,7 +625,15 @@ func (s *Service) markMiss(ctx context.Context, cfg Config, item Wanted, message
 		_ = s.store.DeferWanted(ctx, item, message, resume)
 		return
 	}
-	_ = s.store.MarkWantedAttempt(ctx, item, "wanted", message, s.store.now().Add(retryDelay(cfg, item.Attempts)))
+	_ = s.store.MarkWantedAttempt(ctx, item, searchStatus(item), message, s.store.now().Add(retryDelay(cfg, item.Attempts)))
+}
+
+// searchStatus is the wanted status a search of the variant records its attempt under.
+func searchStatus(item Wanted) string {
+	if item.Status == sourceTranslated {
+		return sourceTranslated
+	}
+	return "wanted"
 }
 
 // autoSearchItem searches one wanted variant and queues the best result above the cutoff.
@@ -631,22 +647,33 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	if !wanted {
 		return
 	}
+	var replaces *replacedSidecar
+	if item.Status == sourceTranslated {
+		replaces = s.machineTranslation(ctx, video, pref)
+	}
 	outcome := s.searchVariants(ctx, cfg, video, []LanguagePreference{pref})
-	best, message := pickResult(cfg, outcome, func(r Result) bool { return r.automatic })
+	// Any provider subtitle above the cutoff beats a machine translation, whatever it matched by.
+	best, message := pickResult(cfg, outcome, func(r Result) bool { return r.automatic || replaces != nil })
+	unusable := message != ""
 	if !cfg.AutoDownload && len(outcome.Results) > 0 {
 		message = fmt.Sprintf("automatic download is off; best result scored %d", outcome.Results[0].Score)
+	}
+	if unusable && (len(outcome.Results) > 0 || len(outcome.Warnings) == 0) {
+		if note := s.autoTranslate(ctx, cfg, video, item, pref); note != "" {
+			message += "; " + note
+		}
 	}
 	if message != "" {
 		s.markMiss(ctx, cfg, item, message)
 		return
 	}
-	job, err := s.enqueueDownload(ctx, video, automaticRequest(best, pref, nil), "")
+	job, err := s.enqueueDownload(ctx, video, automaticRequest(best, pref, replaces), "")
 	if err != nil {
 		s.markMiss(ctx, cfg, item, publicError(err))
 		return
 	}
 	retry := s.store.now().Add(time.Duration(clamp(cfg.SearchIntervalHours, 1, 168, defaultSearchHours)) * time.Hour)
-	_ = s.store.MarkWantedAttempt(ctx, item, "wanted", "", retry)
+	_ = s.store.MarkWantedAttempt(ctx, item, searchStatus(item), "", retry)
 	_ = s.store.Event(ctx, HistoryEntry{
 		Kind: video.Kind, VideoID: video.ID, Action: "queued",
 		Language: item.Language, Message: fmt.Sprintf("queued %s (score %d by %s, job %s)", best.FileName, best.Score, best.MatchedBy, job.ID),
@@ -924,15 +951,17 @@ func (s *Service) runTranslate(ctx context.Context, job Job, result *JobResult) 
 	if err != nil {
 		return "", err
 	}
+	if payload.Automatic && (!cfg.Enabled || !cfg.AI.Enabled || !cfg.AI.AutoTranslate) {
+		return "skipped: Translate when nothing is found was turned off", nil
+	}
+	if payload.Automatic && !s.stillWanted(ctx, video, payload) {
+		return "skipped: the language is no longer missing", nil
+	}
 	translator, err := s.translatorFor(cfg)
 	if err != nil {
 		return "", err
 	}
-	inputRel, err := s.validateSidecarInput(video, payload.Path)
-	if err != nil {
-		return "", err
-	}
-	data, err := ReadSubtitle(video.rootPath, inputRel, video.Path)
+	data, inputRel, err := s.translationInput(ctx, cfg, video, payload)
 	if err != nil {
 		return "", err
 	}
@@ -955,6 +984,9 @@ func (s *Service) runTranslate(ctx context.Context, job Job, result *JobResult) 
 			return "", fmt.Errorf("%w: set up the shared AI provider in Connections", ErrNoTranslator)
 		}
 		return "", err
+	}
+	if payload.Automatic {
+		return s.publishTranslation(ctx, video, payload, document.Format, output, translated, result)
 	}
 	name, _ := ParseSidecarName(video.Path, path.Base(inputRel))
 	staged, err := s.store.SaveOutput(ctx, Output{
@@ -1063,17 +1095,7 @@ func (s *Service) runExtract(ctx context.Context, job Job, result *JobResult) (s
 	}
 	variant := variantDetail(normalized, forced, hi)
 	result.Track = &payload.StreamIndex
-	work, err := os.CreateTemp("", "constellarr-extract-*.srt")
-	if err != nil {
-		return "", errors.New("subtitles: a temporary file could not be created")
-	}
-	outputPath := work.Name()
-	work.Close()
-	defer os.Remove(outputPath)
-	if err := ExtractEmbeddedSubtitle(ctx, cfg.Sync.FFmpegPath, sidecarAbsPath(video, video.Path), payload.StreamIndex, outputPath); err != nil {
-		return "", err
-	}
-	data, err := readBoundedFile(ctx, outputPath)
+	data, err := extractStream(ctx, cfg, video, payload.StreamIndex)
 	if err != nil {
 		return "", err
 	}
@@ -1113,6 +1135,21 @@ func (s *Service) runExtract(ctx context.Context, job Job, result *JobResult) (s
 	})
 	s.announce(video, "Extracted "+path.Base(sidecar.Path))
 	return detail, nil
+}
+
+// extractStream reads one embedded subtitle stream as SRT through a private temporary file.
+func extractStream(ctx context.Context, cfg Config, video Video, index int) ([]byte, error) {
+	work, err := os.CreateTemp("", "constellarr-extract-*.srt")
+	if err != nil {
+		return nil, errors.New("subtitles: a temporary file could not be created")
+	}
+	outputPath := work.Name()
+	work.Close()
+	defer os.Remove(outputPath)
+	if err := ExtractEmbeddedSubtitle(ctx, cfg.Sync.FFmpegPath, sidecarAbsPath(video, video.Path), index, outputPath); err != nil {
+		return nil, err
+	}
+	return readBoundedFile(ctx, outputPath)
 }
 
 // Streams lists embedded audio and subtitle streams of one video.

@@ -120,7 +120,10 @@ func (s *Service) Register(mux *http.ServeMux) {
 			return
 		}
 		// Older clients omit newer switches when saving settings.
-		input := Config{EmbeddedSubtitles: current.EmbeddedSubtitles, AutoSync: current.AutoSync, UpgradeDays: current.UpgradeDays}
+		input := Config{
+			EmbeddedSubtitles: current.EmbeddedSubtitles, AutoSync: current.AutoSync,
+			UpgradeDays: current.UpgradeDays, AI: current.AI,
+		}
 		if !decodeSubtitleBody(w, r, &input, true, "config") {
 			return
 		}

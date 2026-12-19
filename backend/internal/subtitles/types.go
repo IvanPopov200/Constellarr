@@ -127,6 +127,10 @@ type AIConfig struct {
 	MaxCharacters    int     `json:"maxCharacters"`
 	Temperature      float64 `json:"temperature"`
 	OverrideExisting bool    `json:"overrideExisting"`
+	// AutoTranslate saves a machine translation, without review, for a wanted language automatic searches keep missing.
+	AutoTranslate bool `json:"autoTranslate"`
+	// AutoDailyLimit caps the automatic translations queued per UTC day.
+	AutoDailyLimit int `json:"autoDailyLimit"`
 }
 
 // Config is the persisted subtitle service configuration.
@@ -213,7 +217,8 @@ type Sidecar struct {
 	downloadDigest string
 }
 
-// Wanted is the search state of one wanted language variant.
+// Wanted is the search state of one wanted language variant. Status translated means only a machine translation
+// covers it: it counts as present, and searches continue for a provider subtitle to replace it.
 type Wanted struct {
 	Kind          string     `json:"kind"`
 	VideoID       string     `json:"videoId"`

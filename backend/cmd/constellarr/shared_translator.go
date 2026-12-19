@@ -11,6 +11,14 @@ import (
 // sharedTranslator runs subtitle translation through the stored discovery AI provider.
 type sharedTranslator struct{ service *ai.Service }
 
+func (t sharedTranslator) Ready(ctx context.Context) bool {
+	if t.service == nil {
+		return false
+	}
+	_, ready, err := t.service.Secret(ctx)
+	return err == nil && ready
+}
+
 func (t sharedTranslator) Translate(ctx context.Context, req subtitles.TranslationRequest) (subtitles.TranslationReply, error) {
 	if t.service == nil {
 		return subtitles.TranslationReply{}, unconfiguredError()
