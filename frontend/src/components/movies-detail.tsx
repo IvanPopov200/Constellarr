@@ -16,12 +16,15 @@ import { activeStates, bestFile, formatDate, formatDateTime, movieState, movieSt
 import { MovieReleases } from '@/components/movies-releases'
 import { ProfileSelect, RootSelect } from '@/components/movies-shared'
 import { SubtitleProfileSelect } from '@/components/subtitle-languages'
+import { TitleSubtitleDialog } from '@/components/subtitles-detail'
+import { SubtitleTracks } from '@/components/subtitles-ui'
 import { TitlePage, type TitleTab } from '@/components/title-page'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
+import { useLive } from '@/lib/discovery-api'
 import { formatAge, formatBytes } from '@/lib/format'
 import { moviesApi, type Movie, type MovieFile, type MovieProfile, type RenameResult, type RootFolder } from '@/lib/movies-api'
-import { subtitlesApi, useSubtitleProfiles } from '@/lib/subtitles-api'
+import { subtitlesApi, useSubtitleProfiles, useSubtitleUpdates } from '@/lib/subtitles-api'
 
 export type DetailTab = TitleTab | 'releases'
 
@@ -81,15 +84,18 @@ export function MovieDetail({
   const [rename, setRename] = useState<RenameResult | null>(null)
   const [removing, setRemoving] = useState(false)
   const [queueAction, setQueueAction] = useState(false)
+  const [subtitlesOpen, setSubtitlesOpen] = useState(false)
   const subtitleProfiles = useSubtitleProfiles(canWrite && canReadSettings)
   const history = useLoad((signal) => moviesApi.history(movie.id, signal), `${movie.id}:${movie.updatedAt}:${movie.status}`)
   const files = movie.files ?? []
   const best = bestFile(movie)
   // Audio and subtitle languages come from the subtitle tools, which probe the main file when they can.
-  const media = useLoad(
-    (signal) => (best && canReadSubtitles && tab === 'library' ? Promise.all([subtitlesApi.streams('movie', movie.id, signal).catch(() => []), subtitlesApi.detail('movie', movie.id, signal).catch(() => null)]) : Promise.resolve(null)),
-    `${movie.id}:${best?.path}:${tab === 'library'}`,
-  )
+  const showSubtitles = Boolean(best && canReadSubtitles && tab === 'library')
+  const media = useLive(`${movie.id}:${best?.path}:${movie.subtitleProfileId}:${showSubtitles}`, async (signal) => {
+    if (!showSubtitles) return null
+    return Promise.all([subtitlesApi.streams('movie', movie.id, signal).catch(() => []), subtitlesApi.detail('movie', movie.id, signal)])
+  })
+  useSubtitleUpdates(showSubtitles, media.reload)
 
   const state = movieState(movie)
   const title = titleOf(movie)
@@ -124,6 +130,15 @@ export function MovieDetail({
       toast(`Could not ${action} the download. ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
       setQueueAction(false)
+    }
+  }
+
+  const searchSubtitles = async () => {
+    try {
+      const { queued } = await subtitlesApi.searchMissing({ movieId: movie.id })
+      toast(queued > 0 ? `Searching for ${pluralize(queued, 'missing subtitle')}.` : 'No subtitles are missing.')
+    } catch (cause) {
+      toast(`Could not search for subtitles. ${errorMessage(cause)}`, { tone: 'error' })
     }
   }
 
@@ -206,9 +221,15 @@ export function MovieDetail({
         </MenuItem>
       )}
       {present && canReadSubtitles && (
-        <MenuItem href={`#subtitles?kind=movie&id=${encodeURIComponent(movie.id)}`}>
+        <MenuItem onSelect={() => setSubtitlesOpen(true)}>
           <CaptionsIcon />
           Subtitles
+        </MenuItem>
+      )}
+      {present && can('subtitles.write') && (
+        <MenuItem onSelect={() => void searchSubtitles()}>
+          <SearchIcon />
+          Search missing subtitles
         </MenuItem>
       )}
       {canWrite && (
@@ -227,7 +248,7 @@ export function MovieDetail({
   )
 
   const streams = media.data?.[0] ?? []
-  const sidecars = media.data?.[1]?.sidecars ?? []
+  const subtitles = media.data?.[1]
   const languages = (type: string) => streams.filter((stream) => stream.type === type && stream.language).map((stream) => stream.language)
   const library = (
     <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]">
@@ -301,7 +322,6 @@ export function MovieDetail({
                 {file === best && (
                   <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] text-muted-foreground empty:hidden">
                     <Languages label="Audio" values={languages('audio')} />
-                    <Languages label="Subtitles" values={[...languages('subtitle'), ...sidecars.map((sidecar) => sidecar.language).filter(Boolean)]} />
                   </div>
                 )}
                 <p className="flex items-start gap-2 border-t border-border pt-3 font-mono text-xs [overflow-wrap:anywhere] text-muted-foreground">
@@ -310,6 +330,21 @@ export function MovieDetail({
                 </p>
               </div>
             ))}
+          </section>
+        )}
+
+        {present && canReadSubtitles && (
+          <section className="flex flex-col gap-3">
+            <SectionHeader
+              title="Subtitles"
+              action={
+                <Button variant="outline" size="sm" onClick={() => setSubtitlesOpen(true)}>
+                  <CaptionsIcon data-icon="inline-start" />
+                  Manage subtitles
+                </Button>
+              }
+            />
+            {subtitles ? <SubtitleTracks detail={subtitles} streams={streams} /> : media.loading || media.stale ? <Skeleton className="h-10 w-full" /> : <p className="text-[13px] text-muted-foreground">Subtitles could not be loaded.</p>}
           </section>
         )}
       </div>
@@ -387,14 +422,6 @@ export function MovieDetail({
                 />
               </Field>
               <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-                {present && canReadSubtitles && (
-                  <Button asChild variant="outline" size="sm">
-                    <a href={`#subtitles?kind=movie&id=${encodeURIComponent(movie.id)}`}>
-                      <CaptionsIcon data-icon="inline-start" />
-                      Subtitles
-                    </a>
-                  </Button>
-                )}
                 <Button variant="outline" size="sm" busy={refreshing} onClick={() => void refresh()}>
                   <RefreshCwIcon data-icon="inline-start" />
                   Refresh metadata
@@ -439,6 +466,7 @@ export function MovieDetail({
   return (
     <>
       <TitlePage kind="movie" id={movie.id} metadata={movie.metadata} section="Movies" primary={primary} request={present ? undefined : { allowed: true }} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
+      <TitleSubtitleDialog target={subtitlesOpen ? { kind: 'movie', id: movie.id, mode: 'detail' } : null} onClose={() => setSubtitlesOpen(false)} onChanged={media.reload} />
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}

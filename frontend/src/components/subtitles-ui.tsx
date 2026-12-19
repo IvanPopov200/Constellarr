@@ -9,9 +9,11 @@ import {
   absoluteTime,
   posterUrl,
   relativeTime,
+  type SubtitleDetail,
   type SubtitleHistoryEntry,
   type SubtitleJob,
   type SubtitleSidecar,
+  type SubtitleStream,
   type SubtitleVideo,
   type SubtitleWanted,
 } from '@/lib/subtitles-api'
@@ -43,6 +45,7 @@ const sourceLabels: Record<string, string> = {
   embedded: 'Extracted from video',
   review: 'Saved after review',
   scan: 'Found on disk',
+  upload: 'Uploaded',
 }
 
 export function sourceLabel(source: string) {
@@ -115,6 +118,8 @@ const historyActionLabels: Record<string, string> = {
   extracted: 'Extracted',
   applied: 'Saved',
   discarded: 'Discarded',
+  uploaded: 'Uploaded',
+  deleted: 'Deleted',
 }
 
 export const commonLanguages = [
@@ -264,5 +269,50 @@ export function HistoryRow({ entry, title }: { entry: SubtitleHistoryEntry; titl
         {relativeTime(entry.createdAt)}
       </time>
     </li>
+  )
+}
+
+// Missing wanted variants with their next try and, when the last one failed, its reason.
+export function MissingLine({ row }: { row: SubtitleWanted }) {
+  return (
+    <>
+      <span className="text-signal">Missing</span>
+      {row.nextAttemptAt && ` · next try ${relativeTime(row.nextAttemptAt)}`}
+      {row.attempts > 0 && ` · ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}`}
+      {row.error && <span className="block break-words text-destructive">Failed: {row.error}</span>}
+    </>
+  )
+}
+
+// Every subtitle of one title: embedded tracks, files beside the video, missing languages and running work.
+export function SubtitleTracks({ detail, streams }: { detail: SubtitleDetail; streams: SubtitleStream[] }) {
+  const rows = [
+    ...streams.filter((stream) => stream.type === 'subtitle').map((stream) => ({ key: `track-${stream.index}`, variant: stream, origin: ['In the video file', stream.codec, stream.title].filter(Boolean).join(' · ') })),
+    ...detail.sidecars.map((sidecar) => ({ key: sidecar.path, variant: sidecar, origin: `${sourceLabel(sidecar.source)} · ${sidecar.format.toUpperCase()}` })),
+  ]
+  const missing = detail.wanted.filter((row) => row.status === 'wanted')
+  if (rows.length + missing.length + detail.jobs.length === 0) return <p className="text-[13px] text-muted-foreground">No subtitles yet.</p>
+  return (
+    <ul className="divide-y divide-border border-y border-border">
+      {rows.map(({ key, variant, origin }) => (
+        <li key={key} className="py-2">
+          <p className="text-[13.5px] font-medium">{variantText(variant)}</p>
+          <p className="mt-0.5 text-[12.5px] text-muted-foreground">{origin}</p>
+        </li>
+      ))}
+      {missing.map((row) => (
+        <li key={`${row.language}-${row.forced}-${row.hi}`} className="py-2">
+          <p className="text-[13.5px] font-medium text-muted-foreground">{variantText(row)}</p>
+          <p className="figures mt-0.5 text-[12.5px] text-muted-foreground">
+            <MissingLine row={row} />
+          </p>
+        </li>
+      ))}
+      {detail.jobs.map((job) => (
+        <li key={job.id} className="py-2">
+          <JobLine job={job} />
+        </li>
+      ))}
+    </ul>
   )
 }

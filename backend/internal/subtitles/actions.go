@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 )
 
@@ -340,6 +342,9 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	best := outcome.Results[0]
 	if !cfg.AutoDownload || best.Score < cfg.CutoffScore {
 		message := fmt.Sprintf("best result scored %d, below the cutoff of %d", best.Score, cfg.CutoffScore)
+		if !cfg.AutoDownload {
+			message = fmt.Sprintf("automatic download is off; best result scored %d", best.Score)
+		}
 		_ = s.store.MarkWantedAttempt(ctx, item, "wanted", message, next)
 		return
 	}
@@ -1013,4 +1018,203 @@ func variantDetail(language string, forced, hi bool) string {
 // sidecarAbsPath joins a validated relative path to its library root for ffmpeg and ffsubsync.
 func sidecarAbsPath(video Video, rel string) string {
 	return filepath.Join(video.rootPath, filepath.FromSlash(rel))
+}
+
+// DeleteSidecarFile moves one subtitle file of a video into the library's recycle folder and forgets it.
+func (s *Service) DeleteSidecarFile(ctx context.Context, kind, id, rel string) error {
+	video, err := s.catalog.Video(ctx, kind, id)
+	if err != nil {
+		return err
+	}
+	if err := ValidateSidecarPath(video.Path, rel); err != nil {
+		return err
+	}
+	clean, err := cleanRel(rel)
+	if err != nil {
+		return err
+	}
+	s.libraryMu.Lock()
+	defer s.libraryMu.Unlock()
+	root, err := os.OpenRoot(video.rootPath)
+	if err != nil {
+		return fmt.Errorf("%w: library root is not readable", ErrUnsafe)
+	}
+	defer root.Close()
+	if err := verifyNoSymlinks(root, clean); err != nil {
+		return err
+	}
+	archived := ""
+	if info, err := root.Lstat(clean); err == nil && info.Mode().IsRegular() {
+		if archived, err = archivePrior(root, clean); err != nil {
+			return fmt.Errorf("subtitles: recycling %s: %w", path.Base(clean), err)
+		}
+	} else if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: subtitle file is not usable", ErrInvalid)
+	}
+	// A file already gone from disk still leaves a stale row to remove.
+	if err := s.store.DeleteSidecar(ctx, kind, id, clean); err != nil && (archived == "" || !errors.Is(err, ErrNotFound)) {
+		return err
+	}
+	_ = s.reconcileWanted(ctx, kind, id)
+	name, _ := ParseSidecarName(video.Path, path.Base(clean))
+	message := "removed " + clean
+	if archived != "" {
+		message = fmt.Sprintf("moved %s to %s", clean, archived)
+	}
+	_ = s.store.Event(ctx, HistoryEntry{Kind: kind, VideoID: id, Action: "deleted", Language: name.Language, Message: message})
+	s.announce(video, "Deleted "+path.Base(clean))
+	return nil
+}
+
+// Upload validates a user-supplied subtitle and installs it next to the video like a provider download.
+func (s *Service) Upload(ctx context.Context, kind, id string, request UploadRequest) (Sidecar, error) {
+	video, err := s.resolveVideo(ctx, kind, id)
+	if err != nil {
+		return Sidecar{}, err
+	}
+	format, ok := sidecarFormats[strings.ToLower(path.Ext(request.FileName))]
+	if !ok {
+		return Sidecar{}, fmt.Errorf("%w: choose an .srt, .vtt, .ass or .ssa file", ErrInvalid)
+	}
+	language, ok := NormalizeLanguage(request.Language)
+	if !ok {
+		return Sidecar{}, fmt.Errorf("%w: choose the subtitle language", ErrInvalid)
+	}
+	sidecar, err := PublishSidecar(ctx, PublishTarget{
+		RootPath: video.rootPath, VideoPath: video.Path, Language: language,
+		Forced: request.Forced, HI: request.HI, Format: format, Source: "upload", Data: request.Data,
+	})
+	if err != nil {
+		return Sidecar{}, err
+	}
+	sidecar.Kind, sidecar.VideoID = video.Kind, video.ID
+	if err := s.store.UpsertSidecar(ctx, sidecar); err != nil {
+		return Sidecar{}, err
+	}
+	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
+	_ = s.store.Event(ctx, HistoryEntry{
+		Kind: video.Kind, VideoID: video.ID, Action: "uploaded", Language: language,
+		Message: fmt.Sprintf("installed %s from %s", sidecar.Path, truncate(path.Base(request.FileName), 120)),
+	})
+	s.announce(video, "Uploaded "+path.Base(sidecar.Path))
+	return sidecar, nil
+}
+
+// SearchMissing searches providers now for the missing languages of a movie, a series or one season, and returns how many it queued.
+func (s *Service) SearchMissing(ctx context.Context, request SearchMissingRequest) (int, error) {
+	if (request.MovieID == "") == (request.SeriesID == "") {
+		return 0, fmt.Errorf("%w: name a movie or a series", ErrInvalid)
+	}
+	if request.Season != nil && (request.SeriesID == "" || *request.Season < 0) {
+		return 0, fmt.Errorf("%w: a season must be a non-negative number for a series", ErrInvalid)
+	}
+	kind := KindEpisode
+	if request.MovieID != "" {
+		kind = KindMovie
+	}
+	cfg, err := s.store.Config(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(s.configuredProviders(cfg, kind)) == 0 {
+		return 0, fmt.Errorf("%w: connect a subtitle provider first", ErrNotConfigured)
+	}
+	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
+		return 0, fmt.Errorf("%w: subtitles wait until the library migration finishes", ErrConflict)
+	}
+	var videos []Video
+	if kind == KindMovie {
+		video, err := s.resolveVideo(ctx, KindMovie, request.MovieID)
+		if err != nil {
+			return 0, err
+		}
+		videos = []Video{video}
+	} else if videos, err = s.seriesVideos(ctx, request.SeriesID, request.Season); err != nil {
+		return 0, err
+	}
+	wanted, err := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND status = 'wanted'`, kind)
+	if err != nil {
+		return 0, err
+	}
+	items := []Wanted{}
+	for _, video := range videos {
+		items = append(items, wanted[videoKey(video.Kind, video.ID)]...)
+	}
+	if len(items) == 0 {
+		return 0, nil
+	}
+	err = s.track(scanTimeout, func(ctx context.Context) {
+		s.searchMu.Lock()
+		defer s.searchMu.Unlock()
+		for _, item := range items {
+			if ctx.Err() != nil {
+				return
+			}
+			s.autoSearchItem(ctx, cfg, item)
+		}
+	})
+	return len(items), err
+}
+
+// SeriesSubtitles returns the subtitle state of every episode of a series that has a file, in one pass.
+func (s *Service) SeriesSubtitles(ctx context.Context, seriesID string) ([]EpisodeSubtitles, error) {
+	videos, err := s.seriesVideos(ctx, seriesID, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(videos) == 0 {
+		return []EpisodeSubtitles{}, nil
+	}
+	sidecars, err := querySidecars(ctx, s.pool, `WHERE video_kind = ?1`, KindEpisode)
+	if err != nil {
+		return nil, err
+	}
+	wanted, err := queryWanted(ctx, s.pool, `WHERE video_kind = ?1`, KindEpisode)
+	if err != nil {
+		return nil, err
+	}
+	tracks, err := s.store.queryTracks(ctx, `WHERE video_kind = ?1`, KindEpisode)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]EpisodeSubtitles, 0, len(videos))
+	for _, video := range videos {
+		key := videoKey(video.Kind, video.ID)
+		item := EpisodeSubtitles{VideoID: video.ID, Sidecars: sidecars[key], Embedded: []Stream{}, Wanted: wanted[key]}
+		if item.Sidecars == nil {
+			item.Sidecars = []Sidecar{}
+		}
+		if item.Wanted == nil {
+			item.Wanted = []Wanted{}
+		}
+		// A probe of an earlier file no longer describes this one.
+		if record, ok := tracks[key]; ok && record.Path == sidecarAbsPath(video, video.Path) {
+			for _, stream := range record.Streams {
+				if stream.Type == "subtitle" {
+					stream.Language, _ = NormalizeLanguage(stream.Language)
+					item.Embedded = append(item.Embedded, stream)
+				}
+			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// seriesVideos lists the episodes with a file of one series, optionally limited to a season.
+func (s *Service) seriesVideos(ctx context.Context, seriesID string, season *int) ([]Video, error) {
+	if seriesID == "" || len(seriesID) > 128 {
+		return nil, fmt.Errorf("%w: series id is invalid", ErrInvalid)
+	}
+	videos, err := s.catalog.Videos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []Video{}
+	for _, video := range videos {
+		if video.Kind == KindEpisode && video.SeriesID == seriesID && (season == nil || video.Season == *season) {
+			out = append(out, video)
+		}
+	}
+	return out, nil
 }

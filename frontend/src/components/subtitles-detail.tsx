@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DownloadIcon, LanguagesIcon, TimerIcon, XIcon } from 'lucide-react'
+import { DownloadIcon, LanguagesIcon, TimerIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogClose, DialogDescription, DialogShell, DialogTitle } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
 import { ErrorNote, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { MetaRow, SectionHeader } from '@/components/ui/page'
 import { Tabs, tabPanelProps } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { HistoryRow, Thumb, activeJob, advancedTimingDetail, sourceLabel, variantText } from '@/components/subtitles-ui'
+import { HistoryRow, MissingLine, Thumb, activeJob, advancedTimingDetail, sourceLabel, variantText } from '@/components/subtitles-ui'
 import { OutputList } from '@/components/subtitles-review'
-import { ExtractPanel, FindPanel, TimingPanel, TranslatePanel, type Task, type ToolContext } from '@/components/subtitles-tools'
+import { ExtractPanel, FindPanel, TimingPanel, TranslatePanel, UploadPanel, type Task, type ToolContext } from '@/components/subtitles-tools'
 import { errorMessage } from '@/lib/api'
+import { useAuth } from '@/lib/auth-context'
+import { discoveryApi, useLive } from '@/lib/discovery-api'
 import { formatBytes } from '@/lib/format'
 import { itemLink } from '@/lib/navigation'
 import {
@@ -40,6 +43,7 @@ type SheetProps = {
 const tasks: { id: Task; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'find', label: 'Find' },
+  { id: 'upload', label: 'Upload' },
   { id: 'timing', label: 'Timing' },
   { id: 'translate', label: 'Translate' },
   { id: 'extract', label: 'Extract' },
@@ -94,8 +98,9 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
       if (!alive.current) return null
       setDetail(next)
       setLoadError('')
-      setTimingPath((path) => path || next.sidecars[0]?.path || '')
-      setTranslatePath((path) => path || next.sidecars[0]?.path || '')
+      const keepFile = (path: string) => next.sidecars.some((file) => file.path === path) ? path : next.sidecars[0]?.path ?? ''
+      setTimingPath(keepFile)
+      setTranslatePath(keepFile)
       return next
     } catch (cause) {
       if (alive.current) setLoadError(errorMessage(cause))
@@ -132,6 +137,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
       return
     }
     setJob({ task: scope, job: current })
+    onChanged()
     for (let polls = 0; alive.current && activeJob(current) && polls < 500; polls++) {
       await sleep(1200)
       try {
@@ -238,6 +244,9 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
             <div {...tabPanelProps('subtitle-task', 'find', task === 'find')}>
               <FindPanel ctx={ctx} active={task === 'find'} providerReady={providerReady} onOpenSettings={onOpenSettings} />
             </div>
+            <div {...tabPanelProps('subtitle-task', 'upload', task === 'upload')}>
+              <UploadPanel ctx={ctx} onDone={() => setTask('overview')} />
+            </div>
             <div {...tabPanelProps('subtitle-task', 'timing', task === 'timing')}>
               {detail.sidecars.length > 0 ? <TimingPanel ctx={ctx} path={timingPath} onPath={setTimingPath} streams={streams.list} /> : <NoFiles open={open} />}
             </div>
@@ -329,6 +338,22 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
                         <LanguagesIcon />
                         <span className="sm:sr-only">Translate</span>
                       </Button>
+                      <ConfirmDialog
+                        trigger={
+                          <Button variant="ghost" size="sm" className={fileAction} aria-label={`Delete ${variantText(sidecar)}`} title="Delete file">
+                            <Trash2Icon />
+                            <span className="sm:sr-only">Delete</span>
+                          </Button>
+                        }
+                        title={`Delete the ${variantText(sidecar)} subtitles?`}
+                        description="The file moves to the library's .recycle folder, where you can restore it by hand."
+                        confirmLabel="Delete"
+                        onConfirm={async () => {
+                          await subtitlesApi.deleteFile(sidecar.kind, sidecar.videoId, sidecar.path)
+                          toast(`Deleted ${variantText(sidecar)} subtitles.`)
+                          ctx.reload()
+                        }}
+                      />
                     </>
                   )}
                 </div>
@@ -338,11 +363,8 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
               <li key={`${row.language}-${row.forced}-${row.hi}`} className="flex min-h-14 flex-col justify-center py-2">
                 <p className="truncate text-[13.5px] font-medium text-muted-foreground">{variantText(row)}</p>
                 <p className="figures mt-0.5 text-[12.5px] text-faint-foreground">
-                  Missing
-                  {row.nextAttemptAt && ` · next try ${relativeTime(row.nextAttemptAt)}`}
-                  {row.attempts > 0 && ` · ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}`}
+                  <MissingLine row={row} />
                 </p>
-                {row.error && <p className="mt-0.5 text-[12.5px] break-words text-destructive">{row.error}</p>}
               </li>
             ))}
           </ul>
@@ -381,5 +403,48 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
         </dl>
       </Disclosure>
     </div>
+  )
+}
+
+type SheetSettings = Pick<SheetProps, 'profiles' | 'providerReady' | 'translationEnabled' | 'aiReady'>
+
+// Title pages open the sheet in place, with the settings the Subtitles page would pass it.
+export function TitleSubtitleDialog({ target, onClose, onChanged }: { target: Target | null; onClose: () => void; onChanged: () => void }) {
+  const { can } = useAuth()
+  const canSettingsRead = can('settings.read')
+  const settings = useLive<SheetSettings | null>(`subtitle-sheet-${canSettingsRead && target !== null}`, async (signal) => {
+    if (!canSettingsRead || !target) return null
+    const [profiles, providers, config, ai] = await Promise.all([
+      subtitlesApi.profiles(signal),
+      subtitlesApi.providers(signal),
+      subtitlesApi.config(signal),
+      discoveryApi.aiSettings(signal).catch(() => null),
+    ])
+    return {
+      profiles,
+      providerReady: providers.some((provider) => provider.configured && provider.enabled),
+      translationEnabled: config.ai.enabled,
+      aiReady: ai ? Boolean(ai.model) : undefined,
+    }
+  }).data
+  return (
+    <SubtitleDetailDialog
+      target={target}
+      profiles={settings?.profiles ?? []}
+      providerReady={settings?.providerReady}
+      translationEnabled={settings?.translationEnabled}
+      aiReady={settings?.aiReady}
+      canWrite={can('subtitles.write')}
+      onClose={onClose}
+      onChanged={onChanged}
+      onOpenSettings={
+        canSettingsRead
+          ? () => {
+              onClose()
+              window.location.hash = 'connections'
+            }
+          : undefined
+      }
+    />
   )
 }

@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+import { useEvents } from '@/lib/events'
 import { request, type Filled } from '@/lib/api'
 import { useLive } from '@/lib/discovery-api'
 import { formatAge } from '@/lib/format'
@@ -23,7 +25,10 @@ export type SubtitleLibraryItem = Filled<Types.SubtitlesLibraryItem, 'sidecars' 
 export type SubtitleHistoryEntry = Types.SubtitlesHistoryEntry
 export type SubtitleResult = Types.SubtitlesResult
 export type SubtitleStream = Types.SubtitlesStream
-export type SubtitleDetail = Filled<Types.SubtitlesVideoDetail, 'sidecars' | 'wanted' | 'outputs' | 'history'>
+export type SubtitleDetail = Filled<Types.SubtitlesVideoDetail, 'sidecars' | 'wanted' | 'outputs' | 'history' | 'jobs'>
+export type SubtitleEpisodeState = Filled<Types.SubtitlesEpisodeSubtitles, 'sidecars' | 'embedded' | 'wanted'>
+export type SubtitleUploadInput = Types.SubtitlesUploadRequest
+export type SubtitleSearchMissingInput = Types.SubtitlesSearchMissingRequest
 export type SubtitleDownloadInput = Types.SubtitlesDownloadRequest
 // The server accepts these modes as literals rather than named constants.
 export type SubtitleSyncInput = Types.SubtitlesSyncRequest & { mode: 'offset' | 'fps' | 'audio' | 'reference' | 'advanced' }
@@ -73,6 +78,7 @@ function normalizeDetail(detail: Types.SubtitlesVideoDetail): SubtitleDetail {
     wanted: list(detail.wanted),
     outputs: list(detail.outputs),
     history: list(detail.history),
+    jobs: list(detail.jobs),
   }
 }
 
@@ -149,10 +155,44 @@ export const subtitlesApi = {
     request<{ ok: boolean }>(`/subtitles/outputs/${encodeURIComponent(id)}`, { method: 'DELETE', keepalive }),
   fileUrl: (kind: string, id: string, path: string) =>
     `${basePath}${videoPath(kind, id, '/file')}?path=${encodeURIComponent(path)}`,
+  deleteFile: (kind: string, id: string, path: string) =>
+    request<{ ok: boolean }>(`${videoPath(kind, id, '/file')}?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+  upload: (kind: string, id: string, input: SubtitleUploadInput) =>
+    request<SubtitleSidecar>(videoPath(kind, id, '/upload'), { method: 'POST', body: input }),
+  searchMissing: (input: SubtitleSearchMissingInput) =>
+    request<{ queued: number }>('/subtitles/search-missing', { method: 'POST', body: input }),
+  series: async (seriesId: string, signal?: AbortSignal): Promise<SubtitleEpisodeState[]> =>
+    list(await request<Types.SubtitlesEpisodeSubtitles[] | null>(`/subtitles/series/${encodeURIComponent(seriesId)}`, { signal })).map((item) => ({
+      ...item,
+      sidecars: list(item.sidecars),
+      embedded: list(item.embedded),
+      wanted: list(item.wanted),
+    })),
 }
 
 // The reserved title selection that turns subtitles off; an empty selection follows the default profile.
 export const noSubtitles = 'none'
+
+// A season search can publish many changes before the first refresh finishes.
+export function useSubtitleUpdates(enabled: boolean, reload: () => void) {
+  const pending = useRef<number | undefined>(undefined)
+  const live = useEvents((topic) => {
+    if ((topic !== 'subtitles' && topic !== 'resync') || pending.current !== undefined) return
+    pending.current = window.setTimeout(() => {
+      pending.current = undefined
+      reload()
+    }, 500)
+  }, enabled)
+  useEffect(() => {
+    if (!enabled) return
+    const poll = live ? undefined : window.setInterval(reload, 5000)
+    return () => {
+      window.clearInterval(poll)
+      window.clearTimeout(pending.current)
+      pending.current = undefined
+    }
+  }, [enabled, live, reload])
+}
 
 export function useSubtitleProfiles(enabled = true) {
   return useLive(`subtitle-profiles-${enabled}`, (signal) => (enabled ? subtitlesApi.profiles(signal) : Promise.resolve([]))).data ?? []

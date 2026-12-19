@@ -19,18 +19,20 @@ import { readRouteQuery } from '@/lib/navigation'
 import { List, ListRow } from '@/components/ui/list'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { SubtitleProfileSelect } from '@/components/subtitle-languages'
-import { subtitleProfileName, useSubtitleProfiles } from '@/lib/subtitles-api'
+import { subtitleProfileName, subtitlesApi, useSubtitleProfiles, useSubtitleUpdates, type SubtitleEpisodeState } from '@/lib/subtitles-api'
+import { TitleSubtitleDialog } from '@/components/subtitles-detail'
+import { variantText } from '@/components/subtitles-ui'
+import { useAuth } from '@/lib/auth-context'
 import { TitlePage, type TitleTab } from '@/components/title-page'
 import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
-import { seasonsLabel } from '@/lib/discovery-api'
+import { seasonsLabel, useLive } from '@/lib/discovery-api'
 import { formatAge, formatBytes } from '@/lib/format'
 import {
   airDateValue,
   bestFile,
   episodeCode,
   episodeState,
-  episodeSubtitleHref,
   fileName,
   folderLabel,
   formatDate,
@@ -79,21 +81,39 @@ function MonitorToggle({ state, label, disabled, onToggle }: { state: boolean | 
   )
 }
 
+// Subtitle languages an episode has, then the wanted ones it still lacks.
+function EpisodeSubtitles({ state }: { state: SubtitleEpisodeState }) {
+  const present = [...new Set([...state.embedded, ...state.sidecars].filter((item) => item.language).map((item) => item.language.toUpperCase()))]
+  const missing = state.wanted.filter((row) => row.status === 'wanted')
+  const codes = [...new Set(missing.map((row) => row.language.toUpperCase()))]
+  if (present.length + missing.length === 0) return null
+  return (
+    <>
+      {present.length > 0 && <span title={[...state.embedded, ...state.sidecars].map(variantText).join(', ')}> · CC {present.join(' ')}</span>}
+      {missing.length > 0 && <span className="text-signal" title={`Missing: ${missing.map(variantText).join(', ')}`}> · {codes.join(' ')} missing</span>}
+    </>
+  )
+}
+
 function EpisodeRow({
   seriesId,
   episode,
   canWrite,
   canReadSubtitles,
+  subtitles,
   onToggle,
   onSearch,
+  onSubtitles,
   onRemove,
 }: {
   seriesId: string
   episode: Episode
   canWrite: boolean
   canReadSubtitles: boolean
+  subtitles?: SubtitleEpisodeState
   onToggle: () => void
   onSearch: () => void
+  onSubtitles: () => void
   onRemove: () => Promise<unknown>
 }) {
   const [removing, setRemoving] = useState(false)
@@ -115,6 +135,7 @@ function EpisodeRow({
           {showState && <StatusLabel state={state} className="mr-2 font-medium sm:hidden" />}
           {facts.filter(Boolean).join(' · ')}
           {episode.lastSearchAt && !file && <span className="max-sm:hidden"> · searched {formatAge(episode.lastSearchAt)}</span>}
+          {file && subtitles && <EpisodeSubtitles state={subtitles} />}
           {(episode.rating ?? 0) > 0 && <span className="ml-2 max-sm:hidden"><Rating value={episode.rating} /></span>}
         </p>
         {episode.error && <p className="mt-0.5 text-xs text-destructive">{failureText(episode.error)}</p>}
@@ -139,7 +160,7 @@ function EpisodeRow({
             Download file
           </MenuItem>
           {canReadSubtitles && (
-            <MenuItem href={episodeSubtitleHref(episode.id)}>
+            <MenuItem onSelect={onSubtitles}>
               <CaptionsIcon />
               Subtitles
             </MenuItem>
@@ -192,6 +213,7 @@ function Season({
   onOpenChange,
   onMonitor,
   onSearch,
+  onSearchSubtitles,
   children,
 }: {
   season: number
@@ -201,6 +223,7 @@ function Season({
   onOpenChange: (open: boolean) => void
   onMonitor: (monitored: boolean) => void
   onSearch: () => void
+  onSearchSubtitles?: () => void
   children: React.ReactNode
 }) {
   const label = seasonLabel(season)
@@ -232,6 +255,20 @@ function Season({
             <SearchIcon data-icon="inline-start" />
             <span className="max-sm:sr-only">Search</span>
           </Button>
+        )}
+        {onSearchSubtitles && downloaded > 0 && (
+          <Menu
+            trigger={
+              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${label}`} title="More actions">
+                <EllipsisIcon />
+              </Button>
+            }
+          >
+            <MenuItem onSelect={onSearchSubtitles}>
+              <CaptionsIcon />
+              Search missing subtitles
+            </MenuItem>
+          </Menu>
         )}
       </div>
       {open && (
@@ -367,6 +404,14 @@ export function SeriesDetail({
   const [tab, setTab] = useState<TitleTab>('overview')
   const [removing, setRemoving] = useState(false)
   const subtitleProfiles = useSubtitleProfiles(canReadSettings)
+  const canWriteSubtitles = useAuth().can('subtitles.write')
+  const [subtitleEpisode, setSubtitleEpisode] = useState<string | null>(null)
+  // One request covers every episode; it follows imports and downloads through the series' own changes.
+  const showSubtitles = canReadSubtitles && stored.downloaded > 0 && tab === 'library'
+  const subtitleState = useLive(`series-subtitles-${stored.id}-${stored.updatedAt}-${stored.downloaded}-${showSubtitles}`, async (signal) =>
+    showSubtitles ? new Map((await subtitlesApi.series(stored.id, signal)).map((item) => [item.videoId, item])) : null,
+  )
+  useSubtitleUpdates(showSubtitles, subtitleState.reload)
 
   // Optimistic edits stay on screen until the saved series or reloaded episodes replace them.
   const series = { ...stored, ...pending }
@@ -411,6 +456,15 @@ export function SeriesDetail({
       toast(`Couldn’t change monitoring for ${subject}: ${errorMessage(cause)}`, { tone: 'error' })
     } finally {
       setOverrides((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.includes(id))))
+    }
+  }
+
+  const searchSubtitles = async (season?: number) => {
+    try {
+      const { queued } = await subtitlesApi.searchMissing({ seriesId: stored.id, season })
+      toast(queued > 0 ? `Searching for ${queued} missing subtitle${queued === 1 ? '' : 's'}.` : 'No subtitles are missing.')
+    } catch (cause) {
+      toast(`Couldn’t search for subtitles: ${errorMessage(cause)}`, { tone: 'error' })
     }
   }
 
@@ -479,6 +533,12 @@ export function SeriesDetail({
           Search releases
         </MenuItem>
       )}
+      {canWriteSubtitles && stored.downloaded > 0 && (
+        <MenuItem onSelect={() => void searchSubtitles()}>
+          <CaptionsIcon />
+          Search missing subtitles
+        </MenuItem>
+      )}
       {canWrite && (
         <MenuItem onSelect={() => void refresh()} disabled={refreshing}>
           <RefreshCwIcon />
@@ -536,6 +596,7 @@ export function SeriesDetail({
                   onOpenChange={(open) => setOpenSeasons((previous) => ({ ...previous, [season]: open }))}
                   onMonitor={(monitored) => void monitor(list, monitored, { season }, seasonLabel(season))}
                   onSearch={() => showRelease({ season, episode: 0 })}
+                  onSearchSubtitles={canWriteSubtitles ? () => void searchSubtitles(season) : undefined}
                 >
                   {list.map((episode) => (
                     <EpisodeRow
@@ -544,6 +605,8 @@ export function SeriesDetail({
                       episode={episode}
                       canWrite={canWrite}
                       canReadSubtitles={canReadSubtitles}
+                      subtitles={subtitleState.data?.get(episode.id)}
+                      onSubtitles={() => setSubtitleEpisode(episode.id)}
                       onToggle={() => void monitor([episode], !episode.monitored, { episodeIds: [episode.id] }, episodeCode(episode))}
                       onSearch={() => showRelease({ season: episode.season, episode: episode.number })}
                       onRemove={async () => {
@@ -750,6 +813,7 @@ export function SeriesDetail({
   return (
     <>
       <TitlePage kind="tv" id={stored.id} metadata={metadata} section="TV shows" primary={primary} request={{ allowed: stored.total === 0 || stored.downloaded < stored.total, seasons }} menu={menu} library={library} tab={tab} onTab={setTab} onBack={onClose} />
+      <TitleSubtitleDialog target={subtitleEpisode ? { kind: 'episode', id: subtitleEpisode, mode: 'detail' } : null} onClose={() => setSubtitleEpisode(null)} onChanged={subtitleState.reload} />
       <ConfirmDialog
         open={removing}
         onOpenChange={(open) => {

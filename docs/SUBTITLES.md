@@ -233,6 +233,26 @@ over `none`, then the lowest profile id (an empty id, the default, sorts first).
 without assignments keep the default. Wanted rows marked `ignored` are dropped and the first
 scan after startup recomputes the rest.
 
+## Title pages
+
+Subtitles are managed where the title lives; the URL stays on the movie or series.
+
+- A movie's Library tab lists its subtitles under the main file: one row per embedded track
+  and sidecar with language, forced/HI flags and origin, then each missing wanted variant
+  (`Missing`, next try, and the last failure in red), then running subtitle work with progress.
+  **Manage subtitles** and the **Subtitles** menu item open the subtitle sheet in place to find,
+  upload, download, delete, retime, translate or extract; closing it returns focus to the control
+  that opened it.
+- A series' episode rows with a file show their subtitle languages (`CC EN BG`) and mark missing
+  ones. All episodes load through one `GET /subtitles/series/{id}` request. An episode's menu opens
+  the same sheet, and the series and season menus offer **Search missing subtitles**.
+- Uploads accept `.srt`, `.vtt`, `.ass` and `.ssa` with a language and forced/HI choices. The file
+  is validated and published like a provider download (`video.language[.forced][.hi].ext`,
+  replacing and recycling an existing file of that variant).
+- Deleting a sidecar moves it into `root/.recycle` like a replaced file, removes its row,
+  recomputes wanted variants and records a `deleted` history entry. A deleted language that the
+  profile still wants can be downloaded again by automation.
+
 ## Automation
 
 The movie and TV services report library changes through `movies.LibraryObserver`, which
@@ -277,7 +297,7 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | GET | `/subtitles/providers`, POST `/subtitles/providers/test` | provider health; test one unsaved provider |
 | GET/PUT | `/subtitle-config`, POST `/subtitle-config/test` | configuration; secrets are write-only |
 | GET/PUT | `/subtitle-profiles`, DELETE `/subtitle-profiles/{id}` | language profiles |
-| GET | `/subtitles/{kind}/{id}` | detail: sidecars, wanted, staged outputs, history |
+| GET | `/subtitles/{kind}/{id}` | detail: sidecars, wanted, staged outputs, history, active jobs |
 | POST | `/subtitles/{kind}/{id}/search` | provider search; optional `languages` override |
 | POST | `/subtitles/{kind}/{id}/download` | queue a provider result download |
 | POST | `/subtitles/{kind}/{id}/sync` | queue an offset, fps, audio, reference, or advanced sync |
@@ -285,6 +305,10 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | POST | `/subtitles/{kind}/{id}/extract` | extract an embedded subtitle stream |
 | GET | `/subtitles/{kind}/{id}/streams` | embedded audio/subtitle tracks |
 | GET | `/subtitles/{kind}/{id}/file?path=...` | download a sidecar scoped to the video |
+| DELETE | `/subtitles/{kind}/{id}/file?path=...` | recycle a sidecar of the video and forget it |
+| POST | `/subtitles/{kind}/{id}/upload` | install a file: `fileName`, base64 `data`, `language`, `forced`, `hi` (201 with the sidecar) |
+| POST | `/subtitles/search-missing` | `{movieId}` or `{seriesId, season?}`: search missing variants now; returns `{"queued": n}` (409 without a provider) |
+| GET | `/subtitles/series/{id}` | per-episode `sidecars`, `embedded` tracks and `wanted` rows for every episode with a file |
 | GET | `/subtitles/outputs/{id}`, POST `/subtitles/outputs/{id}/apply`, DELETE `/subtitles/outputs/{id}` | review staged subtitles |
 
 `kind` is `movie` or `episode`. Library items and details report `profileId`, the profile in
@@ -308,8 +332,9 @@ drains HTTP and then stops workers cannot leave a subtitle scan writing to the d
 ## Permissions
 
 The UI gates itself with the central permissions: inventory, detail, history, jobs, wanted,
-streams, and file reads need `subtitles.read`; search, download, sync, translate, extract,
-scan, job cancel, and output apply/discard need `subtitles.write`; subtitle
+streams, series state, and file reads need `subtitles.read`; search, search-missing, download,
+upload, file delete, sync, translate, extract, scan, job cancel, and output apply/discard need
+`subtitles.write`; subtitle
 configuration, language profiles, and provider settings need `settings.read` /
 `settings.write`. Accounts without `settings.read` never request configuration,
 provider, or profile endpoints. These permissions are enforced by

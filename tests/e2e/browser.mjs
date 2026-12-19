@@ -177,7 +177,8 @@ function subtitles(text, delay = 0) {
   }).join('')
 }
 
-async function verifyAdvancedTiming(file) {
+async function verifyAdvancedTiming(movie) {
+  const file = movie.files[0]
   const { rootFolders } = await (await get('/movie-config')).json()
   const root = rootFolders.find(folder => folder.id === file.rootId)
   const base = path.join(dir, root.path, file.path).replace(/\.mkv$/, '')
@@ -187,9 +188,16 @@ async function verifyAdvancedTiming(file) {
   await writeFile(base + '.bg.srt', original)
   await writeFile(base + '.en.srt', reference)
 
-  await page.goto('/#subtitles')
-  await button('Scan library').click()
-  await page.getByRole('button', { name: /Bulgarian/ }).click()
+  await expect.poll(async () => {
+    await context.request.post('/api/v1/subtitles/scan', { data: {} })
+    return (await (await get(`/subtitles/movie/${movie.id}`)).json()).sidecars.length
+  }, { timeout: 30000, message: 'Scanned subtitle files' }).toBe(2)
+
+  const title = `/#movies?open=${encodeURIComponent(movie.id)}`
+  await page.goto(title)
+  await page.getByRole('tab', { name: 'Library' }).click()
+  await expect(page.getByText('Bulgarian', { exact: true })).toBeVisible()
+  await button('Manage subtitles').click()
   await button('Adjust timing of Bulgarian', dialog).click()
   await dialog.getByRole('radio', { name: 'Reference' }).click()
   await dialog.getByRole('switch', { name: 'Advanced timing' }).check()
@@ -202,6 +210,9 @@ async function verifyAdvancedTiming(file) {
   await expect(button('Save', timing)).toHaveCount(0)
   assert.equal(await readFile(base + '.bg.srt', 'utf8'), subtitles(bulgarian))
   assert.equal(await readFile(base + '.en.srt', 'utf8'), reference)
+  await button('Close', dialog).click()
+  await expect(button('Manage subtitles')).toBeFocused()
+  assert.ok(page.url().endsWith(title), page.url())
 }
 
 async function verify() {
@@ -237,7 +248,7 @@ async function verify() {
     const file = await get(`/movies/${record.id}/file?path=${encodeURIComponent(record.files[0].path)}`)
     assert.equal(createHash('sha256').update(await file.body()).digest('hex'), movie.SHA256, movie.Title)
   }
-  if (scenario === 'fresh' && phase === 'setup') await verifyAdvancedTiming(catalog[0].files[0])
+  if (scenario === 'fresh' && phase === 'setup') await verifyAdvancedTiming(catalog[0])
   if (scenario === 'import') {
     assert.deepEqual(await legacyFiles(false), JSON.parse(await readFile(path.join(dir, 'legacy.json'))))
     const movieConfig = await (await get('/movie-config')).json()

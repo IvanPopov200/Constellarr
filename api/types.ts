@@ -2315,6 +2315,15 @@ export type SubtitlesDownloadRequest = {
 };
 
 // From subtitles/types.go
+// EpisodeSubtitles is the subtitle state of one episode with a file.
+export type SubtitlesEpisodeSubtitles = {
+    videoId: string;
+    sidecars: SubtitlesSidecar[] | null;
+    embedded: SubtitlesStream[] | null;
+    wanted: SubtitlesWanted[] | null;
+};
+
+// From subtitles/types.go
 // ExtractRequest describes embedded stream extraction; Forced and HI override the stream tags.
 export type SubtitlesExtractRequest = {
     streamIndex: number;
@@ -2485,6 +2494,14 @@ export type SubtitlesResult = {
 };
 
 // From subtitles/types.go
+// SearchMissingRequest names a movie, or a series and optionally one of its seasons.
+export type SubtitlesSearchMissingRequest = {
+    movieId?: string;
+    seriesId?: string;
+    season?: number | null;
+};
+
+// From subtitles/types.go
 // SearchOutcome is a provider search with per-provider warnings.
 export type SubtitlesSearchOutcome = {
     results: SubtitlesResult[] | null;
@@ -2589,6 +2606,16 @@ export type SubtitlesTranslateResult = {
 };
 
 // From subtitles/types.go
+// UploadRequest installs a subtitle file chosen by the user; Data travels base64-encoded in JSON.
+export type SubtitlesUploadRequest = {
+    fileName: string;
+    data: string;
+    language: string;
+    forced?: boolean;
+    hi?: boolean;
+};
+
+// From subtitles/types.go
 // Video is a catalog-owned video file resolved through the movie or TV services.
 export type SubtitlesVideo = {
     kind: string;
@@ -2614,6 +2641,8 @@ export type SubtitlesVideoDetail = {
     wanted: SubtitlesWanted[] | null;
     outputs: SubtitlesOutput[] | null;
     history: SubtitlesHistoryEntry[] | null;
+    // Jobs is the queued and running subtitle work for this video.
+    jobs: SubtitlesJob[] | null;
     // Profile is the language profile in effect, or none when the title turned subtitles off.
     profileId: string;
     // Monitored is derived from the title selection for older clients.

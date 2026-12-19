@@ -1399,6 +1399,8 @@ type VideoDetail struct {
 	Wanted   []Wanted       `json:"wanted"`
 	Outputs  []Output       `json:"outputs"`
 	History  []HistoryEntry `json:"history"`
+	// Jobs is the queued and running subtitle work for this video.
+	Jobs []Job `json:"jobs"`
 	// Profile is the language profile in effect, or none when the title turned subtitles off.
 	Profile string `json:"profileId"`
 	// Monitored is derived from the title selection for older clients.
@@ -1419,11 +1421,11 @@ func (s *Service) Detail(ctx context.Context, kind, id string, historyLimit int)
 	if err != nil {
 		return VideoDetail{}, err
 	}
-	sidecars, err := s.store.Inventory(ctx)
+	sidecars, err := querySidecars(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2`, kind, id)
 	if err != nil {
 		return VideoDetail{}, err
 	}
-	wanted, err := s.store.Wanted(ctx)
+	wanted, err := queryWanted(ctx, s.pool, `WHERE video_kind = ?1 AND video_id = ?2`, kind, id)
 	if err != nil {
 		return VideoDetail{}, err
 	}
@@ -1435,11 +1437,15 @@ func (s *Service) Detail(ctx context.Context, kind, id string, historyLimit int)
 	if err != nil {
 		return VideoDetail{}, err
 	}
+	jobs, err := s.store.queryJobs(ctx, `WHERE video_kind = ?1 AND video_id = ?2 AND status IN ('queued', 'running') ORDER BY created_at DESC`, kind, id)
+	if err != nil {
+		return VideoDetail{}, err
+	}
 	key := videoKey(kind, id)
 	detail := VideoDetail{
 		Video: video, Sidecars: sidecars[key], Wanted: wanted[key], Outputs: outputs,
 		History: history, Profile: titleProfile(profiles, cfg, video.profileID).ID,
-		Monitored: video.profileID != movies.NoSubtitles,
+		Monitored: video.profileID != movies.NoSubtitles, Jobs: jobs,
 	}
 	if detail.Sidecars == nil {
 		detail.Sidecars = []Sidecar{}

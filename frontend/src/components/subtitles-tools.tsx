@@ -9,6 +9,7 @@ import { Field } from '@/components/ui/field'
 import { NumberInput } from '@/components/ui/number-input'
 import { Select } from '@/components/ui/select'
 import { Segmented } from '@/components/ui/tabs'
+import { toast } from '@/components/ui/toast'
 import { ToggleChip } from '@/components/ui/toggle-chip'
 import { JobLine, languageName, languageOptions, plural, variantText } from '@/components/subtitles-ui'
 import { CueTable, OutputList, cueSummary, pairCues, parseCues, useSubtitleText } from '@/components/subtitles-review'
@@ -23,7 +24,7 @@ import {
   type SubtitleStream,
 } from '@/lib/subtitles-api'
 
-export type Task = 'overview' | 'find' | 'timing' | 'translate' | 'extract'
+export type Task = 'overview' | 'find' | 'upload' | 'timing' | 'translate' | 'extract'
 
 // Everything a task panel needs from the sheet: the video, the running job, and a way to start one.
 export type ToolContext = {
@@ -623,6 +624,72 @@ export function ExtractPanel({ ctx, streams, loading, error, onFind }: { ctx: To
           }
         />
         <Reason>{replacing(earlier)}</Reason>
+      </TaskFooter>
+    </div>
+  )
+}
+
+// Reads a chosen file as base64 so the server validates the exact bytes, encoding included.
+async function base64(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  for (let start = 0; start < bytes.length; start += 0x8000) binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
+  return btoa(binary)
+}
+
+export function UploadPanel({ ctx, onDone }: { ctx: ToolContext; onDone: () => void }) {
+  const missing = ctx.detail.wanted.find((row) => row.status === 'wanted')
+  const [file, setFile] = useState<File | null>(null)
+  const [language, setLanguage] = useState(missing?.language ?? '')
+  const [forced, setForced] = useState(false)
+  const [hi, setHI] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const upload = async () => {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await subtitlesApi.upload(ctx.kind, ctx.id, { fileName: file.name, data: await base64(file), language, forced, hi })
+      toast(`Saved ${variantText(saved)} subtitles.`, { tone: 'success' })
+      ctx.reload()
+      onDone()
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <Field label="Subtitle file" htmlFor="subtitle-upload-file" hint="SRT, WebVTT, ASS or SSA, saved next to the video and named after it.">
+        <input
+          id="subtitle-upload-file"
+          type="file"
+          accept=".srt,.vtt,.ass,.ssa"
+          onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          className="block w-full text-[13px] file:mr-3 file:rounded-md file:border file:border-border file:bg-card file:px-3 file:py-1.5 file:text-[13px] file:font-medium file:text-foreground"
+        />
+      </Field>
+      <Field label="Language" htmlFor="subtitle-upload-language">
+        <Select id="subtitle-upload-language" className="w-full sm:max-w-xs" value={language} onChange={(event) => setLanguage(event.target.value)}>
+          <option value="">Choose a language…</option>
+          {languageOptions(ctx.detail.wanted.map((row) => row.language)).map((option) => (
+            <option key={option.code} value={option.code}>
+              {option.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Switch label="Forced" description="Only the foreign-language parts." checked={forced} onChange={setForced} />
+      <Switch label="Hearing impaired" description="Includes sound descriptions." checked={hi} onChange={setHI} />
+      <TaskFooter task="upload" ctx={ctx}>
+        <Button busy={busy} disabled={!file || !language} onClick={() => void upload()}>
+          Upload
+        </Button>
+        {error && <p role="alert" className="min-w-0 text-[13px] text-destructive">{error}</p>}
       </TaskFooter>
     </div>
   )

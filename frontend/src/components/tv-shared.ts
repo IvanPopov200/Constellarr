@@ -128,11 +128,6 @@ export function episodeCode(episode: Episode) {
   return formatEpisodeCode(episode.season, episode.number)
 }
 
-// The app router resolves this hash; the subtitles page owns the query handling.
-export function episodeSubtitleHref(episodeId: string) {
-  return `#subtitles?kind=episode&id=${encodeURIComponent(episodeId)}`
-}
-
 export function queueHref(protocol: string | null | undefined) {
   return protocol === 'torrent' ? '#torrents' : '#usenet'
 }

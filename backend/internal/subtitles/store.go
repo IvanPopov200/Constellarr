@@ -721,6 +721,7 @@ func (s *Store) MarkWantedAttempt(ctx context.Context, item Wanted, status, mess
 	if err != nil {
 		return dbError("update wanted subtitles", err)
 	}
+	events.Publish(events.Subtitles, item.VideoID)
 	return nil
 }
 
@@ -830,12 +831,15 @@ func (s *Store) Jobs(ctx context.Context, limit int, activeOnly bool) ([]Job, er
 	if limit <= 0 || limit > maxJobLimit {
 		limit = maxJobLimit
 	}
-	query := `SELECT id, kind, video_kind, video_id, language, status, progress, detail, error, created_at, updated_at FROM subtitle_jobs`
+	where := ""
 	if activeOnly {
-		query += ` WHERE status IN ('queued', 'running')`
+		where = `WHERE status IN ('queued', 'running')`
 	}
-	query += fmt.Sprintf(` ORDER BY created_at DESC LIMIT %d`, limit)
-	rows, err := s.pool.Query(ctx, query)
+	return s.queryJobs(ctx, where+` ORDER BY created_at DESC LIMIT ?1`, limit)
+}
+
+func (s *Store) queryJobs(ctx context.Context, clause string, args ...any) ([]Job, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, kind, video_kind, video_id, language, status, progress, detail, error, created_at, updated_at FROM subtitle_jobs `+clause, args...)
 	if err != nil {
 		return nil, dbError("list subtitle jobs", err)
 	}

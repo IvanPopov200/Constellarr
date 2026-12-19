@@ -16,7 +16,11 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 )
 
-const maxSubtitleRequestBytes = 64 << 10
+const (
+	maxSubtitleRequestBytes = 64 << 10
+	// Uploads carry a whole subtitle file as base64.
+	maxUploadRequestBytes = maxSubtitleBytes/3*4 + maxSubtitleRequestBytes
+)
 
 // Register installs the subtitle API below /api/v1; the parent server applies host, origin, and content-type checks.
 func (s *Service) Register(mux *http.ServeMux) {
@@ -250,6 +254,46 @@ func (s *Service) Register(mux *http.ServeMux) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		http.ServeContent(w, r, name, info.ModTime(), file)
 	})
+	mux.HandleFunc("DELETE /api/v1/subtitles/{kind}/{id}/file", func(w http.ResponseWriter, r *http.Request) {
+		kind, id, ok := videoPath(w, r)
+		if !ok {
+			return
+		}
+		rel := r.URL.Query().Get("path")
+		if rel == "" || len(rel) > maxPathBytes {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "A subtitle path is required"})
+			return
+		}
+		if err := s.DeleteSidecarFile(r.Context(), kind, id, rel); err != nil {
+			respondSubtitle(w, 0, nil, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/v1/subtitles/{kind}/{id}/upload", func(w http.ResponseWriter, r *http.Request) {
+		kind, id, ok := videoPath(w, r)
+		if !ok {
+			return
+		}
+		var input UploadRequest
+		if !decodeBody(w, r, &input, true, "upload", maxUploadRequestBytes) {
+			return
+		}
+		sidecar, err := s.Upload(r.Context(), kind, id, input)
+		respondSubtitle(w, http.StatusCreated, sidecar, err)
+	})
+	mux.HandleFunc("POST /api/v1/subtitles/search-missing", func(w http.ResponseWriter, r *http.Request) {
+		var input SearchMissingRequest
+		if !decodeSubtitleBody(w, r, &input, true, "search") {
+			return
+		}
+		count, err := s.SearchMissing(r.Context(), input)
+		respondSubtitle(w, http.StatusAccepted, map[string]int{"queued": count}, err)
+	})
+	mux.HandleFunc("GET /api/v1/subtitles/series/{id}", func(w http.ResponseWriter, r *http.Request) {
+		episodes, err := s.SeriesSubtitles(r.Context(), r.PathValue("id"))
+		respondSubtitle(w, http.StatusOK, episodes, err)
+	})
 	mux.HandleFunc("GET /api/v1/subtitles/outputs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		output, err := s.Output(r.Context(), r.PathValue("id"))
 		respondSubtitle(w, http.StatusOK, output, err)
@@ -331,7 +375,11 @@ func intParam(r *http.Request, name string, low, high, fallback int) (int, error
 
 // decodeSubtitleBody reads one bounded JSON document, rejecting unknown fields and trailing data.
 func decodeSubtitleBody(w http.ResponseWriter, r *http.Request, body any, required bool, name string) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSubtitleRequestBytes))
+	return decodeBody(w, r, body, required, name, maxSubtitleRequestBytes)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, body any, required bool, name string, limit int64) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(body)
 	if errors.Is(err, io.EOF) && !required {

@@ -278,6 +278,30 @@ type DownloadRequest struct {
 	FileName   string `json:"fileName"`
 }
 
+// UploadRequest installs a subtitle file chosen by the user; Data travels base64-encoded in JSON.
+type UploadRequest struct {
+	FileName string `json:"fileName"`
+	Data     []byte `json:"data"`
+	Language string `json:"language"`
+	Forced   bool   `json:"forced"`
+	HI       bool   `json:"hi"`
+}
+
+// SearchMissingRequest names a movie, or a series and optionally one of its seasons.
+type SearchMissingRequest struct {
+	MovieID  string `json:"movieId"`
+	SeriesID string `json:"seriesId"`
+	Season   *int   `json:"season"`
+}
+
+// EpisodeSubtitles is the subtitle state of one episode with a file.
+type EpisodeSubtitles struct {
+	VideoID  string    `json:"videoId"`
+	Sidecars []Sidecar `json:"sidecars"`
+	Embedded []Stream  `json:"embedded"`
+	Wanted   []Wanted  `json:"wanted"`
+}
+
 // SearchOutcome is a provider search with per-provider warnings.
 type SearchOutcome struct {
 	Results  []Result `json:"results"`
