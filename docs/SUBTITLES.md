@@ -73,8 +73,8 @@ health from `GET /subtitles/providers`: paused until a time with its reason (for
 "Paused until 02:00 · daily limit reached"), rate limited, failing with the last error, or the
 downloads left today.
 
-A quota (HTTP 402/406) or rate limit (HTTP 429) pauses that provider until the time given by
-`reset_time_utc` or `Retry-After`. Without a valid reset time, a rate limit lasts one hour
+A quota (HTTP 402/406 or `quota_exceeded`) or rate limit (HTTP 429) pauses that provider
+until the time given by `reset_time_utc` or `Retry-After`. Without a valid reset time, a rate limit lasts one hour
 and a quota lasts until the next UTC midnight. The pause survives restarts in
 `subtitle_provider_pauses`. Searches skip the provider and warn about it. Queued downloads
 and connection tests for that account report the pause without contacting it. Other accounts
@@ -95,7 +95,8 @@ Search and download ask enabled, configured providers that cover the video's kin
 order. Removing every provider leaves the list empty; only a configuration saved before any
 provider existed gets the default OpenSubtitles row.
 
-One adapter is implemented: OpenSubtitles.com REST (`type: "opensubtitles"`), with an API
+Three adapters are implemented: OpenSubtitles.com, SubDL and Subsource. Each needs an API key
+and covers movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
@@ -104,6 +105,69 @@ title fallback. Downloads are bounded (8 MiB), undecodable or unparseable payloa
 rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failures map to
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401. No unofficial no-key provider is included because none is officially supported.
+
+SubDL and Subsource share one request path. The API key goes in a header and never in a URL.
+Each account has a limiter that outlives the short-lived client built for every search and
+download. Bodies are bounded, and HTTP 401/403 map to a credential-free "rejected the API key"
+error. Download identifiers are validated and path-escaped below the configured endpoint, and
+downloads go through the shared archive and encoding handling below. Both adapters search by
+IMDb ID. Episodes use the series ID with season and episode, and the title is the fallback.
+TMDB IDs are not used because the catalog does not store them. Results carry BCP-47 languages,
+release names, and the hearing-impaired and forced flags when the provider reports them.
+Opt-in live checks run with `TEST_SUBDL_API_KEY` or `TEST_SUBSOURCE_API_KEY`. The contract
+fixtures are in `backend/internal/subtitles/testdata/`.
+
+#### SubDL
+
+`type: "subdl"`. Settings are an API key (required) and an endpoint (default
+`https://api.subdl.com`). The adapter uses the [v2 API](https://subdl.com/developers),
+the [subtitle response example](https://subdl.com/api-doc) and the
+[language codes](https://subdl.com/api-files/language_list.json).
+
+- Auth: `Authorization: Bearer <key>`. The legacy `?api_key=` query is not used.
+- Search: `GET /api/v2/subtitles/search` with `imdb_id` or `film_name`, `type=movie|tv`,
+  `season`, `episode`, `languages` (SubDL codes such as `EN` or `BR_PT`), `unpack=0`, and
+  `subs_per_page=30`. Results without an `n_id` are skipped. Episodes keep matching
+  episodes and season packs that cover them (`full_season`, `episode_from`/`episode_end`).
+- Download: `GET /api/v2/subtitles/{n_id}/download?format=zip`. `n_id` must match
+  `[A-Za-z0-9_-]{1,128}`.
+- Test: `GET /api/v2/me`, which does not count against the search quota. It reports the plan
+  and downloads left today.
+- A free key allows 2,000 searches and 50 downloads a day. A response with
+  `error.code` set to `quota_exceeded` pauses the provider until the next UTC midnight
+  unless the server supplies a retry time.
+  No per-second limit is documented, so Constellarr sends at most one request a second
+  per account.
+- Uncertain: v2 publishes no sample subtitle search response. The decoder reads the v1
+  fields (`release_name`, `name`, `hi`, `fps`, `season`, `episode`, `full_season`) plus
+  `n_id`, `language` (code) and `lang` (name). A result without a language counts as the
+  requested language only when a single language was searched. SubDL reports no forced flag.
+  The HTTP status for quota errors and the format of `X-RateLimit-Reset` are not documented,
+  and `X-RateLimit-*` headers are ignored. A download that redirects to another origin, such
+  as `dl.subdl.com`, is refused to protect the key.
+
+#### Subsource
+
+`type: "subsource"`. Settings are an API key (required) and an endpoint (default
+`https://api.subsource.net/api/v1`). Source: <https://subsource.net/api-docs>. Parameter
+tables and examples come from the page's published scripts, including its language values.
+
+- Auth: `X-API-Key: <key>`.
+- Search: `GET /movies/search?searchType=imdb&imdb=tt…&type=movie|series[&season=N]`, or
+  `searchType=text&q=…` (with `year` for movies) as the fallback. Series have one entry per
+  season. Constellarr then calls `GET /subtitles?movieId=…&language=…&sort=popular&limit=…`
+  once per wanted language, using values such as `english` or `brazilian_portuguese`.
+  `foreignParts` sets forced, `hearingImpaired` sets HI, and the rating is good/total
+  votes on a 10-point scale. Episodes keep subtitles whose release names match the episode,
+  are a pack for the season, or carry no episode.
+- Download: `GET /subtitles/{id}/download` returns a ZIP. `id` must be a positive integer.
+- Test: `GET /subtitles/recent?limit=1`, one request.
+- Limits: a free key allows 60 requests a minute, 1,800 an hour and 7,200 a day. Constellarr
+  sends at most one request every two seconds per account. A search costs one request plus
+  one per language.
+- Uncertain: the error body format and the rate-limit header names are not documented. Every
+  429 is treated as a rate limit that honors `Retry-After` and otherwise lasts one hour, and
+  401/403 mean a rejected key.
 
 ### Provider archives
 
@@ -282,7 +346,7 @@ ffsubsync <reference> -i <input> -o <output> --max-offset-seconds N --output-enc
 - When `ffsubsync` is missing, the service returns an actionable unavailable error naming
   the helper path setting; it never reports a fake success.
 - Provider requests carry a finite client timeout, and a redirect that would replay the
-  `Api-Key`/`Authorization` header to another origin is refused (same-origin redirects such as
+  `Api-Key`/`Authorization`/`X-API-Key` header to another origin is refused (same-origin redirects such as
   signed download links still work).
 - Verified against the bundled real helper `ffsubsync 0.5.1` plus `ffmpeg 9.0.2`: reference
   sync, the default `subs_then_webrtc` VAD, an explicit `--vad webrtc` audio pass,
@@ -519,8 +583,6 @@ provider, or profile endpoints. These permissions are enforced by
 
 ## Limitations
 
-- Only the OpenSubtitles.com provider is implemented; another needs a `provider` adapter and
-  a `providerTypes` entry.
 - Several screens edit parts of `/subtitle-config` (Connections and the Profiles tab); each applies its own fields to a freshly loaded copy, so a save made at
   the same moment elsewhere can still be overwritten.
 - Legacy encodings are chosen by language, not detected; MicroDVD `.sub`, `.txt` and image-based

@@ -30,6 +30,7 @@ const (
 
 	maxLanguageBytes = 16
 	maxProviderBytes = 64
+	maxFileIDBytes   = 128
 	maxPathBytes     = 4096
 	maxTextRunes     = 500
 	maxHistoryLimit  = 200

@@ -1,0 +1,8 @@
+{
+  "plan": {"is_pro": false, "name": "Free"},
+  "usage": {
+    "search": {"used": 12, "limit": 2000, "remaining": 1988, "period": "day"},
+    "downloads": {"used": 3, "limit": 50, "remaining": 47, "period": "day"}
+  },
+  "upgrade_url": "https://subdl.com/pro"
+}

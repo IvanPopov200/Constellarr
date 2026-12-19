@@ -1,0 +1,4 @@
+{"success": true, "data": [
+  {"movieId": 5001, "title": "Example Show", "type": "tvseries", "releaseYear": 2008, "imdbId": "tt0903747", "tmdbId": "1396", "season": 1, "subtitleCount": 40},
+  {"movieId": 5002, "title": "Example Show", "type": "tvseries", "releaseYear": 2009, "imdbId": "tt0903747", "tmdbId": "1396", "season": 2, "subtitleCount": 35}
+]}

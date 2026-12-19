@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -23,6 +25,7 @@ import (
 	"time"
 
 	"github.com/nwaples/rardecode/v2"
+	"golang.org/x/time/rate"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
@@ -114,6 +117,28 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "API endpoint", Default: openSubtitlesEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newOpenSubtitles(cfg, client) },
+}, {
+	ID:          providerTypeSubDL,
+	Name:        "SubDL",
+	Description: "A free SubDL API key allows 2,000 searches and 50 downloads a day.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: subDLEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubDL(cfg, client) },
+}, {
+	ID:          providerTypeSubsource,
+	Name:        "Subsource",
+	Description: "A free Subsource API key allows 60 requests a minute and 7,200 a day.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: subsourceEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubsource(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -272,17 +297,36 @@ type openSubtitles struct {
 }
 
 func newOpenSubtitles(cfg Provider, client *http.Client) (*openSubtitles, error) {
-	endpoint := strings.TrimSpace(cfg.Settings["endpoint"])
-	if endpoint == "" {
-		endpoint = openSubtitlesEndpoint
+	endpoint, err := providerEndpoint(cfg, openSubtitlesEndpoint)
+	if err != nil {
+		return nil, err
 	}
+	return &openSubtitles{
+		id:       cfg.ID,
+		name:     cfg.Name,
+		endpoint: endpoint,
+		username: strings.TrimSpace(cfg.Settings["username"]),
+		password: cfg.Settings["password"],
+		apiKey:   strings.TrimSpace(cfg.Settings["apiKey"]),
+		client:   guardedClient(client),
+	}, nil
+}
+
+// providerEndpoint validates a provider's endpoint setting, falling back to its default.
+func providerEndpoint(cfg Provider, fallback string) (string, error) {
+	endpoint := cmp.Or(strings.TrimSpace(cfg.Settings["endpoint"]), fallback)
 	parsed, err := url.Parse(endpoint)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("%w: provider endpoint must be an http(s) URL", ErrInvalid)
+		return "", fmt.Errorf("%w: provider endpoint must be an http(s) URL", ErrInvalid)
 	}
 	if len(endpoint) > maxPathBytes {
-		return nil, fmt.Errorf("%w: provider endpoint is too long", ErrInvalid)
+		return "", fmt.Errorf("%w: provider endpoint is too long", ErrInvalid)
 	}
+	return strings.TrimRight(endpoint, "/"), nil
+}
+
+// guardedClient copies a provider client with a finite timeout and the credential-safe redirect policy.
+func guardedClient(client *http.Client) *http.Client {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -292,15 +336,100 @@ func newOpenSubtitles(cfg Provider, client *http.Client) (*openSubtitles, error)
 	}
 	guarded.Timeout = providerClientTimeout
 	guarded.CheckRedirect = guardedRedirects(client.CheckRedirect)
-	return &openSubtitles{
-		id:       cfg.ID,
-		name:     cfg.Name,
-		endpoint: strings.TrimRight(endpoint, "/"),
-		username: strings.TrimSpace(cfg.Settings["username"]),
-		password: cfg.Settings["password"],
-		apiKey:   strings.TrimSpace(cfg.Settings["apiKey"]),
-		client:   &guarded,
+	return &guarded
+}
+
+// accountLimiters paces each provider account across the short-lived clients built for every search and download.
+var accountLimiters sync.Map
+
+// keyedAPI is the request path of API-key providers: header auth, per-account pacing, bounded bodies and typed errors.
+type keyedAPI struct {
+	provider string
+	name     string
+	endpoint string
+	apiKey   string
+	header   string
+	prefix   string
+	client   *http.Client
+	limiter  *rate.Limiter
+}
+
+func newKeyedAPI(provider string, cfg Provider, client *http.Client, fallback, header, prefix string, every time.Duration) (*keyedAPI, error) {
+	endpoint, err := providerEndpoint(cfg, fallback)
+	if err != nil {
+		return nil, err
+	}
+	key := strings.TrimSpace(cfg.Settings["apiKey"])
+	account := sha256.Sum256([]byte(provider + "\x00" + key))
+	limiter, _ := accountLimiters.LoadOrStore(account, rate.NewLimiter(rate.Every(every), 1))
+	return &keyedAPI{
+		provider: provider, name: cfg.Name, endpoint: endpoint, apiKey: key, header: header, prefix: prefix,
+		client: guardedClient(client), limiter: limiter.(*rate.Limiter),
 	}, nil
+}
+
+// get sends one paced GET to the endpoint and returns at most limit bytes of a successful body.
+func (a *keyedAPI) get(ctx context.Context, route string, params url.Values, limit int) ([]byte, http.Header, error) {
+	data, header, err := a.attempt(ctx, route, params, limit)
+	operations.ReportProvider("subtitles", a.name, err)
+	return data, header, err
+}
+
+func (a *keyedAPI) attempt(ctx context.Context, route string, params url.Values, limit int) ([]byte, http.Header, error) {
+	if err := a.limiter.Wait(ctx); err != nil {
+		return nil, nil, fmt.Errorf("%s request waited for its rate limit: %w", a.provider, cmp.Or(ctx.Err(), context.DeadlineExceeded))
+	}
+	target := a.endpoint + route
+	if len(params) > 0 {
+		target += "?" + params.Encode()
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, nil, errors.New("subtitles: provider request could not be built")
+	}
+	request.Header.Set("User-Agent", userAgent)
+	request.Header.Set(a.header, a.prefix+a.apiKey)
+	response, err := a.client.Do(request)
+	if err != nil {
+		return nil, nil, sanitizeProviderError(ctx, a.provider+" request failed", err, a.apiKey)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, nil, providerStatusError(a.provider, response, a.apiKey)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	if err != nil {
+		return nil, nil, sanitizeProviderError(ctx, a.provider+" request failed", err, a.apiKey)
+	}
+	if len(data) > limit {
+		return nil, nil, fmt.Errorf("%w: %s response exceeds %d bytes", ErrInvalid, a.provider, limit)
+	}
+	return data, response.Header, nil
+}
+
+func (a *keyedAPI) getJSON(ctx context.Context, route string, params url.Values, out any) error {
+	data, _, err := a.get(ctx, route, params, searchBodyLimit)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("%s returned an unreadable response", a.provider)
+	}
+	return nil
+}
+
+// download fetches a subtitle or archive and keeps the base name of its attachment for history.
+func (a *keyedAPI) download(ctx context.Context, route string, params url.Values) (Downloaded, error) {
+	data, header, err := a.get(ctx, route, params, downloadBodyLimit)
+	if err != nil {
+		return Downloaded{}, err
+	}
+	_, disposition, _ := mime.ParseMediaType(header.Get("Content-Disposition"))
+	name := path.Base(strings.ReplaceAll(disposition["filename"], "\\", "/"))
+	if name == "." || name == "/" {
+		name = ""
+	}
+	return Downloaded{Data: data, FileName: truncate(name, maxTextRunes)}, nil
 }
 
 // guardedRedirects blocks cross-origin redirects for credentialled requests; Go only strips Authorization automatically.
@@ -322,7 +451,7 @@ func guardedRedirects(next func(*http.Request, []*http.Request) error) func(*htt
 }
 
 func carriesCredentials(header http.Header) bool {
-	return header.Get("Api-Key") != "" || header.Get("Authorization") != ""
+	return header.Get("Api-Key") != "" || header.Get("Authorization") != "" || header.Get("X-Api-Key") != ""
 }
 
 func sameOrigin(a, b *url.URL) bool {
@@ -437,7 +566,7 @@ func (p *openSubtitles) Download(ctx context.Context, fileID string) (Downloaded
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return Downloaded{}, providerStatusError(response.StatusCode, response, p.secrets()...)
+		return Downloaded{}, providerStatusError("OpenSubtitles", response, p.secrets()...)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, downloadBodyLimit+1))
 	if err != nil {
@@ -499,7 +628,7 @@ func (p *openSubtitles) login(ctx context.Context, force bool) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return providerStatusError(response.StatusCode, response, p.secrets()...)
+		return providerStatusError("OpenSubtitles", response, p.secrets()...)
 	}
 	var body struct {
 		Token string `json:"token"`
@@ -577,7 +706,7 @@ func (p *openSubtitles) doAttempt(ctx context.Context, method, path string, payl
 		return p.doAttempt(ctx, method, path, payload, out, auth, true)
 	}
 	if response.StatusCode != http.StatusOK {
-		return providerStatusError(response.StatusCode, response, p.secrets()...)
+		return providerStatusError("OpenSubtitles", response, p.secrets()...)
 	}
 	if out == nil {
 		io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
@@ -600,18 +729,20 @@ type limitError struct {
 func (e *limitError) Error() string { return e.kind.Error() + ": " + e.message }
 func (e *limitError) Unwrap() error { return e.kind }
 
-// providerStatusError maps provider failures to typed, credential-free errors.
-func providerStatusError(status int, response *http.Response, secrets ...string) error {
-	message, reset := readProviderMessage(response)
+// providerStatusError maps provider failures to typed, credential-free errors; a quota error code marks a daily limit.
+func providerStatusError(provider string, response *http.Response, secrets ...string) error {
+	status := response.StatusCode
+	message, code, reset := readProviderMessage(response)
 	for _, secret := range secrets {
 		if secret != "" {
 			message = strings.ReplaceAll(message, secret, "[redacted]")
 		}
 	}
+	message = truncate(strings.Join(strings.Fields(message), " "), 200)
 	switch {
-	case status == http.StatusTooManyRequests || status == http.StatusPaymentRequired || status == http.StatusNotAcceptable:
+	case code == "quota_exceeded" || status == http.StatusTooManyRequests || status == http.StatusPaymentRequired || status == http.StatusNotAcceptable:
 		limit := &limitError{kind: ErrQuota, message: message, reset: reset}
-		if status == http.StatusTooManyRequests {
+		if status == http.StatusTooManyRequests && !strings.Contains(code, "quota") {
 			limit.kind = ErrRateLimited
 		}
 		if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && seconds > 0 {
@@ -621,30 +752,33 @@ func providerStatusError(status int, response *http.Response, secrets ...string)
 		}
 		return limit
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return fmt.Errorf("%w: OpenSubtitles rejected the API key or credentials: %s", ErrNotConfigured, message)
+		return fmt.Errorf("%w: %s rejected the API key or credentials: %s", ErrNotConfigured, provider, message)
 	default:
-		return fmt.Errorf("OpenSubtitles request failed with HTTP %d: %s", status, message)
+		return fmt.Errorf("%s request failed with HTTP %d: %s", provider, status, message)
 	}
 }
 
-func readProviderMessage(response *http.Response) (string, time.Time) {
+// readProviderMessage reads a top-level message, an error string, or an error object with a code.
+func readProviderMessage(response *http.Response) (string, string, time.Time) {
 	var body struct {
+		Message string          `json:"message"`
+		Reset   string          `json:"reset_time_utc"`
+		Error   json.RawMessage `json:"error"`
+	}
+	var detail struct {
+		Code    string `json:"code"`
 		Message string `json:"message"`
-		Reset   string `json:"reset_time_utc"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 32<<10))
-	if err == nil {
-		_ = json.Unmarshal(raw, &body)
+	if err == nil && json.Unmarshal(raw, &body) == nil && len(body.Error) > 0 && json.Unmarshal(body.Error, &detail.Message) != nil {
+		_ = json.Unmarshal(body.Error, &detail)
 	}
-	message := strings.Join(strings.Fields(body.Message), " ")
-	if message == "" {
+	message := cmp.Or(body.Message, detail.Message)
+	if strings.TrimSpace(message) == "" {
 		message = http.StatusText(response.StatusCode)
 	}
-	if len(message) > 200 {
-		message = message[:200]
-	}
 	reset, _ := db.ParseTime(strings.TrimSpace(body.Reset))
-	return message, reset.UTC()
+	return message, strings.ToLower(detail.Code), reset.UTC()
 }
 
 // secrets returns configured secrets so upstream error text can never echo them.

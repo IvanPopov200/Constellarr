@@ -1,0 +1,4 @@
+{"success": true, "data": [
+  {"subtitleId": 12345, "movieId": 128763, "language": "english", "releaseInfo": ["Film.2020.1080p.WEB-DL-GRP"], "files": 1, "size": 125000, "hearingImpaired": false, "foreignParts": false, "framerate": "23.976", "productionType": "retail", "releaseType": "web", "downloads": 150, "comments": 5, "rating": {"good": 12, "bad": 2, "total": 14}, "createdAt": "2023-01-15T10:30:00Z"},
+  {"subtitleId": 12346, "movieId": 128763, "language": "english", "releaseInfo": ["Film.2020.720p.BluRay-OTHER"], "files": 1, "size": 98000, "hearingImpaired": true, "foreignParts": true, "framerate": null, "productionType": null, "releaseType": null, "downloads": 20, "comments": 0, "rating": {"good": 0, "bad": 0, "total": 0}, "createdAt": "2023-02-01T08:00:00Z"}
+], "pagination": {"page": 1, "limit": 40, "total": 2, "pages": 1}}

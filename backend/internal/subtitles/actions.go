@@ -295,7 +295,7 @@ func (s *Service) Download(ctx context.Context, kind, id string, request Downloa
 	} else if request.Language != "" {
 		return Job{}, fmt.Errorf("%w: unsupported language code %q", ErrInvalid, request.Language)
 	}
-	if request.FileID == "" || len(request.FileID) > 32 {
+	if request.FileID == "" || len(request.FileID) > maxFileIDBytes {
 		return Job{}, fmt.Errorf("%w: a provider file ID is required", ErrInvalid)
 	}
 	var found bool
@@ -1491,7 +1491,7 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 
 // AllowAgain returns a removed provider result to a video's searches.
 func (s *Service) AllowAgain(ctx context.Context, kind, id, providerID, fileID string) error {
-	if providerID == "" || len(providerID) > maxProviderBytes || fileID == "" || len(fileID) > 32 {
+	if providerID == "" || len(providerID) > maxProviderBytes || fileID == "" || len(fileID) > maxFileIDBytes {
 		return fmt.Errorf("%w: a provider and file ID are required", ErrInvalid)
 	}
 	if _, err := s.catalog.Video(ctx, kind, id); err != nil {

@@ -98,8 +98,16 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 
 	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/provider-types", "")
 	var types []ProviderType
-	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 2 || types[1].ID != "fakesubs" || !types[1].Fields[0].Secret || types[1].TV {
+	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 4 || types[3].ID != "fakesubs" || !types[3].Fields[0].Secret || types[3].TV {
 		t.Fatalf("provider types: %d %s", status, raw)
+	}
+	for i, id := range []string{providerTypeOpenSubtitles, providerTypeSubDL, providerTypeSubsource} {
+		if types[i].ID != id || !types[i].Movies || !types[i].TV || types[i].Fields[0].Key != "apiKey" || !types[i].Fields[0].Secret || !types[i].Fields[0].Required {
+			t.Fatalf("provider type %d = %+v", i, types[i])
+		}
+	}
+	if fields := types[1].Fields; len(fields) != 2 || fields[1].Key != "endpoint" || fields[1].Default != subDLEndpoint || types[2].Fields[1].Default != subsourceEndpoint {
+		t.Fatalf("SubDL and Subsource fields = %+v %+v", types[1].Fields, types[2].Fields)
 	}
 
 	// A draft is tested without saving; nothing is stored yet, so a blank token cannot borrow one.
@@ -229,5 +237,64 @@ func TestStoredOpenSubtitlesConfigLoadsUnchanged(t *testing.T) {
 	statuses, err := fixture.service.Providers(ctx)
 	if err != nil || len(statuses) != 1 || statuses[0].LastError != "" || statuses[0].RateLimited {
 		t.Fatalf("a new connection inherited the old failure: %+v, %v", statuses, err)
+	}
+}
+
+func TestSearchMergesOpenSubtitlesAndSubDLAndWarnsAboutAFailingProvider(t *testing.T) {
+	fastLimiters(t)
+	osHits := 0
+	opensubs := httptest.NewServer(openSubtitlesFixture(t, testSRT, &osHits))
+	defer opensubs.Close()
+	subDLStatus := http.StatusOK
+	subdl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/subtitles/search" || r.URL.Query().Get("imdb_id") != "tt0133093" {
+			t.Errorf("unexpected SubDL request %s", r.URL)
+		}
+		if subDLStatus != http.StatusOK {
+			w.WriteHeader(subDLStatus)
+			serveFixture(t, w, "subdl/unauthorized.json")
+			return
+		}
+		serveFixture(t, w, "subdl/search_movie.json")
+	}))
+	defer subdl.Close()
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	cfg, err := fixture.service.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Providers = []Provider{
+		{ID: "opensubtitles", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles, Enabled: true, Settings: map[string]string{"endpoint": opensubs.URL, "apiKey": "test-key"}},
+		{ID: "subdl", Name: "SubDL", Type: providerTypeSubDL, Enabled: true, Settings: map[string]string{"endpoint": subdl.URL, "apiKey": "merge-" + t.Name()}},
+	}
+	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "en", HearingImpaired: HearingAny}})
+	if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != 3 {
+		t.Fatalf("merged search = %+v, %v", outcome, err)
+	}
+	order := []string{}
+	for i, result := range outcome.Results {
+		order = append(order, result.ProviderID+"/"+result.FileID)
+		if i > 0 && result.Score > outcome.Results[i-1].Score {
+			t.Fatalf("results are not ranked by score: %+v", outcome.Results)
+		}
+	}
+	// Both 1080p WEB releases agree with the file; the 720p Blu-ray from SubDL ranks last.
+	if order[2] != "subdl/cD7fG9" || !slices.Contains(order, "opensubtitles/42") || !slices.Contains(order, "subdl/aB3dE5") {
+		t.Fatalf("merged order = %v", order)
+	}
+
+	subDLStatus = http.StatusUnauthorized
+	outcome, err = fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "en", HearingImpaired: HearingAny}})
+	if err != nil || len(outcome.Results) != 1 || outcome.Results[0].ProviderID != "opensubtitles" || len(outcome.Warnings) != 1 ||
+		!strings.HasPrefix(outcome.Warnings[0], "SubDL: ") || strings.Contains(outcome.Warnings[0], "merge-") {
+		t.Fatalf("a failing provider must only add a warning: %+v, %v", outcome, err)
+	}
+	if pauses := fixture.service.providerPauses(ctx); len(pauses) != 0 {
+		t.Fatalf("a rejected key must not pause the provider: %+v", pauses)
 	}
 }

@@ -1,0 +1,11 @@
+{
+  "status": true,
+  "results": [
+    {"sd_id": 1001, "type": "movie", "name": "Example Film", "imdb_id": "tt0133093", "tmdb_id": 603, "year": 2020}
+  ],
+  "subtitles": [
+    {"n_id": "aB3dE5", "release_name": "Film.2020.1080p.WEB-DL-GRP", "name": "Film.2020.1080p.WEB-DL-GRP.zip", "lang": "english", "language": "EN", "season": 0, "episode": 0, "hi": false, "full_season": false, "fps": "23.976"},
+    {"n_id": "cD7fG9", "release_name": "Film.2020.720p.BluRay-OTHER", "name": "Film.2020.720p.BluRay-OTHER.zip", "lang": "english", "language": "EN", "season": 0, "episode": 0, "hi": true, "full_season": false, "fps": null},
+    {"n_id": "../etc", "release_name": "Unsafe identifier", "name": "unsafe.zip", "lang": "english", "language": "EN", "hi": false}
+  ]
+}

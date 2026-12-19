@@ -1,0 +1,12 @@
+{
+  "status": true,
+  "results": [
+    {"sd_id": 2002, "type": "tv", "name": "Example Show", "imdb_id": "tt0903747", "tmdb_id": 1396, "first_air_date": "2008-01-20", "year": 2008}
+  ],
+  "subtitles": [
+    {"n_id": "ep0203", "release_name": "Show.S02E03.1080p.WEB-DL-GRP", "name": "Show.S02E03.1080p.WEB-DL-GRP.zip", "lang": "brazillian portuguese", "language": "BR_PT", "season": 2, "episode": 3, "hi": false, "full_season": false, "fps": "23.976"},
+    {"n_id": "pack02", "release_name": "Season Pack", "name": "Season.Pack.zip", "lang": "brazillian portuguese", "language": "BR_PT", "season": 2, "episode": 1, "episode_from": 1, "episode_end": 10, "hi": false, "full_season": true, "fps": null},
+    {"n_id": "pack02b", "language": "BR_PT", "season": 2, "episode_from": 4, "episode_end": 6},
+    {"n_id": "ep0204", "release_name": "Show.S02E04.720p.HDTV", "name": "Show.S02E04.720p.HDTV.zip", "lang": "brazillian portuguese", "language": "BR_PT", "season": 2, "episode": 4, "hi": false, "full_season": false}
+  ]
+}
