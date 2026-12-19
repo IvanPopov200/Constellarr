@@ -1,17 +1,18 @@
 package subtitles
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 )
@@ -24,14 +25,6 @@ const (
 
 // Register installs the subtitle API below /api/v1; the parent server applies host, origin, and content-type checks.
 func (s *Service) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/subtitles", func(w http.ResponseWriter, r *http.Request) {
-		filter, ok := libraryFilter(w, r)
-		if !ok {
-			return
-		}
-		items, err := s.Library(r.Context(), filter)
-		respondSubtitle(w, http.StatusOK, items, err)
-	})
 	mux.HandleFunc("POST /api/v1/subtitles/scan", func(w http.ResponseWriter, r *http.Request) {
 		if !decodeSubtitleBody(w, r, &struct{}{}, false, "scan") {
 			return
@@ -43,8 +36,23 @@ func (s *Service) Register(mux *http.ServeMux) {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
 	})
 	mux.HandleFunc("GET /api/v1/subtitles/wanted", func(w http.ResponseWriter, r *http.Request) {
-		items, err := s.Wanted(r.Context())
-		respondSubtitle(w, http.StatusOK, items, err)
+		kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+		if kind != "" && kind != KindMovie && kind != KindEpisode {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Video kind must be movie or episode"})
+			return
+		}
+		limit, limitErr := intParam(r, "limit", 1, maxWantedLimit, wantedLimit)
+		offset, offsetErr := intParam(r, "offset", 0, math.MaxInt32, 0)
+		if err := cmp.Or(limitErr, offsetErr); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": apierr.Message(err)})
+			return
+		}
+		page, err := s.Wanted(r.Context(), kind, limit, offset)
+		respondSubtitle(w, http.StatusOK, page, err)
+	})
+	mux.HandleFunc("GET /api/v1/subtitles/attention", func(w http.ResponseWriter, r *http.Request) {
+		attention, err := s.Attention(r.Context())
+		respondSubtitle(w, http.StatusOK, attention, err)
 	})
 	mux.HandleFunc("GET /api/v1/subtitles/history", func(w http.ResponseWriter, r *http.Request) {
 		kind := strings.TrimSpace(r.URL.Query().Get("kind"))
@@ -326,39 +334,6 @@ func videoPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 		return "", "", false
 	}
 	return kind, id, true
-}
-
-func libraryFilter(w http.ResponseWriter, r *http.Request) (LibraryFilter, bool) {
-	query := r.URL.Query()
-	filter := LibraryFilter{
-		Query: strings.TrimSpace(query.Get("q")),
-		Kind:  strings.ToLower(strings.TrimSpace(query.Get("kind"))),
-	}
-	if utf8.RuneCountInString(filter.Query) > 200 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Search text is too long"})
-		return filter, false
-	}
-	if filter.Kind != "" && filter.Kind != KindMovie && filter.Kind != KindEpisode {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Video kind must be movie or episode"})
-		return filter, false
-	}
-	switch status := strings.ToLower(strings.TrimSpace(query.Get("status"))); status {
-	case "unmonitored":
-		filter.Status = "off"
-	case "", "missing", "satisfied", "off":
-		filter.Status = status
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Status must be missing, satisfied, or off"})
-		return filter, false
-	}
-	filter.Missing = query.Get("missing") == "1" || query.Get("missing") == "true"
-	limit, err := intParam(r, "limit", 1, maxLibraryLimit, libraryLimit)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": apierr.Message(err)})
-		return filter, false
-	}
-	filter.Limit = limit
-	return filter, true
 }
 
 func intParam(r *http.Request, name string, low, high, fallback int) (int, error) {

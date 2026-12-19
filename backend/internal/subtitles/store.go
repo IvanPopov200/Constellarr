@@ -1,6 +1,7 @@
 package subtitles
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
+	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
 var errDatabase = errors.New("subtitles: database operation failed")
@@ -309,6 +311,9 @@ func (s *Store) ApplyScan(ctx context.Context, changes []scanChange) error {
 	if err := tx.Commit(ctx); err != nil {
 		return dbError("save subtitle scan", err)
 	}
+	if len(changes) > 0 {
+		events.Publish(events.Subtitles, "")
+	}
 	return nil
 }
 
@@ -358,6 +363,9 @@ func (s *Store) ForgetVideos(ctx context.Context, refs []videoRef) error {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return dbError("forget subtitle videos", err)
+	}
+	if len(refs) > 0 {
+		events.Publish(events.Subtitles, "")
 	}
 	return nil
 }
@@ -606,6 +614,7 @@ func (s *Store) ResetWanted(ctx context.Context, kind, id string) error {
 		 WHERE video_kind = ?1 AND video_id = ?2`, kind, id); err != nil {
 		return dbError("reset wanted subtitles", err)
 	}
+	events.Publish(events.Subtitles, id)
 	return nil
 }
 
@@ -633,6 +642,123 @@ func queryWanted(ctx context.Context, q querier, where string, args ...any) (map
 		out[key] = append(out[key], item)
 	}
 	return out, rows.Err()
+}
+
+// titlesFrom resolves the (video_kind, video_id) rows of refs to catalog titles without loading the catalog.
+func titlesFrom(refs string) string {
+	return `WITH refs(video_kind, video_id) AS (` + refs + `)
+	SELECT * FROM (
+		SELECT 'movie' AS kind, m.id, coalesce(m.data->>'$.metadata.title', '') AS title, coalesce(m.data->>'$.metadata.year', 0) AS year,
+			lower(coalesce(m.imdb_id, '')) AS imdb, '' AS series_id, '' AS series_title, '' AS series_imdb, 0 AS season, 0 AS number
+		FROM refs JOIN movies m ON m.id = refs.video_id WHERE refs.video_kind = 'movie'
+		UNION ALL
+		SELECT 'episode', e.id, coalesce(e.data->>'$.title', ''), coalesce(s.data->>'$.metadata.year', 0),
+			lower(coalesce(e.data->>'$.imdbId', '')), s.id, coalesce(s.data->>'$.metadata.title', ''), lower(coalesce(s.imdb_id, '')), e.season, e.number
+		FROM refs JOIN tv_episodes e ON e.id = refs.video_id JOIN tv_series s ON s.id = e.series_id WHERE refs.video_kind = 'episode'
+	)`
+}
+
+// Movies come first by title, then episodes in series, season and episode order, so a page never splits that order.
+const titleOrder = ` ORDER BY kind DESC, lower(coalesce(nullif(series_title, ''), title)), series_id, season, number, lower(title), id`
+
+func (s *Store) titles(ctx context.Context, refs, suffix string, args ...any) ([]Video, error) {
+	rows, err := s.pool.Query(ctx, titlesFrom(refs)+titleOrder+suffix, args...)
+	if err != nil {
+		return nil, dbError("list subtitle titles", err)
+	}
+	defer rows.Close()
+	out := []Video{}
+	for rows.Next() {
+		var video Video
+		var title, seriesIMDb string
+		if err := rows.Scan(&video.Kind, &video.ID, &title, &video.Year, &video.IMDbID, &video.SeriesID, &video.SeriesTitle, &seriesIMDb, &video.Season, &video.Episode); err != nil {
+			return nil, dbError("list subtitle titles", err)
+		}
+		video.Title = title
+		if video.Kind == KindEpisode {
+			video.Title = episodeLabel(tv.Episode{Season: video.Season, Number: video.Episode, Title: title})
+			video.SeriesIMDbID = cmp.Or(seriesIMDb, video.IMDbID)
+		}
+		out = append(out, video)
+	}
+	return out, rows.Err()
+}
+
+const missingRefs = `SELECT DISTINCT video_kind, video_id FROM subtitle_wanted WHERE status = 'wanted' AND (?1 = '' OR video_kind = ?1)`
+
+// WantedTitles pages the titles of one kind, or of both when kind is empty, that still miss a wanted language.
+func (s *Store) WantedTitles(ctx context.Context, kind string, limit, offset int) (WantedPage, error) {
+	page := WantedPage{Items: []WantedTitle{}}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM (`+titlesFrom(missingRefs)+`)`, kind).Scan(&page.Total); err != nil {
+		return page, dbError("count wanted subtitles", err)
+	}
+	videos, err := s.titles(ctx, missingRefs, ` LIMIT ?2 OFFSET ?3`, kind, limit, offset)
+	if err != nil || len(videos) == 0 {
+		return page, err
+	}
+	refs := make([][2]string, len(videos))
+	for i, video := range videos {
+		refs[i] = [2]string{video.Kind, video.ID}
+	}
+	encoded, err := json.Marshal(refs)
+	if err != nil {
+		return page, err
+	}
+	wanted, err := queryWanted(ctx, s.pool, `WHERE status = 'wanted' AND (video_kind, video_id) IN (SELECT value->>0, value->>1 FROM json_each(?1))`, string(encoded))
+	if err != nil {
+		return page, err
+	}
+	for _, video := range videos {
+		page.Items = append(page.Items, WantedTitle{Video: video, Wanted: wanted[videoKey(video.Kind, video.ID)]})
+	}
+	return page, nil
+}
+
+// Attention counts subtitles waiting for review with the first such title, and lists the latest unresolved job failures.
+func (s *Store) Attention(ctx context.Context) (Attention, error) {
+	const hasTitle = `((video_kind = 'movie' AND EXISTS (SELECT 1 FROM movies WHERE id = video_id))
+		OR (video_kind = 'episode' AND EXISTS (SELECT 1 FROM tv_episodes e JOIN tv_series s ON s.id = e.series_id WHERE e.id = video_id)))`
+	attention := Attention{Failed: []FailedJob{}}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM subtitle_outputs WHERE status = 'pending' AND `+hasTitle).Scan(&attention.Review); err != nil {
+		return attention, dbError("count subtitle outputs", err)
+	}
+	first, err := s.titles(ctx, `SELECT DISTINCT video_kind, video_id FROM subtitle_outputs WHERE status = 'pending'`, ` LIMIT 1`)
+	if err != nil {
+		return attention, err
+	}
+	if len(first) > 0 {
+		attention.ReviewVideo = &first[0]
+	}
+	jobs, err := s.queryJobs(ctx, `WHERE status = 'failed' AND `+hasTitle+` AND NOT EXISTS (
+		SELECT 1 FROM subtitle_jobs later WHERE later.video_kind = subtitle_jobs.video_kind AND later.video_id = subtitle_jobs.video_id
+			AND later.kind = subtitle_jobs.kind AND later.language = subtitle_jobs.language
+			AND (later.created_at, later.rowid) > (subtitle_jobs.created_at, subtitle_jobs.rowid))
+		ORDER BY updated_at DESC LIMIT ?1`, maxJobLimit)
+	if err != nil || len(jobs) == 0 {
+		return attention, err
+	}
+	ids := make([]string, len(jobs))
+	for i, job := range jobs {
+		ids[i] = job.ID
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return attention, err
+	}
+	videos, err := s.titles(ctx, `SELECT DISTINCT video_kind, video_id FROM subtitle_jobs WHERE id IN (SELECT value FROM json_each(?1))`, "", string(encoded))
+	if err != nil {
+		return attention, err
+	}
+	byKey := map[string]Video{}
+	for _, video := range videos {
+		byKey[videoKey(video.Kind, video.ID)] = video
+	}
+	for _, job := range jobs {
+		if video, ok := byKey[videoKey(job.VideoKind, job.VideoID)]; ok {
+			attention.Failed = append(attention.Failed, FailedJob{Job: job, Video: video})
+		}
+	}
+	return attention, nil
 }
 
 // ReplaceWanted reconciles wanted rows while preserving attempt counters and backoff.

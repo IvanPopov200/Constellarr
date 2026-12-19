@@ -12,7 +12,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +20,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
@@ -37,8 +37,8 @@ const (
 	maxProviders         = 8
 	maxProfileLanguages  = 8
 	maxProfiles          = 32
-	libraryLimit         = 200
-	maxLibraryLimit      = 1000
+	wantedLimit          = 50
+	maxWantedLimit       = 200
 	maxQuotaEvents       = 200
 	SchedulerInterval    = 30 * time.Second
 	jobWriteTimeout      = 30 * time.Second
@@ -585,6 +585,10 @@ func (s *Service) SubtitleProfileChanged(ctx context.Context, kind string, ids [
 			s.logger.Warn("subtitles: wanted languages were left to the next scan", "kind", kind, "id", id, "error", err)
 		}
 	}
+	// Publish once per profile edit, even for a series with hundreds of episodes.
+	if len(ids) > 0 {
+		events.Publish(events.Subtitles, "")
+	}
 }
 
 // VideosRemoved forgets the subtitle state of deleted titles; files on disk are untouched.
@@ -776,140 +780,14 @@ func profileVariants(profile Profile) []LanguagePreference {
 	return variants
 }
 
-// Library lists catalog videos with their subtitle state.
-func (s *Service) Library(ctx context.Context, filter LibraryFilter) ([]LibraryItem, error) {
-	cfg, err := s.store.Config(ctx)
-	if err != nil {
-		return nil, err
-	}
-	profiles, err := s.store.Profiles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sidecars, err := s.store.Inventory(ctx)
-	if err != nil {
-		return nil, err
-	}
-	wanted, err := s.store.Wanted(ctx)
-	if err != nil {
-		return nil, err
-	}
-	outputs, err := s.store.Outputs(ctx, "", "")
-	if err != nil {
-		return nil, err
-	}
-	outputsByVideo := map[string][]Output{}
-	for _, output := range outputs {
-		key := videoKey(output.VideoKind, output.VideoID)
-		outputsByVideo[key] = append(outputsByVideo[key], output)
-	}
-	videos, err := s.catalog.Videos(ctx)
-	if err != nil {
-		return nil, err
-	}
-	limit := filter.Limit
-	if limit <= 0 || limit > maxLibraryLimit {
-		limit = libraryLimit
-	}
-	items := make([]LibraryItem, 0, len(videos))
-	for _, video := range videos {
-		key := videoKey(video.Kind, video.ID)
-		item := LibraryItem{
-			Video:     video,
-			Sidecars:  sidecars[key],
-			Wanted:    wanted[key],
-			Outputs:   outputsByVideo[key],
-			Profile:   titleProfile(profiles, cfg, video.profileID).ID,
-			Monitored: video.profileID != movies.NoSubtitles,
-		}
-		if item.Sidecars == nil {
-			item.Sidecars = []Sidecar{}
-		}
-		if item.Wanted == nil {
-			item.Wanted = []Wanted{}
-		}
-		if item.Outputs == nil {
-			item.Outputs = []Output{}
-		}
-		for _, row := range item.Wanted {
-			if row.Status == "wanted" {
-				item.Missing++
-			}
-		}
-		if !matchesLibraryFilter(item, filter) {
-			continue
-		}
-		items = append(items, item)
-		if len(items) >= limit {
-			break
-		}
-	}
-	return items, nil
+// Wanted pages the titles that miss a wanted language, for one kind or both.
+func (s *Service) Wanted(ctx context.Context, kind string, limit, offset int) (WantedPage, error) {
+	return s.store.WantedTitles(ctx, kind, limit, offset)
 }
 
-func matchesLibraryFilter(item LibraryItem, filter LibraryFilter) bool {
-	if filter.Kind != "" && item.Video.Kind != filter.Kind {
-		return false
-	}
-	switch filter.Status {
-	case "missing":
-		if item.Missing == 0 {
-			return false
-		}
-	case "satisfied":
-		if item.Missing != 0 {
-			return false
-		}
-	case "off":
-		if item.Profile != movies.NoSubtitles {
-			return false
-		}
-	}
-	if filter.Missing && item.Missing == 0 {
-		return false
-	}
-	query := strings.ToLower(strings.TrimSpace(filter.Query))
-	if query == "" {
-		return true
-	}
-	haystack := strings.ToLower(strings.Join([]string{
-		item.Video.Title, item.Video.SeriesTitle, item.Video.Path, item.Video.IMDbID, item.Video.SeriesIMDbID,
-	}, " "))
-	return strings.Contains(haystack, query)
-}
-
-// WantedItem pairs one wanted variant with its video.
-type WantedItem struct {
-	Video  Video  `json:"video"`
-	Wanted Wanted `json:"wanted"`
-}
-
-// Wanted lists pending wanted variants across the catalog.
-func (s *Service) Wanted(ctx context.Context) ([]WantedItem, error) {
-	wanted, err := s.store.Wanted(ctx)
-	if err != nil {
-		return nil, err
-	}
-	videos, err := s.catalog.Videos(ctx)
-	if err != nil {
-		return nil, err
-	}
-	items := []WantedItem{}
-	for _, video := range videos {
-		for _, row := range wanted[videoKey(video.Kind, video.ID)] {
-			if row.Status != "wanted" && row.Status != "cutoff" {
-				continue
-			}
-			items = append(items, WantedItem{Video: video, Wanted: row})
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].Wanted.Attempts != items[j].Wanted.Attempts {
-			return items[i].Wanted.Attempts < items[j].Wanted.Attempts
-		}
-		return items[i].Video.Title < items[j].Video.Title
-	})
-	return items, nil
+// Attention reports subtitles waiting for review and failed jobs that no later job replaced.
+func (s *Service) Attention(ctx context.Context) (Attention, error) {
+	return s.store.Attention(ctx)
 }
 
 func (s *Service) History(ctx context.Context, kind, id string, limit int) ([]HistoryEntry, error) {

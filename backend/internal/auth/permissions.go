@@ -308,7 +308,7 @@ var routeRules = []routeRule{
 		"/api/v1/torrents/{id}/resume",
 	}},
 	{permission: PermSubtitlesRead, methods: getOnly, patterns: []string{
-		"/api/v1/subtitles",
+		"/api/v1/subtitles/attention",
 		"/api/v1/subtitles/history",
 		"/api/v1/subtitles/jobs",
 		"/api/v1/subtitles/jobs/{id}",

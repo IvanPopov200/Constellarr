@@ -405,7 +405,7 @@ func resolveHelper(configured string) (string, error) {
 	}
 	path, err := exec.LookPath("ffsubsync")
 	if err != nil {
-		return "", fmt.Errorf("%w: ffsubsync is not installed; set the helper path in subtitle settings or install it with pip install ffsubsync", ErrUnavailable)
+		return "", fmt.Errorf("%w: ffsubsync is not installed; install it with pip install ffsubsync or configure its path through the subtitle API", ErrUnavailable)
 	}
 	return path, nil
 }

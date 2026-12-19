@@ -20,6 +20,7 @@ import { SeriesDetail } from '@/components/tv-detail'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { ScanDialog } from '@/components/tv-scan-dialog'
 import { useDialog } from '@/components/tv-dialog'
+import { WantedSubtitlesList, useWantedSubtitles, type WantedSubtitles } from '@/components/subtitles-wanted'
 import { failureText } from '@/components/torrents-shared'
 import { errorMessage } from '@/lib/api'
 import { formatAge } from '@/lib/format'
@@ -530,8 +531,12 @@ function WantedTab({
   onLoadDetails,
   onMonitor,
   onSearched,
+  subtitles,
+  releaseCount,
 }: {
   active: boolean
+  subtitles?: WantedSubtitles
+  releaseCount: number
   series: Series[]
   details: Record<string, Series>
   canWrite: boolean
@@ -541,6 +546,7 @@ function WantedTab({
   onMonitor: (series: Series) => Promise<void>
   onSearched: () => void
 }) {
+  const [kind, setKind] = useState<'releases' | 'subtitles'>('releases')
   const [view, setView] = useState<'monitored' | 'unmonitored'>('monitored')
   const [syncing, setSyncing] = useState(false)
   const [monitoring, setMonitoring] = useState('')
@@ -594,8 +600,30 @@ function WantedTab({
     }
   }
 
+  // The switch stays the first child in both views so it keeps focus when it changes.
+  const kindSwitch = subtitles && (
+    <Segmented
+      label="Wanted"
+      value={kind}
+      onChange={setKind}
+      options={[
+        { value: 'releases', label: 'Releases', count: releaseCount },
+        { value: 'subtitles', label: 'Subtitles', count: subtitles.total },
+      ]}
+    />
+  )
+  if (subtitles && kind === 'subtitles') {
+    return (
+      <div className="flex flex-col gap-4">
+        {kindSwitch}
+        <WantedSubtitlesList wanted={subtitles} />
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-4">
+      {kindSwitch}
       <Toolbar>
         <Segmented
           label="Series"
@@ -929,6 +957,7 @@ export function TVPage({ active }: { active: boolean }) {
   const canReadSettings = can(accessPermissions.settingsRead)
   const canWriteSettings = can(accessPermissions.settingsWrite)
   const canReadSubtitles = can('subtitles.read')
+  const subtitles = useWantedSubtitles('episode', canReadSubtitles)
   const [series, setSeries] = useState<Series[] | null>(null)
   const [profiles, setProfiles] = useState<MovieProfile[]>([])
   const [config, setConfig] = useState<TvConfig | null>(null)
@@ -1173,7 +1202,7 @@ export function TVPage({ active }: { active: boolean }) {
 
   const tabs = [
     { id: 'library' as Tab, label: 'Library', count: series?.length },
-    { id: 'wanted' as Tab, label: 'Wanted', count: wantedCount, tone: 'warning' as const },
+    { id: 'wanted' as Tab, label: 'Wanted', count: wantedCount + (canReadSubtitles ? subtitles.total : 0), tone: 'warning' as const },
     { id: 'calendar' as Tab, label: 'Calendar' },
     { id: 'history' as Tab, label: 'History', count: errorCount, tone: 'destructive' as const },
     ...(canReadSettings ? [{ id: 'profiles' as Tab, label: 'Profiles' }] : []),
@@ -1202,7 +1231,7 @@ export function TVPage({ active }: { active: boolean }) {
           <LibraryView series={series} profiles={profiles} roots={roots} nextAirdates={nextAirdates} canWrite={canWrite} onOpen={openSeries} onBulk={bulkEdit} onAdd={() => showDialog('add')} onScan={canReadSettings ? () => showDialog('scan') : undefined} />
         </div>
         <div {...panel('wanted')}>
-          {activeTab === 'wanted' && <WantedTab active={active} series={series} details={details} canWrite={canWrite} onOpenSeries={openSeries} onGrabbed={watchSeries} onLoadDetails={loadDetails} onMonitor={monitorMissing} onSearched={() => void reload()} />}
+          {activeTab === 'wanted' && <WantedTab active={active} series={series} details={details} canWrite={canWrite} onOpenSeries={openSeries} onGrabbed={watchSeries} onLoadDetails={loadDetails} onMonitor={monitorMissing} onSearched={() => void reload()} subtitles={canReadSubtitles ? subtitles : undefined} releaseCount={wantedCount} />}
         </div>
         <div {...panel('calendar')}>
           {activeTab === 'calendar' && <CalendarTab entries={calendar} error={calendarError} onRetry={() => void loadSetup()} onOpenSeries={openSeries} />}

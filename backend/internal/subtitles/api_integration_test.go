@@ -45,20 +45,22 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 	if _, err := fixture.service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles", "")
-	if status != http.StatusOK || !strings.Contains(string(raw), `"kind":"movie"`) {
-		t.Fatalf("library: %d %s", status, raw)
+	if _, err := fixture.pool.Exec(ctx, `INSERT INTO movies (id, imdb_id, data) VALUES ('movie-1', 'tt0133093', '{"metadata":{"title":"Film","year":2020}}')`); err != nil {
+		t.Fatal(err)
 	}
-	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/wanted", "")
-	if status != http.StatusOK || !strings.Contains(string(raw), `"language":"en"`) {
+	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/wanted?kind=movie&limit=10", "")
+	if status != http.StatusOK || !strings.Contains(string(raw), `"total":1`) || !strings.Contains(string(raw), `"language":"en"`) {
 		t.Fatalf("wanted: %d %s", status, raw)
 	}
-	fixture.catalog.videos[0].profileID = "none"
-	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles?status=unmonitored", "")
-	if status != http.StatusOK || !strings.Contains(string(raw), `"monitored":false`) {
-		t.Fatalf("legacy filter for titles with subtitles off: %d %s", status, raw)
+	for _, query := range []string{"kind=music", "limit=0", "limit=201", "offset=-1", "offset=x"} {
+		if status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/wanted?"+query, ""); status != http.StatusBadRequest {
+			t.Fatalf("wanted?%s: %d %s", query, status, raw)
+		}
 	}
-	fixture.catalog.videos[0].profileID = ""
+	// The library listing is gone; the Wanted tabs and title pages replace it.
+	if status, _ := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles", ""); status != http.StatusNotFound {
+		t.Fatalf("retired library listing answered %d", status)
+	}
 	// Config writes accept secrets but never return them.
 	configBody := `{"enabled":true,"autoSearch":true,"autoDownload":true,"scanMinutes":30,"searchIntervalHours":6,` +
 		`"retryMinutes":60,"cutoffScore":55,"providerTimeoutSeconds":20,"defaultProfileId":"default",` +

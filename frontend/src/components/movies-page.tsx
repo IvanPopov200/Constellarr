@@ -14,6 +14,7 @@ import { QualityProfilesTab } from '@/components/movies-profiles'
 import { ScanDialog } from '@/components/movies-scan'
 import { ActivityList, UpcomingList, WantedList } from '@/components/movies-wanted'
 import { WatchlistsTab } from '@/components/movies-watchlists'
+import { useWantedSubtitles } from '@/components/subtitles-wanted'
 import { errorMessage } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
@@ -41,7 +42,7 @@ export function MoviesPage() {
   const [config, setConfig] = useState<MovieConfig | null>(null)
   const [loadError, setLoadError] = useState('')
   const [setupError, setSetupError] = useState('')
-  const [tab, setTab] = useState<Tab>('library')
+  const [tab, setTab] = useState<Tab>(() => (readRouteQuery().has('wanted') ? 'wanted' : 'library'))
   const [detail, setDetail] = useState<{ id: string; tab: DetailTab; open: boolean; at: number } | null>(null)
   const listScroll = useRef(0)
   const [dialog, setDialog] = useState<'add' | 'scan' | null>(null)
@@ -49,6 +50,8 @@ export function MoviesPage() {
   const [catalogVersion, setCatalogVersion] = useState(0)
   const watchTimers = useRef<number[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
+  const canReadSubtitles = can('subtitles.read')
+  const subtitles = useWantedSubtitles('movie', canReadSubtitles)
 
   // App keeps the movies route mounted but hidden; skip background work while it is off screen.
   const pageVisible = useCallback(() => {
@@ -128,7 +131,7 @@ export function MoviesPage() {
     requestAnimationFrame(() => window.scrollTo(0, listScroll.current))
   }
 
-  // A link such as #movies?open=<id> opens that movie once the catalog has loaded; &releases=1 opens its release picker.
+  // A link such as #movies?open=<id> opens that movie once the catalog has loaded; &releases=1 opens its release picker and &subtitles=1 its subtitles.
   const { opened, close: closeLink } = useItemLink({
     route: 'movies',
     ids: useMemo(() => movies?.map((movie) => movie.id) ?? null, [movies]),
@@ -137,7 +140,7 @@ export function MoviesPage() {
         (movie) => (setMovies((list) => list && [movie, ...list.filter((item) => item.id !== movie.id)]), true),
         () => false,
       ),
-    open: (id) => showMovie(id, readRouteQuery().has('releases') ? 'releases' : 'overview'),
+    open: (id) => showMovie(id, readRouteQuery().has('releases') ? 'releases' : readRouteQuery().has('subtitles') ? 'subtitles' : 'overview'),
     close: () => hideMovie(),
     missing: () => toast('That movie is no longer in the library', { tone: 'error' }),
   })
@@ -229,7 +232,7 @@ export function MoviesPage() {
 
   const tabs: TabItem<Tab>[] = [
     { id: 'library', label: 'Library' },
-    { id: 'wanted', label: 'Wanted', count: counts.wanted, tone: 'warning' },
+    { id: 'wanted', label: 'Wanted', count: counts.wanted + (canReadSubtitles ? subtitles.total : 0), tone: 'warning' },
     { id: 'upcoming', label: 'Upcoming', count: counts.upcoming },
     { id: 'activity', label: 'Activity' },
     ...(canReadSettings ? [{ id: 'profiles' as const, label: 'Profiles' }, { id: 'watchlists' as const, label: 'Watchlists' }] : []),
@@ -311,7 +314,7 @@ export function MoviesPage() {
                   <LibraryView movies={movies} profiles={profiles} roots={roots} canWrite={canWrite} canReadSettings={canReadSettings} onOpenMovie={openMovie} onBulkEdit={bulkEdit} actions={addActions} />
                 )}
               </div>
-              {panel('wanted', <WantedList movies={movies} canWrite={canWrite} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}
+              {panel('wanted', <WantedList movies={movies} canWrite={canWrite} subtitles={canReadSubtitles ? subtitles : undefined} onOpenMovie={openMovie} onCatalogChanged={() => void loadCatalog()} />)}
               {panel('upcoming', <UpcomingList movies={movies} onOpenMovie={openMovie} />)}
               {panel('activity', <ActivityList movies={movies} refreshKey={catalogVersion} onOpenMovie={openMovie} />)}
               {/* Profiles stay mounted so an unsaved draft survives a tab switch. */}

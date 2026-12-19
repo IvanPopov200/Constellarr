@@ -2,7 +2,6 @@ import {
   ActivityIcon,
   CableIcon,
   CalendarDaysIcon,
-  CaptionsIcon,
   CompassIcon,
   DownloadIcon,
   FilmIcon,
@@ -31,7 +30,6 @@ export type Route =
   | 'explore'
   | 'usenet'
   | 'torrents'
-  | 'subtitles'
   | 'connections'
   | 'storage'
   | 'users'
@@ -54,7 +52,6 @@ export const routes: Record<Route, RouteInfo> = {
   requests: { label: 'Requests', icon: InboxIcon, permission: 'requests.approve', keywords: 'ask approve overseerr' },
   usenet: { label: 'Usenet', icon: DownloadIcon, permission: 'downloads.read', keywords: 'downloads queue nzb sabnzbd' },
   torrents: { label: 'Torrents', icon: MagnetIcon, permission: 'downloads.read', keywords: 'downloads queue magnet seeding qbittorrent' },
-  subtitles: { label: 'Subtitles', icon: CaptionsIcon, permission: 'subtitles.read', keywords: 'captions srt bazarr' },
   connections: { label: 'Connections', icon: CableIcon, permission: 'settings.read', keywords: 'settings indexer nzbgeek usenet metadata omdb tmdb jellyfin musicbrainz ai provider cloud privacy reporting' },
   storage: { label: 'Storage & paths', icon: HardDriveIcon, permission: 'settings.read', keywords: 'settings folders root naming' },
   users: { label: 'Users & access', icon: UsersIcon, keywords: 'settings accounts roles tokens audit password' },
@@ -85,7 +82,7 @@ export const navGroups: { label: string; items: NavItem[] }[] = [
   { label: '', items: [page('overview')] },
   { label: 'Library', items: libraryRoutes.map(page) },
   { label: 'Discover', items: [page('explore'), page('calendar'), page('requests')] },
-  { label: 'Activity', items: [downloadsItem, page('subtitles')] },
+  { label: 'Activity', items: [downloadsItem] },
   { label: 'Settings', items: [settingsItem] },
 ]
 
@@ -112,6 +109,11 @@ export function groupOf(route: Route) {
 // Deep link that asks a library page to open one item, e.g. #movies?open=<id>.
 export function itemLink(route: 'movies' | 'tv-shows' | 'music', id: string) {
   return `#${route}?open=${encodeURIComponent(id)}`
+}
+
+// A title's subtitles: a movie opens with its subtitle dialog, an episode opens its series.
+export function subtitlesHref(video: { kind: string; id: string; seriesId?: string }) {
+  return video.kind === 'episode' ? itemLink('tv-shows', video.seriesId ?? '') : `${itemLink('movies', video.id)}&subtitles=1`
 }
 
 // Where a download's movie, series, or album lives, so its page can offer another release.

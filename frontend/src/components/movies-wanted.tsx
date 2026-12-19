@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CalendarPlusIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -6,13 +6,16 @@ import { ConfirmDialog } from '@/components/ui/confirm'
 import { EmptyState, ErrorNote, SkeletonRows } from '@/components/ui/feedback'
 import { List, ListRow } from '@/components/ui/list'
 import { Select } from '@/components/ui/select'
+import { Segmented } from '@/components/ui/tabs'
 import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import type { DetailTab } from '@/components/movies-detail'
 import { formatDate, formatDateTime, movieState, movieStatus, pluralize, releasedTimestamp, startOfToday, titleOf, useLoad, wantedMovies } from '@/components/movies-model'
 import { Thumb } from '@/components/movies-shared'
+import { WantedSubtitlesList, type WantedSubtitles } from '@/components/subtitles-wanted'
 import { failureText } from '@/components/torrents-shared'
 import { formatAge } from '@/lib/format'
+import { clearRouteQuery, readRouteQuery } from '@/lib/navigation'
 import { moviesApi, type Movie } from '@/lib/movies-api'
 
 type Open = (id: string, tab?: DetailTab) => void
@@ -31,11 +34,38 @@ function GroupHeader({ children }: { children: ReactNode }) {
   return <li className="bg-foreground/[0.025] px-4 py-1.5 text-[12.5px] font-medium text-muted-foreground">{children}</li>
 }
 
-export function WantedList({ movies, canWrite, onOpenMovie, onCatalogChanged }: { movies: Movie[]; canWrite: boolean; onOpenMovie: Open; onCatalogChanged: () => void }) {
+export function WantedList({ movies, canWrite, subtitles, onOpenMovie, onCatalogChanged }: { movies: Movie[]; canWrite: boolean; subtitles?: WantedSubtitles; onOpenMovie: Open; onCatalogChanged: () => void }) {
   const wanted = useMemo(() => wantedMovies(movies), [movies])
+  const [view, setView] = useState<'releases' | 'subtitles'>(() => readRouteQuery().get('wanted') === 'subtitles' ? 'subtitles' : 'releases')
+  useEffect(() => {
+    const query = readRouteQuery()
+    if (query.has('wanted') && !query.has('open')) clearRouteQuery()
+  }, [])
+
+  // The switch stays the first child in both views so it keeps focus when it changes.
+  const viewSwitch = subtitles && (
+    <Segmented
+      label="Wanted"
+      value={view}
+      onChange={setView}
+      options={[
+        { value: 'releases', label: 'Releases', count: wanted.length },
+        { value: 'subtitles', label: 'Subtitles', count: subtitles.total },
+      ]}
+    />
+  )
+  if (subtitles && view === 'subtitles') {
+    return (
+      <div className="space-y-4">
+        {viewSwitch}
+        <WantedSubtitlesList wanted={subtitles} />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
+      {viewSwitch}
       <Summary
         action={
           canWrite &&

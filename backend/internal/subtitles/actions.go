@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/holds"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 )
@@ -831,8 +832,8 @@ func (s *Service) videoStreams(ctx context.Context, cfg Config, video Video) ([]
 	if err := s.store.SaveTracks(ctx, record); err != nil {
 		return nil, err
 	}
-	if cfg.EmbeddedSubtitles {
-		_ = s.reconcileWanted(ctx, video.Kind, video.ID)
+	if cfg.EmbeddedSubtitles && s.reconcileWanted(ctx, video.Kind, video.ID) == nil {
+		events.Publish(events.Subtitles, video.ID)
 	}
 	return record.Streams, probeErr
 }

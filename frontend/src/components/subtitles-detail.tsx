@@ -408,7 +408,7 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
 
 type SheetSettings = Pick<SheetProps, 'profiles' | 'providerReady' | 'translationEnabled' | 'aiReady'>
 
-// Title pages open the sheet in place, with the settings the Subtitles page would pass it.
+// Title pages and Wanted lists open the sheet in place with the subtitle settings it needs.
 export function TitleSubtitleDialog({ target, onClose, onChanged }: { target: Target | null; onClose: () => void; onChanged: () => void }) {
   const { can } = useAuth()
   const canSettingsRead = can('settings.read')

@@ -5,6 +5,7 @@ import { ComingUp, libraryCard, Rail, RailSkeleton, SeeAll, type Live } from '@/
 import { RequestDetailDialog } from '@/components/requests-detail-dialog'
 import { RequestSearchDialog } from '@/components/request-search-dialog'
 import { Thumb } from '@/components/requests-shared'
+import { languageName, videoTitle } from '@/components/subtitles-ui'
 import { displayStatus, failureText, isExtracting, isMissingReleaseError, torrentError } from '@/components/torrents-shared'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog'
@@ -22,10 +23,11 @@ import { useEvents } from '@/lib/events'
 import { formatAge, formatBytes } from '@/lib/format'
 import { jellyfinRowCount, moviesApi, type Movie } from '@/lib/movies-api'
 import { musicApi } from '@/lib/music-api'
-import { itemLink, jobLinkHref, jobReleasesHref } from '@/lib/navigation'
+import { itemLink, jobLinkHref, jobReleasesHref, subtitlesHref } from '@/lib/navigation'
 import { torrentsApi, type TorrentJob } from '@/lib/torrents-api'
 import { tvApi, type Series } from '@/lib/tv-api'
-import { usePolicy } from '@/lib/use-downloads'
+import { subtitlesApi, type SubtitleVideo } from '@/lib/subtitles-api'
+import { usePoll, usePolicy } from '@/lib/use-downloads'
 import { cn } from 'cn'
 
 // Home's library cards load beside its data instead of joining the first-paint bundle; null means the chunk failed to load.
@@ -210,7 +212,7 @@ function RetryButton({ job, title, onRetry }: { job: Job; title: string; onRetry
   )
 }
 
-type Attention = { id: string; title: string; detail: string; leading: ReactNode; href: string; trailing?: ReactNode }
+type Attention = { id: string; title: string; detail: string; leading: ReactNode; href?: string; onClick?: () => void; trailing?: ReactNode }
 
 const thumb = (match: Match) => <Poster src={match.poster} title={match.title} kind={match.kind} width={32} className="aspect-[2/3] w-8 rounded-[4px]" />
 const mark = (Icon: typeof PlugIcon, tone: string) => <span className="grid w-8 place-items-center"><Icon aria-hidden="true" className={cn('size-4', tone)} /></span>
@@ -222,12 +224,15 @@ function NeedsAttention({ items }: { items: Attention[] }) {
       <SectionHeader title="Needs attention" />
       <List>
         {items.map((item) => (
-          <ListRow key={item.id} href={item.href} title={item.title} subtitle={<span className="line-clamp-2">{item.detail}</span>} wrap leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
+          <ListRow key={item.id} href={item.href} onClick={item.onClick} title={item.title} subtitle={<span className="line-clamp-2">{item.detail}</span>} wrap leading={item.leading} trailing={item.trailing} chevron={!item.trailing} />
         ))}
       </List>
     </section>
   )
 }
+
+const subtitleTopics = ['subtitles']
+const subtitleJobs: Record<string, string> = { download: 'Subtitle download', sync: 'Timing adjustment', translate: 'Translation', extract: 'Extraction' }
 
 // Missing-segment failures get a short form.
 function failureReason(error: string) {
@@ -456,6 +461,10 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const sources = useLive(api.getSources, canSettings)
   const torrentSources = useLive(torrentsApi.listSources, canSettings)
   const requests = useLive(discoveryApi.listRequests, canRequests)
+  // Subtitle work links to title pages, so it needs library access as well.
+  const canSubtitles = canLibrary && can('subtitles.read')
+  const [showFailures, setShowFailures] = useState(false)
+  const subtitleWork = usePoll(subtitlesApi.attention, () => 60_000, canSubtitles, subtitleTopics)
   const libraryKnown = !canLibrary || [movies, series, artists].every(settled)
   const effective = usePolicy(canDownloads).snapshot?.effective
   const library = useHomeLibrary()
@@ -469,7 +478,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   const sourcesData = sources.data
   const hasTorrentIndexer = torrentSources.data?.some((source) => source.enabled)
-  const ready = library !== undefined && libraryKnown && (!canSettings || (settled(sources) && settled(torrentSources))) && (!canRequests || settled(requests)) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
+  const ready = library !== undefined && libraryKnown && (!canSettings || (settled(sources) && settled(torrentSources))) && (!canRequests || settled(requests)) && (!canSubtitles || subtitleWork.data !== null || subtitleWork.error !== null) && (!canDownloads || ((jobs !== null || error !== null) && torrents !== null))
   if (!ready) return <HomeSkeleton />
 
   const movieList = canLibrary ? movies.data ?? [] : []
@@ -509,6 +518,16 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   for (const movie of movieList.filter((item) => item.status === 'import-failed').slice(0, 3)) {
     attention.push({ id: `import-${movie.id}`, title: `${movie.metadata.title} wasn’t imported`, detail: sentence(movie.error) || 'The download finished but the file could not be moved into the library.', leading: thumb({ title: movie.metadata.title, detail: '', poster: movie.metadata.poster, kind: 'movie' }), href: itemLink('movies', movie.id) })
   }
+  const subtitleThumb = (video: SubtitleVideo) =>
+    video.kind === 'episode'
+      ? thumb({ title: video.seriesTitle ?? video.title, detail: '', poster: seriesList.find((show) => show.id === video.seriesId)?.metadata.poster, kind: 'tv' })
+      : thumb({ title: video.title, detail: '', poster: movieList.find((movie) => movie.id === video.id)?.metadata.poster, kind: 'movie' })
+  const work = canSubtitles ? subtitleWork.data : null
+  if (work?.reviewVideo) attention.push({ id: 'subtitles-review', title: `${plural(work.review, 'subtitle')} to review`, detail: videoTitle(work.reviewVideo), leading: subtitleThumb(work.reviewVideo), href: subtitlesHref(work.reviewVideo) })
+  for (const { job, video } of work?.failed.slice(0, showFailures ? undefined : 3) ?? []) {
+    attention.push({ id: `subtitles-${job.id}`, title: [videoTitle(video), job.language && languageName(job.language)].filter(Boolean).join(' · '), detail: `${subtitleJobs[job.kind] ?? 'Subtitle task'} failed · ${sentence(job.error) || 'No reason was recorded.'}`, leading: subtitleThumb(video), href: subtitlesHref(video) })
+  }
+  if (!showFailures && work && work.failed.length > 3) attention.push({ id: 'subtitles-failed', title: plural(work.failed.length - 3, 'more failed subtitle task'), detail: 'Show remaining failures', leading: mark(CircleAlertIcon, 'text-destructive'), onClick: () => setShowFailures(true) })
   if (sourcesData && hasTorrentIndexer === false && !(sourcesData.indexer.configured && sourcesData.usenet.configured)) {
     attention.push({ id: 'sources', title: 'Connect download sources', detail: 'Set up a torrent indexer or connect both a Usenet indexer and a news server.', leading: mark(PlugIcon, 'text-signal'), href: '#connections' })
   }

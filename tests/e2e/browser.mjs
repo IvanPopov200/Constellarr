@@ -213,6 +213,15 @@ async function verifyAdvancedTiming(movie) {
   await button('Close', dialog).click()
   await expect(button('Manage subtitles')).toBeFocused()
   assert.ok(page.url().endsWith(title), page.url())
+
+  // Links to the retired Subtitles page open the title's subtitle sheet and Movies › Wanted › Subtitles.
+  await page.goto(`/#subtitles?kind=movie&id=${encodeURIComponent(movie.id)}`)
+  await expect(dialog.getByText('Bulgarian').first()).toBeVisible()
+  await expect(page).toHaveURL(/#movies\?open=.+&subtitles=1$/)
+  await button('Close', dialog).click()
+  await page.goto('/#subtitles')
+  await expect(page.getByRole('radio', { name: /^Subtitles/ })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('tab', { name: /^Wanted/ })).toHaveAttribute('aria-selected', 'true')
 }
 
 async function verify() {

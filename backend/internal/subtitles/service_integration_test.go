@@ -92,6 +92,22 @@ func videoFixture(t *testing.T, root string) Video {
 	}
 }
 
+// missingVariants counts the variants of one video that are still wanted.
+func missingVariants(t *testing.T, service *Service, kind, id string) int {
+	t.Helper()
+	detail, err := service.Detail(context.Background(), kind, id, 1)
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	count := 0
+	for _, row := range detail.Wanted {
+		if row.Status == "wanted" {
+			count++
+		}
+	}
+	return count
+}
+
 func newServiceFixture(t *testing.T, handler http.HandlerFunc) *serviceFixture {
 	t.Helper()
 	pool := testPool(t)
@@ -183,9 +199,8 @@ func TestServiceScanWantedAndAutoDownload(t *testing.T) {
 	if summary.Videos != 1 || summary.Sidecars != 0 || summary.Wanted != 1 {
 		t.Fatalf("summary = %+v", summary)
 	}
-	items, err := fixture.service.Library(ctx, LibraryFilter{})
-	if err != nil || len(items) != 1 || items[0].Missing != 1 {
-		t.Fatalf("library = %+v, %v", items, err)
+	if missing := missingVariants(t, fixture.service, KindMovie, "movie-1"); missing != 1 {
+		t.Fatalf("missing variants = %d", missing)
 	}
 	cfg, err := fixture.service.store.Config(ctx)
 	if err != nil {
@@ -216,9 +231,8 @@ func TestServiceScanWantedAndAutoDownload(t *testing.T) {
 	if _, err := fixture.service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	items, err = fixture.service.Library(ctx, LibraryFilter{})
-	if err != nil || items[0].Missing != 0 {
-		t.Fatalf("library after download = %+v, %v", items, err)
+	if missing := missingVariants(t, fixture.service, KindMovie, "movie-1"); missing != 0 {
+		t.Fatalf("missing variants after download = %d", missing)
 	}
 	due, err := fixture.service.store.DueWanted(ctx, 10)
 	if err != nil || len(due) != 0 {
@@ -707,18 +721,19 @@ func TestServiceProfilesFollowTitleSelection(t *testing.T) {
 	if _, err := fixture.service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	items, err := fixture.service.Library(ctx, LibraryFilter{})
 	// Base, forced, and hearing-impaired variants plus the plain Polish one are all wanted.
-	if err != nil || len(items) != 1 || len(items[0].Wanted) != 4 || items[0].Missing != 4 || items[0].Profile != "polish" {
-		t.Fatalf("library = %+v, %v", items, err)
+	if detail, err := fixture.service.Detail(ctx, KindMovie, "movie-1", 10); err != nil || len(detail.Wanted) != 4 || detail.Profile != "polish" {
+		t.Fatalf("detail = %+v, %v", detail, err)
+	}
+	if missing := missingVariants(t, fixture.service, KindMovie, "movie-1"); missing != 4 {
+		t.Fatalf("missing variants = %d", missing)
 	}
 
 	// Turning subtitles off clears the wanted rows at once, without a scan.
 	fixture.catalog.videos[0].profileID = movies.NoSubtitles
 	fixture.service.SubtitleProfileChanged(ctx, KindMovie, []string{"movie-1", "missing-file"})
-	off, err := fixture.service.Library(ctx, LibraryFilter{Status: "off"})
-	if err != nil || len(off) != 1 || len(off[0].Wanted) != 0 || off[0].Profile != movies.NoSubtitles {
-		t.Fatalf("library with subtitles off = %+v, %v", off, err)
+	if off, err := fixture.service.Detail(ctx, KindMovie, "movie-1", 10); err != nil || len(off.Wanted) != 0 || off.Profile != movies.NoSubtitles {
+		t.Fatalf("detail with subtitles off = %+v, %v", off, err)
 	}
 	if _, err := fixture.service.Search(ctx, KindMovie, "movie-1", nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("searching a title with subtitles off needs explicit languages: %v", err)
@@ -1068,6 +1083,9 @@ func TestCatalogExtractionSatisfiesWanted(t *testing.T) {
 	if err != nil || summary.Videos != 1 || summary.Wanted != 1 {
 		t.Fatalf("scan = %+v, %v", summary, err)
 	}
+	if page, err := service.Wanted(ctx, KindMovie, 50, 0); err != nil || page.Total != 1 || page.Items[0].Video.Title != "Fixture Movie" || page.Items[0].Video.Year != 2020 || len(page.Items[0].Wanted) != 1 {
+		t.Fatalf("wanted titles = %+v, %v", page, err)
+	}
 	streams, err := service.Streams(ctx, KindMovie, movie.ID)
 	if err != nil {
 		t.Fatalf("streams: %v", err)
@@ -1111,21 +1129,16 @@ func TestCatalogExtractionSatisfiesWanted(t *testing.T) {
 	}
 
 	// Applying a reviewed output satisfies wanted variants immediately without waiting for a scan.
-	items, err := service.Library(ctx, LibraryFilter{})
-	if err != nil || len(items) != 1 || items[0].Missing != 0 {
-		t.Fatalf("library immediately after ApplyOutput = %+v, %v", items, err)
+	if page, err := service.Wanted(ctx, "", 50, 0); err != nil || page.Total != 0 || len(page.Items) != 0 {
+		t.Fatalf("wanted immediately after ApplyOutput = %+v, %v", page, err)
 	}
 
 	// A follow-up scan preserves the satisfied state.
 	if _, err := service.Scan(ctx); err != nil {
 		t.Fatal(err)
 	}
-	items, err = service.Library(ctx, LibraryFilter{})
-	if err != nil || len(items) != 1 || items[0].Missing != 0 {
-		t.Fatalf("library after extraction = %+v, %v", items, err)
-	}
-	if items[0].Video.Title != "Fixture Movie" {
-		t.Fatalf("movie title = %q", items[0].Video.Title)
+	if page, err := service.Wanted(ctx, KindMovie, 50, 0); err != nil || page.Total != 0 {
+		t.Fatalf("wanted after extraction = %+v, %v", page, err)
 	}
 
 	// A forced stream publishes directly with its canonical language and flag.

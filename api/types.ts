@@ -2286,6 +2286,14 @@ export type SubtitlesAIConfig = {
 };
 
 // From subtitles/types.go
+// Attention is the subtitle work Home asks a person to look at.
+export type SubtitlesAttention = {
+    review: number;
+    reviewVideo?: SubtitlesVideo;
+    failed: SubtitlesFailedJob[] | null;
+};
+
+// From subtitles/types.go
 // Config is the persisted subtitle service configuration.
 export type SubtitlesConfig = {
     enabled: boolean;
@@ -2334,6 +2342,13 @@ export type SubtitlesExtractRequest = {
 };
 
 // From subtitles/types.go
+// FailedJob is a failed subtitle job with its video.
+export type SubtitlesFailedJob = {
+    job: SubtitlesJob;
+    video: SubtitlesVideo;
+};
+
+// From subtitles/types.go
 // HistoryEntry is one durable subtitle action record.
 export type SubtitlesHistoryEntry = {
     id: number;
@@ -2369,20 +2384,6 @@ export type SubtitlesLanguagePreference = {
     forced: boolean;
     // HI requires a hearing-impaired sidecar instead of the plain variant.
     hi: boolean;
-};
-
-// From subtitles/types.go
-// LibraryItem is one catalog video with its subtitle state.
-export type SubtitlesLibraryItem = {
-    video: SubtitlesVideo;
-    sidecars: SubtitlesSidecar[] | null;
-    wanted: SubtitlesWanted[] | null;
-    outputs: SubtitlesOutput[] | null;
-    // Profile is the language profile in effect, or none when the title turned subtitles off.
-    profileId: string;
-    // Monitored is derived from the title selection for older clients.
-    monitored: boolean;
-    missing: number;
 };
 
 // From subtitles/types.go
@@ -2662,6 +2663,20 @@ export type SubtitlesWanted = {
     lastAttemptAt: string | null;
     nextAttemptAt: string | null;
     error: string;
+};
+
+// From subtitles/types.go
+// WantedPage is one page of titles missing subtitles with the total across all pages.
+export type SubtitlesWantedPage = {
+    items: SubtitlesWantedTitle[] | null;
+    total: number;
+};
+
+// From subtitles/types.go
+// WantedTitle is one video still missing wanted languages; Wanted holds only those missing variants.
+export type SubtitlesWantedTitle = {
+    video: SubtitlesVideo;
+    wanted: SubtitlesWanted[] | null;
 };
 
 // From torrents/api.go

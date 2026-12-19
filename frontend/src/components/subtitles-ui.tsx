@@ -35,11 +35,6 @@ export function variantText(item: Variant) {
   return languageName(item.language) + (item.forced ? ' forced' : '') + (item.hi ? ' HI' : '')
 }
 
-// Distinct languages, in order, as one readable line.
-export function languageList(items: Variant[]) {
-  return [...new Set(items.map(variantText))].join(', ')
-}
-
 const sourceLabels: Record<string, string> = {
   sync: 'Timing adjusted',
   embedded: 'Extracted from video',

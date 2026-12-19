@@ -180,8 +180,8 @@ Connections → AI (`/api/v1/ai/config`). The server injects it through
 translator always wins. `ai.enabled` is the "Allow subtitle translation" switch, shown under
 the AI provider in Settings › Connections: it saves without any endpoint or model of its own,
 the page keeps it off until a shared provider exists, and the service refuses to queue or run a
-translation while it is off. Subtitles › Settings keeps the translation budgets and chunking
-under Advanced. The Translate tab says which of the two is missing. The old
+translation while it is off. The translation budgets and chunking keep their stored values and
+defaults without a screen of their own. The Translate tab says which of the two is missing. The old
 `ai.baseURL`/`ai.apiKey`/`ai.model` fields are still accepted from older clients but are
 dropped: they are neither returned nor stored.
 
@@ -253,6 +253,27 @@ Subtitles are managed where the title lives; the URL stays on the movie or serie
   recomputes wanted variants and records a `deleted` history entry. A deleted language that the
   profile still wants can be downloaded again by automation.
 
+## Wanted and Home
+
+Movies › Wanted and TV › Wanted switch between **Releases** and **Subtitles**. Subtitles lists
+titles that still miss a wanted language (movies by title, episodes under their series), with
+the missing variants and the next try or the last failure; a row opens the subtitle sheet on
+Find in place. Its count joins the Wanted tab's count. Lists page 50 titles at a time through
+`GET /subtitles/wanted` and reload on the `subtitles` event topic, so saving a subtitle updates
+both tabs.
+
+Home › Needs attention shows **N subtitles to review** for staged outputs, linking to the first
+title. It also shows failed subtitle tasks, with the first three visible and an option to show
+more. A later task of the same kind for that video and language replaces the earlier failure.
+`GET /subtitles/attention` returns up to 50 failures, newest first.
+
+The scan is the **Subtitle scan and search** job in System health, where it can also be run by
+hand. Scan, search and retry intervals, provider timeout, translation limits, timing tuning and
+helper paths keep their stored values and defaults; helpers are found on `PATH` when no path is
+set. Old links keep working: `#subtitles` opens Movies › Wanted › Subtitles,
+`#subtitles?kind=movie&id=X` opens that movie with its subtitle sheet, and
+`#subtitles?kind=episode&id=X` opens the episode's series.
+
 ## Automation
 
 The movie and TV services report library changes through `movies.LibraryObserver`, which
@@ -287,9 +308,9 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| GET | `/subtitles` | library inventory; filters `q`, `kind`, `status` (`missing`, `satisfied`, `off`), `missing`, `limit` |
 | POST | `/subtitles/scan` | start an inventory scan (202; 409 when one is running) |
-| GET | `/subtitles/wanted` | pending wanted variants with video identity |
+| GET | `/subtitles/wanted` | `{items, total}`: titles missing wanted variants with those variants; `kind` (`movie`, `episode`, both when empty), `limit` (1–200, default 50), `offset` |
+| GET | `/subtitles/attention` | `{review, reviewVideo, failed}`: staged outputs awaiting review and unresolved failed jobs |
 | GET | `/subtitles/history` | history; optional `kind`, `id`, `limit` |
 | GET | `/subtitles/jobs`, `/subtitles/jobs/{id}` | durable jobs (add `?active=1` for open ones) |
 | POST | `/subtitles/jobs/{id}/cancel` | cancel a queued or running job |
@@ -361,8 +382,7 @@ provider, or profile endpoints. These permissions are enforced by
 
 - Only the OpenSubtitles.com provider is implemented; another needs a `provider` adapter and
   a `providerTypes` entry.
-- Several screens edit parts of `/subtitle-config` (Connections, Subtitles › Settings, the
-  Profiles tab); each applies its own fields to a freshly loaded copy, so a save made at
+- Several screens edit parts of `/subtitle-config` (Connections and the Profiles tab); each applies its own fields to a freshly loaded copy, so a save made at
   the same moment elsewhere can still be overwritten.
 - Subtitle payloads must already be UTF-8; legacy encodings are rejected rather than converted.
 - Audio VAD sync requires the bundled `ffsubsync`; only offset/fps edits work without it.

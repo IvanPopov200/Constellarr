@@ -26,7 +26,7 @@ import { formatAge, formatBytes } from '@/lib/format'
 import { moviesApi, type Movie, type MovieFile, type MovieProfile, type RenameResult, type RootFolder } from '@/lib/movies-api'
 import { subtitlesApi, useSubtitleProfiles, useSubtitleUpdates } from '@/lib/subtitles-api'
 
-export type DetailTab = TitleTab | 'releases'
+export type DetailTab = TitleTab | 'releases' | 'subtitles'
 
 const failedEvents = new Set(['download-failed', 'import-failed'])
 
@@ -84,7 +84,7 @@ export function MovieDetail({
   const [rename, setRename] = useState<RenameResult | null>(null)
   const [removing, setRemoving] = useState(false)
   const [queueAction, setQueueAction] = useState(false)
-  const [subtitlesOpen, setSubtitlesOpen] = useState(false)
+  const [subtitlesOpen, setSubtitlesOpen] = useState(initialTab === 'subtitles' && canReadSubtitles)
   const subtitleProfiles = useSubtitleProfiles(canWrite && canReadSettings)
   const history = useLoad((signal) => moviesApi.history(movie.id, signal), `${movie.id}:${movie.updatedAt}:${movie.status}`)
   const files = movie.files ?? []

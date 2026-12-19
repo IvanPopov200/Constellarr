@@ -86,6 +86,8 @@ func TestRoutePermissions(t *testing.T) {
 		{"PUT", "/api/v1/subtitle-config", PermSettingsWrite, false, false},
 		{"POST", "/api/v1/subtitles/providers/test", PermSettingsWrite, false, false},
 		{"GET", "/api/v1/subtitles/provider-types", PermSettingsRead, false, false},
+		{"GET", "/api/v1/subtitles/wanted", PermSubtitlesRead, false, false},
+		{"GET", "/api/v1/subtitles/attention", PermSubtitlesRead, false, false},
 		{"PUT", "/api/v1/ai/config", PermSettingsWrite, false, false},
 		{"POST", "/api/v1/ai/test", PermSettingsWrite, false, false},
 		{"GET", "/api/v1/operations/status", PermMonitoringRead, false, false},

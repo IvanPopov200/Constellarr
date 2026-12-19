@@ -297,7 +297,7 @@ const loadSubtitles = async (config: SubtitleConfig, signal?: AbortSignal): Prom
   return { config, statuses, types }
 }
 
-// Providers and the translation switch live in the subtitle config; the rest of it belongs to Subtitles › Settings.
+// Keep the other subtitle settings intact when saving Connections.
 export const subtitleSpec: ResourceSpec<SubtitleConnections, SubtitleDraft> = {
   load: async signal => loadSubtitles(await subtitlesApi.config(signal), signal),
   toDraft: ({ config, statuses }) => ({

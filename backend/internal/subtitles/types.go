@@ -239,26 +239,29 @@ type Result struct {
 	Score        int     `json:"score"`
 }
 
-// LibraryItem is one catalog video with its subtitle state.
-type LibraryItem struct {
-	Video    Video     `json:"video"`
-	Sidecars []Sidecar `json:"sidecars"`
-	Wanted   []Wanted  `json:"wanted"`
-	Outputs  []Output  `json:"outputs"`
-	// Profile is the language profile in effect, or none when the title turned subtitles off.
-	Profile string `json:"profileId"`
-	// Monitored is derived from the title selection for older clients.
-	Monitored bool `json:"monitored"`
-	Missing   int  `json:"missing"`
+// WantedTitle is one video still missing wanted languages; Wanted holds only those missing variants.
+type WantedTitle struct {
+	Video  Video    `json:"video"`
+	Wanted []Wanted `json:"wanted"`
 }
 
-// LibraryFilter narrows the subtitle library listing.
-type LibraryFilter struct {
-	Query   string
-	Kind    string
-	Status  string
-	Missing bool
-	Limit   int
+// WantedPage is one page of titles missing subtitles with the total across all pages.
+type WantedPage struct {
+	Items []WantedTitle `json:"items"`
+	Total int           `json:"total"`
+}
+
+// FailedJob is a failed subtitle job with its video.
+type FailedJob struct {
+	Job   Job   `json:"job"`
+	Video Video `json:"video"`
+}
+
+// Attention is the subtitle work Home asks a person to look at.
+type Attention struct {
+	Review      int         `json:"review"`
+	ReviewVideo *Video      `json:"reviewVideo,omitempty"`
+	Failed      []FailedJob `json:"failed"`
 }
 
 // ScanSummary reports one inventory reconciliation.

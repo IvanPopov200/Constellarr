@@ -1,14 +1,14 @@
 import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { MouseEvent } from 'react'
 import { AppShell, DownloadsFrame, SettingsFrame } from '@/components/app-shell'
-import { canAccess, routeOf, routes, settingsItem, type NavBadge, type Route } from '@/lib/navigation'
+import { canAccess, routeOf, routes, settingsItem, subtitlesHref, type NavBadge, type Route } from '@/lib/navigation'
 import { useAuth } from '@/lib/auth-context'
 import { Overview } from '@/components/overview'
 import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/disclosure'
 import { EmptyState, Skeleton, SkeletonRows } from '@/components/ui/feedback'
 import { PageHeader } from '@/components/ui/page'
-import { isRunningJob, needsAttention } from '@/lib/api'
+import { isRunningJob, needsAttention, request } from '@/lib/api'
 import { operationsApi, updatesChanged } from '@/lib/operations-api'
 import { patchTorrent, torrentsApi, torrentTopics } from '@/lib/torrents-api'
 import { useDownloads, usePoll, useProgress } from '@/lib/use-downloads'
@@ -26,7 +26,6 @@ const ReleaseSearch = lazy(() => import('@/components/release-search').then((mod
 const MoviesPage = lazy(() => import('@/components/movies-page').then((module) => ({ default: module.MoviesPage })))
 const TVPage = lazy(() => import('@/components/tv-page').then((module) => ({ default: module.TVPage })))
 const MusicPage = lazy(() => import('@/components/music-page').then((module) => ({ default: module.MusicPage })))
-const SubtitlesPage = lazy(() => import('@/components/subtitles-page').then((module) => ({ default: module.SubtitlesPage })))
 const TorrentsPage = lazy(() => import('@/components/torrents-page').then((module) => ({ default: module.TorrentsPage })))
 const OperationsPage = lazy(() => import('@/components/operations-page').then((module) => ({ default: module.OperationsPage })))
 const BackupPanel = lazy(() => import('@/components/operations-backup-panel').then((module) => ({ default: module.BackupPanel })))
@@ -47,6 +46,16 @@ function PageSkeleton() {
 document.documentElement.classList.add('dark')
 
 const routeAliases: Record<string, Route> = { '': 'overview', search: 'movies', downloads: 'usenet', settings: 'connections', discover: 'explore', recommendations: 'explore' }
+
+// Links to the retired Subtitles page open its Wanted list, or the title it named with that title's subtitles.
+async function subtitlesRedirect(hash: string) {
+  const params = new URLSearchParams(hash.split('?')[1])
+  const [kind, id] = [params.get('kind'), params.get('id')]
+  if (!id || (kind !== 'movie' && kind !== 'episode')) return '#movies?wanted=subtitles'
+  if (kind === 'movie') return subtitlesHref({ kind, id })
+  const detail = await request<{ video: { seriesId?: string } }>(`/subtitles/episode/${encodeURIComponent(id)}`).catch(() => null)
+  return detail?.video.seriesId ? subtitlesHref({ kind, id, seriesId: detail.video.seriesId }) : '#tv-shows'
+}
 
 function readHash() {
   return window.location.hash
@@ -121,15 +130,19 @@ function App() {
     return { downloads: { active, failed: all.filter(needsAttention).length }, ...(updateAvailable && { settings: { active: 0, failed: 0, note: 'Update available' } }) }
   }, [jobs, torrents, updateAvailable])
 
-  const subtitleTarget = useMemo(() => {
-    const params = new URLSearchParams(hash.split('?')[1])
-    const kind = params.get('kind')
-    const id = params.get('id')
-    return (kind === 'movie' || kind === 'episode') && id ? { kind, id, mode: 'search' as const } : undefined
-  }, [hash])
+  const legacySubtitles = path === 'subtitles'
+  useEffect(() => {
+    if (!legacySubtitles) return
+    let current = true
+    void subtitlesRedirect(hash).then((href) => current && window.location.replace(href))
+    return () => {
+      current = false
+    }
+  }, [legacySubtitles, hash])
 
   let page
-  if (!known) page = <Unavailable title="Page not found" description="This link does not match any page in Constellarr." />
+  if (legacySubtitles) page = <PageSkeleton />
+  else if (!known) page = <Unavailable title="Page not found" description="This link does not match any page in Constellarr." />
   else if (!allowed) page = <Unavailable title={`You don’t have access to ${routes[route].label}`} description="Ask an administrator to add the permission to your role." />
   else if (route === 'overview') page = <Overview jobs={jobs} torrents={torrents} error={error} onRetry={retry} />
   else if (route === 'movies') {
@@ -148,7 +161,6 @@ function App() {
   else if (route === 'explore') page = <ExplorePage />
   else if (route === 'requests') page = <RequestsPage />
   else if (route === 'calendar') page = <CalendarPage />
-  else if (route === 'subtitles') page = <SubtitlesPage key={hash} target={subtitleTarget} />
   else if (route === 'usenet' || route === 'torrents') {
     page = (
       <DownloadsFrame route={route}>

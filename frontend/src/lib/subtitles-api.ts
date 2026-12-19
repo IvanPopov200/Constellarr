@@ -21,7 +21,7 @@ export type SubtitleVideo = Types.SubtitlesVideo
 export type SubtitleSidecar = Types.SubtitlesSidecar
 export type SubtitleWanted = Types.SubtitlesWanted
 export type SubtitleOutput = Types.SubtitlesOutput
-export type SubtitleLibraryItem = Filled<Types.SubtitlesLibraryItem, 'sidecars' | 'wanted' | 'outputs'>
+export type SubtitleWantedTitle = Filled<Types.SubtitlesWantedTitle, 'wanted'>
 export type SubtitleHistoryEntry = Types.SubtitlesHistoryEntry
 export type SubtitleResult = Types.SubtitlesResult
 export type SubtitleStream = Types.SubtitlesStream
@@ -83,36 +83,20 @@ function normalizeDetail(detail: Types.SubtitlesVideoDetail): SubtitleDetail {
 }
 
 export const subtitlesApi = {
-  library: async (params: { q?: string; kind?: string; status?: string; limit?: number }, signal?: AbortSignal) => {
-    const query = new URLSearchParams()
-    if (params.q) query.set('q', params.q)
-    if (params.kind) query.set('kind', params.kind)
-    if (params.status) query.set('status', params.status)
-    if (params.limit) query.set('limit', String(params.limit))
-    const qs = query.toString()
-    const items = await request<Types.SubtitlesLibraryItem[] | null>(`/subtitles${qs ? `?${qs}` : ''}`, { signal })
-    return list(items).map((item) => ({
-      ...item,
-      sidecars: list(item.sidecars),
-      wanted: list(item.wanted),
-      outputs: list(item.outputs),
-    }))
+  // A page of titles missing wanted languages, movies or episodes, with the total across pages.
+  wanted: async (params: { kind: 'movie' | 'episode'; limit: number; offset: number }, signal?: AbortSignal) => {
+    const page = await request<Types.SubtitlesWantedPage>(`/subtitles/wanted?${new URLSearchParams({ kind: params.kind, limit: String(params.limit), offset: String(params.offset) })}`, { signal })
+    return { total: page.total, items: list(page.items).map((item): SubtitleWantedTitle => ({ ...item, wanted: list(item.wanted) })) }
+  },
+  attention: async (signal?: AbortSignal) => {
+    const attention = await request<Types.SubtitlesAttention>('/subtitles/attention', { signal })
+    return { ...attention, failed: list(attention.failed) }
   },
   detail: async (kind: string, id: string, signal?: AbortSignal) =>
     normalizeDetail(await request<Types.SubtitlesVideoDetail>(videoPath(kind, id), { signal })),
-  scan: () => request<{ started: boolean }>('/subtitles/scan', { method: 'POST', body: {} }),
-  jobs: async (activeOnly: boolean, signal?: AbortSignal) =>
-    list(await request<SubtitleJob[] | null>(`/subtitles/jobs${activeOnly ? '?active=1' : ''}`, { signal })),
   job: (id: string, signal?: AbortSignal) => request<SubtitleJob>(`/subtitles/jobs/${encodeURIComponent(id)}`, { signal }),
   cancelJob: (id: string) =>
     request<{ ok: boolean }>(`/subtitles/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
-  history: (params: { kind?: string; id?: string; limit?: number }, signal?: AbortSignal) => {
-    const query = new URLSearchParams()
-    if (params.kind) query.set('kind', params.kind)
-    if (params.id) query.set('id', params.id)
-    query.set('limit', String(params.limit ?? 100))
-    return request<SubtitleHistoryEntry[] | null>(`/subtitles/history?${query}`, { signal }).then(list)
-  },
   providers: async (signal?: AbortSignal) =>
     list(await request<SubtitleProviderStatus[] | null>('/subtitles/providers', { signal })),
   providerTypes: async (signal?: AbortSignal) =>
@@ -148,7 +132,6 @@ export const subtitlesApi = {
     request<SubtitleJob>(videoPath(kind, id, '/extract'), { method: 'POST', body: input }),
   streams: async (kind: string, id: string, signal?: AbortSignal) =>
     list(await request<SubtitleStream[] | null>(videoPath(kind, id, '/streams'), { signal })),
-  output: (id: string, signal?: AbortSignal) => request<SubtitleOutput>(`/subtitles/outputs/${encodeURIComponent(id)}`, { signal }),
   applyOutput: (id: string) =>
     request<SubtitleSidecar>(`/subtitles/outputs/${encodeURIComponent(id)}/apply`, { method: 'POST', body: {} }),
   discardOutput: (id: string, keepalive?: boolean) =>
