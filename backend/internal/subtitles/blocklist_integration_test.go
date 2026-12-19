@@ -340,7 +340,7 @@ func TestUpgradeLeavesManualSubtitlesAlone(t *testing.T) {
 	if !strings.HasPrefix(jobs[0].Detail, "kept ") || strings.Join(f.downloads, ",") != "42" {
 		t.Fatalf("pending upgrade = %+v, downloads %v", jobs[0], f.downloads)
 	}
-	if data, err := os.ReadFile(f.sidecarPath()); err != nil || string(data) != sampleSRT || f.row(t).Source != "upload" {
+	if data, err := os.ReadFile(f.sidecarPath()); err != nil || string(data) != strings.ReplaceAll(sampleSRT, "\r\n", "\n") || f.row(t).Source != "upload" {
 		t.Fatalf("upload was replaced: %q, %v", data, err)
 	}
 	if _, err := f.pool.Exec(ctx, `UPDATE subtitle_sidecars SET upgrade_searched_at = NULL`); err != nil {
@@ -362,7 +362,7 @@ func TestUpgradeRechecksContentBeforePublishing(t *testing.T) {
 			f := newBlocklistFixture(t)
 			ctx := context.Background()
 			f.queueUpgrade(t)
-			want := sampleSRT
+			want := strings.ReplaceAll(sampleSRT, "\r\n", "\n")
 			if change == "same-size edit" {
 				want = strings.Replace(string(mustRead(t, f.sidecarPath())), "File 42", "My edit", 1)
 				if err := os.WriteFile(f.sidecarPath(), []byte(want), 0644); err != nil {

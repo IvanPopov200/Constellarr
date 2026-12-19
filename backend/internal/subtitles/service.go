@@ -1457,24 +1457,24 @@ func (s *Service) Detail(ctx context.Context, kind, id string, historyLimit int)
 	return detail, nil
 }
 
-// OpenSidecar returns a subtitle file that belongs to the given catalog video.
-func (s *Service) OpenSidecar(ctx context.Context, kind, id, rel string) (*os.File, error) {
+// OpenSidecar returns a subtitle file and the catalog video path used to interpret its name.
+func (s *Service) OpenSidecar(ctx context.Context, kind, id, rel string) (*os.File, string, error) {
 	video, err := s.catalog.Video(ctx, kind, id)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := ValidateSidecarPath(video.Path, rel); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	clean, err := cleanRel(rel)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	handle, err := library.Open(video.rootPath, clean)
 	if err != nil {
-		return nil, fmt.Errorf("%w: subtitle file is not available", ErrNotFound)
+		return nil, "", fmt.Errorf("%w: subtitle file is not available", ErrNotFound)
 	}
-	return handle, nil
+	return handle, video.Path, nil
 }
 
 // publicError renders an error for API responses without leaking database internals.

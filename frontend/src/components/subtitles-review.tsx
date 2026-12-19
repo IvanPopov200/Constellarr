@@ -79,7 +79,7 @@ export function useSubtitleText(kind: string, id: string, path: string) {
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()
-    fetch(subtitlesApi.fileUrl(kind, id, path), { signal: controller.signal })
+    fetch(`${subtitlesApi.fileUrl(kind, id, path)}&preview=1`, { signal: controller.signal })
       .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
       .then((text) => setState({ path, text }))
       .catch(() => !controller.signal.aborted && setState({ path, text: null }))

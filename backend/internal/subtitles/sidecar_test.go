@@ -238,3 +238,27 @@ func writeFile(t *testing.T, name, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestLegacySidecarsDecodeOnReadAndSaveAsUTF8(t *testing.T) {
+	root := t.TempDir()
+	legacy := []byte("1\r\n00:00:01,000 --> 00:00:02,000\r\n\xc7\xe4\xf0\xe0\xe2\xe5\xe9\r\n")
+	for name, data := range map[string][]byte{"Movie.mkv": []byte("video"), "Movie.bg.forced.srt": legacy} {
+		if err := os.WriteFile(filepath.Join(root, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "1\n00:00:01,000 --> 00:00:02,000\nЗдравей\n"
+	data, err := ReadSubtitle(root, "Movie.bg.forced.srt", "Movie.mkv")
+	if err != nil || string(data) != want {
+		t.Fatalf("read %q, %v", data, err)
+	}
+	if stored, _ := os.ReadFile(filepath.Join(root, "Movie.bg.forced.srt")); string(stored) != string(legacy) {
+		t.Fatal("reading must not rewrite the sidecar")
+	}
+	if _, err := PublishSidecar(context.Background(), PublishTarget{RootPath: root, VideoPath: "Movie.mkv", Language: "bg", Data: legacy}); err != nil {
+		t.Fatal(err)
+	}
+	if stored, _ := os.ReadFile(filepath.Join(root, "Movie.bg.srt")); string(stored) != want {
+		t.Fatalf("saved %q", stored)
+	}
+}

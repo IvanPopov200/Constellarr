@@ -36,6 +36,8 @@ func timingFixture(t *testing.T, root, base string) (input, reference, original,
 			t.Fatal(err)
 		}
 	}
+	// Results are stored with LF line endings while the source on disk keeps CRLF.
+	aligned = strings.ReplaceAll(aligned, "\r\n", "\n")
 	return
 }
 

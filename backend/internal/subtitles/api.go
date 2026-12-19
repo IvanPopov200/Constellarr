@@ -1,6 +1,7 @@
 package subtitles
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -245,7 +246,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "A subtitle path is required"})
 			return
 		}
-		file, err := s.OpenSidecar(r.Context(), kind, id, rel)
+		file, video, err := s.OpenSidecar(r.Context(), kind, id, rel)
 		if err != nil {
 			respondSubtitle(w, 0, nil, err)
 			return
@@ -257,10 +258,23 @@ func (s *Service) Register(mux *http.ServeMux) {
 			return
 		}
 		name := filepath.Base(rel)
+		var content io.ReadSeeker = file
+		if r.URL.Query().Get("preview") == "1" {
+			_, track := subtitleParts(video, name)
+			text, err := readLimited(file)
+			if err == nil {
+				text, err = DecodeSubtitle(text, track.Language)
+			}
+			if err != nil {
+				respondSubtitle(w, 0, nil, err)
+				return
+			}
+			content = bytes.NewReader(text)
+		}
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 		w.Header().Set("Content-Type", contentTypeForSubtitle(name))
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-		http.ServeContent(w, r, name, info.ModTime(), file)
+		http.ServeContent(w, r, name, info.ModTime(), content)
 	})
 	mux.HandleFunc("DELETE /api/v1/subtitles/{kind}/{id}/file", func(w http.ResponseWriter, r *http.Request) {
 		kind, id, ok := videoPath(w, r)

@@ -383,6 +383,10 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 		return "", err
 	}
 	s.clearProviderError(chosen.ID(), downloaded.Remaining, downloaded.ResetAt)
+	if downloaded, err = prepareDownload(downloaded, video, payload.Request); err != nil {
+		s.noteDownloadFailure(ctx, cfg, video, payload.Request, chosen, err)
+		return "", err
+	}
 	timing := s.autoSync(ctx, cfg, job.ID, video, payload.Request, &downloaded, result)
 	target := PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path,
@@ -477,7 +481,7 @@ func (s *Service) stillReplaceable(ctx context.Context, video Video, replaced re
 		current.ProviderID != replaced.ProviderID || current.FileID != replaced.FileID || current.UpdatedAt.Before(time.Now().AddDate(0, 0, -cfg.UpgradeDays)) {
 		return false
 	}
-	data, err := ReadSubtitle(video.rootPath, replaced.Path)
+	data, err := readSubtitleFile(video.rootPath, replaced.Path)
 	return err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == replaced.Digest
 }
 
@@ -701,15 +705,6 @@ func (s *Service) runSync(ctx context.Context, job Job, result *JobResult) (stri
 	if err != nil {
 		return "", err
 	}
-	if request.Mode != "advanced" {
-		data, err := ReadSubtitle(video.rootPath, inputRel)
-		if err != nil {
-			return "", err
-		}
-		if _, err := ParseDocument(data); err != nil {
-			return "", err
-		}
-	}
 	options := syncOptions(cfg, video, request, sidecarAbsPath(video, inputRel))
 	if request.Mode == "reference" || request.Mode == "advanced" {
 		reference, err := s.validateReference(video, request.ReferencePath)
@@ -717,6 +712,37 @@ func (s *Service) runSync(ctx context.Context, job Job, result *JobResult) (stri
 			return "", err
 		}
 		options.Reference = sidecarAbsPath(video, reference)
+	}
+	if request.Mode == "audio" || request.Mode == "reference" {
+		// Give the external helper private UTF-8 copies of both subtitle tracks.
+		work, err := os.MkdirTemp("", "constellarr-decoded-")
+		if err != nil {
+			return "", errors.New("subtitles: a working directory could not be created")
+		}
+		defer os.RemoveAll(work)
+		stage := func(file *string, name string) error {
+			doc, err := timingDocument(ctx, video.rootPath, video.Path, *file)
+			if err != nil {
+				return err
+			}
+			dir := filepath.Join(work, name)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				return errors.New("subtitles: a working directory could not be created")
+			}
+			*file = filepath.Join(dir, filepath.Base(*file))
+			if err := os.WriteFile(*file, doc.data, 0600); err != nil {
+				return errors.New("subtitles: the decoded subtitle could not be staged")
+			}
+			return nil
+		}
+		if err := stage(&options.Input, "input"); err != nil {
+			return "", err
+		}
+		if request.Mode == "reference" {
+			if err := stage(&options.Reference, "reference"); err != nil {
+				return "", err
+			}
+		}
 	}
 	if request.Mode == "advanced" {
 		options.MinScore = firstNonZero(request.MinScore, cfg.Sync.MinScore)
@@ -799,6 +825,7 @@ func syncOptions(cfg Config, video Video, request SyncRequest, input string) Syn
 		HelperPath:      cfg.Sync.HelperPath,
 		FFmpegPath:      cfg.Sync.FFmpegPath,
 		RootPath:        video.rootPath,
+		VideoPath:       video.Path,
 	}
 	if request.Mode == "audio" {
 		options.Reference = sidecarAbsPath(video, video.Path)
@@ -873,7 +900,7 @@ func (s *Service) runTranslate(ctx context.Context, job Job, result *JobResult) 
 	if err != nil {
 		return "", err
 	}
-	data, err := ReadSubtitle(video.rootPath, inputRel)
+	data, err := ReadSubtitle(video.rootPath, inputRel, video.Path)
 	if err != nil {
 		return "", err
 	}
@@ -1134,7 +1161,7 @@ func (s *Service) ApplyOutput(ctx context.Context, id string) (Sidecar, error) {
 		return Sidecar{}, fmt.Errorf("%w: stored output is no longer valid", ErrInvalid)
 	}
 	if strings.HasPrefix(output.Detail, advancedTimingPrefix) {
-		current, err := timingDocument(ctx, video.rootPath, output.OriginPath)
+		current, err := timingDocument(ctx, video.rootPath, video.Path, output.OriginPath)
 		if err != nil {
 			return Sidecar{}, err
 		}

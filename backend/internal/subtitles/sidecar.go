@@ -83,7 +83,10 @@ func languageMatches(have, want string) bool {
 // ParseSidecarName parses video.language[.forced][.hi].ext names; plain video.ext yields an empty language.
 func ParseSidecarName(videoRel, name string) (SidecarName, bool) {
 	videoBase := path.Base(videoRel)
-	stem := strings.TrimSuffix(videoBase, path.Ext(videoBase))
+	return parseSidecarStem(strings.TrimSuffix(videoBase, path.Ext(videoBase)), name)
+}
+
+func parseSidecarStem(stem, name string) (SidecarName, bool) {
 	if stem == "" || strings.ContainsAny(name, "/\\") || strings.ContainsRune(name, 0) {
 		return SidecarName{}, false
 	}
@@ -204,13 +207,27 @@ func listSidecars(root *os.Root, videoRel string) ([]SidecarFile, error) {
 	return files, nil
 }
 
-// ReadSubtitle reads a bounded UTF-8 subtitle file below a library root.
-func ReadSubtitle(rootPath, rel string) ([]byte, error) {
+// ReadSubtitle reads a bounded subtitle file below a library root as UTF-8 text, decoding it by its sidecar language.
+func ReadSubtitle(rootPath, rel, videoPath string) ([]byte, error) {
+	data, err := readSubtitleFile(rootPath, rel)
+	if err != nil {
+		return nil, err
+	}
+	_, track := subtitleParts(videoPath, rel)
+	return DecodeSubtitle(data, track.Language)
+}
+
+// readSubtitleFile returns the file's bytes exactly as stored.
+func readSubtitleFile(rootPath, rel string) ([]byte, error) {
 	file, err := library.Open(rootPath, rel)
 	if err != nil {
 		return nil, fmt.Errorf("%w: subtitle file is not readable", ErrNotFound)
 	}
 	defer file.Close()
+	return readLimited(file)
+}
+
+func readLimited(file io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(file, maxSubtitleBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: subtitle file could not be read", ErrInvalid)
@@ -219,6 +236,26 @@ func ReadSubtitle(rootPath, rel string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: subtitle file exceeds %d bytes", ErrInvalid, maxSubtitleBytes)
 	}
 	return data, nil
+}
+
+// Strip subtitle suffixes without consuming a language-like word in the video title.
+func subtitleParts(videoPath, name string) (string, SidecarName) {
+	base := filepath.Base(name)
+	video := filepath.Base(videoPath)
+	stem := strings.TrimSuffix(video, filepath.Ext(video))
+	if track, ok := parseSidecarStem(stem, base); ok {
+		return stem, track
+	}
+	// For a different release, try up to a language and two flags before the extension.
+	parts := strings.Split(base, ".")
+	for i := max(1, len(parts)-4); i < len(parts)-1; i++ {
+		title := strings.Join(parts[:i], ".")
+		if track, ok := parseSidecarStem(title, base); ok {
+			return title, track
+		}
+	}
+	ext := filepath.Ext(base)
+	return strings.TrimSuffix(base, ext), SidecarName{Format: sidecarFormats[strings.ToLower(ext)]}
 }
 
 // PublishTarget describes one sidecar write.
@@ -244,6 +281,11 @@ func PublishSidecar(ctx context.Context, target PublishTarget) (Sidecar, error) 
 	if format == "" {
 		format = FormatSRT
 	}
+	data, err := DecodeSubtitle(target.Data, target.Language)
+	if err != nil {
+		return Sidecar{}, err
+	}
+	target.Data = data
 	parsed, err := ParseDocument(target.Data)
 	if err != nil {
 		return Sidecar{}, err

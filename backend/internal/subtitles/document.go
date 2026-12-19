@@ -9,6 +9,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/korean"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // Format is a supported subtitle container.
@@ -50,6 +57,74 @@ type Document struct {
 
 const maxCueBytes = 8 << 10
 
+// legacyEncodings maps a base language to the code page its non-Unicode subtitles usually use.
+var legacyEncodings = map[string]encoding.Encoding{}
+
+func init() {
+	for languages, page := range map[string]encoding.Encoding{
+		"bg be mk ru sr uk":       charmap.Windows1251,
+		"bs cs hr hu pl ro sk sl": charmap.Windows1250,
+		"el":                      charmap.Windows1253,
+		"tr":                      charmap.Windows1254,
+		"he":                      charmap.Windows1255,
+		"ar fa":                   charmap.Windows1256,
+		"et lt lv":                charmap.Windows1257,
+		"vi":                      charmap.Windows1258,
+		"th":                      charmap.Windows874,
+		"af ca da de en es eu fi fr ga gl id is it ms nb nl nn no pt sq sv": charmap.Windows1252,
+		"zh": simplifiedchinese.GB18030,
+		"ja": japanese.ShiftJIS,
+		"ko": korean.EUCKR,
+	} {
+		for _, language := range strings.Fields(languages) {
+			legacyEncodings[language] = page
+		}
+	}
+}
+
+// DecodeSubtitle returns subtitle text as UTF-8 without a BOM and with LF line endings.
+// A BOM decides UTF-8 or UTF-16; other non-UTF-8 text is read in the subtitle language's legacy code page.
+func DecodeSubtitle(data []byte, language string) ([]byte, error) {
+	if len(data) > maxSubtitleBytes {
+		return nil, fmt.Errorf("%w: subtitle payload exceeds %d bytes", ErrInvalid, maxSubtitleBytes)
+	}
+	var decoder encoding.Encoding
+	switch {
+	case bytes.HasPrefix(data, []byte("\xef\xbb\xbf")):
+		data = data[3:]
+	case bytes.HasPrefix(data, []byte("\xff\xfe")):
+		decoder = unicode.UTF16(unicode.LittleEndian, unicode.ExpectBOM)
+	case bytes.HasPrefix(data, []byte("\xfe\xff")):
+		decoder = unicode.UTF16(unicode.BigEndian, unicode.ExpectBOM)
+	case !utf8.Valid(data):
+		normalized, _ := NormalizeLanguage(language)
+		base, _, _ := strings.Cut(normalized, "-")
+		if decoder = legacyEncodings[base]; decoder == nil {
+			return nil, fmt.Errorf("%w: subtitle text is not UTF-8 and no legacy encoding is known for language %q", ErrInvalid, language)
+		}
+	}
+	if decoder != nil {
+		decoded, err := decoder.NewDecoder().Bytes(data)
+		if err != nil {
+			return nil, fmt.Errorf("%w: subtitle text could not be decoded", ErrInvalid)
+		}
+		data = decoded
+	}
+	if !utf8.Valid(data) || bytes.ContainsRune(data, utf8.RuneError) {
+		return nil, fmt.Errorf("%w: subtitle text could not be decoded without replacement characters", ErrInvalid)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return nil, fmt.Errorf("%w: subtitle text contains NUL bytes", ErrInvalid)
+	}
+	if bytes.IndexByte(data, '\r') >= 0 {
+		data = bytes.ReplaceAll(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
+	}
+	if len(data) > maxSubtitleBytes {
+		return nil, fmt.Errorf("%w: decoded subtitle exceeds %d bytes", ErrInvalid, maxSubtitleBytes)
+	}
+	return data, nil
+}
+
 // ParseDocument detects the subtitle format, validates it, and records cue offsets.
 func ParseDocument(data []byte) (*Document, error) {
 	if len(data) == 0 {
@@ -60,6 +135,9 @@ func ParseDocument(data []byte) (*Document, error) {
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, fmt.Errorf("%w: subtitle payload must be NUL-free UTF-8 text", ErrInvalid)
+	}
+	if bytes.ContainsRune(data, utf8.RuneError) {
+		return nil, fmt.Errorf("%w: subtitle payload contains replacement characters from a failed decoding", ErrInvalid)
 	}
 	doc := &Document{Format: detectFormat(data), data: data}
 	var err error

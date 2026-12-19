@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -86,6 +85,7 @@ type SyncOptions struct {
 	HelperPath      string
 	FFmpegPath      string
 	RootPath        string
+	VideoPath       string
 	progress        func(int, string)
 }
 
@@ -272,11 +272,7 @@ func (opts SyncOptions) timeout() time.Duration {
 }
 
 func applyOffset(ctx context.Context, opts SyncOptions) (SyncResult, []byte, error) {
-	data, err := readBoundedFile(ctx, opts.Input)
-	if err != nil {
-		return SyncResult{}, nil, err
-	}
-	document, err := ParseDocument(data)
+	document, err := timingDocument(ctx, opts.RootPath, opts.VideoPath, opts.Input)
 	if err != nil {
 		return SyncResult{}, nil, err
 	}
@@ -291,17 +287,13 @@ func applyOffset(ctx context.Context, opts SyncOptions) (SyncResult, []byte, err
 		Mode:    "offset",
 		Offset:  opts.Offset,
 		Scale:   1,
-		Changed: !bytes.Equal(data, out),
+		Changed: !bytes.Equal(document.data, out),
 		Detail:  fmt.Sprintf("shifted every cue by %.3fs", opts.Offset),
 	}, out, nil
 }
 
 func applyFPS(ctx context.Context, opts SyncOptions) (SyncResult, []byte, error) {
-	data, err := readBoundedFile(ctx, opts.Input)
-	if err != nil {
-		return SyncResult{}, nil, err
-	}
-	document, err := ParseDocument(data)
+	document, err := timingDocument(ctx, opts.RootPath, opts.VideoPath, opts.Input)
 	if err != nil {
 		return SyncResult{}, nil, err
 	}
@@ -312,7 +304,7 @@ func applyFPS(ctx context.Context, opts SyncOptions) (SyncResult, []byte, error)
 	return SyncResult{
 		Mode:    "fps",
 		Scale:   opts.FPSFrom / opts.FPSTo,
-		Changed: !bytes.Equal(data, out),
+		Changed: !bytes.Equal(document.data, out),
 		Detail:  fmt.Sprintf("rescaled cues from %g fps to %g fps", opts.FPSFrom, opts.FPSTo),
 	}, out, nil
 }
@@ -655,14 +647,7 @@ func readBoundedFile(ctx context.Context, name string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: subtitle file is not readable", ErrNotFound)
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxSubtitleBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("%w: subtitle file could not be read", ErrInvalid)
-	}
-	if len(data) > maxSubtitleBytes {
-		return nil, fmt.Errorf("%w: subtitle file exceeds %d bytes", ErrInvalid, maxSubtitleBytes)
-	}
-	return data, nil
+	return readLimited(file)
 }
 
 func redactPaths(text string, roots ...string) string {

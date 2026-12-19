@@ -1,9 +1,12 @@
 package subtitles
 
 import (
+	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 const sampleSRT = "1\r\n00:00:01,000 --> 00:00:03,500\r\nHello <i>world</i>\r\nsecond line\r\n\r\n2\r\n00:01:00,000 --> 00:01:02,000\r\nBye\r\n"
@@ -170,5 +173,58 @@ func TestShiftNeverProducesNegativeTimes(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "00:00:00,000 --> 00:00:00,000") {
 		t.Fatalf("negative shift not clamped: %q", out)
+	}
+}
+
+func TestDecodeSubtitleEncodings(t *testing.T) {
+	cue := func(text string) string { return "1\r\n00:00:01,000 --> 00:00:02,000\r\n" + text + "\r\n" }
+	encode16 := func(text string, order binary.ByteOrder) []byte {
+		out, err := binary.Append(nil, order, utf16.Encode([]rune("\ufeff"+text)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, language string
+		data           []byte
+		want           string
+	}{
+		{"Windows-1251 Bulgarian", "bg", []byte(cue("\xc7\xe4\xf0\xe0\xe2\xe5\xe9")), "Здравей"},
+		{"Bulgarian alias", "bul", []byte(cue("\xc7\xe4")), "Зд"},
+		{"Portuguese region", "pt_BR", []byte(cue("Ol\xe1")), "Olá"},
+		{"Windows-1250 Polish", "pl", []byte(cue("Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1")), "Zażółć gęślą jaźń"},
+		{"UTF-16 LE BOM", "", encode16(cue("Привет"), binary.LittleEndian), "Привет"},
+		{"UTF-16 BE BOM", "", encode16(cue("Γειά"), binary.BigEndian), "Γειά"},
+		{"UTF-8 BOM", "bg", []byte("\xef\xbb\xbf" + cue("Здравей")), "Здравей"},
+		{"UTF-8 wins over language", "bg", []byte(cue("Café")), "Café"},
+	} {
+		data, err := DecodeSubtitle(tc.data, tc.language)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if want := "1\n00:00:01,000 --> 00:00:02,000\n" + tc.want + "\n"; string(data) != want {
+			t.Fatalf("%s: got %q, want %q", tc.name, data, want)
+		}
+		if _, err := ParseDocument(data); err != nil {
+			t.Fatalf("%s: decoded text does not parse: %v", tc.name, err)
+		}
+	}
+	for _, tc := range []struct {
+		name, language string
+		data           []byte
+	}{
+		{"byte undefined in Windows-1251", "bg", []byte(cue("\x98\xc7"))},
+		{"no code page for the language", "", []byte(cue("\xc7\xe4"))},
+		{"invalid Shift_JIS", "ja", []byte(cue("\x82"))},
+		{"invalid UTF-8 after a BOM", "bg", []byte("\xef\xbb\xbf" + cue("\xc7"))},
+		{"replacement character", "en", []byte(cue("bad \ufffd text"))},
+	} {
+		if _, err := DecodeSubtitle(tc.data, tc.language); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: expected ErrInvalid, got %v", tc.name, err)
+		}
+	}
+	if _, err := ParseDocument([]byte(cue("bad \ufffd text"))); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("documents with replacement characters must be rejected, got %v", err)
 	}
 }

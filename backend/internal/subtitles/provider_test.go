@@ -1,9 +1,13 @@
 package subtitles
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
+	"hash/crc32"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,7 +110,7 @@ func TestOpenSubtitlesLoginSearchAndDownload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	if string(downloaded.Data) != testSRT || downloaded.Format != FormatSRT || downloaded.Remaining != 19 {
+	if string(downloaded.Data) != testSRT || downloaded.Remaining != 19 {
 		t.Fatalf("downloaded = %+v", downloaded)
 	}
 }
@@ -168,28 +172,14 @@ func TestOpenSubtitlesErrorsAreBoundedAndSanitized(t *testing.T) {
 }
 
 func TestOpenSubtitlesDownloadValidatesPayload(t *testing.T) {
-	payload := ""
-	var server *httptest.Server
-	provider, server := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/login":
-			w.Write([]byte(`{"token":"tok-1"}`))
-		case "/download":
-			w.Write([]byte(`{"link":"` + server.URL + `/file"}`))
-		case "/file":
-			w.Write([]byte(payload))
-		}
-	})
+	provider, _ := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {})
 	if _, err := provider.Download(context.Background(), "not-a-number"); err == nil {
 		t.Fatal("non-numeric file ID must be rejected before the request")
 	}
-	payload = string([]byte{0xff, 0xfe, 0x00, 0x41})
-	if _, err := provider.Download(context.Background(), "42"); err == nil {
-		t.Fatal("non-UTF8 payload must be rejected")
-	}
-	payload = "not a subtitle"
-	if _, err := provider.Download(context.Background(), "42"); err == nil {
-		t.Fatal("unparseable payload must be rejected")
+	for _, payload := range []string{string([]byte{0xef, 0xbb, 0xbf, 0xff, 0x41}), "not a subtitle"} {
+		if _, err := prepareDownload(Downloaded{Data: []byte(payload)}, Video{}, DownloadRequest{Language: "en"}); err == nil {
+			t.Fatalf("payload %q must be rejected", payload)
+		}
 	}
 }
 
@@ -373,5 +363,131 @@ func TestGuardedRedirectPolicyIsFiniteAndCredentialScoped(t *testing.T) {
 	}
 	if err := policy(request, chain); err == nil {
 		t.Fatal("too many redirects must fail")
+	}
+}
+
+func zipArchive(t *testing.T, files ...archiveMember) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	for _, file := range files {
+		w, err := writer.Create(file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(file.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// rarArchive encodes a single-volume RAR 4 archive with stored members.
+func rarArchive(files ...archiveMember) []byte {
+	block := func(kind byte, flags uint16, body []byte) []byte {
+		header := []byte{0, 0, kind}
+		header = binary.LittleEndian.AppendUint16(header, flags)
+		header = binary.LittleEndian.AppendUint16(header, uint16(7+len(body)))
+		header = append(header, body...)
+		binary.LittleEndian.PutUint16(header, uint16(crc32.ChecksumIEEE(header[2:])))
+		return header
+	}
+	out := append([]byte("Rar!\x1a\x07\x00"), block(0x73, 0x0010, make([]byte, 6))...)
+	for _, file := range files {
+		body := binary.LittleEndian.AppendUint32(nil, uint32(len(file.data)))
+		body = binary.LittleEndian.AppendUint32(body, uint32(len(file.data)))
+		body = append(body, 3)
+		body = binary.LittleEndian.AppendUint32(body, crc32.ChecksumIEEE(file.data))
+		body = binary.LittleEndian.AppendUint32(body, 0x50000000)
+		body = append(body, 20, 0x30)
+		body = binary.LittleEndian.AppendUint16(body, uint16(len(file.name)))
+		body = binary.LittleEndian.AppendUint32(body, 0x81a4)
+		body = append(body, file.name...)
+		out = append(append(out, block(0x74, 0x8000, body)...), file.data...)
+	}
+	return append(out, block(0x7b, 0, nil)...)
+}
+
+func TestPrepareDownloadPicksEpisodeFromArchives(t *testing.T) {
+	episode := func(n int) archiveMember {
+		return archiveMember{fmt.Sprintf("Show.S01E%02d.720p.WEB/Show.S01E%02d.srt", n, n), []byte(fmt.Sprintf("1\r\n00:00:01,000 --> 00:00:02,000\r\nEpisode %d \xc7\xe4\r\n", n))}
+	}
+	files := []archiveMember{{"Readme.txt", []byte("notes")}, episode(1), episode(2), episode(3)}
+	video := Video{Kind: KindEpisode, Season: 1, Episode: 2, Path: "Show/Season 01/Show.S01E02.1080p.WEB.mkv"}
+	request := DownloadRequest{Language: "bg"}
+	for kind, payload := range map[string][]byte{"zip": zipArchive(t, files...), "rar": rarArchive(files...)} {
+		downloaded, err := prepareDownload(Downloaded{Data: payload, FileName: "pack." + kind}, video, request)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if downloaded.FileName != "Show.S01E02.srt" || downloaded.Format != FormatSRT || string(downloaded.Data) != "1\n00:00:01,000 --> 00:00:02,000\nEpisode 2 Зд\n" {
+			t.Fatalf("%s: picked %q %s %q", kind, downloaded.FileName, downloaded.Format, downloaded.Data)
+		}
+		missing := video
+		missing.Episode = 9
+		if _, err := prepareDownload(Downloaded{Data: payload}, missing, request); err == nil || !strings.Contains(err.Error(), "S01E09") {
+			t.Fatalf("%s: a missing episode must be explained, got %v", kind, err)
+		}
+	}
+
+	movie := Video{Kind: "movie", Path: "Heat (1995)/Heat.1995.1080p.BluRay.x264-SPARKS.mkv"}
+	for _, tc := range []struct {
+		language, first, want string
+	}{
+		{"en", "Other.1995.1080p.BluRay.x264-SPARKS.en", "Heat.1995.1080p.BluRay.x264-SPARKS.en"},
+		{"en", "Heat.1995.1080p.BluRay.x264-SPARKS.fr", "Heat.1995.1080p.BluRay.x264-SPARKS"},
+		{"en", "Heat.720p.WEB", "Heat.1995.1080p.BluRay.AAC"},
+		{"pt-BR", "Heat.pt", "Heat.pt-BR"},
+		{"en", "Heat.en.forced", "Heat.en"},
+		{"en", "Heat.en.sdh", "Heat.en"},
+		{"en", "Heat.1080p-Other.en", "Heat.1080p-SPARKS.en"},
+		{"", "Heat.720p.WEB-DL-NTb", "Heat.1080p.BluRay-SPARKS"},
+	} {
+		pack := zipArchive(t, archiveMember{tc.first + ".srt", []byte(testSRT)}, archiveMember{tc.want + ".srt", []byte(testSRT)})
+		downloaded, err := prepareDownload(Downloaded{Data: pack}, movie, DownloadRequest{Language: tc.language})
+		if err != nil || downloaded.FileName != tc.want+".srt" {
+			t.Errorf("wanted %s, got %q: %v", tc.want, downloaded.FileName, err)
+		}
+	}
+	track, err := pickMember([]archiveMember{{name: "Heat.srt"}, {name: "Heat.sdh.srt"}}, movie, DownloadRequest{Language: "en", HI: true})
+	if err != nil || track.name != "Heat.sdh.srt" {
+		t.Errorf("wanted SDH, got %q: %v", track.name, err)
+	}
+}
+
+func TestPrepareDownloadRejectsUnsafeArchives(t *testing.T) {
+	movie := Video{Kind: "movie", Path: "Movie.mkv"}
+	request := DownloadRequest{Language: "en"}
+	many := make([]archiveMember, maxArchiveMembers+1)
+	for i := range many {
+		many[i] = archiveMember{fmt.Sprintf("%03d.txt", i), nil}
+	}
+	big := make([]byte, maxSubtitleBytes+1)
+	for _, tc := range []struct {
+		name, want string
+		payload    []byte
+	}{
+		{"nested by name", "nested archives", zipArchive(t, archiveMember{"inner.zip", zipArchive(t, archiveMember{"a.srt", []byte(testSRT)})})},
+		{"nested by content", "nested archives", rarArchive(archiveMember{"a.srt", rarArchive(archiveMember{"b.srt", []byte(testSRT)})})},
+		{"disguised archive", "nested archives", zipArchive(t, archiveMember{"a.srt", []byte(testSRT)}, archiveMember{"notes.txt", rarArchive()})},
+		{"oversized extra", "exceeds", zipArchive(t, archiveMember{"a.srt", []byte(testSRT)}, archiveMember{"cover.jpg", big})},
+		{"oversized member", "exceeds", zipArchive(t, archiveMember{"a.srt", big})},
+		{"too many members", "more than 200 files", zipArchive(t, many...)},
+		{"no subtitle", "no .srt", zipArchive(t, archiveMember{"a.txt", []byte(testSRT)})},
+	} {
+		_, err := prepareDownload(Downloaded{Data: tc.payload}, movie, request)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: expected %q, got %v", tc.name, tc.want, err)
+		}
+	}
+	files := []archiveMember{{"a.srt", []byte(testSRT)}}
+	for i := range 8 {
+		files = append(files, archiveMember{fmt.Sprintf("%d.txt", i), big[:maxSubtitleBytes]})
+	}
+	if _, err := archiveMembers(zipArchive(t, files...)); err == nil || !strings.Contains(err.Error(), "more than 64 MiB") {
+		t.Fatalf("total limit: %v", err)
 	}
 }

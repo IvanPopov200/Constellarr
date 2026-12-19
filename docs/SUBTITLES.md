@@ -52,7 +52,7 @@ Sidecars sit next to the video and share its stem:
 - With **Count subtitles inside the video file** on (`embeddedSubtitles`, the default), an
   embedded subtitle track of any codec, image-based included, satisfies its language under
   the same forced and HI rules. Tracks without a recognised language tag never count
-- Recognized formats: `.srt`, `.vtt`, `.ass`, `.ssa`; payloads must be NUL-free UTF-8
+- Recognized formats: `.srt`, `.vtt`, `.ass`, `.ssa`; see [Text encodings](#text-encodings)
 - Writes stage a temporary file, validate it, recycle the previous file into `root/.recycle`,
   then rename into place; a failed rename restores the recycled file
 - Paths are resolved through `os.Root` and pinned, so traversal, symlinks, absolute
@@ -99,10 +99,50 @@ key (required), username/password, and an endpoint. Rows saved before the regist
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
 identifiers (`imdb_id` for movies, `parent_imdb_id` + season/episode for episodes) with a
-title fallback. Downloads are bounded (8 MiB), non-UTF-8 or unparseable payloads are
+title fallback. Downloads are bounded (8 MiB), undecodable or unparseable payloads are
 rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failures map to
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401. No unofficial no-key provider is included because none is officially supported.
+
+### Provider archives
+
+Before timing and publishing, `prepareDownload` reads ZIP and RAR archives in memory.
+Limits are 200 members, 8 MiB per member and 64 MiB unpacked in total. Nested archives
+are rejected. Archive paths are never used as destinations on disk.
+
+For episodes, Constellarr looks for a matching season and episode among the
+`.srt`, `.vtt`, `.ass` and `.ssa` files. It accepts an unnumbered subtitle only when
+it is the sole candidate. It skips conflicting language tags and forced tracks for
+full-dialogue requests. A three-letter code without a two-letter equivalent or
+`DV` can also be part of a title or release, so it only counts as a language when
+requested. A standalone `.sdh` indicates hearing-impaired subtitles unless the
+requested language is Southern Kurdish (`sdh`). It prefers matching forced and hearing-impaired flags,
+then a language tag, an exact video name and finally the closest release match. The upgrade digest covers
+the bytes saved to disk.
+
+### Text encodings
+
+Downloads, uploads, timing, translation and preview use the same decoder. A byte-order
+mark (BOM) selects UTF-8 or UTF-16 LE/BE. Without a BOM, valid UTF-8 is preserved.
+For other text the subtitle language determines the legacy code page.
+
+| Languages | Code page |
+| --- | --- |
+| bg, be, mk, ru, sr, uk | Windows-1251 |
+| bs, cs, hr, hu, pl, ro, sk, sl | Windows-1250 |
+| el / tr / he | Windows-1253 / 1254 / 1255 |
+| ar, fa | Windows-1256 |
+| et, lt, lv / vi / th | Windows-1257 / 1258 / 874 |
+| Western European (en, fr, de, es, it, pt, nl, Nordic, ca, …) | Windows-1252 |
+| zh / ja / ko | GB18030 / Shift_JIS / EUC-KR |
+
+Sidecars take their language from the filename. Non-UTF-8 text without a BOM needs
+a known code page. The decoder rejects NUL bytes, replacement characters and files
+over 8 MiB before or after decoding. Saved subtitles use UTF-8 without a BOM and
+LF line endings. Timing helpers read private decoded copies. Reading or previewing
+a sidecar leaves the original intact until a tool saves a result.
+
+### Matching
 
 Every search also sends the video's OpenSubtitles hash (`moviehash`: the file size plus the
 64-bit little-endian word sums of its first and last 64 KiB) when the file is readable and at
@@ -409,7 +449,7 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | POST | `/subtitles/{kind}/{id}/translate` | queue an AI translation (staged for review) |
 | POST | `/subtitles/{kind}/{id}/extract` | extract an embedded subtitle stream |
 | GET | `/subtitles/{kind}/{id}/streams` | embedded tracks: the main video stream with its `fps`, then audio and subtitle tracks |
-| GET | `/subtitles/{kind}/{id}/file?path=...` | download a sidecar scoped to the video |
+| GET | `/subtitles/{kind}/{id}/file?path=...` | download the original sidecar bytes, or add `&preview=1` for decoded UTF-8 text |
 | DELETE | `/subtitles/{kind}/{id}/file?path=...` | recycle a sidecar of the video and forget it |
 | POST | `/subtitles/{kind}/{id}/upload` | install a file: `fileName`, base64 `data`, `language`, `forced`, `hi` (201 with the sidecar) |
 | POST | `/subtitles/search-missing` | `{movieId}` or `{seriesId, season?}`: search missing variants now; returns `{"queued": n}` (409 without a provider) |
@@ -469,7 +509,8 @@ provider, or profile endpoints. These permissions are enforced by
   a `providerTypes` entry.
 - Several screens edit parts of `/subtitle-config` (Connections and the Profiles tab); each applies its own fields to a freshly loaded copy, so a save made at
   the same moment elsewhere can still be overwritten.
-- Subtitle payloads must already be UTF-8; legacy encodings are rejected rather than converted.
+- Legacy encodings are chosen by language, not detected; MicroDVD `.sub`, `.txt` and image-based
+  subtitles are not supported, in archives or otherwise.
 - Audio VAD sync requires the bundled `ffsubsync`; only offset/fps edits work without it.
 - Translation depends on the shared AI provider from Connections.
 - Language detection of existing sidecars is filename-based (canonicalized as above).

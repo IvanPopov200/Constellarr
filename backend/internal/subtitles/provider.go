@@ -1,6 +1,7 @@
 package subtitles
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
 	"context"
@@ -14,13 +15,17 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwaples/rardecode/v2"
+
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/operations"
 	"github.com/IvanPopov200/Constellarr/backend/internal/quality"
 )
@@ -34,6 +39,8 @@ const (
 	searchBodyLimit           = 4 << 20
 	downloadBodyLimit         = maxSubtitleBytes
 	tokenLifetime             = 23 * time.Hour
+	maxArchiveMembers         = 200
+	maxArchiveBytes           = 64 << 20
 )
 
 // SearchQuery carries the identifiers used to find candidate subtitles.
@@ -51,7 +58,7 @@ type SearchQuery struct {
 	MovieHash string
 }
 
-// Downloaded is a provider subtitle payload with quota context.
+// Downloaded is a provider subtitle payload with quota context; prepareDownload sets Format.
 type Downloaded struct {
 	Data      []byte
 	FileName  string
@@ -439,14 +446,9 @@ func (p *openSubtitles) Download(ctx context.Context, fileID string) (Downloaded
 	if len(data) > downloadBodyLimit {
 		return Downloaded{}, fmt.Errorf("%w: provider subtitle exceeds %d bytes", ErrInvalid, downloadBodyLimit)
 	}
-	parsed, err := ParseDocument(data)
-	if err != nil {
-		return Downloaded{}, err
-	}
 	return Downloaded{
 		Data:      data,
 		FileName:  truncate(ticket.FileName, maxTextRunes),
-		Format:    parsed.Format,
 		Remaining: ticket.Remaining,
 		Requests:  ticket.Requests,
 		ResetAt:   ticket.ResetTimeUTC,
@@ -753,6 +755,10 @@ func scoreResult(want LanguagePreference, video videoRelease, result Result) (in
 	} else {
 		score -= 6
 	}
+	return scoreRelease(video, result, score)
+}
+
+func scoreRelease(video videoRelease, result Result, score int) (int, string) {
 	switch strings.ToLower(result.Format) {
 	case "", "srt":
 		score += 4
@@ -863,3 +869,222 @@ func (f *flexInt) UnmarshalJSON(raw []byte) error {
 }
 
 func (f flexInt) String() string { return strconv.Itoa(int(f)) }
+
+// prepareDownload runs after every provider download: it picks the archive member that fits the video,
+// then decodes the subtitle to UTF-8 and validates it.
+func prepareDownload(downloaded Downloaded, video Video, request DownloadRequest) (Downloaded, error) {
+	members, err := archiveMembers(downloaded.Data)
+	if err != nil {
+		return Downloaded{}, err
+	}
+	if members != nil {
+		member, err := pickMember(members, video, request)
+		if err != nil {
+			return Downloaded{}, err
+		}
+		downloaded.Data, downloaded.FileName = member.data, truncate(member.name, maxTextRunes)
+	}
+	data, err := DecodeSubtitle(downloaded.Data, request.Language)
+	if err != nil {
+		return Downloaded{}, err
+	}
+	parsed, err := ParseDocument(data)
+	if err != nil {
+		return Downloaded{}, err
+	}
+	downloaded.Data, downloaded.Format = data, parsed.Format
+	return downloaded, nil
+}
+
+type archiveMember struct {
+	name string
+	data []byte
+}
+
+func archiveKind(data []byte) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("PK\x03\x04")), bytes.HasPrefix(data, []byte("PK\x05\x06")):
+		return "zip"
+	case bytes.HasPrefix(data, []byte("Rar!\x1a\x07")):
+		return "rar"
+	case bytes.HasPrefix(data, []byte("7z\xbc\xaf\x27\x1c")), bytes.HasPrefix(data, []byte("\x1f\x8b")):
+		return "other"
+	}
+	return ""
+}
+
+// archiveMembers reads the subtitle members of a ZIP or RAR payload in memory, or returns nil for a bare file.
+func archiveMembers(data []byte) ([]archiveMember, error) {
+	unpacked := &unpackedArchive{}
+	switch archiveKind(data) {
+	case "zip":
+		archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return nil, fmt.Errorf("%w: the subtitle ZIP archive is damaged", ErrInvalid)
+		}
+		for _, file := range archive.File {
+			if file.Flags&1 != 0 {
+				return nil, fmt.Errorf("%w: the subtitle archive is encrypted", ErrInvalid)
+			}
+			if err := unpacked.add(file.Name, int64(file.UncompressedSize64), file.Mode().IsRegular(), file.Open); err != nil {
+				return nil, err
+			}
+		}
+	case "rar":
+		archive, err := rardecode.NewReader(bytes.NewReader(data), rardecode.MaxDictionarySize(maxArchiveBytes))
+		if err != nil {
+			return nil, rarError(err)
+		}
+		for {
+			header, err := archive.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, rarError(err)
+			}
+			if header.Encrypted {
+				return nil, rarError(rardecode.ErrArchivedFileEncrypted)
+			}
+			if header.UnKnownSize {
+				return nil, fmt.Errorf("%w: the subtitle archive has a member of unknown size", ErrInvalid)
+			}
+			regular := !header.IsDir && header.Mode().IsRegular() && header.LinkType == rardecode.LinkTypeNone
+			if err := unpacked.add(header.Name, header.UnPackedSize, regular, func() (io.ReadCloser, error) { return io.NopCloser(archive), nil }); err != nil {
+				return nil, err
+			}
+		}
+	case "other":
+		return nil, fmt.Errorf("%w: only ZIP and RAR subtitle archives are supported", ErrInvalid)
+	default:
+		return nil, nil
+	}
+	if len(unpacked.members) == 0 {
+		return nil, fmt.Errorf("%w: the subtitle archive has no .srt, .vtt, .ass or .ssa file", ErrInvalid)
+	}
+	return unpacked.members, nil
+}
+
+func rarError(err error) error {
+	if errors.Is(err, rardecode.ErrArchiveEncrypted) || errors.Is(err, rardecode.ErrArchivedFileEncrypted) {
+		return fmt.Errorf("%w: the subtitle archive is encrypted", ErrInvalid)
+	}
+	return fmt.Errorf("%w: the subtitle RAR archive is damaged or unsupported", ErrInvalid)
+}
+
+type unpackedArchive struct {
+	members []archiveMember
+	count   int
+	total   int64
+}
+
+// Check every member, including attachments that will not be kept.
+func (u *unpackedArchive) add(name string, size int64, regular bool, open func() (io.ReadCloser, error)) error {
+	if u.count++; u.count > maxArchiveMembers {
+		return fmt.Errorf("%w: the subtitle archive has more than %d files", ErrInvalid, maxArchiveMembers)
+	}
+	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	ext := strings.ToLower(path.Ext(base))
+	if slices.Contains([]string{".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz"}, ext) {
+		return fmt.Errorf("%w: nested archives are not supported (%s)", ErrInvalid, truncate(base, 120))
+	}
+	if size < 0 || size > maxSubtitleBytes {
+		return fmt.Errorf("%w: %s in the subtitle archive exceeds %d bytes", ErrInvalid, truncate(base, 120), maxSubtitleBytes)
+	}
+	u.total += size
+	if u.total > maxArchiveBytes {
+		return fmt.Errorf("%w: the subtitle archive unpacks to more than %d MiB", ErrInvalid, maxArchiveBytes>>20)
+	}
+	if !regular {
+		return nil
+	}
+	body, err := open()
+	if err != nil {
+		return fmt.Errorf("%w: the subtitle archive could not be read", ErrInvalid)
+	}
+	defer body.Close()
+	_, subtitle := sidecarFormats[ext]
+	keep := subtitle && !strings.HasPrefix(base, ".") && !strings.Contains(name, "__MACOSX")
+	limit := size + 1
+	if !keep {
+		limit = min(limit, 6) // Only the archive signature is needed.
+	}
+	data, err := io.ReadAll(io.LimitReader(body, limit))
+	if err != nil {
+		return fmt.Errorf("%w: the subtitle archive could not be read", ErrInvalid)
+	}
+	if int64(len(data)) > size {
+		return fmt.Errorf("%w: %s exceeds its declared size", ErrInvalid, truncate(base, 120))
+	}
+	if archiveKind(data) != "" {
+		return fmt.Errorf("%w: nested archives are not supported (%s)", ErrInvalid, truncate(base, 120))
+	}
+	if keep {
+		u.members = append(u.members, archiveMember{name: base, data: data})
+	}
+	return nil
+}
+
+// pickMember keeps an episode's own SxxEyy subtitle, then prefers the member whose name best matches the video release.
+func pickMember(members []archiveMember, video Video, request DownloadRequest) (archiveMember, error) {
+	if video.Kind == KindEpisode && video.Episode > 0 {
+		var matched []archiveMember
+		otherEpisode := false
+		for _, member := range members {
+			identity, ok := library.ParseEpisode(strings.TrimSuffix(member.name, path.Ext(member.name)))
+			if ok && identity.Season == video.Season && slices.Contains(identity.Numbers, video.Episode) {
+				matched = append(matched, member)
+			} else if ok {
+				otherEpisode = true
+			}
+		}
+		if len(matched) == 0 && (otherEpisode || len(members) > 1) {
+			return archiveMember{}, fmt.Errorf("%w: the subtitle archive has no subtitle for S%02dE%02d", ErrInvalid, video.Season, video.Episode)
+		}
+		if len(matched) > 0 {
+			members = matched
+		}
+	}
+	name := path.Base(filepath.ToSlash(video.Path))
+	stem := strings.TrimSuffix(name, path.Ext(name))
+	release := videoRelease{Details: quality.Parse(stem)}
+	var best archiveMember
+	bestScore := -1
+	for _, member := range members {
+		title, track := subtitleParts(name, member.name)
+		if track.Forced && !request.Forced {
+			continue
+		}
+		if track.Language == "sdh" && request.Language != "sdh" {
+			track.Language, track.HI = "", true
+		}
+		tagged := track.Language != "" && request.Language != ""
+		if tagged && !languageMatches(track.Language, request.Language) && !languageMatches(request.Language, track.Language) {
+			// Release tokens like AAC, DTS, DV and even title words can also be ISO language codes.
+			if len(track.Language) != 3 && track.Language != "dv" {
+				continue
+			}
+			tagged = false
+		}
+		score, _ := scoreRelease(release, Result{Release: title, Format: string(track.Format)}, 25)
+		if strings.EqualFold(title, stem) {
+			score += 100
+		}
+		if tagged {
+			score += 200
+			if track.Language == request.Language {
+				score += 4
+			}
+		}
+		if track.Forced == request.Forced && track.HI == request.HI {
+			score += 400
+		}
+		if score > bestScore {
+			best, bestScore = member, score
+		}
+	}
+	if bestScore < 0 {
+		return archiveMember{}, fmt.Errorf("%w: the subtitle archive has no matching language or variant", ErrInvalid)
+	}
+	return best, nil
+}

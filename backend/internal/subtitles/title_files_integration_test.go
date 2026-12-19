@@ -24,7 +24,7 @@ func TestSubtitleUploadAndDeleteKeepTheVideoAndRecycle(t *testing.T) {
 	for name, body := range map[string]string{
 		"wrong extension": uploadBody("notes.txt", "bg", []byte(sampleSRT)),
 		"not subtitles":   uploadBody("film.srt", "bg", []byte("hello there")),
-		"not UTF-8":       uploadBody("film.srt", "bg", []byte("1\n00:00:01,000 --> 00:00:02,000\n\xff\xfe\n")),
+		"undecodable":     uploadBody("film.srt", "bg", []byte("1\n00:00:01,000 --> 00:00:02,000\n\x98\n")),
 		"format mismatch": uploadBody("film.vtt", "bg", []byte(sampleSRT)),
 		"no language":     uploadBody("film.srt", "", []byte(sampleSRT)),
 	} {
@@ -44,7 +44,7 @@ func TestSubtitleUploadAndDeleteKeepTheVideoAndRecycle(t *testing.T) {
 	if sidecar.Path != rel || sidecar.Language != "bg" || !sidecar.Forced || sidecar.Source != "upload" {
 		t.Fatalf("uploaded sidecar = %+v", sidecar)
 	}
-	if data, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(rel))); err != nil || string(data) != sampleSRT {
+	if data, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(rel))); err != nil || string(data) != strings.ReplaceAll(sampleSRT, "\r\n", "\n") {
 		t.Fatalf("uploaded file = %q, %v", data, err)
 	}
 
@@ -61,7 +61,7 @@ func TestSubtitleUploadAndDeleteKeepTheVideoAndRecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(fixture.root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
 		t.Fatalf("deleted subtitle is still in place: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(fixture.root, recycleDir, filepath.FromSlash(rel))); err != nil || string(data) != sampleSRT {
+	if data, err := os.ReadFile(filepath.Join(fixture.root, recycleDir, filepath.FromSlash(rel))); err != nil || string(data) != strings.ReplaceAll(sampleSRT, "\r\n", "\n") {
 		t.Fatalf("recycled subtitle = %q, %v", data, err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(fixture.video.Path))); string(data) != string(videoBytes) {
@@ -161,5 +161,41 @@ func TestTitleJobsSurviveABusyQueue(t *testing.T) {
 	detail, err := fixture.service.Detail(ctx, KindMovie, "movie-1", 10)
 	if err != nil || len(detail.Jobs) != 1 || detail.Jobs[0].ID != job.ID {
 		t.Fatalf("movie jobs = %+v, %v", detail.Jobs, err)
+	}
+}
+
+func TestLegacyReferencePreviewKeepsOriginalBytes(t *testing.T) {
+	f, handler := apiFixture(t)
+	ctx := t.Context()
+	stem := strings.TrimSuffix(f.video.Path, ".mkv")
+	input, reference := stem+".pl.srt", stem+".bg.srt"
+	raw := strings.Replace(sampleSRT, "Hello", "\xc7\xe4\xf0\xe0\xe2\xe5\xe9", 1)
+	for file, data := range map[string]string{input: strings.Replace(sampleSRT, "Hello", "Za\xbf\xf3\xb3\xe6", 1), reference: raw} {
+		if err := os.WriteFile(filepath.Join(f.root, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	url := "/api/v1/subtitles/movie/movie-1/file?path=" + urlQueryEscape(reference)
+	if status, data := apiRequest(t, handler, http.MethodGet, url, ""); status != 200 || string(data) != raw {
+		t.Errorf("download changed the file: %d %q", status, data)
+	}
+	if status, data := apiRequest(t, handler, http.MethodGet, url+"&preview=1", ""); status != 200 || !strings.Contains(string(data), "Здравей") {
+		t.Errorf("preview: %d %q", status, data)
+	}
+	cfg, err := f.service.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Sync.HelperPath, _ = writeFakeHelper(t, `grep -q 'Здравей' "$1" && grep -q 'Zażółć' "$3" && cp "$3" "$5"`)
+	if _, err := f.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	job, err := f.service.Sync(ctx, KindMovie, f.video.ID, SyncRequest{Mode: "reference", Path: input, ReferencePath: reference, Preview: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.execute(ctx, job)
+	if done, err := f.service.Job(ctx, job.ID); err != nil || done.Status != "done" || !strings.Contains(done.Detail, filepath.Base(reference)) || string(mustRead(t, filepath.Join(f.root, reference))) != raw {
+		t.Fatalf("reference sync: %+v, %v", done, err)
 	}
 }

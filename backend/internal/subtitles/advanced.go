@@ -13,16 +13,19 @@ import (
 
 const advancedTimingPrefix = "Advanced timing · "
 
-func timingDocument(ctx context.Context, root, filename string) (*Document, error) {
+func timingDocument(ctx context.Context, root, videoPath, filename string) (*Document, error) {
 	var data []byte
 	var err error
 	if root == "" {
-		data, err = readBoundedFile(ctx, filename)
+		if data, err = readBoundedFile(ctx, filename); err == nil {
+			_, track := subtitleParts(videoPath, filename)
+			data, err = DecodeSubtitle(data, track.Language)
+		}
 	} else {
 		var rel string
 		rel, err = ResolveRelativePath(root, filename)
 		if err == nil {
-			data, err = ReadSubtitle(root, rel)
+			data, err = ReadSubtitle(root, rel, videoPath)
 		}
 	}
 	if err != nil {
@@ -100,11 +103,11 @@ func normalizeTiming(source, cues []Cue, scale, limit float64, precision time.Du
 func runAdvancedSync(parent context.Context, opts SyncOptions) (SyncResult, []byte, error) {
 	ctx, cancel := context.WithTimeout(parent, opts.timeout())
 	defer cancel()
-	doc, err := timingDocument(ctx, opts.RootPath, opts.Input)
+	doc, err := timingDocument(ctx, opts.RootPath, opts.VideoPath, opts.Input)
 	if err != nil {
 		return SyncResult{}, nil, err
 	}
-	ref, err := timingDocument(ctx, opts.RootPath, opts.Reference)
+	ref, err := timingDocument(ctx, opts.RootPath, opts.VideoPath, opts.Reference)
 	if err != nil {
 		return SyncResult{}, nil, err
 	}
