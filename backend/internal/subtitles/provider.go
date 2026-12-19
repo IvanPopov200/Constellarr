@@ -2,14 +2,17 @@ package subtitles
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +23,7 @@ import (
 
 const (
 	providerTypeOpenSubtitles = "opensubtitles"
+	openSubtitlesEndpoint     = "https://api.opensubtitles.com/api/v1"
 	userAgent                 = "Constellarr/1.0"
 	providerClientTimeout     = 60 * time.Second
 	maxProviderRedirects      = 5
@@ -54,19 +58,190 @@ type Downloaded struct {
 type provider interface {
 	ID() string
 	Name() string
-	Configured() bool
 	Search(ctx context.Context, query SearchQuery) ([]Result, error)
 	Download(ctx context.Context, fileID string) (Downloaded, error)
 	Test(ctx context.Context) (string, error)
 }
 
-func newProvider(cfg Provider, client *http.Client) (provider, error) {
-	switch strings.ToLower(strings.TrimSpace(cfg.Type)) {
-	case providerTypeOpenSubtitles, "":
-		return newOpenSubtitles(cfg, client)
-	default:
-		return nil, fmt.Errorf("%w: unsupported provider type %q", ErrInvalid, cfg.Type)
+// ProviderField is one setting a provider type declares.
+type ProviderField struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Secret   bool   `json:"secret"`
+	Required bool   `json:"required"`
+	// Default fills a blank value when the provider is saved.
+	Default string `json:"default,omitempty"`
+	// Only settings that cannot change the destination may vary when reusing credentials.
+	allowSecretReuse bool
+}
+
+// ProviderType declares one kind of subtitle provider, what it covers, and its settings.
+type ProviderType struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Movies      bool            `json:"movies"`
+	TV          bool            `json:"tv"`
+	Fields      []ProviderField `json:"fields"`
+	// open builds a client from normalized settings without network I/O, rejecting settings it cannot use.
+	open func(cfg Provider, client *http.Client) (provider, error)
+}
+
+// providerTypes is the registry, in the order Settings lists them.
+var providerTypes = []ProviderType{{
+	ID:          providerTypeOpenSubtitles,
+	Name:        "OpenSubtitles",
+	Description: "OpenSubtitles.com needs a free API key; signing in raises the daily download limit.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "username", Label: "Username", allowSecretReuse: true},
+		{Key: "password", Label: "Password", Secret: true},
+		{Key: "endpoint", Label: "API endpoint", Default: openSubtitlesEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newOpenSubtitles(cfg, client) },
+}}
+
+func providerType(id string) (ProviderType, bool) {
+	for _, kind := range providerTypes {
+		if kind.ID == id {
+			return kind, true
+		}
 	}
+	return ProviderType{}, false
+}
+
+// missing names the first required setting without a value.
+func (t ProviderType) missing(settings map[string]string) string {
+	for _, field := range t.Fields {
+		if field.Required && strings.TrimSpace(settings[field.Key]) == "" {
+			return field.Label
+		}
+	}
+	return ""
+}
+
+func (t ProviderType) covers(kind string) bool {
+	return kind == "" || (kind == KindMovie && t.Movies) || (kind == KindEpisode && t.TV)
+}
+
+// normalize trims, bounds, and defaults declared settings, dropping blanks and rejecting undeclared keys.
+func (t ProviderType) normalize(settings map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, field := range t.Fields {
+		value, limit := settings[field.Key], 512
+		if !field.Secret {
+			value, limit = strings.TrimSpace(value), maxPathBytes
+		}
+		if value == "" {
+			value = field.Default
+		}
+		if len(value) > limit {
+			return nil, fmt.Errorf("%w: %s %s is too long", ErrInvalid, t.Name, strings.ToLower(field.Label))
+		}
+		if value != "" {
+			out[field.Key] = value
+		}
+	}
+	for key := range settings {
+		if !slices.ContainsFunc(t.Fields, func(field ProviderField) bool { return field.Key == key }) {
+			return nil, fmt.Errorf("%w: %s has no setting %q", ErrInvalid, t.Name, truncate(key, 64))
+		}
+	}
+	return out, nil
+}
+
+// view replaces secret settings with the names of those that are stored.
+func (t ProviderType) view(item Provider) Provider {
+	settings := map[string]string{}
+	item.SecretsSet = nil
+	for _, field := range t.Fields {
+		value := item.Settings[field.Key]
+		if value == "" {
+			continue
+		}
+		if field.Secret {
+			item.SecretsSet = append(item.SecretsSet, field.Key)
+		} else {
+			settings[field.Key] = value
+		}
+	}
+	item.Settings = settings
+	return item
+}
+
+// withSecrets fills blank secret settings from the stored provider; callers decide whether stored may be reused.
+func (t ProviderType) withSecrets(item, stored Provider) Provider {
+	settings := maps.Clone(item.Settings)
+	if settings == nil {
+		settings = map[string]string{}
+	}
+	for _, field := range t.Fields {
+		if field.Secret && settings[field.Key] == "" && stored.Settings[field.Key] != "" {
+			settings[field.Key] = stored.Settings[field.Key]
+		}
+	}
+	item.Settings = settings
+	return item
+}
+
+func (p Provider) sameSettings(other Provider) bool {
+	return p.Type == other.Type && maps.Equal(p.Settings, other.Settings)
+}
+
+// sameConnection compares the type and all settings that may affect the destination.
+func (t ProviderType) sameConnection(a, b Provider) bool {
+	if a.Type != b.Type {
+		return false
+	}
+	for _, field := range t.Fields {
+		if !field.Secret && !field.allowSecretReuse && a.Settings[field.Key] != cmp.Or(b.Settings[field.Key], field.Default) {
+			return false
+		}
+	}
+	return true
+}
+
+// UnmarshalJSON folds the top-level OpenSubtitles fields of older rows and clients into Settings.
+func (p *Provider) UnmarshalJSON(raw []byte) error {
+	type plain Provider
+	var legacy struct {
+		plain
+		Endpoint    string `json:"endpoint"`
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		APIKey      string `json:"apiKey"`
+		APIKeySet   bool   `json:"apiKeySet"`
+		PasswordSet bool   `json:"passwordSet"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&legacy); err != nil {
+		return err
+	}
+	*p = Provider(legacy.plain)
+	for key, value := range map[string]string{"endpoint": legacy.Endpoint, "username": legacy.Username, "password": legacy.Password, "apiKey": legacy.APIKey} {
+		if value == "" || p.Settings[key] != "" {
+			continue
+		}
+		if p.Settings == nil {
+			p.Settings = map[string]string{}
+		}
+		p.Settings[key] = value
+	}
+	if p.Type == "" {
+		p.Type = providerTypeOpenSubtitles
+	}
+	return nil
+}
+
+func newProvider(cfg Provider, client *http.Client) (provider, error) {
+	kind, ok := providerType(cfg.Type)
+	if !ok {
+		return nil, fmt.Errorf("%w: unsupported provider type %q", ErrInvalid, truncate(cfg.Type, 64))
+	}
+	return kind.open(cfg, client)
 }
 
 type openSubtitles struct {
@@ -84,9 +259,9 @@ type openSubtitles struct {
 }
 
 func newOpenSubtitles(cfg Provider, client *http.Client) (*openSubtitles, error) {
-	endpoint := strings.TrimSpace(cfg.Endpoint)
+	endpoint := strings.TrimSpace(cfg.Settings["endpoint"])
 	if endpoint == "" {
-		endpoint = "https://api.opensubtitles.com/api/v1"
+		endpoint = openSubtitlesEndpoint
 	}
 	parsed, err := url.Parse(endpoint)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
@@ -108,9 +283,9 @@ func newOpenSubtitles(cfg Provider, client *http.Client) (*openSubtitles, error)
 		id:       cfg.ID,
 		name:     cfg.Name,
 		endpoint: strings.TrimRight(endpoint, "/"),
-		username: strings.TrimSpace(cfg.Username),
-		password: cfg.Password,
-		apiKey:   strings.TrimSpace(cfg.APIKey),
+		username: strings.TrimSpace(cfg.Settings["username"]),
+		password: cfg.Settings["password"],
+		apiKey:   strings.TrimSpace(cfg.Settings["apiKey"]),
 		client:   &guarded,
 	}, nil
 }
@@ -141,14 +316,10 @@ func sameOrigin(a, b *url.URL) bool {
 	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }
 
-func (p *openSubtitles) ID() string       { return p.id }
-func (p *openSubtitles) Name() string     { return p.name }
-func (p *openSubtitles) Configured() bool { return p.apiKey != "" }
+func (p *openSubtitles) ID() string   { return p.id }
+func (p *openSubtitles) Name() string { return p.name }
 
 func (p *openSubtitles) Search(ctx context.Context, query SearchQuery) ([]Result, error) {
-	if !p.Configured() {
-		return nil, fmt.Errorf("%w: add an OpenSubtitles API key", ErrNotConfigured)
-	}
 	params := url.Values{}
 	params.Set("languages", strings.Join(query.Languages, ","))
 	params.Set("per_page", strconv.Itoa(boundedResults(query.Limit)))
@@ -217,9 +388,6 @@ func (p *openSubtitles) Search(ctx context.Context, query SearchQuery) ([]Result
 }
 
 func (p *openSubtitles) Download(ctx context.Context, fileID string) (Downloaded, error) {
-	if !p.Configured() {
-		return Downloaded{}, fmt.Errorf("%w: add an OpenSubtitles API key", ErrNotConfigured)
-	}
 	if _, err := strconv.Atoi(fileID); err != nil {
 		return Downloaded{}, fmt.Errorf("%w: an OpenSubtitles file ID is required", ErrInvalid)
 	}
@@ -269,9 +437,6 @@ func (p *openSubtitles) Download(ctx context.Context, fileID string) (Downloaded
 }
 
 func (p *openSubtitles) Test(ctx context.Context) (string, error) {
-	if !p.Configured() {
-		return "", fmt.Errorf("%w: add an OpenSubtitles API key", ErrNotConfigured)
-	}
 	if p.username != "" {
 		if err := p.login(ctx, false); err != nil {
 			return "", err

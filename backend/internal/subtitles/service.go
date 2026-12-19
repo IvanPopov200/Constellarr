@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -266,7 +266,7 @@ func (s *Service) autoSearchReady(ctx context.Context, cfg Config) bool {
 	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return false
 	}
-	return len(s.configuredProviders(cfg)) > 0
+	return len(s.configuredProviders(cfg, "")) > 0
 }
 
 // Scan reconciles stored sidecars and wanted rows with the files on disk.
@@ -960,10 +960,17 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	saved, err := s.store.SaveConfig(ctx, next)
+	saved, previous, err := s.store.SaveConfig(ctx, next)
 	if err != nil {
 		return Config{}, err
 	}
+	s.providerMu.Lock()
+	maps.DeleteFunc(s.providerStat, func(id string, _ ProviderStatus) bool {
+		before, _ := findProvider(previous, id)
+		after, ok := findProvider(saved, id)
+		return !ok || !after.sameSettings(before)
+	})
+	s.providerMu.Unlock()
 	return configView(saved), nil
 }
 
@@ -981,7 +988,7 @@ func defaultConfig() Config {
 		DefaultProfileID:       "default",
 		Providers: []Provider{{
 			ID: "opensubtitles", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles,
-			Endpoint: "https://api.opensubtitles.com/api/v1", Enabled: true,
+			Settings: map[string]string{"endpoint": openSubtitlesEndpoint}, Enabled: true,
 		}},
 		Sync: SyncConfig{
 			TimeoutSeconds:         defaultSyncTimeout,
@@ -1004,12 +1011,13 @@ func defaultConfig() Config {
 }
 
 func configView(cfg Config) Config {
-	cfg.Providers = append([]Provider(nil), cfg.Providers...)
-	for i := range cfg.Providers {
-		cfg.Providers[i].PasswordSet = cfg.Providers[i].Password != ""
-		cfg.Providers[i].APIKeySet = cfg.Providers[i].APIKey != ""
-		cfg.Providers[i].Password = ""
-		cfg.Providers[i].APIKey = ""
+	cfg.Providers = slices.Clone(cfg.Providers)
+	for i, item := range cfg.Providers {
+		if kind, ok := providerType(item.Type); ok {
+			cfg.Providers[i] = kind.view(item)
+		} else {
+			cfg.Providers[i].Settings, cfg.Providers[i].SecretsSet = map[string]string{}, nil
+		}
 	}
 	return cfg
 }
@@ -1025,7 +1033,7 @@ func normalizeConfig(input Config) (Config, error) {
 	if cfg.DefaultProfileID == movies.NoSubtitles || (cfg.DefaultProfileID != "" && !profileIDPattern.MatchString(cfg.DefaultProfileID)) {
 		return Config{}, fmt.Errorf("%w: default profile id is invalid", ErrInvalid)
 	}
-	if len(cfg.Providers) == 0 {
+	if cfg.Providers == nil {
 		cfg.Providers = defaultConfig().Providers
 	}
 	if len(cfg.Providers) > maxProviders {
@@ -1034,37 +1042,14 @@ func normalizeConfig(input Config) (Config, error) {
 	seen := map[string]bool{}
 	normalized := make([]Provider, 0, len(cfg.Providers))
 	for _, item := range cfg.Providers {
-		item.ID = strings.TrimSpace(item.ID)
-		if item.ID == "" {
-			item.ID = providerTypeOpenSubtitles + "-" + strings.ToLower(rand.Text()[:6])
+		item, err := normalizeProvider(item)
+		if err != nil {
+			return Config{}, err
 		}
-		if !profileIDPattern.MatchString(item.ID) || seen[item.ID] {
-			return Config{}, fmt.Errorf("%w: provider id %q is invalid", ErrInvalid, item.ID)
+		if seen[item.ID] {
+			return Config{}, fmt.Errorf("%w: provider id %q is used twice", ErrInvalid, item.ID)
 		}
 		seen[item.ID] = true
-		item.Name = truncate(item.Name, 64)
-		if item.Name == "" {
-			item.Name = "OpenSubtitles"
-		}
-		item.Type = strings.ToLower(strings.TrimSpace(item.Type))
-		if item.Type == "" {
-			item.Type = providerTypeOpenSubtitles
-		}
-		if item.Type != providerTypeOpenSubtitles {
-			return Config{}, fmt.Errorf("%w: unsupported provider type %q", ErrInvalid, item.Type)
-		}
-		item.Endpoint = strings.TrimRight(strings.TrimSpace(item.Endpoint), "/")
-		if item.Endpoint == "" {
-			item.Endpoint = "https://api.opensubtitles.com/api/v1"
-		}
-		parsed, err := url.Parse(item.Endpoint)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || len(item.Endpoint) > maxPathBytes {
-			return Config{}, fmt.Errorf("%w: provider endpoint must be an http(s) URL", ErrInvalid)
-		}
-		item.Username = truncate(item.Username, 128)
-		if len(item.Password) > 512 || len(item.APIKey) > 512 {
-			return Config{}, fmt.Errorf("%w: provider credentials are too long", ErrInvalid)
-		}
 		normalized = append(normalized, item)
 	}
 	cfg.Providers = normalized
@@ -1091,6 +1076,35 @@ func normalizeConfig(input Config) (Config, error) {
 	cfg.AI.MaxCharacters = clamp(cfg.AI.MaxCharacters, 500, maxChunkChars, defaultChunkChars)
 	cfg.AI.Temperature = clampFloat(cfg.AI.Temperature, 0, 2, 0.2)
 	return cfg, nil
+}
+
+// normalizeProvider validates one provider against its type's declaration; blank secrets stay blank for the caller to resolve.
+func normalizeProvider(item Provider) (Provider, error) {
+	item.Type = strings.ToLower(strings.TrimSpace(item.Type))
+	kind, ok := providerType(item.Type)
+	if !ok {
+		return Provider{}, fmt.Errorf("%w: unsupported provider type %q", ErrInvalid, truncate(item.Type, 64))
+	}
+	item.ID = strings.TrimSpace(item.ID)
+	if item.ID == "" {
+		item.ID = kind.ID + "-" + strings.ToLower(rand.Text()[:6])
+	}
+	if !profileIDPattern.MatchString(item.ID) {
+		return Provider{}, fmt.Errorf("%w: provider id %q is invalid", ErrInvalid, truncate(item.ID, 64))
+	}
+	item.Name = truncate(item.Name, 64)
+	if item.Name == "" {
+		item.Name = kind.Name
+	}
+	settings, err := kind.normalize(item.Settings)
+	if err != nil {
+		return Provider{}, err
+	}
+	item.Settings, item.SecretsSet = settings, nil
+	if _, err := kind.open(item, nil); err != nil {
+		return Provider{}, err
+	}
+	return item, nil
 }
 
 func clamp(value, low, high, fallback int) int {
@@ -1183,6 +1197,11 @@ func (s *Service) DeleteProfile(ctx context.Context, id string) error {
 	return s.store.DeleteProfile(ctx, id)
 }
 
+// ProviderTypes lists the registered provider types in display order.
+func (s *Service) ProviderTypes() []ProviderType {
+	return providerTypes
+}
+
 // Providers reports provider health and quota without exposing credentials.
 func (s *Service) Providers(ctx context.Context) ([]ProviderStatus, error) {
 	cfg, err := s.store.Config(ctx)
@@ -1191,13 +1210,15 @@ func (s *Service) Providers(ctx context.Context) ([]ProviderStatus, error) {
 	}
 	statuses := make([]ProviderStatus, 0, len(cfg.Providers))
 	for _, item := range cfg.Providers {
+		kind, ok := providerType(item.Type)
 		status := ProviderStatus{
 			ProviderID: item.ID, Name: item.Name, Type: item.Type,
-			Configured: item.APIKey != "", Enabled: item.Enabled,
+			Configured: ok && kind.missing(item.Settings) == "", Enabled: item.Enabled,
 		}
 		s.providerMu.Lock()
 		if known, ok := s.providerStat[item.ID]; ok {
 			status.LastError = known.LastError
+			status.RateLimited = known.RateLimited
 			status.QuotaRemaining = known.QuotaRemaining
 			status.QuotaReset = known.QuotaReset
 		}
@@ -1213,31 +1234,57 @@ func (s *Service) TestProviders(ctx context.Context) ([]ProviderTest, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := s.providerClient()
 	results := []ProviderTest{}
 	for _, item := range cfg.Providers {
 		if !item.Enabled {
 			continue
 		}
-		test := ProviderTest{ProviderID: item.ID, Name: item.Name}
-		provider, err := newProvider(item, client)
-		if err != nil {
-			test.Error = err.Error()
-			results = append(results, test)
-			continue
-		}
-		testCtx, cancel := context.WithTimeout(ctx, time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs))*time.Second)
-		message, err := provider.Test(testCtx)
-		cancel()
-		if err != nil {
-			test.Error = publicError(err)
-			s.noteProviderError(item.ID, test.Error, 0, "")
-		} else {
-			test.OK, test.Message = true, truncate(message, 200)
-		}
-		results = append(results, test)
+		results = append(results, s.testProvider(ctx, cfg, item))
 	}
 	return results, nil
+}
+
+// TestProvider checks one unsaved provider without sending saved credentials to a different destination.
+func (s *Service) TestProvider(ctx context.Context, draft Provider) (ProviderTest, error) {
+	cfg, err := s.store.Config(ctx)
+	if err != nil {
+		return ProviderTest{}, err
+	}
+	item, err := normalizeProvider(draft)
+	if err != nil {
+		return ProviderTest{}, err
+	}
+	return s.testProvider(ctx, cfg, item), nil
+}
+
+func (s *Service) testProvider(ctx context.Context, cfg Config, item Provider) ProviderTest {
+	stored, ok := findProvider(cfg, item.ID)
+	if kind, known := providerType(item.Type); ok && known && kind.sameConnection(item, stored) {
+		item = kind.withSecrets(item, stored)
+	}
+	message, err := s.probeProvider(ctx, cfg, item)
+	if ok && item.sameSettings(stored) {
+		if err != nil {
+			s.noteProviderError(item.ID, err)
+		} else {
+			s.clearProviderError(item.ID, 0, "")
+		}
+	}
+	return ProviderTest{ProviderID: item.ID, Name: item.Name, OK: err == nil, Message: truncate(message, 200), Error: publicError(err)}
+}
+
+func (s *Service) probeProvider(ctx context.Context, cfg Config, item Provider) (string, error) {
+	provider, err := newProvider(item, s.providerClient())
+	if err != nil {
+		return "", err
+	}
+	kind, _ := providerType(item.Type)
+	if label := kind.missing(item.Settings); label != "" {
+		return "", fmt.Errorf("%w: add the %s %s", ErrNotConfigured, kind.Name, label)
+	}
+	testCtx, cancel := context.WithTimeout(ctx, time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs))*time.Second)
+	defer cancel()
+	return provider.Test(testCtx)
 }
 
 func (s *Service) providerClient() *http.Client {
@@ -1245,36 +1292,28 @@ func (s *Service) providerClient() *http.Client {
 	return &http.Client{}
 }
 
-// configuredProviders builds the enabled, credentialled provider clients.
-func (s *Service) configuredProviders(cfg Config) []provider {
+// configuredProviders builds the enabled, credentialled provider clients covering a video kind, in saved order; an empty kind takes all.
+func (s *Service) configuredProviders(cfg Config, videoKind string) []provider {
 	client := s.providerClient()
 	out := []provider{}
 	for _, item := range cfg.Providers {
-		if !item.Enabled {
+		kind, ok := providerType(item.Type)
+		if !item.Enabled || !ok || !kind.covers(videoKind) || kind.missing(item.Settings) != "" {
 			continue
 		}
-		provider, err := newProvider(item, client)
-		if err != nil {
-			continue
+		if provider, err := kind.open(item, client); err == nil {
+			out = append(out, provider)
 		}
-		if !provider.Configured() {
-			continue
-		}
-		out = append(out, provider)
 	}
 	return out
 }
 
-func (s *Service) noteProviderError(id, message string, remaining int, reset string) {
+func (s *Service) noteProviderError(id string, err error) {
 	s.providerMu.Lock()
 	defer s.providerMu.Unlock()
 	status := s.providerStat[id]
-	status.LastError = truncate(message, maxTextRunes)
-	if remaining > 0 || reset != "" {
-		value := remaining
-		status.QuotaRemaining = &value
-		status.QuotaReset = reset
-	}
+	status.LastError = truncate(publicError(err), maxTextRunes)
+	status.RateLimited = errors.Is(err, ErrRateLimited)
 	s.providerStat[id] = status
 }
 
@@ -1282,7 +1321,7 @@ func (s *Service) clearProviderError(id string, remaining int, reset string) {
 	s.providerMu.Lock()
 	defer s.providerMu.Unlock()
 	status := s.providerStat[id]
-	status.LastError = ""
+	status.LastError, status.RateLimited = "", false
 	if remaining > 0 || reset != "" {
 		value := remaining
 		status.QuotaRemaining = &value

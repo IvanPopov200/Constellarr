@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -829,7 +830,7 @@ func TestMigrationWizardImportsCatalogAndSettings(t *testing.T) {
 	if subtitleCfg.DefaultProfileID != migrated.ID {
 		t.Fatalf("the Bazarr default profile must be applied: %+v", subtitleCfg.DefaultProfileID)
 	}
-	if len(subtitleCfg.Providers) == 0 || subtitleCfg.Providers[0].Username != subtitleUser || !subtitleCfg.Providers[0].PasswordSet {
+	if len(subtitleCfg.Providers) == 0 || subtitleCfg.Providers[0].Settings["username"] != subtitleUser || !slices.Contains(subtitleCfg.Providers[0].SecretsSet, "password") {
 		t.Fatalf("subtitle provider account: %+v", subtitleCfg.Providers)
 	}
 	if item := itemFor(t, env, view.ID, itemSubtitleProvider, "subssabbz"); item.Status != itemSkipped {
@@ -1292,7 +1293,7 @@ func TestMigrationResumesAfterRestartAndProviderSecrets(t *testing.T) {
 	if len(settings.Indexers) != 2 || settings.Indexers[1].APIKey != radarrKey || len(settings.Usenet.Servers) != 3 || settings.Usenet.Servers[1].Password != sabPassword {
 		t.Fatalf("rediscovered settings were not applied: %+v", settings)
 	}
-	if cfg, err := env.subtitles.Config(context.Background()); err != nil || len(cfg.Providers) == 0 || cfg.Providers[0].Username != subtitleUser {
+	if cfg, err := env.subtitles.Config(context.Background()); err != nil || len(cfg.Providers) == 0 || cfg.Providers[0].Settings["username"] != subtitleUser {
 		t.Fatalf("rediscovered subtitle provider: %v %+v", err, cfg.Providers)
 	}
 }

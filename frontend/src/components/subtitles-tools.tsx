@@ -165,7 +165,7 @@ export function FindPanel({ ctx, active, providerReady, onOpenSettings }: { ctx:
           action={
             onOpenSettings && (
               <Button size="sm" variant="outline" onClick={onOpenSettings}>
-                Open settings
+                Open Connections
               </Button>
             )
           }
@@ -492,7 +492,7 @@ export function TranslatePanel({
           </Button>
         }
       >
-        Translation needs an AI provider. Set one up in Connections, then allow translation in subtitle settings.
+        Translation needs an AI provider. Set one up in Settings › Connections, then allow subtitle translation there.
       </Callout>
     )
   }
@@ -503,12 +503,12 @@ export function TranslatePanel({
         action={
           onOpenSettings && (
             <Button size="sm" variant="outline" onClick={onOpenSettings}>
-              Open settings
+              Open Connections
             </Button>
           )
         }
       >
-        Translation is turned off. Allow it in subtitle settings.
+        Translation is turned off. Allow it in Settings › Connections.
       </Callout>
     )
   }

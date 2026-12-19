@@ -191,7 +191,7 @@ export function SubtitleLanguages({ className }: { className?: string }) {
     if (!config.data) return
     setSaving(true)
     try {
-      const saved = await subtitlesApi.saveConfig({ ...config.data, ...update })
+      const saved = await subtitlesApi.updateConfig((fresh) => ({ ...fresh, ...update }))
       config.update(() => saved)
       toast(message, { tone: 'success' })
     } catch (cause) {

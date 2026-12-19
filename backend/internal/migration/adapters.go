@@ -938,7 +938,7 @@ func (s *Service) discoverBazarr(ctx context.Context, connection Connection) (sn
 		subPass = ""
 	}
 	if userMasked || passMasked {
-		out.Warnings = append(out.Warnings, "Bazarr hid OpenSubtitles.com credentials in its API; enter them in Settings → Subtitles after importing.")
+		out.Warnings = append(out.Warnings, "Bazarr hid OpenSubtitles.com credentials in its API; enter them in Settings › Connections after importing.")
 	}
 	if subUser != "" || subPass != "" || userMasked || passMasked {
 		secrets.subtitle = &subtitleProviderSecret{Username: subUser, UsernameMasked: userMasked, Password: subPass, PasswordMasked: passMasked}

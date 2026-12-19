@@ -4,10 +4,11 @@ import { TorrentSourceSettings } from '@/components/torrent-source-settings'
 import { torrentsApi } from '@/lib/torrents-api'
 import { usePoll } from '@/lib/use-downloads'
 import { Loaded, ServiceError, ServiceStatus, SettingsForm } from '@/components/settings-document'
-import { aiSpec, movieSpec, musicSpec, sourcesSpec, useResource, useSettingsDocument } from '@/components/settings-resources'
+import { aiSpec, movieSpec, musicSpec, sourcesSpec, subtitleSpec, useResource, useSettingsDocument } from '@/components/settings-resources'
 import { SecretField } from '@/components/settings-shared'
-import { IndexerList, ServerList } from '@/components/settings-sources'
+import { IndexerList, ServerList, SubtitleProviderList } from '@/components/settings-sources'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/checkbox'
 import { Disclosure } from '@/components/ui/disclosure'
 import { Callout } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
@@ -41,7 +42,9 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
   const movie = useResource(movieSpec)
   const music = useResource(musicSpec)
   const ai = useResource(aiSpec)
-  const doc = useSettingsDocument([sources, movie, music, ai])
+  const subtitles = useResource(subtitleSpec)
+  const doc = useSettingsDocument([sources, movie, music, ai, subtitles])
+  const aiReady = Boolean(ai.saved?.model)
 
   return (
     <SettingsForm doc={doc} canWrite={canWrite}>
@@ -54,6 +57,12 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
       <SettingsSection title="Usenet servers" description="Primary servers share downloads. A missing article is tried on every server, top to bottom.">
         <Loaded resource={sources} rows={1}>
           {draft => <ServerList items={draft.servers} canWrite={canWrite} onChange={servers => sources.set({ servers })} />}
+        </Loaded>
+      </SettingsSection>
+
+      <SettingsSection title="Subtitle providers" description="Searched top to bottom for the subtitle languages each title wants.">
+        <Loaded resource={subtitles} rows={1}>
+          {(draft, saved) => <SubtitleProviderList items={draft.providers} types={saved.types} canWrite={canWrite} onChange={providers => subtitles.set({ providers })} />}
         </Loaded>
       </SettingsSection>
 
@@ -205,7 +214,19 @@ function ConnectionsForm({ canWrite }: { canWrite: boolean }) {
         </Loaded>
       </SettingsSection>
 
-      <AIProviderSection doc={doc} ai={ai} />
+      <AIProviderSection doc={doc} ai={ai}>
+        <Loaded resource={subtitles} rows={1}>
+          {draft => (
+            <Switch
+              label="Allow subtitle translation"
+              description={aiReady ? 'Translations always wait for review before they are saved.' : 'Set up and save an AI provider first.'}
+              checked={draft.translation}
+              disabled={!aiReady && !draft.translation}
+              onChange={translation => subtitles.set({ translation })}
+            />
+          )}
+        </Loaded>
+      </AIProviderSection>
 
       <p className="border-t border-border pt-5 pb-2 text-xs text-muted-foreground">Keys and passwords stay on your server and are never sent back to the browser.</p>
     </SettingsForm>

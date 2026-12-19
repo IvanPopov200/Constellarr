@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Loaded, ServiceError, ServiceStatus } from '@/components/settings-document'
 import type { AIDraft, Resource, SettingsDocument } from '@/components/settings-resources'
 import { SecretField } from '@/components/settings-shared'
@@ -12,7 +13,7 @@ const aiFields: (keyof AIDraft)[] = ['baseURL', 'model', 'apiKey', 'maxTokens', 
 const testAI = async () => ({ ai: await discoveryApi.testAI() })
 
 // The AI provider block of Settings › Connections. A test also lists the provider's models as suggestions.
-export function AIProviderSection({ doc, ai }: { doc: SettingsDocument; ai: Resource<AISettingsView, AIDraft> }) {
+export function AIProviderSection({ doc, ai, children }: { doc: SettingsDocument; ai: Resource<AISettingsView, AIDraft>; children?: ReactNode }) {
   const models = doc.results.ai?.models ?? []
   const testable = Boolean(ai.saved && ai.saved.baseURL && ai.saved.model) || ai.dirty
   return (
@@ -44,6 +45,7 @@ export function AIProviderSection({ doc, ai }: { doc: SettingsDocument; ai: Reso
               />
             </div>
             <ServiceError doc={doc} service="ai" />
+            {children}
             <Disclosure title="Response limits">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Max tokens" htmlFor="ai-max-tokens" hint="Per request, up to 4096." error={doc.fieldError('ai-max-tokens')}>

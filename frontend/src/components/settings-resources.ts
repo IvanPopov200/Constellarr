@@ -6,6 +6,7 @@ import { discoveryApi, type AISettingsView } from '@/lib/discovery-api'
 import { moviesApi, type MovieConfig, type RootFolder } from '@/lib/movies-api'
 import { musicApi, type MusicConfig } from '@/lib/music-api'
 import { namedFolder } from '@/lib/paths'
+import { subtitlesApi, type SubtitleConfig, type SubtitleProvider, type SubtitleProviderStatus, type SubtitleProviderType } from '@/lib/subtitles-api'
 import { tvApi, type TvConfig } from '@/lib/tv-api'
 
 export type ResourceSpec<S, D> = {
@@ -283,4 +284,26 @@ export const aiSpec: ResourceSpec<AISettingsView, AIDraft> = {
       maxTokens: need(draft.maxTokens, 'Enter the AI response token limit.', 'ai-max-tokens'),
       temperature: need(draft.temperature, 'Enter the AI temperature.', 'ai-temperature'),
     }),
+}
+
+export type SubtitleProviderDraft = SubtitleProvider & { key: string; settings: Record<string, string>; status?: SubtitleProviderStatus }
+export type SubtitleConnections = { config: SubtitleConfig; statuses: SubtitleProviderStatus[]; types: SubtitleProviderType[] }
+export type SubtitleDraft = { providers: SubtitleProviderDraft[]; translation: boolean }
+
+export const subtitleProviderInput = ({ id, name, type, enabled, settings }: SubtitleProviderDraft): SubtitleProvider => ({ id, name, type, enabled, settings })
+
+const loadSubtitles = async (config: SubtitleConfig, signal?: AbortSignal): Promise<SubtitleConnections> => {
+  const [statuses, types] = await Promise.all([subtitlesApi.providers(signal), subtitlesApi.providerTypes(signal)])
+  return { config, statuses, types }
+}
+
+// Providers and the translation switch live in the subtitle config; the rest of it belongs to Subtitles › Settings.
+export const subtitleSpec: ResourceSpec<SubtitleConnections, SubtitleDraft> = {
+  load: async signal => loadSubtitles(await subtitlesApi.config(signal), signal),
+  toDraft: ({ config, statuses }) => ({
+    providers: config.providers.map(provider => ({ ...provider, settings: provider.settings ?? {}, key: provider.id, status: statuses.find(status => status.providerId === provider.id) })),
+    translation: config.ai.enabled,
+  }),
+  save: async ({ providers, translation }) =>
+    loadSubtitles(await subtitlesApi.updateConfig(fresh => ({ ...fresh, providers: providers.map(subtitleProviderInput), ai: { ...fresh.ai, enabled: translation } }))),
 }

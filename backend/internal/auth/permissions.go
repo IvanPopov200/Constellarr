@@ -362,6 +362,7 @@ var routeRules = []routeRule{
 		"/api/v1/subtitle-config",
 		"/api/v1/subtitle-profiles",
 		"/api/v1/subtitles/providers",
+		"/api/v1/subtitles/provider-types",
 	}},
 	{permission: PermSettingsWrite, methods: getOnly, patterns: []string{"/api/v1/storage/folders"}},
 	{permission: PermSettingsWrite, methods: writeOnly, patterns: []string{

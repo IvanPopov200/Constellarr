@@ -14,6 +14,7 @@ export type SubtitleAIConfig = Types.SubtitlesAIConfig
 export type SubtitleConfig = Filled<Types.SubtitlesConfig, 'providers'>
 export type SubtitleProviderStatus = Types.SubtitlesProviderStatus
 export type SubtitleProviderTest = Types.SubtitlesProviderTest
+export type SubtitleProviderType = Filled<Types.SubtitlesProviderType, 'fields'>
 export type SubtitleVideo = Types.SubtitlesVideo
 export type SubtitleSidecar = Types.SubtitlesSidecar
 export type SubtitleWanted = Types.SubtitlesWanted
@@ -108,11 +109,15 @@ export const subtitlesApi = {
   },
   providers: async (signal?: AbortSignal) =>
     list(await request<SubtitleProviderStatus[] | null>('/subtitles/providers', { signal })),
-  testProviders: async () =>
-    list(await request<SubtitleProviderTest[] | null>('/subtitles/providers/test', { method: 'POST', body: {} })),
+  providerTypes: async (signal?: AbortSignal) =>
+    list(await request<Types.SubtitlesProviderType[] | null>('/subtitles/provider-types', { signal })).map(type => ({ ...type, fields: list(type.fields) })),
+  // Tests a draft using saved credentials only for the same connection.
+  testProvider: (provider: SubtitleProvider) => request<SubtitleProviderTest>('/subtitles/providers/test', { method: 'POST', body: provider }),
   config: async (signal?: AbortSignal) => normalizeConfig(await request<Types.SubtitlesConfig>('/subtitle-config', { signal })),
   saveConfig: async (config: SubtitleConfig) =>
     normalizeConfig(await request<Types.SubtitlesConfig>('/subtitle-config', { method: 'PUT', body: config })),
+  // Several screens edit parts of one config, so each applies its fields to a freshly loaded copy.
+  updateConfig: async (change: (fresh: SubtitleConfig) => SubtitleConfig) => subtitlesApi.saveConfig(change(await subtitlesApi.config())),
   profiles: async (signal?: AbortSignal) =>
     list(await request<Types.SubtitlesProfile[] | null>('/subtitle-profiles', { signal })).map(normalizeProfile),
   saveProfile: async (profile: SubtitleProfile) =>

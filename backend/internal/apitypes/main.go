@@ -37,7 +37,7 @@ var responses = map[string][]string{
 	"music":          {"Album", "Artist", "AutomaticResult", "CalendarEntry", "Candidate", "Config", "ConnectionTests", "DiscoverResult", "History", "Release", "RenameResult", "SyncResult"},
 	"operations":     {"AlertEventRecord", "Backup", "EventRecord", "RestorePlan", "RestoreResult", "aboutView", "alertRuleView", "alertStateView", "backupConfig", "jobView", "logConfig", "logsView", "statusView", "updatesView", "webhookView"},
 	"quality":        {"Profile"},
-	"subtitles":      {"Config", "HistoryEntry", "Job", "LibraryItem", "Output", "Profile", "ProviderStatus", "ProviderTest", "SearchOutcome", "Sidecar", "Stream", "SyncResult", "TranslateResult", "VideoDetail"},
+	"subtitles":      {"Config", "HistoryEntry", "Job", "LibraryItem", "Output", "Profile", "ProviderStatus", "ProviderTest", "ProviderType", "SearchOutcome", "Sidecar", "Stream", "SyncResult", "TranslateResult", "VideoDetail"},
 	"torrents":       {"Detail", "Health", "Job", "SearchResponse", "Settings", "Source", "SourceTest", "loginField", "privateEntry", "publicCatalog"},
 	"transferpolicy": {"Config", "Snapshot"},
 	"tv":             {"CalendarEntry", "Candidate", "Config", "Episode", "History", "Release", "Series", "Target"},

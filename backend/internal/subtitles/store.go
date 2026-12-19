@@ -77,7 +77,6 @@ func (s *Store) Config(ctx context.Context) (Config, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return Config{}, dbError("decode subtitle config", err)
 	}
-	cfg.Providers = append([]Provider(nil), cfg.Providers...)
 	return applyConfigDefaults(cfg), nil
 }
 
@@ -102,7 +101,8 @@ func applyConfigDefaults(cfg Config) Config {
 	if cfg.DefaultProfileID == "" {
 		cfg.DefaultProfileID = defaults.DefaultProfileID
 	}
-	if len(cfg.Providers) == 0 {
+	// Rows saved before any provider existed get the default; an emptied list stays empty.
+	if cfg.Providers == nil {
 		cfg.Providers = defaults.Providers
 	}
 	fillInt(&cfg.Sync.TimeoutSeconds, defaults.Sync.TimeoutSeconds)
@@ -121,20 +121,26 @@ func applyConfigDefaults(cfg Config) Config {
 	return cfg
 }
 
-// SaveConfig stores configuration while keeping previously saved secrets when the input leaves them blank.
-func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
+// SaveConfig preserves blank secrets for unchanged destinations and returns the saved and previous configurations.
+func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, Config, error) {
 	current, err := s.Config(ctx)
 	if err != nil {
-		return Config{}, err
+		return Config{}, Config{}, err
 	}
-	for i := range cfg.Providers {
-		cfg.Providers[i].PasswordSet, cfg.Providers[i].APIKeySet = false, false
-		if previous, ok := findProvider(current, cfg.Providers[i].ID); ok {
-			if cfg.Providers[i].Password == "" {
-				cfg.Providers[i].Password = previous.Password
-			}
-			if cfg.Providers[i].APIKey == "" {
-				cfg.Providers[i].APIKey = previous.APIKey
+	for i, item := range cfg.Providers {
+		cfg.Providers[i].SecretsSet = nil
+		previous, ok := findProvider(current, item.ID)
+		if !ok || previous.Type != item.Type {
+			continue
+		}
+		kind, _ := providerType(item.Type)
+		if kind.sameConnection(item, previous) {
+			cfg.Providers[i] = kind.withSecrets(item, previous)
+			continue
+		}
+		for _, field := range kind.Fields {
+			if field.Secret && field.Required && previous.Settings[field.Key] != "" && item.Settings[field.Key] == "" {
+				return Config{}, Config{}, fmt.Errorf("%w: re-enter the %s for %s after changing the connection", ErrInvalid, field.Label, item.Name)
 			}
 		}
 	}
@@ -142,14 +148,14 @@ func (s *Store) SaveConfig(ctx context.Context, cfg Config) (Config, error) {
 	cfg.AI.BaseURL, cfg.AI.APIKey, cfg.AI.Model = "", "", ""
 	encoded, err := encode(cfg)
 	if err != nil {
-		return Config{}, err
+		return Config{}, Config{}, err
 	}
 	if _, err := s.pool.Exec(ctx,
 		`INSERT INTO subtitle_config (id, data, updated_at) VALUES (true, ?1, ?2)
 		 ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = ?2`, string(encoded), time.Now().UTC()); err != nil {
-		return Config{}, dbError("save subtitle config", err)
+		return Config{}, Config{}, dbError("save subtitle config", err)
 	}
-	return cfg, nil
+	return cfg, current, nil
 }
 
 func findProvider(cfg Config, id string) (Provider, bool) {

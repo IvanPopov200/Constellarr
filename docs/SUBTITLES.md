@@ -65,8 +65,30 @@ and the subtitle service updates the stored paths.
 
 ## Providers
 
-One adapter is implemented: OpenSubtitles.com REST (`type: "opensubtitles"`), with a
-configurable endpoint, username/password, and API key. Search reuses catalog IMDb
+Providers are set up in Settings › Connections as one ordered list, like Usenet indexers:
+add one from the registered types, edit it in a dialog built from the type's declared
+fields, test a row, reorder, or remove it, and save with the page's save bar. Rows show
+health from `GET /subtitles/providers`: rate limited, failing with the last error, or the
+downloads left today.
+
+Each type in `providerTypes` (`provider.go`) declares an id, display name, one-line
+description, whether it covers movies, TV, or both, and its settings fields (key, label,
+secret, required, optional default). `GET /subtitles/provider-types` lists them. A provider
+stores `settings` as a key/value map; validation, defaults, `secretsSet` in responses, and
+whether a provider counts as configured (every required field set) come from the declaration.
+Secret settings are never returned. A blank secret keeps the stored value for the same
+provider ID, type and destination. When changing endpoints, re-enter required credentials.
+Blank optional secrets are dropped. Tests update health only for matching saved settings.
+`POST /subtitles/providers/test` tests one draft without saving. `POST /subtitle-config/test`
+tests every enabled saved provider.
+Search and download ask enabled, configured providers that cover the video's kind, in saved
+order. Removing every provider leaves the list empty; only a configuration saved before any
+provider existed gets the default OpenSubtitles row.
+
+One adapter is implemented: OpenSubtitles.com REST (`type: "opensubtitles"`), with an API
+key (required), username/password, and an endpoint. Rows saved before the registry kept
+`endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
+unchanged. Search reuses catalog IMDb
 identifiers (`imdb_id` for movies, `parent_imdb_id` + season/episode for episodes) with a
 title fallback. Downloads are bounded (8 MiB), non-UTF-8 or unparseable payloads are
 rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failures map to
@@ -155,11 +177,11 @@ ffsubsync <reference> -i <input> -o <output> --max-offset-seconds N --output-enc
 Translation uses the shared OpenAI-compatible provider configured once under
 Connections → AI (`/api/v1/ai/config`). The server injects it through
 `subtitles.Options{Translator: ...}` (see `cmd/constellarr/shared_translator.go`); an injected
-translator always wins. The subtitle settings UI only reads the shared provider status and
-links to `#connections`; it keeps subtitle-specific budgets and chunking. `ai.enabled` is the
-"Allow subtitle translation" switch: it saves without any endpoint or model of its own, the
-page keeps it off until a shared provider exists, and the service refuses to queue or run a
-translation while it is off. The Translate tab says which of the two is missing. The old
+translator always wins. `ai.enabled` is the "Allow subtitle translation" switch, shown under
+the AI provider in Settings › Connections: it saves without any endpoint or model of its own,
+the page keeps it off until a shared provider exists, and the service refuses to queue or run a
+translation while it is off. Subtitles › Settings keeps the translation budgets and chunking
+under Advanced. The Translate tab says which of the two is missing. The old
 `ai.baseURL`/`ai.apiKey`/`ai.model` fields are still accepted from older clients but are
 dropped: they are neither returned nor stored.
 
@@ -251,7 +273,8 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | GET | `/subtitles/history` | history; optional `kind`, `id`, `limit` |
 | GET | `/subtitles/jobs`, `/subtitles/jobs/{id}` | durable jobs (add `?active=1` for open ones) |
 | POST | `/subtitles/jobs/{id}/cancel` | cancel a queued or running job |
-| GET | `/subtitles/providers`, POST `/subtitles/providers/test` | provider health and connectivity checks |
+| GET | `/subtitles/provider-types` | registered provider types and their settings fields |
+| GET | `/subtitles/providers`, POST `/subtitles/providers/test` | provider health; test one unsaved provider |
 | GET/PUT | `/subtitle-config`, POST `/subtitle-config/test` | configuration; secrets are write-only |
 | GET/PUT | `/subtitle-profiles`, DELETE `/subtitle-profiles/{id}` | language profiles |
 | GET | `/subtitles/{kind}/{id}` | detail: sidecars, wanted, staged outputs, history |
@@ -265,8 +288,7 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | GET | `/subtitles/outputs/{id}`, POST `/subtitles/outputs/{id}/apply`, DELETE `/subtitles/outputs/{id}` | review staged subtitles |
 
 `kind` is `movie` or `episode`. Library items and details report `profileId`, the profile in
-effect or `none`, and episode videos carry `seriesId`. Configuration responses replace `password`/`apiKey` with
-`passwordSet`/`apiKeySet`; blank secrets on save keep the stored value.
+effect or `none`, and episode videos carry `seriesId`.
 
 ## Persistence
 
@@ -312,8 +334,11 @@ provider, or profile endpoints. These permissions are enforced by
 
 ## Limitations
 
-- Only the OpenSubtitles.com provider is implemented; other providers need new adapters
-  (`provider` interface) and configuration types.
+- Only the OpenSubtitles.com provider is implemented; another needs a `provider` adapter and
+  a `providerTypes` entry.
+- Several screens edit parts of `/subtitle-config` (Connections, Subtitles › Settings, the
+  Profiles tab); each applies its own fields to a freshly loaded copy, so a save made at
+  the same moment elsewhere can still be overwritten.
 - Subtitle payloads must already be UTF-8; legacy encodings are rejected rather than converted.
 - Audio VAD sync requires the bundled `ffsubsync`; only offset/fps edits work without it.
 - Translation depends on the shared AI provider from Connections.

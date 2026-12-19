@@ -85,8 +85,16 @@ func (s *Service) Register(mux *http.ServeMux) {
 		statuses, err := s.Providers(r.Context())
 		respondSubtitle(w, http.StatusOK, statuses, err)
 	})
+	mux.HandleFunc("GET /api/v1/subtitles/provider-types", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.ProviderTypes())
+	})
 	mux.HandleFunc("POST /api/v1/subtitles/providers/test", func(w http.ResponseWriter, r *http.Request) {
-		s.testProviders(w, r)
+		var draft Provider
+		if !decodeSubtitleBody(w, r, &draft, true, "provider test") {
+			return
+		}
+		result, err := s.TestProvider(r.Context(), draft)
+		respondSubtitle(w, http.StatusOK, result, err)
 	})
 	mux.HandleFunc("GET /api/v1/subtitle-config", func(w http.ResponseWriter, r *http.Request) {
 		cfg, err := s.Config(r.Context())
@@ -107,7 +115,11 @@ func (s *Service) Register(mux *http.ServeMux) {
 		respondSubtitle(w, http.StatusOK, cfg, err)
 	})
 	mux.HandleFunc("POST /api/v1/subtitle-config/test", func(w http.ResponseWriter, r *http.Request) {
-		s.testProviders(w, r)
+		if !decodeSubtitleBody(w, r, &struct{}{}, false, "provider test") {
+			return
+		}
+		results, err := s.TestProviders(r.Context())
+		respondSubtitle(w, http.StatusOK, results, err)
 	})
 	mux.HandleFunc("GET /api/v1/subtitle-profiles", func(w http.ResponseWriter, r *http.Request) {
 		profiles, err := s.Profiles(r.Context())
@@ -256,14 +268,6 @@ func (s *Service) Register(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
-}
-
-func (s *Service) testProviders(w http.ResponseWriter, r *http.Request) {
-	if !decodeSubtitleBody(w, r, &struct{}{}, false, "provider test") {
-		return
-	}
-	results, err := s.TestProviders(r.Context())
-	respondSubtitle(w, http.StatusOK, results, err)
 }
 
 func videoPath(w http.ResponseWriter, r *http.Request) (string, string, bool) {

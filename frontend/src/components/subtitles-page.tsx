@@ -271,11 +271,11 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
       {setupNote && (
         <Callout
           tone="warning"
-          action={
-            <Button size="sm" variant="outline" onClick={() => setTab('settings')}>
-              Open settings
+          action={settings && settings.profiles.length > 0 && (
+            <Button asChild size="sm" variant="outline">
+              <a href="#connections">Open Connections</a>
             </Button>
-          }
+          )}
         >
           {setupNote}
         </Callout>
@@ -484,7 +484,7 @@ export function SubtitlesPage({ target }: { target?: { kind: string; id: string;
           canSettingsRead
             ? () => {
                 closeSheet()
-                setTab('settings')
+                window.location.hash = 'connections'
               }
             : undefined
         }

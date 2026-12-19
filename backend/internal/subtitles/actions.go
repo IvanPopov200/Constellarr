@@ -91,7 +91,7 @@ func (s *Service) Search(ctx context.Context, kind, id string, prefs []LanguageP
 
 func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, prefs []LanguagePreference) SearchOutcome {
 	outcome := SearchOutcome{Results: []Result{}, Warnings: []string{}}
-	providers := s.configuredProviders(cfg)
+	providers := s.configuredProviders(cfg, video.Kind)
 	if len(providers) == 0 {
 		outcome.Warnings = append(outcome.Warnings, "no subtitle provider is enabled and configured")
 		return outcome
@@ -106,11 +106,11 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 		results, err := provider.Search(providerCtx, searchQuery(video, languages, maxSearchResults))
 		cancel()
 		if err != nil {
-			message := publicError(err)
-			outcome.Warnings = append(outcome.Warnings, provider.Name()+": "+message)
-			s.noteProviderError(provider.ID(), message, 0, "")
+			outcome.Warnings = append(outcome.Warnings, provider.Name()+": "+publicError(err))
+			s.noteProviderError(provider.ID(), err)
 			continue
 		}
+		s.clearProviderError(provider.ID(), 0, "")
 		for _, result := range results {
 			best, matched := scoreAgainstPrefs(prefs, result)
 			if !matched {
@@ -252,7 +252,7 @@ func (s *Service) runDownload(ctx context.Context, job Job) (string, error) {
 		return "", err
 	}
 	var chosen provider
-	for _, item := range s.configuredProviders(cfg) {
+	for _, item := range s.configuredProviders(cfg, video.Kind) {
 		if item.ID() == payload.Request.ProviderID {
 			chosen = item
 			break
@@ -315,7 +315,7 @@ func (s *Service) noteDownloadFailure(ctx context.Context, cfg Config, video Vid
 	}, "wanted", message, next)
 	switch {
 	case errors.Is(err, ErrQuota), errors.Is(err, ErrRateLimited):
-		s.noteProviderError(chosen.ID(), message, 0, "")
+		s.noteProviderError(chosen.ID(), err)
 	}
 }
 
@@ -973,7 +973,7 @@ func (s *Service) validateReference(video Video, rel string) (string, error) {
 // translatorFor returns the shared AI provider's translator once subtitle settings allow translation.
 func (s *Service) translatorFor(cfg Config) (Translator, error) {
 	if !cfg.AI.Enabled {
-		return nil, fmt.Errorf("%w: allow translation in subtitle settings", ErrNoTranslator)
+		return nil, fmt.Errorf("%w: enable Allow subtitle translation in Settings › Connections", ErrNoTranslator)
 	}
 	s.translatorMu.RLock()
 	defer s.translatorMu.RUnlock()

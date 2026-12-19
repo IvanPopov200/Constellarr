@@ -309,7 +309,7 @@ func TestLiveDevStackPreviewApply(t *testing.T) {
 
 func migratedProvider(cfg subtitles.Config) bool {
 	for _, provider := range cfg.Providers {
-		if provider.Username != "" {
+		if provider.Settings["username"] != "" {
 			return true
 		}
 	}

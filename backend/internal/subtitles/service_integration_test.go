@@ -136,7 +136,7 @@ func (f *serviceFixture) configureProviders(t *testing.T, endpoint string) {
 	}
 	cfg.Providers = []Provider{{
 		ID: "opensubtitles", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles,
-		Endpoint: endpoint, APIKey: "test-key", Enabled: true,
+		Settings: map[string]string{"endpoint": endpoint, "apiKey": "test-key"}, Enabled: true,
 	}}
 	cfg.ScanMinutes = 5
 	cfg.RetryMinutes = 5
@@ -286,7 +286,7 @@ func TestServiceAutoSearchSkipsUnconfiguredProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fixture.service.configuredProviders(cfg)) != 0 {
+	if len(fixture.service.configuredProviders(cfg, "")) != 0 {
 		t.Fatal("the seeded provider must not count as configured without an API key")
 	}
 	fixture.service.schedule(ctx)
@@ -650,8 +650,7 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	}
 	cfg.Providers = []Provider{{
 		ID: "opensubtitles", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles,
-		Endpoint: "https://api.opensubtitles.com/api/v1", Username: "user", Password: "hunter2",
-		APIKey: "top-secret", Enabled: true,
+		Settings: map[string]string{"username": "user", "password": "hunter2", "apiKey": "top-secret"}, Enabled: true,
 	}}
 	// Translation uses the shared AI provider, so allowing it needs no endpoint here and a legacy key sent anyway is dropped.
 	cfg.AI = AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", APIKey: "ai-secret", Model: "m"}
@@ -669,7 +668,7 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 	if strings.Contains(string(raw), "top-secret") || strings.Contains(string(raw), "ai-secret") || strings.Contains(string(raw), "hunter2") {
 		t.Fatalf("secrets leaked in the config view: %s", raw)
 	}
-	if !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet || !view.AI.Enabled {
+	if len(view.Providers[0].SecretsSet) != 2 || view.Providers[0].Settings["endpoint"] != openSubtitlesEndpoint || !view.AI.Enabled {
 		t.Fatalf("configured flags were not reported: %s", raw)
 	}
 	// A blank secret on save keeps the stored credential.
@@ -681,7 +680,7 @@ func TestServiceConfigRedactsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, err := fixture.service.store.Config(ctx)
-	if err != nil || stored.Providers[0].APIKey != "top-secret" || stored.AI.APIKey != "" {
+	if err != nil || stored.Providers[0].Settings["apiKey"] != "top-secret" || stored.AI.APIKey != "" {
 		t.Fatalf("stored secrets = %+v, %v", stored, err)
 	}
 	if _, err := NewOpenAITranslator(AIConfig{Enabled: true, BaseURL: "https://ai.example/v1", Model: "m"}); err != nil {
@@ -742,7 +741,7 @@ func TestServiceProfilesFollowTitleSelection(t *testing.T) {
 	if again, err := fixture.service.SaveProfile(ctx, generated); err != nil || again.ID != generated.ID {
 		t.Fatalf("resaved profile = %+v, %v", again, err)
 	}
-	cfg, err := fixture.service.SetConfig(ctx, Config{Providers: []Provider{{Name: "Second", Endpoint: "https://subtitles.invalid/api/v1"}}})
+	cfg, err := fixture.service.SetConfig(ctx, Config{Providers: []Provider{{Name: "Second", Type: providerTypeOpenSubtitles, Settings: map[string]string{"endpoint": "https://subtitles.invalid/api/v1"}}}})
 	if err != nil || len(cfg.Providers) != 1 || !profileIDPattern.MatchString(cfg.Providers[0].ID) {
 		t.Fatalf("generated provider = %+v, %v", cfg.Providers, err)
 	}

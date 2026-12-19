@@ -56,19 +56,15 @@ type Profile struct {
 	Cutoff int `json:"cutoff"`
 }
 
-// Provider is one subtitle provider account. Password and APIKey are write-only.
+// Provider is one subtitle provider account; its type declares the settings, and secret settings are write-only.
 type Provider struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	Endpoint string `json:"endpoint"`
-	Username string `json:"username"`
-	Password string `json:"password,omitempty"`
-	APIKey   string `json:"apiKey,omitempty"`
-	Enabled  bool   `json:"enabled"`
-	// PasswordSet and APIKeySet are computed for responses and ignored on save.
-	PasswordSet bool `json:"passwordSet,omitempty"`
-	APIKeySet   bool `json:"apiKeySet,omitempty"`
+	ID       string            `json:"id"`
+	Name     string            `json:"name"`
+	Type     string            `json:"type"`
+	Enabled  bool              `json:"enabled"`
+	Settings map[string]string `json:"settings"`
+	// SecretsSet names the secret settings that hold a stored value; computed for responses and ignored on save.
+	SecretsSet []string `json:"secretsSet,omitempty"`
 }
 
 // SyncConfig bounds helper execution and alignment quality.
@@ -125,6 +121,7 @@ type ProviderStatus struct {
 	Configured     bool   `json:"configured"`
 	Enabled        bool   `json:"enabled"`
 	LastError      string `json:"lastError,omitempty"`
+	RateLimited    bool   `json:"rateLimited,omitempty"`
 	QuotaRemaining *int   `json:"quotaRemaining,omitempty"`
 	QuotaReset     string `json:"quotaReset,omitempty"`
 }

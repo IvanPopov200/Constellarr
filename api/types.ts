@@ -2407,19 +2407,26 @@ export type SubtitlesProfile = {
 };
 
 // From subtitles/types.go
-// Provider is one subtitle provider account. Password and APIKey are write-only.
+// Provider is one subtitle provider account; its type declares the settings, and secret settings are write-only.
 export type SubtitlesProvider = {
     id: string;
     name: string;
     type: string;
-    endpoint: string;
-    username: string;
-    password?: string;
-    apiKey?: string;
     enabled: boolean;
-    // PasswordSet and APIKeySet are computed for responses and ignored on save.
-    passwordSet?: boolean;
-    apiKeySet?: boolean;
+    settings: Record<string, string> | null;
+    // SecretsSet names the secret settings that hold a stored value; computed for responses and ignored on save.
+    secretsSet?: string[];
+};
+
+// From subtitles/provider.go
+// ProviderField is one setting a provider type declares.
+export type SubtitlesProviderField = {
+    key: string;
+    label: string;
+    secret: boolean;
+    required: boolean;
+    // Default fills a blank value when the provider is saved.
+    default?: string;
 };
 
 // From subtitles/types.go
@@ -2431,6 +2438,7 @@ export type SubtitlesProviderStatus = {
     configured: boolean;
     enabled: boolean;
     lastError?: string;
+    rateLimited?: boolean;
     quotaRemaining?: number;
     quotaReset?: string;
 };
@@ -2443,6 +2451,17 @@ export type SubtitlesProviderTest = {
     ok: boolean;
     error?: string;
     message?: string;
+};
+
+// From subtitles/provider.go
+// ProviderType declares one kind of subtitle provider, what it covers, and its settings.
+export type SubtitlesProviderType = {
+    id: string;
+    name: string;
+    description: string;
+    movies: boolean;
+    tv: boolean;
+    fields: SubtitlesProviderField[] | null;
 };
 
 // From subtitles/types.go

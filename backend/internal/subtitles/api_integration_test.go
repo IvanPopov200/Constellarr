@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -80,7 +81,7 @@ func TestSubtitleAPIRoutesAndConfigRedaction(t *testing.T) {
 	if err := json.Unmarshal(raw, &view); err != nil {
 		t.Fatal(err)
 	}
-	if !view.EmbeddedSubtitles || !view.Providers[0].APIKeySet || !view.Providers[0].PasswordSet {
+	if !view.EmbeddedSubtitles || !slices.Equal(view.Providers[0].SecretsSet, []string{"apiKey", "password"}) || view.Providers[0].Settings["username"] != "user" {
 		t.Fatalf("configured flags missing: %s", raw)
 	}
 	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/providers", "")
@@ -131,7 +132,7 @@ func TestSubtitleAPIValidationAndErrorShape(t *testing.T) {
 	}
 	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/movie/movie-1/translate",
 		`{"path":"`+rel+`","language":"de"}`)
-	if status != http.StatusConflict || !strings.Contains(string(raw), "subtitle settings") {
+	if status != http.StatusConflict || !strings.Contains(string(raw), "Settings › Connections") {
 		t.Fatalf("translation while turned off: %d %s", status, raw)
 	}
 	// An omitted audioStream must mean automatic, not embedded stream zero.

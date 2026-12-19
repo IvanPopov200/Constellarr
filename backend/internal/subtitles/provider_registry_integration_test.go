@@ -1,0 +1,233 @@
+package subtitles
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeProvider is a second provider type that talks to a controlled server with a token header.
+type fakeProvider struct {
+	cfg    Provider
+	client *http.Client
+}
+
+func (p fakeProvider) ID() string   { return p.cfg.ID }
+func (p fakeProvider) Name() string { return p.cfg.Name }
+
+func (p fakeProvider) call(ctx context.Context, path string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.Settings["server"]+path, nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("X-Token", p.cfg.Settings["token"])
+	response, err := p.client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("%w: fake provider refused the token", ErrNotConfigured)
+	}
+	return nil
+}
+
+func (p fakeProvider) Search(ctx context.Context, query SearchQuery) ([]Result, error) {
+	if err := p.call(ctx, "/search/"+p.cfg.ID); err != nil {
+		return nil, err
+	}
+	return []Result{{ProviderID: p.cfg.ID, ProviderName: p.cfg.Name, FileID: p.cfg.ID + "-1", Language: "en", Format: "srt"}}, nil
+}
+
+func (p fakeProvider) Download(ctx context.Context, fileID string) (Downloaded, error) {
+	return Downloaded{}, errors.New("not used")
+}
+
+func (p fakeProvider) Test(ctx context.Context) (string, error) {
+	return "token accepted", p.call(ctx, "/test")
+}
+
+// registerFakeProvider adds a movies-only type and returns the server's request log as "path token" lines.
+func registerFakeProvider(t *testing.T) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.URL.Path+" "+r.Header.Get("X-Token"))
+		mu.Unlock()
+		if r.Header.Get("X-Token") != "fake-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	t.Cleanup(server.Close)
+	saved := providerTypes
+	providerTypes = append(slices.Clip(providerTypes), ProviderType{
+		ID: "fakesubs", Name: "Fake Subs", Description: "A controlled test provider.", Movies: true,
+		Fields: []ProviderField{
+			{Key: "token", Label: "Token", Secret: true, Required: true},
+			{Key: "server", Label: "Server", Default: server.URL},
+		},
+		open: func(cfg Provider, client *http.Client) (provider, error) {
+			if client == nil {
+				client = http.DefaultClient
+			}
+			return fakeProvider{cfg: cfg, client: client}, nil
+		},
+	})
+	t.Cleanup(func() { providerTypes = saved })
+	return server, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
+	}
+}
+
+func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
+	_, calls := registerFakeProvider(t)
+	fixture, handler := apiFixture(t)
+	ctx := context.Background()
+
+	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/provider-types", "")
+	var types []ProviderType
+	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 2 || types[1].ID != "fakesubs" || !types[1].Fields[0].Secret || types[1].TV {
+		t.Fatalf("provider types: %d %s", status, raw)
+	}
+
+	// A draft is tested without saving; nothing is stored yet, so a blank token cannot borrow one.
+	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/providers/test", `{"id":"fake-a","type":"fakesubs","name":"A","enabled":true,"settings":{"token":"fake-secret"}}`)
+	if status != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) {
+		t.Fatalf("draft test: %d %s", status, raw)
+	}
+	if cfg, _ := fixture.service.store.Config(ctx); len(cfg.Providers) != 1 || cfg.Providers[0].Type != providerTypeOpenSubtitles {
+		t.Fatalf("a draft test must not save: %+v", cfg.Providers)
+	}
+	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/providers/test", `{"id":"fake-a","type":"fakesubs","settings":{"token":"wrong"},"bogus":1}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("unknown draft fields must be refused: %d %s", status, raw)
+	}
+
+	// Two accounts of the new type are saved in order, ahead of OpenSubtitles.
+	body := `{"providers":[` +
+		`{"id":"fake-b","type":"fakesubs","name":"B","enabled":true,"settings":{"token":"fake-secret"}},` +
+		`{"id":"fake-a","type":"fakesubs","name":"A","enabled":true,"settings":{"token":"fake-secret"}},` +
+		`{"id":"opensubtitles","type":"opensubtitles","name":"OpenSubtitles","enabled":true,"settings":{}}]}`
+	status, raw = apiRequest(t, handler, http.MethodPut, "/api/v1/subtitle-config", body)
+	if status != http.StatusOK || strings.Contains(string(raw), "fake-secret") {
+		t.Fatalf("save: %d %s", status, raw)
+	}
+	view, err := fixture.service.Config(ctx)
+	if err != nil || len(view.Providers) != 3 || view.Providers[0].ID != "fake-b" || !slices.Equal(view.Providers[1].SecretsSet, []string{"token"}) || view.Providers[1].Settings["server"] == "" {
+		t.Fatalf("saved view = %+v, %v", view.Providers, err)
+	}
+	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/providers", "")
+	if status != http.StatusOK || strings.Count(string(raw), `"configured":true`) != 2 {
+		t.Fatalf("statuses: %d %s", status, raw)
+	}
+
+	// A saved row tests with its stored token when only non-connection fields change.
+	fixture.service.noteProviderError("fake-a", ErrRateLimited)
+	draft, _ := json.Marshal(Provider{ID: "fake-a", Type: "fakesubs", Name: "Renamed", Enabled: false, Settings: view.Providers[1].Settings})
+	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/providers/test", string(draft))
+	if status != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) || !strings.Contains(string(raw), "token accepted") {
+		t.Fatalf("stored-secret test: %d %s", status, raw)
+	}
+
+	// Pointing the row elsewhere, or at another type, must not send the stored token there.
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Token") != "" {
+			t.Errorf("the stored token reached another server")
+		}
+	}))
+	defer elsewhere.Close()
+	draft, _ = json.Marshal(Provider{ID: "fake-a", Type: "fakesubs", Name: "A", Settings: map[string]string{"server": elsewhere.URL}})
+	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/providers/test", string(draft))
+	if status != http.StatusOK || !strings.Contains(string(raw), "Add the Fake Subs Token") {
+		t.Fatalf("redirected test: %d %s", status, raw)
+	}
+	draft, _ = json.Marshal(Provider{ID: "fake-a", Type: providerTypeOpenSubtitles, Name: "A", Settings: map[string]string{"endpoint": elsewhere.URL}})
+	status, raw = apiRequest(t, handler, http.MethodPost, "/api/v1/subtitles/providers/test", string(draft))
+	if status != http.StatusOK || !strings.Contains(string(raw), "Add the OpenSubtitles API key") || strings.Contains(string(raw), "fake-secret") {
+		t.Fatalf("retyped test: %d %s", status, raw)
+	}
+	status, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/providers", "")
+	if status != http.StatusOK || strings.Contains(string(raw), `"lastError"`) || strings.Contains(string(raw), `"rateLimited":true`) {
+		t.Fatalf("the saved test should clear the failure and other drafts should leave it cleared: %d %s", status, raw)
+	}
+
+	// Search asks the providers in saved order; OpenSubtitles has no key and is skipped.
+	before := len(calls())
+	outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "en"}})
+	if err != nil || len(outcome.Results) != 2 || len(outcome.Warnings) != 0 {
+		t.Fatalf("search = %+v, %v", outcome, err)
+	}
+	if got := calls()[before:]; !slices.Equal(got, []string{"/search/fake-b fake-secret", "/search/fake-a fake-secret"}) {
+		t.Fatalf("search calls = %v", got)
+	}
+	stored, _ := fixture.service.store.Config(ctx)
+	if len(fixture.service.configuredProviders(stored, KindEpisode)) != 0 {
+		t.Fatal("a movies-only provider must not search episodes")
+	}
+
+	// Every provider can be removed without the default coming back.
+	if _, err := fixture.service.SetConfig(ctx, Config{Providers: []Provider{}}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := fixture.service.Config(ctx); err != nil || cfg.Providers == nil || len(cfg.Providers) != 0 {
+		t.Fatalf("emptied providers = %+v, %v", cfg.Providers, err)
+	}
+}
+
+func TestStoredOpenSubtitlesConfigLoadsUnchanged(t *testing.T) {
+	fixture, handler := apiFixture(t)
+	ctx := context.Background()
+	legacy := `{"enabled":true,"cutoffScore":70,"providers":[{"id":"opensubtitles","name":"My OpenSubtitles","type":"opensubtitles",` +
+		`"endpoint":"https://os.example.test/api/v1","username":"user","password":"hunter2","apiKey":"top-secret","enabled":true}]}`
+	if _, err := fixture.pool.Exec(ctx, `UPDATE subtitle_config SET data = ?1, updated_at = ?2`, legacy, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitle-config", "")
+	if status != http.StatusOK || strings.Contains(string(raw), "top-secret") || strings.Contains(string(raw), "hunter2") {
+		t.Fatalf("config: %d %s", status, raw)
+	}
+	var view Config
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	item := view.Providers[0]
+	if item.Name != "My OpenSubtitles" || item.Settings["endpoint"] != "https://os.example.test/api/v1" || item.Settings["username"] != "user" || !slices.Equal(item.SecretsSet, []string{"apiKey", "password"}) {
+		t.Fatalf("legacy provider view = %+v", item)
+	}
+	// Resaving the view unchanged keeps every credential and the endpoint.
+	if _, err := fixture.service.SetConfig(ctx, view); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := fixture.service.store.Config(ctx)
+	want := map[string]string{"endpoint": "https://os.example.test/api/v1", "username": "user", "password": "hunter2", "apiKey": "top-secret"}
+	if err != nil || len(stored.Providers) != 1 || fmt.Sprint(stored.Providers[0].Settings) != fmt.Sprint(want) || stored.CutoffScore != 70 {
+		t.Fatalf("stored = %+v, %v", stored.Providers, err)
+	}
+	view.Providers[0].Settings["endpoint"] = "https://other.example.test/api/v1"
+	if _, err := fixture.service.SetConfig(ctx, view); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("changing the endpoint must require fresh credentials: %v", err)
+	}
+	fixture.service.noteProviderError(item.ID, ErrRateLimited)
+	delete(item.Settings, "username")
+	item.Settings["apiKey"] = "replacement"
+	saved, err := fixture.service.SetConfig(ctx, view)
+	if err != nil || !slices.Equal(saved.Providers[0].SecretsSet, []string{"apiKey"}) {
+		t.Fatalf("the old password must not follow the endpoint change: %+v, %v", saved.Providers, err)
+	}
+	statuses, err := fixture.service.Providers(ctx)
+	if err != nil || len(statuses) != 1 || statuses[0].LastError != "" || statuses[0].RateLimited {
+		t.Fatalf("a new connection inherited the old failure: %+v, %v", statuses, err)
+	}
+}

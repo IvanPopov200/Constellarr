@@ -287,7 +287,7 @@ and the accepted action.
 - `AISettings` renders read-only without `settings.read`, disables its fields and hides
   save/test/model controls without `settings.write`, and reports "Configured" from the
   endpoint and model alone; the stored key is surfaced as a separate badge. It is the only
-  AI credentials form: the subtitle settings show the shared provider read-only.
+  AI credentials form; Connections shows the "Allow subtitle translation" switch beside it.
 
 ## State and tests
 

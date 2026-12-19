@@ -18,7 +18,7 @@ func newTestProvider(t *testing.T, handler http.HandlerFunc) (*openSubtitles, *h
 	t.Cleanup(server.Close)
 	provider, err := newOpenSubtitles(Provider{
 		ID: "os", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles,
-		Endpoint: server.URL, Username: "user", Password: "hunter2", APIKey: "key-123",
+		Settings: map[string]string{"endpoint": server.URL, "username": "user", "password": "hunter2", "apiKey": "key-123"},
 	}, server.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -226,10 +226,6 @@ func TestProviderTestWithoutCredentialsUsesAnonymousSearch(t *testing.T) {
 	if err != nil || !strings.Contains(message, "API key accepted") {
 		t.Fatalf("test = %q, %v", message, err)
 	}
-	provider.apiKey = ""
-	if _, err := provider.Test(context.Background()); !errors.Is(err, ErrNotConfigured) {
-		t.Fatalf("missing key error = %v", err)
-	}
 }
 
 // Two-listener regression: a credential header must never reach a different origin.
@@ -249,7 +245,7 @@ func TestOpenSubtitlesRefusesCrossOriginRedirectCarryingSecret(t *testing.T) {
 	defer origin.Close()
 	provider, err := newOpenSubtitles(Provider{
 		ID: "os", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles,
-		Endpoint: origin.URL, APIKey: "key-123",
+		Settings: map[string]string{"endpoint": origin.URL, "apiKey": "key-123"},
 	}, origin.Client())
 	if err != nil {
 		t.Fatal(err)
@@ -278,7 +274,7 @@ func TestOpenSubtitlesFollowsSameOriginRedirect(t *testing.T) {
 	defer server.Close()
 	provider, err := newOpenSubtitles(Provider{
 		ID: "os", Name: "OpenSubtitles", Type: providerTypeOpenSubtitles,
-		Endpoint: server.URL, APIKey: "key-123",
+		Settings: map[string]string{"endpoint": server.URL, "apiKey": "key-123"},
 	}, server.Client())
 	if err != nil {
 		t.Fatal(err)

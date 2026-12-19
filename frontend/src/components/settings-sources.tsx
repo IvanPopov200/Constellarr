@@ -10,19 +10,32 @@ import { Input } from '@/components/ui/input'
 import { List, ListRow } from '@/components/ui/list'
 import { Menu, MenuItem } from '@/components/ui/menu'
 import { NumberInput } from '@/components/ui/number-input'
-import { indexerInput, serverInput, type IndexerDraft, type ServerDraft } from '@/components/settings-resources'
+import { Select } from '@/components/ui/select'
+import { indexerInput, serverInput, subtitleProviderInput, type IndexerDraft, type ServerDraft, type SubtitleProviderDraft } from '@/components/settings-resources'
 import { StatusLabel } from '@/components/ui/status'
 import { api, errorMessage, formatUntil, type IndexerStatus, type SourceTestResult } from '@/lib/api'
+import { subtitlesApi, type SubtitleProviderStatus, type SubtitleProviderType } from '@/lib/subtitles-api'
 
 const newKey = () => `new-${Math.random().toString(36).slice(2, 10)}`
 const testIndexer = async (draft: IndexerDraft) => (await api.testIndexer(indexerInput(draft))).indexer
 const testServer = async (draft: ServerDraft) => (await api.testServer(serverInput(draft))).usenet
+const testSubtitleProvider = (draft: SubtitleProviderDraft) => subtitlesApi.testProvider(subtitleProviderInput(draft))
 
 function indexerHealth(status?: IndexerStatus): ReactNode[] {
   if (status?.state === 'rate-limited') return [<StatusLabel state={{ label: status.until ? `Rate limited until ${formatUntil(status.until)}` : 'Rate limited', tone: 'signal' }} />]
   if (status?.state === 'failing') return [<StatusLabel state={{ label: 'Failing', tone: 'destructive' }} />, status.until && `retrying ${formatUntil(status.until)}`, status.error]
   return []
 }
+
+function subtitleHealth(status?: SubtitleProviderStatus): ReactNode[] {
+  if (status?.rateLimited) return [<StatusLabel state={{ label: 'Rate limited', tone: 'signal' }} />]
+  if (status?.lastError) return [<StatusLabel state={{ label: 'Failing', tone: 'destructive' }} />, status.lastError]
+  return [status?.quotaRemaining !== undefined && `${status.quotaRemaining} ${status.quotaRemaining === 1 ? 'download' : 'downloads'} left`]
+}
+
+const coverage = (type?: SubtitleProviderType) => (type ? (type.movies && type.tv ? 'Movies and TV' : type.movies ? 'Movies' : 'TV') : 'Unknown provider type')
+const missingField = (item: SubtitleProviderDraft, type?: SubtitleProviderType) =>
+  type?.fields.find(field => field.required && !item.settings[field.key]?.trim() && !item.secretsSet?.includes(field.key))
 
 type Source = { key: string; name: string; enabled: boolean }
 
@@ -246,6 +259,82 @@ function ServerDialog({ item, open, onClose, onDone }: { item: ServerDraft | nul
       <Switch label="Backup account" description="Only fetches articles the other servers are missing, such as a block account." checked={draft.backup} onChange={backup => patch({ backup })} />
       <Switch label="Use this server" checked={draft.enabled} onChange={enabled => patch({ enabled })} />
     </SourceDialog>
+  )
+}
+
+function SubtitleProviderDialog({ item, types, open, onClose, onDone }: { item: SubtitleProviderDraft | null; types: SubtitleProviderType[]; open: boolean; onClose: () => void; onDone: (item: SubtitleProviderDraft) => void }) {
+  const blank = (type?: SubtitleProviderType): SubtitleProviderDraft => ({ key: newKey(), id: '', name: '', type: type?.id ?? '', enabled: true, settings: {} })
+  const [draft, setDraft] = useState(item ?? blank(types[0]))
+  const [missing, setMissing] = useState('')
+  const type = types.find(candidate => candidate.id === draft.type)
+  const setting = (key: string, value: string) => setDraft(current => ({ ...current, settings: { ...current.settings, [key]: value } }))
+  const validate = () => {
+    const field = missingField(draft, type)
+    setMissing(field ? `Enter the ${field.label}.` : type ? '' : 'Choose a provider type.')
+    if (field || !type) return null
+    return { ...draft, name: draft.name.trim() || type.name }
+  }
+  return (
+    <SourceDialog title={item ? `Edit ${item.name}` : 'Add subtitle provider'} done={item ? 'Done' : 'Add provider'} open={open} onClose={onClose} validate={validate} test={testSubtitleProvider} onDone={onDone}>
+      {item ? (
+        <p className="text-[13px] text-muted-foreground">{type?.description}</p>
+      ) : (
+        <Field label="Provider" htmlFor="subtitle-provider-type" hint={type?.description}>
+          <Select id="subtitle-provider-type" className="w-full" value={draft.type} onChange={event => setDraft({ ...blank(types.find(candidate => candidate.id === event.target.value)), key: draft.key })}>
+            {types.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.name} · {coverage(candidate)}</option>)}
+          </Select>
+        </Field>
+      )}
+      <Field label="Name" htmlFor="subtitle-provider-name">
+        <Input id="subtitle-provider-name" autoFocus={Boolean(item)} value={draft.name} placeholder={type?.name} onChange={event => setDraft({ ...draft, name: event.target.value })} />
+      </Field>
+      {type?.fields.map(field => {
+        const id = `subtitle-provider-${field.key}`
+        const value = draft.settings[field.key] ?? ''
+        return field.secret ? (
+          <SecretField key={field.key} id={id} label={field.label} configured={Boolean(draft.secretsSet?.includes(field.key))} value={value} onChange={next => setting(field.key, next)} />
+        ) : (
+          <Field key={field.key} label={field.label} htmlFor={id}>
+            <Input id={id} autoComplete="off" spellCheck={false} value={value} placeholder={field.default} onChange={event => setting(field.key, event.target.value)} />
+          </Field>
+        )
+      })}
+      {missing && <p role="alert" className="-mt-2 text-xs font-medium text-destructive">{missing}</p>}
+      <Switch label="Search this provider" checked={draft.enabled} onChange={enabled => setDraft({ ...draft, enabled })} />
+    </SourceDialog>
+  )
+}
+
+export function SubtitleProviderList({ items, types, canWrite, onChange }: { items: SubtitleProviderDraft[]; types: SubtitleProviderType[]; canWrite: boolean; onChange: (items: SubtitleProviderDraft[]) => void }) {
+  const editor = useEditor<SubtitleProviderDraft>()
+  const describe = (item: SubtitleProviderDraft) => {
+    const type = types.find(candidate => candidate.id === item.type)
+    const field = missingField(item, type)
+    return [coverage(type), field && <StatusLabel state={{ label: `Needs ${field.label}`, tone: 'signal' }} />, ...subtitleHealth(item.status)]
+  }
+  return (
+    <>
+      <SourceList
+        items={items}
+        noun="provider"
+        empty="No subtitle providers yet. Add one to search and download subtitles."
+        canWrite={canWrite}
+        describe={describe}
+        test={testSubtitleProvider}
+        onEdit={editor.open}
+        onChange={onChange}
+      />
+      {editor.editing && (
+        <SubtitleProviderDialog
+          key={editor.editing.key}
+          item={editor.editing.item}
+          types={types}
+          open={editor.editing.open}
+          onClose={editor.close}
+          onDone={item => onChange(items.some(other => other.key === item.key) ? items.map(other => (other.key === item.key ? item : other)) : [...items, item])}
+        />
+      )}
+    </>
   )
 }
 

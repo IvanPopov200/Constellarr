@@ -1545,23 +1545,24 @@ func (s *Service) applySubtitleProvider(ctx context.Context, plan *Plan, item Pl
 			break
 		}
 	}
-	provider := subtitles.Provider{Name: source.Name, Type: source.Type, Endpoint: source.Endpoint, Enabled: true}
+	provider := subtitles.Provider{Name: source.Name, Type: source.Type, Settings: map[string]string{"endpoint": source.Endpoint}, Enabled: true}
 	if index >= 0 {
 		provider = cfg.Providers[index]
+		provider.Settings = maps.Clone(provider.Settings)
 	} else {
 		provider.ID = "bazarr-" + source.Type
 	}
 	if secret != nil {
 		if !secret.UsernameMasked {
-			provider.Username = secret.Username
+			provider.Settings["username"] = secret.Username
 		}
 		if !secret.PasswordMasked {
-			provider.Password = secret.Password
+			provider.Settings["password"] = secret.Password
 		}
 	}
 	missingKey := ""
-	if provider.APIKey == "" {
-		missingKey = "add the provider API key in Subtitles settings"
+	if !slices.Contains(provider.SecretsSet, "apiKey") {
+		missingKey = "add the provider API key in Settings › Connections"
 	}
 	if index >= 0 {
 		cfg.Providers[index] = provider
