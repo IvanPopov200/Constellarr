@@ -98,8 +98,8 @@ Only a configuration saved before any provider existed gets the default OpenSubt
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, and Legendas.net needs an email and password.
-Subs.sab.bz, Subsunacs and Subvault need no account.
-Subvault and BetaSeries cover TV only. The others
+Subs.sab.bz, Subsunacs, Subvault, Subtis and Wizdom need no account.
+Subvault and BetaSeries cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
@@ -110,7 +110,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits and Legendas.net share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis and Wizdom share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -501,6 +501,53 @@ has only Brazilian Portuguese (`pt-BR`), so a `pt` or `pt-BR` request uses it.
   the next midnight in Brasília time (UTC−3). The site does not document the time zone. Other JSON
   replies are reported as a notice instead of a subtitle, and HTTP 404 means the subtitle is gone.
 
+#### Subtis
+
+Choose `subtis` for Spanish movie subtitles. The only setting is the API endpoint (default
+`https://api.subt.is/v1`), and no account is needed. An `es` request of any region uses it, and
+results are plain Spanish (`es`). Requests are spaced at least half a second apart per endpoint.
+
+- Search sends only the video's base file name with its extension, never library folders. It tries
+  `GET /subtitle/find/file/hash/{hash}` with the lowercase OpenSubtitles hash (skipped for files under
+  64 KiB), `/subtitle/find/file/bytes/{size}` with the catalog size, `/subtitle/find/file/name/{name}`
+  and finally the fuzzy `/subtitle/file/alternative/{name}`. Search stops at the first matching movie.
+  A 404 reporting a missing subtitle counts as a miss, as does a filename the fuzzy lookup cannot parse.
+- Answers with `is_valid: false`, a title `type` other than `movie`, another IMDb ID, or a
+  `title_file_name` or `subtitle_file_name` that names another year after the title are dropped.
+  Without both IMDb IDs, the title and year must match. The fuzzy lookup has returned the right
+  title with a sequel's files, so these checks also apply to it.
+- A hash answer counts as a hash match. A size or name answer can download automatically only with
+  the same IMDb ID and a `title_file_name` equal to the video's file name. Fuzzy answers stay manual and
+  never get hash credit.
+- The download ID is the numeric `subtitle.id`. Download fetches `GET /subtitle/link/{id}` from the
+  configured endpoint and ignores `subtitle_link`. API requests never leave the endpoint's origin.
+  The official API's download may redirect only to HTTPS
+  `yelhsmnvfyyjuamxbobs.supabase.co/storage/v1/object/public/subtitles/`, with no port or
+  `..` segments. A custom endpoint serves files only from its own origin.
+- Test looks up the all-zero hash and needs the JSON not-found answer.
+
+#### Wizdom
+
+Choose `wizdom` for Hebrew (`he`) movie and episode subtitles. The only setting is the site URL
+(default `https://wizdom.xyz`), and no account is needed. Requests are spaced at least one second
+apart per site and never follow a redirect to another origin.
+
+- Search needs the movie's IMDb ID, or the series IMDb ID for episodes, and reads
+  `GET /api/releases/{imdb}`. Wizdom has no title search and Constellarr adds no TMDB lookup,
+  so titles without an IMDb ID are skipped. HTTP 404 or 500 means no subtitles. A reply whose `imdb`
+  is another title is an error.
+- Movies list `subs` directly. Episodes read `subs` by season and then episode, as objects keyed by
+  number or arrays indexed by number. The `version` is the release; without one, resolution,
+  format, codec and group are joined.
+- Movie releases that name another year after the title are dropped. Episode releases that name
+  another episode are dropped. Only a release that names exactly the requested episode can download
+  automatically, and season packs or releases without an episode stay manual.
+- The download ID is the numeric `id`. Download fetches `GET /api/files/sub/{id}` from the configured
+  site, without a Referer. The ZIP goes through the shared archive handling. When it holds
+  UTF-8 and Windows-1255 copies, both decode to the same UTF-8 text. A page, JSON or an empty body
+  reports a removed subtitle.
+- Test lists the subtitles of `tt0133093` and needs a reply naming that ID.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -580,7 +627,9 @@ Prijevodi-Online results need the title verified by IMDb ID or title and year, a
 results need the exact title with the movie's year or the exact episode. HDBits results need a
 verified torrent as described above, and season pack subtitles must name the episode.
 Legendas.net results need a single TMDB title found by IMDb ID, a release with the title and year,
-or the video's exact file name. Upgrading preserves
+or the video's exact file name. Subtis results need a hash match, or the IMDb ID and the
+video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
+episode. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
@@ -763,7 +812,7 @@ A machine translation counts as present for the profile cutoff and the Wanted li
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
 class or upgrade window. Results from Subs.sab.bz, Subsunacs, Subvault, Subs.ro, SubX,
-BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits and Legendas.net must still be verified.
+BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis and Wizdom must still be verified.
 Constellarr checks the file digest before replacement to protect edits and moves the
 original translation to the recycle folder.
 

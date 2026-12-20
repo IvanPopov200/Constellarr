@@ -267,7 +267,7 @@ func (s *Service) videoMatch(ctx context.Context, video Video) (videoRelease, st
 
 func searchQuery(video Video, languages []string, limit int) SearchQuery {
 	name := path.Base(filepath.ToSlash(video.Path))
-	query := SearchQuery{Languages: languages, Limit: limit, Query: video.Title, Year: video.Year, VideoName: strings.TrimSuffix(name, path.Ext(name))}
+	query := SearchQuery{Languages: languages, Limit: limit, Query: video.Title, Year: video.Year, VideoName: strings.TrimSuffix(name, path.Ext(name)), fileName: name, fileSize: video.Size}
 	switch video.Kind {
 	case KindEpisode:
 		query.Type = KindEpisode

@@ -63,6 +63,9 @@ type SearchQuery struct {
 	// VideoName and Video describe the file for providers that verify releases themselves.
 	VideoName string
 	Video     videoRelease
+	// fileName is the video's base name with its extension, and fileSize its catalog size, for lookups by file.
+	fileName string
+	fileSize int64
 	// Verify lets those providers download a few archives to read their file names; only unattended searches set it.
 	Verify  bool
 	hearing Hearing
@@ -261,6 +264,21 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "API endpoint", Default: legendasEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newLegendasNet(cfg, client) },
+}, {
+	ID:          providerTypeSubtis,
+	Name:        "Subtis",
+	Description: "Spanish movie subtitles matched to the video file by hash, size or name. No account needed.",
+	Movies:      true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "API endpoint", Default: subtisEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubtis(cfg, client) },
+}, {
+	ID:          providerTypeWizdom,
+	Name:        "Wizdom",
+	Description: "Hebrew subtitles for movies and TV found by IMDb ID. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: wizdomEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newWizdom(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -666,9 +684,15 @@ func (a *keyedAPI) trusted(link *url.URL, upgrade bool) bool {
 	if base.Scheme != "https" || link.Scheme != "https" || link.Port() != "" {
 		return false
 	}
+	if bucket, ok := officialFileBuckets[strings.ToLower(base.Host)]; ok {
+		return strings.EqualFold(link.Host, bucket.Host) && path.Clean(link.Path) == link.Path && strings.HasPrefix(link.Path, bucket.Path)
+	}
 	parent, fileHost := officialFileDomains[strings.ToLower(base.Host)], strings.ToLower(link.Hostname())
 	return parent != "" && (fileHost == parent || strings.HasSuffix(fileHost, "."+parent))
 }
+
+// officialFileBuckets names the one storage host and folder that serves files for an official API host on a shared storage service.
+var officialFileBuckets = map[string]*url.URL{"api.subt.is": {Host: "yelhsmnvfyyjuamxbobs.supabase.co", Path: "/storage/v1/object/public/subtitles/"}}
 
 // officialFileDomains names the site whose hosts serve files for each official API host.
 var officialFileDomains = map[string]string{"api.assrt.net": "assrt.net", "api.betaseries.com": "betaseries.com", "kodi.titlovi.com": "titlovi.com"}

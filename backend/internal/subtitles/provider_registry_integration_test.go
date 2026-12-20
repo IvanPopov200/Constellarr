@@ -123,6 +123,11 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 			t.Fatalf("provider type %d = %+v", i, kind)
 		}
 	}
+	for i, check := range map[int][3]string{14: {providerTypeSubtis, subtisEndpoint}, 15: {providerTypeWizdom, wizdomEndpoint}} {
+		if kind := types[i]; kind.ID != check[0] || !kind.Movies || kind.TV != (i == 15) || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default != check[1] {
+			t.Fatalf("provider type %d = %+v", i, kind)
+		}
+	}
 	if fields := types[1].Fields; len(fields) != 2 || fields[1].Key != "endpoint" || fields[1].Default != subDLEndpoint || types[2].Fields[1].Default != subsourceEndpoint {
 		t.Fatalf("SubDL and Subsource fields = %+v %+v", types[1].Fields, types[2].Fields)
 	}
@@ -737,6 +742,80 @@ func TestHDBitsAndLegendasNetRankAndDownloadThroughTheService(t *testing.T) {
 			t.Fatalf("%s job = %+v, %v", check.request.ProviderID, stored, err)
 		}
 		if data, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(check.sidecar))); err != nil || string(data) != testSRT {
+			t.Fatalf("installed %s = %q, %v", check.sidecar, data, err)
+		}
+	}
+}
+
+func TestSubtisAndWizdomRankAndDownloadThroughTheService(t *testing.T) {
+	fastLimiters(t)
+	subtisAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/subtitle/find/file/bytes/17":
+			serveFixture(t, w, "subtis/film.json")
+		case "/v1/subtitle/link/4031":
+			http.Redirect(w, r, "/files/film.srt", http.StatusFound)
+		case "/files/film.srt":
+			w.Write([]byte(testSRT))
+		default:
+			// Only the base name is ever sent, never the library folders.
+			if strings.Contains(r.URL.Path, "Movies") {
+				t.Errorf("Subtis request %s carries a directory", r.URL.Path)
+			}
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"message":"Subtitle not found"}`))
+		}
+	}))
+	defer subtisAPI.Close()
+	wizdomSite := httptest.NewServer(wizdomFixtures(t))
+	defer wizdomSite.Close()
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	episode := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Episode", SeriesID: "series-1", SeriesTitle: "Show", SeriesIMDbID: "tt0903747",
+		Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, episode)
+	setProviders(t, fixture.service,
+		Provider{ID: "subtis", Name: "Subtis", Type: providerTypeSubtis, Enabled: true, Settings: map[string]string{"endpoint": subtisAPI.URL + "/v1"}},
+		Provider{ID: "wizdom", Name: "Wizdom", Type: providerTypeWizdom, Enabled: true, Settings: map[string]string{"endpoint": wizdomSite.URL}})
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct{ kind, id, language, want string }{
+		{KindMovie, "movie-1", "es", "subtis/4031"},
+		{KindEpisode, "episode-1", "he", "wizdom/201"},
+	} {
+		outcome, err := fixture.service.Search(ctx, check.kind, check.id, []LanguagePreference{{Code: check.language, HearingImpaired: HearingAny}})
+		if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) == 0 {
+			t.Fatalf("%s %s search = %+v, %v", check.id, check.language, outcome, err)
+		}
+		best := outcome.Results[0]
+		if got := best.ProviderID + "/" + best.FileID; got != check.want || !best.automatic || best.Score < defaultCutoffScore {
+			t.Fatalf("%s %s best = %s score %d automatic %v", check.id, check.language, got, best.Score, best.automatic)
+		}
+		for _, other := range outcome.Results[1:] {
+			if other.automatic {
+				t.Fatalf("ambiguous result is automatic: %+v", other)
+			}
+		}
+	}
+	for _, check := range []struct {
+		kind, id string
+		request  DownloadRequest
+		sidecar  string
+		want     string
+	}{
+		{KindMovie, "movie-1", DownloadRequest{ProviderID: "subtis", FileID: "4031", Language: "es"}, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].es.srt", testSRT},
+		{KindEpisode, "episode-1", DownloadRequest{ProviderID: "wizdom", FileID: "201", Language: "he"}, "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.he.srt", hebrewSRT},
+	} {
+		job, err := fixture.service.Download(ctx, check.kind, check.id, check.request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.service.execute(ctx, job)
+		if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" {
+			t.Fatalf("%s job = %+v, %v", check.request.ProviderID, stored, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(check.sidecar))); err != nil || string(data) != check.want {
 			t.Fatalf("installed %s = %q, %v", check.sidecar, data, err)
 		}
 	}
