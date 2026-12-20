@@ -14,9 +14,9 @@ import (
 // fastLimiters lets contract tests run without the production pacing; each test uses its own key, so its own limiter.
 func fastLimiters(t *testing.T) {
 	t.Helper()
-	savedDL, savedSource := subDLInterval, subsourceInterval
-	subDLInterval, subsourceInterval = time.Millisecond, time.Millisecond
-	t.Cleanup(func() { subDLInterval, subsourceInterval = savedDL, savedSource })
+	savedDL, savedSource, savedSite := subDLInterval, subsourceInterval, siteInterval
+	subDLInterval, subsourceInterval, siteInterval = time.Millisecond, time.Millisecond, time.Millisecond
+	t.Cleanup(func() { subDLInterval, subsourceInterval, siteInterval = savedDL, savedSource, savedSite })
 }
 
 func serveFixture(t *testing.T, w http.ResponseWriter, name string) {

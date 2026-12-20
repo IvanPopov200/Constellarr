@@ -169,9 +169,9 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 			outcome.Warnings = append(outcome.Warnings, provider.Name()+": "+publicError(err))
 			s.noteProviderError(provider.ID(), err)
 			s.pauseProvider(ctx, provider.ID(), err)
-			continue
+		} else {
+			s.clearProviderError(provider.ID(), 0, "")
 		}
-		s.clearProviderError(provider.ID(), 0, "")
 		for _, result := range results {
 			byID := result.MatchedBy == matchID
 			best, matchedBy, preferred := scoreAgainstPrefs(prefs, release, result)
@@ -1642,8 +1642,9 @@ func (s *Service) SearchMissing(ctx context.Context, request SearchMissingReques
 	if err != nil {
 		return 0, err
 	}
+	cfg.Providers = cfg.automaticProviders()
 	if len(s.configuredProviders(cfg, kind)) == 0 {
-		return 0, fmt.Errorf("%w: connect a subtitle provider first", ErrNotConfigured)
+		return 0, fmt.Errorf("%w: connect a provider that supports automatic downloads or use Find for individual files", ErrNotConfigured)
 	}
 	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return 0, fmt.Errorf("%w: subtitles wait until the library migration finishes", ErrConflict)

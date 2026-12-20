@@ -99,6 +99,7 @@ type ProviderType struct {
 	Movies      bool            `json:"movies"`
 	TV          bool            `json:"tv"`
 	Fields      []ProviderField `json:"fields"`
+	manualOnly  bool
 	// open builds a client from normalized settings without network I/O, rejecting settings it cannot use.
 	open func(cfg Provider, client *http.Client) (provider, error)
 }
@@ -139,6 +140,24 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "API endpoint", Default: subsourceEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubsource(cfg, client) },
+}, {
+	ID:          providerTypeSubsSab,
+	Name:        "Subs.sab.bz",
+	Description: "Find Bulgarian and English subtitles by title manually. This site uses unencrypted HTTP.",
+	manualOnly:  true,
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site address", Default: htmlSites[providerTypeSubsSab].endpoint}},
+	open:        openHTMLSite(providerTypeSubsSab),
+}, {
+	ID:          providerTypeSubsunacs,
+	Name:        "Subsunacs",
+	Description: "Find Bulgarian and English subtitles by title manually. No account needed.",
+	manualOnly:  true,
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site address", Default: htmlSites[providerTypeSubsunacs].endpoint}},
+	open:        openHTMLSite(providerTypeSubsunacs),
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -418,18 +437,23 @@ func (a *keyedAPI) getJSON(ctx context.Context, route string, params url.Values,
 	return nil
 }
 
-// download fetches a subtitle or archive and keeps the base name of its attachment for history.
+// download fetches a subtitle or archive with its attachment name.
 func (a *keyedAPI) download(ctx context.Context, route string, params url.Values) (Downloaded, error) {
 	data, header, err := a.get(ctx, route, params, downloadBodyLimit)
 	if err != nil {
 		return Downloaded{}, err
 	}
+	return Downloaded{Data: data, FileName: attachmentName(header)}, nil
+}
+
+// attachmentName keeps the base name of a response's attachment for history.
+func attachmentName(header http.Header) string {
 	_, disposition, _ := mime.ParseMediaType(header.Get("Content-Disposition"))
 	name := path.Base(strings.ReplaceAll(disposition["filename"], "\\", "/"))
 	if name == "." || name == "/" {
-		name = ""
+		return ""
 	}
-	return Downloaded{Data: data, FileName: truncate(name, maxTextRunes)}, nil
+	return truncate(name, maxTextRunes)
 }
 
 // guardedRedirects blocks cross-origin redirects for credentialled requests; Go only strips Authorization automatically.

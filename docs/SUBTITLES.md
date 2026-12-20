@@ -95,8 +95,8 @@ Search and download ask enabled, configured providers that cover the video's kin
 order. Removing every provider leaves the list empty; only a configuration saved before any
 provider existed gets the default OpenSubtitles row.
 
-Three adapters are implemented: OpenSubtitles.com, SubDL and Subsource. Each needs an API key
-and covers movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
+OpenSubtitles.com, SubDL and Subsource each need an API key.
+Subs.sab.bz and Subsunacs need no account. All cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
@@ -104,7 +104,7 @@ identifiers (`imdb_id` for movies, `parent_imdb_id` + season/episode for episode
 title fallback. Downloads are bounded (8 MiB), undecodable or unparseable payloads are
 rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failures map to
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
-after a 401. No unofficial no-key provider is included because none is officially supported.
+after a 401.
 
 SubDL and Subsource share one request path. The API key goes in a header and never in a URL.
 Each account has a limiter that outlives the short-lived client built for every search and
@@ -168,6 +168,39 @@ tables and examples come from the page's published scripts, including its langua
 - Uncertain: the error body format and the rate-limit header names are not documented. Every
   429 is treated as a rate limit that honors `Retry-After` and otherwise lasts one hour, and
   401/403 mean a rejected key.
+
+#### Subs.sab.bz and Subsunacs
+
+Use **Find** or **Try another** for these providers. Scheduled searches, automatic
+upgrades and **Search missing** skip them because title searches alone cannot qualify
+for an unattended download. The only setting is the site address. Subs.sab.bz
+(`subssabbz`) defaults to `http://subs.sab.bz`, so searches and downloads travel
+unencrypted. Subsunacs (`subsunacs`) defaults to `https://subsunacs.net`.
+
+Both use the same goquery parser in `bulgarian.go`. The `htmlSites` table holds the
+form fields and CSS selectors. The Cardigann executor produces torrent results that
+lack the subtitle release notes and frame rates used for scoring.
+
+- Languages: Bulgarian and English only. A search for any other language returns nothing
+  without contacting the site.
+- Search: one windows-1251 form `POST` per language (`/index.php` with `act=search`, `movie`,
+  `yr` and `select-language`; `/search.php` with `m`, `y` and `l`). A movie uses its title and
+  year. An episode uses `Title 02 03` (season and episode), and rows whose title or release
+  name another episode are dropped. If the second language fails, the first language's
+  results remain available alongside a warning.
+- The parser prefers a dotted release name in the uploader's notes and falls back to
+  the listing title when the notes are empty. It skips explicitly unsupported formats
+  such as MicroDVD SUB. FPS and download counts come from their columns.
+- Download: `GET /index.php?act=download&attach_id={id}` (a RAR or ZIP) or
+  `GET /subtitles/{slug-id}/` (a ZIP). IDs are validated before any request. A web page
+  instead of a file is reported as a removed subtitle.
+- Test: loads the home page and checks the search form is there.
+- Politeness: requests carry the Constellarr user agent and no cookies. Each site gets at most
+  one request every ten seconds, across all providers pointing at it. HTTP 429 pauses like any
+  other rate limit. A Cloudflare challenge (`cf-mitigated: challenge`) is reported and never
+  bypassed.
+- [Yavka](https://yavka.net/subs.php) announced its shutdown for November 30, 2026.
+  It returned HTTP 503 in December, so it is unavailable in Connections.
 
 ### Provider archives
 
