@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -115,6 +116,12 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 	if titlovi := types[11]; titlovi.ID != providerTypeTitlovi || !titlovi.Movies || !titlovi.TV || len(titlovi.Fields) != 3 || titlovi.Fields[0].Key != "username" || titlovi.Fields[0].Secret ||
 		!titlovi.Fields[0].Required || titlovi.Fields[1].Key != "password" || !titlovi.Fields[1].Secret || !titlovi.Fields[1].Required || titlovi.Fields[2].Default != titloviEndpoint {
 		t.Fatalf("Titlovi type = %+v", titlovi)
+	}
+	for i, check := range map[int][3]string{12: {providerTypeHDBits, "username", "passkey"}, 13: {providerTypeLegendasNet, "email", "password"}} {
+		if kind := types[i]; kind.ID != check[0] || !kind.Movies || !kind.TV || len(kind.Fields) != 3 || kind.Fields[0].Key != check[1] || kind.Fields[0].Secret || !kind.Fields[0].Required ||
+			kind.Fields[1].Key != check[2] || !kind.Fields[1].Secret || !kind.Fields[1].Required || kind.Fields[2].Key != "endpoint" || kind.Fields[2].Default == "" {
+			t.Fatalf("provider type %d = %+v", i, kind)
+		}
 	}
 	if fields := types[1].Fields; len(fields) != 2 || fields[1].Key != "endpoint" || fields[1].Default != subDLEndpoint || types[2].Fields[1].Default != subsourceEndpoint {
 		t.Fatalf("SubDL and Subsource fields = %+v %+v", types[1].Fields, types[2].Fields)
@@ -631,6 +638,95 @@ func TestPrijevodiAndTitloviRankAndDownloadThroughTheService(t *testing.T) {
 	}{
 		{KindMovie, "movie-1", DownloadRequest{ProviderID: "prijevodi", FileID: "movie-501", Language: "hr"}, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].hr.srt"},
 		{KindEpisode, "episode-1", DownloadRequest{ProviderID: "titlovi", FileID: "2-401", Language: "hr"}, "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.hr.srt"},
+	} {
+		job, err := fixture.service.Download(ctx, check.kind, check.id, check.request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.service.execute(ctx, job)
+		if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" {
+			t.Fatalf("%s job = %+v, %v", check.request.ProviderID, stored, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(check.sidecar))); err != nil || string(data) != testSRT {
+			t.Fatalf("installed %s = %q, %v", check.sidecar, data, err)
+		}
+	}
+}
+
+func TestHDBitsAndLegendasNetRankAndDownloadThroughTheService(t *testing.T) {
+	fastLimiters(t)
+	hdbitsSite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/torrents":
+			serveFixture(t, w, "hdbits/torrents_movie.json")
+		case "/api/subtitles":
+			var body struct {
+				TorrentID int `json:"torrent_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			serveFixture(t, w, "hdbits/subtitles_"+strconv.Itoa(body.TorrentID)+".json")
+		case "/getdox.php":
+			w.Write([]byte(testSRT))
+		default:
+			t.Errorf("unexpected HDBits request %s", r.URL)
+		}
+	}))
+	defer hdbitsSite.Close()
+	legendas := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/login":
+			serveFixture(t, w, "legendasnet/login.json")
+		case "/api/v1/search/movie":
+			w.Write([]byte(`{"movies":[],"page":1,"per_page":25,"has_more":false}`))
+		case "/api/v1/search/tv":
+			serveFixture(t, w, "legendasnet/tv.json")
+		case "/api/v1/download/tv/t10.srt":
+			w.Write([]byte(testSRT))
+		default:
+			t.Errorf("unexpected Legendas.net request %s", r.URL)
+		}
+	}))
+	defer legendas.Close()
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	episode := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Episode", SeriesID: "series-1", SeriesTitle: "Show", SeriesIMDbID: "tt0903747",
+		Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, episode)
+	setProviders(t, fixture.service,
+		Provider{ID: "hdbits", Name: "HDBits", Type: providerTypeHDBits, Enabled: true, Settings: map[string]string{"endpoint": hdbitsSite.URL, "username": "member", "passkey": "pk"}},
+		Provider{ID: "legendas", Name: "Legendas.net", Type: providerTypeLegendasNet, Enabled: true, Settings: map[string]string{"endpoint": legendas.URL + "/api/v1", "email": "member@example.com", "password": "pw-" + t.Name()}})
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		kind, id, language, want string
+		automatic                bool
+	}{
+		{KindMovie, "movie-1", "en", "hdbits/5001", true},
+		{KindEpisode, "episode-1", "pt-BR", "legendas/t-21-2-3-10", true},
+	} {
+		outcome, err := fixture.service.Search(ctx, check.kind, check.id, []LanguagePreference{{Code: check.language, HearingImpaired: HearingAny}})
+		if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) == 0 {
+			t.Fatalf("%s %s search = %+v, %v", check.id, check.language, outcome, err)
+		}
+		best := outcome.Results[0]
+		if got := best.ProviderID + "/" + best.FileID; got != check.want || best.automatic != check.automatic || best.Score < defaultCutoffScore {
+			t.Fatalf("%s %s best = %s score %d automatic %v", check.id, check.language, got, best.Score, best.automatic)
+		}
+		// Results the release cannot confirm stay manual.
+		for _, other := range outcome.Results[1:] {
+			if other.automatic && other.ProviderID == "legendas" {
+				t.Fatalf("ambiguous Legendas.net result is automatic: %+v", other)
+			}
+		}
+	}
+	for _, check := range []struct {
+		kind, id string
+		request  DownloadRequest
+		sidecar  string
+	}{
+		{KindMovie, "movie-1", DownloadRequest{ProviderID: "hdbits", FileID: "5001", Language: "en"}, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].en.srt"},
+		{KindEpisode, "episode-1", DownloadRequest{ProviderID: "legendas", FileID: "t-21-2-3-10", Language: "pt-BR"}, "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.pt-BR.srt"},
 	} {
 		job, err := fixture.service.Download(ctx, check.kind, check.id, check.request)
 		if err != nil {

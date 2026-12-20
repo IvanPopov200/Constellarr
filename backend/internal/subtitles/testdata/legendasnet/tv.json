@@ -1,0 +1,7 @@
+{"tv_shows":[
+{"id":10,"name":"Show","tmdb_id":21,"uploader":"u1","path":"/api/v1/download/tv/t10.srt?movie_id=21&legenda_id=10","season":2,"episode":3,"release_name":"Show.S02E03.720p.HDTV-GRP","url":"https://legendas.net/tv_episode?tv_id=21&season=2&episode=3"},
+{"id":11,"name":"Show","tmdb_id":21,"uploader":"u2","path":"/api/v1/download/tv/t11.srt?movie_id=21&legenda_id=11","season":2,"episode":3,"release_name":"Show.S02E03.1080p.WEB-DL-OTHER","url":"https://legendas.net/tv_episode?tv_id=21&season=2&episode=3"},
+{"id":12,"name":"Show","tmdb_id":22,"uploader":"u3","path":"/api/v1/download/tv/t12.srt?movie_id=22&legenda_id=12","season":2,"episode":3,"release_name":"Show.S02E03.1080p.WEB-DL-OTHER","url":"https://legendas.net/tv_episode?tv_id=22&season=2&episode=3"},
+{"id":13,"name":"Show","tmdb_id":21,"uploader":"u4","path":"/api/v1/download/tv/t13.srt?movie_id=21&legenda_id=13","season":2,"episode":4,"release_name":"Show.S02E04.720p.HDTV-GRP","url":"https://legendas.net/tv_episode?tv_id=21&season=2&episode=4"},
+{"id":14,"name":"Other Show","tmdb_id":23,"uploader":"u5","path":"/api/v1/download/tv/t14.srt?movie_id=23&legenda_id=14","season":2,"episode":3,"release_name":"Other.Show.S02E03.720p.HDTV-GRP","url":"https://legendas.net/tv_episode?tv_id=23&season=2&episode=3"}
+],"page":1,"per_page":25,"has_more":false}

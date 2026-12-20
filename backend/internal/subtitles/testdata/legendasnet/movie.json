@@ -1,0 +1,4 @@
+{"movies":[
+{"id":1,"name":"Film","tmdb_id":11,"uploader":"u1","path":"/api/v1/download/movie/2020/sub%20dir/Film.2020.1080p.WEB-DL-GRP.srt?movie_id=11&legenda_id=1","release_name":"Film.2020.1080p.WEB-DL-GRP"},
+{"id":2,"name":"Film","tmdb_id":11,"uploader":"u2","path":"/api/v1/download/movie/m2.srt?movie_id=11&legenda_id=2","release_name":"Film.2020.2160p.BluRay-OTHER","comment":"Legenda forced"}
+],"page":1,"per_page":25,"has_more":false}

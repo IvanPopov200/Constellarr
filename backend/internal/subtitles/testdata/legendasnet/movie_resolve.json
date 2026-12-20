@@ -1,0 +1,7 @@
+{"movies":[
+{"id":1,"name":"Film","tmdb_id":11,"uploader":"u1","path":"/api/v1/download/movie/2020/sub%20dir/Film.2020.1080p.WEB-DL-GRP.srt?movie_id=11&legenda_id=1","release_name":"Film.2020.1080p.WEB-DL-GRP"},
+{"id":2,"name":"Film","tmdb_id":11,"uploader":"u2","path":"/api/v1/download/movie/m2.srt?movie_id=11&legenda_id=2","release_name":"Film.2020.2160p.BluRay-OTHER"},
+{"id":3,"name":"Film","tmdb_id":11,"uploader":"u3","path":"https://elsewhere.example/api/v1/download/movie/m3.srt?legenda_id=3","release_name":"Film.2020"},
+{"id":4,"name":"Film","tmdb_id":11,"uploader":"u4","path":"/api/v1/download/movie/../../login?legenda_id=4","release_name":"Film.2020"},
+{"id":5,"name":"Film","tmdb_id":11,"uploader":"u5","path":"/api/v1/download/movie/m5.srt?legenda_id=6","release_name":"Film.2020"}
+],"page":1,"per_page":25,"has_more":true}

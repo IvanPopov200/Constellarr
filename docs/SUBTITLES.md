@@ -96,7 +96,8 @@ order. The list holds up to 64 rows. Removing every provider leaves the list emp
 Only a configuration saved before any provider existed gets the default OpenSubtitles row.
 
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
-an API key, Assrt needs an API token, and Titlovi needs a username and password.
+an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
+username and passkey, and Legendas.net needs an email and password.
 Subs.sab.bz, Subsunacs and Subvault need no account.
 Subvault and BetaSeries cover TV only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
@@ -109,8 +110,9 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online and Titlovi share one request path.
-API keys go in headers. Titlovi takes the account credentials and session token in query parameters.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits and Legendas.net share one request path.
+API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
+and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
 Each account has a limiter that outlives the short-lived client built for every search and
 download. Bodies are bounded, and HTTP 401/403 map to a credential-free "rejected the API key"
@@ -427,6 +429,78 @@ Use HTTPS and avoid logging query strings at a proxy.
   result's `Link`. A custom endpoint serves files from its own origin. A tiny page instead of
   a file reports a removed subtitle. Serbian results retain their script for archive selection and decoding.
 
+#### HDBits
+
+Choose `hdbits` and enter your HDBits.org username and passkey. The default site URL is
+`https://hdbits.org`. Constellarr uses the JSON API that Bazarr, Prowlarr and Jackett use.
+Each API request sends `username` and `passkey` in a JSON body. HDBits reports
+failures in a `status` field, usually with HTTP 200. Status 4 or 5 means the credentials were
+rejected. Other nonzero statuses are reported with their message, and HTTP 403 means the query
+limit was reached. Test sends `POST /api/test`. The subtitle provider downloads only
+subtitle files and leaves the built-in tracker settings unchanged.
+
+- Movie searches send `POST /api/torrents` with `imdb.id` and categories 1 (movie) and 3
+  (documentary). If no torrent matches, Constellarr searches by title. Episodes first try the series IMDb ID
+  with category 2 (TV). The catalog has no TVDB IDs. HDBits can refuse IMDb lookups for TV
+  (status 9) or titles it has not imported (status 8). When it does, or when nothing matches,
+  episodes search the text `{series} SxxEyy`.
+- Torrents with another IMDb ID are dropped. A movie torrent without the same IMDb ID needs the IMDb title and year
+  on HDBits, or a name that begins with the title and year. TV torrents must match the series
+  by IMDb ID or title, and the torrent name must identify the requested episode or its season pack.
+- Constellarr makes at most one `POST /api/subtitles` per torrent, and at most eight per search. It reads
+  single episodes before packs. Within each group it prioritizes matching release group, source and resolution.
+  A nonzero status for one torrent skips that torrent. Credential, limit and transport failures end the search.
+- Only `.srt`, `.ass`, `.ssa`, `.zip` and `.rar` files count. Extras, commentary and lyrics are
+  skipped. The `forced` tag marks a forced track. HDBits and Legendas.net recognize `SDH`
+  and `hearing impaired` in release names. They also recognize `CC` in HDBits subtitle titles
+  and Legendas.net comments. HDBits uses some country codes, so `uk` is English (`en`),
+  `br` is `pt-BR`, `gr` is Greek (`el`) and `se` is Swedish (`sv`). Other codes are read as
+  language tags.
+- The torrent name is the release. Subtitles from a verified single-episode or movie torrent
+  can download automatically when their release agrees with the video. Season packs and
+  multi-episode torrents require a subtitle that identifies one episode. An archive named
+  for multiple episodes stays manual even if its title names just one. A different episode
+  in either the subtitle title or its file name rules out the result.
+- The download ID is the numeric subtitle ID. Download fetches `/getdox.php?id=…&passkey=…`
+  from the configured site. HDBits requests never follow redirects, because Go resends a `POST`
+  body on HTTP 307 and 308 and the download carries the passkey. Errors do not include the passkey,
+  and transport errors drop the URL. A page or JSON reply in place of a file reports that the passkey
+  was refused or that the subtitle is gone.
+
+#### Legendas.net
+
+Choose `legendasnet` and enter your Legendas.net email and password. The default endpoint is
+`https://legendas.net/api/v1`, following the
+[official API reference](https://desenvolvedor.legendas.net/reference/login). Legendas.net
+has only Brazilian Portuguese (`pt-BR`), so a `pt` or `pt-BR` request uses it.
+
+- Signing in with `POST /login` and a JSON `email` and `password` returns a one-hour bearer
+  `access_token`. Constellarr caches it in memory per endpoint and account for 50 minutes. A
+  refused token is replaced once, and Test always signs in afresh. Test reports the 15-a-day
+  limit for free accounts (`user_type` 0). HTTP 401 at sign-in means wrong credentials or an inactive account.
+  Requests never follow redirects, so neither the password body nor the token can reach another host.
+- Constellarr spaces sign-ins at least 10 seconds apart and searches at least 2 seconds apart
+  per endpoint. It also spaces downloads at least 5 seconds apart per account, applying the
+  [movie download limit](https://desenvolvedor.legendas.net/reference/downloadmovie) to TV as well.
+- Search reads `GET /search/movie` or `GET /search/tv` with `tv_season` and `tv_episode`,
+  two pages of 25 at most. It first passes `imdb_id` (the series ID for episodes). The site's IMDb lookup can
+  miss titles it has, so an empty answer is followed by a `name` search. Hits carry a TMDB
+  ID but no year, language or IMDb ID.
+- An exact release file name verifies a result even when several titles match. Otherwise,
+  automatic selection needs a single TMDB ID among the candidates and either an IMDb match
+  or a movie release that starts with the title and year. Other title matches stay manual.
+  Episodes must match the season and episode exactly at search and download time. A comment or release containing `forced`
+  or `foreign` marks a forced track.
+- Download IDs are `m-{tmdb}-{id}` or `t-{tmdb}-{season}-{episode}-{id}`. Download repeats
+  the search by TMDB ID (and episode) for up to four pages, stopping as soon as it finds
+  the exact subtitle and its `path`. The path must be below `{endpoint}/download/movie/` or `/download/tv/`, keep
+  the same `legenda_id`, and contain no `.` or `..` segments. Each segment is escaped again,
+  including subfolders. A path outside that folder or on another host is refused.
+- A spent daily quota comes back as HTTP 200 JSON with a message that names the account's
+  email. Constellarr reports it as a quota without quoting it and pauses the provider until
+  the next midnight in Brasília time (UTC−3). The site does not document the time zone. Other JSON
+  replies are reported as a notice instead of a subtitle, and HTTP 404 means the subtitle is gone.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -503,7 +577,10 @@ the IMDb ID, and Subvault accepts a series matched by title and year. Subs.ro an
 results need a dotted release name in the description. BetaSeries results need a file
 named for the episode, and Assrt results need the release evidence described above.
 Prijevodi-Online results need the title verified by IMDb ID or title and year, and Titlovi
-results need the exact title with the movie's year or the exact episode. Upgrading preserves
+results need the exact title with the movie's year or the exact episode. HDBits results need a
+verified torrent as described above, and season pack subtitles must name the episode.
+Legendas.net results need a single TMDB title found by IMDb ID, a release with the title and year,
+or the video's exact file name. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
@@ -686,7 +763,7 @@ A machine translation counts as present for the profile cutoff and the Wanted li
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
 class or upgrade window. Results from Subs.sab.bz, Subsunacs, Subvault, Subs.ro, SubX,
-BetaSeries, Assrt, Prijevodi-Online and Titlovi must still be verified.
+BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits and Legendas.net must still be verified.
 Constellarr checks the file digest before replacement to protect edits and moves the
 original translation to the recycle folder.
 

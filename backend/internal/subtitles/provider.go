@@ -237,6 +237,30 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "API endpoint", Default: titloviEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newTitlovi(cfg, client) },
+}, {
+	ID:          providerTypeHDBits,
+	Name:        "HDBits",
+	Description: "Subtitles uploaded for HDBits.org torrents, found by IMDb ID or title. Needs an HDBits username and passkey; torrents are never downloaded.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "username", Label: "Username", Required: true},
+		{Key: "passkey", Label: "Passkey", Secret: true, Required: true},
+		{Key: "endpoint", Label: "Site URL", Default: hdbitsEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newHDBits(cfg, client) },
+}, {
+	ID:          providerTypeLegendasNet,
+	Name:        "Legendas.net",
+	Description: "Brazilian Portuguese subtitles found by IMDb ID or title. Sign in with a Legendas.net account; free accounts download 15 subtitles a day.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "email", Label: "Email", Required: true},
+		{Key: "password", Label: "Password", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: legendasEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newLegendasNet(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -515,11 +539,11 @@ func (a *keyedAPI) attempt(ctx context.Context, method, route string, params url
 	}
 	response, err := a.client.Do(request)
 	if err != nil {
-		// Even a malformed redirect can quote a password, token or ticket from the query.
+		// Even a malformed redirect can quote a password, passkey, token or ticket from the query.
 		if failure, ok := err.(*url.Error); ok && errors.Is(failure.Err, ErrUnsafe) {
 			return nil, nil, fmt.Errorf("%s request failed: %w", a.provider, failure.Err)
 		}
-		if params.Has("password") || params.Has("token") || params.Has("ticket") {
+		if params.Has("password") || params.Has("passkey") || params.Has("token") || params.Has("ticket") {
 			err = errors.New("provider connection failed")
 		}
 		return nil, nil, sanitizeProviderError(ctx, a.provider+" request failed", err, a.apiKey)
