@@ -304,6 +304,21 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "Site URL", Default: napisy24Endpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newNapisy24(cfg, client) },
+}, {
+	ID:          providerTypeSuperSubtitles,
+	Name:        "SuperSubtitles",
+	Description: "Hungarian and English subtitles from feliratok.eu, found by title. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: superSubtitlesEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSuperSubtitles(cfg, client) },
+}, {
+	ID:          providerTypeSubtitulamos,
+	Name:        "Subtitulamos.tv",
+	Description: "English and Spanish (Spain and Latin America) TV episode subtitles, found by series title. No account needed.",
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subtitulamosEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubtitulamos(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

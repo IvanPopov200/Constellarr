@@ -99,8 +99,9 @@ OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Onl
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
 username (or email) and password for downloads.
-Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom and NapiProjekt need no account.
-Subvault and BetaSeries cover TV only, and Subtis covers movies only. The others
+Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles and
+Subtitulamos.tv need no account.
+Subvault, BetaSeries and Subtitulamos.tv cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
@@ -111,7 +112,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom and NapiProjekt share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles and Subtitulamos.tv share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -598,6 +599,56 @@ registration. Constellarr uses the website for individual titles.
   the shared archive and encoding checks. A web page returned as a download raises an error.
   Requests to the site are paced three seconds apart and redirects must stay on the same origin.
 
+#### SuperSubtitles
+
+Choose `supersubtitles` for Hungarian (`hu`) and English movie and episode subtitles from
+feliratok.eu. The only setting is the site URL (default `https://feliratok.eu`), and no account is
+needed. Requests are spaced at least two seconds apart per site and never follow a redirect to
+another origin.
+
+- Episodes look up the series with `GET /index.php?action=autoname&nyelv=0&term=<title>`. Exactly
+  one listed show must have the series title, ignoring case and punctuation. A listed year that
+  differs from the library's drops a show, and the year picks between shows that share a name.
+  Otherwise the episode is skipped.
+- `GET /index.php?action=xbmc&sid=<id>&ev=<season>&rtol=<episode>` lists the episode's subtitles,
+  as an object keyed by row number or an array. When it lists nothing, the whole season is read
+  again without `rtol`. `Magyar` is Hungarian and `Angol` is English. Rows must have a numeric
+  `felirat`, the season in `evad`, and the episode in `ep` unless `evadpakk` marks a season pack.
+  Rows whose name (`Show - 2x03 (release)`) or file name (`fnev`) points at another episode are
+  dropped. Rows repeating an ID add releases to it.
+- Movies read the first page of `GET /index.php?search=<title>&tab=film`. Each row's original title
+  (`Title (Alternative) (year) (releases)`) must match the title or an alternative exactly, and
+  the year must match when the library has one, which excludes sequels and remakes. The download
+  link must be the relative `index.php?action=letolt` link with a numeric `felirat`. Rows for
+  episode files are skipped. Subtitles marked `szinkronoshoz` (for the dubbed version) or named
+  forced are listed as forced.
+- When a subtitle lists several releases, Constellarr scores the one that best matches the video.
+  Single episodes and movies matched with the year can download automatically after release
+  agreement. Season packs and movies without a library year stay manual.
+- Download sends `GET /index.php?action=letolt&felirat=<id>` to the configured site. Raw subtitles,
+  ZIP and RAR archives go through the shared archive and encoding checks, which keep only the
+  requested episode from a pack. A web page or an empty body reports a removed subtitle.
+- Test looks up `Breaking Bad` and needs a non-empty list.
+
+#### Subtitulamos.tv
+
+Choose `subtitulamos` for English and Spanish TV episode subtitles. The only setting is the site
+URL (default `https://www.subtitulamos.tv`), and no account is needed. Requests are spaced at
+least one second apart per site and never follow a redirect to another origin.
+
+- Search sends `GET /search/query?q=<series>`. Exactly one `show_name` must match the series title,
+  with the year deciding between same-named shows as for SuperSubtitles. `GET /shows/<id>` opens
+  an episode page. If the season and episode in `#season-choices` and `#episode-choices` are not
+  selected, Constellarr follows only same-site `/episodes/<id>/<slug>` links. The final page must
+  name the show and show the requested `(SxE)` numbers.
+- `English` is `en`, `Español (España)` is `es-ES` and `Español (Latinoamérica)` is `es-419`; other
+  languages are skipped. A version is listed only with a single `/subtitles/<id>/download` link and,
+  if it has a progress bar, 100% progress. The version name lists release groups separated by `/`.
+- Episodes are verified on the page, so results can download automatically after release agreement.
+- Download sends `GET /subtitles/<id>/download`. A web page or an empty body reports a removed
+  subtitle.
+- Test searches for `The Last Ship` and needs a non-empty list.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -680,7 +731,9 @@ Legendas.net results need a single TMDB title found by IMDb ID, a release with t
 or the video's exact file name. Subtis results need a hash match, or the IMDb ID and the
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
 episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded
-automatically. Upgrading preserves
+automatically. SuperSubtitles results need one show matched by exact title (and year where it
+decides) and the single episode, or the exact movie title and year. Subtitulamos.tv results need
+one show matched by exact title and the episode verified on its page. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
@@ -863,7 +916,8 @@ A machine translation counts as present for the profile cutoff and the Wanted li
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
 class or upgrade window. Results from Subs.sab.bz, Subsunacs, Subvault, Subs.ro, SubX,
-BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis and Wizdom must still be verified.
+BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom and SuperSubtitles
+must still be verified.
 Constellarr checks the file digest before replacement to protect edits and moves the
 original translation to the recycle folder.
 

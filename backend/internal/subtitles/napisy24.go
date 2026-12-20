@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -190,8 +189,7 @@ func (p *napisy24) Download(ctx context.Context, fileID string) (Downloaded, err
 	if err != nil {
 		return Downloaded{}, err
 	}
-	head := bytes.ToLower(bytes.TrimSpace(data[:min(len(data), 512)]))
-	if kind, _, _ := mime.ParseMediaType(header.Get("Content-Type")); kind == "text/html" || bytes.HasPrefix(head, []byte("<!doctype html")) || bytes.HasPrefix(head, []byte("<html")) {
+	if webPage(data, header) {
 		return Downloaded{}, errors.New("Napisy24 returned a web page instead of the subtitle. The file may have been removed")
 	}
 	return Downloaded{Data: data, FileName: attachmentName(header)}, nil

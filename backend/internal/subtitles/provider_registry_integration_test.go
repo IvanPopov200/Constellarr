@@ -128,6 +128,11 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 			t.Fatalf("provider type %d = %+v", i, kind)
 		}
 	}
+	for i, check := range map[int][3]string{18: {providerTypeSuperSubtitles, superSubtitlesEndpoint}, 19: {providerTypeSubtitulamos, subtitulamosEndpoint}} {
+		if kind := types[i]; kind.ID != check[0] || kind.Movies != (i == 18) || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default != check[1] {
+			t.Fatalf("provider type %d = %+v", i, kind)
+		}
+	}
 	if kind := types[16]; kind.ID != providerTypeNapiProjekt || !kind.Movies || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default != napiProjektEndpoint {
 		t.Fatalf("NapiProjekt type = %+v", kind)
 	}
@@ -903,6 +908,39 @@ func TestNapisy24SearchesAndDownloadsOnlyWhenAPersonAsks(t *testing.T) {
 		t.Fatalf("job = %+v, %v, sign-ins %d", stored, err, site.logins)
 	}
 	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].pl.srt")); err != nil || string(data) != polishSRT {
+		t.Fatalf("installed = %q, %v", data, err)
+	}
+}
+
+func TestSuperSubtitlesDownloadsAMatchingMovieUnattended(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(superSubtitlesFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	setProviders(t, fixture.service, Provider{ID: "feliratok", Name: "SuperSubtitles", Type: providerTypeSuperSubtitles, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fixture.service.autoSearchReady(ctx, cfg) {
+		t.Fatal("SuperSubtitles must take part in automatic searches")
+	}
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "hu"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "hu"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].hu.srt")); err != nil || string(data) != hungarianSRT {
 		t.Fatalf("installed = %q, %v", data, err)
 	}
 }
