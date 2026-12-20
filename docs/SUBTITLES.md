@@ -100,7 +100,7 @@ an API key, Assrt needs an API token, Titlovi needs a username and password, HDB
 username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
 username (or email) and password for downloads.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
-Subtitulamos.tv and TVsubtitles.net need no account.
+Subtitulamos.tv, TVsubtitles.net, Titrari.ro and Subtitrari-noi.ro need no account.
 Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -112,7 +112,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv and TVsubtitles.net share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro and Subtitrari-noi.ro share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -677,6 +677,46 @@ spaced at least two seconds apart per site and never follow a redirect to anothe
   requested episode.
 - Test reads the show list and needs at least one show.
 
+#### Titrari.ro and Subtitrari-noi.ro
+
+Choose `titrari` for Romanian and English subtitles, or `subtitrarinoi` for Romanian ones, for movies
+and TV episodes. The only setting is the site URL (default `https://www.titrari.ro` and
+`https://www.subtitrari-noi.ro`), and no account is needed. Both search by the movie's IMDb ID, or the
+series' for an episode, so titles without one are not searched. Requests are spaced at least five
+seconds apart for Titrari and two seconds for Subtitrari-noi per site, and never follow a redirect to
+another origin.
+
+- Titrari reads the advanced search page name from the home page's `Cautare avansata` link and keeps
+  it for a day. It then sends `GET /?page=<name>&z5=<IMDb digits>&z8=<language>` with the site's other
+  filters left open. `z8` is `1` for Romanian, `2` for English and `-1` for both, so one request
+  covers every wanted language. Movies use the first 20 results. Episode searches read a second page when the site
+  has one. A `get.php?id=<n>` link marks each subtitle. The same row must carry exactly one IMDb
+  title link, through the site's `redirect.php?url=` link, and it must equal the wanted ID. It also
+  needs exactly one language flag (`flags/1.gif` Romanian, `flags/2.gif` English). The following rows give
+  the frame rate, download count, disc count and the uploader's comment. Movies on more than one
+  disc are skipped. HTTP 429, or HTTP 404 with a "Too many requests" page, pauses the provider.
+- Subtitrari-noi posts its own search form to `POST /paginare_filme.php` with
+  `cautare` and `query_q` set to the IMDb digits, `X-Requested-With: XMLHttpRequest` and the
+  site as `Referer`. Each `div#round` is one subtitle. Its download link must start with
+  `<id>-`, which must also be the ID of its details link. The item needs the `steag_ro.gif` flag and
+  exactly one IMDb link, which must equal the wanted ID. The uploader's note is the block after the
+  item's `#bottom` spacer. Download links can embed another address, so only the numeric ID is kept.
+  Download requests `GET /<id>-`, which the site serves whatever follows the dash.
+- The release is the dotted release name in the comment that best agrees with the video, or the
+  comment's first line. Neither site marks forced or hearing-impaired subtitles.
+- An episode listing that names only the wanted episode, such as `S02E03` or `Sezonul 2 Episodul 3`,
+  counts as an IMDb match. A listing for the wanted season (`Sezonul 2`, `S02`, `Sezoanele 1-5`), or
+  one that names no season, is a season archive. It is shown with download ID `<id>:pack` and is
+  never downloaded automatically from the listing alone. Listings that name only other seasons or
+  episodes are left out. If no available episode listing matches the release, automatic search checks
+  up to two season archives for a file named for that exact episode (`SxxEyy`). It skips known frame
+  rate mismatches and tries the best matching releases first. Files named only for the episode inherit
+  the listing’s release. The queued download reuses the archive for 15 minutes and extracts only the chosen file.
+- Download takes the numeric ID only and refuses a web page. A season archive must be a ZIP or RAR
+  archive. A lone subtitle without an episode in its name is refused. Shared archive checks select
+  the requested episode.
+- Test reads the Titrari home page's search link, or searches Subtitrari-noi for a well-known movie.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -761,7 +801,9 @@ video's exact file name. Wizdom results need the IMDb ID and, for episodes, a re
 episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded
 automatically. SuperSubtitles results need one show matched by exact title (and year where it
 decides) and the single episode, or the exact movie title and year. Subtitulamos.tv and
-TVsubtitles.net results need one show matched by exact title and the episode verified on its page. Upgrading preserves
+TVsubtitles.net results need one show matched by exact title and the episode verified on its page.
+Titrari.ro and Subtitrari-noi.ro results need the IMDb ID and either a listing naming only the
+episode or a season archive holding a file named for it. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

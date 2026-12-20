@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -286,7 +285,7 @@ func listed(query SearchQuery, title, cell string) (exact, pack bool) {
 
 // conflicts reports a release or frame rate whose timing cannot fit the video, such as another cut.
 func conflicts(query SearchQuery, release string, fps float64) bool {
-	return quality.Parse(release).Edition != query.Video.Edition || (query.Video.FPS > 0 && fps > 0 && math.Abs(query.Video.FPS-fps) > 0.05)
+	return quality.Parse(release).Edition != query.Video.Edition || query.Video.fpsConflict(fps)
 }
 
 func sameName(a, b string) bool {

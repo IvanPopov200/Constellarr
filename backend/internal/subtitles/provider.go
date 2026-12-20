@@ -326,6 +326,22 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: tvSubtitlesEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newTVSubtitles(cfg, client) },
+}, {
+	ID:          providerTypeTitrari,
+	Name:        "Titrari.ro",
+	Description: "Romanian and English movie and episode subtitles, found by IMDb ID. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: titrariEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newTitrari(cfg, client) },
+}, {
+	ID:          providerTypeSubtitrariNoi,
+	Name:        "Subtitrari-noi.ro",
+	Description: "Romanian movie and episode subtitles, found by IMDb ID. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subtitrariNoiEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubtitrariNoi(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -543,6 +559,8 @@ type keyedAPI struct {
 	status func(route string, response *http.Response) error
 	// dailyQuota marks a provider whose HTTP 429 means the key's daily quota is spent.
 	dailyQuota bool
+	// headers are fixed request headers a site expects, such as those of its own search form.
+	headers http.Header
 }
 
 func newKeyedAPI(provider string, cfg Provider, client *http.Client, fallback, header, prefix string, every time.Duration) (*keyedAPI, error) {
@@ -584,7 +602,9 @@ func (a *keyedAPI) attempt(ctx context.Context, method, route string, params url
 		target += "?" + params.Encode()
 	}
 	var body io.Reader
-	if payload != nil {
+	if form, ok := payload.(url.Values); ok {
+		body = strings.NewReader(form.Encode())
+	} else if payload != nil {
 		encoded, err := json.Marshal(payload)
 		if err != nil {
 			return nil, nil, errors.New("subtitles: provider request could not be built")
@@ -596,7 +616,12 @@ func (a *keyedAPI) attempt(ctx context.Context, method, route string, params url
 		return nil, nil, errors.New("subtitles: provider request could not be built")
 	}
 	request.Header.Set("User-Agent", userAgent)
-	if payload != nil {
+	for key, values := range a.headers {
+		request.Header[key] = values
+	}
+	if _, ok := payload.(url.Values); ok {
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	} else if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
 	if a.header != "" {
@@ -1187,6 +1212,10 @@ type videoRelease struct {
 	FPS float64
 }
 
+func (v videoRelease) fpsConflict(fps float64) bool {
+	return v.FPS > 0 && fps > 0 && math.Abs(v.FPS-fps) > 0.05
+}
+
 // scoreResult rates a result from 0 to 100 against a wanted variant and the video on disk, and says why it matched.
 // Language and variant gate the result, a hash match is certain, release agreement earns most points, and popularity breaks ties.
 func scoreResult(want LanguagePreference, video videoRelease, result Result) (int, string) {
@@ -1244,7 +1273,7 @@ func scoreRelease(video videoRelease, result Result, score int) (int, string) {
 	if video.Edition != have.Edition {
 		score -= 40
 	}
-	if video.FPS > 0 && result.FPS > 0 && math.Abs(video.FPS-result.FPS) > 0.05 {
+	if video.fpsConflict(result.FPS) {
 		score -= 40
 	}
 	matchedBy := matchTitle
