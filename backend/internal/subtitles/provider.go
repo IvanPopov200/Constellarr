@@ -412,6 +412,18 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subClubEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubClub(cfg, client) },
+}, {
+	ID:          providerTypePipocas,
+	Name:        "Pipocas.tv",
+	Description: "Portuguese, Brazilian Portuguese, English and Spanish movie and TV subtitles, found by title. Sign in with a Pipocas.tv account.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "username", Label: "Username", Required: true},
+		{Key: "password", Label: "Password", Secret: true, Required: true},
+		{Key: "endpoint", Label: "Site URL", Default: pipocasEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newPipocas(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

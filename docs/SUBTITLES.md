@@ -97,8 +97,8 @@ Only a configuration saved before any provider existed gets the default OpenSubt
 
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
-username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
-username (or email) and password for downloads.
+username and passkey, Legendas.net needs an email and password, Napisy24 needs a
+username (or email) and password for downloads, and Pipocas.tv needs a username and password.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
 Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu need no account.
@@ -113,7 +113,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu and Pipocas.tv share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -901,6 +901,44 @@ with only its root as `Referer`. Redirects must stay on the configured origin.
   a clear message. Archives checked in the last 15 minutes are reused without another request. Test
   searches a well-known title and needs at least one row. Tests use synthetic pages and archives.
 
+#### Pipocas.tv
+
+Choose `pipocas` for Portuguese, Brazilian Portuguese, English and Spanish movie and TV subtitles. It is not
+enabled until it is added. Enter your Pipocas.tv username and password in Connections; the password is saved
+as a secret. The default site URL is `https://pipocas.tv`, and sign-in needs HTTPS (loopback HTTP is allowed
+for testing). Search and download pages are for signed-in members only.
+
+- Sign-in reads `GET /login`, takes the `_token` of the form with a password field (or the `csrf-token` meta tag)
+  and posts `_token`, `username` and `password` back to `/login` in a new cookie jar. The form must post to `/login`
+  on the configured site. A page that still shows the sign-in form or `Cria uma conta` means the credentials were
+  rejected; Constellarr then makes no further sign-in attempts with those credentials for 15 minutes unless **Test** runs.
+  Test always signs in afresh. If the response lacks a logout link, Constellarr also checks access to the
+  members-only subtitle page. A session is reused for up to an hour across searches and downloads. If a
+  request is redirected to the sign-in page or gets HTTP 419, Constellarr signs in again once. Cookies stay in memory
+  and redirects must stay on the configured origin.
+- Searches are spaced at least five seconds apart per site, as in Bazarr. Sign-ins, subtitle pages and downloads
+  are spaced one second apart. Each wanted language runs one search, `GET /legendas?t=rel&l=<filter>&page=1&s=<terms>`,
+  where the terms are the movie title or `Series S01E02`. `pt` and `pt-PT` use the `portugues` filter (labelled
+  `pt-PT`), `pt-BR` uses `brasileiro`, `en` uses `ingles` and `es` uses `espanhol`. Regional English and Spanish
+  requests such as `es-MX` are not searched, because the site does not name the region.
+- Results are `a.text-dark.no-decoration` links to `/legendas/info/<id>` on the configured site. A subtitle listed
+  under two language filters is left out. One search opens at most ten subtitle pages, taking the top results
+  from each language first. These pages give the release
+  (`h3.title span.font-normal`), the hits (`span.hits.hits-pd div`) and a same-site `/legendas/download/<id>` link.
+- A movie release must start with the exact title followed by the movie's year or by a word that is not a year,
+  and must not name an episode. An episode release must name the wanted season and include the episode, and
+  any series title it names must be exact. An explicit series year must agree with the catalog when known.
+  A movie release with the title and year, or an episode release with the
+  series title and only the wanted episode, is identified and can be downloaded automatically when it agrees with
+  the video's release. Releases without the year or series title, and season packs, stay manual.
+- The download ID is the download link's ID (letters, digits, `_` and `-`, at most 64 characters), so a queued job
+  or a fresh process only needs to sign in and request `/legendas/download/<id>`. ZIP and RAR archives and raw
+  subtitles go through the shared archive and encoding checks. A web page returned in place of the subtitle fails,
+  and HTTP 404 means the subtitle is gone.
+- The sign-in form and public sign-in redirect were checked against the live site. No account was available, so
+  the signed-in search, subtitle and download pages are tested only with synthetic pages built from the Bazarr
+  provider's selectors.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -980,7 +1018,8 @@ Prijevodi-Online results need the title verified by IMDb ID or title and year, a
 results need the exact title with the movie's year or the exact episode. HDBits results need a
 verified torrent as described above, and season pack subtitles must name the episode.
 Legendas.net results need a single TMDB title found by IMDb ID, a release with the title and year,
-or the video's exact file name. Subtis results need a hash match, or the IMDb ID and the
+or the video's exact file name. Pipocas.tv results need a release with the exact title and movie year, or the
+exact series title and only the episode. Subtis results need a hash match, or the IMDb ID and the
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
 episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded
 automatically. SuperSubtitles results need one show matched by exact title (and year where it
