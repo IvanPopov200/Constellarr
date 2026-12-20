@@ -100,7 +100,7 @@ an API key, Assrt needs an API token, Titlovi needs a username and password, HDB
 username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
 username (or email) and password for downloads.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
-Subtitulamos.tv, TVsubtitles.net, Titrari.ro and Subtitrari-noi.ro need no account.
+Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs and GreekSubtitles need no account.
 Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -112,7 +112,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro and Subtitrari-noi.ro share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs and GreekSubtitles share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -717,6 +717,43 @@ another origin.
   the requested episode.
 - Test reads the Titrari home page's search link, or searches Subtitrari-noi for a well-known movie.
 
+#### GreekSubs and GreekSubtitles
+
+Choose `greeksubs` for Greek subtitles, or `greeksubtitles` for Greek and English ones, for movies and
+TV episodes. The only setting is the site URL (default `https://greeksubs.net` and
+`https://gr.greek-subtitles.com`), and no account is needed. Requests are spaced at least two seconds
+apart per site.
+
+- GreekSubs reads `GET /en/view/<IMDb ID>`, the movie's page or the series' page, whose canonical link
+  must name the same ID. HTTP 404 means the site has no page for it. A series page links each episode
+  page as `Season N Episode M`. Exactly one such link on the configured site must name the wanted
+  episode. Season packs, other hosts and ambiguous links are ignored. The episode page must have the
+  same canonical ID, a `Season N | Episode M` heading for the wanted episode and a link back to the
+  series. Each Greek (`alt="el"`) row's `downloadMe('<id>')` button gives the subtitle ID. The row also
+  gives the download count and release name. Movie rows naming an episode, and episode rows naming
+  another episode, are left out. The download ID is `<page IMDb ID>/<subtitle ID>`.
+- A GreekSubs download reads that page again in a fresh cookie session for its one-use `secCode`,
+  checks the subtitle is still listed, and requests `GET /dll/<subtitle ID>/0/<secCode>` with the page as
+  `Referer`. Redirects must stay on the site, and a web page in place of a file is refused. The code is
+  never stored, logged or quoted in errors. If the site returns its download form, Constellarr
+  submits only the four download fields to the same URL in the same session.
+- GreekSubtitles reads the first page of `GET /search.php?name=<title> <year>` for a movie, or
+  `<series> SxxEyy` for an episode. Each `td.latest_name` cell's first link must point to
+  `subtitles.gr/subtitles/<slug>/<id>/`. The flag file names `el.gif` and `en.gif` identify Greek
+  and English. The link's title attribute is ignored. The listing must name the title and,
+  for a movie, the wanted year and no episode. For an episode it must name only the wanted episode.
+  It is an exact match when it starts with the title, followed by the year or `SxxEyy`, with an
+  optional matching year before `SxxEyy`. Other listings, and every movie without a year, are only
+  shown for manual download. Listings whose download ID (`<id>/<slug>`) exceeds 128 bytes are skipped.
+- A GreekSubtitles download requests `GET /getp.php?id=<id>` with the detail page as `Referer`.
+  For the default site this goes to `https://www.greeksubtitles.info`, with
+  `https://www.subtitles.gr/subtitles/<slug>/<id>/` as `Referer`. A custom site URL serves both
+  itself. The file host redirects to its `/subs/` folder over plain HTTP. Constellarr follows only
+  that folder on the same host, over HTTPS when the site uses HTTPS. The result must be a ZIP or RAR
+  archive.
+- Test reads a well-known movie's GreekSubs page and its download code, or searches GreekSubtitles
+  for a well-known movie.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -803,7 +840,9 @@ automatically. SuperSubtitles results need one show matched by exact title (and 
 decides) and the single episode, or the exact movie title and year. Subtitulamos.tv and
 TVsubtitles.net results need one show matched by exact title and the episode verified on its page.
 Titrari.ro and Subtitrari-noi.ro results need the IMDb ID and either a listing naming only the
-episode or a season archive holding a file named for it. Upgrading preserves
+episode or a season archive holding a file named for it. GreekSubs results need the exact IMDb page,
+and for episodes the one linked page verified for the episode. GreekSubtitles results need a listing
+that starts with the exact title followed by the year, or by the single episode. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

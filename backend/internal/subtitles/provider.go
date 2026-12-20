@@ -342,6 +342,22 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subtitrariNoiEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubtitrariNoi(cfg, client) },
+}, {
+	ID:          providerTypeGreekSubs,
+	Name:        "GreekSubs",
+	Description: "Greek movie and episode subtitles, found by IMDb ID. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: greekSubsEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newGreekSubs(cfg, client) },
+}, {
+	ID:          providerTypeGreekSubtitles,
+	Name:        "GreekSubtitles",
+	Description: "Greek and English movie and episode subtitles, found by title. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: greekSubtitlesEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newGreekSubtitles(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

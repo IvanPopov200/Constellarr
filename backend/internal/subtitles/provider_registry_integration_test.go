@@ -129,7 +129,8 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 		}
 	}
 	for i, check := range map[int][3]string{18: {providerTypeSuperSubtitles, superSubtitlesEndpoint}, 19: {providerTypeSubtitulamos, subtitulamosEndpoint}, 20: {providerTypeTVSubtitles, tvSubtitlesEndpoint},
-		21: {providerTypeTitrari, titrariEndpoint}, 22: {providerTypeSubtitrariNoi, subtitrariNoiEndpoint}} {
+		21: {providerTypeTitrari, titrariEndpoint}, 22: {providerTypeSubtitrariNoi, subtitrariNoiEndpoint}, 23: {providerTypeGreekSubs, greekSubsEndpoint},
+		24: {providerTypeGreekSubtitles, greekSubtitlesEndpoint}} {
 		if kind := types[i]; kind.ID != check[0] || kind.Movies != (i == 18 || i > 20) || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default != check[1] {
 			t.Fatalf("provider type %d = %+v", i, kind)
 		}
@@ -1045,6 +1046,73 @@ func TestSubtitrariNoiDownloadsAVerifiedEpisodeFromASeasonArchiveUnattended(t *t
 	}
 	// The archive also holds episode 3. Only the verified episode 5 subtitle is installed.
 	if data, err := os.ReadFile(filepath.Join(fixture.root, "TV/Show Name/Season 02/Show.Name.S02E05.1080p.WEB.H264-GRP.ro.srt")); err != nil || string(data) != romanianSRT {
+		t.Fatalf("installed = %q, %v", data, err)
+	}
+}
+
+func TestGreekSubsDownloadsAMatchingMovieUnattended(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(greekSubsFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	setProviders(t, fixture.service, Provider{ID: "greeksubs", Name: "GreekSubs", Type: providerTypeGreekSubs, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "el"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "el"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	// The queued download read the page again for a fresh code.
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].el.srt")); err != nil || string(data) != greekSRT || requests[len(requests)-2] != "/en/view/tt0133093" {
+		t.Fatalf("installed = %q, %v, %v", data, err, requests)
+	}
+}
+
+func TestGreekSubtitlesDownloadsAnExactEpisodeUnattended(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(greekSubtitlesFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	episode := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Third", Year: 2010, SeriesID: "series-1", SeriesTitle: "Show Name",
+		Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, episode)
+	setProviders(t, fixture.service, Provider{ID: "greeksubtitles", Name: "GreekSubtitles", Type: providerTypeGreekSubtitles, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "el"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindEpisode, VideoID: "episode-1", Language: "el"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.el.srt")); err != nil || string(data) != greekSRT {
 		t.Fatalf("installed = %q, %v", data, err)
 	}
 }
