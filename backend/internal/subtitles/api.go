@@ -20,6 +20,8 @@ import (
 
 const (
 	maxSubtitleRequestBytes = 64 << 10
+	// Settings carry every provider row, up to maxProviders of them.
+	maxConfigRequestBytes = 1 << 20
 	// Uploads carry a whole subtitle file as base64.
 	maxUploadRequestBytes = maxSubtitleBytes/3*4 + maxSubtitleRequestBytes
 )
@@ -124,7 +126,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 			EmbeddedSubtitles: current.EmbeddedSubtitles, AutoSync: current.AutoSync,
 			UpgradeDays: current.UpgradeDays, AI: current.AI,
 		}
-		if !decodeSubtitleBody(w, r, &input, true, "config") {
+		if !decodeBody(w, r, &input, true, "config", maxConfigRequestBytes) {
 			return
 		}
 		cfg, err := s.SetConfig(r.Context(), input)

@@ -92,10 +92,10 @@ Blank optional secrets are dropped. Tests update health only for matching saved 
 `POST /subtitles/providers/test` tests one draft without saving. `POST /subtitle-config/test`
 tests every enabled saved provider.
 Search and download ask enabled, configured providers that cover the video's kind, in saved
-order. Removing every provider leaves the list empty; only a configuration saved before any
-provider existed gets the default OpenSubtitles row.
+order. The list holds up to 64 rows. Removing every provider leaves the list empty.
+Only a configuration saved before any provider existed gets the default OpenSubtitles row.
 
-OpenSubtitles.com, SubDL and Subsource each need an API key.
+OpenSubtitles.com, SubDL, Subsource, Subs.ro and SubX each need an API key.
 Subs.sab.bz, Subsunacs and Subvault need no account. Subvault covers TV only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -107,12 +107,12 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL and Subsource share one request path. The API key goes in a header and never in a URL.
+SubDL, Subsource, Subs.ro and SubX share one request path. The API key goes in a header and never in a URL.
 Each account has a limiter that outlives the short-lived client built for every search and
 download. Bodies are bounded, and HTTP 401/403 map to a credential-free "rejected the API key"
 error. Download identifiers are validated and path-escaped below the configured endpoint, and
-downloads go through the shared archive and encoding handling below. Both adapters search by
-IMDb ID. Episodes use the series ID with season and episode, and the title is the fallback.
+downloads go through the shared archive and encoding handling below. All four search by
+IMDb ID. SubDL, Subsource and SubX can fall back to a title search.
 TMDB IDs are not used because the catalog does not store them. Results carry BCP-47 languages,
 release names, and the hearing-impaired and forced flags when the provider reports them.
 Opt-in live checks run with `TEST_SUBDL_API_KEY` or `TEST_SUBSOURCE_API_KEY`. The contract
@@ -255,6 +255,48 @@ Manual-only results cannot replace machine translations.
 Run the optional live check from `backend/` with
 `TEST_SUBVAULT=1 go test ./internal/subtitles/ -run TestSubvaultRealService`.
 
+#### Subs.ro
+
+Choose `subsro` and enter an API key from your [Subs.ro account](https://subs.ro/api).
+The default endpoint is `https://api.subs.ro/v1.0`. Constellarr sends the key in the
+`X-Subs-Api-Key` header and refuses redirects to another origin. Test checks `GET /quota`
+and reports the remaining daily allowance. An anonymous quota means the key was rejected.
+
+- Search uses `GET /search/imdbid/tt…?language=…` for each requested language the site offers
+  (`ro`, `en`, `ita`, `fra`, `ger`, `ung`, `gre`, `por`, `spa`). Each result must match
+  the IMDb ID, movie or series type and language. Titles without an IMDb ID are skipped.
+- Episodes use the series ID. Subs.ro omits season and episode fields, so Constellarr
+  checks titles like `Pluribus - Sezonul 1` and release names in the description.
+  A release for a single matching episode can qualify for automatic download.
+  Season packs and multi-episode releases stay manual. Results with no season evidence
+  are skipped.
+- Downloads use `GET /subtitle/{id}/download` with the numeric ID. Constellarr ignores links
+  in results and selects the requested episode from an archive.
+- Subs.ro documents a daily quota. Constellarr treats HTTP 429 as a pause until the next UTC
+  midnight unless the server supplies `Retry-After`.
+
+#### SubX
+
+Choose `subx` and enter a key from your [SubX profile](https://subx-api.duckdns.org/docs/).
+The default endpoint is `https://subx-api.duckdns.org`. Constellarr sends the key in the
+`Authorization` header as a bearer token. Test spends one search because the public health
+check requires no credentials.
+
+- SubX serves Spanish subtitles from the Subdivx archive. Results use `es` because the API
+  does not specify a regional variant. Searches for other languages skip SubX.
+- `GET /api/subtitles/search` requests up to 200 matches by IMDb ID and video type.
+  Without an ID Constellarr searches by title and available release or premiere year,
+  then keeps exact title matches for manual selection.
+- Episode searches include the season. Constellarr keeps the requested episode and
+  season packs with a null episode number. Packs require manual selection.
+- `GET /api/subtitles/{uuid}/download` returns a subtitle or an archive.
+  HTTP 429 pauses requests and honors `Retry-After`.
+
+Constellarr sends at most one request per second per key to each of these two providers.
+Both use release names from the uploader's description. Automatic downloads require a
+dotted release name such as `Film.2020.1080p.WEB-DL-GRP`. Other descriptions appear
+in Find for manual selection.
+
 ### Provider archives
 
 Before timing and publishing, `prepareDownload` reads ZIP and RAR archives in memory.
@@ -319,7 +361,8 @@ until the file changes.
 To fill a missing language automatically, a result must reach `cutoffScore` (default 60)
 and match the video hash or have at least one agreeing release field plus a verified
 IMDb ID. Subs.sab.bz and Subsunacs also accept an exact release file name in place of
-the IMDb ID, and Subvault accepts a series matched by title and year. Upgrading preserves
+the IMDb ID, and Subvault accepts a series matched by title and year. Subs.ro and SubX
+results need a dotted release name in the description. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
@@ -501,7 +544,8 @@ again for the same video file. A replacement import can qualify again.
 A machine translation counts as present for the profile cutoff and the Wanted list.
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
-class or upgrade window. Subs.sab.bz, Subsunacs and Subvault results must still be verified.
+class or upgrade window. Subs.sab.bz, Subsunacs, Subvault, Subs.ro and SubX
+results must still be verified.
 Constellarr checks the file digest before replacement to protect edits and moves the
 original translation to the recycle folder.
 

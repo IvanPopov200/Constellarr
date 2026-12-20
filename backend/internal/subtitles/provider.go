@@ -169,6 +169,28 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "API endpoint", Default: subvaultEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubvault(cfg, client) },
+}, {
+	ID:          providerTypeSubsRo,
+	Name:        "Subs.ro",
+	Description: "Romanian and other subtitles found by IMDb ID. A Subs.ro API key from your account page has a daily request quota.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: subsRoEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubsRo(cfg, client) },
+}, {
+	ID:          providerTypeSubX,
+	Name:        "SubX",
+	Description: "Spanish subtitles from the Subdivx archive. Create an API key in your SubX profile.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: subXEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubX(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -384,6 +406,8 @@ type keyedAPI struct {
 	limiter  *rate.Limiter
 	// A status handler can return nil for an expected empty search response.
 	status func(route string, response *http.Response) error
+	// dailyQuota marks a provider whose HTTP 429 means the key's daily quota is spent.
+	dailyQuota bool
 }
 
 func newKeyedAPI(provider string, cfg Provider, client *http.Client, fallback, header, prefix string, every time.Duration) (*keyedAPI, error) {
@@ -436,7 +460,12 @@ func (a *keyedAPI) attempt(ctx context.Context, route string, params url.Values,
 		if a.status != nil {
 			return nil, nil, a.status(route, response)
 		}
-		return nil, nil, providerStatusError(a.provider, response, a.apiKey)
+		err := providerStatusError(a.provider, response, a.apiKey)
+		var limit *limitError
+		if a.dailyQuota && errors.As(err, &limit) {
+			limit.kind = ErrQuota
+		}
+		return nil, nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if err != nil {
@@ -497,7 +526,7 @@ func guardedRedirects(next func(*http.Request, []*http.Request) error) func(*htt
 }
 
 func carriesCredentials(header http.Header) bool {
-	return header.Get("Api-Key") != "" || header.Get("Authorization") != "" || header.Get("X-Api-Key") != ""
+	return header.Get("Api-Key") != "" || header.Get("Authorization") != "" || header.Get("X-Api-Key") != "" || header.Get("X-Subs-Api-Key") != ""
 }
 
 func sameOrigin(a, b *url.URL) bool {
@@ -810,6 +839,7 @@ func readProviderMessage(response *http.Response) (string, string, time.Time) {
 		Message string          `json:"message"`
 		Reset   string          `json:"reset_time_utc"`
 		Error   json.RawMessage `json:"error"`
+		Detail  json.RawMessage `json:"detail"`
 	}
 	var detail struct {
 		Code    string `json:"code"`
@@ -819,7 +849,9 @@ func readProviderMessage(response *http.Response) (string, string, time.Time) {
 	if err == nil && json.Unmarshal(raw, &body) == nil && len(body.Error) > 0 && json.Unmarshal(body.Error, &detail.Message) != nil {
 		_ = json.Unmarshal(body.Error, &detail)
 	}
-	message := cmp.Or(body.Message, detail.Message)
+	var text string
+	_ = json.Unmarshal(body.Detail, &text)
+	message := cmp.Or(body.Message, detail.Message, text)
 	if strings.TrimSpace(message) == "" {
 		message = http.StatusText(response.StatusCode)
 	}

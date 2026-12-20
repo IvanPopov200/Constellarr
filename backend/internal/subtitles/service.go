@@ -36,7 +36,7 @@ const (
 	defaultUpgradeDays   = 7
 	maxUpgradeDays       = 30
 	defaultProviderSecs  = 20
-	maxProviders         = 8
+	maxProviders         = 64
 	maxProfileLanguages  = 8
 	maxProfiles          = 32
 	wantedLimit          = 50

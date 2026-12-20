@@ -14,10 +14,10 @@ import (
 // fastLimiters lets contract tests run without the production pacing; each test uses its own key, so its own limiter.
 func fastLimiters(t *testing.T) {
 	t.Helper()
-	savedDL, savedSource, savedSite, savedVault := subDLInterval, subsourceInterval, siteInterval, subvaultInterval
-	subDLInterval, subsourceInterval, siteInterval, subvaultInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
+	savedDL, savedSource, savedSite, savedVault, savedRo, savedX := subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval
+	subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
-		subDLInterval, subsourceInterval, siteInterval, subvaultInterval = savedDL, savedSource, savedSite, savedVault
+		subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = savedDL, savedSource, savedSite, savedVault, savedRo, savedX
 	})
 	// Test servers can reuse a port, so a cached site download must not leak into the next test.
 	recentDownloads = &downloadCache{}

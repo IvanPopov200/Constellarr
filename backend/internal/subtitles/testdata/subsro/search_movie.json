@@ -1,0 +1,11 @@
+{
+  "status": 200,
+  "meta": {"requestId": "req-1"},
+  "count": 4,
+  "items": [
+    {"id": 101, "createdAt": "2025-11-07 08:08:40", "title": "Film", "year": 2020, "imdbid": "tt0133093", "tmdbid": "603", "language": "ro", "type": "movie", "translator": "example", "description": "Sincronizare pentru Film.2020.1080p.WEB-DL.DDP5.1-GRP", "downloadLink": "https://elsewhere.example/download/101"},
+    {"id": 102, "title": "Film", "year": 2020, "imdbid": "tt0133093", "language": "ro", "type": "movie", "description": "Traducere proprie, merge pe BluRay"},
+    {"id": 103, "title": "Another Film", "year": 2020, "imdbid": "tt0000001", "language": "ro", "type": "movie", "description": "Another.Film.2020.1080p.WEB-DL-GRP"},
+    {"id": 104, "title": "Film", "year": 2020, "imdbid": "tt0133093", "language": "en", "type": "movie", "description": "Film.2020.1080p.WEB-DL-GRP"}
+  ]
+}

@@ -8,6 +8,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -99,10 +101,10 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 
 	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/provider-types", "")
 	var types []ProviderType
-	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 7 || types[6].ID != "fakesubs" || !types[6].Fields[0].Secret || types[6].TV {
+	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != len(providerTypes) || types[len(types)-1].ID != "fakesubs" || !types[len(types)-1].Fields[0].Secret || types[len(types)-1].TV {
 		t.Fatalf("provider types: %d %s", status, raw)
 	}
-	for i, id := range []string{providerTypeOpenSubtitles, providerTypeSubDL, providerTypeSubsource} {
+	for i, id := range map[int]string{0: providerTypeOpenSubtitles, 1: providerTypeSubDL, 2: providerTypeSubsource, 6: providerTypeSubsRo, 7: providerTypeSubX} {
 		if types[i].ID != id || !types[i].Movies || !types[i].TV || types[i].Fields[0].Key != "apiKey" || !types[i].Fields[0].Secret || !types[i].Fields[0].Required {
 			t.Fatalf("provider type %d = %+v", i, types[i])
 		}
@@ -192,6 +194,31 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 	stored, _ := fixture.service.store.Config(ctx)
 	if len(fixture.service.configuredProviders(stored, KindEpisode)) != 0 {
 		t.Fatal("a movies-only provider must not search episodes")
+	}
+
+	// A full list with custom endpoints can exceed the old 64 KiB request limit.
+	endpoint := "https://subs.example.test/" + strings.Repeat("a", 1024)
+	rows := make([]string, 64)
+	for i := range rows {
+		kind := []string{providerTypeSubsRo, providerTypeSubX}[i%2]
+		rows[i] = fmt.Sprintf(`{"id":"row-%02d","type":%q,"name":"Row %d","enabled":true,"settings":{"apiKey":"key-%d","endpoint":%q}}`, i, kind, i, i, endpoint)
+	}
+	status, raw = apiRequest(t, handler, http.MethodPut, "/api/v1/subtitle-config", `{"providers":[`+strings.Join(rows, ",")+`]}`)
+	if status != http.StatusOK || strings.Contains(string(raw), "key-") {
+		t.Fatalf("save many: %d %s", status, raw)
+	}
+	_, raw = apiRequest(t, handler, http.MethodGet, "/api/v1/subtitle-config", "")
+	if status, raw = apiRequest(t, handler, http.MethodPut, "/api/v1/subtitle-config", string(raw)); status != http.StatusOK {
+		t.Fatalf("resave many: %d %s", status, raw)
+	}
+	stored, err = fixture.service.store.Config(ctx)
+	if err != nil || len(stored.Providers) != len(rows) {
+		t.Fatalf("stored %d rows: %v", len(stored.Providers), err)
+	}
+	for i, row := range stored.Providers {
+		if row.ID != fmt.Sprintf("row-%02d", i) || row.Settings["apiKey"] != fmt.Sprintf("key-%d", i) || row.Settings["endpoint"] != endpoint {
+			t.Fatalf("provider %d lost its order or settings", i)
+		}
 	}
 
 	// Every provider can be removed without the default coming back.
@@ -374,5 +401,62 @@ func TestBulgarianSearchRanksSitesBesideOpenSubtitlesAndSkipsThemForOtherLanguag
 	}
 	if _, err := fixture.service.SearchMissing(ctx, SearchMissingRequest{MovieID: "movie-1"}); err != nil {
 		t.Fatalf("the Bulgarian sites alone can search for missing subtitles: %v", err)
+	}
+}
+
+func TestSubsRoAndSubXRankAndDownloadThroughTheService(t *testing.T) {
+	fastLimiters(t)
+	subsro := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveFixture(t, w, "subsro/search_movie.json")
+	}))
+	defer subsro.Close()
+	subx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/subtitles/0b6f2c1e-8a4d-4f1e-9c3b-2d5e6f7a8b01/download" {
+			w.Write(zipArchive(t, archiveMember{name: "Film.2020.1080p.WEB-DL-GRP.es.srt", data: []byte(testSRT)}))
+			return
+		}
+		serveFixture(t, w, "subx/search_movie.json")
+	}))
+	defer subx.Close()
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	cfg, err := fixture.service.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Providers = []Provider{
+		{ID: "subsro", Name: "Subs.ro", Type: providerTypeSubsRo, Enabled: true, Settings: map[string]string{"endpoint": subsro.URL, "apiKey": "ro-" + t.Name()}},
+		{ID: "subx", Name: "SubX", Type: providerTypeSubX, Enabled: true, Settings: map[string]string{"endpoint": subx.URL, "apiKey": "x-" + t.Name()}},
+	}
+	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The release named for the WEBDL-1080p file outranks the uploader's free-text note and alone qualifies for automatic download.
+	for language, want := range map[string][]string{"ro": {"subsro/101", "subsro/102"}, "es": {"subx/0b6f2c1e-8a4d-4f1e-9c3b-2d5e6f7a8b01", "subx/0b6f2c1e-8a4d-4f1e-9c3b-2d5e6f7a8b02"}} {
+		outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: language, HearingImpaired: HearingAny}})
+		if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != 2 {
+			t.Fatalf("%s search = %+v, %v", language, outcome, err)
+		}
+		got := []string{outcome.Results[0].ProviderID + "/" + outcome.Results[0].FileID, outcome.Results[1].ProviderID + "/" + outcome.Results[1].FileID}
+		if !slices.Equal(got, want) || !outcome.Results[0].automatic || outcome.Results[1].automatic || outcome.Results[0].MatchedBy != matchRelease {
+			t.Fatalf("%s ranking = %v %+v", language, got, outcome.Results)
+		}
+	}
+
+	best := DownloadRequest{ProviderID: "subx", FileID: "0b6f2c1e-8a4d-4f1e-9c3b-2d5e6f7a8b01", Language: "es"}
+	job, err := fixture.service.Download(ctx, KindMovie, "movie-1", best)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.execute(ctx, job)
+	if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies", "Film (2020)", "Film (2020) [WEBDL-1080p].es.srt")); err != nil || string(data) != testSRT {
+		t.Fatalf("installed sidecar = %q, %v", data, err)
 	}
 }

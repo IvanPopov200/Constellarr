@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "meta": {"requestId": "req-2"},
+  "count": 7,
+  "items": [
+    {"id": 201, "title": "Show - Sezonul 2", "year": 2008, "imdbid": "tt0903747", "language": "ro", "type": "series", "description": "Show.S02E03.1080p.WEB-DL-GRP"},
+    {"id": 202, "title": "Show - Sezonul 2", "year": 2008, "imdbid": "tt0903747", "language": "ro", "type": "series", "description": "Toate episoadele sezonului"},
+    {"id": 203, "title": "Show - Sezonul 1", "year": 2008, "imdbid": "tt0903747", "language": "ro", "type": "series", "description": ""},
+    {"id": 204, "title": "Show - Sezonul 2", "year": 2008, "imdbid": "tt0903747", "language": "ro", "type": "series", "description": "Show.S02E04.720p.HDTV-OTHER"},
+    {"id": 205, "title": "Show", "year": 2008, "imdbid": "tt0903747", "language": "ro", "type": "series", "description": "Integrala"},
+    {"id": 206, "title": "Show - Sezonul 2", "imdbid": "tt0903747", "language": "ro", "type": "series", "description": "Show S02E04 1080p"},
+    {"id": 207, "title": "Show - Sezonul 2", "imdbid": "tt0903747", "language": "ro", "type": "series", "description": "Show.S02E03E04.1080p.WEB-DL-GRP"}
+  ]
+}
