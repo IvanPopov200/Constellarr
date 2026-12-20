@@ -1,0 +1,1 @@
+{"user":{"id":1234,"name":"member","displayName":"Member","isAnonymous":false,"permissions":["movies.read","movies.translations.read","movies.translations.download","series.read","series.translations.read","series.translations.download"],"tokenBalance":3,"tokenSpendable":3}}

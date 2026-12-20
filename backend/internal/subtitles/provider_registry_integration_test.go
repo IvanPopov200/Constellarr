@@ -107,10 +107,14 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 	if beta := types[8]; beta.ID != providerTypeBetaSeries || beta.Movies || !beta.TV || beta.Fields[0].Key != "apiKey" || !beta.Fields[0].Secret || !beta.Fields[0].Required {
 		t.Fatalf("BetaSeries type = %+v", beta)
 	}
-	for i, id := range map[int]string{0: providerTypeOpenSubtitles, 1: providerTypeSubDL, 2: providerTypeSubsource, 6: providerTypeSubsRo, 7: providerTypeSubX, 9: providerTypeAssrt} {
+	for i, id := range map[int]string{0: providerTypeOpenSubtitles, 1: providerTypeSubDL, 2: providerTypeSubsource, 6: providerTypeSubsRo, 7: providerTypeSubX, 9: providerTypeAssrt, 10: providerTypePrijevodi} {
 		if types[i].ID != id || !types[i].Movies || !types[i].TV || types[i].Fields[0].Key != "apiKey" || !types[i].Fields[0].Secret || !types[i].Fields[0].Required {
 			t.Fatalf("provider type %d = %+v", i, types[i])
 		}
+	}
+	if titlovi := types[11]; titlovi.ID != providerTypeTitlovi || !titlovi.Movies || !titlovi.TV || len(titlovi.Fields) != 3 || titlovi.Fields[0].Key != "username" || titlovi.Fields[0].Secret ||
+		!titlovi.Fields[0].Required || titlovi.Fields[1].Key != "password" || !titlovi.Fields[1].Secret || !titlovi.Fields[1].Required || titlovi.Fields[2].Default != titloviEndpoint {
+		t.Fatalf("Titlovi type = %+v", titlovi)
 	}
 	if fields := types[1].Fields; len(fields) != 2 || fields[1].Key != "endpoint" || fields[1].Default != subDLEndpoint || types[2].Fields[1].Default != subsourceEndpoint {
 		t.Fatalf("SubDL and Subsource fields = %+v %+v", types[1].Fields, types[2].Fields)
@@ -549,6 +553,95 @@ func TestBetaSeriesAndAssrtRankAndDownloadThroughTheService(t *testing.T) {
 		}
 		if data, err := os.ReadFile(filepath.Join(fixture.root, "TV", "Show", "Season 02", sidecar)); err != nil || string(data) != testSRT {
 			t.Fatalf("installed %s = %q, %v", sidecar, data, err)
+		}
+	}
+}
+
+func TestPrijevodiAndTitloviRankAndDownloadThroughTheService(t *testing.T) {
+	fastLimiters(t)
+	prijevodi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/movies":
+			w.Write([]byte(strings.ReplaceAll(fixtureText(t, "prijevodionline/movies.json"), "tt0000042", "tt0133093")))
+		case "/api/v1/series":
+			w.Write([]byte(`{"series":{"items":[],"total":0}}`))
+		case "/api/v1/translations/movies":
+			serveFixture(t, w, "prijevodionline/movie_translations.json")
+		case "/api/v1/translations/movies/501":
+			serveFixture(t, w, "prijevodionline/movie_detail_501.json")
+		case "/api/v1/downloads/ticket":
+			w.Write([]byte(`{"download":{"outcome":"ticket","ticket":"t1"}}`))
+		case "/api/v1/translations/movies/501/download":
+			w.Write(zipArchive(t, archiveMember{name: "Film.2020.1080p.WEB-DL-GRP.srt", data: []byte(testSRT)}))
+		default:
+			t.Errorf("unexpected Prijevodi-Online request %s", r.URL)
+		}
+	}))
+	defer prijevodi.Close()
+	titlovi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/subtitles/gettoken":
+			serveFixture(t, w, "titlovi/token.json")
+		case "/api/subtitles/search":
+			if r.URL.Query().Get("query") != "Show" {
+				w.Write([]byte(`{"ResultsFound":0,"PagesAvailable":0,"SubtitleResults":[]}`))
+				return
+			}
+			serveFixture(t, w, "titlovi/search_episode.json")
+		case "/download/":
+			w.Write(zipArchive(t, archiveMember{name: "Show.S02E03.720p.HDTV-GRP.srt", data: []byte(testSRT)}))
+		default:
+			t.Errorf("unexpected Titlovi request %s", r.URL)
+		}
+	}))
+	defer titlovi.Close()
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	episode := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Episode", SeriesID: "series-1", SeriesTitle: "Show", SeriesIMDbID: "tt0903747",
+		Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, episode)
+	setProviders(t, fixture.service,
+		Provider{ID: "prijevodi", Name: "Prijevodi-Online", Type: providerTypePrijevodi, Enabled: true, Settings: map[string]string{"endpoint": prijevodi.URL + "/api/v1", "apiKey": "po_" + t.Name()}},
+		Provider{ID: "titlovi", Name: "Titlovi", Type: providerTypeTitlovi, Enabled: true, Settings: map[string]string{"endpoint": titlovi.URL + "/api/subtitles", "username": "member", "password": "pw"}})
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		kind, id, language string
+		want               []string
+	}{
+		{KindMovie, "movie-1", "hr", []string{"prijevodi/movie-501"}},
+		{KindEpisode, "episode-1", "hr", []string{"titlovi/2-401"}},
+		{KindEpisode, "episode-1", "sr", []string{"titlovi/2-402-latn"}},
+	} {
+		outcome, err := fixture.service.Search(ctx, check.kind, check.id, []LanguagePreference{{Code: check.language, HearingImpaired: HearingAny}})
+		if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != len(check.want) {
+			t.Fatalf("%s %s search = %+v, %v", check.id, check.language, outcome, err)
+		}
+		// The season pack stays manual.
+		best := outcome.Results[0]
+		if got := best.ProviderID + "/" + best.FileID; got != check.want[0] || best.automatic != (check.language == "hr") || (check.language == "hr" && best.Score < defaultCutoffScore) {
+			t.Fatalf("%s %s best = %s score %d automatic %v", check.id, check.language, got, best.Score, best.automatic)
+		}
+	}
+	for _, check := range []struct {
+		kind, id string
+		request  DownloadRequest
+		sidecar  string
+	}{
+		{KindMovie, "movie-1", DownloadRequest{ProviderID: "prijevodi", FileID: "movie-501", Language: "hr"}, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].hr.srt"},
+		{KindEpisode, "episode-1", DownloadRequest{ProviderID: "titlovi", FileID: "2-401", Language: "hr"}, "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.hr.srt"},
+	} {
+		job, err := fixture.service.Download(ctx, check.kind, check.id, check.request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.service.execute(ctx, job)
+		if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" {
+			t.Fatalf("%s job = %+v, %v", check.request.ProviderID, stored, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(check.sidecar))); err != nil || string(data) != testSRT {
+			t.Fatalf("installed %s = %q, %v", check.sidecar, data, err)
 		}
 	}
 }

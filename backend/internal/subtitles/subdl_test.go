@@ -15,12 +15,12 @@ import (
 func fastLimiters(t *testing.T) {
 	t.Helper()
 	savedDL, savedSource, savedSite, savedVault, savedRo, savedX := subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval
-	savedBeta, savedAssrt := betaSeriesInterval, assrtInterval
+	savedBeta, savedAssrt, savedPrijevodi, savedTitlovi := betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval
 	subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
-	betaSeriesInterval, assrtInterval = time.Millisecond, time.Millisecond
+	betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = savedDL, savedSource, savedSite, savedVault, savedRo, savedX
-		betaSeriesInterval, assrtInterval = savedBeta, savedAssrt
+		betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = savedBeta, savedAssrt, savedPrijevodi, savedTitlovi
 	})
 	// Test servers can reuse a port, so a cached site download must not leak into the next test.
 	recentDownloads = &downloadCache{}

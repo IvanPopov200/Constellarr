@@ -62,15 +62,15 @@ var legacyEncodings = map[string]encoding.Encoding{}
 
 func init() {
 	for languages, page := range map[string]encoding.Encoding{
-		"bg be mk ru sr uk":       charmap.Windows1251,
-		"bs cs hr hu pl ro sk sl": charmap.Windows1250,
-		"el":                      charmap.Windows1253,
-		"tr":                      charmap.Windows1254,
-		"he":                      charmap.Windows1255,
-		"ar fa":                   charmap.Windows1256,
-		"et lt lv":                charmap.Windows1257,
-		"vi":                      charmap.Windows1258,
-		"th":                      charmap.Windows874,
+		"bg be mk ru sr uk":           charmap.Windows1251,
+		"bs cnr cs hr hu pl ro sk sl": charmap.Windows1250,
+		"el":                          charmap.Windows1253,
+		"tr":                          charmap.Windows1254,
+		"he":                          charmap.Windows1255,
+		"ar fa":                       charmap.Windows1256,
+		"et lt lv":                    charmap.Windows1257,
+		"vi":                          charmap.Windows1258,
+		"th":                          charmap.Windows874,
 		"af ca da de en es eu fi fr ga gl id is it ms nb nl nn no pt sq sv": charmap.Windows1252,
 		"zh": simplifiedchinese.GB18030,
 		"ja": japanese.ShiftJIS,
@@ -101,6 +101,9 @@ func DecodeSubtitle(data []byte, language string) ([]byte, error) {
 		base, _, _ := strings.Cut(normalized, "-")
 		if decoder = legacyEncodings[base]; decoder == nil {
 			return nil, fmt.Errorf("%w: subtitle text is not UTF-8 and no legacy encoding is known for language %q", ErrInvalid, language)
+		}
+		if base == "sr" && strings.Contains(normalized, "-Latn") {
+			decoder = charmap.Windows1250
 		}
 	}
 	if decoder != nil {

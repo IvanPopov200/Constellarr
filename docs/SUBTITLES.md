@@ -95,8 +95,9 @@ Search and download ask enabled, configured providers that cover the video's kin
 order. The list holds up to 64 rows. Removing every provider leaves the list empty.
 Only a configuration saved before any provider existed gets the default OpenSubtitles row.
 
-OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX and BetaSeries each need an API key,
-and Assrt needs an API token. Subs.sab.bz, Subsunacs and Subvault need no account.
+OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
+an API key, Assrt needs an API token, and Titlovi needs a username and password.
+Subs.sab.bz, Subsunacs and Subvault need no account.
 Subvault and BetaSeries cover TV only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -108,7 +109,9 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries and Assrt share one request path. The API key goes in a header and never in a URL.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online and Titlovi share one request path.
+API keys go in headers. Titlovi takes the account credentials and session token in query parameters.
+Transport errors drop the request URL, so they cannot quote query secrets.
 Each account has a limiter that outlives the short-lived client built for every search and
 download. Bodies are bounded, and HTTP 401/403 map to a credential-free "rejected the API key"
 error. Download identifiers are validated and path-escaped below the configured endpoint, and
@@ -355,11 +358,79 @@ empty search. Assrt returns these codes in JSON with HTTP 200, 4xx or 5xx.
   one file and redirects to its failure page (including HTTP 493), Constellarr fetches the archive
   once and keeps that file. Archives whose member names are not UTF-8 then fail.
 
+#### Prijevodi-Online
+
+Choose `prijevodionline` and enter an API key (`po_…`) from your Prijevodi-Online account.
+The default endpoint is `https://www.prijevodi-online.org/api/v1`. Constellarr sends the key
+as an `Authorization` bearer token. Catalog and translation lists answer anonymous requests, so Test reads
+`GET /auth/me` and requires a signed-in member whose key may download translations.
+
+- The supported languages are `hr`, `sr` (Serbian Latin, `sr-Latn`), `sr-cyr` (`sr-Cyrl`), `bs`, `cnr`, `mk`
+  and `en`. Mixed (`mix`) and unknown (`??`) rows are skipped. A search for `sr` lists both
+  scripts. Use `sr-Latn` or `sr-Cyrl` to select one script.
+- For movies, `GET /movies?search=…` (one page of 50) must return the catalog IMDb ID, or exactly
+  one movie with the same title or original title and release year. A different IMDb ID never
+  matches. The `imdbId` filter is ignored by the API and not used. Then
+  `GET /translations/movies?movieId=…&perPage=100` lists translations.
+- For TV, `GET /series?search=…` resolves the series the same way with its premiere year,
+  `GET /series/{id}/episodes` (one response for the whole series) finds the exact season and
+  episode, and `GET /translations/series?episodeId=…&perPage=100` lists its translations.
+  Rows whose release names another episode are dropped. There are no season packs.
+- Lists stop after three pages of 100. Release names come from the movie row's `title` or
+  the episode row's `name` and description, with `hearingImpaired`, `fps` and download counts.
+  Results for a verified title can download automatically when their release agrees with the
+  video. Machine-translated rows stay manual.
+- A ticket for an unpurchased paid translation spends account tokens without confirmation.
+  The API has no option to prevent a charge when issuing a ticket. Constellarr lists
+  and downloads a translation only when the row is `approved`, published, not revoked, has a
+  file, and is either `isPurchased` or `behindTokens: false` with a `price` of null or 0.
+  Constellarr skips results without sufficient evidence of access.
+- Download IDs are `movie-{id}` or `series-{id}`. Download reads
+  `GET /translations/{movies|series}/{id}` for the title, then that title's list again, and
+  checks the exact row before it requests a ticket. A forged or stale ID for a paid, revoked,
+  unpublished or unlisted translation fails without a ticket. Download sends
+  `POST /downloads/ticket` once and then `GET …/{id}/download?ticket=…` once with the key.
+  Constellarr refuses redirects and does not retry either request. A refusal for `cooldown` or
+  `daily_cap` pauses the provider until it lifts. A captcha, consent or block refusal is
+  reported and never bypassed.
+- The price could change between the check and ticket issuance. If the site reports a
+  charge in `tokensSpent`, Constellarr reports the unexpected charge, stops the download
+  and pauses the provider until midnight UTC. It cannot reverse the charge.
+- Serbian results retain their script for archive selection and decoding.
+
+#### Titlovi
+
+Choose `titlovi` and enter your Titlovi.com username and password. The account needs
+API access. The default endpoint is `https://kodi.titlovi.com/api/subtitles`. Parameters and
+fields follow the Kodi add-ons
+[service.subtitles.titlovi](https://github.com/deklica/service.subtitles.titlovi) and
+[service.subtitles.titlovi-com-official](https://github.com/tturkalj/service.subtitles.titlovi-com-official).
+Use HTTPS and avoid logging query strings at a proxy.
+
+- Signing in with `POST /gettoken?username=…&password=…&json=true` returns `Token`, `UserId` and
+  `ExpirationDate`. Tokens are cached in memory per endpoint and account until two hours
+  before they expire (at most six hours), and a refused token is replaced once. Test always
+  signs in afresh. HTTP 401 means wrong credentials, and 403 means an unverified account or
+  disabled API access. Titlovi API requests never follow redirects, so the query cannot reach
+  another host.
+- Search reads `GET /search?query=…&lang=…&type=…&token=…&userid=…&json=true` for up to three
+  pages (`pg`). Movies ask for types 1 (movie) and 3 (documentary). Episodes ask for type 2
+  with `season` and `episode=0` and `episode=N` to include season packs. The API calls the
+  languages `English`, `Srpski` (`sr-Latn`), `Cirilica` (`sr-Cyrl`), `Hrvatski`, `Bosanski`,
+  `Slovenski` and `Makedonski`.
+- Results carry no IMDb ID. The title, or a name after ` aka `, must contain the catalog
+  title. Movies with another year are dropped. Automatic download needs the exact title and
+  the movie's year, or the exact title, season and episode. Season packs (`Episode` 0) and
+  longer titles stay manual. Titlovi reports no hearing-impaired or forced flag.
+- Download IDs are `{type}-{id}`, plus `-latn` or `-cyrl` for Serbian. Download fetches
+  `https://titlovi.com/download/?type=…&mediaid=…` without credentials and ignores the
+  result's `Link`. A custom endpoint serves files from its own origin. A tiny page instead of
+  a file reports a removed subtitle. Serbian results retain their script for archive selection and decoding.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
-as `www.betaseries.com` and `file0.assrt.net`. Custom endpoints can serve files only
+as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
-plain HTTP links to HTTPS and refuses plain HTTP redirects. File requests carry no key or
-token, and errors never include link parameters. Constellarr never downloads from a URL
+plain HTTP links to HTTPS and refuses plain HTTP redirects. Requests for these file links omit account credentials, and errors never include link parameters. Constellarr never downloads from a URL
 supplied by the client.
 
 ### Provider archives
@@ -373,7 +444,9 @@ For episodes, Constellarr looks for a matching season and episode among the
 it is the sole candidate. It skips conflicting language tags and forced tracks for
 full-dialogue requests. A three-letter code without a two-letter equivalent or
 `DV` can also be part of a title or release, so it only counts as a language when
-requested. A standalone `.sdh` indicates hearing-impaired subtitles unless the
+requested. For Serbian, the selector skips files marked for the other script and prefers
+names marked for the requested script, such as `.cyr.`, `.cir.` or `.lat.`.
+A standalone `.sdh` indicates hearing-impaired subtitles unless the
 requested language is Southern Kurdish (`sdh`). It prefers matching forced and hearing-impaired flags,
 then a language tag, an exact video name and finally the closest release match. The upgrade digest covers
 the bytes saved to disk.
@@ -382,12 +455,12 @@ the bytes saved to disk.
 
 Downloads, uploads, timing, translation and preview use the same decoder. A byte-order
 mark (BOM) selects UTF-8 or UTF-16 LE/BE. Without a BOM, valid UTF-8 is preserved.
-For other text the subtitle language determines the legacy code page.
+For other text the subtitle language determines the legacy code page. A provider’s Serbian script tag determines the code page even for a generic `sr` request.
 
 | Languages | Code page |
 | --- | --- |
-| bg, be, mk, ru, sr, uk | Windows-1251 |
-| bs, cs, hr, hu, pl, ro, sk, sl | Windows-1250 |
+| bg, be, mk, ru, sr, sr-Cyrl, uk | Windows-1251 |
+| bs, cnr, cs, hr, hu, pl, ro, sk, sl, sr-Latn | Windows-1250 |
 | el / tr / he | Windows-1253 / 1254 / 1255 |
 | ar, fa | Windows-1256 |
 | et, lt, lv / vi / th | Windows-1257 / 1258 / 874 |
@@ -428,7 +501,9 @@ and match the video hash or have at least one agreeing release field plus a veri
 IMDb ID. Subs.sab.bz and Subsunacs also accept an exact release file name in place of
 the IMDb ID, and Subvault accepts a series matched by title and year. Subs.ro and SubX
 results need a dotted release name in the description. BetaSeries results need a file
-named for the episode, and Assrt results need the release evidence described above. Upgrading preserves
+named for the episode, and Assrt results need the release evidence described above.
+Prijevodi-Online results need the title verified by IMDb ID or title and year, and Titlovi
+results need the exact title with the movie's year or the exact episode. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
@@ -611,7 +686,7 @@ A machine translation counts as present for the profile cutoff and the Wanted li
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
 class or upgrade window. Results from Subs.sab.bz, Subsunacs, Subvault, Subs.ro, SubX,
-BetaSeries and Assrt must still be verified.
+BetaSeries, Assrt, Prijevodi-Online and Titlovi must still be verified.
 Constellarr checks the file digest before replacement to protect edits and moves the
 original translation to the recycle folder.
 

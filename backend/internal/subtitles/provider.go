@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,12 +71,13 @@ type SearchQuery struct {
 
 // Downloaded is a provider subtitle payload with quota context; prepareDownload sets Format.
 type Downloaded struct {
-	Data      []byte
-	FileName  string
-	Format    Format
-	Remaining int
-	Requests  int
-	ResetAt   string
+	scriptLanguage string
+	Data           []byte
+	FileName       string
+	Format         Format
+	Remaining      int
+	Requests       int
+	ResetAt        string
 }
 
 type provider interface {
@@ -212,6 +214,29 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "API endpoint", Default: assrtEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newAssrt(cfg, client) },
+}, {
+	ID:          providerTypePrijevodi,
+	Name:        "Prijevodi-Online",
+	Description: "Croatian, Serbian, Bosnian and other subtitles found by IMDb ID or title and year. Needs a Prijevodi-Online API key; only free and already bought translations are downloaded.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: prijevodiEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newPrijevodi(cfg, client) },
+}, {
+	ID:          providerTypeTitlovi,
+	Name:        "Titlovi",
+	Description: "Serbian, Croatian, Bosnian, Slovenian, Macedonian and English subtitles from Titlovi.com, found by title. Sign in with a Titlovi account that has API access.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "username", Label: "Username", Required: true},
+		{Key: "password", Label: "Password", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: titloviEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newTitlovi(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -451,12 +476,17 @@ func newKeyedAPI(provider string, cfg Provider, client *http.Client, fallback, h
 
 // get sends one paced GET to the endpoint and returns at most limit bytes of a successful body.
 func (a *keyedAPI) get(ctx context.Context, route string, params url.Values, limit int) ([]byte, http.Header, error) {
-	data, header, err := a.attempt(ctx, route, params, limit)
+	return a.send(ctx, http.MethodGet, route, params, nil, limit)
+}
+
+// send makes one paced request with an optional JSON payload; it never retries, so one-use requests are never repeated.
+func (a *keyedAPI) send(ctx context.Context, method, route string, params url.Values, payload any, limit int) ([]byte, http.Header, error) {
+	data, header, err := a.attempt(ctx, method, route, params, payload, limit)
 	operations.ReportProvider("subtitles", a.name, err)
 	return data, header, err
 }
 
-func (a *keyedAPI) attempt(ctx context.Context, route string, params url.Values, limit int) ([]byte, http.Header, error) {
+func (a *keyedAPI) attempt(ctx context.Context, method, route string, params url.Values, payload any, limit int) ([]byte, http.Header, error) {
 	if err := a.limiter.Wait(ctx); err != nil {
 		return nil, nil, fmt.Errorf("%s request waited for its rate limit: %w", a.provider, cmp.Or(ctx.Err(), context.DeadlineExceeded))
 	}
@@ -464,16 +494,34 @@ func (a *keyedAPI) attempt(ctx context.Context, route string, params url.Values,
 	if len(params) > 0 {
 		target += "?" + params.Encode()
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	var body io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return nil, nil, errors.New("subtitles: provider request could not be built")
+		}
+		body = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, nil, errors.New("subtitles: provider request could not be built")
 	}
 	request.Header.Set("User-Agent", userAgent)
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
 	if a.header != "" {
 		request.Header.Set(a.header, a.prefix+a.apiKey)
 	}
 	response, err := a.client.Do(request)
 	if err != nil {
+		// Even a malformed redirect can quote a password, token or ticket from the query.
+		if failure, ok := err.(*url.Error); ok && errors.Is(failure.Err, ErrUnsafe) {
+			return nil, nil, fmt.Errorf("%s request failed: %w", a.provider, failure.Err)
+		}
+		if params.Has("password") || params.Has("token") || params.Has("ticket") {
+			err = errors.New("provider connection failed")
+		}
 		return nil, nil, sanitizeProviderError(ctx, a.provider+" request failed", err, a.apiKey)
 	}
 	defer response.Body.Close()
@@ -499,7 +547,11 @@ func (a *keyedAPI) attempt(ctx context.Context, route string, params url.Values,
 }
 
 func (a *keyedAPI) getJSON(ctx context.Context, route string, params url.Values, out any) error {
-	data, _, err := a.get(ctx, route, params, searchBodyLimit)
+	return a.sendJSON(ctx, http.MethodGet, route, params, nil, out)
+}
+
+func (a *keyedAPI) sendJSON(ctx context.Context, method, route string, params url.Values, payload, out any) error {
+	data, _, err := a.send(ctx, method, route, params, payload, searchBodyLimit)
 	if err != nil || data == nil {
 		return err
 	}
@@ -590,13 +642,12 @@ func (a *keyedAPI) trusted(link *url.URL, upgrade bool) bool {
 	if base.Scheme != "https" || link.Scheme != "https" || link.Port() != "" {
 		return false
 	}
-	host := strings.ToLower(base.Host)
-	if host != "api.assrt.net" && host != "api.betaseries.com" {
-		return false
-	}
-	parent, fileHost := strings.TrimPrefix(host, "api."), strings.ToLower(link.Hostname())
-	return fileHost == parent || strings.HasSuffix(fileHost, "."+parent)
+	parent, fileHost := officialFileDomains[strings.ToLower(base.Host)], strings.ToLower(link.Hostname())
+	return parent != "" && (fileHost == parent || strings.HasSuffix(fileHost, "."+parent))
 }
+
+// officialFileDomains names the site whose hosts serve files for each official API host.
+var officialFileDomains = map[string]string{"api.assrt.net": "assrt.net", "api.betaseries.com": "betaseries.com", "kodi.titlovi.com": "titlovi.com"}
 
 // attachmentName keeps the base name of a response's attachment for history.
 func attachmentName(header http.Header) string {
@@ -1184,6 +1235,12 @@ func (f flexInt) String() string { return strconv.Itoa(int(f)) }
 // prepareDownload runs after every provider download: it picks the archive member that fits the video,
 // then decodes the subtitle to UTF-8 and validates it.
 func prepareDownload(downloaded Downloaded, video Video, request DownloadRequest) (Downloaded, error) {
+	if downloaded.scriptLanguage != "" {
+		if request.Language != "" && !languageMatches(downloaded.scriptLanguage, request.Language) {
+			return Downloaded{}, fmt.Errorf("%w: subtitle script does not match the requested language", ErrInvalid)
+		}
+		request.Language = downloaded.scriptLanguage
+	}
 	members, err := archiveMembers(downloaded.Data)
 	if err != nil {
 		return Downloaded{}, err
@@ -1221,6 +1278,8 @@ func keepMember(downloaded Downloaded, name string) (Downloaded, error) {
 	}
 	return Downloaded{}, fmt.Errorf("%w: the subtitle archive no longer has %s", ErrInvalid, truncate(name, 120))
 }
+
+var serbianScript = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(lat|latn|latinica|cyr|cir|cyrl|cirilica|ćirilica|ћир|ћирилица)(?:$|[^\p{L}\p{N}])`)
 
 type archiveMember struct {
 	name string
@@ -1374,10 +1433,19 @@ func pickMember(members []archiveMember, video Video, request DownloadRequest) (
 	name := path.Base(filepath.ToSlash(video.Path))
 	stem := strings.TrimSuffix(name, path.Ext(name))
 	release := videoRelease{Details: quality.Parse(stem)}
+	serbianScriptRequested := request.Language == "sr-Latn" || request.Language == "sr-Cyrl"
 	var best archiveMember
 	bestScore := -1
 	for _, member := range members {
 		title, track := subtitleParts(name, member.name)
+		if serbianScriptRequested {
+			if script := firstGroup(serbianScript, member.name); script != "" {
+				if strings.HasPrefix(strings.ToLower(script), "lat") != (request.Language == "sr-Latn") {
+					continue
+				}
+				track.Language = request.Language
+			}
+		}
 		if track.Forced && !request.Forced {
 			continue
 		}
@@ -1398,7 +1466,10 @@ func pickMember(members []archiveMember, video Video, request DownloadRequest) (
 		}
 		if tagged {
 			score += 200
-			if track.Language == request.Language {
+			// A generic .sr file can match the video stem exactly but use the wrong script.
+			if serbianScriptRequested && track.Language == request.Language {
+				score += 200
+			} else if track.Language == request.Language {
 				score += 4
 			}
 		}
