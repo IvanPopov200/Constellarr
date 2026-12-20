@@ -85,6 +85,13 @@ func TestAutoSearchBacksOffAfterEachMiss(t *testing.T) {
 	if got := row(); got.Attempts != 1 || got.NextAttemptAt == nil {
 		t.Fatalf("adding a disabled provider reset automatic search backoff: %+v", got)
 	}
+	setProviders(t, fixture.service, cfg.Providers[0], Provider{
+		ID: "manual", Type: providerTypeNapisy24, Name: "Napisy24", Enabled: true,
+		Settings: map[string]string{"username": "reader", "password": "test-pass"},
+	})
+	if got := row(); got.Attempts != 1 || got.NextAttemptAt == nil {
+		t.Fatalf("adding a manual-only provider reset automatic search backoff: %+v", got)
+	}
 	// A newly added automatic provider makes the unfound language due again at once.
 	setProviders(t, fixture.service, openSubtitlesAt("first", emptyProvider(t, &hits).URL), openSubtitlesAt("second", emptyProvider(t, &hits).URL))
 	if got := row(); got.Attempts != 0 || got.NextAttemptAt != nil {

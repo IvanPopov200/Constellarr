@@ -114,6 +114,7 @@ type ProviderType struct {
 	Movies      bool            `json:"movies"`
 	TV          bool            `json:"tv"`
 	Fields      []ProviderField `json:"fields"`
+	manualOnly  bool
 	// open builds a client from normalized settings without network I/O, rejecting settings it cannot use.
 	open func(cfg Provider, client *http.Client) (provider, error)
 }
@@ -290,6 +291,19 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "API endpoint", Default: napiProjektEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newNapiProjekt(cfg, client) },
+}, {
+	ID:          providerTypeNapisy24,
+	Name:        "Napisy24",
+	manualOnly:  true,
+	Description: "Polish and English subtitles for individual titles. Sign in with your Napisy24 account to download. Available in Find and Try another only.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "username", Label: "Username or email", Required: true},
+		{Key: "password", Label: "Password", Secret: true, Required: true},
+		{Key: "endpoint", Label: "Site URL", Default: napisy24Endpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newNapisy24(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

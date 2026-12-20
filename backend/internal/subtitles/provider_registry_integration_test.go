@@ -117,7 +117,7 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 		!titlovi.Fields[0].Required || titlovi.Fields[1].Key != "password" || !titlovi.Fields[1].Secret || !titlovi.Fields[1].Required || titlovi.Fields[2].Default != titloviEndpoint {
 		t.Fatalf("Titlovi type = %+v", titlovi)
 	}
-	for i, check := range map[int][3]string{12: {providerTypeHDBits, "username", "passkey"}, 13: {providerTypeLegendasNet, "email", "password"}} {
+	for i, check := range map[int][3]string{12: {providerTypeHDBits, "username", "passkey"}, 13: {providerTypeLegendasNet, "email", "password"}, 17: {providerTypeNapisy24, "username", "password"}} {
 		if kind := types[i]; kind.ID != check[0] || !kind.Movies || !kind.TV || len(kind.Fields) != 3 || kind.Fields[0].Key != check[1] || kind.Fields[0].Secret || !kind.Fields[0].Required ||
 			kind.Fields[1].Key != check[2] || !kind.Fields[1].Secret || !kind.Fields[1].Required || kind.Fields[2].Key != "endpoint" || kind.Fields[2].Default == "" {
 			t.Fatalf("provider type %d = %+v", i, kind)
@@ -214,7 +214,7 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 		t.Fatalf("search calls = %v", got)
 	}
 	stored, _ := fixture.service.store.Config(ctx)
-	if len(fixture.service.configuredProviders(stored, KindEpisode)) != 0 {
+	if len(fixture.service.configuredProviders(stored, KindEpisode, manualSearch)) != 0 {
 		t.Fatal("a movies-only provider must not search episodes")
 	}
 
@@ -857,6 +857,52 @@ func TestNapiProjektMatchesTheLibraryFileAndDownloadsThroughTheService(t *testin
 	}
 	want := "1\n00:00:01,000 --> 00:00:02,500\nZażółć gęślą jaźń.\n\n2\n00:00:03,000 --> 00:00:04,000\nŚwietnie!\n"
 	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].pl.srt")); err != nil || string(data) != want {
+		t.Fatalf("installed = %q, %v", data, err)
+	}
+}
+
+func TestNapisy24SearchesAndDownloadsOnlyWhenAPersonAsks(t *testing.T) {
+	site := &napisy24Site{t: t}
+	server := httptest.NewServer(site)
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	setProviders(t, fixture.service, Provider{ID: "napisy24", Name: "Napisy24", Type: providerTypeNapisy24, Enabled: true, Settings: map[string]string{"username": "reader", "password": "secret-pass", "endpoint": server.URL}})
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	// Wanted searches and upgrades run unattended, with or without verification, so they never reach the site.
+	cfg.AutoSearch = true
+	if fixture.service.autoSearchReady(ctx, cfg) {
+		t.Fatal("a manual provider cannot start automatic searches")
+	}
+	if _, err := fixture.service.SearchMissing(ctx, SearchMissingRequest{MovieID: "movie-1"}); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("bulk search with a manual provider = %v", err)
+	}
+	for _, mode := range []searchMode{verifiedSearch, automaticSearch} {
+		if outcome := fixture.service.searchVariants(ctx, cfg, fixture.video, []LanguagePreference{{Code: "pl"}}, mode); len(outcome.Results) != 0 || len(site.requests) != 0 {
+			t.Fatalf("unattended search = %+v, requests %v", outcome, site.requests)
+		}
+	}
+	outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "pl", HearingImpaired: HearingAny}})
+	if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != 1 || len(site.requests) != 1 {
+		t.Fatalf("search = %+v, %v, requests %v", outcome, err, site.requests)
+	}
+	if best := outcome.Results[0]; best.FileID != "101" || best.MatchedBy != matchRelease || best.Score < defaultCutoffScore {
+		t.Fatalf("best = %+v", best)
+	}
+	job, err := fixture.service.Download(ctx, KindMovie, "movie-1", DownloadRequest{ProviderID: "napisy24", FileID: "101", Language: "pl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.execute(ctx, job)
+	if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" || site.logins != 1 {
+		t.Fatalf("job = %+v, %v, sign-ins %d", stored, err, site.logins)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].pl.srt")); err != nil || string(data) != polishSRT {
 		t.Fatalf("installed = %q, %v", data, err)
 	}
 }

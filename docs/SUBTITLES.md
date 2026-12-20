@@ -97,7 +97,8 @@ Only a configuration saved before any provider existed gets the default OpenSubt
 
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
-username and passkey, and Legendas.net needs an email and password.
+username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
+username (or email) and password for downloads.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom and NapiProjekt need no account.
 Subvault and BetaSeries cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
@@ -573,6 +574,30 @@ redirect to another origin.
   author filters are not supported.
 - Test asks for the all-zero hash and needs the `NPc0` miss.
 
+#### Napisy24
+
+Choose `napisy24` for Polish and English movie and episode subtitles. Enter your Napisy24
+username or email and password in Connections. The default site URL is `https://napisy24.pl`.
+The [site rules](https://napisy24.pl/regulamin) require approval for bulk downloads, and
+[developer API access](https://forum.napisy24.pl/viewtopic.php?t=142) requires application
+registration. Constellarr uses the website for individual titles.
+
+- **Find** and **Try another** can search Napisy24. Bulk and scheduled searches, upgrades and
+  automatic replacement of machine translations skip it, even with `autoDownload` enabled.
+- Search submits the title for a movie or `Title S01E02` for an episode to `/szukaj` without
+  signing in. Each result must have a numeric ID, a UTF-8 SubRip link, a Polish or English
+  flag and an exact title match. Movies need a matching year unless a year is missing and
+  the IMDb IDs match. Conflicting IMDb IDs disqualify a movie. Episodes must match a single
+  season and episode number because the site may list the episode’s IMDb ID instead of the
+  series ID. When a subtitle lists multiple releases, Constellarr scores the one that best
+  matches the video.
+- **Test** and each download start a fresh session. Constellarr submits the site's sign-in
+  form to `/cb-login` over HTTPS (loopback HTTP is allowed for testing). It checks for a
+  logout control and the absence of the sign-in field. The session ends after the operation.
+- Downloads use `/download?napisId=<id>&typ=sru`. ZIP archives and raw subtitles go through
+  the shared archive and encoding checks. A web page returned as a download raises an error.
+  Requests to the site are paced three seconds apart and redirects must stay on the same origin.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -654,7 +679,8 @@ verified torrent as described above, and season pack subtitles must name the epi
 Legendas.net results need a single TMDB title found by IMDb ID, a release with the title and year,
 or the video's exact file name. Subtis results need a hash match, or the IMDb ID and the
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
-episode. NapiProjekt results are always hash matches. Upgrading preserves
+episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded
+automatically. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

@@ -273,10 +273,10 @@ func (s *Service) autoSearchReady(ctx context.Context, cfg Config) bool {
 	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return false
 	}
-	if _, paused := s.allPaused(ctx, cfg, ""); paused {
+	if _, paused := s.allPaused(ctx, cfg, "", automaticSearch); paused {
 		return false
 	}
-	return len(s.configuredProviders(cfg, "")) > 0
+	return len(s.configuredProviders(cfg, "", automaticSearch)) > 0
 }
 
 // Scan reconciles stored sidecars and wanted rows with the files on disk.
@@ -932,7 +932,8 @@ func (s *Service) SetConfig(ctx context.Context, input Config) (Config, error) {
 	s.providerMu.Unlock()
 	for _, after := range saved.Providers {
 		before, ok := findProvider(previous, after.ID)
-		added = added || (usableProvider(after) && (!ok || !usableProvider(before) || !after.sameSettings(before)))
+		kind, _ := providerType(after.Type)
+		added = added || (!kind.manualOnly && usableProvider(after) && (!ok || !usableProvider(before) || !after.sameSettings(before)))
 	}
 	if err := s.store.ForgetProviderPauses(ctx, reconnected); err != nil {
 		s.logger.Warn("subtitles: provider pauses were kept", "error", err)
@@ -1318,12 +1319,12 @@ func usableProvider(item Provider) bool {
 }
 
 // configuredProviders builds the enabled, credentialled provider clients covering a video kind, in saved order; an empty kind takes all.
-func (s *Service) configuredProviders(cfg Config, videoKind string) []provider {
+func (s *Service) configuredProviders(cfg Config, videoKind string, mode searchMode) []provider {
 	client := s.providerClient()
 	out := []provider{}
 	for _, item := range cfg.Providers {
 		kind, _ := providerType(item.Type)
-		if !usableProvider(item) || !kind.covers(videoKind) {
+		if !usableProvider(item) || !kind.covers(videoKind) || (kind.manualOnly && mode != manualSearch) {
 			continue
 		}
 		if provider, err := kind.open(item, client); err == nil {
@@ -1370,8 +1371,8 @@ func (s *Service) providerPauses(ctx context.Context) map[string]providerPause {
 }
 
 // allPaused reports whether every provider for a video kind is paused, and when the first one resumes.
-func (s *Service) allPaused(ctx context.Context, cfg Config, videoKind string) (time.Time, bool) {
-	providers := s.configuredProviders(cfg, videoKind)
+func (s *Service) allPaused(ctx context.Context, cfg Config, videoKind string, mode searchMode) (time.Time, bool) {
+	providers := s.configuredProviders(cfg, videoKind, mode)
 	if len(providers) == 0 {
 		return time.Time{}, false
 	}

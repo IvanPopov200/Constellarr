@@ -136,12 +136,20 @@ func (s *Service) Search(ctx context.Context, kind, id string, prefs []LanguageP
 			return SearchOutcome{}, err
 		}
 	}
-	return s.searchVariants(ctx, cfg, video, prefs, false), nil
+	return s.searchVariants(ctx, cfg, video, prefs, manualSearch), nil
 }
 
-func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, prefs []LanguagePreference, verify bool) SearchOutcome {
+type searchMode uint8
+
+const (
+	automaticSearch searchMode = iota
+	verifiedSearch
+	manualSearch
+)
+
+func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, prefs []LanguagePreference, mode searchMode) SearchOutcome {
 	outcome := SearchOutcome{Results: []Result{}, Removed: []Result{}, Warnings: []string{}}
-	providers := s.configuredProviders(cfg, video.Kind)
+	providers := s.configuredProviders(cfg, video.Kind, mode)
 	if len(providers) == 0 {
 		outcome.Warnings = append(outcome.Warnings, "no subtitle provider is enabled and configured")
 		return outcome
@@ -159,7 +167,7 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	query := searchQuery(video, languages, maxSearchResults)
 	query.MovieHash, query.Video = hash, release
 	query.napiHash = sync.OnceValue(func() string { return videoNapiHash(video) })
-	if verify && cfg.AutoDownload && len(prefs) == 1 && !prefs[0].Forced {
+	if mode == verifiedSearch && cfg.AutoDownload && len(prefs) == 1 && !prefs[0].Forced {
 		query.Verify, query.hearing, query.blocked = true, prefs[0].HearingImpaired, blocked
 	}
 	timeout := time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)) * time.Second
@@ -399,7 +407,7 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 		return "", err
 	}
 	var chosen provider
-	for _, item := range s.configuredProviders(cfg, video.Kind) {
+	for _, item := range s.configuredProviders(cfg, video.Kind, manualSearch) {
 		if item.ID() == payload.Request.ProviderID {
 			chosen = item
 			break
@@ -640,7 +648,7 @@ func retryDelay(cfg Config, attempts int) time.Duration {
 
 // markMiss schedules the next search of a wanted variant; while every provider for it is paused, it waits without counting an attempt.
 func (s *Service) markMiss(ctx context.Context, cfg Config, item Wanted, message string) {
-	if resume, paused := s.allPaused(ctx, cfg, item.Kind); paused {
+	if resume, paused := s.allPaused(ctx, cfg, item.Kind, automaticSearch); paused {
 		_ = s.store.DeferWanted(ctx, item, message, resume)
 		return
 	}
@@ -670,7 +678,7 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	if item.Status == sourceTranslated {
 		replaces = s.machineTranslation(ctx, video, pref)
 	}
-	outcome := s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, true)
+	outcome := s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, verifiedSearch)
 	// A provider subtitle above the cutoff beats a machine translation, whatever it matched by, unless its provider only offers verified results.
 	best, message := pickResult(cfg, outcome, func(r Result) bool { return r.automatic || (replaces != nil && !r.verifiedOnly) })
 	unusable := message != ""
@@ -1503,13 +1511,13 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 	if err != nil {
 		return TryAnotherResult{}, err
 	}
-	if len(s.configuredProviders(cfg, kind)) == 0 {
+	if len(s.configuredProviders(cfg, kind, manualSearch)) == 0 {
 		return TryAnotherResult{}, fmt.Errorf("%w: connect a subtitle provider first", ErrNotConfigured)
 	}
 	// Hold the search slot so a scheduled search cannot queue the same variant between the removal and this search.
 	s.searchMu.Lock()
 	defer s.searchMu.Unlock()
-	if resume, paused := s.allPaused(ctx, cfg, kind); paused {
+	if resume, paused := s.allPaused(ctx, cfg, kind, manualSearch); paused {
 		return TryAnotherResult{}, fmt.Errorf("%w: all subtitle providers are paused until %s", ErrRateLimited, resume.UTC().Format("Jan 2 15:04 UTC"))
 	}
 	sidecar, err := s.removeForReplacement(ctx, video, clean)
@@ -1528,7 +1536,7 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 			}
 		}
 	}
-	best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, false), nil)
+	best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, manualSearch), nil)
 	if message != "" {
 		message = "No other subtitle met the minimum score. " + message
 		attempted(message)
@@ -1572,7 +1580,7 @@ func (s *Service) searchUpgrades(ctx context.Context, cfg Config) {
 	}
 	for _, current := range candidates {
 		// Today's look waits for a provider to resume instead of being spent on paused ones.
-		if _, paused := s.allPaused(ctx, cfg, current.Kind); paused {
+		if _, paused := s.allPaused(ctx, cfg, current.Kind, automaticSearch); paused {
 			continue
 		}
 		if ctx.Err() != nil || s.store.MarkUpgradeSearched(ctx, current) != nil {
@@ -1586,8 +1594,11 @@ func (s *Service) searchUpgrades(ctx context.Context, cfg Config) {
 		if !wanted || !hearingAllows(pref.HearingImpaired, current.HI) {
 			continue
 		}
-		verify := matchRank(current.MatchedBy) < matchRank(matchRelease)
-		best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, verify), func(result Result) bool {
+		mode := automaticSearch
+		if matchRank(current.MatchedBy) < matchRank(matchRelease) {
+			mode = verifiedSearch
+		}
+		best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, mode), func(result Result) bool {
 			return result.automatic && matchRank(result.MatchedBy) > matchRank(current.MatchedBy) && (result.ProviderID != current.ProviderID || result.FileID != current.FileID)
 		})
 		if message != "" {
@@ -1662,8 +1673,8 @@ func (s *Service) SearchMissing(ctx context.Context, request SearchMissingReques
 	if err != nil {
 		return 0, err
 	}
-	if len(s.configuredProviders(cfg, kind)) == 0 {
-		return 0, fmt.Errorf("%w: connect a subtitle provider first", ErrNotConfigured)
+	if len(s.configuredProviders(cfg, kind, automaticSearch)) == 0 {
+		return 0, fmt.Errorf("%w: connect a subtitle provider that supports automatic searches", ErrNotConfigured)
 	}
 	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return 0, fmt.Errorf("%w: subtitles wait until the library migration finishes", ErrConflict)

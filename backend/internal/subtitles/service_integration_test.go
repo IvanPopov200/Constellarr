@@ -427,7 +427,7 @@ func TestServiceAutoSearchSkipsUnconfiguredProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fixture.service.configuredProviders(cfg, "")) != 0 {
+	if len(fixture.service.configuredProviders(cfg, "", automaticSearch)) != 0 {
 		t.Fatal("the seeded provider must not count as configured without an API key")
 	}
 	fixture.service.schedule(ctx)

@@ -82,7 +82,7 @@ func TestBulgarianSitesDownloadVerifiedMoviesAndEpisodesUnattended(t *testing.T)
 		t.Fatal(err)
 	}
 	cfg.AutoDownload = false
-	fixture.service.searchVariants(ctx, cfg, movie, []LanguagePreference{{Code: "bg"}}, true)
+	fixture.service.searchVariants(ctx, cfg, movie, []LanguagePreference{{Code: "bg"}}, verifiedSearch)
 	if len(hits) != 0 {
 		t.Fatalf("verification fetched archives with automatic downloads off: %v", hits)
 	}
