@@ -1225,3 +1225,56 @@ func TestLatvianProvidersDownloadAMovieVerifiedByItsArchiveUnattended(t *testing
 		})
 	}
 }
+
+func TestFrenchProvidersDownloadAMatchingSubtitleUnattended(t *testing.T) {
+	for _, tc := range []struct {
+		kind, wanted, installed, archive string
+		handler                          func(*testing.T, *[]string) http.HandlerFunc
+	}{
+		// The bilingual archive is read once during the search and only its French file is installed.
+		{providerTypeSousTitres, "movie-1", "Movies/Film (2020)/Film (2020) [WEBDL-1080p].fr.srt", "/films/download/aaaaaa0002/Film.%282020%29.ENFR.zip", sousTitresFixtures},
+		{providerTypeSousTitres, "episode-1", "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.fr.srt", "/series/download/bbbbbb0003/Show.Name.S02.WEB.FR.zip", sousTitresFixtures},
+		// The exact listing needs no archive read before its download.
+		{providerTypeSubSynchro, "movie-1", "Movies/Film (2020)/Film (2020) [WEBDL-1080p].fr.srt", "/telecharger-le-fichier-11-film-2020-1080p-web-dl-h264-grp-srt.html", subSynchroFixtures},
+	} {
+		t.Run(tc.kind+"/"+tc.wanted, func(t *testing.T) {
+			var requests []string
+			server := httptest.NewServer(tc.handler(t, &requests))
+			defer server.Close()
+			fixture := newServiceFixture(t, nil)
+			fastLimiters(t)
+			ctx := context.Background()
+			kind := KindMovie
+			if tc.wanted == "episode-1" {
+				kind = KindEpisode
+				fixture.catalog.videos = append(fixture.catalog.videos, addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Third", Year: 2011, SeriesID: "series-1",
+					SeriesTitle: "Show Name", Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.mkv", Size: 17}))
+				if _, err := fixture.service.Scan(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setProviders(t, fixture.service, Provider{ID: tc.kind, Name: tc.kind, Type: tc.kind, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+			cfg, err := fixture.service.store.Config(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "fr"}}}); err != nil {
+				t.Fatal(err)
+			}
+			cfg.AutoDownload = true
+			fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: kind, VideoID: tc.wanted, Language: "fr"})
+			jobs, err := fixture.service.Jobs(ctx, true, 10)
+			if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+				t.Fatalf("queued jobs = %+v, %v, %v", jobs, err, requests)
+			}
+			fixture.service.execute(ctx, jobs[0])
+			if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+				t.Fatalf("job = %+v, %v", stored, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(fixture.root, tc.installed)); err != nil || string(data) != frenchSRT ||
+				strings.Count(strings.Join(requests, "\n"), tc.archive) != 1 {
+				t.Fatalf("installed = %q, %v, %v", data, err, requests)
+			}
+		})
+	}
+}

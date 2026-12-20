@@ -21,6 +21,7 @@ func fastLimiters(t *testing.T) {
 	savedSuper, savedSubtitulamos, savedTVSubtitles := superSubtitlesInterval, subtitulamosInterval, [2]time.Duration{tvSubtitlesInterval, tvSubtitlesDelay}
 	savedTitrari, savedSubtitrariNoi, savedGreekSubs, savedGreekSubtitles := titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval
 	savedVladoon, savedBayflix, savedNekur, savedSubtitriID := vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval
+	savedSousTitres, savedSubSynchro := sousTitresInterval, subSynchroInterval
 	subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	hdbitsInterval, legendasInterval, legendasDownloadInterval, legendasLoginInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
@@ -28,6 +29,7 @@ func fastLimiters(t *testing.T) {
 	superSubtitlesInterval, subtitulamosInterval, tvSubtitlesInterval, tvSubtitlesDelay = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
+	sousTitresInterval, subSynchroInterval = time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = savedDL, savedSource, savedSite, savedVault, savedRo, savedX
 		betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = savedBeta, savedAssrt, savedPrijevodi, savedTitlovi
@@ -36,6 +38,7 @@ func fastLimiters(t *testing.T) {
 		superSubtitlesInterval, subtitulamosInterval, tvSubtitlesInterval, tvSubtitlesDelay = savedSuper, savedSubtitulamos, savedTVSubtitles[0], savedTVSubtitles[1]
 		titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval = savedTitrari, savedSubtitrariNoi, savedGreekSubs, savedGreekSubtitles
 		vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = savedVladoon, savedBayflix, savedNekur, savedSubtitriID
+		sousTitresInterval, subSynchroInterval = savedSousTitres, savedSubSynchro
 	})
 	// Test servers can reuse a port, so a cached site download must not leak into the next test.
 	recentDownloads = &downloadCache{}

@@ -101,9 +101,9 @@ username and passkey, Legendas.net needs an email and password, and Napisy24 nee
 username (or email) and password for downloads.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur and subtitri.id.lv need no account.
-Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur and subtitri.id.lv cover
-movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
+Nekur, subtitri.id.lv, Sous-Titres.eu and SubSynchro need no account.
+Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur, subtitri.id.lv and
+SubSynchro cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
@@ -113,7 +113,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur and subtitri.id.lv share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu and SubSynchro share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -821,6 +821,49 @@ site and send the site as `Referer`, and redirects must stay on the configured o
 - Test reads Nekur's `t` list, or searches subtitri.id.lv for a well-known movie, and needs at least
   one listing. Tests use synthetic listings and archives.
 
+#### Sous-Titres.eu and SubSynchro
+
+Choose `soustitreseu` for French and English movie and TV subtitles, or `subsynchro` for French movie
+subtitles. Neither is enabled until it is added. The only setting is the site URL (default
+`https://www.sous-titres.eu` and `https://www.subsynchro.com`), and no account is needed. Requests are
+spaced at least two seconds apart per site and send the site as `Referer`, and redirects must stay on the
+configured origin.
+
+- Sous-Titres.eu reads `GET /search.html?q=<title>`. A movie needs a `li.film > h3 > a` link to
+  `/films/<name>.html` whose title, or French name after ` - `, is exact and whose `(year)` matches. A
+  series needs a `li.serie` link to `/series/<name>.html` with the exact title. When two such pages
+  are found, at most two are read and every result stays manual, because the site gives series no year.
+- A title page lists `a.subList` links to `download/<token>/<archive name>` in the same folder, with
+  `.lang img` alt `fr` or `en`. A bilingual archive lists both and gives one result per language. For
+  episodes, `.episodenum` is `1×07` or `S1` for a season. The archive name must start with the series
+  title followed by that episode or season, as in `Show.Name.1x07` or `Show.Name.S01`, which rules out
+  spin-offs such as minisodes listed alongside. A season listing is a pack, and its archive must show
+  which episode each file is for.
+- The download ID is the folder, token and escaped archive name, with `:pack` for a season and `:fr` or
+  `:en` for a bilingual archive. Downloads rebuild `/<folder>/download/<token>/<name>` from it alone.
+  Listings whose ID would exceed 128 bytes are left out.
+- A movie archive named for the exact title and year, or an episode archive for that episode, is
+  identified. It is downloaded automatically when its name agrees with the video's release.
+  Otherwise, an unattended search reads at most two archives, episode archives before season packs. It
+  pins a file for the single episode, or a file named for the movie when the archive name is not. A
+  bilingual archive's file must be tagged with the requested language, as in `.fr.srt`. This also
+  applies to manual downloads.
+- SubSynchro reads `GET /include/ajax/subMarin.php?title=<title>&year=<year>`. The site answers
+  `{"status":200,"data":[...]}`, or an empty body for an unknown title. Each entry must have the exact
+  French or original title (`titre`, also before ` - `, or `titre_original`) and the year in `date`.
+  `telechargement` must be `/telecharger-le-fichier-<id_fichier>-<slug>.html` on the configured site. The
+  download ID is `<id_fichier>-<slug>`. `release` (or `filename`) gives the release and `nb` the
+  downloads.
+- A SubSynchro release that starts with the exact title followed by the year, or by a word that is no
+  year, is identified. A listed `.zip`, or a release naming another year, stays manual until an
+  unattended search reads it. It reads at most two archives, and none when an exact listing already
+  agrees with the video's release, then pins a file named for the title and year with an agreeing
+  release. A queued SubSynchro download opens the movie listing in a fresh session and checks that
+  the file is still listed before requesting it. Some links return HTTP 200 with a blank page or a
+  notice. These downloads fail with a clear message and the response is never cached.
+- Both providers reuse archives checked in the last 15 minutes without another request. Test searches
+  a well-known title and needs at least one listing. Tests use synthetic listings and archives.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -914,7 +957,9 @@ need the IMDb ID, or an exact title and movie year when no ID is listed, and eit
 the episode or a season archive holding a file named for it. Bayflix results need the exact title and
 movie year, or the exact series title and a listing naming only the episode or an archive file named
 for it. Nekur and subtitri.id.lv results need the IMDb ID, or the exact title and year, and an archive
-file named for the title and year with an agreeing release. Upgrading preserves
+file named for the title and year with an agreeing release. Sous-Titres.eu results need the exact title
+and movie year, or the exact series title and the episode or its season, and an archive named for them
+or a verified file in it. SubSynchro results need the exact title and year and a release named for them. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

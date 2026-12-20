@@ -78,6 +78,7 @@ type SearchQuery struct {
 // Downloaded is a provider subtitle payload with quota context; prepareDownload sets Format.
 type Downloaded struct {
 	scriptLanguage string
+	memberLanguage string
 	Data           []byte
 	FileName       string
 	Format         Format
@@ -388,6 +389,21 @@ var providerTypes = []ProviderType{{
 	Movies:      true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subtitriIDEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubtitriID(cfg, client) },
+}, {
+	ID:          providerTypeSousTitres,
+	Name:        "Sous-Titres.eu",
+	Description: "French and English movie and TV subtitles, found by title. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: sousTitresEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSousTitres(cfg, client) },
+}, {
+	ID:          providerTypeSubSynchro,
+	Name:        "SubSynchro",
+	Description: "French movie subtitles, found by title and year. No account needed.",
+	Movies:      true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subSynchroEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubSynchro(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -1416,6 +1432,16 @@ func prepareDownload(downloaded Downloaded, video Video, request DownloadRequest
 		return Downloaded{}, err
 	}
 	if members != nil {
+		if language := downloaded.memberLanguage; language != "" {
+			if request.Language != "" && !languageMatches(language, request.Language) {
+				return Downloaded{}, fmt.Errorf("%w: archive language does not match the request", ErrInvalid)
+			}
+			request.Language = language
+			members = slices.DeleteFunc(members, func(member archiveMember) bool {
+				_, track := subtitleParts(video.Path, member.name)
+				return !languageMatches(track.Language, language)
+			})
+		}
 		member, err := pickMember(members, video, request)
 		if err != nil {
 			return Downloaded{}, err

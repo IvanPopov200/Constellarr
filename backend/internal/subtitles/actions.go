@@ -433,6 +433,9 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 		release, _ := s.videoMatch(downloadCtx, video)
 		napi.videoFPS = release.FPS
 	}
+	if sub, ok := chosen.(*subSynchro); ok {
+		sub.movie = &video
+	}
 	downloaded, err := chosen.Download(downloadCtx, payload.Request.FileID)
 	if err != nil {
 		s.noteDownloadFailure(ctx, cfg, video, payload.Request, chosen, err)
