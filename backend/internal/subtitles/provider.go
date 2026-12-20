@@ -319,6 +319,13 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subtitulamosEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubtitulamos(cfg, client) },
+}, {
+	ID:          providerTypeTVSubtitles,
+	Name:        "TVsubtitles.net",
+	Description: "TV episode subtitles in many languages, found by series title. No account needed. This site uses unencrypted HTTP.",
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: tvSubtitlesEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newTVSubtitles(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

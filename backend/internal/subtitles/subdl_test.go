@@ -18,21 +18,24 @@ func fastLimiters(t *testing.T) {
 	savedBeta, savedAssrt, savedPrijevodi, savedTitlovi := betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval
 	savedHDBits, savedLegendas := hdbitsInterval, [3]time.Duration{legendasInterval, legendasDownloadInterval, legendasLoginInterval}
 	savedSubtis, savedWizdom, savedNapi, savedNapisy24 := subtisInterval, wizdomInterval, napiProjektInterval, napisy24Interval
-	savedSuper, savedSubtitulamos := superSubtitlesInterval, subtitulamosInterval
+	savedSuper, savedSubtitulamos, savedTVSubtitles := superSubtitlesInterval, subtitulamosInterval, [2]time.Duration{tvSubtitlesInterval, tvSubtitlesDelay}
 	subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	hdbitsInterval, legendasInterval, legendasDownloadInterval, legendasLoginInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	subtisInterval, wizdomInterval, napiProjektInterval, napisy24Interval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
-	superSubtitlesInterval, subtitulamosInterval = time.Millisecond, time.Millisecond
+	superSubtitlesInterval, subtitulamosInterval, tvSubtitlesInterval, tvSubtitlesDelay = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = savedDL, savedSource, savedSite, savedVault, savedRo, savedX
 		betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = savedBeta, savedAssrt, savedPrijevodi, savedTitlovi
 		hdbitsInterval, legendasInterval, legendasDownloadInterval, legendasLoginInterval = savedHDBits, savedLegendas[0], savedLegendas[1], savedLegendas[2]
 		subtisInterval, wizdomInterval, napiProjektInterval, napisy24Interval = savedSubtis, savedWizdom, savedNapi, savedNapisy24
-		superSubtitlesInterval, subtitulamosInterval = savedSuper, savedSubtitulamos
+		superSubtitlesInterval, subtitulamosInterval, tvSubtitlesInterval, tvSubtitlesDelay = savedSuper, savedSubtitulamos, savedTVSubtitles[0], savedTVSubtitles[1]
 	})
 	// Test servers can reuse a port, so a cached site download must not leak into the next test.
 	recentDownloads = &downloadCache{}
+	tvSubtitlesCatalogs.Lock()
+	clear(tvSubtitlesCatalogs.items)
+	tvSubtitlesCatalogs.Unlock()
 }
 
 func serveFixture(t *testing.T, w http.ResponseWriter, name string) {

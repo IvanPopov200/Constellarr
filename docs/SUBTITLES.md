@@ -99,9 +99,9 @@ OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Onl
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
 username (or email) and password for downloads.
-Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles and
-Subtitulamos.tv need no account.
-Subvault, BetaSeries and Subtitulamos.tv cover TV only, and Subtis covers movies only. The others
+Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
+Subtitulamos.tv and TVsubtitles.net need no account.
+Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
@@ -112,7 +112,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles and Subtitulamos.tv share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv and TVsubtitles.net share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -649,6 +649,34 @@ least one second apart per site and never follow a redirect to another origin.
   subtitle.
 - Test searches for `The Last Ship` and needs a non-empty list.
 
+#### TVsubtitles.net
+
+Choose `tvsubtitles` for TV episode subtitles in many languages. The only setting is the site URL
+(default `http://www.tvsubtitles.net`), and no account is needed. Searches and downloads travel
+unencrypted on the default HTTP connection. Requests are
+spaced at least two seconds apart per site and never follow a redirect to another origin.
+
+- Search reads the show list at `GET /tvshows.html` and keeps it for 12 hours per site. Exactly one
+  listed show must have the series title, with the first year in the list's year column deciding
+  between same-named shows as for SuperSubtitles. If the site lists a `(US)`, `(UK)` or `(AU)` version and
+  the library title omits that qualifier, the year must identify the series.
+- `GET /tvshow-<id>-<season>.html` lists the season. Exactly one row must be numbered
+  `<season>x<episode>` and link to `episode-<id>.html`. The episode page must link back to the same
+  show and season, and its heading must name the show and episode.
+- Each subtitle has a `/subtitle-<id>.html` link around `div.subtitlen`. Its heading must name the
+  show and the same episode. The flag identifies the language using the site's codes.
+  `br` is `pt-BR`, `gr` is `el`, `ua` is `uk`, `cn` is `zh`, `jp` is `ja` and `cz` is `cs`. The `rip` and
+  `release` fields form the release (`HDTV-GROUP`), falling back to the heading's label.
+- Episodes are verified on the pages, so results can download automatically after release
+  agreement.
+- Download sends `GET /download-<id>.html`. That page assigns the file link to `document.location`
+  from quoted string parts. Constellarr reads only that literal form and never runs the script.
+  It waits the page's one second, then fetches the link only if it names a ZIP file directly under
+  `files/` on the configured site. Anything else, or a response that is not a ZIP archive, raises
+  an error. The archive goes through the shared archive and encoding checks, which keep only the
+  requested episode.
+- Test reads the show list and needs at least one show.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -732,8 +760,8 @@ or the video's exact file name. Subtis results need a hash match, or the IMDb ID
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
 episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded
 automatically. SuperSubtitles results need one show matched by exact title (and year where it
-decides) and the single episode, or the exact movie title and year. Subtitulamos.tv results need
-one show matched by exact title and the episode verified on its page. Upgrading preserves
+decides) and the single episode, or the exact movie title and year. Subtitulamos.tv and
+TVsubtitles.net results need one show matched by exact title and the episode verified on its page. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

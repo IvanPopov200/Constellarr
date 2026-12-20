@@ -128,7 +128,7 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 			t.Fatalf("provider type %d = %+v", i, kind)
 		}
 	}
-	for i, check := range map[int][3]string{18: {providerTypeSuperSubtitles, superSubtitlesEndpoint}, 19: {providerTypeSubtitulamos, subtitulamosEndpoint}} {
+	for i, check := range map[int][3]string{18: {providerTypeSuperSubtitles, superSubtitlesEndpoint}, 19: {providerTypeSubtitulamos, subtitulamosEndpoint}, 20: {providerTypeTVSubtitles, tvSubtitlesEndpoint}} {
 		if kind := types[i]; kind.ID != check[0] || kind.Movies != (i == 18) || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default != check[1] {
 			t.Fatalf("provider type %d = %+v", i, kind)
 		}
@@ -941,6 +941,42 @@ func TestSuperSubtitlesDownloadsAMatchingMovieUnattended(t *testing.T) {
 		t.Fatalf("job = %+v, %v", stored, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].hu.srt")); err != nil || string(data) != hungarianSRT {
+		t.Fatalf("installed = %q, %v", data, err)
+	}
+}
+
+func TestTVSubtitlesDownloadsAMatchingEpisodeUnattended(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(tvSubtitlesFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	episode := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Third", Year: 2010, SeriesID: "series-1", SeriesTitle: "Show Name",
+		Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, episode)
+	setProviders(t, fixture.service, Provider{ID: "tvsubtitles", Name: "TVsubtitles.net", Type: providerTypeTVSubtitles, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "en"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindEpisode, VideoID: "episode-1", Language: "en"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.en.srt")); err != nil || string(data) != englishSRT {
 		t.Fatalf("installed = %q, %v", data, err)
 	}
 }
