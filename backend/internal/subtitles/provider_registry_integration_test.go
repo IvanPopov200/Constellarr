@@ -1185,3 +1185,43 @@ func TestBayflixDownloadsAMatchingMovieUnattended(t *testing.T) {
 		t.Fatalf("installed = %q, %v, %v", data, err, requests)
 	}
 }
+
+func TestLatvianProvidersDownloadAMovieVerifiedByItsArchiveUnattended(t *testing.T) {
+	for _, kind := range []string{providerTypeNekur, providerTypeSubtitriID} {
+		t.Run(kind, func(t *testing.T) {
+			var requests []string
+			handler, file := nekurFixtures(t, &requests), "/filmu-subtitri/download/"+strings.Repeat("b", 32)
+			if kind == providerTypeSubtitriID {
+				handler, file = subtitriIDFixtures(t, &requests), "/load/0-0-0-101-20"
+			}
+			server := httptest.NewServer(handler)
+			defer server.Close()
+			fixture := newServiceFixture(t, nil)
+			fastLimiters(t)
+			ctx := context.Background()
+			setProviders(t, fixture.service, Provider{ID: kind, Name: kind, Type: kind, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+			cfg, err := fixture.service.store.Config(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "lv"}}}); err != nil {
+				t.Fatal(err)
+			}
+			cfg.AutoDownload = true
+			fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "lv"})
+			jobs, err := fixture.service.Jobs(ctx, true, 10)
+			if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+				t.Fatalf("queued jobs = %+v, %v, %v", jobs, err, requests)
+			}
+			fixture.service.execute(ctx, jobs[0])
+			if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+				t.Fatalf("job = %+v, %v", stored, err)
+			}
+			// The archive read during the search is reused, and only its file named for the release is installed.
+			if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].lv.srt")); err != nil || string(data) != latvianSRT ||
+				strings.Count(strings.Join(requests, "\n"), file) != 1 {
+				t.Fatalf("installed = %q, %v, %v", data, err, requests)
+			}
+		})
+	}
+}

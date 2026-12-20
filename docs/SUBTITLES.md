@@ -100,10 +100,10 @@ an API key, Assrt needs an API token, Titlovi needs a username and password, HDB
 username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
 username (or email) and password for downloads.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
-Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo and Bayflix
-need no account.
-Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis covers movies only. The others
-cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
+Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
+Nekur and subtitri.id.lv need no account.
+Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur and subtitri.id.lv cover
+movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
@@ -113,7 +113,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo and Bayflix share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur and subtitri.id.lv share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -790,6 +790,37 @@ for JSON, and redirects must stay on the configured origin.
   The Bayflix contract follows the protocol other clients use and is covered by local fixtures only.
   Its public API answered HTTP 522 during development, so current availability is unconfirmed.
 
+#### Nekur and subtitri.id.lv
+
+Choose `nekur` or `subtitriid` for Latvian movie subtitles. Neither is enabled until it is added. The
+only setting is the site URL (default `https://subtitri.nekur.net`, and `https://subtitri.do.am`, where
+subtitri.id.lv is served), and no account is needed. Requests are spaced at least two seconds apart per
+site and send the site as `Referer`, and redirects must stay on the configured origin.
+
+- Nekur's search returned HTTP 500 during verification, so Constellarr reads the site's alphabetical
+  list. It uses `GET /filmu-subtitri/<letter>/` for A–Z and `/filmu-subtitri/0/` for digits.
+  Titles beginning with other letters are skipped. Each `td.title > a` must link
+  `/filmu-subtitri/download/<32 lowercase hex>` on the configured site. The link text is the title, with
+  the year in `.year` and other names, separated by ` / `, in `.original`. `td.fps` gives the frame
+  rate. Downloads request that route, which returns a ZIP archive.
+- subtitri.id.lv reads `GET /search/?q=<title>` in a cookie session. The site first redirects to the same
+  address with `_ck=1`. Only `.eTitle` links named exactly like the movie (any ` / ` part) and pointing
+  to a `/load/…-<entry ID>` page on the site are opened, at most three. A page gives its names in
+  `.main-header`, the year in `#film-page-year`, the IMDb link in `#actors-page` and the download link
+  `a.hvr`, which must be `/load/0-0-0-<entry ID>-20`. The download ID is the page route after `/load/`.
+  A queued download can open that page in a fresh session, confirm the archive link and request the
+  archive with the page as `Referer`.
+- A listing's IMDb ID must equal the movie's. When either side lacks one, a listed name must be exact
+  and the year must match. Conflicting IMDb links never match. If a search without an IMDb ID finds
+  different IMDb IDs, every result stays manual.
+- Neither site lists release names, so every result is shown for manual download with the title and
+  year. An unattended search reads at most two archives of identified listings, skipping blocked files
+  and known frame rate mismatches. It pins a file whose name starts with the exact title and year and
+  agrees with the video's release, without another cut, a forced track or the wrong hearing-impaired
+  variant. The queued download reuses the archive for 15 minutes and extracts only that file.
+- Test reads Nekur's `t` list, or searches subtitri.id.lv for a well-known movie, and needs at least
+  one listing. Tests use synthetic listings and archives.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -882,7 +913,8 @@ that starts with the exact title followed by the year, or by the single episode.
 need the IMDb ID, or an exact title and movie year when no ID is listed, and either a listing for only
 the episode or a season archive holding a file named for it. Bayflix results need the exact title and
 movie year, or the exact series title and a listing naming only the episode or an archive file named
-for it. Upgrading preserves
+for it. Nekur and subtitri.id.lv results need the IMDb ID, or the exact title and year, and an archive
+file named for the title and year with an agreeing release. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

@@ -20,14 +20,14 @@ func fastLimiters(t *testing.T) {
 	savedSubtis, savedWizdom, savedNapi, savedNapisy24 := subtisInterval, wizdomInterval, napiProjektInterval, napisy24Interval
 	savedSuper, savedSubtitulamos, savedTVSubtitles := superSubtitlesInterval, subtitulamosInterval, [2]time.Duration{tvSubtitlesInterval, tvSubtitlesDelay}
 	savedTitrari, savedSubtitrariNoi, savedGreekSubs, savedGreekSubtitles := titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval
-	savedVladoon, savedBayflix := vladoonInterval, bayflixInterval
+	savedVladoon, savedBayflix, savedNekur, savedSubtitriID := vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval
 	subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	hdbitsInterval, legendasInterval, legendasDownloadInterval, legendasLoginInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	subtisInterval, wizdomInterval, napiProjektInterval, napisy24Interval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	superSubtitlesInterval, subtitulamosInterval, tvSubtitlesInterval, tvSubtitlesDelay = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
-	vladoonInterval, bayflixInterval = time.Millisecond, time.Millisecond
+	vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = savedDL, savedSource, savedSite, savedVault, savedRo, savedX
 		betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = savedBeta, savedAssrt, savedPrijevodi, savedTitlovi
@@ -35,7 +35,7 @@ func fastLimiters(t *testing.T) {
 		subtisInterval, wizdomInterval, napiProjektInterval, napisy24Interval = savedSubtis, savedWizdom, savedNapi, savedNapisy24
 		superSubtitlesInterval, subtitulamosInterval, tvSubtitlesInterval, tvSubtitlesDelay = savedSuper, savedSubtitulamos, savedTVSubtitles[0], savedTVSubtitles[1]
 		titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval = savedTitrari, savedSubtitrariNoi, savedGreekSubs, savedGreekSubtitles
-		vladoonInterval, bayflixInterval = savedVladoon, savedBayflix
+		vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = savedVladoon, savedBayflix, savedNekur, savedSubtitriID
 	})
 	// Test servers can reuse a port, so a cached site download must not leak into the next test.
 	recentDownloads = &downloadCache{}

@@ -387,6 +387,58 @@ func verifyPacks(ctx context.Context, p provider, query SearchQuery, results []R
 	return results, nil
 }
 
+// verifyMovies reads at most two identified movie archives in an unattended search. It pins a file named for the
+// exact title and year whose release agrees with the video, since the listing's title, year or IMDb ID alone is no
+// release evidence.
+func verifyMovies(ctx context.Context, download func(context.Context, string) (Downloaded, error), query SearchQuery, results []Result) ([]Result, error) {
+	if !query.Verify || query.Type != KindMovie || query.Year <= 0 || query.VideoName == "" {
+		return results, nil
+	}
+	video := Video{Kind: KindMovie, Path: query.VideoName + ".mkv"}
+	checked := 0
+	for i := range results {
+		result := &results[i]
+		if checked >= maxArchiveChecks || ctx.Err() != nil {
+			break
+		}
+		if !result.verifiedOnly || query.blocked[result.ProviderID+"/"+result.FileID] || query.Video.fpsConflict(result.FPS) {
+			continue
+		}
+		checked++
+		downloaded, err := download(ctx, result.FileID)
+		if errors.Is(err, ErrRateLimited) {
+			return results, err
+		}
+		if err != nil {
+			continue
+		}
+		members, _ := archiveMembers(downloaded.Data)
+		members = slices.DeleteFunc(members, func(member archiveMember) bool {
+			name, track := subtitleParts(video.Path, member.name)
+			_, match := scoreRelease(query.Video, Result{Release: name}, 0)
+			return !namesMovie(query, name) || match != matchRelease || track.Forced || conflicts(query, name, result.FPS) ||
+				!hearingAllows(query.hearing, track.HI || track.Language == "sdh")
+		})
+		member, err := pickMember(members, video, DownloadRequest{Language: result.Language, HI: query.hearing == HearingPrefer || query.hearing == HearingRequire})
+		if err != nil {
+			continue
+		}
+		name, track := subtitleParts(video.Path, member.name)
+		result.HI = track.HI || track.Language == "sdh"
+		result.MatchedBy, result.verifiedOnly, result.member = matchID, false, member.name
+		result.FileName, result.Release = truncate(member.name, maxTextRunes), truncate(name, maxTextRunes)
+		result.Format = string(sidecarFormats[strings.ToLower(path.Ext(member.name))])
+		break
+	}
+	return results, nil
+}
+
+// namesMovie reports a file name that starts with the exact title followed by the year.
+func namesMovie(query SearchQuery, name string) bool {
+	words, title := nameWords(name), nameWords(query.Query)
+	return len(title) > 0 && len(words) > len(title) && slices.Equal(words[:len(title)], title) && words[len(title)] == strconv.Itoa(query.Year)
+}
+
 // siteArchive downloads a listed subtitle, reusing one a search just verified. A season listing must come as an
 // archive that shows which episode each subtitle is for, so a lone unnamed file is never taken for any episode.
 func siteArchive(ctx context.Context, api *keyedAPI, route string, params url.Values, pack bool) (Downloaded, error) {

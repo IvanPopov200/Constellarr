@@ -374,6 +374,20 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: bayflixEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newBayflix(cfg, client) },
+}, {
+	ID:          providerTypeNekur,
+	Name:        "Nekur",
+	Description: "Latvian movie subtitles from subtitri.nekur.net, found by title. No account needed.",
+	Movies:      true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: nekurEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newNekur(cfg, client) },
+}, {
+	ID:          providerTypeSubtitriID,
+	Name:        "subtitri.id.lv",
+	Description: "Latvian movie subtitles, found by title. No account needed.",
+	Movies:      true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subtitriIDEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubtitriID(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
