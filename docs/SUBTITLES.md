@@ -101,7 +101,7 @@ username and passkey, Legendas.net needs an email and password, and Napisy24 nee
 username (or email) and password for downloads.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu and SubSynchro need no account.
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu need no account.
 Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur, subtitri.id.lv and
 SubSynchro cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -113,7 +113,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu and SubSynchro share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -864,6 +864,43 @@ configured origin.
 - Both providers reuse archives checked in the last 15 minutes without another request. Test searches
   a well-known title and needs at least one listing. Tests use synthetic listings and archives.
 
+#### SubClub.eu
+
+Choose `subclub` for Estonian movie and TV subtitles. It is not enabled until it is added. The only
+setting is the site URL (default `https://www.subclub.eu`), and no account is needed. Requests are spaced
+at least two seconds apart per site and send `<site>/jutud.php` as `Referer`. The site refuses downloads
+with only its root as `Referer`. Redirects must stay on the configured origin.
+
+- Movies use `GET /jutud.php?otsing=<title>`. Episodes use the form the site's own search help gives,
+  `otsing=<series> 01x02`. Rows are the direct rows of `table#tale_list`. The second cell links
+  `down.php?id=<archive ID>` on the configured site with the text `Title (year)` or
+  `Title (year) [01x02]`. Both the displayed title and an optional `(Orig: …)` title can match.
+  The fourth cell holds the IMDb link (`tt0000000` means none), the fifth the
+  views and the seventh the frame rate, which may be blank or list several rates. When no movie row
+  matches, the page's own next link is followed once, to page 2 of the same search.
+- A movie row's IMDb ID must equal the movie's. When either side lacks one, the title must be exact and
+  the year must match. An episode row must name the exact series title and the wanted season and episode,
+  and its IMDb ID must not differ from the series'. Conflicting IMDb links never match. If a search without an IMDb
+  ID finds different IMDb IDs, every result stays manual.
+- For at most four matching rows, `GET /subtitles_archivecontent.php?id=<archive ID>` (64 KiB at most)
+  lists the archive's files as `../down.php?id=<archive ID>&filename=<base64 name>` links. Only links on
+  the configured site for that same archive with a plain `.srt`, `.vtt`, `.ass` or `.ssa` name are used,
+  at most 20 per archive. Files tagged with another language and files for another episode are left out.
+- The download ID is `<archive ID>/<file name>`, and `GET /down.php?id=<archive ID>&filename=<base64>`
+  returns that file. Files whose ID would exceed 128 bytes are left out. A file named for the exact
+  title and year, or for the single episode, is identified and downloaded automatically when its name
+  agrees with the video's release. Other names stay manual.
+- An empty list or a supported file without a usable direct link allows fallback to the whole archive.
+  Lists containing only unsupported formats are skipped. The download ID is `<archive ID>`, and
+  `GET /down.php?id=<archive ID>` returns the archive, often RAR. An unattended search reads
+  at most two such archives, none when an eligible file already agrees with the video's release. It
+  pins a file named for the title and year, or the single episode, that agrees with the video's release,
+  without another cut, a forced track or the wrong hearing-impaired variant. Rows listing several frame
+  rates stay manual.
+- Removed archives can return HTTP 404 and removed files can return `Faili ei leitud.`. Both fail with
+  a clear message. Archives checked in the last 15 minutes are reused without another request. Test
+  searches a well-known title and needs at least one row. Tests use synthetic pages and archives.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -959,7 +996,9 @@ movie year, or the exact series title and a listing naming only the episode or a
 for it. Nekur and subtitri.id.lv results need the IMDb ID, or the exact title and year, and an archive
 file named for the title and year with an agreeing release. Sous-Titres.eu results need the exact title
 and movie year, or the exact series title and the episode or its season, and an archive named for them
-or a verified file in it. SubSynchro results need the exact title and year and a release named for them. Upgrading preserves
+or a verified file in it. SubSynchro results need the exact title and year and a release named for them. SubClub.eu results need
+the IMDb ID, or the exact title and movie year, or the exact series title and episode, and a listed file or a
+verified archive file named for them. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

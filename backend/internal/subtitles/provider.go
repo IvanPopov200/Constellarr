@@ -404,6 +404,14 @@ var providerTypes = []ProviderType{{
 	Movies:      true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subSynchroEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubSynchro(cfg, client) },
+}, {
+	ID:          providerTypeSubClub,
+	Name:        "SubClub.eu",
+	Description: "Estonian movie and TV subtitles, found by IMDb ID or title. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subClubEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubClub(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
