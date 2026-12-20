@@ -1,0 +1,6 @@
+{"shows":[
+{"id":"4Ji4yKadiaezvJnR8TjiVu","name":"The Office (UK)","nbSeasons":4,"seasons":[0,1,2,3],"tvDbId":78107,"tmdbId":2996,"slug":"the-office-uk"},
+{"id":"7TIZ5wQ6pS29k7FcS3xSTG","name":"The Office (US)","nbSeasons":9,"seasons":[1,2,3,4,5,6,7,8,9],"tvDbId":73244,"tmdbId":2316,"slug":"the-office-us"},
+{"id":"032V1Wz1y0ZEhvBcMC5cgx","name":"The Office (AU)","nbSeasons":1,"seasons":[1],"tvDbId":453455,"tmdbId":256480,"slug":"the-office-au"},
+{"id":"477451w4WgyL0ioaHydKyJ","name":"The Office (2001)","nbSeasons":1,"seasons":[7],"tvDbId":null,"tmdbId":null,"slug":"the-office-2001"}
+]}

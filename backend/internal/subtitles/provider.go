@@ -162,6 +162,13 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site address", Default: htmlSites[providerTypeSubsunacs].endpoint}},
 	open:        openHTMLSite(providerTypeSubsunacs),
+}, {
+	ID:          providerTypeSubvault,
+	Name:        "Subvault",
+	Description: "TV episode subtitles from Subvault (formerly Gestdown), found by series title and year. No account needed.",
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "API endpoint", Default: subvaultEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubvault(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -365,7 +372,7 @@ func guardedClient(client *http.Client) *http.Client {
 // accountLimiters paces each provider account across the short-lived clients built for every search and download.
 var accountLimiters sync.Map
 
-// keyedAPI is the request path of API-key providers: header auth, per-account pacing, bounded bodies and typed errors.
+// keyedAPI is the request path of JSON API providers: optional header auth, per-account pacing, bounded bodies and typed errors.
 type keyedAPI struct {
 	provider string
 	name     string
@@ -375,6 +382,8 @@ type keyedAPI struct {
 	prefix   string
 	client   *http.Client
 	limiter  *rate.Limiter
+	// A status handler can return nil for an expected empty search response.
+	status func(route string, response *http.Response) error
 }
 
 func newKeyedAPI(provider string, cfg Provider, client *http.Client, fallback, header, prefix string, every time.Duration) (*keyedAPI, error) {
@@ -382,9 +391,13 @@ func newKeyedAPI(provider string, cfg Provider, client *http.Client, fallback, h
 	if err != nil {
 		return nil, err
 	}
-	key := strings.TrimSpace(cfg.Settings["apiKey"])
-	account := sha256.Sum256([]byte(provider + "\x00" + key))
-	limiter, _ := accountLimiters.LoadOrStore(account, rate.NewLimiter(rate.Every(every), 1))
+	key, account := strings.TrimSpace(cfg.Settings["apiKey"]), endpoint
+	if key != "" {
+		account = key
+	}
+	// Keyless public APIs are paced per endpoint, keyed ones per account.
+	limiterKey := sha256.Sum256([]byte(provider + "\x00" + account))
+	limiter, _ := accountLimiters.LoadOrStore(limiterKey, rate.NewLimiter(rate.Every(every), 1))
 	return &keyedAPI{
 		provider: provider, name: cfg.Name, endpoint: endpoint, apiKey: key, header: header, prefix: prefix,
 		client: guardedClient(client), limiter: limiter.(*rate.Limiter),
@@ -411,13 +424,18 @@ func (a *keyedAPI) attempt(ctx context.Context, route string, params url.Values,
 		return nil, nil, errors.New("subtitles: provider request could not be built")
 	}
 	request.Header.Set("User-Agent", userAgent)
-	request.Header.Set(a.header, a.prefix+a.apiKey)
+	if a.header != "" {
+		request.Header.Set(a.header, a.prefix+a.apiKey)
+	}
 	response, err := a.client.Do(request)
 	if err != nil {
 		return nil, nil, sanitizeProviderError(ctx, a.provider+" request failed", err, a.apiKey)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if a.status != nil {
+			return nil, nil, a.status(route, response)
+		}
 		return nil, nil, providerStatusError(a.provider, response, a.apiKey)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
@@ -432,7 +450,7 @@ func (a *keyedAPI) attempt(ctx context.Context, route string, params url.Values,
 
 func (a *keyedAPI) getJSON(ctx context.Context, route string, params url.Values, out any) error {
 	data, _, err := a.get(ctx, route, params, searchBodyLimit)
-	if err != nil {
+	if err != nil || data == nil {
 		return err
 	}
 	if err := json.Unmarshal(data, out); err != nil {

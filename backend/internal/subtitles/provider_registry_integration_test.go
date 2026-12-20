@@ -99,7 +99,7 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 
 	status, raw := apiRequest(t, handler, http.MethodGet, "/api/v1/subtitles/provider-types", "")
 	var types []ProviderType
-	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 6 || types[5].ID != "fakesubs" || !types[5].Fields[0].Secret || types[5].TV {
+	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != 7 || types[6].ID != "fakesubs" || !types[6].Fields[0].Secret || types[6].TV {
 		t.Fatalf("provider types: %d %s", status, raw)
 	}
 	for i, id := range []string{providerTypeOpenSubtitles, providerTypeSubDL, providerTypeSubsource} {
@@ -114,6 +114,9 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 		if kind := types[3+i]; kind.ID != id || !kind.Movies || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default == "" {
 			t.Fatalf("Bulgarian site type %d = %+v", i, kind)
 		}
+	}
+	if kind := types[5]; kind.ID != providerTypeSubvault || kind.Movies || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Default != subvaultEndpoint {
+		t.Fatalf("Subvault type = %+v", kind)
 	}
 
 	// A draft is tested without saving; nothing is stored yet, so a blank token cannot borrow one.

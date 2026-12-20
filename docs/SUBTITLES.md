@@ -96,7 +96,8 @@ order. Removing every provider leaves the list empty; only a configuration saved
 provider existed gets the default OpenSubtitles row.
 
 OpenSubtitles.com, SubDL and Subsource each need an API key.
-Subs.sab.bz and Subsunacs need no account. All cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
+Subs.sab.bz, Subsunacs and Subvault need no account. Subvault covers TV only. The others
+cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
@@ -212,6 +213,47 @@ lack the subtitle release notes and frame rates used for scoring.
   bypassed.
 - [Yavka](https://yavka.net/subs.php) announced its shutdown for November 30, 2026.
   It returned HTTP 503 in December, so it is unavailable in Connections.
+- YIFY Subtitles is unavailable. In December 2026 its ZIP downloads returned HTTP 403
+  with a Cloudflare challenge (`cf-mitigated: challenge`), which Constellarr does not bypass.
+
+#### Subvault
+
+`type: "subvault"`, TV episodes only. Subvault was formerly Gestdown. The only setting is the
+API endpoint (default `https://api.subvault.tv`). No account or key is needed. Routes and
+response fields come from the service's public API, its published source
+(`Belphemur/AddictedProxy`) and a few public sample requests made in December 2026.
+
+Subvault supports lookup by TVDB ID and title. Constellarr stores IMDb IDs, so it searches
+by series title with `GET /shows/search/{title}`. Shorter titles (under three characters)
+are skipped.
+Constellarr checks the season and matches titles regardless of punctuation or case. A provider
+name like `The Office (US)` can match either the full title or `The Office`. The year comes
+from a suffix like `(2005)` or from `releaseYear` in `GET /media/{id}/details` for up to three
+candidates. Constellarr caches the decision by endpoint, title, year and season for six hours.
+
+Exactly one show matching the year qualifies for automatic downloads when a release field
+agrees and the score reaches the cutoff. A single unqualified title with an unknown year
+can appear in manual searches. Ambiguous or conflicting matches return no results.
+Uncatalogued season packs (`sp_…_ep_N`) might lack the episode, so they also stay manual.
+Manual-only results cannot replace machine translations.
+
+- `GET /subtitles/get/{show}/{season}/{episode}/{language}` runs once per requested language.
+  Subvault matches BCP-47 tags exactly, so `pt` excludes `pt-BR`. Results must be complete
+  and match the requested season and episode. Constellarr uses `release` or `version` for
+  scoring and reads `hearingImpaired` and `downloadCount`. Subvault supplies no forced flag
+  or frame rate.
+- `GET /subtitles/download/{id}` accepts a Base62 subtitle ID, a pack entry
+  `sp_{pack}_entry_{entry}` or a pack episode `sp_{pack}_ep_{n}`. Constellarr ignores
+  `downloadUri` and refuses whole packs.
+- Test checks the API version with `GET /application/info`. Requests use the Constellarr
+  user agent without credentials and share a limit of one per second per endpoint.
+- HTTP 429 honors `Retry-After`. Searches treat unsupported languages (HTTP 423) and missing
+  shows, details or subtitles (HTTP 404) as empty results so automatic translation can
+  still run. A 404 during download reports a removed file. Constellarr reports HTTP 401,
+  403 and browser challenges directly.
+
+Run the optional live check from `backend/` with
+`TEST_SUBVAULT=1 go test ./internal/subtitles/ -run TestSubvaultRealService`.
 
 ### Provider archives
 
@@ -277,7 +319,8 @@ until the file changes.
 To fill a missing language automatically, a result must reach `cutoffScore` (default 60)
 and match the video hash or have at least one agreeing release field plus a verified
 IMDb ID. Subs.sab.bz and Subsunacs also accept an exact release file name in place of
-the IMDb ID. Upgrading preserves stored cutoffs except for the old default of 55, which
+the IMDb ID, and Subvault accepts a series matched by title and year. Upgrading preserves
+stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
 same path, such as a manual sync, upload, or extraction, clears them.
@@ -458,7 +501,7 @@ again for the same video file. A replacement import can qualify again.
 A machine translation counts as present for the profile cutoff and the Wanted list.
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
-class or upgrade window. Subs.sab.bz and Subsunacs results must still be verified.
+class or upgrade window. Subs.sab.bz, Subsunacs and Subvault results must still be verified.
 Constellarr checks the file digest before replacement to protect edits and moves the
 original translation to the recycle folder.
 
