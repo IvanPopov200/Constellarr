@@ -98,7 +98,7 @@ Only a configuration saved before any provider existed gets the default OpenSubt
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, Legendas.net needs an email and password, Napisy24 needs a
-username (or email) and password for downloads, and Pipocas.tv needs a username and password.
+username (or email) and password for downloads, and Pipocas.tv and LegendasDivx need a username and password.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
 Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu need no account.
@@ -113,7 +113,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu and Pipocas.tv share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv and LegendasDivx share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -939,6 +939,49 @@ for testing). Search and download pages are for signed-in members only.
   the signed-in search, subtitle and download pages are tested only with synthetic pages built from the Bazarr
   provider's selectors.
 
+#### LegendasDivx
+
+Choose `legendasdivx` for European and Brazilian Portuguese movie and TV subtitles. It is not enabled until it is
+added. Enter your LegendasDivx username and password in Connections; the password is saved as a secret. The default
+site URL is `https://www.legendasdivx.pt`, and sign-in needs HTTPS (loopback HTTP is allowed for testing). Search
+and download pages are for signed-in members only.
+
+- Sign-in reads the forum's `GET /forum/ucp.php?mode=login` in a new cookie jar. The form with a password field must
+  post to `ucp.php?mode=login` on the configured site and carry a 32-character `sid`. Its hidden fields (`sid` and
+  both `redirect` values), `username`, `password` and the `login` button are posted to `/forum/ucp.php?mode=login`.
+  The site signs the account in when its phpBB `<prefix>_u` cookie holds a user ID other than the anonymous `1`;
+  otherwise the credentials count as rejected and Constellarr makes no further sign-in attempts with them for
+  15 minutes unless **Test** runs. Test always signs in afresh and spends no searches. A session is reused for up to an hour.
+  A members' page answered with a sign-in prompt signs in again once. Cookies stay in memory, and redirects must
+  stay on the configured origin.
+- Every request, including sign-in, is spaced at least one second apart per site, as in Bazarr. Pages in ISO-8859-15
+  are decoded; UTF-8 pages are read as they are.
+- Each wanted language runs one search, `GET /modules.php?name=Downloads&file=jz`, and only the first page of
+  results is read. `pt` and `pt-PT` use the Portugal filter 28, labelled `pt-PT`, and `pt-BR` uses the Brazil filter 29.
+  Movies search `d_op=search&op=_jz00&form_cat=<filter>` with the IMDb ID as `query`, or the title without one.
+  Episodes with a series IMDb ID search `d_op=jz_00&faz=pesquisa_episodio&idioma=<filter>&imdb=<digits>&temporada=<season>&episodio=<episode>`;
+  without one, they use the movie search with `"series" s01e02` and the season and episode.
+- Each `div.sub_box` gives the language from its `Idioma:` flag (`portugal` or `brazil`; other flags are skipped), the
+  hits, the frame rate, the description (`td.td_desc.brd_up`) and the `div.sub_footer a.sub_download` link. A
+  subtitle listed under both languages is left out.
+- The page's `<!--pesquisas: N-->` counter reports the account's searches today. At 145 of the site's 150, as in
+  Bazarr, the page's results are kept, no further language is searched, and the provider pauses as for a daily quota.
+- The release is the description line or word that names the title. A movie needs the exact title followed by the
+  movie's year, and an episode the exact series title with only the wanted episode, to be identified for unattended
+  downloads when it agrees with the video's release; a different frame rate keeps it manual. A description that names
+  the title with another year, or another season or episode, is left out. A release without the year or series title,
+  a season pack, and a subtitle found by IMDb ID whose description does not name the title stay manual.
+- The download link must be `/modules.php?name=Downloads&d_op=getit&lid=<number>` on the configured site.
+  The only optional parameter is `username`, which must match the configured account. The download ID is the
+  number, prefixed with `u` when the request needs the username. Queued jobs read it from the account at download
+  time. ZIP and RAR archives and raw subtitles go through the shared archive and encoding checks.
+  The site's HTTP 200 `Limite de downloads diário atingido` page pauses the provider until the daily quota resets;
+  any other web page in place of the subtitle fails, and HTTP 404 means the subtitle is gone. An error page mentioning
+  `bloqueado` pauses the provider for a day.
+- The public sign-in form and signed-out search response were checked against the live site. No account was
+  available. Signed-in tests use synthetic pages based on the Bazarr provider's selectors and the download
+  route used by the [Kodi integration](https://github.com/highlandr/service.subtitles.legendasdivx/blob/Matrix/service.py#L474).
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1019,7 +1062,8 @@ results need the exact title with the movie's year or the exact episode. HDBits 
 verified torrent as described above, and season pack subtitles must name the episode.
 Legendas.net results need a single TMDB title found by IMDb ID, a release with the title and year,
 or the video's exact file name. Pipocas.tv results need a release with the exact title and movie year, or the
-exact series title and only the episode. Subtis results need a hash match, or the IMDb ID and the
+exact series title and only the episode. LegendasDivx results need the same, read from the subtitle's description.
+Subtis results need a hash match, or the IMDb ID and the
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
 episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded
 automatically. SuperSubtitles results need one show matched by exact title (and year where it

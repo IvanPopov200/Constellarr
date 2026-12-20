@@ -424,6 +424,18 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "Site URL", Default: pipocasEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newPipocas(cfg, client) },
+}, {
+	ID:          providerTypeLegendasDivx,
+	Name:        "LegendasDivx",
+	Description: "European and Brazilian Portuguese movie and TV subtitles, found by IMDb ID or title. Sign in with a LegendasDivx account.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "username", Label: "Username", Required: true},
+		{Key: "password", Label: "Password", Secret: true, Required: true},
+		{Key: "endpoint", Label: "Site URL", Default: legendasDivxEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newLegendasDivx(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -715,7 +727,7 @@ func (a *keyedAPI) attempt(ctx context.Context, method, route string, params url
 		if failure, ok := err.(*url.Error); ok && errors.Is(failure.Err, ErrUnsafe) {
 			return nil, nil, fmt.Errorf("%s request failed: %w", a.provider, failure.Err)
 		}
-		if params.Has("password") || params.Has("passkey") || params.Has("token") || params.Has("ticket") {
+		if params.Has("username") || params.Has("password") || params.Has("passkey") || params.Has("token") || params.Has("ticket") {
 			err = errors.New("provider connection failed")
 		}
 		return nil, nil, sanitizeProviderError(ctx, a.provider+" request failed", err, a.apiKey)

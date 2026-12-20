@@ -42,9 +42,9 @@ var (
 )
 
 var (
-	pipocasID    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	pipocasToken = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
-	pipocasLogin = regexp.MustCompile(`(?i)<input[^>]+name=["']?password\b`)
+	pipocasID     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	pipocasToken  = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+	passwordInput = regexp.MustCompile(`(?i)<input[^>]+name=["']?password\b`)
 )
 
 type pipocasLanguage struct{ code, site string }
@@ -216,15 +216,19 @@ func pipocasMatch(query SearchQuery, release string) (exact, ok bool) {
 	if query.Type != KindEpisode {
 		return namesMovie(query, release), release != "" && !parsed && (namesTitle(query, release) || sameName(release, query.Query))
 	}
-	if !parsed || identity.Season != query.Season || (!identity.Pack && !slices.Contains(identity.Numbers, query.Episode)) ||
+	if !parsed || episodeReleaseConflict(query, identity) ||
 		(identity.Title != "" && !sameName(identity.Title, query.Query)) {
 		return false, false
 	}
-	// The parser can also return a numeric show title such as 1923 as the year.
-	if identity.Year > 0 && query.Year > 0 && identity.Year != query.Year && !slices.Contains(nameWords(query.Query), strconv.Itoa(identity.Year)) {
-		return false, false
-	}
 	return identity.Title != "" && !identity.Pack && slices.Equal(identity.Numbers, []int{query.Episode}), true
+}
+
+func episodeReleaseConflict(query SearchQuery, identity library.EpisodeIdentity) bool {
+	if identity.Season != query.Season || (!identity.Pack && !slices.Contains(identity.Numbers, query.Episode)) {
+		return true
+	}
+	// The parser can also return a numeric show title such as 1923 as the year.
+	return identity.Year > 0 && query.Year > 0 && identity.Year != query.Year && !slices.Contains(nameWords(query.Query), strconv.Itoa(identity.Year))
 }
 
 // Download signs in when no session is cached and fetches the subtitle or archive by its ID from the configured site.
@@ -360,5 +364,5 @@ func (p *pipocas) with(jar http.CookieJar, limiter *rate.Limiter) *keyedAPI {
 
 // pipocasSignedOut reports the sign-in page the site shows in place of members-only pages.
 func pipocasSignedOut(data []byte, header http.Header) bool {
-	return webPage(data, header) && (bytes.Contains(data, []byte("Cria uma conta")) || pipocasLogin.Match(data))
+	return webPage(data, header) && (bytes.Contains(data, []byte("Cria uma conta")) || passwordInput.Match(data))
 }
