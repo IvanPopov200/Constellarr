@@ -128,6 +128,9 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 			t.Fatalf("provider type %d = %+v", i, kind)
 		}
 	}
+	if kind := types[16]; kind.ID != providerTypeNapiProjekt || !kind.Movies || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default != napiProjektEndpoint {
+		t.Fatalf("NapiProjekt type = %+v", kind)
+	}
 	if fields := types[1].Fields; len(fields) != 2 || fields[1].Key != "endpoint" || fields[1].Default != subDLEndpoint || types[2].Fields[1].Default != subsourceEndpoint {
 		t.Fatalf("SubDL and Subsource fields = %+v %+v", types[1].Fields, types[2].Fields)
 	}
@@ -818,5 +821,42 @@ func TestSubtisAndWizdomRankAndDownloadThroughTheService(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(check.sidecar))); err != nil || string(data) != check.want {
 			t.Fatalf("installed %s = %q, %v", check.sidecar, data, err)
 		}
+	}
+}
+
+func TestNapiProjektMatchesTheLibraryFileAndDownloadsThroughTheService(t *testing.T) {
+	fastLimiters(t)
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	video, err := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(fixture.video.Path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := md5Hex(video)
+	var calls []string
+	api := httptest.NewServer(napiProjektFixtures(t, map[string][]byte{hash: napiFixture(t, "film.srt")}, &calls))
+	defer api.Close()
+	setProviders(t, fixture.service, Provider{ID: "napi", Name: "NapiProjekt", Type: providerTypeNapiProjekt, Enabled: true, Settings: map[string]string{"endpoint": api.URL + "/unit_napisy/dl.php"}})
+	if outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "es", HearingImpaired: HearingAny}}); err != nil || len(outcome.Results) != 0 || len(calls) != 0 {
+		t.Fatalf("Spanish search = %+v, %v, calls %v", outcome, err, calls)
+	}
+	outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "pl", HearingImpaired: HearingAny}})
+	if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != 1 || len(calls) != 1 {
+		t.Fatalf("Polish search = %+v, %v, calls %v", outcome, err, calls)
+	}
+	if best := outcome.Results[0]; best.FileID != hash || !best.automatic || best.Score != 100 || best.MatchedBy != matchHash {
+		t.Fatalf("Polish result = %+v", best)
+	}
+	job, err := fixture.service.Download(ctx, KindMovie, "movie-1", DownloadRequest{ProviderID: "napi", FileID: hash, Language: "pl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.service.execute(ctx, job)
+	if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" || len(calls) != 2 {
+		t.Fatalf("job = %+v, %v, calls %v", stored, err, calls)
+	}
+	want := "1\n00:00:01,000 --> 00:00:02,500\nZażółć gęślą jaźń.\n\n2\n00:00:03,000 --> 00:00:04,000\nŚwietnie!\n"
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].pl.srt")); err != nil || string(data) != want {
+		t.Fatalf("installed = %q, %v", data, err)
 	}
 }

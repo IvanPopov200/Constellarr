@@ -98,7 +98,7 @@ Only a configuration saved before any provider existed gets the default OpenSubt
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, and Legendas.net needs an email and password.
-Subs.sab.bz, Subsunacs, Subvault, Subtis and Wizdom need no account.
+Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom and NapiProjekt need no account.
 Subvault and BetaSeries cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -110,7 +110,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis and Wizdom share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom and NapiProjekt share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -548,6 +548,31 @@ apart per site and never follow a redirect to another origin.
   reports a removed subtitle.
 - Test lists the subtitles of `tt0133093` and needs a reply naming that ID.
 
+#### NapiProjekt
+
+Choose `napiprojekt` for Polish (`pl`) movie and episode subtitles matched to the exact video file.
+The only setting is the API endpoint (default `https://napiprojekt.pl/unit_napisy/dl.php`), and no
+account is needed. Requests are spaced at least one second apart per endpoint and never follow a
+redirect to another origin.
+
+- NapiProjekt computes its file identifier only for Polish searches. It opens the video below its
+  library root and hashes the first 10 MiB (or the whole shorter file) as lowercase MD5 once per
+  search. It skips files when it cannot read the full sample.
+- Search sends `GET {endpoint}` with the public file request fields `v=dreambox`, `kolejka=false`,
+  empty `nick` and `pass`, `napios=Linux`, `l=PL`, the hash as `f` and the protocol's short
+  secondary identifier as `t`. Titles, paths and file names are never sent. `NPc0` is a miss.
+- The reply is the subtitle itself. It is decoded as UTF-8 or Windows-1250 and must parse as a
+  subtitle before it is listed. MicroDVD `{start}{end}` lines are converted to SRT, with `|` as a
+  line break and `{y:i}`-style tags removed. A leading `{1}{1}23.976` line sets the frame rate.
+  Otherwise the stored probe's frame rate is used. Without either, the subtitle is not listed.
+  Archives, HTML, other formats (such as MPL2) and malformed replies are errors, never matches.
+- The file hash identifies the result across searches, downloads and blocklist entries.
+  Search keeps no subtitle text. Download asks for the same hash again and repeats the checks
+  and conversion with the current frame rate. A later `NPc0` reports the subtitle as removed.
+- The catalog search on `www.napiprojekt.pl` is behind a browser check, so title search and the
+  author filters are not supported.
+- Test asks for the all-zero hash and needs the `NPc0` miss.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -629,7 +654,7 @@ verified torrent as described above, and season pack subtitles must name the epi
 Legendas.net results need a single TMDB title found by IMDb ID, a release with the title and year,
 or the video's exact file name. Subtis results need a hash match, or the IMDb ID and the
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
-episode. Upgrading preserves
+episode. NapiProjekt results are always hash matches. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

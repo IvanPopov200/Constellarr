@@ -70,6 +70,9 @@ type SearchQuery struct {
 	Verify  bool
 	hearing Hearing
 	blocked map[string]bool
+
+	// napiHash computes the NapiProjekt file hash once, only when a provider asks for it.
+	napiHash func() string
 }
 
 // Downloaded is a provider subtitle payload with quota context; prepareDownload sets Format.
@@ -279,6 +282,14 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: wizdomEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newWizdom(cfg, client) },
+}, {
+	ID:          providerTypeNapiProjekt,
+	Name:        "NapiProjekt",
+	Description: "Polish movie and episode subtitles matched to the exact video file by hash. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "API endpoint", Default: napiProjektEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newNapiProjekt(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

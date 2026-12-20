@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/events"
@@ -157,6 +158,7 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	release, hash := s.videoMatch(ctx, video)
 	query := searchQuery(video, languages, maxSearchResults)
 	query.MovieHash, query.Video = hash, release
+	query.napiHash = sync.OnceValue(func() string { return videoNapiHash(video) })
 	if verify && cfg.AutoDownload && len(prefs) == 1 && !prefs[0].Forced {
 		query.Verify, query.hearing, query.blocked = true, prefs[0].HearingImpaired, blocked
 	}
@@ -418,6 +420,11 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 	// Bound the whole provider download: one API call plus the linked payload fetch.
 	downloadCtx, cancelDownload := context.WithTimeout(ctx, time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)*3)*time.Second)
 	defer cancelDownload()
+	if napi, ok := chosen.(*napiProjekt); ok {
+		// Keep the blocklist key stable if a new probe changes the frame rate.
+		release, _ := s.videoMatch(downloadCtx, video)
+		napi.videoFPS = release.FPS
+	}
 	downloaded, err := chosen.Download(downloadCtx, payload.Request.FileID)
 	if err != nil {
 		s.noteDownloadFailure(ctx, cfg, video, payload.Request, chosen, err)
