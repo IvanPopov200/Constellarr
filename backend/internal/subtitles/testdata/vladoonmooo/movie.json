@@ -1,0 +1,8 @@
+{"results":[
+{"id":41,"type":"movie","imdb_id":"tt0133093","title":"Film","original_title":"Film","bg_title":"Филм","year":2020,"rating":9.9,"downloads":12,"season":null,"episode":null,"episode_start":null,"episode_end":null,"episode_type":null,"release_names":["Film.2020.720p.BluRay.x264-OTHER","Film.2020.1080p.WEB-DL.H264-GRP"],"uploaded_by":"uploader"},
+{"id":42,"type":"movie","imdb_id":"tt0234215","title":"Film Reloaded","original_title":"Film Reloaded","year":2022,"rating":7.1,"downloads":30,"release_names":["Film.Reloaded.2022.1080p.WEB-DL.H264-GRP"]},
+{"id":43,"type":"tv","imdb_id":"tt0133093","title":"Film","original_title":"Film","year":2020,"season":1,"episode":1,"episode_type":"single","release_names":["Film.S01E01.1080p.WEB-DL.H264-GRP"]},
+{"id":44,"type":"movie","imdb_id":"tt9999999","title":"Film","original_title":"Film","year":2020,"downloads":3,"release_names":["Film.2020.1080p.WEB-DL.H264-GRP"]},
+{"id":45,"type":"movie","imdb_id":"","title":"Film","original_title":"Film","year":2020,"downloads":"7","release_names":"Film.2020.DVDRip.XviD-OLD"},
+{"id":46,"type":"movie","imdb_id":null,"title":"Film","original_title":"Film","year":2019,"release_names":["Film.2019.1080p.WEB-DL.H264-GRP"]}
+],"total_count":6}

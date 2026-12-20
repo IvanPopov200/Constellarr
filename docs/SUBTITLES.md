@@ -100,7 +100,8 @@ an API key, Assrt needs an API token, Titlovi needs a username and password, HDB
 username and passkey, Legendas.net needs an email and password, and Napisy24 needs a
 username (or email) and password for downloads.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
-Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs and GreekSubtitles need no account.
+Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo and Bayflix
+need no account.
 Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis covers movies only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -112,7 +113,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs and GreekSubtitles share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo and Bayflix share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -754,6 +755,41 @@ apart per site.
 - Test reads a well-known movie's GreekSubs page and its download code, or searches GreekSubtitles
   for a well-known movie.
 
+#### Vladoon Mooo and Bayflix
+
+Choose `vladoonmooo` or `bayflix` for Bulgarian subtitles for movies and TV episodes. Neither is
+enabled until it is added. The only setting is the site URL (default `https://vladoon.com/subs`,
+where the older `vladoon.mooo.com/subs` now redirects, and `https://bayflix.sb`), and no account is
+needed. Requests are spaced at least two seconds apart per site, send the site as `Referer` and ask
+for JSON, and redirects must stay on the configured origin.
+
+- Vladoon Mooo reads `GET /search-subtitles?q=<title>` for a movie, or `q=<series> SxxEyy` for an
+  episode, and keeps `results` of the same `type` (`movie` or `tv`). A listing's `imdb_id` must equal
+  the movie's or the series' ID. When either side lacks one, `original_title` or `title` must be
+  exact and, for a movie, the year must match. If a search without an IMDb ID finds different IMDb IDs,
+  every result stays manual. An episode listing must give the wanted `season` and either the wanted
+  `episode` or an `episode_start`–`episode_end` range holding it. A range, or a listing without
+  episodes, is a season pack. Listings whose `release_names` (one name or a list) all name other
+  episodes are left out, and the release that best fits the video is shown. Constellarr ignores the
+  title's `rating`. Downloads request `GET /download/<id>`, a ZIP archive.
+- Bayflix reads `GET /api/subtitles/search?title=<title>`, with the series title for an episode, and
+  reads its JSON list. The `title`, without an episode marker or a trailing year, must be exact, and a
+  `media_type` of the other kind is left out. A movie listing must not name an episode or more than
+  one CD (`CDs: N` in `description`), and its `release_date` year may differ by one at most. It is
+  an exact match only with the same year. Without a year it is manual. An episode listing must name
+  `SxxEyy` or `NxMM` for the wanted episode in its title, `release_name` (one name or a list) or
+  `description`. It is exact when it names no other episode, and a pack otherwise. Season-only
+  listings are left out. `FPS: N` in `description` gives the frame rate. Downloads request
+  `GET /api/subtitles/download/<_id>`. A listed `subtitle_link` is used only when it is a plain path
+  on the configured site, without a query, and is otherwise ignored for the ID route. The saved
+  download ID is that path, so queued jobs never depend on another host or a session.
+- An episode pack from either site is shown for manual download. An unattended search reads at most
+  two pack archives, only when no episode listing fits the video's release, and pins the file named
+  for the wanted episode. Automatic installation requires a file named for that exact episode.
+- Test searches a well-known movie and needs at least one listing. HTTP errors are reported as is.
+  The Bayflix contract follows the protocol other clients use and is covered by local fixtures only.
+  Its public API answered HTTP 522 during development, so current availability is unconfirmed.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -842,7 +878,11 @@ TVsubtitles.net results need one show matched by exact title and the episode ver
 Titrari.ro and Subtitrari-noi.ro results need the IMDb ID and either a listing naming only the
 episode or a season archive holding a file named for it. GreekSubs results need the exact IMDb page,
 and for episodes the one linked page verified for the episode. GreekSubtitles results need a listing
-that starts with the exact title followed by the year, or by the single episode. Upgrading preserves
+that starts with the exact title followed by the year, or by the single episode. Vladoon Mooo results
+need the IMDb ID, or an exact title and movie year when no ID is listed, and either a listing for only
+the episode or a season archive holding a file named for it. Bayflix results need the exact title and
+movie year, or the exact series title and a listing naming only the episode or an archive file named
+for it. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

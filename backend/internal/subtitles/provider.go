@@ -358,6 +358,22 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: greekSubtitlesEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newGreekSubtitles(cfg, client) },
+}, {
+	ID:          providerTypeVladoon,
+	Name:        "Vladoon Mooo",
+	Description: "Bulgarian movie and episode subtitles, found by title and IMDb ID. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: vladoonEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newVladoon(cfg, client) },
+}, {
+	ID:          providerTypeBayflix,
+	Name:        "Bayflix",
+	Description: "Bulgarian movie and episode subtitles, found by title. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: bayflixEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newBayflix(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

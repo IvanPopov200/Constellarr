@@ -130,7 +130,7 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 	}
 	for i, check := range map[int][3]string{18: {providerTypeSuperSubtitles, superSubtitlesEndpoint}, 19: {providerTypeSubtitulamos, subtitulamosEndpoint}, 20: {providerTypeTVSubtitles, tvSubtitlesEndpoint},
 		21: {providerTypeTitrari, titrariEndpoint}, 22: {providerTypeSubtitrariNoi, subtitrariNoiEndpoint}, 23: {providerTypeGreekSubs, greekSubsEndpoint},
-		24: {providerTypeGreekSubtitles, greekSubtitlesEndpoint}} {
+		24: {providerTypeGreekSubtitles, greekSubtitlesEndpoint}, 25: {providerTypeVladoon, vladoonEndpoint}, 26: {providerTypeBayflix, bayflixEndpoint}} {
 		if kind := types[i]; kind.ID != check[0] || kind.Movies != (i == 18 || i > 20) || !kind.TV || len(kind.Fields) != 1 || kind.Fields[0].Key != "endpoint" || kind.Fields[0].Required || kind.Fields[0].Default != check[1] {
 			t.Fatalf("provider type %d = %+v", i, kind)
 		}
@@ -1114,5 +1114,74 @@ func TestGreekSubtitlesDownloadsAnExactEpisodeUnattended(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(fixture.root, "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.el.srt")); err != nil || string(data) != greekSRT {
 		t.Fatalf("installed = %q, %v", data, err)
+	}
+}
+
+func TestVladoonDownloadsAVerifiedEpisodeFromASeasonArchiveUnattended(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(vladoonFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	episode := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Third", Year: 2011, SeriesID: "series-1", SeriesTitle: "Show Name", SeriesIMDbID: "tt7654321",
+		Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, episode)
+	setProviders(t, fixture.service, Provider{ID: "vladoonmooo", Name: "Vladoon Mooo", Type: providerTypeVladoon, Enabled: true, Settings: map[string]string{"endpoint": server.URL + "/subs"}})
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "bg"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindEpisode, VideoID: "episode-1", Language: "bg"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	// The episode listing names another release, so the season archive was read; only its episode 3 file is installed.
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "TV/Show Name/Season 02/Show.Name.S02E03.1080p.WEB.H264-GRP.bg.srt")); err != nil || string(data) != cyrillicSRT ||
+		slices.Contains(requests, "/subs/download/52") {
+		t.Fatalf("installed = %q, %v, %v", data, err, requests)
+	}
+}
+
+func TestBayflixDownloadsAMatchingMovieUnattended(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(bayflixFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	setProviders(t, fixture.service, Provider{ID: "bayflix", Name: "Bayflix", Type: providerTypeBayflix, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "bg"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "bg"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.execute(ctx, jobs[0])
+	if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].bg.srt")); err != nil || string(data) != cyrillicSRT ||
+		requests[len(requests)-1] != "/api/subtitles/download/b41" {
+		t.Fatalf("installed = %q, %v, %v", data, err, requests)
 	}
 }

@@ -1,0 +1,10 @@
+[
+{"_id":"b51","title":"Show Name","release_name":"Show.Name.S02E03.1080p.WEB.H264-GRP","release_date":"2010-01-01","media_type":"tv","description":"Episode S02E03\nFPS: 25"},
+{"_id":"b52","title":"Show Name","release_name":["Show.Name.S02E01.720p.HDTV.x264-OTHER","Show.Name.S02E03.720p.HDTV.x264-OTHER"],"media_type":"series"},
+{"_id":"b53","title":"Show Name","release_name":["Show.Name.S02E04.1080p.WEB.H264-GRP"]},
+{"_id":"b54","title":"Show Name","release_name":"Show.Name.S02.1080p.WEB.H264-GRP","description":"Season 2"},
+{"_id":"b55","title":"Show Name S02E03","release_name":"Show.Name.S02E03.1080p.WEB.H264-GRP","media_type":"movie"},
+{"_id":"b56","title":"Other Show Name","release_name":"Other.Show.Name.S02E03.1080p.WEB.H264-GRP"},
+{"_id":"b57","title":"Show Name","release_name":"Show.Name.1080p.WEB.H264-GRP","description":"Епизод 2x03"},
+{"_id":"b59","title":"Show Name","release_name":"Show.Name.S02E03-E04.1080p.WEB.H264-GRP"}
+]

@@ -1,0 +1,12 @@
+[
+{"_id":"b41","title":"Film","release_name":["Film.2020.720p.BluRay.x264-OTHER","Film.2020.1080p.WEB-DL.H264-GRP"],"release_date":"2020-05-01","media_type":"movie","description":"FPS: 23.976\nCDs: 1","subtitle_link":"/api/subtitles/download/b41"},
+{"_id":"b42","title":"Film Reloaded","release_name":"Film.Reloaded.2022.1080p.WEB-DL.H264-GRP","release_date":"2022-01-01","media_type":"movie"},
+{"_id":"b43","title":"Film","release_name":"Film.2003.1080p.WEB-DL.H264-GRP","release_date":"2003-01-01","media_type":"movie"},
+{"_id":"b44","title":"Film","release_name":"Film.2020.DVDRip.XviD-OLD","release_date":"2020-01-01","description":"CDs: 2"},
+{"_id":"b45","title":"Film (2020)","release_name":"Film.2020.HDTV.x264-ABC","media_type":"movie","subtitle_link":"https://elsewhere.example/files/b45.zip"},
+{"_id":"b46","title":"Film","release_name":"Film.S01E01.1080p.WEB-DL.H264-GRP","release_date":"2020-02-02","media_type":"tv"},
+{"_id":"b47","title":"Film","release_name":"Film.2020.BluRay.x264-XYZ","release_date":"2020","subtitle_link":"/files/film-b47.zip"},
+{"_id":"../b48","title":"Film","release_date":"2020-01-01"},
+{"_id":"b49","title":"Film","release_date":"2020-03-03","subtitle_link":"/files/b49.zip?session=volatile"},
+{"_id":"b50","title":"Film","release_date":"2020-03-03","description":"Episode 1x02"}
+]
