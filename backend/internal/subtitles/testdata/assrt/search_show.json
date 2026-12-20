@@ -1,0 +1,11 @@
+{"status":0,"sub":{"action":"search","keyword":"Show","result":"succeed","subs":[
+ {"id":800001,"native_name":"节目 第二季/Show","videoname":"Show.S02.1080p.BluRay-PACK","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-02-01 10:00:00","vote_score":0,
+  "lang":{"desc":"简 繁","langlist":{"langchs":true,"langcht":true}},
+  "filelist":[{"f":"Show.S02E02.chs.srt","s":"40KB"},{"f":"Show.S02E03.chs.srt","s":"40KB"},{"f":"Show.S02E03.cht.srt","s":"40KB"}]},
+ {"id":800002,"native_name":"节目/Show","videoname":"节目.Show.S02E03.720p.HDTV-GRP","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-02-02 10:00:00","vote_score":0,
+  "lang":{"desc":"简","langlist":{"langchs":true}},"filelist":[{"f":"Show.S02E03.720p.HDTV-GRP.srt","s":"40KB"}]},
+ {"id":800003,"native_name":"Show","videoname":"Show.S02E04.720p.HDTV-GRP","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-02-03 10:00:00","vote_score":0,
+  "lang":{"desc":"简","langlist":{"langchs":true}},"filelist":[{"f":"Show.S02E04.720p.HDTV-GRP.srt","s":"40KB"}]},
+ {"id":800004,"native_name":"Show","videoname":"Show.S03.1080p.BluRay-PACK","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-02-04 10:00:00","vote_score":0,
+  "lang":{"desc":"简","langlist":{"langchs":true}},"filelist":[{"f":"Show.S03E03.chs.srt","s":"40KB"}]}
+]}}

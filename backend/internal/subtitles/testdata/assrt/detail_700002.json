@@ -1,0 +1,5 @@
+{"status":0,"sub":{"action":"detail","result":"succeed","subs":[
+ {"id":700002,"filename":"Film.srt","native_name":"Film","videoname":"不知道","down_count":3,"view_count":20,"size":50000,
+  "url":"ORIGIN/download/700002/Film.srt?_=1450914208&-=SIGNEDSINGLE&api=1","filelist":[],
+  "lang":{"desc":"英","langlist":{"langeng":true}}}
+]}}

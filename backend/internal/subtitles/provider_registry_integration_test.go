@@ -104,7 +104,10 @@ func TestSecondProviderTypeAddsTestsAndSearchesInOrder(t *testing.T) {
 	if err := json.Unmarshal(raw, &types); status != http.StatusOK || err != nil || len(types) != len(providerTypes) || types[len(types)-1].ID != "fakesubs" || !types[len(types)-1].Fields[0].Secret || types[len(types)-1].TV {
 		t.Fatalf("provider types: %d %s", status, raw)
 	}
-	for i, id := range map[int]string{0: providerTypeOpenSubtitles, 1: providerTypeSubDL, 2: providerTypeSubsource, 6: providerTypeSubsRo, 7: providerTypeSubX} {
+	if beta := types[8]; beta.ID != providerTypeBetaSeries || beta.Movies || !beta.TV || beta.Fields[0].Key != "apiKey" || !beta.Fields[0].Secret || !beta.Fields[0].Required {
+		t.Fatalf("BetaSeries type = %+v", beta)
+	}
+	for i, id := range map[int]string{0: providerTypeOpenSubtitles, 1: providerTypeSubDL, 2: providerTypeSubsource, 6: providerTypeSubsRo, 7: providerTypeSubX, 9: providerTypeAssrt} {
 		if types[i].ID != id || !types[i].Movies || !types[i].TV || types[i].Fields[0].Key != "apiKey" || !types[i].Fields[0].Secret || !types[i].Fields[0].Required {
 			t.Fatalf("provider type %d = %+v", i, types[i])
 		}
@@ -458,5 +461,94 @@ func TestSubsRoAndSubXRankAndDownloadThroughTheService(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(fixture.root, "Movies", "Film (2020)", "Film (2020) [WEBDL-1080p].es.srt")); err != nil || string(data) != testSRT {
 		t.Fatalf("installed sidecar = %q, %v", data, err)
+	}
+}
+
+func TestBetaSeriesAndAssrtRankAndDownloadThroughTheService(t *testing.T) {
+	fastLimiters(t)
+	betaseries := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/shows/display":
+			serveLinked(t, w, r, "betaseries/show.json")
+		case "/shows/episodes":
+			serveLinked(t, w, r, "betaseries/episodes.json")
+		case "/subtitles/episode":
+			serveLinked(t, w, r, "betaseries/subtitles_episode.json")
+		case "/srt/71":
+			w.Write([]byte(testSRT))
+		default:
+			t.Errorf("unexpected BetaSeries request %s", r.URL)
+		}
+	}))
+	defer betaseries.Close()
+	assrt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch q := r.URL.Query().Get("q"); {
+		case q == "Film 2020":
+			serveLinked(t, w, r, "assrt/search_movie.json")
+		case q == "Show S02E03":
+			serveLinked(t, w, r, "assrt/search_empty.json")
+		case q == "Show":
+			serveLinked(t, w, r, "assrt/search_show.json")
+		case r.URL.Path == "/v1/sub/detail":
+			serveLinked(t, w, r, "assrt/detail_800001.json")
+		case strings.HasPrefix(r.URL.Path, "/onthefly/800001/-/2/"):
+			w.Write([]byte(testSRT))
+		default:
+			t.Errorf("unexpected Assrt request %s", r.URL)
+		}
+	}))
+	defer assrt.Close()
+	fixture := newServiceFixture(t, nil)
+	ctx := context.Background()
+	episode := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Episode", SeriesID: "series-1", SeriesTitle: "Show", SeriesIMDbID: "tt0903747",
+		Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show/Season 02/Show.S02E03.720p.HDTV-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, episode)
+	setProviders(t, fixture.service,
+		Provider{ID: "betaseries", Name: "BetaSeries", Type: providerTypeBetaSeries, Enabled: true, Settings: map[string]string{"endpoint": betaseries.URL, "apiKey": "bs-" + t.Name()}},
+		Provider{ID: "assrt", Name: "Assrt", Type: providerTypeAssrt, Enabled: true, Settings: map[string]string{"endpoint": assrt.URL + "/v1", "apiKey": "as-" + t.Name()}})
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Only single-language files named for the release qualify; a bilingual file, a machine translation and season pack files,
+	// which tie and sort by ID, stay manual.
+	for _, check := range []struct {
+		kind, id, language string
+		want               []string
+	}{
+		{KindMovie, "movie-1", "zh-Hans", []string{"assrt/700001-" + assrtFileKey("Film.2020.1080p.WEB-DL-GRP.chs.srt"), "assrt/700001-" + assrtFileKey("Film.2020.1080p.WEB-DL-GRP.chs&eng.ass"), "assrt/700005"}},
+		{KindMovie, "movie-1", "zh-Hant", []string{"assrt/700001-" + assrtFileKey("Film.2020.1080p.WEB-DL-GRP.cht.srt")}},
+		{KindEpisode, "episode-1", "en", []string{"betaseries/5001-71"}},
+		{KindEpisode, "episode-1", "zh", []string{"assrt/800002-" + assrtFileKey("Show.S02E03.720p.HDTV-GRP.srt"), "assrt/800001-" + assrtFileKey("Show.S02E03.cht.srt"), "assrt/800001-" + assrtFileKey("Show.S02E03.chs.srt")}},
+	} {
+		outcome, err := fixture.service.Search(ctx, check.kind, check.id, []LanguagePreference{{Code: check.language, HearingImpaired: HearingAny}})
+		if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != len(check.want) {
+			t.Fatalf("%s %s search = %+v, %v", check.id, check.language, outcome, err)
+		}
+		if best := outcome.Results[0]; best.Score < defaultCutoffScore {
+			t.Fatalf("%s %s scored %d, below the default cutoff", best.ProviderID, best.Release, best.Score)
+		}
+		for i, result := range outcome.Results {
+			if got := result.ProviderID + "/" + result.FileID; got != check.want[i] || result.automatic != (i == 0) || result.verifiedOnly != (i > 0) {
+				t.Fatalf("%s %s result %d = %s automatic %v manual-only %v, want %s first and alone automatic", check.id, check.language, i, got, result.automatic, result.verifiedOnly, check.want[i])
+			}
+		}
+	}
+
+	for request, sidecar := range map[DownloadRequest]string{
+		{ProviderID: "betaseries", FileID: "5001-71", Language: "en"}:                                       "Show.S02E03.720p.HDTV-GRP.en.srt",
+		{ProviderID: "assrt", FileID: "800001-" + assrtFileKey("Show.S02E03.chs.srt"), Language: "zh-Hans"}: "Show.S02E03.720p.HDTV-GRP.zh-Hans.srt",
+	} {
+		job, err := fixture.service.Download(ctx, KindEpisode, "episode-1", request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.service.execute(ctx, job)
+		if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" {
+			t.Fatalf("%s job = %+v, %v", request.ProviderID, stored, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(fixture.root, "TV", "Show", "Season 02", sidecar)); err != nil || string(data) != testSRT {
+			t.Fatalf("installed %s = %q, %v", sidecar, data, err)
+		}
 	}
 }

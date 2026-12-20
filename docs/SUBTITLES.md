@@ -95,8 +95,9 @@ Search and download ask enabled, configured providers that cover the video's kin
 order. The list holds up to 64 rows. Removing every provider leaves the list empty.
 Only a configuration saved before any provider existed gets the default OpenSubtitles row.
 
-OpenSubtitles.com, SubDL, Subsource, Subs.ro and SubX each need an API key.
-Subs.sab.bz, Subsunacs and Subvault need no account. Subvault covers TV only. The others
+OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX and BetaSeries each need an API key,
+and Assrt needs an API token. Subs.sab.bz, Subsunacs and Subvault need no account.
+Subvault and BetaSeries cover TV only. The others
 cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
@@ -107,11 +108,11 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro and SubX share one request path. The API key goes in a header and never in a URL.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries and Assrt share one request path. The API key goes in a header and never in a URL.
 Each account has a limiter that outlives the short-lived client built for every search and
 download. Bodies are bounded, and HTTP 401/403 map to a credential-free "rejected the API key"
 error. Download identifiers are validated and path-escaped below the configured endpoint, and
-downloads go through the shared archive and encoding handling below. All four search by
+downloads go through the shared archive and encoding handling below. The first four search by
 IMDb ID. SubDL, Subsource and SubX can fall back to a title search.
 TMDB IDs are not used because the catalog does not store them. Results carry BCP-47 languages,
 release names, and the hearing-impaired and forced flags when the provider reports them.
@@ -297,6 +298,70 @@ Both use release names from the uploader's description. Automatic downloads requ
 dotted release name such as `Film.2020.1080p.WEB-DL-GRP`. Other descriptions appear
 in Find for manual selection.
 
+#### BetaSeries
+
+Choose `betaseries` and enter an API key from your
+[BetaSeries developer account](https://developers.betaseries.com/). The default endpoint is
+`https://api.betaseries.com`. Constellarr sends the key in the `X-BetaSeries-Key` header and
+`v=3.0`, following the [request guide](https://developers.betaseries.com/docs/getting-started/making-requests/)
+and the [OpenAPI description](https://developers.betaseries.com/openapi.json). Test looks up a
+well-known series. BetaSeries reports errors as HTTP 400 with an `errors` list. Code 1001
+means a missing or wrong key. Code 4001 means an unknown series or episode, which yields
+an empty search and leaves provider health unchanged.
+
+- BetaSeries covers TV episodes in English (`VO`) and French (`VF`). `VOVF` files and the
+  closed `seriessub` source are skipped. Other languages skip BetaSeries.
+- Search uses the catalog’s IMDb ID to resolve the series with
+  `GET /shows/display?imdb_id=tt…`, checks the returned IMDb ID, then reads
+  `GET /shows/episodes?id=…&season=N&episode=M&subtitles=1`. Results must belong to the
+  requested season and episode. A file named for another episode is dropped. A file named
+  for exactly this episode can qualify for automatic download. Season archives and
+  unnamed files stay manual. Episodes without a series IMDb ID are not searched.
+- The download ID is `{episode id}-{subtitle id}`. Download lists
+  `GET /subtitles/episode?id=…` again for a current link and never stores links.
+- The OpenAPI description does not define the subtitle object. Constellarr reads `id`,
+  `language`, `source`, `file` and `url`. A link to a host outside BetaSeries is refused.
+
+#### Assrt
+
+Choose `assrt` and enter the API token from your [Assrt user panel](https://assrt.net/api/doc/).
+The default endpoint is `https://api.assrt.net/v1`. Constellarr sends the token as an
+`Authorization` bearer token, never as `?token=`. Test reads `GET /user/quota`.
+Assrt starts every token at 20 requests a minute, counted per token and per IP. All Assrt
+rows on one endpoint therefore share one request every three seconds. Status 20001 or
+1 means a rejected token, 30900 pauses Assrt for a minute, and 101 (a short keyword) is an
+empty search. Assrt returns these codes in JSON with HTTP 200, 4xx or 5xx.
+
+- Assrt has no IMDb lookup. `GET /sub/search?q=…&cnt=15&filelist=1` searches for
+  `Title Year` or `Series SxxEyy` with punctuation removed. Episodes with no results fall
+  back once to the bare series title to reach season packs. A search makes at most two
+  requests, and file lists arrive with the results, so search sends no detail requests.
+- A result must contain the title in its video or native name. Movies whose names
+  carry only other years are dropped. Episode results must name the requested season
+  and episode, or be a pack that contains a file for it. Files for other episodes are dropped.
+- Each subtitle file becomes a result. The file name sets its language. `chs`/`sc`/`简体`
+  is `zh-Hans`, `cht`/`tc`/`繁体` is `zh-Hant`, and `eng`, `jpn`, `kor` are English,
+  Japanese and Korean. Otherwise `m_langn` or `langlist` (`langchs`, `langcht`, `langeng`,
+  `langjap`/`langjpn`, `langkor`) applies. A file with two languages, such as `chs&eng`,
+  or a result with several listed languages is bilingual. `langdou` results with no
+  other language are skipped.
+- Automatic download requires a single-language file from a dotted release name that
+  starts with the movie title and year, or matches the series title and exact episode. Season packs,
+  bilingual files, results users voted machine-translated, and weaker title matches
+  stay in Find for manual selection.
+- The download ID is the subtitle ID, plus `-` and 16 hex digits of the file name's
+  SHA-256 for a file inside a pack. Assrt link signatures expire, so Download calls
+  `GET /sub/detail?id=…` once and fetches the link it returns. If Assrt cannot extract
+  one file and redirects to its failure page (including HTTP 493), Constellarr fetches the archive
+  once and keeps that file. Archives whose member names are not UTF-8 then fail.
+
+The official APIs can link to files on the provider’s own domain, including hosts such
+as `www.betaseries.com` and `file0.assrt.net`. Custom endpoints can serve files only
+from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
+plain HTTP links to HTTPS and refuses plain HTTP redirects. File requests carry no key or
+token, and errors never include link parameters. Constellarr never downloads from a URL
+supplied by the client.
+
 ### Provider archives
 
 Before timing and publishing, `prepareDownload` reads ZIP and RAR archives in memory.
@@ -362,7 +427,8 @@ To fill a missing language automatically, a result must reach `cutoffScore` (def
 and match the video hash or have at least one agreeing release field plus a verified
 IMDb ID. Subs.sab.bz and Subsunacs also accept an exact release file name in place of
 the IMDb ID, and Subvault accepts a series matched by title and year. Subs.ro and SubX
-results need a dotted release name in the description. Upgrading preserves
+results need a dotted release name in the description. BetaSeries results need a file
+named for the episode, and Assrt results need the release evidence described above. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
@@ -477,7 +543,7 @@ ffsubsync <reference> -i <input> -o <output> --max-offset-seconds N --output-enc
 - When `ffsubsync` is missing, the service returns an actionable unavailable error naming
   the helper path setting; it never reports a fake success.
 - Provider requests carry a finite client timeout, and a redirect that would replay the
-  `Api-Key`/`Authorization`/`X-API-Key` header to another origin is refused (same-origin redirects such as
+  `Api-Key`/`Authorization`/`X-API-Key`/`X-Subs-Api-Key`/`X-BetaSeries-Key` header to another origin is refused (same-origin redirects such as
   signed download links still work).
 - Verified against the bundled real helper `ffsubsync 0.5.1` plus `ffmpeg 9.0.2`: reference
   sync, the default `subs_then_webrtc` VAD, an explicit `--vad webrtc` audio pass,
@@ -544,8 +610,8 @@ again for the same video file. A replacement import can qualify again.
 A machine translation counts as present for the profile cutoff and the Wanted list.
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
-class or upgrade window. Subs.sab.bz, Subsunacs, Subvault, Subs.ro and SubX
-results must still be verified.
+class or upgrade window. Results from Subs.sab.bz, Subsunacs, Subvault, Subs.ro, SubX,
+BetaSeries and Assrt must still be verified.
 Constellarr checks the file digest before replacement to protect edits and moves the
 original translation to the recycle folder.
 

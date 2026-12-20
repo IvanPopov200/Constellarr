@@ -191,6 +191,27 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "API endpoint", Default: subXEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubX(cfg, client) },
+}, {
+	ID:          providerTypeBetaSeries,
+	Name:        "BetaSeries",
+	Description: "English and French TV episode subtitles found by the series' IMDb ID. Needs a BetaSeries API key.",
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: betaSeriesEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newBetaSeries(cfg, client) },
+}, {
+	ID:          providerTypeAssrt,
+	Name:        "Assrt",
+	Description: "Chinese and other subtitles from Assrt, found by title. Requires an Assrt API token.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API token", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API endpoint", Default: assrtEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newAssrt(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
@@ -497,6 +518,86 @@ func (a *keyedAPI) download(ctx context.Context, route string, params url.Values
 	return Downloaded{Data: data, FileName: attachmentName(header)}, nil
 }
 
+// fetchLink downloads a file link from an API response without the account header.
+// File links may be signed. Keep the URL out of errors and redirects to other hosts.
+func (a *keyedAPI) fetchLink(ctx context.Context, link string) (Downloaded, *url.URL, error) {
+	target, err := url.Parse(link)
+	if err != nil || !a.trusted(target, true) {
+		return Downloaded{}, nil, fmt.Errorf("%w: %s returned a download link outside its own site", ErrUnsafe, a.provider)
+	}
+	if err := a.limiter.Wait(ctx); err != nil {
+		return Downloaded{}, nil, fmt.Errorf("%s download waited for its rate limit: %w", a.provider, cmp.Or(ctx.Err(), context.DeadlineExceeded))
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return Downloaded{}, nil, errors.New("subtitles: the download request could not be built")
+	}
+	request.Header.Set("User-Agent", userAgent)
+	client := *a.client
+	client.Jar = nil
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= maxProviderRedirects {
+			return errors.New("too many redirects")
+		}
+		next.Header.Del("Referer")
+		if !a.trusted(next.URL, false) {
+			return ErrUnsafe
+		}
+		return nil
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		if errors.Is(err, ErrUnsafe) {
+			return Downloaded{}, nil, fmt.Errorf("%w: refusing a download redirect outside the provider's site", ErrUnsafe)
+		}
+		return Downloaded{}, nil, cmp.Or(ctx.Err(), fmt.Errorf("%s file request failed", a.provider))
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusPaymentRequired || response.StatusCode == http.StatusNotAcceptable {
+			return Downloaded{}, nil, statusOnlyError(a.provider, response)
+		}
+		return Downloaded{}, response.Request.URL, fmt.Errorf("%s download failed with HTTP %d", a.provider, response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, downloadBodyLimit+1))
+	if err != nil {
+		return Downloaded{}, nil, sanitizeProviderError(ctx, a.provider+" download failed", err, a.apiKey)
+	}
+	if len(data) > downloadBodyLimit {
+		return Downloaded{}, nil, fmt.Errorf("%w: provider subtitle exceeds %d bytes", ErrInvalid, downloadBodyLimit)
+	}
+	name := cmp.Or(attachmentName(response.Header), truncate(path.Base(response.Request.URL.Path), maxTextRunes))
+	return Downloaded{Data: data, FileName: name}, response.Request.URL, nil
+}
+
+// Signed file responses and provider errors can echo credentials in arbitrary body fields.
+func statusOnlyError(provider string, response *http.Response) error {
+	return providerStatusError(provider, &http.Response{StatusCode: response.StatusCode, Header: response.Header, Body: http.NoBody})
+}
+
+// Custom endpoints are confined to their own origin. Official APIs also use dedicated file hosts.
+func (a *keyedAPI) trusted(link *url.URL, upgrade bool) bool {
+	base, err := url.Parse(a.endpoint)
+	if err != nil || link.User != nil || (link.Scheme != "http" && link.Scheme != "https") {
+		return false
+	}
+	if base.Scheme == "https" && link.Scheme == "http" && upgrade {
+		link.Scheme = "https"
+	}
+	if sameOrigin(base, link) {
+		return true
+	}
+	if base.Scheme != "https" || link.Scheme != "https" || link.Port() != "" {
+		return false
+	}
+	host := strings.ToLower(base.Host)
+	if host != "api.assrt.net" && host != "api.betaseries.com" {
+		return false
+	}
+	parent, fileHost := strings.TrimPrefix(host, "api."), strings.ToLower(link.Hostname())
+	return fileHost == parent || strings.HasSuffix(fileHost, "."+parent)
+}
+
 // attachmentName keeps the base name of a response's attachment for history.
 func attachmentName(header http.Header) string {
 	_, disposition, _ := mime.ParseMediaType(header.Get("Content-Disposition"))
@@ -526,7 +627,7 @@ func guardedRedirects(next func(*http.Request, []*http.Request) error) func(*htt
 }
 
 func carriesCredentials(header http.Header) bool {
-	return header.Get("Api-Key") != "" || header.Get("Authorization") != "" || header.Get("X-Api-Key") != "" || header.Get("X-Subs-Api-Key") != ""
+	return header.Get("Api-Key") != "" || header.Get("Authorization") != "" || header.Get("X-Api-Key") != "" || header.Get("X-Subs-Api-Key") != "" || header.Get("X-BetaSeries-Key") != ""
 }
 
 func sameOrigin(a, b *url.URL) bool {

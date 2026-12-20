@@ -1,0 +1,15 @@
+{"status":0,"sub":{"action":"search","keyword":"Film 2020","result":"succeed","subs":[
+ {"id":700001,"native_name":"电影/Film","videoname":"Film.2020.1080p.WEB-DL-GRP","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-01-02 10:00:00","vote_score":80,"release_site":"个人",
+  "lang":{"desc":"简 繁 双语","langlist":{"langchs":true,"langcht":true,"langdou":true}},
+  "filelist":[{"f":"Film.2020.1080p.WEB-DL-GRP.chs.srt","s":"52KB"},{"f":"Film.2020.1080p.WEB-DL-GRP.cht.srt","s":"52KB"},{"f":"Film.2020.1080p.WEB-DL-GRP.chs&eng.ass","s":"90KB"},{"f":"readme.txt","s":"1KB"}]},
+ {"id":700002,"native_name":"Film","videoname":"不知道","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-01-03 10:00:00","vote_score":0,
+  "lang":{"desc":"英","langlist":{"langeng":true}},"filelist":[]},
+ {"id":700003,"native_name":"Film","videoname":"Film.1999.720p.BluRay-OLD","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-01-04 10:00:00","vote_score":0,
+  "lang":{"desc":"简","langlist":{"langchs":true}},"filelist":[]},
+ {"id":700004,"native_name":"另一部电影/Other Movie","videoname":"Other.Movie.2020.1080p.WEB-DL-GRP","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-01-05 10:00:00","vote_score":0,
+  "lang":{"desc":"简","langlist":{"langchs":true}},"filelist":[]},
+ {"id":700005,"native_name":"Film","videoname":"Film.2020.720p.BluRay-MT","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-01-06 10:00:00","vote_score":0,"vote_machine_translate":1,
+  "lang":{"desc":"简","langlist":{"langchs":true}},"filelist":[]},
+ {"id":700006,"native_name":"Film","videoname":"Film.2020.1080p.WEB-DL-DUO","revision":0,"subtype":"Subrip(srt)","upload_time":"2026-01-07 10:00:00","vote_score":0,
+  "lang":{"desc":"双语","langlist":{"langdou":true}},"filelist":[]}
+]}}
