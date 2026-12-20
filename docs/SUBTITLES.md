@@ -171,9 +171,8 @@ tables and examples come from the page's published scripts, including its langua
 
 #### Subs.sab.bz and Subsunacs
 
-Use **Find** or **Try another** for these providers. Scheduled searches, automatic
-upgrades and **Search missing** skip them because title searches alone cannot qualify
-for an unattended download. The only setting is the site address. Subs.sab.bz
+Both take part in **Find**, **Try another**, scheduled searches, upgrades and **Search
+missing**. The only setting is the site address. Subs.sab.bz
 (`subssabbz`) defaults to `http://subs.sab.bz`, so searches and downloads travel
 unencrypted. Subsunacs (`subsunacs`) defaults to `https://subsunacs.net`.
 
@@ -191,6 +190,18 @@ lack the subtitle release notes and frame rates used for scoring.
 - The parser prefers a dotted release name in the uploader's notes and falls back to
   the listing title when the notes are empty. It skips explicitly unsupported formats
   such as MicroDVD SUB. FPS and download counts come from their columns.
+- For automatic downloads, the listing must match the movie title and year or the
+  series, season and episode. Conflicting IMDb IDs, cuts or known frame rates rule
+  out a match. For episodes, Subs.sab.bz links are compared with the series IMDb ID.
+- A matching IMDb link or an exact release file name can verify a listing. File names
+  must include a release group. Constellarr ignores punctuation and case when comparing
+  the video name with the release names in the uploader's notes. The score cutoff still
+  applies. A file name match appears as `release`.
+- For season packs and ambiguous listings, automatic searches can check up to two
+  archives per site for a subtitle named after the video. The provider timeout may
+  allow fewer checks. When an archive file verifies a match, only that file can be
+  saved. Constellarr caches up to eight downloads for 15 minutes to avoid repeat requests.
+  **Find** and **Try another** skip these archive checks while searching.
 - Download: `GET /index.php?act=download&attach_id={id}` (a RAR or ZIP) or
   `GET /subtitles/{slug-id}/` (a ZIP). IDs are validated before any request. A web page
   instead of a file is reported as a removed subtitle.
@@ -263,10 +274,11 @@ before downloads and rating. The stored probe supplies the video frame rate. Sea
 ffprobe, so a file probed before frame rates were recorded counts its frame rate as unknown
 until the file changes.
 
-Automatic downloads need `cutoffScore` (default 60) and either a hash match or an IMDb-ID
-match with at least one agreeing release field. Title-only matches never download on their
-own. Upgrading keeps stored cutoffs, except the old default of 55, which becomes 60; values
-above 100 become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
+To fill a missing language automatically, a result must reach `cutoffScore` (default 60)
+and match the video hash or have at least one agreeing release field plus a verified
+IMDb ID. Subs.sab.bz and Subsunacs also accept an exact release file name in place of
+the IMDb ID. Upgrading preserves stored cutoffs except for the old default of 55, which
+becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
 same path, such as a manual sync, upload, or extraction, clears them.
 
@@ -446,8 +458,9 @@ again for the same video file. A replacement import can qualify again.
 A machine translation counts as present for the profile cutoff and the Wanted list.
 Automatic searches continue on the usual schedule. With automatic downloads enabled,
 a provider result that meets `cutoffScore` can replace the translation regardless of match
-class or upgrade window. Constellarr checks the file digest before replacement to protect
-edits and moves the original translation to the recycle folder.
+class or upgrade window. Subs.sab.bz and Subsunacs results must still be verified.
+Constellarr checks the file digest before replacement to protect edits and moves the
+original translation to the recycle folder.
 
 ## Subtitle languages per title
 
@@ -555,8 +568,8 @@ A matching audio language suppresses full subtitles but leaves forced subtitles 
 Audio matching uses the base language, ignores untagged tracks and works even when
 embedded subtitles do not count. Both rules share the same stored track probe.
 
-A download is queued only when `autoDownload` is enabled and the best result that matched by
-hash, or by IMDb ID and release, reaches `cutoffScore`. A variant with no usable result is
+With `autoDownload` enabled, Constellarr queues the highest-scoring eligible result
+that reaches `cutoffScore`. A variant with no usable result is
 searched again after `retryMinutes` (default 60), then 6 hours, a day, and weekly after that.
 A new file, a change to the selected language profile, or a newly available provider resets
 the wait. While every provider for a video is paused, its variants wait for the first one to

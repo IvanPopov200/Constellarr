@@ -17,6 +17,8 @@ func fastLimiters(t *testing.T) {
 	savedDL, savedSource, savedSite := subDLInterval, subsourceInterval, siteInterval
 	subDLInterval, subsourceInterval, siteInterval = time.Millisecond, time.Millisecond, time.Millisecond
 	t.Cleanup(func() { subDLInterval, subsourceInterval, siteInterval = savedDL, savedSource, savedSite })
+	// Test servers can reuse a port, so a cached site download must not leak into the next test.
+	recentDownloads = &downloadCache{}
 }
 
 func serveFixture(t *testing.T, w http.ResponseWriter, name string) {

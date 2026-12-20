@@ -315,6 +315,10 @@ type Result struct {
 	// automatic marks a result unattended search may download.
 	automatic bool
 	preferred bool
+	// verifiedOnly marks a provider whose unverified results never replace a machine translation.
+	verifiedOnly bool
+	// member is the archive file a search verified by name; the download saves exactly that file.
+	member string
 }
 
 // WantedTitle is one video still missing wanted languages; Wanted holds only those missing variants.

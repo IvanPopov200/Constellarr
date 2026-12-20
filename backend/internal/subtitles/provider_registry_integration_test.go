@@ -369,7 +369,7 @@ func TestBulgarianSearchRanksSitesBesideOpenSubtitlesAndSkipsThemForOtherLanguag
 	if _, err := fixture.service.SetConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.service.SearchMissing(ctx, SearchMissingRequest{MovieID: "movie-1"}); !errors.Is(err, ErrNotConfigured) {
-		t.Fatalf("manual providers cannot fill missing subtitles automatically: %v", err)
+	if _, err := fixture.service.SearchMissing(ctx, SearchMissingRequest{MovieID: "movie-1"}); err != nil {
+		t.Fatalf("the Bulgarian sites alone can search for missing subtitles: %v", err)
 	}
 }

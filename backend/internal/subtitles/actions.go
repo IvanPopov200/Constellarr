@@ -29,6 +29,8 @@ type downloadPayload struct {
 	Automatic bool `json:"automatic,omitempty"`
 	// Replaces names the provider download an upgrade swaps out, as it was when the upgrade was queued.
 	Replaces *replacedSidecar `json:"replaces,omitempty"`
+	// Member is the archive file the search matched by name.
+	Member string `json:"member,omitempty"`
 }
 
 type replacedSidecar struct {
@@ -133,10 +135,10 @@ func (s *Service) Search(ctx context.Context, kind, id string, prefs []LanguageP
 			return SearchOutcome{}, err
 		}
 	}
-	return s.searchVariants(ctx, cfg, video, prefs), nil
+	return s.searchVariants(ctx, cfg, video, prefs, false), nil
 }
 
-func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, prefs []LanguagePreference) SearchOutcome {
+func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, prefs []LanguagePreference, verify bool) SearchOutcome {
 	outcome := SearchOutcome{Results: []Result{}, Removed: []Result{}, Warnings: []string{}}
 	providers := s.configuredProviders(cfg, video.Kind)
 	if len(providers) == 0 {
@@ -154,7 +156,10 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 	}
 	release, hash := s.videoMatch(ctx, video)
 	query := searchQuery(video, languages, maxSearchResults)
-	query.MovieHash = hash
+	query.MovieHash, query.Video = hash, release
+	if verify && cfg.AutoDownload && len(prefs) == 1 && !prefs[0].Forced {
+		query.Verify, query.hearing, query.blocked = true, prefs[0].HearingImpaired, blocked
+	}
 	timeout := time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)) * time.Second
 	pauses := s.providerPauses(ctx)
 	for _, provider := range providers {
@@ -261,7 +266,8 @@ func (s *Service) videoMatch(ctx context.Context, video Video) (videoRelease, st
 }
 
 func searchQuery(video Video, languages []string, limit int) SearchQuery {
-	query := SearchQuery{Languages: languages, Limit: limit, Query: video.Title, Year: video.Year}
+	name := path.Base(filepath.ToSlash(video.Path))
+	query := SearchQuery{Languages: languages, Limit: limit, Query: video.Title, Year: video.Year, VideoName: strings.TrimSuffix(name, path.Ext(name))}
 	switch video.Kind {
 	case KindEpisode:
 		query.Type = KindEpisode
@@ -351,13 +357,13 @@ func (s *Service) enqueueDownload(ctx context.Context, video Video, job download
 
 // automaticRequest turns a result picked for unattended download into a request for one wanted variant, named by the file's own HI flag.
 func automaticRequest(result Result, pref LanguagePreference, replaces *replacedSidecar) downloadPayload {
-	return downloadPayload{Automatic: true, Replaces: replaces, Request: DownloadRequest{
+	return downloadPayload{Automatic: true, Replaces: replaces, Member: result.member, Request: DownloadRequest{
 		ProviderID: result.ProviderID, FileID: result.FileID, Language: pref.Code, Forced: pref.Forced, HI: result.HI,
 		FileName: result.FileName, Score: result.Score, MatchedBy: result.MatchedBy,
 	}}
 }
 
-// Try another needs only the cutoff. Unattended searches also require a hash or an ID and release match.
+// Try another needs only the cutoff. Unattended searches also require a hash, or an ID or exact file name and release match.
 func pickResult(cfg Config, outcome SearchOutcome, accept func(Result) bool) (Result, string) {
 	if len(outcome.Results) == 0 {
 		if len(outcome.Warnings) > 0 {
@@ -373,7 +379,7 @@ func pickResult(cfg Config, outcome SearchOutcome, accept func(Result) bool) (Re
 	if best := outcome.Results[0]; best.Score < cfg.CutoffScore {
 		return Result{}, fmt.Sprintf("best result scored %d, below the cutoff of %d", best.Score, cfg.CutoffScore)
 	}
-	return Result{}, fmt.Sprintf("no result scoring %d or more matched the video file by hash or by IMDb ID and release", cfg.CutoffScore)
+	return Result{}, fmt.Sprintf("no result scoring %d or more matched the video by hash or verified release (IMDb ID or exact file name)", cfg.CutoffScore)
 }
 
 // runDownload fetches one provider result, validates it, and installs the sidecar atomically.
@@ -418,7 +424,13 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 		return "", err
 	}
 	s.clearProviderError(chosen.ID(), downloaded.Remaining, downloaded.ResetAt)
-	if downloaded, err = prepareDownload(downloaded, video, payload.Request); err != nil {
+	if payload.Member != "" {
+		downloaded, err = keepMember(downloaded, payload.Member)
+	}
+	if err == nil {
+		downloaded, err = prepareDownload(downloaded, video, payload.Request)
+	}
+	if err != nil {
 		s.noteDownloadFailure(ctx, cfg, video, payload.Request, chosen, err)
 		return "", err
 	}
@@ -651,9 +663,9 @@ func (s *Service) autoSearchItem(ctx context.Context, cfg Config, item Wanted) {
 	if item.Status == sourceTranslated {
 		replaces = s.machineTranslation(ctx, video, pref)
 	}
-	outcome := s.searchVariants(ctx, cfg, video, []LanguagePreference{pref})
-	// Any provider subtitle above the cutoff beats a machine translation, whatever it matched by.
-	best, message := pickResult(cfg, outcome, func(r Result) bool { return r.automatic || replaces != nil })
+	outcome := s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, true)
+	// A provider subtitle above the cutoff beats a machine translation, whatever it matched by, unless its provider only offers verified results.
+	best, message := pickResult(cfg, outcome, func(r Result) bool { return r.automatic || (replaces != nil && !r.verifiedOnly) })
 	unusable := message != ""
 	if !cfg.AutoDownload && len(outcome.Results) > 0 {
 		message = fmt.Sprintf("automatic download is off; best result scored %d", outcome.Results[0].Score)
@@ -1509,7 +1521,7 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 			}
 		}
 	}
-	best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}), nil)
+	best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, false), nil)
 	if message != "" {
 		message = "No other subtitle met the minimum score. " + message
 		attempted(message)
@@ -1567,7 +1579,8 @@ func (s *Service) searchUpgrades(ctx context.Context, cfg Config) {
 		if !wanted || !hearingAllows(pref.HearingImpaired, current.HI) {
 			continue
 		}
-		best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}), func(result Result) bool {
+		verify := matchRank(current.MatchedBy) < matchRank(matchRelease)
+		best, message := pickResult(cfg, s.searchVariants(ctx, cfg, video, []LanguagePreference{pref}, verify), func(result Result) bool {
 			return result.automatic && matchRank(result.MatchedBy) > matchRank(current.MatchedBy) && (result.ProviderID != current.ProviderID || result.FileID != current.FileID)
 		})
 		if message != "" {
@@ -1642,9 +1655,8 @@ func (s *Service) SearchMissing(ctx context.Context, request SearchMissingReques
 	if err != nil {
 		return 0, err
 	}
-	cfg.Providers = cfg.automaticProviders()
 	if len(s.configuredProviders(cfg, kind)) == 0 {
-		return 0, fmt.Errorf("%w: connect a provider that supports automatic downloads or use Find for individual files", ErrNotConfigured)
+		return 0, fmt.Errorf("%w: connect a subtitle provider first", ErrNotConfigured)
 	}
 	if migrating, err := holds.Active(ctx, s.pool); err != nil || migrating {
 		return 0, fmt.Errorf("%w: subtitles wait until the library migration finishes", ErrConflict)

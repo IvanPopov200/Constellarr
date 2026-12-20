@@ -81,9 +81,9 @@ func TestAutoSearchBacksOffAfterEachMiss(t *testing.T) {
 	}
 	cfg, _ := fixture.service.store.Config(ctx)
 	fixture.service.autoSearchItem(ctx, cfg, row())
-	setProviders(t, fixture.service, cfg.Providers[0], Provider{ID: "manual", Type: providerTypeSubsunacs, Name: "Subsunacs", Enabled: true})
+	setProviders(t, fixture.service, cfg.Providers[0], Provider{ID: "disabled", Type: providerTypeSubsunacs, Name: "Subsunacs"})
 	if got := row(); got.Attempts != 1 || got.NextAttemptAt == nil {
-		t.Fatalf("adding a manual provider reset automatic search backoff: %+v", got)
+		t.Fatalf("adding a disabled provider reset automatic search backoff: %+v", got)
 	}
 	// A newly added automatic provider makes the unfound language due again at once.
 	setProviders(t, fixture.service, openSubtitlesAt("first", emptyProvider(t, &hits).URL), openSubtitlesAt("second", emptyProvider(t, &hits).URL))

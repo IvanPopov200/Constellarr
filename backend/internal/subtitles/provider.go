@@ -59,6 +59,13 @@ type SearchQuery struct {
 	Limit        int
 	// MovieHash is the video's OpenSubtitles hash, empty when the file could not be hashed.
 	MovieHash string
+	// VideoName and Video describe the file for providers that verify releases themselves.
+	VideoName string
+	Video     videoRelease
+	// Verify lets those providers download a few archives to read their file names; only unattended searches set it.
+	Verify  bool
+	hearing Hearing
+	blocked map[string]bool
 }
 
 // Downloaded is a provider subtitle payload with quota context; prepareDownload sets Format.
@@ -99,7 +106,6 @@ type ProviderType struct {
 	Movies      bool            `json:"movies"`
 	TV          bool            `json:"tv"`
 	Fields      []ProviderField `json:"fields"`
-	manualOnly  bool
 	// open builds a client from normalized settings without network I/O, rejecting settings it cannot use.
 	open func(cfg Provider, client *http.Client) (provider, error)
 }
@@ -143,8 +149,7 @@ var providerTypes = []ProviderType{{
 }, {
 	ID:          providerTypeSubsSab,
 	Name:        "Subs.sab.bz",
-	Description: "Find Bulgarian and English subtitles by title manually. This site uses unencrypted HTTP.",
-	manualOnly:  true,
+	Description: "Bulgarian and English subtitles. Automatic downloads need a matching IMDb link or release file name. This site uses unencrypted HTTP.",
 	Movies:      true,
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site address", Default: htmlSites[providerTypeSubsSab].endpoint}},
@@ -152,8 +157,7 @@ var providerTypes = []ProviderType{{
 }, {
 	ID:          providerTypeSubsunacs,
 	Name:        "Subsunacs",
-	Description: "Find Bulgarian and English subtitles by title manually. No account needed.",
-	manualOnly:  true,
+	Description: "Bulgarian and English subtitles. Automatic downloads need a matching release file name. No account needed.",
 	Movies:      true,
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site address", Default: htmlSites[providerTypeSubsunacs].endpoint}},
@@ -876,7 +880,7 @@ const (
 	matchHash    = "hash"
 	matchRelease = "release"
 	matchTitle   = "title"
-	// matchID marks a provider result found by IMDb ID before scoring names how it matched the release.
+	// matchID marks a provider result found or verified by IMDb ID, or by its exact release file name, before scoring names how it matched the release.
 	matchID = "id"
 )
 
@@ -1050,6 +1054,21 @@ func prepareDownload(downloaded Downloaded, video Video, request DownloadRequest
 	}
 	downloaded.Data, downloaded.Format = data, parsed.Format
 	return downloaded, nil
+}
+
+// keepMember narrows an archive to the member a search matched by name, failing if the archive no longer has it.
+func keepMember(downloaded Downloaded, name string) (Downloaded, error) {
+	members, err := archiveMembers(downloaded.Data)
+	if err != nil {
+		return Downloaded{}, err
+	}
+	for _, member := range members {
+		if member.name == name {
+			downloaded.Data, downloaded.FileName = member.data, truncate(member.name, maxTextRunes)
+			return downloaded, nil
+		}
+	}
+	return Downloaded{}, fmt.Errorf("%w: the subtitle archive no longer has %s", ErrInvalid, truncate(name, 120))
 }
 
 type archiveMember struct {
