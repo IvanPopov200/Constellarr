@@ -413,18 +413,20 @@ func verifyMovies(ctx context.Context, download func(context.Context, string) (D
 			continue
 		}
 		members, _ := archiveMembers(downloaded.Data)
+		// A listing's HI marker identifies a lone subtitle even when its filename omits it.
+		listedHI := result.HI && len(members) == 1
 		members = slices.DeleteFunc(members, func(member archiveMember) bool {
 			name, track := subtitleParts(video.Path, member.name)
 			_, match := scoreRelease(query.Video, Result{Release: name}, 0)
 			return !namesMovie(query, name) || match != matchRelease || track.Forced || conflicts(query, name, result.FPS) ||
-				!hearingAllows(query.hearing, track.HI || track.Language == "sdh")
+				!hearingAllows(query.hearing, listedHI || track.HI || track.Language == "sdh")
 		})
 		member, err := pickMember(members, video, DownloadRequest{Language: result.Language, HI: query.hearing == HearingPrefer || query.hearing == HearingRequire})
 		if err != nil {
 			continue
 		}
 		name, track := subtitleParts(video.Path, member.name)
-		result.HI = track.HI || track.Language == "sdh"
+		result.HI = listedHI || track.HI || track.Language == "sdh"
 		result.MatchedBy, result.verifiedOnly, result.member = matchID, false, member.name
 		result.FileName, result.Release = truncate(member.name, maxTextRunes), truncate(name, maxTextRunes)
 		result.Format = string(sidecarFormats[strings.ToLower(path.Ext(member.name))])

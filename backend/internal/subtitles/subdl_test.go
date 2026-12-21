@@ -23,7 +23,7 @@ func fastLimiters(t *testing.T) {
 	savedVladoon, savedBayflix, savedNekur, savedSubtitriID := vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval
 	savedSousTitres, savedSubSynchro, savedSubClub, savedPipocas := sousTitresInterval, subSynchroInterval, subClubInterval, [2]time.Duration{pipocasSearchInterval, pipocasInterval}
 	savedLegendasDivx, savedTitulky, savedKaragarga, savedSubf2m, savedSubtitleCat, savedAnimeKalesi := legendasDivxInterval, titulkyInterval, karagargaInterval, subf2mInterval, subtitleCatInterval, animeKalesiInterval
-	savedAnimeSubInfo, savedAnimeTosho, savedJimaku, savedTsukiHime, savedSubsarr, savedSubsDump := animeSubInfoInterval, animeToshoInterval, jimakuInterval, tsukiHimeInterval, subsarrInterval, subsDumpInterval
+	savedAnimeSubInfo, savedAnimeTosho, savedJimaku, savedTsukiHime, savedSubsarr, savedSubsDump, savedYify := animeSubInfoInterval, animeToshoInterval, jimakuInterval, tsukiHimeInterval, subsarrInterval, subsDumpInterval, yifyInterval
 	subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	hdbitsInterval, legendasInterval, legendasDownloadInterval, legendasLoginInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
@@ -33,7 +33,7 @@ func fastLimiters(t *testing.T) {
 	vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	sousTitresInterval, subSynchroInterval, subClubInterval, pipocasSearchInterval, pipocasInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	legendasDivxInterval, titulkyInterval, karagargaInterval, subf2mInterval, subtitleCatInterval, animeKalesiInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
-	animeSubInfoInterval, animeToshoInterval, jimakuInterval, tsukiHimeInterval, subsarrInterval, subsDumpInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
+	animeSubInfoInterval, animeToshoInterval, jimakuInterval, tsukiHimeInterval, subsarrInterval, subsDumpInterval, yifyInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = savedDL, savedSource, savedSite, savedVault, savedRo, savedX
 		betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = savedBeta, savedAssrt, savedPrijevodi, savedTitlovi
@@ -44,7 +44,7 @@ func fastLimiters(t *testing.T) {
 		vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = savedVladoon, savedBayflix, savedNekur, savedSubtitriID
 		sousTitresInterval, subSynchroInterval, subClubInterval, pipocasSearchInterval, pipocasInterval = savedSousTitres, savedSubSynchro, savedSubClub, savedPipocas[0], savedPipocas[1]
 		legendasDivxInterval, titulkyInterval, karagargaInterval, subf2mInterval, subtitleCatInterval, animeKalesiInterval = savedLegendasDivx, savedTitulky, savedKaragarga, savedSubf2m, savedSubtitleCat, savedAnimeKalesi
-		animeSubInfoInterval, animeToshoInterval, jimakuInterval, tsukiHimeInterval, subsarrInterval, subsDumpInterval = savedAnimeSubInfo, savedAnimeTosho, savedJimaku, savedTsukiHime, savedSubsarr, savedSubsDump
+		animeSubInfoInterval, animeToshoInterval, jimakuInterval, tsukiHimeInterval, subsarrInterval, subsDumpInterval, yifyInterval = savedAnimeSubInfo, savedAnimeTosho, savedJimaku, savedTsukiHime, savedSubsarr, savedSubsDump, savedYify
 	})
 	// Test servers can reuse a port, so a cached site download must not leak into the next test.
 	recentDownloads = &downloadCache{}

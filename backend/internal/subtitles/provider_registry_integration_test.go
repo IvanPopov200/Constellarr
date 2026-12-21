@@ -1385,6 +1385,42 @@ func TestSubf2mDownloadsAMatchingMovieOrAVerifiedSeasonPackEpisodeUnattended(t *
 	}
 }
 
+func TestYifyDownloadsAMatchingMovieUnattended(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(yifyFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	setProviders(t, fixture.service, Provider{ID: "yify", Name: "YIFY Subtitles", Type: providerTypeYify, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "en"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "en"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v, %v", jobs, err, requests)
+	}
+	// The identified row names the video's release, so no archive is read before the job.
+	if !slices.Equal(requests, []string{"/movie-imdb/tt0133093 /"}) {
+		t.Fatalf("search requests = %v", requests)
+	}
+	requests = nil
+	fixture.service.execute(ctx, jobs[0])
+	if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	data, err := os.ReadFile(filepath.Join(fixture.root, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].en.srt"))
+	if err != nil || string(data) != testSRT || !slices.Equal(requests, []string{"/subtitles/film-2020-english-yify-101 /movie-imdb/tt0133093", "/subtitle/film-2020-english-yify-101.zip /subtitles/film-2020-english-yify-101"}) {
+		t.Fatalf("installed = %q, %v, %v", data, err, requests)
+	}
+}
+
 func TestSubtitleCatDownloadsAnOriginalMovieOrEpisodeUploadUnattended(t *testing.T) {
 	for _, tc := range []struct {
 		wanted, language, installed string

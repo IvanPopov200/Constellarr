@@ -103,12 +103,12 @@ Titulky.com needs the username and password of an account with VIP access, and K
 forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho and TsukiHime need no account.
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, YIFY Subtitles, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho and TsukiHime need no account.
 Subsarr needs no account, only the address of your own Subsarr server.
 SubsDump needs the address of your own SubsDump server and, only if that server sets one, its API key.
 Whisper needs the address of your own whisper-asr-webservice server and, only if that server sets one, its API key.
 Subvault, BetaSeries, Subtitulamos.tv, TVsubtitles.net and AnimeKalesi cover TV only, and Subtis, Nekur, subtitri.id.lv,
-SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
+SubSynchro, Karagarga and YIFY Subtitles cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
@@ -118,7 +118,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho, Jimaku, TsukiHime, Subsarr and SubsDump share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, YIFY Subtitles, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho, Jimaku, TsukiHime, Subsarr and SubsDump share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -227,8 +227,6 @@ lack the subtitle release notes and frame rates used for scoring.
   bypassed.
 - [Yavka](https://yavka.net/subs.php) announced its shutdown for November 30, 2026.
   It returned HTTP 503 in December, so it is unavailable in Connections.
-- YIFY Subtitles is unavailable. In December 2026 its ZIP downloads returned HTTP 403
-  with a Cloudflare challenge (`cf-mitigated: challenge`), which Constellarr does not bypass.
 
 #### Subvault
 
@@ -1119,6 +1117,39 @@ are kept.
 - The search, language and subtitle pages and the redirect to a ZIP file on `isubcdn.com` were checked against the
   live site with a normal user agent and TLS verification. Tests use synthetic pages and archives.
 
+#### YIFY Subtitles
+
+Choose `yifysubtitles` for movie subtitles in many languages. It is disabled until added in Connections. The only
+setting is the site URL (default `https://yifysubtitles.ch`), and no account is needed. Requests are spaced at least
+two seconds apart per site and send Constellarr's normal user agent, an HTML `Accept` header and the `Referer` a
+browser would send. Redirects must stay on the configured site. HTTP 429 pauses the provider, a Cloudflare challenge
+(`cf-mitigated: challenge`) is reported and never bypassed, and other HTTP 401 or 403 answers are reported as refusals.
+
+- Only movies with an IMDb ID are searched, with `GET /movie-imdb/<IMDb ID>` and the site's home page as Referer.
+  HTTP 404 means the site has no page for the movie. The page's IMDb link must name the same movie; a page naming
+  another is skipped, and one without an IMDb link, such as a challenge page, is reported as an error.
+- Each `table.other-subs tbody tr` is one subtitle. Its link must be `/subtitles/<slug>-yify-<number>` on the
+  configured site. The `.sub-lang` name, lowercased with other characters turned into underscores, uses Subsource's
+  language names, such as `farsi_persian`, `big_5_code` (`zh-Hant`) and `chinese_bg_code` (`zh-Hans`). Both
+  `Brazilian Portuguese` and `Brazillian Portuguese` mean `pt-BR`, and plain `Portuguese` means `pt-PT`. Unknown
+  languages are skipped. A request for `pt` includes both regions, while `pt-BR` and `pt-PT` exclude each other.
+  `span.hi-subtitle` marks the subtitle HI even if the only subtitle in the archive lacks a filename marker.
+  The rating cell becomes the result's rating.
+- The link text lists one release per line. Constellarr skips episode names and scores the remaining release that
+  agrees most with the video. Automatic searches skip rows that conflict with the profile's HI requirement before
+  checking archives.
+- Only rows on the matching IMDb page can be downloaded automatically. A row whose best release names the exact title
+  and year must also agree with the video's release. Otherwise, an unattended search checks at most two archives
+  and pins a file named for the title and year that agrees with the video's release.
+- The download ID is `<IMDb ID>/<slug>-yify-<number>`. A download reads `GET /subtitles/<slug>-yify-<number>` with the
+  movie page as Referer, whose `a.download-subtitle` must link exactly `/subtitle/<slug>-yify-<number>.zip` on the
+  configured site, then fetches that archive with the subtitle page as Referer. HTTP 404 reports a removed subtitle.
+  The ZIP goes through the shared archive and encoding checks, which pick the subtitle file for the video and skip
+  other files. Archives checked in the last 15 minutes are reused without another request. Test reads a well-known
+  movie's page and needs its IMDb link and at least one listed subtitle.
+- In December 2026 the movie, subtitle and ZIP routes were checked against the live site with a normal user agent and
+  TLS verification and answered without a challenge. Tests use synthetic pages and archives.
+
 #### SubtitleCat
 
 Choose `subtitlecat` for movie and TV subtitles in many languages. It is disabled until added in Connections, and no
@@ -1579,7 +1610,9 @@ and movie year, or the exact series title and the episode or its season, and an 
 or a verified file in it. SubSynchro results need the exact title and year and a release named for them. SubClub.eu results need
 the IMDb ID, or the exact title and movie year, or the exact series title and episode, and a listed file or a
 verified archive file named for them. Subf2m results need a page whose IMDb link matches the video's, and a
-listed release for the movie or only the episode, or a verified archive file named for them. SubtitleCat results
+listed release for the movie or only the episode, or a verified archive file named for them. YIFY Subtitles results
+need the movie page whose IMDb link matches the video's, and a listed release or verified archive file named for the
+title and year. SubtitleCat results
 need the uploaded original, not a machine translation, with a release naming the exact title and year or the
 exact series and only the episode. AnimeKalesi results are never downloaded automatically. AnimeSub.info results need
 subtitle notes naming one video release of the exact series and only the episode, or of the exact title and year.

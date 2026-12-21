@@ -471,6 +471,13 @@ var providerTypes = []ProviderType{{
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subf2mEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubf2m(cfg, client) },
 }, {
+	ID:          providerTypeYify,
+	Name:        "YIFY Subtitles",
+	Description: "Movie subtitles in many languages from yifysubtitles.ch, found by IMDb ID. No account needed.",
+	Movies:      true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: yifyEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newYify(cfg, client) },
+}, {
 	ID:          providerTypeSubtitleCat,
 	Name:        "SubtitleCat",
 	Description: "Movie and TV subtitles from subtitlecat.com, found by title. Only uploaded originals are used unless machine translations are included, and those stay manual. No account needed.",
