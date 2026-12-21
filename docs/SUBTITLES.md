@@ -95,7 +95,7 @@ Search and download ask enabled, configured providers that cover the video's kin
 order. The list holds up to 64 rows. Removing every provider leaves the list empty.
 Only a configuration saved before any provider existed gets the default OpenSubtitles row.
 
-OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
+OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries, Prijevodi-Online and Jimaku each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, Legendas.net needs an email and password, Napisy24 needs a
 username (or email) and password for downloads, Pipocas.tv and LegendasDivx need a username and password,
@@ -115,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info and AnimeTosho share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho and Jimaku share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1262,6 +1262,54 @@ API URL and use Constellarr's normal user agent. A search reads at most two feed
   and SRT files from `storage.animetosho.net` were checked against the live service with a normal user agent and TLS
   verification. Tests use invented releases and files.
 
+#### Jimaku
+
+Choose `jimaku` for Japanese subtitles from Jimaku.cc, which lists one entry per anime or live-action movie or season.
+It is disabled until added in Connections. It needs the API key from a free Jimaku account's page, sent as the raw
+`Authorization: <key>` header (no `Bearer` prefix) on API requests only. The API URL is `https://jimaku.cc/api` by
+default. API and file requests share one pace of at least one second per API key and use Constellarr's normal user
+agent. A search makes at most three requests.
+
+- Search reads `GET /entries/search?query=<title>&anime=true` and then `anime=false`. For season 2 and later, the
+  query is `<title> <season>`. Results are fuzzy, so an entry counts only when it is not `unverified`, its `anime`
+  flag matches the search, its `movie` flag matches the video's kind, and its `name`, `english_name` or
+  `japanese_name` is the title. For season 1, the name may also add `1`, `Season 1`, `S1` or `1st Season`.
+  For later seasons, the name must add `<n>`, `Season <n>`, `S<n>` or `<n>th Season`, with the right ordinal.
+  Constellarr never guesses episode offsets. A title that matches more than one entry, including an anime and a
+  live-action entry, finds nothing. Search does not use AniList or TMDB IDs.
+- Files are listed with `GET /entries/<id>/files?episode=<n>`, or without `episode` for a movie. The API's episode
+  filter is a guess from file names, so each name is checked again. A name with `SxxEyy` must match the season and
+  only that episode. Without one, a name with season wording such as `Season 2` or `S2` must match the season. The
+  name's episode numbers, such as `- 05`, `[05]`, `E05`, `05v2` or `第05話`, must be only the wanted episode. Title
+  numbers, years, resolutions, codecs, bit depths and audio channels are not read as episodes. A file for another
+  season or episode is skipped. A file without an episode number is offered only in Find and Try another. A movie
+  file naming another year, or naming an episode, is skipped.
+- Only SRT, ASS, SSA and WebVTT files, and ZIP or RAR archives, between 500 bytes and 8 MiB are offered. For an
+  episode, an archive is offered only when its name names the episode. 7z and other archives are skipped, along
+  with WhisperAI or other AI-generated files. Files whose last tag group, such as `.en` or `[JPSC]`, lists another
+  language, alone or with Japanese, are also skipped. All results are Japanese. A name tagged `CC`, `SDH` or hearing
+  impaired is HI, and one tagged forced, foreign or signs is forced.
+- An automatic download needs a file naming only the wanted episode, or the movie's year, without a conflicting cut.
+  The shared score must also find release agreement with the video. Other results remain available in Find and Try
+  another.
+- The download ID is `<entry>/<digest>`, where the digest is the first 128 bits of the file name's SHA-256 in hex. It
+  stays short for long Japanese names, and a queued job or a fresh process can rebuild every request. A download
+  relists the entry's files without `episode`, and the same name must still be listed. Its `url` must be exactly
+  `<site>/entry/<entry>/download/<name>` on the API URL's origin. `<site>` is the API URL without its trailing
+  `/api`, so the default is `https://jimaku.cc`. A custom API URL must serve files the same way. The file is fetched
+  from that route without the API key. Links with credentials, queries or fragments, links for another entry,
+  links on other origins, and redirects of any API or file request are refused. A missing entry or file reports that
+  Jimaku no longer lists the subtitle, and a web page instead of the file is refused.
+- HTTP 401 and 403 report a rejected API key. Error messages use only the status, never response bodies or URLs.
+  Each response's `x-ratelimit-remaining`, `x-ratelimit-reset-after` (seconds, which may be fractional) and
+  `x-ratelimit-reset` (UNIX time) headers are read. When none remain or HTTP 429 arrives, the API key's requests
+  wait for the reset, or five seconds when none is given. A request that gets HTTP 429 is repeated once after a wait
+  of up to ten seconds. A longer wait pauses the provider until the reset, which is capped at one day.
+- Test searches `Naruto` and needs the API key to be accepted.
+- Live checks covered the [API description](https://jimaku.cc/api/openapi.json), the anonymous HTTP 401 with
+  rate limit headers, and two public SRT downloads. Authenticated search and file listing were tested with
+  invented entries and files.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1370,7 +1418,8 @@ need the uploaded original, not a machine translation, with a release naming the
 exact series and only the episode. AnimeKalesi results are never downloaded automatically. AnimeSub.info results need
 subtitle notes naming one video release of the exact series and only the episode, or of the exact title and year.
 AnimeTosho results need the release's one matching file to name the exact series and only the episode, or the exact
-title and year. Upgrading preserves
+title and year. Jimaku results need the one verified entry for the title and season, and a file naming only the
+episode, or the movie's year. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

@@ -1606,3 +1606,71 @@ func TestAnimeToshoDownloadsAMatchingEpisodeTrackUnattendedAndMoviesWhenAPersonA
 		}
 	}
 }
+
+func TestJimakuDownloadsAConfirmedEpisodeUnattendedAndMoviesWhenAPersonAsks(t *testing.T) {
+	var requests []string
+	var server *httptest.Server
+	server = httptest.NewServer(jimakuFixtures(t, func() string { return server.URL }, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	fixture.catalog.videos = append(fixture.catalog.videos, addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Five", Year: 2020, SeriesID: "series-1",
+		SeriesTitle: "Show Name", Season: 1, Episode: 5, RootID: "tv", Path: "TV/Show Name/Season 01/Show.Name.S01E05.1080p.WEB-DL.H264-Grp.mkv", Size: 17}))
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setProviders(t, fixture.service, Provider{ID: "jimaku", Name: "Jimaku", Type: providerTypeJimaku, Enabled: true, Settings: map[string]string{"endpoint": server.URL + "/api", "apiKey": "test-key"}})
+	saved, err := fixture.service.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probe, err := fixture.service.TestProvider(ctx, saved.Providers[0]); err != nil || !probe.OK {
+		t.Fatalf("testing saved Jimaku settings = %+v, %v", probe, err)
+	}
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "ja", HearingImpaired: HearingAvoid}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	// The film's file names its year but agrees with the WEB-DL only on resolution, which falls below the cutoff.
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "ja"})
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 0 {
+		t.Fatalf("movie jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindEpisode, VideoID: "episode-1", Language: "ja"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v, %v", jobs, err, requests)
+	}
+	movie, err := fixture.service.Download(ctx, KindMovie, "movie-1", DownloadRequest{ProviderID: "jimaku", FileID: jimakuFileID(30, "Film (2020) [BD 1080p].srt"), Language: "ja"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both jobs run like ones queued before a restart: a fresh client relists the entry before fetching the file.
+	host := strings.TrimPrefix(server.URL, "http://")
+	for _, tc := range []struct {
+		job       Job
+		installed string
+		want      string
+		requests  []string
+	}{
+		{jobs[0], "TV/Show Name/Season 01/Show.Name.S01E05.1080p.WEB-DL.H264-Grp.ja.ass", "Hello, world.",
+			[]string{host + "/api/entries/10/files test-key", host + "/entry/10/download/Show%20Name%20-%2005%201080p%20WEB-DL%20H264-Grp.ass "}},
+		{movie, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].ja.srt", "こんにちは、世界。",
+			[]string{host + "/api/entries/30/files test-key", host + "/entry/30/download/Film%20%282020%29%20%5BBD%201080p%5D.srt "}},
+	} {
+		requests = nil
+		fixture.service.execute(ctx, tc.job)
+		if stored, err := fixture.service.Job(ctx, tc.job.ID); err != nil || stored.Status != "done" {
+			t.Fatalf("job = %+v, %v, %v", stored, err, requests)
+		}
+		data, err := os.ReadFile(filepath.Join(fixture.root, tc.installed))
+		if err != nil || !strings.Contains(string(data), tc.want) || !slices.Equal(requests, tc.requests) {
+			t.Fatalf("installed = %q, %v, %v", data, err, requests)
+		}
+	}
+}

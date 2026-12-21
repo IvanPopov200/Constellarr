@@ -505,6 +505,17 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "API URL", Default: animeToshoEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newAnimeTosho(cfg, client) },
+}, {
+	ID:          providerTypeJimaku,
+	Name:        "Jimaku",
+	Description: "Japanese subtitles for anime and live-action movies and series from Jimaku.cc, found by title. Needs a free account's API key. Automatic downloads need a file naming only the episode, or the movie's year.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "apiKey", Label: "API key", Secret: true, Required: true},
+		{Key: "endpoint", Label: "API URL", Default: jimakuEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newJimaku(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
