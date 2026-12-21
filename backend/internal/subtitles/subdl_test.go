@@ -22,7 +22,7 @@ func fastLimiters(t *testing.T) {
 	savedTitrari, savedSubtitrariNoi, savedGreekSubs, savedGreekSubtitles := titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval
 	savedVladoon, savedBayflix, savedNekur, savedSubtitriID := vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval
 	savedSousTitres, savedSubSynchro, savedSubClub, savedPipocas := sousTitresInterval, subSynchroInterval, subClubInterval, [2]time.Duration{pipocasSearchInterval, pipocasInterval}
-	savedLegendasDivx := legendasDivxInterval
+	savedLegendasDivx, savedTitulky := legendasDivxInterval, titulkyInterval
 	subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	hdbitsInterval, legendasInterval, legendasDownloadInterval, legendasLoginInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
@@ -31,7 +31,7 @@ func fastLimiters(t *testing.T) {
 	titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
 	sousTitresInterval, subSynchroInterval, subClubInterval, pipocasSearchInterval, pipocasInterval = time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond, time.Millisecond
-	legendasDivxInterval = time.Millisecond
+	legendasDivxInterval, titulkyInterval = time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
 		subDLInterval, subsourceInterval, siteInterval, subvaultInterval, subsRoInterval, subXInterval = savedDL, savedSource, savedSite, savedVault, savedRo, savedX
 		betaSeriesInterval, assrtInterval, prijevodiInterval, titloviInterval = savedBeta, savedAssrt, savedPrijevodi, savedTitlovi
@@ -41,7 +41,7 @@ func fastLimiters(t *testing.T) {
 		titrariInterval, subtitrariNoiInterval, greekSubsInterval, greekSubtitlesInterval = savedTitrari, savedSubtitrariNoi, savedGreekSubs, savedGreekSubtitles
 		vladoonInterval, bayflixInterval, nekurInterval, subtitriIDInterval = savedVladoon, savedBayflix, savedNekur, savedSubtitriID
 		sousTitresInterval, subSynchroInterval, subClubInterval, pipocasSearchInterval, pipocasInterval = savedSousTitres, savedSubSynchro, savedSubClub, savedPipocas[0], savedPipocas[1]
-		legendasDivxInterval = savedLegendasDivx
+		legendasDivxInterval, titulkyInterval = savedLegendasDivx, savedTitulky
 	})
 	// Test servers can reuse a port, so a cached site download must not leak into the next test.
 	recentDownloads = &downloadCache{}
@@ -53,6 +53,7 @@ func fastLimiters(t *testing.T) {
 	titrariForms.Unlock()
 	pipocasSessions.Clear()
 	legendasDivxSessions.Clear()
+	titulkySessions.Clear()
 }
 
 func serveFixture(t *testing.T, w http.ResponseWriter, name string) {

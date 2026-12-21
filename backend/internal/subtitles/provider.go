@@ -436,6 +436,18 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "Site URL", Default: legendasDivxEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newLegendasDivx(cfg, client) },
+}, {
+	ID:          providerTypeTitulky,
+	Name:        "Titulky.com",
+	Description: "Czech and Slovak movie and TV subtitles, found by IMDb ID. Sign in with a Titulky.com account that has VIP access.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "username", Label: "Username", Required: true},
+		{Key: "password", Label: "Password", Secret: true, Required: true},
+		{Key: "endpoint", Label: "Site URL", Default: titulkyEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newTitulky(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

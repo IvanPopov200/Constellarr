@@ -98,7 +98,8 @@ Only a configuration saved before any provider existed gets the default OpenSubt
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, Legendas.net needs an email and password, Napisy24 needs a
-username (or email) and password for downloads, and Pipocas.tv and LegendasDivx need a username and password.
+username (or email) and password for downloads, Pipocas.tv and LegendasDivx need a username and password, and
+Titulky.com needs the username and password of an account with VIP access.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
 Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu need no account.
@@ -113,7 +114,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv and LegendasDivx share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx and Titulky.com share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -982,6 +983,45 @@ and download pages are for signed-in members only.
   available. Signed-in tests use synthetic pages based on the Bazarr provider's selectors and the download
   route used by the [Kodi integration](https://github.com/highlandr/service.subtitles.legendasdivx/blob/Matrix/service.py#L474).
 
+#### Titulky.com
+
+Choose `titulky` for Czech (`cs`) and Slovak (`sk`) movie and TV subtitles. It is disabled until added in Connections.
+Enter the username and password of a Titulky.com account with VIP access. The password is saved as a secret.
+The default site URL is `https://premium.titulky.com`, and sign-in needs HTTPS (loopback HTTP is allowed for testing).
+
+- Sign-in posts `LoginName` and `LoginPassword` to `/` with the site as Referer and leaves `PermanentLog` unticked.
+  Success requires a cookie and an HTTP 302 redirect with `msg_type=i`. A notice mentioning `omezené` means
+  the account lacks VIP access. A sign-in error with `msg_type=e` indicates rejected credentials.
+  Constellarr waits 15 minutes before retrying rejected credentials or accounts without VIP access unless **Test**
+  runs. Test always signs in afresh and reports VIP access. A session is reused for up to an hour. A sign-in
+  prompt (`přihlašte`) or a page missing the expected listing, subtitle details and logout link triggers one
+  new sign-in attempt. A notice mentioning `omezené`
+  during a session means VIP access has lapsed. Cookies stay in memory, and redirects must stay on the configured origin.
+- Every request, sign-ins included, is spaced at least one second apart per site. HTTP 429 pauses the provider.
+- Searches need the movie's IMDb ID or the series IMDb ID for episodes. Each search sends one
+  `GET /?action=serial&step=<season, or 0 for movies>&id=<IMDb digits with leading zeros>`. Redirects to the site's own
+  title ID are followed. Each `h5` heading in `form.cloudForm` identifies an episode number (empty or zero for movies).
+  Only `div.row` entries marked `pbl1` (approved) or `pbl0` (unapproved) under the requested heading are read.
+  Each entry needs exactly one language, indicated by a `flag-CZ` or `flag-SK` image.
+  The release is the text of the row's `./?action=detail&id=<number>` link
+  on the configured site, and `???` means no release. A subtitle listed twice with different details is left out.
+- Approved rows come first. When the video's frame rate is known, one search opens at most ten subtitle pages
+  (`/?action=detail&id=<number>`) and reads the `div.ulozil` holding the `img/ico/Movieroll.png` icon, such as
+  `23,976 fps`. A missing frame rate is treated as unknown. Rows beyond the ten-page limit and rows with a
+  conflicting frame rate stay manual. If the site rate-limits a detail request, earlier results remain available.
+- An episode release that names another season or episode is left out. One that names another series, a season pack
+  or more than one episode stays manual. Movie releases naming an episode or a conflicting title and year
+  stay manual. Unapproved rows always stay manual. Other rows are identified by the
+  site's IMDb listing and can be downloaded automatically when they agree with the video's release.
+- The download ID is the listed number, so a queued job or a fresh process only needs to sign in and request
+  `/download.php?id=<number>` with the subtitle page as Referer. ZIP and RAR archives and raw subtitles go through the
+  shared archive and encoding checks. A web page returned in place of the subtitle fails, and HTTP 404 means the
+  subtitle is gone. An archive containing only an unsupported file fails the shared archive check. It does
+  not establish that the account has reached a download limit.
+- The public sign-in form and signed-out season page were checked against the live site. No VIP account was
+  available, so the sign-in answers and the signed-in season, subtitle and download pages are tested only with
+  synthetic pages built from the Bazarr provider's selectors.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1063,6 +1103,8 @@ verified torrent as described above, and season pack subtitles must name the epi
 Legendas.net results need a single TMDB title found by IMDb ID, a release with the title and year,
 or the video's exact file name. Pipocas.tv results need a release with the exact title and movie year, or the
 exact series title and only the episode. LegendasDivx results need the same, read from the subtitle's description.
+Titulky.com results need an approved listing found by IMDb ID under the wanted episode heading, with a release that
+names no other year, title or episode.
 Subtis results need a hash match, or the IMDb ID and the
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
 episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded
