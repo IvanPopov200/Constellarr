@@ -103,7 +103,7 @@ Titulky.com needs the username and password of an account with VIP access, and K
 forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat and AnimeKalesi need no account.
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi and AnimeSub.info need no account.
 Subvault, BetaSeries, Subtitulamos.tv, TVsubtitles.net and AnimeKalesi cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -115,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat and AnimeKalesi share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi and AnimeSub.info share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1188,6 +1188,42 @@ normal user agent. A search reads at most three pages covering the series list, 
   `application/octet-stream`) were checked against the live site with a normal user agent and TLS verification.
   Tests use synthetic pages.
 
+#### AnimeSub.info
+
+Choose `animesubinfo` for Polish anime movie and episode subtitles. It is disabled until added in Connections, and no
+account is needed. The only setting is the site URL, `https://animesub.info` by default. Requests are spaced at least
+one second apart per site and use Constellarr's normal user agent. A search reads one search page, at most nine title
+list pages and at most three subtitle pages.
+
+- Search reads `GET /szukaj?q=<title>` and needs exactly one result card with an `h2` named like the title and the kind
+  `Film` for movies or `Serial TV` for episodes, linking `/anime/<slug>` on the configured site. The title page's `h1`
+  must repeat the name and its `Typ` entry the kind. Only the first search page is read.
+- The site numbers episodes from the series start (`Odcinek 101`) and states no year. Only season 1 episodes are
+  searched, because later seasons cannot be mapped onto that numbering without guessing. The title list holds 20 rows
+  a page in episode order, so an episode search reads the first page and then halves the remaining pages through the
+  list's own `?page=` links, adding the neighbouring page when the episode starts or ends a page. A film reads only
+  its first page and takes `Special` and `Odcinek 1` rows.
+- Each row must link `/anime/<slug>/napisy/<subtitle>/pobierz` once. The subtitle slug must match the label
+  `Odcinek <number>` or `Special`. Constellarr reads the subtitle pages for the three most downloaded results.
+  Their headings must name the title and episode or `Special`, and the pages must still link the listed files.
+  The pages provide the file name and format (`Advanced SSA (.ass) · 39 KB`), and the notes under `Opis`
+  give the release when they quote exactly one video file name and the frame rate when they state exactly one value
+  such as `23,976FPS`. Links in the notes and elsewhere are never followed.
+- An automatic download needs a quoted release naming the exact series and only the wanted episode, or the exact
+  movie title and year. The release must match the video without a conflicting cut or frame rate. The film listing
+  alone gives no year. Results without enough evidence remain available in Find and Try another.
+- The download ID is `<slug>/<subtitle>`, so a queued job or a fresh process can rebuild every request. A download
+  rereads the subtitle page, which must still link the file, and fetches `/pobierz`. Text files are read as UTF-8 or
+  Windows-1250. MicroDVD files, which count video frames, become SubRip with the frame rate the page states (or the
+  file's own `{1}{1}` line), and are refused with an explanation when neither states one. Redirects must stay on the
+  configured origin and land on a search, title or subtitle page. File redirects return an error.
+  A missing page or file link reports that AnimeSub.info no longer has the subtitle, and a web page instead
+  of the file is refused.
+- Test searches for `Naruto` and needs one listed title.
+- Search, title list pages (including `?page=` navigation), subtitle pages and the `application/octet-stream` ASS and
+  MicroDVD files were checked against the live site with a normal user agent and TLS verification. Tests use synthetic
+  pages.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1293,7 +1329,8 @@ the IMDb ID, or the exact title and movie year, or the exact series title and ep
 verified archive file named for them. Subf2m results need a page whose IMDb link matches the video's, and a
 listed release for the movie or only the episode, or a verified archive file named for them. SubtitleCat results
 need the uploaded original, not a machine translation, with a release naming the exact title and year or the
-exact series and only the episode. AnimeKalesi results are never downloaded automatically. Upgrading preserves
+exact series and only the episode. AnimeKalesi results are never downloaded automatically. AnimeSub.info results need
+subtitle notes naming one video release of the exact series and only the episode, or of the exact title and year. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

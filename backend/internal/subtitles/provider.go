@@ -489,6 +489,14 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: animeKalesiEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newAnimeKalesi(cfg, client) },
+}, {
+	ID:          providerTypeAnimeSubInfo,
+	Name:        "AnimeSub.info",
+	Description: "Polish anime movie and episode subtitles, found by title. No account needed. Episodes use the site's numbering from the series start, so only season 1 is searched. Automatic downloads need a subtitle page naming the video's release.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: animeSubInfoEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newAnimeSubInfo(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

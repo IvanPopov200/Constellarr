@@ -1485,3 +1485,66 @@ func TestAnimeKalesiSearchesAndDownloadsAnEpisodeOnlyWhenAPersonAsks(t *testing.
 		t.Fatalf("installed = %q, %v, %v", data, err, requests)
 	}
 }
+
+func TestAnimeSubInfoDownloadsANamedEpisodeReleaseUnattendedAndMoviesWhenAPersonAsks(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(animeSubInfoFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	fixture.catalog.videos = append(fixture.catalog.videos, addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Twenty Four", Year: 2020, SeriesID: "series-1",
+		SeriesTitle: "Show Name", Season: 1, Episode: 24, RootID: "tv", Path: "TV/Show Name/Season 01/Show.Name.S01E24.1080p.WEB.H264-GRP.mkv", Size: 17}))
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setProviders(t, fixture.service, Provider{ID: "animesubinfo", Name: "AnimeSub.info", Type: providerTypeAnimeSubInfo, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "pl"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	// The film page states no year, so its subtitles wait for a person.
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "pl"})
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 0 {
+		t.Fatalf("movie jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindEpisode, VideoID: "episode-1", Language: "pl"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v, %v", jobs, err, requests)
+	}
+	outcome, err := fixture.service.Search(ctx, KindMovie, "movie-1", []LanguagePreference{{Code: "pl", HearingImpaired: HearingAny}})
+	if err != nil || len(outcome.Results) != 2 || outcome.Results[0].FileID != "film-film/special-grp" || outcome.Results[0].MatchedBy != matchTitle {
+		t.Fatalf("movie search = %+v, %v", outcome, err)
+	}
+	movie, err := fixture.service.Download(ctx, KindMovie, "movie-1", DownloadRequest{ProviderID: "animesubinfo", FileID: "film-film/special-grp", Language: "pl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both jobs run like ones queued before a restart: a fresh client rebuilds the page and file requests from the ID.
+	for _, tc := range []struct {
+		job       Job
+		installed string
+		want      string
+		requests  []string
+	}{
+		{jobs[0], "TV/Show Name/Season 01/Show.Name.S01E24.1080p.WEB.H264-GRP.pl.srt", animeSubInfoSRT,
+			[]string{"/anime/show-name-tv/napisy/odc-24-grp", "/anime/show-name-tv/napisy/odc-24-grp/pobierz"}},
+		{movie, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].pl.srt", animeSubInfoConverted,
+			[]string{"/anime/film-film/napisy/special-grp", "/anime/film-film/napisy/special-grp/pobierz"}},
+	} {
+		requests = nil
+		fixture.service.execute(ctx, tc.job)
+		if stored, err := fixture.service.Job(ctx, tc.job.ID); err != nil || stored.Status != "done" {
+			t.Fatalf("job = %+v, %v", stored, err)
+		}
+		data, err := os.ReadFile(filepath.Join(fixture.root, tc.installed))
+		if err != nil || strings.TrimPrefix(string(data), "\ufeff") != tc.want || !slices.Equal(requests, tc.requests) {
+			t.Fatalf("installed = %q, %v, %v", data, err, requests)
+		}
+	}
+}
