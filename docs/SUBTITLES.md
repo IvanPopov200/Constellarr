@@ -105,6 +105,7 @@ Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
 Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho and TsukiHime need no account.
 Subsarr needs no account, only the address of your own Subsarr server.
+SubsDump needs the address of your own SubsDump server and, only if that server sets one, its API key.
 Subvault, BetaSeries, Subtitulamos.tv, TVsubtitles.net and AnimeKalesi cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -116,7 +117,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho, Jimaku, TsukiHime and Subsarr share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho, Jimaku, TsukiHime, Subsarr and SubsDump share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1396,6 +1397,45 @@ agent and refuse redirects to another origin.
   instead of a file is refused, and errors give only the HTTP status, never response bodies.
 - Movie and episode searches and downloads were verified against a local Subsarr server with invented
   V1 and V2 archives. The automated tests use sanitized fixtures.
+
+#### SubsDump
+
+Choose `subsdump` in Connections to search a self-hosted SubsDump archive of Subscene subtitles. Enter the base
+address that serves `/api/v1`, including any reverse proxy path such as `https://proxy.example/subsdump`. Constellarr
+has no default server or public fallback. You can save a draft without an address. It sends no requests until
+configured. Use HTTP or HTTPS and omit credentials, queries, fragments and the `/api/v1` suffix.
+
+If your server requires an API key, Constellarr stores it as a secret and sends it in the `X-API-Key` header.
+Changing the server URL requires entering the key again. Constellarr refuses redirects to another origin and
+spaces requests at least half a second apart.
+
+- Test reads `GET /api/v1/info`. It needs the name `SubsDump`, API version `v1` and a server that has finished
+  preparing its archive, and reports whether the server requires the API key. HTTP 401 or 403 reports that the key is
+  missing or rejected, and HTTP 503 that the server is still preparing its archive.
+- Languages use the server's ISO 639-3 codes, such as `eng` and `fas`, and `por-BR` for Brazilian Portuguese. Other
+  regions search the base language, and languages the server does not list are skipped without a request.
+- Each language gets up to two requests, each limited to the first 100 results. Movies with an IMDb ID use
+  `GET /api/v1/movies/<imdb>/subtitles` and episodes with the series' IMDb ID use
+  `GET /api/v1/series/<imdb>/seasons/<season>/episodes/<episode>/subtitles`. Without an ID, or when it finds nothing
+  usable, the provider searches `GET /api/v1/subtitles` by title with `media_type`, the year or the season and episode.
+  The server uses the video file name and movie year to rank results. Season zero is supported for specials.
+- The response's media year, season and episode repeat the request, and a title search matches every title that
+  starts with the given text. Constellarr therefore ignores those fields and checks each record's own IMDb ID, title,
+  language and releases. The server finds `S01E2` inside `S01E20`, so every release is parsed again. Records without an
+  available archive, with another IMDb ID or language, a title naming another season or year, a movie release naming an
+  episode or another year, or only releases naming other episodes are skipped. Title matching recognizes years and
+  seasons as Subsarr does. `hearing_impaired` and an SDH tag mark hearing-impaired subtitles, and a forced or foreign
+  tag marks forced ones.
+- Automatic downloads require a matching IMDb ID or an exact title with no competing IMDb IDs. A movie without
+  a matching ID also needs a matching year in the title or a release. Every release of an episode must name that
+  episode alone. Constellarr scores the best matching release against the video and checks it for conflicting details.
+  Conflicting cuts, season packs and records that also list other episodes remain manual in Find and Try another.
+- Downloads use `GET /api/v1/subtitles/<id>/archive` below the configured URL, with the numeric ID from the search.
+  Constellarr ignores links from the response and picks the matching episode from the original ZIP. The server's
+  `content` route can select a larger file belonging to another episode. Constellarr rejects non-ZIP downloads
+  and reports missing or unusable archives without exposing error response bodies.
+- The v1 HTTP routes were verified locally with the upstream application, an in-memory set of invented records
+  and test ZIP files. Automated tests use sanitized fixtures.
 
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only

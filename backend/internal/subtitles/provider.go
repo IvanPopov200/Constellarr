@@ -532,6 +532,14 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Server URL", Required: true}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubsarr(cfg, client) },
+}, {
+	ID:          providerTypeSubsDump,
+	Name:        "SubsDump",
+	Description: "Movie and TV subtitles from your own SubsDump server, a self-hosted Subscene archive. The API key is only needed when the server sets one. Automatic downloads need a matching release and an IMDb ID or unambiguous title. Movies matched by title also need the year. Episodes must match individually.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Server URL", Required: true}, {Key: "apiKey", Label: "API key", Secret: true}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubsDump(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
