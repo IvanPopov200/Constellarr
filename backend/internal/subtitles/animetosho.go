@@ -27,15 +27,15 @@ const (
 	// animeToshoFeedLimit bounds the releases one feed search lists, and animeToshoDetails the releases read in full.
 	animeToshoFeedLimit = 25
 	animeToshoDetails   = 3
-	// animeToshoDictCap bounds the memory a compressed subtitle's dictionary may claim.
-	animeToshoDictCap = 16 << 20
+	// xzDictCap bounds the memory a compressed subtitle's dictionary may claim.
+	xzDictCap = 16 << 20
 )
 
 // animeToshoInterval paces the public feed and its file storage per endpoint.
 var animeToshoInterval = time.Second
 
 var (
-	animeToshoID      = regexp.MustCompile(`^([1-9][0-9]{0,11})/([1-9][0-9]{0,11})/([1-9][0-9]{0,11})$`)
+	trackID           = regexp.MustCompile(`^([1-9][0-9]{0,11})/([1-9][0-9]{0,11})/([1-9][0-9]{0,11})$`)
 	animeToshoFile    = regexp.MustCompile(`^/attachments/[0-9a-f]{1,8}/[0-9a-f]{1,8}\.xz$`)
 	animeToshoGroups  = regexp.MustCompile(`^(?:\s*\[[^\]]*\])+\s*`)
 	animeToshoHearing = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:cc|sdh|hearing[ ._-]?impaired)(?:[^\p{L}]|$)`)
@@ -275,7 +275,7 @@ func (p *animeTosho) result(query SearchQuery, release int64, file animeToshoFil
 		FileName:     truncate(stem+"."+tag+"."+format, maxTextRunes),
 		MatchedBy:    matchID,
 	}
-	if !animeToshoID.MatchString(id) || file.ID <= 0 || p.fileRoute(track.URL) == "" {
+	if !trackID.MatchString(id) || file.ID <= 0 || p.fileRoute(track.URL) == "" {
 		return Result{}, false
 	}
 	if !exact {
@@ -305,7 +305,7 @@ func (p *animeTosho) detail(ctx context.Context, id int64) (animeToshoDetail, er
 // subtitle from the approved storage. The ID holds the release, file and track numbers, so a fresh process can
 // rebuild every request.
 func (p *animeTosho) Download(ctx context.Context, fileID string) (Downloaded, error) {
-	parts := animeToshoID.FindStringSubmatch(fileID)
+	parts := trackID.FindStringSubmatch(fileID)
 	if parts == nil {
 		return Downloaded{}, fmt.Errorf("%w: an AnimeTosho subtitle ID is required", ErrInvalid)
 	}
@@ -332,7 +332,7 @@ func (p *animeTosho) Download(ctx context.Context, fileID string) (Downloaded, e
 	if err != nil {
 		return Downloaded{}, err
 	}
-	data, err = animeToshoUnpack(data)
+	data, err = unpackXZ("AnimeTosho", data)
 	if err != nil {
 		return Downloaded{}, err
 	}
@@ -354,18 +354,18 @@ func (p *animeTosho) fileRoute(link string) string {
 	return ""
 }
 
-// animeToshoUnpack decompresses one XZ stream with a bounded dictionary and output.
-func animeToshoUnpack(data []byte) ([]byte, error) {
-	reader, err := xz.ReaderConfig{DictCap: animeToshoDictCap, SingleStream: true}.NewReader(bytes.NewReader(data))
+// unpackXZ decompresses one XZ stream with a bounded dictionary and output.
+func unpackXZ(provider string, data []byte) ([]byte, error) {
+	reader, err := xz.ReaderConfig{DictCap: xzDictCap, SingleStream: true}.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return nil, errors.New("AnimeTosho returned a subtitle file that is not XZ compressed")
+		return nil, fmt.Errorf("%s returned a subtitle file that is not XZ compressed", provider)
 	}
 	out, err := io.ReadAll(io.LimitReader(reader, maxSubtitleBytes+1))
 	if err != nil {
-		return nil, errors.New("AnimeTosho returned a damaged or oversized compressed subtitle")
+		return nil, fmt.Errorf("%s returned a damaged or oversized compressed subtitle", provider)
 	}
 	if len(out) > maxSubtitleBytes {
-		return nil, fmt.Errorf("%w: AnimeTosho subtitle exceeds %d bytes", ErrInvalid, maxSubtitleBytes)
+		return nil, fmt.Errorf("%w: %s subtitle exceeds %d bytes", ErrInvalid, provider, maxSubtitleBytes)
 	}
 	return out, nil
 }

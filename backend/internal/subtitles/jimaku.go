@@ -161,7 +161,7 @@ func (p *jimaku) entry(ctx context.Context, query SearchQuery) (jimakuEntry, boo
 		}
 		for _, entry := range entries {
 			if entry.ID > 0 && !entry.Flags.Unverified && entry.Flags.Anime == anime && entry.Flags.Movie == movie &&
-				jimakuNamed(entry, query) && !slices.ContainsFunc(found, func(e jimakuEntry) bool { return e.ID == entry.ID }) {
+				seasonNamed(query, entry.Name, entry.EnglishName, entry.JapaneseName) && !slices.ContainsFunc(found, func(e jimakuEntry) bool { return e.ID == entry.ID }) {
 				found = append(found, entry)
 			}
 		}
@@ -172,9 +172,9 @@ func (p *jimaku) entry(ctx context.Context, query SearchQuery) (jimakuEntry, boo
 	return found[0], true, nil
 }
 
-// jimakuNamed matches an entry's romaji, English or Japanese name to the movie title, or to the series title with
-// its season. Later seasons have their own entries, so only a name stating the season matches one.
-func jimakuNamed(entry jimakuEntry, query SearchQuery) bool {
+// seasonNamed matches one of an entry's names to the movie title, or to the series title with its season. Later
+// seasons have their own entries, so only a name stating the season matches one.
+func seasonNamed(query SearchQuery, names ...string) bool {
 	title, forms := strings.TrimSpace(query.Query), []string{}
 	season := query.Season
 	if query.Type == KindMovie || season == 1 {
@@ -189,7 +189,7 @@ func jimakuNamed(entry jimakuEntry, query SearchQuery) bool {
 			forms = append(forms, title+" "+fmt.Sprintf(suffix, season))
 		}
 	}
-	return slices.ContainsFunc([]string{entry.Name, entry.EnglishName, entry.JapaneseName}, func(name string) bool {
+	return slices.ContainsFunc(names, func(name string) bool {
 		return slices.ContainsFunc(forms, func(form string) bool { return sameName(name, form) })
 	})
 }

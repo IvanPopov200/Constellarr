@@ -103,7 +103,7 @@ Titulky.com needs the username and password of an account with VIP access, and K
 forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info and AnimeTosho need no account.
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho and TsukiHime need no account.
 Subvault, BetaSeries, Subtitulamos.tv, TVsubtitles.net and AnimeKalesi cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -115,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho and Jimaku share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho, Jimaku and TsukiHime share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1262,6 +1262,56 @@ API URL and use Constellarr's normal user agent. A search reads at most two feed
   and SRT files from `storage.animetosho.net` were checked against the live service with a normal user agent and TLS
   verification. Tests use invented releases and files.
 
+#### TsukiHime
+
+Choose `tsukihime` for subtitle tracks that TsukiHime extracts from anime movie and episode releases. It is disabled
+until added in Connections, and no account is needed. The only setting is the API URL, `https://api.tsukihime.org/v1`
+by default. API and file requests share one pace of at least one second per API URL and use Constellarr's normal user
+agent. A search makes at most five requests: one catalog search, one release list and three release details.
+
+- Search reads `GET /animes?q=<title>&limit=20&is_movie=1` for a movie or `is_movie=0` for a series. Search does not
+  use AniDB, AniList or other IDs. An anime counts only when its kind matches and its `title` or `english_title` is the
+  title, ignoring case and punctuation. For season 2 and later, the name must add `<n>`, `Season <n>`, `S<n>` or
+  `<n>th Season`, with the right ordinal, and Constellarr never guesses episode offsets. A movie's `release_year` must
+  match the movie's year when both are known. When a first season's title matches more than one anime, only the one
+  from the series year counts. A title that still matches more than one anime finds nothing.
+- Releases are listed with `GET /animes/<id>/episodes/<episode>?limit=50`, or `GET /animes/<id>?limit=50` for a
+  movie. The response must name the same anime and episode, or a movie. Only `completed` releases for that episode
+  with a wanted language in `sublangs` count. A release whose name gives another title, season, episode or year is
+  skipped, since the catalog can list specials such as mini anime under an episode. Release names giving the title
+  with the season and episode, or the title and year, come first, then closer matches with the video, with ties in API
+  order. Leading `[Group]` tags are ignored.
+- The best three are read with `GET /torrents/<release>`, which must still be `completed` and name the same anime and
+  episode. Exactly one video file with subtitle tracks must match. A movie file must name the movie. For a single
+  episode file with an abbreviated title, the release name can supply the full title. Explicit specials such as
+  `S00E02` and conflicting season or episode numbers rule the file out.
+  Absolute numbers, such as `Title - 30` for the second season's fifth episode, are skipped.
+- Only attachments of type `1` in SRT, ASS, SSA or WebVTT with a recognized `info.lang` are offered.
+  If a recognized language name in the track label contradicts that code, the track is offered under the
+  label's language for manual selection only.
+  Fonts and other attachment types are skipped, as are tracks with `cached: 0`, which are not extracted yet. Mirrored
+  tracks omit `cached`. Portuguese marked `BR` or Brazil is `pt-BR`. Spanish marked `419`, `MX`, Latin or LatAm is
+  `es-419`, and `ES` or Spain is `es-ES`. Chinese marked `Hant`, `TW`, `HK` or traditional is `zh-Hant`, and `Hans`,
+  `CN`, `SG` or simplified is `zh-Hans`. Other regions are dropped. Tracks with a non-zero `forced`, or named forced,
+  foreign, signs or signs and songs, count as forced. A track named `CC`, `SDH` or hearing impaired is HI. Each track's
+  name is shown with the file name, so tracks in one language from different sources stay distinguishable.
+- An automatic download needs the title with the season and only the episode, or the title and year, in the file or
+  release name, without a conflicting cut. A first season may leave the season unstated. The shared score must also
+  find release agreement with the video. Other results remain available in Find and Try another, including later
+  season files that state no season.
+- The download ID is `<release>/<file>/<track>`, so a queued job or a fresh process can rebuild every request. A
+  download rereads the release, which must still be completed and list the same cached text track on the same file.
+  Links in API responses are never followed, and torrents and media are never fetched. The file comes from
+  `/attach/<ID>/<id>.xz`, or `/tosho/attach/<ID>/<id>.xz` for releases with `animetosho: true`, where `<ID>` is the
+  attachment ID in eight uppercase hexadecimal digits and `<id>` is the decimal ID. With the default API URL, files
+  use HTTPS on `storage.tsukihime.org`. A custom API URL must serve those routes from its own origin, below the API
+  URL without its trailing `/v1`. API redirects must stay on the API's catalog and release routes, and file redirects
+  on the storage routes. Files are unpacked like AnimeTosho's. A missing release, track or file reports that TsukiHime
+  no longer has the subtitle. Error messages use only the status, never response bodies or URLs.
+- Test searches the catalog for `Naruto` and needs one listed anime.
+- Live checks covered the [API description](https://api.tsukihime.org/openapi.json), movie and episode searches,
+  multiple seasons, and mirrored SRT and ASS downloads. Tests use invented anime, releases and files.
+
 #### Jimaku
 
 Choose `jimaku` for Japanese subtitles from Jimaku.cc, which lists one entry per anime or live-action movie or season.
@@ -1419,7 +1469,8 @@ exact series and only the episode. AnimeKalesi results are never downloaded auto
 subtitle notes naming one video release of the exact series and only the episode, or of the exact title and year.
 AnimeTosho results need the release's one matching file to name the exact series and only the episode, or the exact
 title and year. Jimaku results need the one verified entry for the title and season, and a file naming only the
-episode, or the movie's year. Upgrading preserves
+episode, or the movie's year. TsukiHime results need the one catalog anime for the title and season, and a release or
+file naming its title with the season and only the episode, or the title and year. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

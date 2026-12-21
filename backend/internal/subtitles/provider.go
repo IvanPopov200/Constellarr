@@ -516,6 +516,14 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "API URL", Default: jimakuEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newJimaku(cfg, client) },
+}, {
+	ID:          providerTypeTsukiHime,
+	Name:        "TsukiHime",
+	Description: "Subtitle tracks extracted from anime movie and episode releases indexed by TsukiHime, found by title. No account needed. Automatic downloads need a release naming the exact series, season and only the episode, or the movie title and year.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "API URL", Default: tsukiHimeEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newTsukiHime(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
