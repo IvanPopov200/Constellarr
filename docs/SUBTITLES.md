@@ -98,13 +98,14 @@ Only a configuration saved before any provider existed gets the default OpenSubt
 OpenSubtitles.com, SubDL, Subsource, Subs.ro, SubX, BetaSeries and Prijevodi-Online each need
 an API key, Assrt needs an API token, Titlovi needs a username and password, HDBits needs a
 username and passkey, Legendas.net needs an email and password, Napisy24 needs a
-username (or email) and password for downloads, Pipocas.tv and LegendasDivx need a username and password, and
-Titulky.com needs the username and password of an account with VIP access.
+username (or email) and password for downloads, Pipocas.tv and LegendasDivx need a username and password,
+Titulky.com needs the username and password of an account with VIP access, and Karagarga needs separate site and
+forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
 Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu need no account.
-Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur, subtitri.id.lv and
-SubSynchro cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
+Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur, subtitri.id.lv,
+SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
 unchanged. Search reuses catalog IMDb
@@ -114,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx and Titulky.com share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com and Karagarga share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1022,6 +1023,52 @@ The default site URL is `https://premium.titulky.com`, and sign-in needs HTTPS (
   available, so the sign-in answers and the signed-in season, subtitle and download pages are tested only with
   synthetic pages built from the Bazarr provider's selectors.
 
+#### Karagarga
+
+Choose `karagarga` for English (`en`) movie subtitles. It is disabled until added in Connections. Karagarga signs in
+to two origins with their own accounts: enter the site username and password and the forum username and password.
+Both passwords are saved as secrets, and neither account's credentials are ever sent to the other origin. The default
+site URL is `https://karagarga.in` and the forum URL `https://forum.karagarga.in`; both need HTTPS (loopback HTTP is
+allowed for testing).
+
+- The site sign-in reads `GET /login.php` in a new cookie jar. The form holding `login[password]` must post to
+  `/login.php` on the site (its usual blank action does). Its hidden fields, with the `login[_token]` it carries (or the
+  page's `csrf-token` meta tag when the field is empty), `login[username]` and `login[password]` are posted to
+  `/login.php` with the site's Origin and the sign-in page as Referer. The session counts as signed in when the site
+  sets a non-empty `pass` cookie and the answer no longer shows the sign-in form.
+- The forum sign-in reads `GET /index.php?app=core&module=global&section=login` in its own cookie jar. The form holding
+  `ips_password` must post to `/index.php` on the forum with `app=core&module=global&section=login&do=process` (a
+  session `s` parameter is allowed and not sent back). Its current `auth_key`, `ips_username`, `ips_password` and
+  `rememberMe=1` are posted to `/index.php?app=core&module=global&section=login&do=process` with the forum's Origin and
+  sign-in page as Referer. The session counts as signed in when the forum sets `session_id` and a non-zero `pass_hash`
+  and the answer no longer shows the sign-in form. A static `auth_key` is never used.
+- An answer that still shows the sign-in form, or HTTP 401 or 422, means the credentials were rejected; Constellarr
+  then makes no further sign-in attempts with them for 15 minutes unless **Test** runs. A sign-in form with a CAPTCHA
+  fails with a clear message and is not worked around. Test always signs in afresh to both origins. Each session is
+  reused for up to an hour. A page answered with the sign-in form, or HTTP 419, signs that origin in again once.
+  Cookies stay in memory, and redirects must stay on the origin they started from.
+- Every request, sign-ins included, is spaced at least one second apart per origin. HTTP 429 pauses the provider.
+- Searches need the movie title and year. Each search sends `GET /pots.php?search=<title>&status=completed` to the
+  site. In the `table[cellspacing=5]`, only rows with 11 cells are read: cell 2 must be `Title (Year)` (or
+  `Title / Other title (Year)`) with the exact title and year, cell 6 must be `English`, and cell 10 must be marked
+  approved and link to a forum topic as `index.php?showtopic=<number>` or `/topic/<number>-<slug>/` on the configured
+  forum. A session parameter `s` is discarded. At most three topics are opened, each as `GET /index.php?showtopic=<number>`.
+- In each `div.post.entry-content`, a `p`, `li.attachment` or `div` holding a `span.desc.lighter` download count and a
+  link with a `strong` release name gives one subtitle. The link must be the forum's
+  `index.php?app=core&module=attach&section=attach&attach_id=<number>` route; a session `s` parameter is dropped and
+  any other parameter or origin leaves the link out.
+- A release that starts with the exact title followed by the movie's year, and names no other cut, is identified by the
+  approved request and can be downloaded automatically when it agrees with the video's release. Other releases stay
+  manual.
+- The download ID is `<topic>-<attachment>`, so a queued job or a fresh process only needs to sign in to the forum and
+  request the attachment route with the topic as Referer. ZIP and RAR archives and raw subtitles go through the shared
+  archive and encoding checks. A web page returned in place of the subtitle fails, and HTTP 404 means the subtitle is
+  gone.
+- The public sign-in forms of the site and forum were checked against the live origins; neither shows a CAPTCHA. No
+  account was available, so the sign-in answers, the cookies that prove a session, and the signed-in request table,
+  topic and attachment pages are tested only with synthetic pages built from the Bazarr provider's selectors. Before
+  relying on it, sign in with real accounts and confirm that **Test** succeeds and that a search lists attachments.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1104,7 +1151,8 @@ Legendas.net results need a single TMDB title found by IMDb ID, a release with t
 or the video's exact file name. Pipocas.tv results need a release with the exact title and movie year, or the
 exact series title and only the episode. LegendasDivx results need the same, read from the subtitle's description.
 Titulky.com results need an approved listing found by IMDb ID under the wanted episode heading, with a release that
-names no other year, title or episode.
+names no other year, title or episode. Karagarga results need an approved English request with the exact title and
+year, and an attachment named for the title and year with no other cut.
 Subtis results need a hash match, or the IMDb ID and the
 video's exact file name. Wizdom results need the IMDb ID and, for episodes, a release naming the
 episode. NapiProjekt results are always hash matches. Napisy24 results are never downloaded

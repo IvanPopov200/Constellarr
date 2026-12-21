@@ -448,6 +448,20 @@ var providerTypes = []ProviderType{{
 		{Key: "endpoint", Label: "Site URL", Default: titulkyEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newTitulky(cfg, client) },
+}, {
+	ID:          providerTypeKaragarga,
+	Name:        "Karagarga",
+	Description: "English movie subtitles from Karagarga's completed subtitle requests and forum, found by title and year. Sign in with your Karagarga site and forum accounts.",
+	Movies:      true,
+	Fields: []ProviderField{
+		{Key: "username", Label: "Site username", Required: true},
+		{Key: "password", Label: "Site password", Secret: true, Required: true},
+		{Key: "forumUsername", Label: "Forum username", Required: true},
+		{Key: "forumPassword", Label: "Forum password", Secret: true, Required: true},
+		{Key: "endpoint", Label: "Site URL", Default: karagargaEndpoint},
+		{Key: "forumEndpoint", Label: "Forum URL", Default: karagargaForumEndpoint},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newKaragarga(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
