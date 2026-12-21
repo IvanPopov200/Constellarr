@@ -103,7 +103,7 @@ Titulky.com needs the username and password of an account with VIP access, and K
 forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu and Subf2m need no account.
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m and SubtitleCat need no account.
 Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -115,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga and Subf2m share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m and SubtitleCat share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1116,6 +1116,45 @@ are kept.
 - The search, language and subtitle pages and the redirect to a ZIP file on `isubcdn.com` were checked against the
   live site with a normal user agent and TLS verification. Tests use synthetic pages and archives.
 
+#### SubtitleCat
+
+Choose `subtitlecat` for movie and TV subtitles in many languages. It is disabled until added in Connections, and no
+account is needed. The settings are the site URL (default `https://www.subtitlecat.com`) and **Machine translations**,
+`exclude` (the default) or `include`. Requests are spaced at least one second apart per site and send only
+Constellarr's normal user agent. A search sends one search request and reads at most five release pages, so it makes
+at most six requests. HTTP 429 pauses the provider, and results read before it are kept.
+
+- SubtitleCat machine translates each uploaded subtitle into many languages and serves the translations like the
+  upload. The search page names the uploaded language of each release, as in `(translated from English)`. Only the
+  language with that English name is treated as the original. A release without that note, or with a name that
+  matches no link or more than one link in the same language, has no verified original. As in Bazarr, other languages are
+  machine translations and are excluded by default. With `include`, they are listed with
+  `[machine translated from <language>]` (or `from an unknown language`) after the release. They stay manual
+  and never replace a machine translation, so they never satisfy a profile automatically.
+- Each search sends `GET /index.php?search=<title> <year>` for a movie, or `<series> S01E02` for an episode. The first
+  link in each search row must point to `subs/<number>/<release>.html` on the configured site and name that release.
+  Multiple releases can share a numeric folder. The site can list unrelated recent uploads, so a movie release
+  must start with the exact title. A sequel number or a different year after a longer title rules it out.
+  It must not name an episode. An episode release must name the exact series, the wanted season and the episode or a
+  season pack. Unless translations are included, only releases uploaded in a wanted language are read. Pages are
+  read in this order: wanted upload language, exact identity, and then release agreement with the video.
+- A release page lists one `div.sub-single a#download_<language>` per language. Its link must be exactly
+  `/subs/<number>/<release>-<language>.srt` on the configured site. The number often differs from the page's, even for
+  the uploaded language. Language codes such as `en`, `pt` and `zh-CN` are kept with their region, and only codes
+  matching a requested language and any requested region are listed. `SDH` or `hearing impaired` in the release marks it HI, and a forced or
+  foreign marker marks it forced. The site lists no frame rate.
+- Only an original whose release names the exact title and year, or the exact series and only the wanted episode,
+  can be downloaded automatically, and only when its release agrees with the video's and names no other cut. Season
+  packs, releases without a year, other cuts and translations stay manual.
+- The download ID is `<page number>/<release>/<language>`, at most 128 bytes, so a queued job or a fresh process can
+  rebuild every request. A download rereads the release page, requires the language's link to be that release's
+  `.srt` route on the configured site, and fetches it. A missing page or link reports that SubtitleCat no longer
+  has the subtitle, and a web page instead of the file is refused. Redirects may only change the numeric folder
+  on the same site. The release name cannot contain path separators, queries or escapes. Files go through the
+  shared encoding and subtitle checks. Test searches a well-known title and needs one listed release.
+- The search and release pages and both original and translated files (HTTP 200, `application/octet-stream`, timed
+  SubRip) were checked against the live site with a normal user agent and TLS verification. Tests use synthetic pages.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1219,7 +1258,9 @@ and movie year, or the exact series title and the episode or its season, and an 
 or a verified file in it. SubSynchro results need the exact title and year and a release named for them. SubClub.eu results need
 the IMDb ID, or the exact title and movie year, or the exact series title and episode, and a listed file or a
 verified archive file named for them. Subf2m results need a page whose IMDb link matches the video's, and a
-listed release for the movie or only the episode, or a verified archive file named for them. Upgrading preserves
+listed release for the movie or only the episode, or a verified archive file named for them. SubtitleCat results
+need the uploaded original, not a machine translation, with a release naming the exact title and year or the
+exact series and only the episode. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the

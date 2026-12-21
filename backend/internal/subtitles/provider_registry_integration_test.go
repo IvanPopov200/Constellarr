@@ -1384,3 +1384,56 @@ func TestSubf2mDownloadsAMatchingMovieOrAVerifiedSeasonPackEpisodeUnattended(t *
 		})
 	}
 }
+
+func TestSubtitleCatDownloadsAnOriginalMovieOrEpisodeUploadUnattended(t *testing.T) {
+	for _, tc := range []struct {
+		wanted, language, installed string
+		downloads                   []string
+	}{
+		{"movie-1", "en", "Movies/Film (2020)/Film (2020) [WEBDL-1080p].en.srt",
+			[]string{"/subs/10/Film.2020.1080p.WEB-DL.H264-GRP.html", "/subs/79/Film.2020.1080p.WEB-DL.H264-GRP-en.srt"}},
+		{"episode-1", "es", "TV/Show Name/Season 02/Show.Name.S02E03.720p.HDTV.x264-OTHER.es.srt",
+			[]string{"/subs/34/Show.Name.S02E03.720p.HDTV.x264-OTHER.html", "/subs/89/Show.Name.S02E03.720p.HDTV.x264-OTHER-es.srt"}},
+	} {
+		t.Run(tc.wanted, func(t *testing.T) {
+			var requests []string
+			server := httptest.NewServer(subtitleCatFixtures(t, &requests))
+			defer server.Close()
+			fixture := newServiceFixture(t, nil)
+			fastLimiters(t)
+			ctx := context.Background()
+			kind := KindMovie
+			if tc.wanted == "episode-1" {
+				kind = KindEpisode
+				fixture.catalog.videos = append(fixture.catalog.videos, addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Third", Year: 2011, SeriesID: "series-1",
+					SeriesTitle: "Show Name", Season: 2, Episode: 3, RootID: "tv", Path: "TV/Show Name/Season 02/Show.Name.S02E03.720p.HDTV.x264-OTHER.mkv", Size: 17}))
+				if _, err := fixture.service.Scan(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setProviders(t, fixture.service, Provider{ID: "subtitlecat", Name: "SubtitleCat", Type: providerTypeSubtitleCat, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+			cfg, err := fixture.service.store.Config(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: tc.language}}}); err != nil {
+				t.Fatal(err)
+			}
+			cfg.AutoDownload = true
+			fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: kind, VideoID: tc.wanted, Language: tc.language})
+			jobs, err := fixture.service.Jobs(ctx, true, 10)
+			if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+				t.Fatalf("queued jobs = %+v, %v, %v", jobs, err, requests)
+			}
+			// The job runs like one queued before a restart: a fresh client rebuilds both requests from the ID.
+			requests = nil
+			fixture.service.execute(ctx, jobs[0])
+			if stored, err := fixture.service.Job(ctx, jobs[0].ID); err != nil || stored.Status != "done" {
+				t.Fatalf("job = %+v, %v", stored, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(fixture.root, tc.installed)); err != nil || string(data) != testSRT || !slices.Equal(requests, tc.downloads) {
+				t.Fatalf("installed = %q, %v, %v", data, err, requests)
+			}
+		})
+	}
+}

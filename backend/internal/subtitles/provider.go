@@ -470,6 +470,17 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subf2mEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubf2m(cfg, client) },
+}, {
+	ID:          providerTypeSubtitleCat,
+	Name:        "SubtitleCat",
+	Description: "Movie and TV subtitles from subtitlecat.com, found by title. Only uploaded originals are used unless machine translations are included, and those stay manual. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "endpoint", Label: "Site URL", Default: subtitleCatEndpoint},
+		{Key: "machineTranslations", Label: "Machine translations (include or exclude)", Default: "exclude"},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubtitleCat(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
