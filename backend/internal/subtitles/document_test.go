@@ -135,25 +135,28 @@ Style: Default,Arial,20
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,{\i1}Hello, world{\i0}
+Dialogue: 0,0:00:04.00,0:00:04.50,Default,,0,0,0,,
 Dialogue: 0,0:01:00.00,0:01:02.00,Default,,0,0,0,,Bye
 `
 
 func TestParseASSKeepsColumnsAndOverrides(t *testing.T) {
-	doc, err := ParseDocument([]byte(sampleASS))
+	clip := `{\clip(m 0 0 l` + strings.Repeat(" 10 10", 1600) + ")}"
+	doc, err := ParseDocument([]byte(strings.Replace(sampleASS, "Bye", clip+"Bye", 1)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if doc.Format != FormatASS || len(doc.Cues()) != 2 {
 		t.Fatalf("format %s cues %d", doc.Format, len(doc.Cues()))
 	}
-	if doc.Cues()[0].Text != `{\i1}Hello, world{\i0}` {
+	if doc.Cues()[0].Text != `{\i1}Hello, world{\i0}` || doc.Cues()[1].Text != "Bye" {
 		t.Fatalf("text column: %q", doc.Cues()[0].Text)
 	}
 	out, err := doc.Apply(map[string]string{doc.Cues()[0].ID: `{\i1}Hallo, Welt{\i0}`, doc.Cues()[1].ID: "Tschüss"})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if !strings.Contains(string(out), "Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,{\\i1}Hallo, Welt{\\i0}") {
+	if !strings.Contains(string(out), "Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,{\\i1}Hallo, Welt{\\i0}") ||
+		!strings.Contains(string(out), "Dialogue: 0,0:00:04.00,0:00:04.50,Default,,0,0,0,,\n") || !strings.Contains(string(out), clip+"Tschüss") {
 		t.Fatalf("ASS rewrite damaged structure: %q", out)
 	}
 	shifted, err := doc.Shift(time.Second)

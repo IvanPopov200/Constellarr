@@ -497,6 +497,14 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: animeSubInfoEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newAnimeSubInfo(cfg, client) },
+}, {
+	ID:          providerTypeAnimeTosho,
+	Name:        "AnimeTosho",
+	Description: "Subtitle tracks extracted from anime movie and episode releases, found by title. No account needed. Automatic downloads need a release file naming the exact movie and year, or the series and only the episode.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "API URL", Default: animeToshoEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newAnimeTosho(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

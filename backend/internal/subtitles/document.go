@@ -564,6 +564,20 @@ func (d *Document) parseASS() error {
 				if !ok {
 					return fmt.Errorf("%w: unsupported ASS end time %q", ErrInvalid, fields[endIndex])
 				}
+				// Empty dialogue events are timing placeholders. Preserve their bytes without exposing a blank cue.
+				if fields[textIndex] == "" && strings.Count(dialogue, ",") >= len(columns)-1 && end >= start {
+					continue
+				}
+				// Keep large leading ASS drawing instructions outside the editable text span.
+				text := fields[textIndex]
+				for len(text) > maxCueBytes && strings.HasPrefix(text, `{\`) {
+					close := strings.IndexByte(text, '}')
+					if close < 0 {
+						break
+					}
+					spans[textIndex].start += close + 1
+					text = text[close+1:]
+				}
 				d.cues = append(d.cues, cueSpan{
 					id:       uniqueID(fmt.Sprintf("d%d", len(d.cues)+1), used),
 					start:    start,

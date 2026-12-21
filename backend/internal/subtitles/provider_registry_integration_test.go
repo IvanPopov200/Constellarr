@@ -1548,3 +1548,61 @@ func TestAnimeSubInfoDownloadsANamedEpisodeReleaseUnattendedAndMoviesWhenAPerson
 		}
 	}
 }
+
+func TestAnimeToshoDownloadsAMatchingEpisodeTrackUnattendedAndMoviesWhenAPersonAsks(t *testing.T) {
+	var requests []string
+	var server *httptest.Server
+	server = httptest.NewServer(animeToshoFixtures(t, func() string { return server.URL }, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	fixture.catalog.videos = append(fixture.catalog.videos, addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "Five", Year: 2020, SeriesID: "series-1",
+		SeriesTitle: "Show Name", Season: 2, Episode: 5, RootID: "tv", Path: "TV/Show Name/Season 02/Show.Name.S02E05.1080p.WEB-DL.H264-Grp.mkv", Size: 17}))
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setProviders(t, fixture.service, Provider{ID: "animetosho", Name: "AnimeTosho", Type: providerTypeAnimeTosho, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	if _, err := fixture.service.SaveProfile(ctx, Profile{ID: "default", Name: "Default", Languages: []LanguagePreference{{Code: "en", HearingImpaired: HearingAvoid}, {Code: "fr", HearingImpaired: HearingAvoid}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload = true
+	// Only the Blu-ray matches the film and year unambiguously, and it falls below the WEB-DL's cutoff.
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindMovie, VideoID: "movie-1", Language: "fr"})
+	if jobs, err := fixture.service.Jobs(ctx, true, 10); err != nil || len(jobs) != 0 {
+		t.Fatalf("movie jobs = %+v, %v", jobs, err)
+	}
+	fixture.service.autoSearchItem(ctx, cfg, Wanted{Kind: KindEpisode, VideoID: "episode-1", Language: "en"})
+	jobs, err := fixture.service.Jobs(ctx, true, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].Kind != "download" {
+		t.Fatalf("queued jobs = %+v, %v, %v", jobs, err, requests)
+	}
+	movie, err := fixture.service.Download(ctx, KindMovie, "movie-1", DownloadRequest{ProviderID: "animetosho", FileID: "303/4201/6101", Language: "fr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both jobs run like ones queued before a restart: a fresh client rereads the release before fetching the track.
+	for _, tc := range []struct {
+		job       Job
+		installed string
+		requests  []string
+	}{
+		{jobs[0], "TV/Show Name/Season 02/Show.Name.S02E05.1080p.WEB-DL.H264-Grp.en.ass", []string{"/json?id=101&show=torrent", "/attachments/1000f/fdcc.xz"}},
+		{movie, "Movies/Film (2020)/Film (2020) [WEBDL-1080p].fr.ass", []string{"/json?id=303&show=torrent", "/attachments/001c1/fa1.xz"}},
+	} {
+		requests = nil
+		fixture.service.execute(ctx, tc.job)
+		if stored, err := fixture.service.Job(ctx, tc.job.ID); err != nil || stored.Status != "done" {
+			t.Fatalf("job = %+v, %v, %v", stored, err, requests)
+		}
+		data, err := os.ReadFile(filepath.Join(fixture.root, tc.installed))
+		host := strings.TrimPrefix(server.URL, "http://")
+		if err != nil || !strings.Contains(string(data), "Hello, world.") || len(requests) != 2 || requests[0] != host+tc.requests[0] || requests[1] != host+tc.requests[1] {
+			t.Fatalf("installed = %q, %v, %v", data, err, requests)
+		}
+	}
+}

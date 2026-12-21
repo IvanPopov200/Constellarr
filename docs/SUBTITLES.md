@@ -103,7 +103,7 @@ Titulky.com needs the username and password of an account with VIP access, and K
 forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi and AnimeSub.info need no account.
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info and AnimeTosho need no account.
 Subvault, BetaSeries, Subtitulamos.tv, TVsubtitles.net and AnimeKalesi cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -115,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi and AnimeSub.info share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info and AnimeTosho share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1224,6 +1224,44 @@ list pages and at most three subtitle pages.
   MicroDVD files were checked against the live site with a normal user agent and TLS verification. Tests use synthetic
   pages.
 
+#### AnimeTosho
+
+Choose `animetosho` for subtitle tracks that AnimeTosho extracts from anime movie and episode releases. Bazarr's
+Animetosho and AnimeTosho.net entries cover one service. Its old `feed.animetosho.org` host no longer resolves.
+It is disabled until added in Connections, and no account is needed. The only setting is the API URL,
+`https://feed.animetosho.net` by default. Feed, release and file requests share one pace of at least one second per
+API URL and use Constellarr's normal user agent. A search reads at most two feed pages and three releases.
+
+- Search reads `GET /feed/json?q=<title> S01E02&limit=25` for an episode or `q=<title>` for a movie. If an episode
+  search finds no unblocked full subtitle and has release requests left, it tries the series title alone to find
+  season packs. Only `complete` releases count. Leading `[Group]` tags are ignored. An episode release must name
+  the series and season and either cover the season or include the episode. A movie release must start with
+  the title and have a matching year or no year. Movies naming the right year take priority. Within each search,
+  closer release matches come first, with ties in feed order.
+- Each release is read with `GET /json?show=torrent&id=<release>`. Exactly one listed file must match
+  the series, season and only that episode, or the movie title. Two such files skip the release. A
+  single-file release lists its tracks on the release, and a pack lists them on each file, so only the matching
+  file's own tracks are used. Episodes numbered from the series start (`Show 989`) are not matched, because no
+  season can be read from them without guessing.
+- Only `subtitle` attachments in SRT, ASS, SSA or WebVTT are offered, and only when the track states its
+  `language_code` (ISO 639-2, such as `eng`, `fre` or `ger`). A Portuguese track labelled `[BR]` or `Brazil` is
+  `pt-BR`. Tracks marked `forced` or labelled forced, foreign, signs or signs and songs count as forced. A track labelled `CC`,
+  `SDH` or hearing impaired is HI.
+- An automatic download needs the matched file to name the exact series and only the episode, or the exact movie
+  title and year, without a conflicting cut, and the shared score must find release agreement with the video. Other
+  results remain available in Find and Try another.
+- The download ID is `<release>/<file>/<track>`, so a queued job or a fresh process can rebuild every request. A
+  download rereads the release, which must still list the track for the same file, and fetches its link without the
+  `?filename=` label. With the default API URL, links must use HTTPS on `storage.animetosho.net/attachments/<hex>/<hex>.xz`.
+  A custom API URL must serve the same routes from its own origin. Redirects must stay on those routes, and feed
+  redirects on `/feed/json` and `/json` of the API URL. Torrent, media and other links in the feed are never followed.
+  Files are XZ compressed and are unpacked in process as a single stream with a 16 MiB dictionary and at most 8 MiB of
+  output. A missing release, track or file reports that AnimeTosho no longer has the subtitle.
+- Test searches the feed for `Naruto` and needs one listed release.
+- The feed, release details (single files with tracks on the release, packs with tracks on each file) and XZ ASS
+  and SRT files from `storage.animetosho.net` were checked against the live service with a normal user agent and TLS
+  verification. Tests use invented releases and files.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1330,7 +1368,9 @@ verified archive file named for them. Subf2m results need a page whose IMDb link
 listed release for the movie or only the episode, or a verified archive file named for them. SubtitleCat results
 need the uploaded original, not a machine translation, with a release naming the exact title and year or the
 exact series and only the episode. AnimeKalesi results are never downloaded automatically. AnimeSub.info results need
-subtitle notes naming one video release of the exact series and only the episode, or of the exact title and year. Upgrading preserves
+subtitle notes naming one video release of the exact series and only the episode, or of the exact title and year.
+AnimeTosho results need the release's one matching file to name the exact series and only the episode, or the exact
+title and year. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
