@@ -462,6 +462,14 @@ var providerTypes = []ProviderType{{
 		{Key: "forumEndpoint", Label: "Forum URL", Default: karagargaForumEndpoint},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newKaragarga(cfg, client) },
+}, {
+	ID:          providerTypeSubf2m,
+	Name:        "Subf2m",
+	Description: "Movie and TV subtitles in many languages from subf2m.co, found by title. No account needed.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: subf2mEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubf2m(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

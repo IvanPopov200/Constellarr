@@ -103,7 +103,7 @@ Titulky.com needs the username and password of an account with VIP access, and K
 forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro and SubClub.eu need no account.
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu and Subf2m need no account.
 Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -115,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com and Karagarga share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga and Subf2m share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1069,8 +1069,55 @@ allowed for testing).
   topic and attachment pages are tested only with synthetic pages built from the Bazarr provider's selectors. Before
   relying on it, sign in with real accounts and confirm that **Test** succeeds and that a search lists attachments.
 
+#### Subf2m
+
+Choose `subf2m` for movie and TV subtitles in many languages. It is disabled until added in Connections. The only
+setting is the site URL (default `https://subf2m.co`), and no account is needed. Requests are spaced at least one second
+apart per site and send only Constellarr's normal user agent. HTTP 429 pauses the provider, and results read before it
+are kept.
+
+- Each search sends `GET /subtitles/searchbytitle?query=<title>&l=` with the movie title or the series title. Each
+  `li div.title a` linking `/subtitles/<title path>` on the configured site is a listed title. A movie needs
+  `Title (Year)` with the exact title and year. An episode needs the exact series title and the wanted season, written
+  `Series - First Season (2008)` or `Series - Season 1 (2008)`. Ordinals run to Twentieth. A season's year is its own
+  and is not compared. The site can list the same title more than once, sometimes first as an empty page, so at most
+  three titles are checked in order. Each language stops at its first usable match. If an IMDb ID is available,
+  the search continues past unidentified pages to look for a confirmed match.
+- For each listed title, `GET /subtitles/<title path>/<language>` is read for each wanted language, spelled as the
+  site spells it, including `english`, `farsi_persian`, `arabic`, `albanian`, `bengali`, `brazillian-portuguese` (`pt-BR`),
+  `bulgarian`, `burmese`, `chinese-bg-code` (`zh`), `croatian`, `czech`, `danish`, `dutch`, `estonian`, `finnish`,
+  `french`, `german`, `greek`, `hebrew`, `hungarian`, `icelandic`, `indonesian`, `italian`, `japanese`, `korean`,
+  `kurdish`, `latvian`, `lithuanian`, `macedonian`, `malay`, `malayalam`, `mongolian`, `norwegian`, `polish`,
+  `portuguese`, `romanian`, `russian`, `serbian`, `slovak`, `slovenian`, `spanish`, `swedish`, `thai`, `turkish`,
+  `ukranian`, `urdu` and `vietnamese`. Both `pt` and `pt-PT` select European Portuguese.
+  A missing language page means no subtitles in that language. A missing search endpoint reports an error.
+- The IMDb link in the page's `div.header h2` identifies the movie, or the series for a season page. A page naming
+  another IMDb title, or several, is skipped. Each `li.item` gives one subtitle. Its `a.download.icon-download` must
+  link `/subtitles/<title path>/<language>/<number>` for the same title and language. Language pages can list other
+  languages, so the link decides the language. The `ul.scrolllist li` entries are the releases, and the
+  `div.comment-col p` note is used when none is listed. `SDH` or `hearing impaired` there marks the subtitle HI. A forced or
+  foreign marker identifies forced subtitles.
+- A movie row whose releases all name episodes is left out. An episode row whose releases name only other seasons,
+  episodes or series is left out. One whose releases all name only the wanted episode is exact. Any other episode row
+  is a season pack whose download ID ends in `:pack`, and only a file named for the episode is taken from its archive.
+  An archive with one file that names no episode is refused.
+- Only rows on a page whose IMDb link matches the video's can be downloaded automatically. A movie row with releases
+  naming the exact title and year or an exact episode row must also agree with the video’s release. Otherwise,
+  an unattended search checks at most two movie or season archives. It pins a file
+  named for the title and year, or for the single episode, that agrees with the video's release. Rows on a page
+  without an IMDb link, and searches without the wanted IMDb ID, stay manual.
+- The download ID is `<title path>/<language>/<number>`, so a queued job or a fresh process can rebuild every request.
+  A download reads `GET /subtitles/<title path>/<language>/<number>`, whose `a#downloadButton` must link exactly
+  `/subtitles/<title path>/<language>/<number>/download` on the configured site, then fetches that route. On the
+  default site only, that request may redirect over HTTPS to `isubcdn.com`, the site's file host; no other host,
+  port, plain HTTP redirect or other request may leave the site, and a custom site URL stays on its own origin.
+  ZIP and RAR archives and raw subtitles go through the shared archive and encoding checks. Archives checked in the
+  last 15 minutes are reused without another request. Test searches a well-known title and needs one listed title.
+- The search, language and subtitle pages and the redirect to a ZIP file on `isubcdn.com` were checked against the
+  live site with a normal user agent and TLS verification. Tests use synthetic pages and archives.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
-as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`. Custom endpoints can serve files only
+as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
 plain HTTP links to HTTPS and refuses plain HTTP redirects. Requests for these file links omit account credentials, and errors never include link parameters. Constellarr never downloads from a URL
 supplied by the client.
@@ -1171,7 +1218,8 @@ file named for the title and year with an agreeing release. Sous-Titres.eu resul
 and movie year, or the exact series title and the episode or its season, and an archive named for them
 or a verified file in it. SubSynchro results need the exact title and year and a release named for them. SubClub.eu results need
 the IMDb ID, or the exact title and movie year, or the exact series title and episode, and a listed file or a
-verified archive file named for them. Upgrading preserves
+verified archive file named for them. Subf2m results need a page whose IMDb link matches the video's, and a
+listed release for the movie or only the episode, or a verified archive file named for them. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
