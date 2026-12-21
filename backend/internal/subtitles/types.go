@@ -319,6 +319,8 @@ type Result struct {
 	verifiedOnly bool
 	// member is the archive file a search verified by name; the download saves exactly that file.
 	member string
+	// generated marks a result made from the video's audio on download, which only an explicit choice may start.
+	generated bool
 }
 
 // WantedTitle is one video still missing wanted languages; Wanted holds only those missing variants.

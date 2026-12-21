@@ -177,6 +177,9 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 			outcome.Warnings = append(outcome.Warnings, pausedMessage(provider.Name(), pause))
 			continue
 		}
+		if whisper, ok := provider.(*whisperAI); ok {
+			whisper.streams, whisper.probed, _ = s.currentStreams(ctx, video)
+		}
 		providerCtx, cancel := context.WithTimeout(ctx, timeout)
 		results, err := provider.Search(providerCtx, query)
 		cancel()
@@ -214,6 +217,10 @@ func (s *Service) searchVariants(ctx context.Context, cfg Config, video Video, p
 		}
 		if outcome.Results[i].Rating != outcome.Results[j].Rating {
 			return outcome.Results[i].Rating > outcome.Results[j].Rating
+		}
+		// Keep generated choices in track preference order instead of sorting by stream ID.
+		if outcome.Results[i].generated || outcome.Results[j].generated {
+			return !outcome.Results[i].generated
 		}
 		return outcome.Results[i].FileID < outcome.Results[j].FileID
 	})
@@ -426,7 +433,18 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 	}
 	s.jobProgress(ctx, job.ID, 10, "Downloading")
 	// Bound the whole provider download: one API call plus the linked payload fetch.
-	downloadCtx, cancelDownload := context.WithTimeout(ctx, time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)*3)*time.Second)
+	timeout := time.Duration(clamp(cfg.ProviderTimeoutSeconds, 5, 120, defaultProviderSecs)*3) * time.Second
+	whisper, generated := chosen.(*whisperAI)
+	if generated {
+		if payload.Automatic {
+			return "", fmt.Errorf("%w: Whisper subtitles are generated only from an explicit choice in Find", ErrInvalid)
+		}
+		// Only the job's own library video is sent, and a manual choice never becomes an upgrade candidate.
+		whisper.job = &whisperJob{ffmpeg: cfg.Sync.FFmpegPath, video: sidecarAbsPath(video, video.Path), request: payload.Request,
+			progress: func(percent int, detail string) { s.jobProgress(ctx, job.ID, percent, detail) }}
+		timeout, payload.Request.MatchedBy = time.Duration(whisper.minutes)*time.Minute, ""
+	}
+	downloadCtx, cancelDownload := context.WithTimeout(ctx, timeout)
 	defer cancelDownload()
 	if napi, ok := chosen.(*napiProjekt); ok {
 		// Keep the blocklist key stable if a new probe changes the frame rate.
@@ -452,7 +470,11 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 		s.noteDownloadFailure(ctx, cfg, video, payload.Request, chosen, err)
 		return "", err
 	}
-	timing := s.autoSync(ctx, cfg, job.ID, video, payload.Request, &downloaded, result)
+	// Generated cues are already timed to the audio they came from.
+	timing := ""
+	if !generated {
+		timing = s.autoSync(ctx, cfg, job.ID, video, payload.Request, &downloaded, result)
+	}
 	target := PublishTarget{
 		RootPath: video.rootPath, VideoPath: video.Path,
 		Language: payload.Request.Language, Forced: payload.Request.Forced, HI: payload.Request.HI,
@@ -1514,8 +1536,10 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 	if err != nil {
 		return TryAnotherResult{}, err
 	}
+	// Exclude Whisper before deciding whether it is safe to recycle the current subtitle.
+	cfg.Providers = slices.DeleteFunc(cfg.Providers, func(p Provider) bool { return p.Type == providerTypeWhisper })
 	if len(s.configuredProviders(cfg, kind, manualSearch)) == 0 {
-		return TryAnotherResult{}, fmt.Errorf("%w: connect a subtitle provider first", ErrNotConfigured)
+		return TryAnotherResult{}, fmt.Errorf("%w: connect a provider that supports Try another first", ErrNotConfigured)
 	}
 	// Hold the search slot so a scheduled search cannot queue the same variant between the removal and this search.
 	s.searchMu.Lock()

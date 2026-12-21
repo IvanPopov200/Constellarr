@@ -540,6 +540,19 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "Server URL", Required: true}, {Key: "apiKey", Label: "API key", Secret: true}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubsDump(cfg, client) },
+}, {
+	ID:          providerTypeWhisper,
+	Name:        "Whisper",
+	manualOnly:  true,
+	Description: "Generate subtitles in Find using your own Whisper ASR webservice. Download sends the selected audio track to your server for transcription or translation into English. This can take hours. Test sends no audio. Enter an API key if your server requires one.",
+	Movies:      true,
+	TV:          true,
+	Fields: []ProviderField{
+		{Key: "endpoint", Label: "Server URL", Required: true},
+		{Key: "apiKey", Label: "API key", Secret: true},
+		{Key: "timeoutMinutes", Label: "Transcription timeout (minutes)", Default: strconv.Itoa(whisperTimeoutMinutes), allowSecretReuse: true},
+	},
+	open: func(cfg Provider, client *http.Client) (provider, error) { return newWhisper(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
