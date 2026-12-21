@@ -104,6 +104,7 @@ forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
 Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho and TsukiHime need no account.
+Subsarr needs no account, only the address of your own Subsarr server.
 Subvault, BetaSeries, Subtitulamos.tv, TVsubtitles.net and AnimeKalesi cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
@@ -115,7 +116,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho, Jimaku and TsukiHime share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat, AnimeKalesi, AnimeSub.info, AnimeTosho, Jimaku, TsukiHime and Subsarr share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1359,6 +1360,42 @@ agent. A search makes at most three requests.
 - Live checks covered the [API description](https://jimaku.cc/api/openapi.json), the anonymous HTTP 401 with
   rate limit headers, and two public SRT downloads. Authenticated search and file listing were tested with
   invented entries and files.
+
+#### Subsarr
+
+Choose `subsarr` for movie and TV subtitles from a Subsarr server you already run, a self-hosted archive of Subscene
+subtitles. It is optional and disabled until added in Connections. Its only setting is the required server URL, the
+base address that serves `/api/v1`, with no default and no public fallback. A path such as
+`https://proxy.example/subsarr` behind a reverse proxy is kept. Saving rejects a URL that is not http(s), carries
+credentials, a query or a fragment, or already ends with `/api/v1`. A row without a URL can be saved as a draft but is
+not configured: it is never searched, tested or downloaded from and sends no requests. Subsarr has no account, so no
+credentials are sent. Requests to one server are paced at least half a second apart, use Constellarr's normal user
+agent and refuse redirects to another origin.
+
+- Test reads `GET /api/v1/info` and needs its `name` to be `subsarr`.
+- Search reads `GET /api/v1/languages` once to find the exact spelling used by the archive. For example, the
+  server treats `english` and `English` as different filters. Regions other than Brazilian Portuguese search
+  the base language.
+- Each available language gets up to two requests to `GET /api/v1/subtitles/search`, each limited to 100 results.
+  Movies use `imdb_id` alone because the importer leaves the year field at zero. Constellarr checks years in
+  titles and releases locally. Episodes use the series' IMDb ID with `season` and `episode`.
+  When there is no IMDb ID or no usable match, the provider searches by title with the same episode filters.
+- The server's episode filter is a text match such as `S01E02` in the releases or file name, so every result is
+  checked again. `releases` may be a list, a string or null, and the file name stem counts as a release. Results with
+  another IMDb ID, an ID that is not a UUID, another language, a Subscene title naming another season or year, a
+  movie release naming an episode or another year, or an episode release naming another season or episode are
+  skipped, as are unsupported formats such as SUB and empty ZIP listings. Title matching recognizes years and
+  seasons in both original and imported names, such as `Show - First Season`, `Show First Season` and `Show Season 13`.
+  `hi` and an SDH tag mark hearing-impaired subtitles, and a forced or foreign tag marks forced ones.
+- Automatic downloads require a matching IMDb ID or an exact title with no competing IMDb IDs. A movie without
+  a matching ID also needs a matching year in the title or a release. An episode must be identified individually.
+  Constellarr scores the best matching release against the video and checks the file name for conflicting details.
+  Conflicting cuts, season packs and multi-episode releases remain manual in Find and Try another.
+- Downloads use `GET /api/v1/subtitles/<id>/download` below the configured URL with the listed UUID. The search's
+  `download_url` is never used. A missing subtitle reports that Subsarr no longer has it, a web page or JSON document
+  instead of a file is refused, and errors give only the HTTP status, never response bodies.
+- Movie and episode searches and downloads were verified against a local Subsarr server with invented
+  V1 and V2 archives. The automated tests use sanitized fixtures.
 
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only

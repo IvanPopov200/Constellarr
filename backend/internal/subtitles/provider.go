@@ -524,6 +524,14 @@ var providerTypes = []ProviderType{{
 	TV:          true,
 	Fields:      []ProviderField{{Key: "endpoint", Label: "API URL", Default: tsukiHimeEndpoint}},
 	open:        func(cfg Provider, client *http.Client) (provider, error) { return newTsukiHime(cfg, client) },
+}, {
+	ID:          providerTypeSubsarr,
+	Name:        "Subsarr",
+	Description: "Movie and TV subtitles from your own Subsarr server, a self-hosted Subscene archive. Automatic downloads need a matching release and an IMDb ID or unambiguous title. Movies matched by title also need the year. Episodes must match individually.",
+	Movies:      true,
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Server URL", Required: true}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newSubsarr(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {
