@@ -481,6 +481,14 @@ var providerTypes = []ProviderType{{
 		{Key: "machineTranslations", Label: "Machine translations (include or exclude)", Default: "exclude"},
 	},
 	open: func(cfg Provider, client *http.Client) (provider, error) { return newSubtitleCat(cfg, client) },
+}, {
+	ID:          providerTypeAnimeKalesi,
+	Name:        "AnimeKalesi",
+	manualOnly:  true,
+	Description: "Turkish anime episode subtitles, found by series title. No account needed. The site lists no release names, so it is available in Find and Try another only.",
+	TV:          true,
+	Fields:      []ProviderField{{Key: "endpoint", Label: "Site URL", Default: animeKalesiEndpoint}},
+	open:        func(cfg Provider, client *http.Client) (provider, error) { return newAnimeKalesi(cfg, client) },
 }}
 
 func providerType(id string) (ProviderType, bool) {

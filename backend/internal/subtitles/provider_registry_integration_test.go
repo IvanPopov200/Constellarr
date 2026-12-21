@@ -1437,3 +1437,51 @@ func TestSubtitleCatDownloadsAnOriginalMovieOrEpisodeUploadUnattended(t *testing
 		})
 	}
 }
+
+func TestAnimeKalesiSearchesAndDownloadsAnEpisodeOnlyWhenAPersonAsks(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(animeKalesiFixtures(t, &requests))
+	defer server.Close()
+	fixture := newServiceFixture(t, nil)
+	fastLimiters(t)
+	ctx := context.Background()
+	video := addVideo(t, fixture, Video{Kind: KindEpisode, ID: "episode-1", Title: "First", Year: 2002, SeriesID: "series-1",
+		SeriesTitle: "Show Name", Season: 2, Episode: 1, RootID: "tv", Path: "TV/Show Name/Season 02/Show.Name.S02E01.1080p.WEB.H264-GRP.mkv", Size: 17})
+	fixture.catalog.videos = append(fixture.catalog.videos, video)
+	if _, err := fixture.service.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setProviders(t, fixture.service, Provider{ID: "animekalesi", Name: "AnimeKalesi", Type: providerTypeAnimeKalesi, Enabled: true, Settings: map[string]string{"endpoint": server.URL}})
+	cfg, err := fixture.service.store.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AutoDownload, cfg.AutoSearch = true, true
+	// The site lists no release, so unattended searches never reach it.
+	if fixture.service.autoSearchReady(ctx, cfg) {
+		t.Fatal("a manual provider cannot start automatic searches")
+	}
+	for _, mode := range []searchMode{verifiedSearch, automaticSearch} {
+		if outcome := fixture.service.searchVariants(ctx, cfg, video, []LanguagePreference{{Code: "tr"}}, mode); len(outcome.Results) != 0 || len(requests) != 0 {
+			t.Fatalf("unattended search = %+v, requests %v", outcome, requests)
+		}
+	}
+	outcome, err := fixture.service.Search(ctx, KindEpisode, "episode-1", []LanguagePreference{{Code: "tr", HearingImpaired: HearingAny}})
+	if err != nil || len(outcome.Warnings) != 0 || len(outcome.Results) != 1 || outcome.Results[0].FileID != "2068/show-name-27-bolum" || outcome.Results[0].MatchedBy != matchTitle {
+		t.Fatalf("search = %+v, %v, requests %v", outcome, err, requests)
+	}
+	job, err := fixture.service.Download(ctx, KindEpisode, "episode-1", DownloadRequest{ProviderID: "animekalesi", FileID: "2068/show-name-27-bolum", Language: "tr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The job runs like one queued before a restart: a fresh client rebuilds the episode page session from the ID.
+	requests = nil
+	fixture.service.execute(ctx, job)
+	if stored, err := fixture.service.Job(ctx, job.ID); err != nil || stored.Status != "done" {
+		t.Fatalf("job = %+v, %v", stored, err)
+	}
+	data, err := os.ReadFile(filepath.Join(fixture.root, "TV/Show Name/Season 02/Show.Name.S02E01.1080p.WEB.H264-GRP.tr.srt"))
+	if err != nil || strings.TrimPrefix(string(data), "\ufeff") != turkishSRT || !slices.Equal(requests, []string{"/indir_bolum-2068-show-name-27-bolum.html", "/sa-2068-indir"}) {
+		t.Fatalf("installed = %q, %v, %v", data, err, requests)
+	}
+}

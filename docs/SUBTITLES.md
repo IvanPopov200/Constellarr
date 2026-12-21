@@ -103,8 +103,8 @@ Titulky.com needs the username and password of an account with VIP access, and K
 forum accounts.
 Subs.sab.bz, Subsunacs, Subvault, Subtis, Wizdom, NapiProjekt, SuperSubtitles,
 Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix,
-Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m and SubtitleCat need no account.
-Subvault, BetaSeries, Subtitulamos.tv and TVsubtitles.net cover TV only, and Subtis, Nekur, subtitri.id.lv,
+Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Subf2m, SubtitleCat and AnimeKalesi need no account.
+Subvault, BetaSeries, Subtitulamos.tv, TVsubtitles.net and AnimeKalesi cover TV only, and Subtis, Nekur, subtitri.id.lv,
 SubSynchro and Karagarga cover movies only. The others cover movies and TV. OpenSubtitles.com REST (`type: "opensubtitles"`) has an API
 key (required), username/password, and an endpoint. Rows saved before the registry kept
 `endpoint`, `username`, `password`, and `apiKey` at the top level; they load into `settings`
@@ -115,7 +115,7 @@ rejected, and quota (HTTP 406), rate limit (HTTP 429), and authentication failur
 typed errors with credential-free messages. Tokens are cached in memory and refreshed once
 after a 401.
 
-SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m and SubtitleCat share one request path.
+SubDL, Subsource, Subs.ro, SubX, BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom, NapiProjekt, SuperSubtitles, Subtitulamos.tv, TVsubtitles.net, Titrari.ro, Subtitrari-noi.ro, GreekSubs, GreekSubtitles, Vladoon Mooo, Bayflix, Nekur, subtitri.id.lv, Sous-Titres.eu, SubSynchro, SubClub.eu, Pipocas.tv, LegendasDivx, Titulky.com, Karagarga, Subf2m, SubtitleCat and AnimeKalesi share one request path.
 API keys go in headers. Titlovi takes the account credentials and session token in query parameters,
 and HDBits takes its passkey in JSON bodies and in the `getdox.php` query.
 Transport errors drop the request URL, so they cannot quote query secrets.
@@ -1155,6 +1155,39 @@ at most six requests. HTTP 429 pauses the provider, and results read before it a
 - The search and release pages and both original and translated files (HTTP 200, `application/octet-stream`, timed
   SubRip) were checked against the live site with a normal user agent and TLS verification. Tests use synthetic pages.
 
+#### AnimeKalesi
+
+Choose `animekalesi` for Turkish anime episode subtitles. It is disabled until added in Connections, and no account
+is needed. The only setting is the site URL. Use the default `https://animekalesi.com` because the `www` host
+redirects to a different origin. Requests are spaced at least one second apart per site and use Constellarr's
+normal user agent. A search reads at most three pages covering the series list, season and episode.
+
+- **Find** and **Try another** can search AnimeKalesi. The site lists no release, group or frame rate for an
+  episode, so results are shown as `<series> <number>. Bölüm (S01E02)` with a title match. Bulk and scheduled
+  searches, upgrades and automatic replacement of machine translations skip it, even with `autoDownload` enabled.
+- Search reads `GET /tum-anime-serileri.html` and needs exactly one `ul.namelist li a` named like the series,
+  linking `/anime_tanitim-<number>-<slug>.html` on the configured site. It then reads
+  `/bolumler-<number>-<slug>.html`, with `?sezon=<season>` after season 1. The `h1` must read
+  `<series> <season>. Sezon Bölümleri`, and only links in `div#elList ul#sezon<season>` count. A single list
+  without a season ID headed `<series> Bölümleri` is eligible only for season 1. Each episode link must use
+  the series slug in `/indir_bolum-<episode ID>-<slug>-<number>-bolum.html` and read `<series> <number>. Bölüm`.
+- The site numbers episodes across seasons (season 2 can start at episode 27), so the wanted episode is the season's
+  nth episode in numerical order. Season 1 must start at 1. A gap, repeated number, unreadable episode row or
+  list shorter than the requested episode gives no result. Season splits that differ from the library's can
+  still name another episode, so check the displayed episode number before downloading.
+- The episode page's Turkish button, `div#main article div.card.epcard a.btn.green[data-alt-penceresi]`, must link
+  `/sa-<episode ID>-indir` for the same episode. Video (`/s-…`) and other links are never followed.
+- The download ID is `<episode ID>/<slug>-<number>-bolum`, so a queued job or a fresh process can rebuild every
+  request. A download opens the episode page in a new in-memory cookie session, confirms the button and fetches the
+  file with the page as `Referer`. Without that session the site redirects; the redirect is not followed and the
+  download fails with an explanation. Page redirects must stay on the configured origin and land on a series list,
+  season list or episode page. A missing page or button reports that AnimeKalesi no longer has the subtitle, and a
+  web page instead of the file is refused. Files go through the shared encoding and subtitle checks.
+- Test reads the series list and needs one series.
+- The series list, season lists, episode page and the gzip-encoded UTF-8 SubRip file (HTTP 200,
+  `application/octet-stream`) were checked against the live site with a normal user agent and TLS verification.
+  Tests use synthetic pages.
+
 The official APIs can link to files on the provider’s own domain, including hosts such
 as `www.betaseries.com`, `file0.assrt.net` and `titlovi.com`, and the default Subf2m site redirects its file downloads to `isubcdn.com`. Custom endpoints can serve files only
 from their own origin. This also applies to redirects. For HTTPS endpoints, Constellarr upgrades
@@ -1260,7 +1293,7 @@ the IMDb ID, or the exact title and movie year, or the exact series title and ep
 verified archive file named for them. Subf2m results need a page whose IMDb link matches the video's, and a
 listed release for the movie or only the episode, or a verified archive file named for them. SubtitleCat results
 need the uploaded original, not a machine translation, with a release naming the exact title and year or the
-exact series and only the episode. Upgrading preserves
+exact series and only the episode. AnimeKalesi results are never downloaded automatically. Upgrading preserves
 stored cutoffs except for the old default of 55, which
 becomes 60, and values above 100, which become 100. A provider download stores its `score` and `matchedBy` with the sidecar,
 where they survive rescans and renames. Automatic timing keeps them. Another save to the
