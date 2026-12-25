@@ -1759,7 +1759,7 @@ func (s *Service) Search(ctx context.Context, seriesID string, target Target) ([
 		item.Overridable = !item.Decision.Allowed && coversTarget && !active
 		results = append(results, item)
 	}
-	tvSortReleases(results)
+	tvSortReleases(results, target.Episode == 0)
 	return results, nil
 }
 
@@ -1796,6 +1796,9 @@ func (s *Service) Grab(ctx context.Context, seriesID string, input GrabInput) (d
 		byID := make(map[string]Episode, len(annotated))
 		for _, episode := range annotated {
 			byID[episode.ID] = episode
+		}
+		if input.Found == nil && !input.Automatic {
+			input.Found = s.Downloads.Found(releaseID)
 		}
 		var releases []indexer.Release
 		if input.Found != nil {

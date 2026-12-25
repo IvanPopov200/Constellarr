@@ -239,11 +239,14 @@ func tvFindRelease(releases []indexer.Release, releaseID string) (indexer.Releas
 	return indexer.Release{}, false
 }
 
-func tvSortReleases(releases []Release) {
+func tvSortReleases(releases []Release, packsFirst bool) {
 	sort.SliceStable(releases, func(i, j int) bool {
 		a, b := releases[i].Decision, releases[j].Decision
 		if (a.Rank < 0) != (b.Rank < 0) {
 			return b.Rank < 0
+		}
+		if packsFirst && releases[i].Pack != releases[j].Pack {
+			return releases[i].Pack
 		}
 		if a.Rank != b.Rank {
 			return a.Rank < b.Rank

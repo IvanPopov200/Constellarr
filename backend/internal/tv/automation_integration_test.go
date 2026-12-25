@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,8 @@ type tvFakeIndexer struct {
 	tvOnce bool
 	// getDelay slows every NZB download, as a busy indexer does.
 	getDelay time.Duration
+	// failOffset is the search page the indexer cannot serve.
+	failOffset string
 }
 
 func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeIndexer {
@@ -63,7 +66,14 @@ func newTVFakeIndexer(t *testing.T, tvFeed, rssFeed []tvReleaseFixture) *tvFakeI
 				fake.tvFeed = nil
 			}
 			fake.mu.Unlock()
-			writeTVFeed(w, items)
+			offset := r.URL.Query().Get("offset")
+			if fake.failOffset != "" && offset == fake.failOffset {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			start, _ := strconv.Atoi(offset)
+			start = min(start, len(items))
+			writeTVFeed(w, items[start:min(start+100, len(items))])
 		case "search":
 			if r.URL.Query().Get("cat") != "5000" {
 				writeTVFeed(w, nil)
@@ -711,5 +721,60 @@ func TestTVGrabLinksItsDownloadWhenTheClientLeavesRightAfterQueueing(t *testing.
 	}
 	if acquisition := env.acquisition(t, series.ID, job.ID); acquisition.Status != "queued" {
 		t.Fatalf("acquisition = %+v; want the download linked to the series", acquisition)
+	}
+}
+
+func TestTVSeasonSearchFindsPacksBehindNewerEpisodes(t *testing.T) {
+	ctx := context.Background()
+	feed := []tvReleaseFixture{}
+	for copy := range 60 {
+		for number := 1; number <= 2; number++ {
+			feed = append(feed, tvReleaseFixture{title: fmt.Sprintf("Big Buck Series 2012 S01E%02d 1080p BluRay-G%02d", number, copy), guid: fmt.Sprintf("s01e%02d-%d", number, copy), size: 2 << 30, season: 1, episode: number, imdb: "tt1111111"})
+		}
+	}
+	feed = append(feed, tvReleaseFixture{title: "Big Buck Series 2012 S01 1080p WEB-DL-GRP", guid: "pack-s01", size: 6 << 30, season: 1, imdb: "tt1111111"})
+	indexer := newTVFakeIndexer(t, feed, nil)
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	env.addEpisode(t, series.ID, 1, 1)
+	env.addEpisode(t, series.ID, 1, 2)
+
+	releases, err := env.service.Search(ctx, series.ID, tv.Target{Season: 1})
+	if err != nil || len(releases) != len(feed) || releases[0].ID != "pack-s01" || !releases[0].Pack || !releases[0].Decision.Allowed {
+		t.Fatalf("season search = %d releases, err %v; want all %d with the season pack first", len(releases), err, len(feed))
+	}
+	searches := len(indexer.queries())
+	if searches != 2 {
+		t.Fatalf("season search sent %d requests, want one per page", searches)
+	}
+	if job, err := env.service.Grab(ctx, series.ID, tv.GrabInput{Target: tv.Target{Season: 1}, ReleaseID: "pack-s01"}); err != nil || job.ReleaseID != "pack-s01" {
+		t.Fatalf("Grab = %+v, %v; want the pack", job, err)
+	}
+	if again := len(indexer.queries()) - searches; again != 0 {
+		t.Fatalf("grabbing a release just found searched the indexer %d more times", again)
+	}
+	releases, err = env.service.Search(ctx, series.ID, tv.Target{Season: 1, Episode: 1})
+	if err != nil || len(releases) == 0 || releases[0].Pack {
+		t.Fatalf("episode search = %+v, err %v; want the better quality ahead of the season pack", releases, err)
+	}
+}
+
+func TestTVSearchKeepsReleasesFoundBeforeALaterPageFails(t *testing.T) {
+	feed := []tvReleaseFixture{}
+	for copy := range 150 {
+		feed = append(feed, tvReleaseFixture{title: fmt.Sprintf("Big Buck Series 2012 S01E01 1080p WEB-DL-G%03d", copy), guid: fmt.Sprintf("s01e01-%d", copy), size: 2 << 30, season: 1, episode: 1, imdb: "tt1111111"})
+	}
+	indexer := newTVFakeIndexer(t, feed, nil)
+	indexer.failOffset = "100"
+	env := newTVEnv(t, library.ModeLink, indexer.url())
+	series := env.addSeries(t, "Big Buck Series", 2012, "tt1111111")
+	env.addEpisode(t, series.ID, 1, 1)
+	ctx, failures := downloads.TrackIndexerFailures(context.Background())
+	releases, err := env.service.Search(ctx, series.ID, tv.Target{Season: 1})
+	if err != nil || len(releases) != 100 {
+		t.Fatalf("search = %d releases, err %v; want the first page", len(releases), err)
+	}
+	if reported := failures(); len(reported) != 1 || !strings.Contains(reported[0].Reason, "503") {
+		t.Fatalf("failures = %+v, want the failed page reported", reported)
 	}
 }

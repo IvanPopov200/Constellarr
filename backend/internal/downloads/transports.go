@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
@@ -66,9 +68,42 @@ func (m *Manager) searchMedia(ctx context.Context, query string, usenet func() (
 	source := m.torrentSource()
 	if source == nil {
 		items, err := usenet()
-		return labelProtocol(items, "usenet"), err
+		return m.remember(labelProtocol(items, "usenet")), err
 	}
-	return m.withTorrents(ctx, usenet, func() ([]indexer.Release, error) { return source.Search(ctx, query) })
+	items, err := m.withTorrents(ctx, usenet, func() ([]indexer.Release, error) { return source.Search(ctx, query) })
+	return m.remember(items), err
+}
+
+// foundFor stays shorter than the torrent service keeps its results, so a found torrent can still be added.
+const foundFor = 10 * time.Minute
+
+type foundRelease struct {
+	release indexer.Release
+	at      time.Time
+}
+
+func (m *Manager) remember(items []indexer.Release) []indexer.Release {
+	m.foundMu.Lock()
+	defer m.foundMu.Unlock()
+	if m.found == nil {
+		m.found = map[string]foundRelease{}
+	}
+	now := time.Now()
+	maps.DeleteFunc(m.found, func(_ string, item foundRelease) bool { return now.Sub(item.at) > foundFor })
+	for _, item := range items {
+		m.found[item.ID] = foundRelease{item, now}
+	}
+	return items
+}
+
+// Found returns a release from a recent movie or TV search, or nil, so grabbing it by hand does not page through every indexer again.
+func (m *Manager) Found(id string) *indexer.Release {
+	m.foundMu.Lock()
+	defer m.foundMu.Unlock()
+	if item, ok := m.found[id]; ok && time.Since(item.at) <= foundFor {
+		return &item.release
+	}
+	return nil
 }
 
 func (m *Manager) withTorrents(ctx context.Context, usenet, torrents func() ([]indexer.Release, error)) ([]indexer.Release, error) {

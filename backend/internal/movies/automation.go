@@ -296,7 +296,7 @@ func (s *Service) sync(ctx context.Context, force bool, only string) (SyncResult
 					if blocked {
 						continue
 					}
-					if _, err := s.Grab(ctx, movie.ID, release.ID, false); err == nil {
+					if _, err := s.grab(ctx, movie.ID, release.ID, false, true, nil); err == nil {
 						result.Queued++
 						queued = true
 						break

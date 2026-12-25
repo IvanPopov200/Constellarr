@@ -139,7 +139,7 @@ func validateEpisode(episode *Episode) error {
 func parseEpisodeNumbers(tokens, tail string) ([]int, bool) {
 	var numbers []int
 	for _, token := range episodeToken.FindAllStringSubmatch(tokens, -1) {
-		number, err := strconv.Atoi(token[2][1:])
+		number, err := strconv.Atoi(token[2])
 		if err != nil || number < 1 || number > maxEpisodeNumber {
 			return nil, false
 		}
@@ -216,8 +216,8 @@ func renderEpisodeCode(season int, numbers []int) string {
 }
 
 var (
-	episodeMarker = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s(\d{1,2})((?:[ ._-]*-?[ ._-]*e\d{1,4})+)((?:[ ._-]*-[ ._-]*\d{2,3})*)(?:[^a-z0-9]|$)`)
-	episodeToken  = regexp.MustCompile(`(?i)((?:[ ._-]*-[ ._-]*)|[ ._-]*)(e\d{1,4})`)
+	episodeMarker = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s(\d{1,2})((?:[ ._-]*-?[ ._-]*e(?:p(?:isode)?[ ._-]?)?\d{1,4})+)((?:[ ._-]*-[ ._-]*\d{2,3})*)(?:[^a-z0-9]|$)`)
+	episodeToken  = regexp.MustCompile(`(?i)((?:[ ._-]*-[ ._-]*)|[ ._-]*)e(?:p(?:isode)?[ ._-]?)?(\d{1,4})`)
 	episodeRange  = regexp.MustCompile(`[ ._-]*-[ ._-]*(\d{2,3})`)
 	altEpisode    = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?:[^a-z0-9]|$)`)
 	dailyMarker   = regexp.MustCompile(`(?:^|[^a-z0-9])((?:19|20)\d{2})[ ._-](\d{1,2})[ ._-](\d{1,2})(?:[^a-z0-9]|$)`)

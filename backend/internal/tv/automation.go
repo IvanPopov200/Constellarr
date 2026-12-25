@@ -161,6 +161,8 @@ func (s *Service) AutoSearch(ctx context.Context, seriesID string, target Target
 	if err != nil {
 		return movies.AutoSearchResult{}, err
 	}
+	// Picking by itself, quality outranks the season packs a person is shown first.
+	tvSortReleases(releases, false)
 	result := movies.AutoSearchResult{Jobs: []downloads.Job{}, Considered: len(releases)}
 	var conflict, stopped error
 	for _, release := range releases {
@@ -445,7 +447,7 @@ func (s *Service) acquireFromRSS(ctx context.Context, feed []indexer.Release, wo
 			}
 			candidates = append(candidates, item)
 		}
-		tvSortReleases(candidates)
+		tvSortReleases(candidates, false)
 		var grabErr error
 		grabbed := false
 		for _, item := range candidates {

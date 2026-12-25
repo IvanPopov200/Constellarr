@@ -943,7 +943,7 @@ func sortReleases(releases []Release) {
 }
 
 func (s *Service) Grab(ctx context.Context, id, releaseID string, override bool) (downloads.Job, error) {
-	return s.grab(ctx, id, releaseID, override, true, nil)
+	return s.grab(ctx, id, releaseID, override, true, s.Downloads.Found(strings.TrimSpace(releaseID)))
 }
 
 // grab checks the release against a fresh search unless known came from one just made; feedFallback also accepts it from the RSS feed, for grabs that came from there.

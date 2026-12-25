@@ -247,6 +247,9 @@ type Manager struct {
 	healthMu sync.Mutex
 	health   map[string]*health
 
+	foundMu sync.Mutex
+	found   map[string]foundRelease
+
 	controlsMu sync.Mutex
 	controls   map[string]*jobControl
 
