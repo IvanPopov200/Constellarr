@@ -162,6 +162,7 @@ func runServer(shutdown context.Context, addr, databasePath string, logStore *ap
 	if err != nil {
 		return false, err
 	}
+	musicLibrary.Shared = movieLibrary.Store
 	automation.add(musicLibrary.Close)
 	transfers, err := torrents.New(workersCtx, pool, torrents.Options{Directory: settings.Directory, Policy: manager.Policy(), OnImportReady: manager.NotifyFinished})
 	if err != nil {
@@ -292,7 +293,7 @@ func runServer(shutdown context.Context, addr, databasePath string, logStore *ap
 		operations.Job{Name: "jellyfin-users", Title: "Jellyfin user sync", Interval: auth.JellyfinSyncInterval,
 			Detail: "Mirrors Jellyfin accounts into Constellarr users while Jellyfin is connected.", Run: access.SyncJellyfin},
 		operations.Job{Name: "jellyfin-items", Title: "Jellyfin item index", Interval: movies.JellyfinIndexInterval,
-			Detail: "Matches Jellyfin movies, series and episodes to the library for playback and Open in Jellyfin.", Run: movieLibrary.Store.RefreshJellyfinIndex},
+			Detail: "Matches Jellyfin movies, series, episodes and music albums to the library for playback and Open in Jellyfin.", Run: movieLibrary.Store.RefreshJellyfinIndex},
 		operations.Job{Name: "import-plans", Title: "Import plan cleanup", Interval: migration.PurgeInterval,
 			Detail: "Removes expired import plans and the credentials they held.",
 			Run:    func(ctx context.Context) error { migrator.Purge(ctx); return nil }},

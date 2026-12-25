@@ -13,6 +13,8 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/apierr"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 	"github.com/IvanPopov200/Constellarr/backend/internal/thumbnail"
 )
 
@@ -75,6 +77,15 @@ func (s *Service) Register(mux *http.ServeMux) {
 		respond(w, http.StatusOK, entries, err)
 	})
 
+	mux.HandleFunc("GET /api/v1/music/artists/{id}/playback", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedID(w, r)
+		if !ok {
+			return
+		}
+		played, err := s.PlaybackArtist(r.Context(), id)
+		respond(w, http.StatusOK, played, err)
+	})
+
 	mux.HandleFunc("GET /api/v1/music/albums", func(w http.ResponseWriter, r *http.Request) {
 		albums, err := s.Albums(r.Context())
 		respond(w, http.StatusOK, albums, err)
@@ -135,6 +146,14 @@ func (s *Service) Register(mux *http.ServeMux) {
 		entries, err := s.History(r.Context(), id)
 		respond(w, http.StatusOK, entries, err)
 	})
+	mux.HandleFunc("GET /api/v1/music/albums/{id}/playback", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedID(w, r)
+		if !ok {
+			return
+		}
+		played, err := s.PlaybackAlbum(r.Context(), id)
+		respond(w, http.StatusOK, played, err)
+	})
 	mux.HandleFunc("GET /api/v1/music/albums/{id}/cover", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedID(w, r)
 		if !ok {
@@ -157,6 +176,10 @@ func (s *Service) Register(mux *http.ServeMux) {
 		}
 	})
 
+	mux.HandleFunc("GET /api/v1/music/playback", func(w http.ResponseWriter, r *http.Request) {
+		held, err := s.PlaybackLibrary(r.Context())
+		respond(w, http.StatusOK, held, err)
+	})
 	mux.HandleFunc("GET /api/v1/music/history", func(w http.ResponseWriter, r *http.Request) {
 		entries, err := s.History(r.Context(), "")
 		respond(w, http.StatusOK, entries, err)
@@ -290,11 +313,15 @@ func respond(w http.ResponseWriter, status int, body any, err error) {
 		writeJSON(w, status, body)
 		return
 	}
+	if errors.Is(err, jellyfin.ErrCleartext) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": jellyfin.ErrCleartext.Error(), "code": jellyfin.CleartextCode})
+		return
+	}
 	code := http.StatusBadGateway
 	switch {
 	case errors.Is(err, ErrNotFound):
 		code = http.StatusNotFound
-	case errors.Is(err, ErrConflict), errors.Is(err, errAlbumBusy), errors.Is(err, downloads.ErrConflict):
+	case errors.Is(err, ErrConflict), errors.Is(err, errAlbumBusy), errors.Is(err, downloads.ErrConflict), errors.Is(err, movies.ErrConflict):
 		code = http.StatusConflict
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrUnsafe), errors.Is(err, ErrTemplate), errors.Is(err, downloads.ErrInvalid):
 		code = http.StatusBadRequest
@@ -303,7 +330,7 @@ func respond(w http.ResponseWriter, status int, body any, err error) {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		code = http.StatusGatewayTimeout
 	}
-	message := apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured, ErrUnsafe, downloads.ErrInvalid, downloads.ErrConflict)
+	message := apierr.Message(err, ErrNotFound, ErrInvalid, ErrConflict, ErrNotConfigured, ErrUnsafe, downloads.ErrInvalid, downloads.ErrConflict, movies.ErrConflict)
 	writeJSON(w, code, map[string]string{"error": truncate(message, maxTextRunes)})
 }
 

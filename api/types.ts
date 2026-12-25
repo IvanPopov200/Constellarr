@@ -1604,6 +1604,14 @@ export type MusicAlbumMonitorInput = {
     profileId?: string;
 };
 
+// From music/playback.go
+// AlbumPlayback names the Jellyfin items that play an album and its tracks.
+export type MusicAlbumPlayback = {
+    albumId: string;
+    itemId: string;
+    tracks: MusicTrackPlayback[] | null;
+};
+
 // From music/types.go
 export type MusicAlbumResult = {
     musicBrainzId: string;
@@ -1636,6 +1644,11 @@ export type MusicArtist = {
     updatedAt: string;
     lastSearchAt: string | null;
     lastRefreshAt: string | null;
+};
+
+// From music/playback.go
+export type MusicArtistPlayback = {
+    albums: MusicAlbumPlayback[] | null;
 };
 
 // From music/types.go
@@ -1754,6 +1767,14 @@ export type MusicFile = {
     missing?: boolean;
 };
 
+// From music/playback.go
+// HeldAlbum pairs a library album with one Jellyfin album item that holds its files.
+export type MusicHeldAlbum = {
+    albumId: string;
+    artistId: string;
+    itemId: string;
+};
+
 // From music/types.go
 export type MusicHistory = {
     id: number;
@@ -1771,6 +1792,11 @@ export type MusicImportInput = {
     rootId?: string;
     path: string;
     albumId?: string;
+};
+
+// From music/playback.go
+export type MusicLibraryPlayback = {
+    albums: MusicHeldAlbum[] | null;
 };
 
 // From music/types.go
@@ -1865,6 +1891,16 @@ export type MusicTrackFile = {
     score: number;
     importedAt: string;
     missing?: boolean;
+};
+
+// From music/playback.go
+export type MusicTrackPlayback = {
+    // TrackID is absent when the file belongs to no tracklist entry.
+    trackId?: string;
+    path: string;
+    disc: number;
+    number: number;
+    itemId: string;
 };
 
 // From operations/about.go

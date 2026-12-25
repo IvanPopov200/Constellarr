@@ -52,7 +52,7 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if query.Get("IncludeItemTypes") != "Movie,Series,Episode" || query.Get("Fields") != "ProviderIds" {
+		if query.Get("IncludeItemTypes") != "Movie,Series,Episode,MusicAlbum" || query.Get("Fields") != "Path,ProviderIds" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

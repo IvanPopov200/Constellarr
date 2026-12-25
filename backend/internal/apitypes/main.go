@@ -34,7 +34,7 @@ var responses = map[string][]string{
 	"indexer":        {"Release"},
 	"migration":      {"ActiveView", "ApplyInput", "ApplyResult", "FinishResult", "PathCheck", "PlanView", "StatusView", "connectionTest"},
 	"movies":         {"AutoSearchResult", "Candidate", "Config", "ConnectionTests", "History", "JellyfinRows", "Movie", "Release", "RenameResult", "SyncResult", "Watchlist"},
-	"music":          {"Album", "Artist", "AutomaticResult", "CalendarEntry", "Candidate", "Config", "ConnectionTests", "DiscoverResult", "History", "Release", "RenameResult", "SyncResult"},
+	"music":          {"Album", "AlbumPlayback", "Artist", "ArtistPlayback", "AutomaticResult", "CalendarEntry", "Candidate", "Config", "ConnectionTests", "DiscoverResult", "History", "LibraryPlayback", "Release", "RenameResult", "SyncResult"},
 	"operations":     {"AlertEventRecord", "Backup", "EventRecord", "RestorePlan", "RestoreResult", "aboutView", "alertRuleView", "alertStateView", "backupConfig", "jobView", "logConfig", "logsView", "statusView", "updatesView", "webhookView"},
 	"quality":        {"Profile"},
 	"subtitles":      {"Attention", "Config", "EpisodeSubtitles", "HistoryEntry", "Job", "Output", "Profile", "ProviderStatus", "ProviderTest", "ProviderType", "SearchOutcome", "Sidecar", "Stream", "SyncResult", "TranslateResult", "TryAnotherResult", "VideoDetail", "WantedPage"},

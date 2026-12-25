@@ -18,6 +18,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/library"
+	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
 )
 
 const (
@@ -37,6 +38,8 @@ var errAlbumBusy = errors.New("music: the album is busy")
 type Service struct {
 	Store     *Store
 	Downloads *downloads.Manager
+	// Shared holds the Jellyfin connection and item index that playback reads.
+	Shared    *movies.Store
 	syncMu    sync.Mutex
 	startOnce sync.Once
 	cancel    context.CancelFunc
