@@ -58,6 +58,7 @@ when a provider is not configured.
 | POST | `/music/albums/{id}/rename` | `{preview}` renders or applies the naming templates |
 | GET | `/music/albums/{id}/history` | Album events |
 | GET | `/music/albums/{id}/cover` | The imported cover file, else a Cover Art Archive image cached for 30 days under the download directory (a miss is remembered for a day); `?w=` returns a cached thumbnail as for movie posters |
+| GET | `/music/albums/{id}/playback`, `/music/artists/{id}/playback`, `/music/playback` | The Jellyfin items that play an album, every album of an artist, or the library; see [Playback items](#playback-items) |
 | GET | `/music/history` | Newest events across the library; each keeps the `albumTitle` and `artistName` it was written with, and removals are logged as `removed` |
 | GET | `/music/discover?q=&page=` | MusicBrainz artist and album search |
 | GET | `/music/search?q=&albumId=` | Manual release search; `albumId` applies the album profile and duplicate checks |
@@ -121,6 +122,35 @@ when a provider is not configured.
 - **Cover art.** Source images win; otherwise the configured Cover Art Archive image
   is stored as `cover.jpg`/`cover.png` in the album folder.
 
+## Playback items
+
+Phones stream music from Jellyfin directly, as described in
+[ACCESS.md](ACCESS.md#phone-playback). Three routes name the Jellyfin items to play:
+
+- `GET /music/albums/{id}/playback` returns `{albumId, itemId, tracks}`, where each track is
+  `{trackId, path, disc, number, itemId}`, ordered by disc and number. `path` is the one in the
+  album's `files`; `trackId` is left out when the file belongs to no tracklist entry. When
+  Jellyfin split the album into several items, the top `itemId` is the one with the most tracks.
+- `GET /music/artists/{id}/playback` returns `{albums}` in that shape, with every album that has
+  something to play.
+- `GET /music/playback` returns `{albums: [{albumId, artistId, itemId}]}`: each Jellyfin album
+  item that holds a library album, to lead from a Jellyfin favourite back to its album page.
+
+Tracks that Jellyfin does not have yet are left out. An album or artist with none answers 404,
+and all three answer 409 when Jellyfin is not connected.
+
+Files match by their path below the root folder, since Jellyfin may mount the library
+elsewhere; letter case, Unicode normalization, and Windows separators do not matter. When
+several folders share a relative path, the mount that ends most like the root folder wins, then
+Jellyfin's tags decide. A folder path without the artist's name also needs tags that agree or a
+mount that ends like the root folder. Albums without a path match use the MusicBrainz release
+group, and remaining tracks the MusicBrainz track ID or the same disc, number, and title. A
+match that stays unclear is left out rather than guessed.
+
+Jellyfin's albums come from the item index described in [MOVIES.md](MOVIES.md); songs are read
+from Jellyfin per album when asked. Music imports do not ask Jellyfin to scan, so a new album
+plays once Jellyfin has found it by itself and the index has been refreshed.
+
 ## Tests
 
 Unit contract tests (`internal/music/*_test.go`) use `httptest` for MusicBrainz and
@@ -138,7 +168,7 @@ the source of truth and the UI hides what it cannot do.
 
 | Permission | Music capability |
 | --- | --- |
-| `library.read` | Browse artists, albums, tracks, wanted, calendar, history, and read-only release search (`GET /music/search`) |
+| `library.read` | Browse artists, albums, tracks, wanted, calendar, history, Jellyfin playback items, and read-only release search (`GET /music/search`) |
 | `library.write` | Add, edit, monitor, refresh, rename, delete, scan, import, sync, the album release search (`POST /music/albums/{id}/search`), grabbing a release (`POST /music/albums/{id}/grab`), and the automatic album search (`POST /music/albums/{id}/search/automatic`) |
 | `settings.read` | Read `/music/config`, see the Settings tab, and open Discover/Scan (they need profile and root lists) |
 | `settings.write` | Save configuration and run `/music/config/test` |

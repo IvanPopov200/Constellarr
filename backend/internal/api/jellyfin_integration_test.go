@@ -17,6 +17,7 @@ import (
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
 	"github.com/IvanPopov200/Constellarr/backend/internal/jellyfin"
 	"github.com/IvanPopov200/Constellarr/backend/internal/movies"
+	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -194,7 +195,12 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := api.New(pool, api.Services{Downloads: manager, Movies: movieService, TV: tvService, Modules: []api.Module{access}, Guard: access.Middleware})
+	musicService, err := music.New(ctx, pool, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	musicService.Shared = movieService.Store
+	handler := api.New(pool, api.Services{Downloads: manager, Movies: movieService, TV: tvService, Modules: []api.Module{access, musicService}, Guard: access.Middleware})
 	setupReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(`{"name":"admin","password":"correct horse battery"}`))
 	setupReq.Host = "localhost"
 	setupReq.Header.Set("Content-Type", "application/json")
@@ -220,6 +226,19 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 	movie := add("/api/v1/movies", `{"imdbId":"tt1234560","metadata":{"imdbId":"tt1234560","title":"Fixture Movie","year":2020,"type":"movie"}}`)
 	series := add("/api/v1/tv", `{"imdbId":"tt1234567","metadata":{"imdbId":"tt1234567","title":"Fixture Series","year":2020,"type":"series"}}`)
 	episode := add("/api/v1/tv/"+series+"/episodes", `{"season":1,"number":1,"title":"Pilot"}`)
+	artist := add("/api/v1/music/artists", `{"name":"Fixture Artist"}`)
+	album := add("/api/v1/music/albums", `{"artistId":"`+artist+`","title":"Fixture Album"}`)
+	musicPlayback := []string{"/api/v1/music/playback", "/api/v1/music/artists/" + artist + "/playback", "/api/v1/music/albums/" + album + "/playback"}
+	_, rawToken := request(t, handler, http.MethodPost, "/api/v1/auth/tokens", `{"name":"queue","permissions":["downloads.read"]}`, authed)
+	var queueOnly struct{ Token string }
+	if err := json.Unmarshal(rawToken, &queueOnly); err != nil || queueOnly.Token == "" {
+		t.Fatalf("create token: %s", rawToken)
+	}
+	for _, endpoint := range musicPlayback {
+		if code, body := request(t, handler, http.MethodGet, endpoint, "", map[string]string{"Authorization": "Bearer " + queueOnly.Token}); code != http.StatusForbidden || !strings.Contains(string(body), "library.read") {
+			t.Fatalf("GET %s without library.read = %d %s", endpoint, code, body)
+		}
+	}
 
 	cfg, err := movieService.Store.Config(ctx)
 	if err != nil {
@@ -253,12 +272,12 @@ func TestJellyfinClientCallsRefusePublicCleartextHTTP(t *testing.T) {
 	if rows, err := movieService.Store.JellyfinRows(ctx, "jf-user"); !errors.Is(err, jellyfin.ErrCleartext) || len(rows.ContinueWatching) != 0 || len(rows.NextUp) != 0 {
 		t.Fatalf("JellyfinRows = %+v, %v, want ErrCleartext", rows, err)
 	}
-	for _, endpoint := range []string{
+	for _, endpoint := range append(musicPlayback,
 		"/api/v1/home/jellyfin",
-		"/api/v1/movies/" + movie + "/playback",
-		"/api/v1/movies/" + movie + "/jellyfin",
-		"/api/v1/tv/" + series + "/episodes/" + episode + "/playback",
-	} {
+		"/api/v1/movies/"+movie+"/playback",
+		"/api/v1/movies/"+movie+"/jellyfin",
+		"/api/v1/tv/"+series+"/episodes/"+episode+"/playback",
+	) {
 		code, body := request(t, handler, http.MethodGet, endpoint, "", authed)
 		var resp struct{ Code, Error string }
 		if code != http.StatusConflict || json.Unmarshal(body, &resp) != nil || resp.Code != jellyfin.CleartextCode {

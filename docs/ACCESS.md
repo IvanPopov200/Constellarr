@@ -69,6 +69,7 @@ tokens can still call any other route their scopes and roles allow, including
 | `GET /api/v1/playback/session` | `library.read`, device token only; returns `{serverURL, userId, accessToken}` for the account's Jellyfin user; 409 `jellyfin_cleartext` when Jellyfin's server URL uses plain HTTP on a public address |
 | `POST /api/v1/playback/session` | `library.read`, device token only; `{password}` with the person's Jellyfin password when Quick Connect is off; 400 for a wrong password, 409 `jellyfin_cleartext` for public plain HTTP, 429 when rate limited |
 | `GET /api/v1/movies/{id}/playback`, `GET /api/v1/tv/{id}/episodes/{episodeId}/playback` | `library.read`; returns `{itemId}`, 404 when Jellyfin does not have the title, 409 when Jellyfin is not connected |
+| `GET /api/v1/music/albums/{id}/playback`, `GET /api/v1/music/artists/{id}/playback`, `GET /api/v1/music/playback` | `library.read`; return the Jellyfin items of an album's tracks, of an artist's albums, or of every album; 404 when Jellyfin has none of the album or artist, 409 when Jellyfin is not connected |
 | `GET /api/v1/auth/me`, `GET /api/v1/permissions` | authenticated |
 | `PUT /api/v1/auth/password` | authenticated cookie session; revokes all sessions |
 | `GET/POST/PUT/DELETE /api/v1/auth/tokens*` | authenticated cookie session, self-scoped |
@@ -250,6 +251,8 @@ account. It needs three things, all from Constellarr:
 - `GET /api/v1/movies/{id}/playback` and
   `GET /api/v1/tv/{id}/episodes/{episodeId}/playback` return the Jellyfin
   `{itemId}` to play, or 404 when Jellyfin does not have the title yet.
+  `GET /api/v1/music/albums/{id}/playback` and `GET /api/v1/music/artists/{id}/playback`
+  do the same for every track at once; see [MUSIC.md](MUSIC.md#playback-items).
 - The app then calls Jellyfin directly with the token, for example
   `GET {serverURL}/Items/{itemId}/PlaybackInfo?userId={userId}`.
 

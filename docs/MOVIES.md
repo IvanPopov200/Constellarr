@@ -47,7 +47,7 @@ The implementation scope is:
 - An Open in Jellyfin link on movie and series details, matched to Jellyfin items by
   provider ID. Links into Jellyfin need its public URL in Settings › Connections, the
   address browsers reach; without it the link is hidden. Matches come from an
-  in-memory index of Jellyfin movies, series, and episodes that is rebuilt every 15
+  in-memory index of Jellyfin movies, series, episodes, and music albums that is rebuilt every 15
   minutes (the Jellyfin item index job), while Jellyfin may still be scanning
   after an import, and when the Jellyfin connection changes. When Jellyfin holds the
   same series twice, each copy is checked for the episode. The phone app's playback
