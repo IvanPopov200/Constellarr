@@ -18,17 +18,13 @@ type JellyfinSong struct {
 	Disc, Number                          int
 }
 
-// JellyfinAlbums returns every music album in the Jellyfin index; changed is when the caller's files last changed.
-func (s *Store) JellyfinAlbums(ctx context.Context, changed time.Time) ([]JellyfinAlbum, error) {
+// JellyfinAlbums returns every music album in the Jellyfin index.
+func (s *Store) JellyfinAlbums(ctx context.Context) ([]JellyfinAlbum, error) {
 	cfg, err := s.Config(ctx)
 	if errors.Is(err, ErrNotFound) || (err == nil && !jellyfinConnected(cfg)) {
 		return nil, errJellyfinNotConnected
 	} else if err != nil {
 		return nil, err
-	}
-	// Jellyfin may find new music on its own, so an import refreshes the index as a requested scan does.
-	if changed.After(time.Unix(0, jellyfinScanAt.Load())) {
-		jellyfinScanAt.Store(changed.UnixNano())
 	}
 	library, err := s.jellyfinItems(ctx, cfg)
 	return library.albums, err

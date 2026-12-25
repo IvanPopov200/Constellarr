@@ -38,7 +38,7 @@ var errAlbumBusy = errors.New("music: the album is busy")
 type Service struct {
 	Store     *Store
 	Downloads *downloads.Manager
-	// Shared holds the Jellyfin connection and item index that playback reads.
+	// Shared holds the Jellyfin connection: playback reads its item index, and changed files ask it for a scan.
 	Shared    *movies.Store
 	syncMu    sync.Mutex
 	startOnce sync.Once
@@ -822,6 +822,7 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 	if err != nil {
 		return err
 	}
+	recycled := false
 	for _, album := range artist.Albums {
 		if err := s.Downloads.CancelFor(ctx, "music", album.ID); err != nil {
 			return err
@@ -830,9 +831,16 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 			if err := s.removeAlbumFiles(ctx, album); err != nil {
 				return err
 			}
+			recycled = recycled || len(album.Files) > 0
 		}
 	}
-	return s.Store.DeleteArtist(ctx, id, removedMessage("artist", deleteFiles))
+	if err := s.Store.DeleteArtist(ctx, id, removedMessage("artist", deleteFiles)); err != nil {
+		return err
+	}
+	if recycled {
+		s.rescanJellyfin(ctx, Album{ArtistID: id})
+	}
+	return nil
 }
 
 func (s *Service) removeAlbumFiles(ctx context.Context, album Album) error {
@@ -1076,7 +1084,13 @@ func (s *Service) RemoveAlbum(ctx context.Context, id string, deleteFiles bool) 
 			return err
 		}
 	}
-	return s.Store.DeleteAlbum(ctx, id, removedMessage("album", deleteFiles))
+	if err := s.Store.DeleteAlbum(ctx, id, removedMessage("album", deleteFiles)); err != nil {
+		return err
+	}
+	if deleteFiles && len(album.Files) > 0 {
+		s.rescanJellyfin(ctx, album)
+	}
+	return nil
 }
 
 func removedMessage(kind string, deleteFiles bool) string {

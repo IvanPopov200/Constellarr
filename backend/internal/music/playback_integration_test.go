@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,6 +43,8 @@ type playbackEnv struct {
 	items  []jellyfinItem
 	// wholeLibrary answers an unknown album like Jellyfin before 10.11.
 	wholeLibrary bool
+	scans        atomic.Int32
+	failScans    atomic.Bool
 }
 
 func newPlaybackEnv(t *testing.T, roots ...string) *playbackEnv {
@@ -76,6 +79,13 @@ func newPlaybackEnv(t *testing.T, roots ...string) *playbackEnv {
 func (e *playbackEnv) connect(t *testing.T) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/Library/Refresh" && r.Header.Get("X-Emby-Token") == "synthetic-key" {
+			e.scans.Add(1)
+			if e.failScans.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+			return
+		}
 		query := r.URL.Query()
 		found, parent := []jellyfinItem{}, query.Get("ParentId")
 		switch {
@@ -331,4 +341,113 @@ func TestPlaybackMatchesAwkwardLibraries(t *testing.T) {
 			t.Errorf("Jellyfin album %s leads to %q, want %q", item, listed[item], album)
 		}
 	}
+}
+
+func TestMusicFileChangesAskJellyfinForOneScan(t *testing.T) {
+	ctx := context.Background()
+	e := newPlaybackEnv(t, "music")
+	for _, title := range []string{"One", "Two", "Three"} {
+		e.album(t, music.Album{ID: strings.ToLower(title), ArtistName: "Muse", Title: title, Year: 2003})
+	}
+	source := func(folder, title string, seed int) string {
+		dir := filepath.Join(e.dir, folder)
+		writeTrackFile(t, filepath.Join(dir, "01 - "+title+".wav"), seed)
+		writeTrackFile(t, filepath.Join(dir, "02 - "+title+" Again.wav"), seed+1)
+		return dir
+	}
+	importFolder := func(album, folder string, seed int) {
+		t.Helper()
+		if _, err := e.service.Import(ctx, music.ImportInput{AlbumID: album, Path: source(folder, "Song", seed)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := func(job, album string, seed int) {
+		t.Helper()
+		source(filepath.Join("downloads", job, "output"), "Song", seed)
+		if _, err := e.pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb, status, files) VALUES (?1, ?1, ?1, X'00', 'completed', '[]')`, job); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.service.Store.SaveAcquisition(ctx, music.Acquisition{AlbumID: album, JobID: job, ReleaseID: job, Status: "queued"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass := func(want int) {
+		t.Helper()
+		if imported, err := e.service.SyncDownloads(ctx); err != nil || imported != want {
+			t.Fatalf("SyncDownloads = %d, %v, want %d", imported, err, want)
+		}
+	}
+	rename := func(preview bool, want int) {
+		t.Helper()
+		if result, err := e.service.Rename(ctx, "one", preview); err != nil || len(result.Files) != want {
+			t.Fatalf("Rename = %+v, %v, want %d files", result, err, want)
+		}
+	}
+	scanned := func(want int32, after string) {
+		t.Helper()
+		if got := e.scans.Swap(0); got != want {
+			t.Fatalf("%s asked Jellyfin for %d scans, want %d", after, got, want)
+		}
+	}
+	failures := func(album string) (messages []string) {
+		t.Helper()
+		history, err := e.service.History(ctx, album)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range history {
+			if event.Type == "integration-failed" && (album != "" || event.AlbumID == "one") {
+				messages = append(messages, event.ArtistName+": "+event.Message)
+			}
+		}
+		return messages
+	}
+
+	importFolder("one", "before", 1)
+	if noted := failures("one"); len(noted) != 0 {
+		t.Fatalf("an import without Jellyfin noted %q", noted)
+	}
+	e.connect(t)
+	finish("job-two", "two", 10)
+	finish("job-three", "three", 20)
+	pass(2)
+	scanned(1, "a pass that imported two albums")
+	pass(0)
+	scanned(0, "a pass that imported nothing")
+	importFolder("one", "better", 30)
+	scanned(1, "an upgrade of two files")
+	rename(false, 0)
+	if _, err := e.service.UpdateAlbum(ctx, "one", music.Album{Title: "One More"}); err != nil {
+		t.Fatal(err)
+	}
+	rename(true, 2)
+	scanned(0, "a rename that moved nothing and a preview")
+	rename(false, 2)
+	scanned(1, "a rename of two files")
+
+	e.failScans.Store(true)
+	finish("job-two-better", "two", 40)
+	finish("job-three-better", "three", 50)
+	pass(2)
+	scanned(1, "a pass while Jellyfin fails")
+	for _, album := range []string{"two", "three"} {
+		if noted := failures(album); len(noted) != 1 || noted[0] != "Muse: Jellyfin refresh failed: Jellyfin returned HTTP status 500" {
+			t.Fatalf("%s history notes %q", album, noted)
+		}
+	}
+	if err := e.service.RemoveAlbum(ctx, "two", false); err != nil {
+		t.Fatal(err)
+	}
+	scanned(0, "a removal that keeps the files")
+	if err := e.service.RemoveAlbum(ctx, "one", true); err != nil {
+		t.Fatal(err)
+	}
+	scanned(1, "a removal of two files")
+	if noted := failures(""); len(noted) != 1 || !strings.HasPrefix(noted[0], "Muse: Jellyfin refresh failed") {
+		t.Fatalf("the library history notes %q for the removed album", noted)
+	}
+	if err := e.service.RemoveArtist(ctx, "by-Muse", true); err != nil {
+		t.Fatal(err)
+	}
+	scanned(1, "a removal of an artist's files")
 }

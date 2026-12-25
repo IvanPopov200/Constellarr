@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/text/unicode/norm"
@@ -96,7 +95,7 @@ func (s *Service) PlaybackLibrary(ctx context.Context) (LibraryPlayback, error) 
 	if err != nil {
 		return LibraryPlayback{}, err
 	}
-	items, err := s.Shared.JellyfinAlbums(ctx, lastImport(albums))
+	items, err := s.Shared.JellyfinAlbums(ctx)
 	if err != nil {
 		return LibraryPlayback{}, err
 	}
@@ -116,7 +115,7 @@ func (s *Service) playback(ctx context.Context, albums []Album) ([]AlbumPlayback
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.Shared.JellyfinAlbums(ctx, lastImport(albums))
+	items, err := s.Shared.JellyfinAlbums(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -167,18 +166,6 @@ func (s *Service) playback(ctx context.Context, albums []Album) ([]AlbumPlayback
 		}
 	}
 	return played, nil
-}
-
-func lastImport(albums []Album) time.Time {
-	var last time.Time
-	for _, album := range albums {
-		for _, file := range album.Files {
-			if file.ImportedAt.After(last) {
-				last = file.ImportedAt
-			}
-		}
-	}
-	return last
 }
 
 // albumFolder is one folder, relative to a library root, that holds files of an album.

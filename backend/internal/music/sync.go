@@ -29,6 +29,7 @@ func (s *Service) SyncDownloads(ctx context.Context) (int, error) {
 	}
 	imported := 0
 	var problems []error
+	var changed []Album
 	for _, acquisition := range acquisitions {
 		count, err := s.syncAcquisition(ctx, cfg, acquisition)
 		if err != nil {
@@ -36,8 +37,27 @@ func (s *Service) SyncDownloads(ctx context.Context) (int, error) {
 			continue
 		}
 		imported += count
+		if count > 0 {
+			if album, err := s.Store.Album(ctx, acquisition.AlbumID); err == nil {
+				changed = append(changed, album)
+			}
+		}
 	}
+	s.rescanJellyfin(ctx, changed...)
 	return imported, errors.Join(problems...)
+}
+
+// rescanJellyfin asks Jellyfin for one scan after the files of these albums changed; a failure only shows in their history.
+func (s *Service) rescanJellyfin(ctx context.Context, changed ...Album) {
+	if s.Shared == nil || len(changed) == 0 {
+		return
+	}
+	if _, err := s.Shared.RefreshJellyfin(ctx); err != nil {
+		logger.Warn("Jellyfin refresh after a music change failed", "error", err)
+		for _, album := range changed {
+			_ = s.Store.Event(ctx, album.ID, album.ArtistID, "integration-failed", "Jellyfin refresh failed: "+err.Error())
+		}
+	}
 }
 
 func (s *Service) syncAcquisition(ctx context.Context, cfg Config, acquisition Acquisition) (int, error) {
@@ -444,6 +464,7 @@ func (s *Service) Import(ctx context.Context, input ImportInput) (Album, error) 
 	if !acquired {
 		return Album{}, ErrConflict
 	}
+	s.rescanJellyfin(ctx, album)
 	return s.Album(ctx, album.ID)
 }
 
@@ -764,6 +785,9 @@ func (s *Service) Rename(ctx context.Context, albumID string, preview bool) (Ren
 	}
 	if !busy {
 		return RenameResult{}, ErrConflict
+	}
+	if len(renameable) > 0 {
+		s.rescanJellyfin(ctx, album)
 	}
 	return RenameResult{Files: renameable, Applied: true}, nil
 }

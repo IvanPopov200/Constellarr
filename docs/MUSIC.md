@@ -116,6 +116,10 @@ when a provider is not configured.
   album-level files. An import
   that keeps failing gives up after three attempts, blocklists the release, and leaves
   the album ready for another candidate; later passes do not try it again.
+- **Jellyfin.** After files are imported, upgraded, renamed, or recycled, Jellyfin is asked
+  for one library scan, with the connection and request movies and TV use. An automation
+  pass asks once for all the albums it imported. A failed request is an
+  `integration-failed` event in each album's history and never fails the change itself.
 - **Identity.** Tracks match by MusicBrainz recording ID first, then disc/number, then
   a unique normalized title; unmatched files become bonus tracks. Ambiguous files fail
   the import instead of guessing. Multidisc layouts keep their disc number.
@@ -148,8 +152,8 @@ group, and remaining tracks the MusicBrainz track ID or the same disc, number, a
 match that stays unclear is left out rather than guessed.
 
 Jellyfin's albums come from the item index described in [MOVIES.md](MOVIES.md); songs are read
-from Jellyfin per album when asked. Music imports do not ask Jellyfin to scan, so a new album
-plays once Jellyfin has found it by itself and the index has been refreshed.
+from Jellyfin per album when asked. The index refreshes in the background, at most once a minute
+while a requested scan may still add items, so a new album can need a second request.
 
 ## Tests
 
