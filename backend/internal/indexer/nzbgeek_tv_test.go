@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
@@ -56,7 +58,7 @@ func TestSearchTVSendsEpisodeQuery(t *testing.T) {
 	}
 	got := <-requests
 	wantParams := map[string]string{
-		"t": "tvsearch", "q": "Big Buck Series", "cat": "5000", "limit": "50",
+		"t": "tvsearch", "q": "Big Buck Series", "cat": "5000", "limit": "100", "offset": "0",
 		"extended": "1", "season": "2", "ep": "3", "apikey": testKey,
 	}
 	for key, want := range wantParams {
@@ -82,6 +84,58 @@ func TestSearchTVSendsEpisodeQuery(t *testing.T) {
 	}
 	if releases[2].Season != 1 || releases[2].Episode != 4 || releases[2].TVDBID != "" {
 		t.Fatalf("third release = %+v", releases[2])
+	}
+}
+
+func TestSearchReadsEveryPage(t *testing.T) {
+	cases := []struct {
+		name string
+		// items is how many releases the indexer holds, pageSize the most it returns at once, and total whether it reports the count.
+		items, pageSize int
+		total           bool
+		ignoresOffset   bool
+		failsAfter      int
+		want, requests  int
+	}{
+		{name: "full pages", items: 250, pageSize: 100, total: true, want: 250, requests: 3},
+		{name: "no total", items: 250, pageSize: 100, want: 250, requests: 3},
+		{name: "smaller pages than asked for", items: 120, pageSize: 50, total: true, want: 120, requests: 3},
+		{name: "offset ignored", items: 250, pageSize: 100, ignoresOffset: true, want: 100, requests: 2},
+		{name: "more than the limit", items: 5000, pageSize: 100, total: true, want: 1000, requests: 10},
+		{name: "later page fails", items: 250, pageSize: 100, total: true, failsAfter: 1, want: 100, requests: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if served := int(requests.Add(1)); tc.failsAfter > 0 && served > tc.failsAfter {
+					fmt.Fprint(w, `<error code="500" description="Request limit reached"/>`)
+					return
+				}
+				offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+				if tc.ignoresOffset {
+					offset = 0
+				}
+				fmt.Fprint(w, `<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>`)
+				if tc.total {
+					fmt.Fprintf(w, `<newznab:response offset="%d" total="%d"/>`, offset, tc.items)
+				}
+				for i := offset; i < min(offset+tc.pageSize, tc.items); i++ {
+					fmt.Fprintf(w, `<item><title>Big Buck Series S02E03 %d</title><guid>release-%d</guid></item>`, i, i)
+				}
+				fmt.Fprint(w, `</channel></rss>`)
+			}))
+			defer server.Close()
+
+			releases, err := newTestClient(t, server).SearchTV(context.Background(), "", "Big Buck Series", 2, 0)
+			if len(releases) != tc.want || int(requests.Load()) != tc.requests {
+				t.Fatalf("got %d releases from %d requests, want %d from %d", len(releases), requests.Load(), tc.want, tc.requests)
+			}
+			var apiErr *indexer.Error
+			if failed := errors.As(err, &apiErr) && apiErr.RateLimited(); failed != (tc.failsAfter > 0) || (err != nil && !failed) {
+				t.Fatalf("err = %v, want the failed page reported beside the releases found", err)
+			}
+		})
 	}
 }
 
@@ -200,7 +254,7 @@ func TestSearchTVStaysWithinProviderCaps(t *testing.T) {
 		t.Fatalf("SearchTV: %v", err)
 	}
 	got := <-requests
-	allowed := map[string]bool{"t": true, "q": true, "cat": true, "limit": true, "extended": true, "season": true, "ep": true, "apikey": true}
+	allowed := map[string]bool{"t": true, "q": true, "cat": true, "limit": true, "offset": true, "extended": true, "season": true, "ep": true, "apikey": true}
 	for key := range got.values {
 		if !allowed[key] {
 			t.Fatalf("SearchTV sent parameter %s outside the verified provider contract: %s", key, got.raw)

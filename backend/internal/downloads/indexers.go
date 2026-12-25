@@ -86,7 +86,7 @@ func (m *Manager) IndexerStatus(id string) IndexerStatus {
 	return IndexerStatus{State: "failing", Error: h.err}
 }
 
-// IndexerFailure says why one indexer gave a search no results; Until is set while it is skipped.
+// IndexerFailure says why one indexer gave a search no results or only part of them; Until is set while it is skipped.
 type IndexerFailure struct {
 	Indexer string    `json:"indexer"`
 	Reason  string    `json:"error"`
@@ -270,7 +270,7 @@ func (m *Manager) searchIndexers(ctx context.Context, category int, call func(*i
 	seen := map[string]bool{}
 	answered := false
 	for i, items := range results {
-		answered = answered || failures[i] == nil
+		answered = answered || failures[i] == nil || len(items) > 0
 		for _, release := range items {
 			id := release.ID
 			// A bare ID that reads as a torrent or another indexer's release is namespaced so Add routes and resolves it.

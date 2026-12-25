@@ -25,11 +25,14 @@ const (
 	movieCategory  = 2000
 	tvCategory     = 5000
 	musicCategory  = 3000
-	searchPageSize = 50
+	searchPageSize = 100
+	maxResults     = 1000
 	maxQueryRunes  = 256
 	maxIDBytes     = 128
 	maxTVSeason    = 100
 	maxTVEpisode   = 1000
+	// searchBudget keeps a slow indexer's pages inside the API's 60-second response limit.
+	searchBudget = 25 * time.Second
 )
 
 type Release struct {
@@ -156,18 +159,12 @@ func (c *Client) Search(ctx context.Context, query string) ([]Release, error) {
 	if utf8.RuneCountInString(query) > maxQueryRunes {
 		return nil, errors.New("search query is too long")
 	}
-	params := url.Values{
+	return c.searchPages(ctx, "search", url.Values{
 		"t":        {"search"},
 		"q":        {query},
 		"cat":      {c.category(movieCategory)},
-		"limit":    {strconv.Itoa(searchPageSize)},
 		"extended": {"1"},
-	}
-	body, err := c.get(ctx, "search", params, maxSearchBytes)
-	if err != nil {
-		return nil, err
-	}
-	return parseSearch(body, "search")
+	})
 }
 
 // SearchMovie searches by IMDb ID, falling back to a title and year search without one.
@@ -186,16 +183,11 @@ func (c *Client) SearchMovie(ctx context.Context, imdbID, title string, year int
 		}
 		return c.Search(ctx, query)
 	}
-	params := url.Values{
+	return c.searchPages(ctx, "movie", url.Values{
 		"t":      {"movie"},
 		"imdbid": {id},
 		"cat":    {c.category(movieCategory)},
-	}
-	body, err := c.get(ctx, "movie", params, maxSearchBytes)
-	if err != nil {
-		return nil, err
-	}
-	return parseSearch(body, "movie")
+	})
 }
 
 // SearchTV searches TV releases by title; the optional IMDb ID is validated but not sent because the provider's TV search does not accept it.
@@ -220,7 +212,6 @@ func (c *Client) SearchTV(ctx context.Context, imdbID, title string, season, epi
 		"t":        {"tvsearch"},
 		"q":        {query},
 		"cat":      {c.category(tvCategory)},
-		"limit":    {strconv.Itoa(searchPageSize)},
 		"extended": {"1"},
 	}
 	if season >= 0 {
@@ -229,11 +220,7 @@ func (c *Client) SearchTV(ctx context.Context, imdbID, title string, season, epi
 			params.Set("ep", strconv.Itoa(episode))
 		}
 	}
-	body, err := c.get(ctx, "tv", params, maxSearchBytes)
-	if err != nil {
-		return nil, err
-	}
-	return parseSearch(body, "tv")
+	return c.searchPages(ctx, "tv", params)
 }
 
 // RSS retrieves the recent movie feed without a query.
@@ -259,7 +246,7 @@ func (c *Client) SearchMusic(ctx context.Context, artist, album, query string, y
 	if utf8.RuneCountInString(query) > maxQueryRunes || utf8.RuneCountInString(artist) > maxQueryRunes || utf8.RuneCountInString(album) > maxQueryRunes {
 		return nil, errors.New("search query is too long")
 	}
-	params := url.Values{"t": {"music"}, "q": {query}, "cat": {c.category(musicCategory)}, "limit": {strconv.Itoa(searchPageSize)}, "extended": {"1"}}
+	params := url.Values{"t": {"music"}, "q": {query}, "cat": {c.category(musicCategory)}, "extended": {"1"}}
 	if artist = strings.TrimSpace(artist); artist != "" {
 		params.Set("artist", artist)
 	}
@@ -269,11 +256,11 @@ func (c *Client) SearchMusic(ctx context.Context, artist, album, query string, y
 	if year > 0 {
 		params.Set("year", strconv.Itoa(year))
 	}
-	releases, err := c.searchAs(ctx, "music", params)
+	releases, err := c.searchPages(ctx, "music", params)
 	var apiErr *Error
-	if errors.As(err, &apiErr) && apiErr.Code != 0 {
+	if len(releases) == 0 && errors.As(err, &apiErr) && apiErr.Code != 0 {
 		params.Set("t", "search")
-		return c.searchAs(ctx, "music", params)
+		return c.searchPages(ctx, "music", params)
 	}
 	return releases, err
 }
@@ -289,6 +276,44 @@ func (c *Client) searchAs(ctx context.Context, op string, params url.Values) ([]
 		return nil, err
 	}
 	return parseSearch(body, op)
+}
+
+// searchPages reads every page of a search, because indexers list the newest posts first and a season pack is often older than hundreds of episodes.
+// When a later page fails, the releases found so far are returned with the error.
+func (c *Client) searchPages(ctx context.Context, op string, params url.Values) ([]Release, error) {
+	params.Set("limit", strconv.Itoa(searchPageSize))
+	releases := []Release{}
+	seen := map[string]bool{}
+	started := time.Now()
+	for offset := 0; offset < maxResults; {
+		if time.Since(started) > searchBudget {
+			return releases, &Error{Op: op, Kind: "timed out"}
+		}
+		params.Set("offset", strconv.Itoa(offset))
+		body, err := c.get(ctx, op, params, maxSearchBytes)
+		if err != nil {
+			return releases, err
+		}
+		feed, err := parseFeed(body, op)
+		if err != nil {
+			return releases, err
+		}
+		found := len(releases)
+		for _, release := range feed.releases(op) {
+			if !seen[release.ID] {
+				seen[release.ID] = true
+				releases = append(releases, release)
+			}
+		}
+		size := len(feed.Channel.Items)
+		offset += size
+		total, _ := strconv.Atoi(feed.Channel.Response.Total)
+		// An indexer that ignores the offset repeats its first page; one that caps pages below the limit still reports the total.
+		if len(releases) == found || (size < searchPageSize && offset >= total) {
+			break
+		}
+	}
+	return releases, nil
 }
 
 // RSSTV retrieves the recent TV feed without a query.
@@ -379,20 +404,32 @@ func (c *Client) get(ctx context.Context, op string, params url.Values, maxBytes
 }
 
 func parseSearch(body []byte, op string) ([]Release, error) {
+	feed, err := parseFeed(body, op)
+	if err != nil {
+		return nil, err
+	}
+	return feed.releases(op), nil
+}
+
+func parseFeed(body []byte, op string) (rss, error) {
 	root, attrs, err := firstElement(body)
 	if err != nil {
-		return nil, &Error{Op: op, Kind: "invalid response"}
+		return rss{}, &Error{Op: op, Kind: "invalid response"}
 	}
 	if root == "error" {
-		return nil, apiError(op, attrs)
+		return rss{}, apiError(op, attrs)
 	}
 	if root != "rss" {
-		return nil, &Error{Op: op, Kind: "invalid response"}
+		return rss{}, &Error{Op: op, Kind: "invalid response"}
 	}
 	var feed rss
 	if err := xml.Unmarshal(body, &feed); err != nil {
-		return nil, &Error{Op: op, Kind: "invalid response"}
+		return rss{}, &Error{Op: op, Kind: "invalid response"}
 	}
+	return feed, nil
+}
+
+func (feed rss) releases(op string) []Release {
 	releases := make([]Release, 0, len(feed.Channel.Items))
 	for _, item := range feed.Channel.Items {
 		// Indexers that ignore cat can answer an audio search with other media, which music must not grab.
@@ -400,7 +437,7 @@ func parseSearch(body []byte, op string) ([]Release, error) {
 			releases = append(releases, release)
 		}
 	}
-	return releases, nil
+	return releases
 }
 
 func firstElement(body []byte) (string, map[string]string, error) {
@@ -462,6 +499,9 @@ func retryAfter(value string) time.Duration {
 
 type rss struct {
 	Channel struct {
+		Response struct {
+			Total string `xml:"total,attr"`
+		} `xml:"response"`
 		Items []rssItem `xml:"item"`
 	} `xml:"channel"`
 }

@@ -730,7 +730,7 @@ export type DownloadsIndexer = {
 };
 
 // From downloads/indexers.go
-// IndexerFailure says why one indexer gave a search no results; Until is set while it is skipped.
+// IndexerFailure says why one indexer gave a search no results or only part of them; Until is set while it is skipped.
 export type DownloadsIndexerFailure = {
     indexer: string;
     error: string;

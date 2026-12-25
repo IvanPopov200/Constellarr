@@ -73,7 +73,7 @@ func TestSearchSendsAuthenticatedQueryAndParsesFeed(t *testing.T) {
 
 	got := <-requests
 	wantParams := map[string]string{
-		"t": "search", "q": query, "cat": "2000", "limit": "50", "extended": "1", "apikey": testKey,
+		"t": "search", "q": query, "cat": "2000", "limit": "100", "offset": "0", "extended": "1", "apikey": testKey,
 	}
 	for key, want := range wantParams {
 		if got.values.Get(key) != want {
