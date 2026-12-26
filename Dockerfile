@@ -47,7 +47,7 @@ RUN echo "$VERSION" > /out/VERSION && echo "$TARGETARCH" > /out/ARCH && \
 # The native Linux release archive: docker buildx build --target native --output type=local,dest=out .
 FROM scratch AS native
 COPY --from=native-backend /out/ /
-COPY requirements-subtitles.txt THIRD_PARTY_NOTICES.md /
+COPY requirements-subtitles.txt LICENSE THIRD_PARTY_NOTICES.md /
 COPY third_party/licenses /third_party/licenses
 COPY third_party/source-manifest.json third_party/collect_sources.py /third_party/
 
@@ -64,7 +64,7 @@ RUN apk add --no-cache ca-certificates libstdc++ par2cmdline=1.1.1-r0 ffmpeg pyt
     addgroup -g 1000 -S constellarr && adduser -u 1000 -S -G constellarr constellarr && \
     mkdir -p /config /data && chown constellarr:constellarr /config /data && chmod 700 /config
 COPY --from=backend /constellarr /constellarr-migrate /usr/local/bin/
-COPY THIRD_PARTY_NOTICES.md /usr/share/constellarr/THIRD_PARTY_NOTICES.md
+COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/constellarr/
 COPY third_party/licenses /usr/share/constellarr/third_party/licenses
 COPY third_party/source-manifest.json third_party/collect_sources.py /usr/share/constellarr/third_party/
 USER constellarr

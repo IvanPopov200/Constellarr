@@ -575,3 +575,12 @@ in Connections to stop using the previous shared proxy.
 Personal TMDB and OMDb keys work directly. A custom metadata proxy can still be
 set in Connections or through `OMDB_URL` before first startup. Leave the key
 empty for a tokenless proxy. These providers work independently of Cloud.
+
+## License
+
+Constellarr is licensed under the [GNU Affero General Public License, version 3](LICENSE).
+Bundled third-party components keep their own licenses, listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Issues and pull requests are welcome. By contributing, you agree to release your
+changes under the same license.
