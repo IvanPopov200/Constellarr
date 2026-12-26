@@ -57,6 +57,9 @@ const (
 	transmissionKey = "transmission-fixture-password"
 	artistMBID      = "4f1b3f7a-1111-4a2b-8c3d-0123456789ab"
 	albumMBID       = "9c8d7e6f-2222-4b3c-9d4e-abcdefabcdef"
+	oldAlbumMBID    = "9c8d7e6f-3333-4b3c-9d4e-abcdefabcdef"
+	defaultEdition  = "9c8d7e6f-4444-4b3c-9d4e-abcdefabcdef"
+	ownedEdition    = "9c8d7e6f-5555-4b3c-9d4e-abcdefabcdef"
 	completeHash    = "0123456789abcdef0123456789abcdef01234567"
 	partialHash     = "89abcdef0123456789abcdef0123456789abcdef"
 )
@@ -228,9 +231,10 @@ func newMigrationEnv(t *testing.T, rejectRadarrKey bool) *migrationEnv {
 			{"quality":{"id":3,"name":"MP3-256"},"allowed":true}]}]`,
 		"/api/v1/tag": `[{"id":1,"label":"favorites"}]`,
 		"/api/v1/artist": `[{"id":10,"artistName":"Example Artist","sortName":"Example Artist","foreignArtistId":"` + artistMBID + `",
-			"monitored":true,"monitorNewItems":"new","qualityProfileId":2,"rootFolderPath":"/media/music","path":"/media/music/Example Artist","tags":[1]}]`,
+			"monitored":true,"monitorNewItems":"all","qualityProfileId":2,"rootFolderPath":"/media/music/","path":"/media/music/Example Artist","tags":[1]}]`,
 		"/api/v1/album": `[{"id":100,"artistId":10,"title":"First Album","foreignAlbumId":"` + albumMBID + `",
-			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":2},
+			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":2,
+			"releases":[{"foreignReleaseId":"` + defaultEdition + `","monitored":false},{"foreignReleaseId":"` + ownedEdition + `","monitored":true}]},
 			{"id":101,"artistId":10,"title":"Unmatched Single","foreignAlbumId":"","albumType":"Single","releaseDate":"2020-01-01","monitored":false}]`,
 		"/api/v1/trackfile":     `[{"id":5,"albumId":100,"path":"/media/music/Example Artist/First Album (2019)/01 - Intro.flac","size":10,"quality":{"quality":{"name":"FLAC"}}}]`,
 		"/api/v1/track":         `[{"trackFileId":0,"mediumNumber":1,"trackNumber":"1","absoluteTrackNumber":1},{"trackFileId":5,"mediumNumber":2,"trackNumber":"1","absoluteTrackNumber":2}]`,
@@ -299,9 +303,13 @@ func brainzFixture(t *testing.T) string {
 		case strings.HasPrefix(r.URL.Path, "/ws/2/artist/"):
 			fmt.Fprintf(w, `{"id":"%s","name":"Example Artist","sort-name":"Example Artist","country":"GB","type":"Group"}`, artistMBID)
 		case strings.HasPrefix(r.URL.Path, "/ws/2/release-group/"):
-			fmt.Fprintf(w, `{"id":"%s","title":"First Album","primary-type":"Album","first-release-date":"2019-05-01","artist-credit":[{"name":"Example Artist","artist":{"id":"%s","name":"Example Artist"}}],"releases":[]}`, albumMBID, artistMBID)
+			fmt.Fprintf(w, `{"id":"%s","title":"First Album","primary-type":"Album","first-release-date":"2019-05-01","artist-credit":[{"name":"Example Artist","artist":{"id":"%s","name":"Example Artist"}}],"releases":[{"id":"%s","status":"Official"}]}`, albumMBID, artistMBID, defaultEdition)
+		case r.URL.Path == "/ws/2/release/"+defaultEdition:
+			fmt.Fprint(w, `{"title":"First Album","date":"2019-05-01","media":[{"position":1,"format":"CD","tracks":[{"position":1,"title":"Intro"}]},{"position":2,"format":"CD","tracks":[{"position":1,"title":"Default Song"}]}]}`)
+		case r.URL.Path == "/ws/2/release/"+ownedEdition:
+			fmt.Fprint(w, `{"title":"First Album","date":"2021-02-03","media":[{"position":1,"format":"CD","tracks":[{"position":1,"title":"Intro"}]},{"position":2,"format":"CD","tracks":[{"position":1,"title":"Owned Song"}]},{"position":3,"format":"DVD","tracks":[{"position":1,"title":"Concert"}]}]}`)
 		case r.URL.Path == "/ws/2/release-group":
-			fmt.Fprintf(w, `{"release-groups":[{"id":"%s","title":"First Album","primary-type":"Album","first-release-date":"2019-05-01"}]}`, albumMBID)
+			fmt.Fprintf(w, `{"release-groups":[{"id":"%s","title":"First Album","primary-type":"Album","first-release-date":"2019-05-01"},{"id":"%s","title":"Old Album","primary-type":"Album","first-release-date":"2001"}]}`, albumMBID, oldAlbumMBID)
 		default:
 			http.NotFound(w, r)
 		}

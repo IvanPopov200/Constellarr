@@ -676,6 +676,10 @@ func (s *Service) AddArtist(ctx context.Context, input AddArtistInput) (Artist, 
 func (s *Service) newAlbums(ctx context.Context, artist Artist, groups []AlbumResult, option string, cfg Config) []Album {
 	albums := make([]Album, 0, len(groups))
 	seen := map[string]bool{}
+	since := artist.AddedAt
+	if since.IsZero() {
+		since = time.Now()
+	}
 	for _, group := range groups {
 		if group.MusicBrainzID == "" || seen[group.MusicBrainzID] {
 			continue
@@ -684,10 +688,8 @@ func (s *Service) newAlbums(ctx context.Context, artist Artist, groups []AlbumRe
 			continue
 		}
 		seen[group.MusicBrainzID] = true
-		monitored := option != "none"
-		if option == "future" && group.Year > 0 && group.Year < time.Now().Year() {
-			monitored = false
-		}
+		// An undated or year-only release does not count as new, so the back catalog never starts downloading.
+		monitored := option != "none" && (option != "future" || group.ReleaseDate >= since.UTC().Format(time.DateOnly))
 		albums = append(albums, Album{
 			ID: newID(), ArtistID: artist.ID, ArtistName: artist.Name,
 			MusicBrainzID: group.MusicBrainzID, Title: group.Title, Year: group.Year,
@@ -917,11 +919,11 @@ func (s *Service) AddAlbum(ctx context.Context, input AddAlbumInput) (Album, err
 		if err != nil {
 			return Album{}, err
 		}
-		looked, err := client.lookupAlbum(ctx, mbid)
+		looked, err := client.lookupAlbum(ctx, mbid, input.EditionID)
 		if err != nil {
 			return Album{}, err
 		}
-		album.MusicBrainzID = looked.MusicBrainzID
+		album.MusicBrainzID, album.EditionID = looked.MusicBrainzID, input.EditionID
 		album.Title = firstNonEmpty(looked.Title, album.Title)
 		if looked.Year > 0 {
 			album.Year = looked.Year
@@ -986,6 +988,11 @@ func (s *Service) MonitorAlbum(ctx context.Context, id string, input AlbumMonito
 
 // RefreshAlbum reloads release metadata and its tracklist from the provider.
 func (s *Service) RefreshAlbum(ctx context.Context, id string) (Album, error) {
+	return s.UseEdition(ctx, id, "")
+}
+
+// UseEdition reloads the album from one MusicBrainz release and keeps that choice for later refreshes; empty keeps the current one.
+func (s *Service) UseEdition(ctx context.Context, id, editionID string) (Album, error) {
 	album, err := s.Store.Album(ctx, id)
 	if err != nil {
 		return Album{}, err
@@ -1001,12 +1008,14 @@ func (s *Service) RefreshAlbum(ctx context.Context, id string) (Album, error) {
 	if err != nil {
 		return Album{}, err
 	}
-	looked, err := client.lookupAlbum(ctx, album.MusicBrainzID)
+	editionID = firstNonEmpty(editionID, album.EditionID)
+	looked, err := client.lookupAlbum(ctx, album.MusicBrainzID, editionID)
 	if err != nil {
 		_ = s.Store.Event(ctx, id, album.ArtistID, "error", "Album refresh failed: "+err.Error())
 		return Album{}, err
 	}
 	fields := map[string]any{
+		"editionId":   editionID,
 		"title":       truncate(firstNonEmpty(looked.Title, album.Title), maxAlbumTitleRunes),
 		"releaseDate": firstNonEmpty(looked.ReleaseDate, album.ReleaseDate),
 		"type":        firstNonEmpty(looked.Type, album.Type),

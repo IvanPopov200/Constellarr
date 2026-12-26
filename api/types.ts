@@ -1578,6 +1578,7 @@ export type MusicAlbum = {
     artistId: string;
     artistName: string;
     musicBrainzId: string;
+    editionId?: string; // The MusicBrainz release the tracklist comes from; empty means the first official one.
     title: string;
     year: number;
     releaseDate: string;

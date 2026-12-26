@@ -619,9 +619,12 @@ func TestDiscoverLidarrContract(t *testing.T) {
 			{"quality":{"id":32,"name":"MP3-8"},"allowed":true}]}]`,
 		"/api/v1/tag": `[{"id":1,"label":"favorites"}]`,
 		"/api/v1/artist": `[{"id":10,"artistName":"Example Artist","sortName":"Example Artist","foreignArtistId":"4f1b3f7a-1111-4a2b-8c3d-0123456789ab",
-			"monitored":true,"monitorNewItems":"new","qualityProfileId":2,"rootFolderPath":"/media/music","path":"/media/music/Example Artist","tags":[1]}]`,
+			"monitored":true,"monitorNewItems":"new","qualityProfileId":2,"rootFolderPath":"/media/music/","path":"/media/music/Example Artist","tags":[1]},
+			{"id":11,"artistName":"Paused Artist","foreignArtistId":"4f1b3f7a-1111-4a2b-8c3d-0123456789ac","monitored":false,"monitorNewItems":"all","qualityProfileId":2,"rootFolderPath":"/media/music/"},
+			{"id":12,"artistName":"Fixed Artist","foreignArtistId":"4f1b3f7a-1111-4a2b-8c3d-0123456789ad","monitored":true,"monitorNewItems":"none","qualityProfileId":2,"rootFolderPath":"/media/music/"}]`,
 		"/api/v1/album": `[{"id":100,"artistId":10,"title":"First Album","foreignAlbumId":"9c8d7e6f-2222-4b3c-9d4e-abcdefabcdef",
-			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":1},
+			"albumType":"Album","releaseDate":"2019-05-01","monitored":true,"mediumCount":1,
+			"releases":[{"foreignReleaseId":"9c8d7e6f-4444-4b3c-9d4e-abcdefabcdef","monitored":false},{"foreignReleaseId":"9C8D7E6F-5555-4B3C-9D4E-ABCDEFABCDEF","monitored":true}]},
 			{"id":101,"artistId":10,"title":"Bad Album","foreignAlbumId":"","albumType":"Single","releaseDate":"2020-01-01","monitored":false}]`,
 		"/api/v1/config/naming": `{"artistFolderFormat":"{Artist Name}","standardTrackFormat":"{Album Title} ({Release Year})/{Artist Name} - {Album Title} - {track:00} - {Track Title}","multiDiscTrackFormat":"{Medium Number}-{track:00}"}`,
 	}
@@ -651,8 +654,20 @@ func TestDiscoverLidarrContract(t *testing.T) {
 	if len(profile.Unsupported) != 1 || profile.Unsupported[0] != "MP3-8" {
 		t.Fatalf("unsupported qualities: %+v", profile.Unsupported)
 	}
-	if len(out.Music.Artists) != 1 {
+	if len(out.Music.Artists) != 3 {
 		t.Fatalf("artists: %+v", out.Music.Artists)
+	}
+	for _, artist := range out.Music.Artists {
+		if artist.RootPath != out.Music.Roots[0].Path {
+			t.Fatalf("the artist root %q must match the root folder the user maps, %q", artist.RootPath, out.Music.Roots[0].Path)
+		}
+	}
+	// Lidarr's "all" covers albums that appear later; Constellarr's would add the whole back catalog.
+	if paused := out.Music.Artists[1]; paused.MonitorOption != "future" || paused.Albums[0].Monitored {
+		t.Fatalf("an unmonitored artist's albums must not be searched: %+v", paused)
+	}
+	if fixed := out.Music.Artists[2]; fixed.MonitorOption != "none" || !fixed.Albums[0].Monitored {
+		t.Fatalf("an artist without new-album monitoring keeps its albums' own state: %+v", fixed)
 	}
 	artist := out.Music.Artists[0]
 	if artist.MusicBrainzID != "4f1b3f7a-1111-4a2b-8c3d-0123456789ab" || artist.MonitorOption != "future" || artist.ProfileKey != "lidarr:2" || len(artist.Tags) != 1 {
@@ -661,7 +676,7 @@ func TestDiscoverLidarrContract(t *testing.T) {
 	if len(artist.Albums) != 2 {
 		t.Fatalf("albums: %+v", artist.Albums)
 	}
-	if artist.Albums[0].Year != 2019 || artist.Albums[0].Type != "Album" || !artist.Albums[0].Monitored {
+	if artist.Albums[0].Year != 2019 || artist.Albums[0].Type != "Album" || !artist.Albums[0].Monitored || artist.Albums[0].EditionID != "9c8d7e6f-5555-4b3c-9d4e-abcdefabcdef" {
 		t.Fatalf("album mapping: %+v", artist.Albums[0])
 	}
 	if artist.Albums[1].Unsupported == "" {

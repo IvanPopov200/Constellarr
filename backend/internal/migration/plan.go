@@ -242,6 +242,7 @@ type MusicAlbumPlan struct {
 	ID            int             `json:"id"`
 	Title         string          `json:"title"`
 	MusicBrainzID string          `json:"musicBrainzId"`
+	EditionID     string          `json:"editionId,omitempty"`
 	Year          int             `json:"year"`
 	Type          string          `json:"type"`
 	Monitored     bool            `json:"monitored"`

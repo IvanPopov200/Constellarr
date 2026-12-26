@@ -30,6 +30,8 @@ const (
 	brainzBudget = 30 * time.Second
 )
 
+var videoMedia = map[string]bool{"DVD": true, "DVD-Video": true, "Blu-ray": true, "HD-DVD": true, "VCD": true, "SVCD": true, "UMD": true, "VHS": true}
+
 var errCoverUnavailable = errors.New("music: cover art is unavailable")
 
 // brainzClient talks to the official MusicBrainz JSON service and honors its one-request-per-second policy.
@@ -364,14 +366,14 @@ func (c *brainzClient) artistAlbums(ctx context.Context, mbid string, limit int)
 		}
 		results = append(results, AlbumResult{
 			MusicBrainzID: group.ID, Title: group.Title, ArtistID: mbid,
-			Year: yearFromDate(group.FirstReleaseDate), Type: releaseGroupType(group),
+			Year: yearFromDate(group.FirstReleaseDate), ReleaseDate: group.FirstReleaseDate, Type: releaseGroupType(group),
 		})
 	}
 	return results, nil
 }
 
-// lookupAlbum resolves a release group to a concrete release, its identity, and its tracklist.
-func (c *brainzClient) lookupAlbum(ctx context.Context, releaseGroupID string) (Album, error) {
+// lookupAlbum resolves a release group to its identity and the tracklist of one edition, by default the first official release.
+func (c *brainzClient) lookupAlbum(ctx context.Context, releaseGroupID, editionID string) (Album, error) {
 	if !validMBID(releaseGroupID) {
 		return Album{}, fmt.Errorf("%w: the MusicBrainz release group ID is invalid", ErrInvalid)
 	}
@@ -391,6 +393,12 @@ func (c *brainzClient) lookupAlbum(ctx context.Context, releaseGroupID string) (
 		album.ArtistName = strings.TrimSpace(group.ArtistCredit[0].Name)
 		album.ArtistID = group.ArtistCredit[0].Artist.ID
 	}
+	if editionID != "" {
+		// An edition MusicBrainz has deleted falls back to the default one.
+		if err := c.albumTracks(ctx, editionID, true, &album); !errors.Is(err, ErrNotFound) {
+			return album, err
+		}
+	}
 	releaseID := ""
 	for _, release := range group.Releases {
 		if release.Status == "Official" || releaseID == "" {
@@ -403,13 +411,13 @@ func (c *brainzClient) lookupAlbum(ctx context.Context, releaseGroupID string) (
 	if releaseID == "" {
 		return album, nil
 	}
-	if err := c.albumTracks(ctx, releaseID, &album); err != nil {
+	if err := c.albumTracks(ctx, releaseID, false, &album); err != nil {
 		return album, err
 	}
 	return album, nil
 }
 
-func (c *brainzClient) albumTracks(ctx context.Context, releaseID string, album *Album) error {
+func (c *brainzClient) albumTracks(ctx context.Context, releaseID string, chosen bool, album *Album) error {
 	body, err := c.get(ctx, "release/"+releaseID, url.Values{"inc": {"recordings+artist-credits"}}, maxBrainzBytes)
 	if err != nil {
 		return err
@@ -419,6 +427,10 @@ func (c *brainzClient) albumTracks(ctx context.Context, releaseID string, album 
 		return errors.New("music: the metadata provider returned an unusable response")
 	}
 	for _, medium := range release.Media {
+		// Bonus video discs hold no music files, so their tracks would only count as missing.
+		if chosen && videoMedia[medium.Format] {
+			continue
+		}
 		disc := medium.Position
 		if disc < 1 {
 			disc = 1
@@ -441,7 +453,8 @@ func (c *brainzClient) albumTracks(ctx context.Context, releaseID string, album 
 			})
 		}
 	}
-	if release.Date != "" {
+	// A chosen edition is often a reissue, so the album keeps its first release date.
+	if release.Date != "" && (!chosen || album.ReleaseDate == "") {
 		album.ReleaseDate = release.Date
 		album.Year = yearFromDate(release.Date)
 	}

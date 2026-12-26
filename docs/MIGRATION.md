@@ -104,7 +104,7 @@ MergerFS, hardlinks also need a path-preserving create policy such as
 ### The hold
 
 Every movie, series, and artist in a migration is held: automatic search, RSS
-grabs, upgrades, and subtitle searches skip it until you finish, even while some of
+grabs, upgrades, checks for an artist's new albums, and subtitle searches skip it until you finish, even while some of
 its files are still pending, skipped, or failed. Items that already existed in
 Constellarr are held too, and their apply message says so. Subtitle automation is
 paused for the whole library while anything is held, because Bazarr is still
@@ -148,6 +148,11 @@ confirm. Imported naming patterns are used for new downloads and for that Rename
   album folder in Lidarr's track format joins the folder template), and track
   files registered in place with Lidarr's format, disc, and per-disc track
   number. An unusable track is skipped without keeping the rest of its album out.
+  Each album uses the MusicBrainz edition selected in Lidarr, so track titles match
+  the files, and an album already in Constellarr switches to it when its files are
+  registered. Lidarr's Monitor New Albums setting becomes `New releases`, or `Nothing`
+  when it is off, so older releases Lidarr does not list are added unmonitored. An
+  unmonitored artist's albums arrive unmonitored, because Lidarr does not search them.
 - Indexers: every enabled Prowlarr Usenet indexer with a readable URL and API key
   is added in Prowlarr priority order after the existing indexers; for one with the
   same URL only the API key is refreshed, so names, categories, and on/off switches

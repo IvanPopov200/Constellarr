@@ -2,9 +2,12 @@ package music_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 )
@@ -79,6 +82,45 @@ func TestMusicAddArtistUsesMusicBrainzContract(t *testing.T) {
 	if err != nil || stored.Name != "Muse" || len(stored.Albums) != 1 {
 		t.Fatalf("stored artist = %+v, %v", stored, err)
 	}
+}
+
+func TestMusicNewReleasesOptionMonitorsOnlyLaterReleases(t *testing.T) {
+	now := time.Now().UTC()
+	dates := []string{"2003-09-29", "", now.Format("2006"), now.AddDate(0, 0, -1).Format(time.DateOnly), now.AddDate(0, 0, 30).Format(time.DateOnly)}
+	groups := make([]string, len(dates))
+	for index, date := range dates {
+		groups[index] = fmt.Sprintf(`{"id":"9cd1c1e1-1e1e-4b1e-8b1e-%012d","title":"Release %d","primary-type":"Album","first-release-date":%q}`, index, index, date)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws/2/release-group" {
+			fmt.Fprintf(w, `{"release-groups":[%s]}`, strings.Join(groups, ","))
+			return
+		}
+		fmt.Fprintf(w, `{"id":%q,"name":"Muse"}`, fixtureArtistMBID)
+	}))
+	t.Cleanup(server.Close)
+	env := newEnv(t, nil, "", "")
+	env.musicBrain = server.URL + "/ws/2/"
+	env.libraryConfig(t)
+	check := func(artist music.Artist, err error) {
+		t.Helper()
+		if err != nil || len(artist.Albums) != len(dates) {
+			t.Fatalf("artist = %+v, %v; want %d albums", artist, err, len(dates))
+		}
+		for _, album := range artist.Albums {
+			if want := album.Title == "Release 4"; album.Monitored != want {
+				t.Errorf("%s of %q monitored = %v, want %v", album.Title, dates[album.Title[len(album.Title)-1]-'0'], album.Monitored, want)
+			}
+		}
+	}
+	artist, err := env.service.AddArtist(t.Context(), music.AddArtistInput{MusicBrainzID: fixtureArtistMBID, Monitored: true, MonitorOption: "future"})
+	check(artist, err)
+	for _, album := range artist.Albums {
+		if err := env.service.Store.DeleteAlbum(t.Context(), album.ID, "removed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(env.service.RefreshArtist(t.Context(), artist.ID))
 }
 
 // TestMusicRequestedAlbumSearchesWithUnmonitoredArtist proves a requested album is still searched.

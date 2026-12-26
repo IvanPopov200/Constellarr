@@ -1232,7 +1232,7 @@ func (s *Service) applyAlbum(ctx context.Context, plan *Plan, item PlanItem, res
 		return itemDone, fmt.Sprintf("already in the library as %s", existing.Title)
 	}
 	saved, err := s.music.AddAlbum(ctx, music.AddAlbumInput{
-		ArtistID: storedArtist.ID, MusicBrainzID: album.MusicBrainzID, Title: album.Title, Year: album.Year,
+		ArtistID: storedArtist.ID, MusicBrainzID: album.MusicBrainzID, EditionID: album.EditionID, Title: album.Title, Year: album.Year,
 		Monitored: album.Monitored, ProfileID: profileID, RootID: rootID,
 	})
 	if err != nil {

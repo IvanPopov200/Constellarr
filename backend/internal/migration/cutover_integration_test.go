@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanPopov200/Constellarr/backend/internal/music"
 	"github.com/IvanPopov200/Constellarr/backend/internal/tv"
 )
 
@@ -255,6 +256,69 @@ func TestMigrationAdoptsFilesInPlaceAndHoldsAutomationUntilFinished(t *testing.T
 	if status := migrationStatus(t, env); status.Held != 0 {
 		t.Fatalf("finish must release every hold: %+v", status)
 	}
+}
+
+func TestLidarrImportKeepsTheOwnedEditionAndLeavesTheBackCatalogAlone(t *testing.T) {
+	env := newMigrationEnv(t, false)
+	ctx := context.Background()
+	importMusic := func(files bool) {
+		t.Helper()
+		view := previewPlan(t, env.handler, env)
+		result := applyPlan(t, env.handler, view.ID, applyInput(env, func(input *ApplyInput) {
+			input.Movies, input.TV, input.Providers, input.Subtitles, input.Torrents, input.TorrentJobs = false, false, false, false, false, false
+			input.Files = files
+		}))
+		if result.Totals.Failed != 0 {
+			t.Fatalf("apply: %+v", result.Failures)
+		}
+		// The monitor loop runs during a migration and must not add albums to an artist that is still held.
+		before, _ := env.music.Albums(ctx)
+		_, _ = env.music.Sync(ctx, true)
+		if after, err := env.music.Albums(ctx); err != nil || len(after) != len(before) {
+			t.Fatalf("a held artist was refreshed: %d albums became %d, %v", len(before), len(after), err)
+		}
+		if code, raw := migrationCall(t, env.handler, http.MethodPost, "/api/v1/migration/finish", "{}"); code != http.StatusOK {
+			t.Fatalf("finish: %d %s", code, raw)
+		}
+	}
+	checkOwned := func(when string) music.Album {
+		t.Helper()
+		album, err := env.music.AlbumByReleaseGroup(ctx, albumMBID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(album.Tracks) != 2 || album.Tracks[1].Title != "Owned Song" || album.Tracks[1].Missing || album.EditionID != ownedEdition || album.ReleaseDate != "2019-05-01" {
+			t.Fatalf("%s: want the owned edition's tracks without its DVD and the first release date, got %+v", when, album)
+		}
+		return album
+	}
+
+	importMusic(false)
+	if album, err := env.music.AlbumByReleaseGroup(ctx, albumMBID); err != nil || len(album.Files) != 0 || album.EditionID != ownedEdition || album.Tracks[1].Title != "Owned Song" {
+		t.Fatalf("an album without files must still use the edition selected in Lidarr: %+v, %v", album, err)
+	}
+	importMusic(true)
+	checkOwned("after the import")
+	// A forced pass refreshes the artist and every monitored album, then searches whatever is wanted.
+	_, _ = env.music.Sync(ctx, true)
+	album := checkOwned("after a refresh")
+	old, err := env.music.AlbumByReleaseGroup(ctx, oldAlbumMBID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Monitored || old.LastSearchAt != nil {
+		t.Fatalf("an album Lidarr did not list must be neither monitored nor searched: %+v", old)
+	}
+
+	// An album Constellarr already had in the default edition follows the files Lidarr has for it.
+	if err := env.music.Store.PatchAlbumData(ctx, album.ID, map[string]any{"editionId": "", "files": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := env.music.RefreshAlbum(ctx, album.ID); err != nil || other.Tracks[1].Title != "Default Song" {
+		t.Fatalf("default edition: %+v, %v", other.Tracks, err)
+	}
+	importMusic(true)
+	checkOwned("after importing onto an existing album")
 }
 
 func TestMigrationPathCheckResumeAndFinishGuard(t *testing.T) {

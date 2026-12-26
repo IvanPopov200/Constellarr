@@ -90,7 +90,7 @@ func TestBrainzSearchContracts(t *testing.T) {
 		t.Fatalf("artistAlbums = %v, %v", groups, err)
 	}
 
-	album, err := client.lookupAlbum(ctx, testGroupID)
+	album, err := client.lookupAlbum(ctx, testGroupID, "")
 	if err != nil {
 		t.Fatalf("lookupAlbum: %v", err)
 	}
@@ -105,6 +105,36 @@ func TestBrainzSearchContracts(t *testing.T) {
 	}
 	if album.Tracks[0].DurationMS != 60000 || album.Tracks[1].Artist != "" {
 		t.Fatalf("track details were not parsed: %+v", album.Tracks)
+	}
+}
+
+func TestBrainzLookupUsesTheChosenEdition(t *testing.T) {
+	const edition, deleted = "9cd1c1e1-1e1e-4b1e-8b1e-2e2e2e2e2e2e", "9cd1c1e1-1e1e-4b1e-8b1e-3e3e3e3e3e3e"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/release-group/" + testGroupID:
+			writeJSONBody(t, w, `{"id":"`+testGroupID+`","title":"Absolution","first-release-date":"2003-09-15","releases":[{"id":"default","status":"Official"}]}`)
+		case "/release/default":
+			writeJSONBody(t, w, `{"date":"2003-09-29","media":[{"position":1,"format":"DVD","tracks":[{"position":1,"title":"Default"}]}]}`)
+		case "/release/" + edition:
+			writeJSONBody(t, w, `{"date":"2019-01-01","media":[{"position":1,"format":"DVD-Video","tracks":[{"position":1,"title":"Video"}]},{"position":2,"format":"CD","tracks":[{"position":1,"title":"Remaster"}]}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client, err := newBrainz(server.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		edition, title, date string
+		disc                 int
+	}{{"", "Default", "2003-09-29", 1}, {edition, "Remaster", "2003-09-15", 2}, {deleted, "Default", "2003-09-29", 1}} {
+		album, err := client.lookupAlbum(context.Background(), testGroupID, want.edition)
+		if err != nil || len(album.Tracks) != 1 || album.Tracks[0].Title != want.title || album.Tracks[0].Disc != want.disc || album.ReleaseDate != want.date {
+			t.Errorf("edition %q = %+v, %v; want only %q on disc %d released %s", want.edition, album, err, want.title, want.disc, want.date)
+		}
 	}
 }
 

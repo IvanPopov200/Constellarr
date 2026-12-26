@@ -38,6 +38,10 @@ type lidarrAlbum struct {
 	Statistics     struct {
 		TrackFileCount int `json:"trackFileCount"`
 	} `json:"statistics"`
+	Releases []struct {
+		ForeignReleaseID string `json:"foreignReleaseId"`
+		Monitored        bool   `json:"monitored"`
+	} `json:"releases"`
 }
 
 type lidarrNaming struct {
@@ -79,7 +83,7 @@ func (s *Service) discoverLidarr(ctx context.Context, connection Connection) (sn
 		}
 	}
 	for _, root := range roots {
-		out.Music.Roots = append(out.Music.Roots, RootPlan{Source: AppLidarr, Media: MediaMusic, Path: root.Path, Accessible: root.Accessible})
+		out.Music.Roots = append(out.Music.Roots, RootPlan{Source: AppLidarr, Media: MediaMusic, Path: lidarrRoot(root.Path), Accessible: root.Accessible})
 	}
 	out.Music.Profiles = append(out.Music.Profiles, s.lidarrProfiles(profiles)...)
 	labels := tagLabels(tags)
@@ -90,7 +94,7 @@ func (s *Service) discoverLidarr(ctx context.Context, connection Connection) (sn
 			Monitored:     artist.Monitored, MonitorOption: lidarrMonitorOption(artist.MonitorNewItems),
 			Type: strings.TrimSpace(artist.ArtistType),
 			Tags: labelsFor(labels, artist.Tags), ProfileKey: profileKey(AppLidarr, artist.QualityProfileID),
-			RootPath: artist.RootFolderPath,
+			RootPath: lidarrRoot(artist.RootFolderPath),
 		}
 		if plan.Name == "" {
 			plan.Name = plan.MusicBrainzID
@@ -112,8 +116,15 @@ func (s *Service) discoverLidarr(ctx context.Context, connection Connection) (sn
 			for _, album := range albums {
 				entry := MusicAlbumPlan{
 					ID: album.ID, Title: strings.TrimSpace(album.Title), MusicBrainzID: strings.ToLower(strings.TrimSpace(album.ForeignAlbumID)),
-					Year: yearFromDate(album.ReleaseDate), Type: strings.TrimSpace(album.AlbumType), Monitored: album.Monitored,
-					Files: files[album.ID], Owned: album.Statistics.TrackFileCount > 0 || len(files[album.ID]) > 0,
+					Year: yearFromDate(album.ReleaseDate), Type: strings.TrimSpace(album.AlbumType),
+					// Lidarr leaves the albums of an unmonitored artist alone; Constellarr decides per album.
+					Monitored: album.Monitored && artist.Monitored,
+					Files:     files[album.ID], Owned: album.Statistics.TrackFileCount > 0 || len(files[album.ID]) > 0,
+				}
+				for _, release := range album.Releases {
+					if release.Monitored && validMusicBrainzID(release.ForeignReleaseID) {
+						entry.EditionID = strings.ToLower(strings.TrimSpace(release.ForeignReleaseID))
+					}
 				}
 				if !validMusicBrainzID(entry.MusicBrainzID) {
 					entry.Unsupported = "the album has no MusicBrainz identifier; add it manually after migration"
@@ -196,15 +207,20 @@ func (s *Service) lidarrTrackFiles(ctx context.Context, connection Connection, h
 	return byAlbum, nil
 }
 
-func lidarrMonitorOption(mode string) string {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "none":
-		return "none"
-	case "new":
-		return "future"
-	default:
-		return "all"
+// lidarrRoot drops the trailing slash Lidarr reports on an artist's root folder but not on the root folder itself.
+func lidarrRoot(folder string) string {
+	if trimmed := strings.TrimRight(folder, `/\`); trimmed != "" {
+		return trimmed
 	}
+	return folder
+}
+
+// lidarrMonitorOption never returns "all": Lidarr's covers albums that appear later, Constellarr's the whole back catalog.
+func lidarrMonitorOption(mode string) string {
+	if strings.EqualFold(strings.TrimSpace(mode), "none") {
+		return "none"
+	}
+	return "future"
 }
 
 var musicBrainzPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

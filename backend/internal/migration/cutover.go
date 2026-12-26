@@ -706,6 +706,12 @@ func (s *Service) applyAlbumFiles(ctx context.Context, plan *Plan, item PlanItem
 	if len(adopt) == 0 && missing == len(album.Files) {
 		return itemSkipped, "none of the album's files are usable at the mapped local path; nothing was changed"
 	}
+	// The files carry the disc and track numbers of Lidarr's edition, so an album already here follows it too.
+	if album.EditionID != "" && stored.EditionID != album.EditionID {
+		if _, err := s.music.UseEdition(ctx, stored.ID, album.EditionID); err != nil {
+			return itemFailed, err.Error()
+		}
+	}
 	if len(adopt) > 0 {
 		if _, err := s.music.Adopt(ctx, stored.ID, rootID, adopt); err != nil {
 			return itemFailed, err.Error()

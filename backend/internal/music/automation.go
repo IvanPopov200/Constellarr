@@ -152,12 +152,17 @@ func (s *Service) refreshArtists(ctx context.Context, cfg Config, force bool) er
 	if err != nil {
 		return err
 	}
+	held, err := holds.Held(ctx, s.Store.pool, holds.Artist)
+	if err != nil {
+		return err
+	}
 	refreshed := 0
 	for _, artist := range artists {
 		if refreshed >= maxArtistsRefresh || ctx.Err() != nil {
 			break
 		}
-		if !artist.Monitored || artist.MusicBrainzID == "" || artist.MonitorOption == "none" {
+		// A refresh during a migration would add the albums the import is about to add itself.
+		if !artist.Monitored || artist.MusicBrainzID == "" || artist.MonitorOption == "none" || held[artist.MusicBrainzID] {
 			continue
 		}
 		if !force && artist.LastRefreshAt != nil && time.Since(*artist.LastRefreshAt) < artistRefreshHours*time.Hour {

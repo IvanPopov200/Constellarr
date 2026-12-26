@@ -45,7 +45,7 @@ when a provider is not configured.
 | POST | `/music/config/test` | Test MusicBrainz, the indexer, and ffprobe |
 | GET/POST | `/music/artists` | List artists with their albums; add an artist (MusicBrainz ID or manual name) |
 | GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
-| POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`); `all` also monitors the artist's existing albums and `missing` those without files |
+| POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`); `all` also monitors the artist's existing albums and `missing` those without files; `future` monitors only albums whose full release date is on or after the day the artist was added |
 | POST | `/music/artists/{id}/refresh` | Re-read metadata and pick up new releases |
 | GET | `/music/artists/{id}/history` | Artist events, including download and import failures of its albums |
 | GET/POST | `/music/albums` | List the album library; add an album for an artist |
@@ -54,7 +54,7 @@ when a provider is not configured.
 | POST | `/music/albums/{id}/search` | Scored release candidates with quality decisions |
 | POST | `/music/albums/{id}/grab` | `{releaseId, override}` queues the download and records ownership |
 | POST | `/music/albums/{id}/search/automatic` | Searches once and grabs the release scheduled searches would pick: `202` with `{grabbed: Release, job: Job, considered}`, `200` with `{grabbed: null, considered, reason}` when none fits, `409` while the album has a download in progress |
-| POST | `/music/albums/{id}/refresh` | Re-read release metadata and the tracklist |
+| POST | `/music/albums/{id}/refresh` | Re-read release metadata and the tracklist of the album's `editionId`, or of the first official release when it has none |
 | POST | `/music/albums/{id}/rename` | `{preview}` renders or applies the naming templates |
 | GET | `/music/albums/{id}/history` | Album events |
 | GET | `/music/albums/{id}/cover` | The imported cover file, else a Cover Art Archive image cached for 30 days under the download directory (a miss is remembered for a day); `?w=` returns a cached thumbnail as for movie posters |

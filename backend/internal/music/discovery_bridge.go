@@ -35,7 +35,7 @@ func (s *Service) LookupReleaseGroup(ctx context.Context, releaseGroupID string)
 	if err != nil {
 		return ReleaseGroup{}, err
 	}
-	looked, err := client.lookupAlbum(ctx, mbid)
+	looked, err := client.lookupAlbum(ctx, mbid, "")
 	if err != nil {
 		return ReleaseGroup{}, err
 	}

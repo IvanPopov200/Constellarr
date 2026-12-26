@@ -115,6 +115,7 @@ type Album struct {
 	ArtistID      string     `json:"artistId"`
 	ArtistName    string     `json:"artistName"`
 	MusicBrainzID string     `json:"musicBrainzId"`
+	EditionID     string     `json:"editionId,omitempty"` // The MusicBrainz release the tracklist comes from; empty means the first official one.
 	Title         string     `json:"title"`
 	Year          int        `json:"year"`
 	ReleaseDate   string     `json:"releaseDate"`
@@ -233,6 +234,7 @@ type AlbumResult struct {
 	ArtistName    string `json:"artistName"`
 	ArtistID      string `json:"artistId"`
 	Year          int    `json:"year"`
+	ReleaseDate   string `json:"-"`
 	Type          string `json:"type"`
 	Score         int    `json:"score"`
 	InLibrary     bool   `json:"inLibrary,omitempty"`
@@ -255,6 +257,7 @@ type AddArtistInput struct {
 type AddAlbumInput struct {
 	ArtistID      string `json:"artistId"`
 	MusicBrainzID string `json:"musicBrainzId"`
+	EditionID     string `json:"-"`
 	Title         string `json:"title"`
 	Year          int    `json:"year"`
 	Monitored     bool   `json:"monitored"`
