@@ -326,7 +326,7 @@ func jellyfinRequest(ctx context.Context, cfg Config, method, endpoint string, q
 	if err != nil {
 		return errors.New("Jellyfin URL is not usable")
 	}
-	req.Header.Set("X-Emby-Token", cfg.JellyfinAPIKey)
+	req.Header.Set("Authorization", `MediaBrowser Token="`+cfg.JellyfinAPIKey+`"`)
 	client := &http.Client{
 		Timeout:       providerTimeout,
 		Transport:     jellyfinTransport,

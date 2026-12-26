@@ -1181,7 +1181,7 @@ func (s *Service) discoverJellyfin(ctx context.Context, connection Connection) (
 	if err := jellyfin.CheckCredentialURL(connection.URL); err != nil {
 		return nil, &upstreamError{app: AppJellyfin, reason: err.Error(), cause: err}
 	}
-	headers := map[string]string{"X-Emby-Token": connection.APIKey}
+	headers := map[string]string{"Authorization": `MediaBrowser Token="` + connection.APIKey + `"`}
 	var info struct {
 		Version string `json:"Version"`
 		Product string `json:"ProductName"`

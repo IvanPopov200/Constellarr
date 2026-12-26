@@ -79,7 +79,7 @@ func newPlaybackEnv(t *testing.T, roots ...string) *playbackEnv {
 func (e *playbackEnv) connect(t *testing.T) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/Library/Refresh" && r.Header.Get("X-Emby-Token") == "synthetic-key" {
+		if r.Method == http.MethodPost && r.URL.Path == "/Library/Refresh" && r.Header.Get("Authorization") == `MediaBrowser Token="synthetic-key"` {
 			e.scans.Add(1)
 			if e.failScans.Load() {
 				w.WriteHeader(http.StatusInternalServerError)
@@ -89,7 +89,7 @@ func (e *playbackEnv) connect(t *testing.T) {
 		query := r.URL.Query()
 		found, parent := []jellyfinItem{}, query.Get("ParentId")
 		switch {
-		case r.URL.Path != "/Items" || r.Header.Get("X-Emby-Token") != "synthetic-key" || query.Get("Fields") != "Path,ProviderIds":
+		case r.URL.Path != "/Items" || r.Header.Get("Authorization") != `MediaBrowser Token="synthetic-key"` || query.Get("Fields") != "Path,ProviderIds":
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		case query.Get("IncludeItemTypes") == "Movie,Series,Episode,MusicAlbum" && parent == "":

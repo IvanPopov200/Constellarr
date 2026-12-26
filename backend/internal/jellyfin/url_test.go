@@ -152,7 +152,7 @@ func TestTransportRefusesLocalHostnameResolvingToPublicIP(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.Header.Set("X-Emby-Token", "secret-token")
+			req.Header.Set("Authorization", `MediaBrowser Token="secret-token"`)
 			resp, err := client.Do(req)
 			if resp != nil {
 				resp.Body.Close()

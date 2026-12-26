@@ -736,7 +736,7 @@ func newRedirectFixture(t *testing.T, location func(r *http.Request) string) *re
 	fixture.keys.Store("")
 	fixture.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fixture.calls.Add(1)
-		seen := firstNonEmpty(r.Header.Get("X-Api-Key"), r.Header.Get("X-API-KEY"), r.Header.Get("X-Emby-Token"))
+		seen := firstNonEmpty(r.Header.Get("X-Api-Key"), r.Header.Get("X-API-KEY"), r.Header.Get("Authorization"))
 		if user, password, ok := r.BasicAuth(); ok {
 			seen = firstNonEmpty(seen, user+":"+password)
 		}
@@ -764,7 +764,7 @@ func TestAuthenticatedRedirectsNeverLeaveTheOrigin(t *testing.T) {
 	}{
 		{"X-Api-Key", func(url string) Connection { return Connection{App: AppRadarr, URL: url, APIKey: "radarr-secret"} }},
 		{"X-API-KEY", func(url string) Connection { return Connection{App: AppBazarr, URL: url, APIKey: "bazarr-secret"} }},
-		{"X-Emby-Token", func(url string) Connection { return Connection{App: AppJellyfin, URL: url, APIKey: "jellyfin-secret"} }},
+		{"MediaBrowser token", func(url string) Connection { return Connection{App: AppJellyfin, URL: url, APIKey: "jellyfin-secret"} }},
 		{"apikey query", func(url string) Connection { return Connection{App: AppSABnzbd, URL: url, APIKey: "sab-secret"} }},
 		{"basic auth", func(url string) Connection {
 			return Connection{App: AppNZBGet, URL: url, Username: "nzb-user", Password: "nzb-secret"}

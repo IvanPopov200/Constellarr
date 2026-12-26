@@ -30,7 +30,7 @@ func TestJellyfinLinksMatchProviderIDs(t *testing.T) {
 	listing := make(chan struct{}, 1)
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		if r.URL.Path != "/Items" || r.Header.Get("X-Emby-Token") != key {
+		if r.URL.Path != "/Items" || r.Header.Get("Authorization") != `MediaBrowser Token="`+key+`"` {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

@@ -876,7 +876,7 @@ func TestTVImportNotifiesJellyfinAndWebhook(t *testing.T) {
 	var refreshMu sync.Mutex
 	refreshed := false
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/Library/Refresh" && r.Method == http.MethodPost && r.Header.Get("X-Emby-Token") == "test-token" {
+		if r.URL.Path == "/Library/Refresh" && r.Method == http.MethodPost && r.Header.Get("Authorization") == `MediaBrowser Token="test-token"` {
 			refreshMu.Lock()
 			refreshed = true
 			refreshMu.Unlock()

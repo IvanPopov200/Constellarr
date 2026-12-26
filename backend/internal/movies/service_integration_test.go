@@ -590,7 +590,7 @@ func TestSyncDownloadsImportsCompletedDownload(t *testing.T) {
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/Library/Refresh" {
 			jellyfinCalls++
-			jellyfinToken = r.Header.Get("X-Emby-Token")
+			jellyfinToken = r.Header.Get("Authorization")
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -656,7 +656,7 @@ func TestSyncDownloadsImportsCompletedDownload(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(env.directory, "downloads", "job-import", "output", source.Name)); err != nil {
 		t.Fatalf("hardlink import removed its source: %v", err)
 	}
-	if jellyfinCalls != 1 || jellyfinToken != "jellyfin-secret" {
+	if jellyfinCalls != 1 || jellyfinToken != `MediaBrowser Token="jellyfin-secret"` {
 		t.Fatalf("Jellyfin refresh calls = %d, token = %q", jellyfinCalls, jellyfinToken)
 	}
 	var payload map[string]any
@@ -926,7 +926,7 @@ func TestManualImportConnectionsCalendarAndRemove(t *testing.T) {
 	ctx := context.Background()
 	omdb := omdbServer(t, map[string]omdbFixture{})
 	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/System/Info" || r.Header.Get("X-Emby-Token") != "jellyfin-secret" {
+		if r.Method != http.MethodGet || r.URL.Path != "/System/Info" || r.Header.Get("Authorization") != `MediaBrowser Token="jellyfin-secret"` {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

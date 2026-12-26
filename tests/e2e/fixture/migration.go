@@ -67,7 +67,7 @@ func (s *jellyfinStore) nameTakenLocked(name string) bool {
 }
 
 func jellyfinAuthorized(r *http.Request) bool {
-	return r.Header.Get("X-Emby-Token") == jellyfinKey || strings.Contains(r.Header.Get("Authorization"), `Token="`+jellyfinKey+`"`)
+	return strings.Contains(r.Header.Get("Authorization"), `Token="`+jellyfinKey+`"`)
 }
 
 func jellyfinAdmin(next http.HandlerFunc) http.HandlerFunc {

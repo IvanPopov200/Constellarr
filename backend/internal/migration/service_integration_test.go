@@ -352,7 +352,7 @@ func arrFixture(t *testing.T, calls *atomic.Int64, routes map[string]string, exp
 			key = strings.TrimSpace(r.Header.Get("X-API-KEY"))
 		}
 		if key == "" {
-			key = strings.TrimSpace(r.Header.Get("X-Emby-Token"))
+			key = strings.TrimSuffix(strings.TrimPrefix(r.Header.Get("Authorization"), `MediaBrowser Token="`), `"`)
 		}
 		if rejectKey || key != expectedKey {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

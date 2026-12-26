@@ -74,7 +74,7 @@ func TestHomeJellyfinRowsMapToLibraryForTheLinkedAccount(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if r.Header.Get("X-Emby-Token") != key {
+		if r.Header.Get("Authorization") != `MediaBrowser Token="`+key+`"` {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
