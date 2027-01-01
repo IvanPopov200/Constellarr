@@ -124,7 +124,7 @@ export function MovieReleases({ movie, onGrabbed }: { movie: Movie; onGrabbed: (
             <ConfirmDialog
               tone="default"
               title="Download this release anyway?"
-              description={`${reasons.map(sentence).join('. ') || 'It is not allowed by the quality profile'}.`}
+              description={`${reasons.map(sentence).join('. ') || 'It is not allowed by the quality profile'}.${current ? ' Once imported, it replaces the current file, which is permanently deleted.' : ''}`}
               confirmLabel="Download anyway"
               onConfirm={() => grab(release)}
               trigger={<Button variant="ghost" size="sm" className="max-sm:-ml-3 sm:-mr-3" disabled={grabbing !== ''} aria-label={`Download ${release.title} anyway`}>Download anyway</Button>}

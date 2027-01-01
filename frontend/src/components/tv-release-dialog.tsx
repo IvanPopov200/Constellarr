@@ -242,7 +242,7 @@ export function ReleaseDialog({
                       trigger={button}
                       tone="default"
                       title="Download this release anyway?"
-                      description={`${reasons.map(sentence).join('. ') || 'It is not allowed by the quality profile'}.`}
+                      description={`${reasons.map(sentence).join('. ') || 'It is not allowed by the quality profile'}.${files ? ' Once imported, it replaces any file these episodes already have, which is permanently deleted.' : ''}`}
                       confirmLabel="Download anyway"
                       onConfirm={() => grab(release)}
                     />

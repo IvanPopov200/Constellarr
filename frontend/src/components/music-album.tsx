@@ -61,7 +61,7 @@ export function AlbumView({
   const [busy, setBusy] = useState('')
   const [dialog, setDialog] = useState<'releases' | 'remove' | null>(null)
   const [rename, setRename] = useState<RenameResult | null>(null)
-  const [recycle, setRecycle] = useState(false)
+  const [deleteFiles, setDeleteFiles] = useState(false)
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -263,12 +263,12 @@ export function AlbumView({
           confirmLabel="Remove"
           onClose={() => setDialog(null)}
           onConfirm={async () => {
-            await musicApi.removeAlbum(album.id, recycle)
+            await musicApi.removeAlbum(album.id, deleteFiles)
             toast(`Removed ${album.title}`)
             onRemoved()
           }}
         >
-          {files.length > 0 && <Switch label="Also move its files to .recycle" checked={recycle} onChange={setRecycle} />}
+          {files.length > 0 && <Switch label="Also delete its files from disk" description="They are permanently deleted. This cannot be undone." checked={deleteFiles} onChange={setDeleteFiles} />}
         </MusicConfirm>
       )}
       {rename && (

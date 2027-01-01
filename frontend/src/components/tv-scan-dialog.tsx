@@ -188,68 +188,71 @@ export function ScanDialog({
       ) : candidates === null ? null : actionable.length === 0 ? (
         <p className="text-[13.5px] text-muted-foreground">{owned.length > 0 ? 'Nothing new to import.' : 'No video files found in this folder.'}</p>
       ) : (
-        <ul className={cn('divide-y divide-border border-t border-border transition-opacity duration-200', scanning && 'opacity-50')}>
-          {actionable.map((candidate) => {
-            const draft = drafts[candidate.path]
-            const done = imported[candidate.path]
-            const busy = importing.has(candidate.path)
-            const change = (next: Partial<Draft>) => setDrafts((previous) => ({ ...previous, [candidate.path]: { ...draft, ...next } }))
-            return (
-              <li key={candidate.path} className="py-3.5">
-                <div className="flex items-start gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13.5px] font-medium" title={candidate.path}>
-                      {fileName(candidate.path)}
-                    </p>
-                    <p className="figures mt-0.5 text-xs text-muted-foreground">
-                      {formatBytes(candidate.size)}
-                      {candidate.quality && ` · ${candidate.quality}`}
-                      {candidate.airDate && ` · aired ${candidate.airDate}`}
-                      {!candidate.matchedSeriesId && !done && <span className="text-signal"> · No match</span>}
-                    </p>
+        <>
+          <p className="text-[12.5px] text-muted-foreground">Importing over an episode that already has a file permanently deletes the old one.</p>
+          <ul className={cn('divide-y divide-border border-t border-border transition-opacity duration-200', scanning && 'opacity-50')}>
+            {actionable.map((candidate) => {
+              const draft = drafts[candidate.path]
+              const done = imported[candidate.path]
+              const busy = importing.has(candidate.path)
+              const change = (next: Partial<Draft>) => setDrafts((previous) => ({ ...previous, [candidate.path]: { ...draft, ...next } }))
+              return (
+                <li key={candidate.path} className="py-3.5">
+                  <div className="flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13.5px] font-medium" title={candidate.path}>
+                        {fileName(candidate.path)}
+                      </p>
+                      <p className="figures mt-0.5 text-xs text-muted-foreground">
+                        {formatBytes(candidate.size)}
+                        {candidate.quality && ` · ${candidate.quality}`}
+                        {candidate.airDate && ` · aired ${candidate.airDate}`}
+                        {!candidate.matchedSeriesId && !done && <span className="text-signal"> · No match</span>}
+                      </p>
+                    </div>
+                    {done ? (
+                      <p className="flex h-8 shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+                        <CheckIcon aria-hidden="true" className="size-4 text-success" />
+                        Imported
+                      </p>
+                    ) : (
+                      <Button size="sm" variant="outline" className="min-w-22 shrink-0" disabled={busy || importingAll} aria-label={`Import ${fileName(candidate.path)}`} onClick={() => void importOne(candidate)} busy={busy}>
+                        Import
+                      </Button>
+                    )}
                   </div>
+                  {candidate.error && <p className="mt-1 text-xs text-destructive first-letter:uppercase">{candidate.error}</p>}
                   {done ? (
-                    <p className="flex h-8 shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground">
-                      <CheckIcon aria-hidden="true" className="size-4 text-success" />
-                      Imported
-                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">Into {done}</p>
                   ) : (
-                    <Button size="sm" variant="outline" className="min-w-22 shrink-0" disabled={busy || importingAll} aria-label={`Import ${fileName(candidate.path)}`} onClick={() => void importOne(candidate)} busy={busy}>
-                      Import
-                    </Button>
+                    <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_4.5rem_6rem] gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_8rem]">
+                      <Select aria-label="Series" className="w-full" value={draft.seriesId} onChange={(event) => change({ seriesId: event.target.value })}>
+                        <option value="">Choose series…</option>
+                        {series.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.metadata.title}
+                            {item.metadata.year > 0 ? ` (${item.metadata.year})` : ''}
+                          </option>
+                        ))}
+                      </Select>
+                      <Prefixed prefix="S">
+                        <Input aria-label="Season" inputMode="numeric" className="pl-7" value={draft.season} onChange={(event) => change({ season: event.target.value })} />
+                      </Prefixed>
+                      <Prefixed prefix="E">
+                        <Input aria-label="Episodes" placeholder="1, 2" className="pl-7" value={draft.episodes} onChange={(event) => change({ episodes: event.target.value })} />
+                      </Prefixed>
+                    </div>
                   )}
-                </div>
-                {candidate.error && <p className="mt-1 text-xs text-destructive first-letter:uppercase">{candidate.error}</p>}
-                {done ? (
-                  <p className="mt-1 text-xs text-muted-foreground">Into {done}</p>
-                ) : (
-                  <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_4.5rem_6rem] gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_8rem]">
-                    <Select aria-label="Series" className="w-full" value={draft.seriesId} onChange={(event) => change({ seriesId: event.target.value })}>
-                      <option value="">Choose series…</option>
-                      {series.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.metadata.title}
-                          {item.metadata.year > 0 ? ` (${item.metadata.year})` : ''}
-                        </option>
-                      ))}
-                    </Select>
-                    <Prefixed prefix="S">
-                      <Input aria-label="Season" inputMode="numeric" className="pl-7" value={draft.season} onChange={(event) => change({ season: event.target.value })} />
-                    </Prefixed>
-                    <Prefixed prefix="E">
-                      <Input aria-label="Episodes" placeholder="1, 2" className="pl-7" value={draft.episodes} onChange={(event) => change({ episodes: event.target.value })} />
-                    </Prefixed>
-                  </div>
-                )}
-                {rowErrors[candidate.path] && (
-                  <p role="alert" className="mt-1.5 text-xs text-destructive">
-                    {rowErrors[candidate.path]}
-                  </p>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+                  {rowErrors[candidate.path] && (
+                    <p role="alert" className="mt-1.5 text-xs text-destructive">
+                      {rowErrors[candidate.path]}
+                    </p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
       {owned.length > 0 && (
         <Disclosure title={`${owned.length} file${owned.length === 1 ? '' : 's'} already in the library`} className={cn(actionable.length === 0 && 'border-t-0')}>

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -125,26 +124,23 @@ func TestPublishSidecarBacksUpAndVerifies(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(root, "Film.2020.en.srt")); err != nil || string(data) != nszSRT {
 		t.Fatalf("published content: %v %q", err, data)
 	}
-	// Replacing recycles the previous file instead of overwriting it.
 	if _, err := PublishSidecar(ctx, PublishTarget{
 		RootPath: root, VideoPath: "Film.2020.mkv", Language: "en",
 		Format: FormatSRT, Source: "ai", Data: []byte(nszSRT2),
 	}); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
-	recycled, err := os.ReadFile(filepath.Join(root, ".recycle", "Film.2020.en.srt"))
-	if err != nil || string(recycled) != nszSRT {
-		t.Fatalf("recycled backup: %v %q", err, recycled)
+	if data, err := os.ReadFile(filepath.Join(root, "Film.2020.en.srt")); err != nil || string(data) != nszSRT2 {
+		t.Fatalf("replaced content: %v %q", err, data)
 	}
-	// Publishing identical bytes must not create a second recycle entry.
 	if _, err := PublishSidecar(ctx, PublishTarget{
 		RootPath: root, VideoPath: "Film.2020.mkv", Language: "en",
 		Format: FormatSRT, Source: "ai", Data: []byte(nszSRT2),
 	}); err != nil {
 		t.Fatalf("idempotent publish: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".recycle", "Film.2020.en (1).srt")); !os.IsNotExist(err) {
-		t.Fatal("identical publish must not recycle again")
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 2 {
+		t.Fatalf("library after replacing = %v, %v; want the video and one subtitle", entries, err)
 	}
 }
 
@@ -172,38 +168,6 @@ func TestPublishSidecarRejectsUnsafeInputs(t *testing.T) {
 			t.Fatalf("temporary file was left behind: %s", entry.Name())
 		}
 	}
-}
-
-func TestPublishSidecarKeepsOriginalWhenRecycleIsFull(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "Film.mkv"), "video")
-	writeFile(t, filepath.Join(root, "Film.en.srt"), nszSRT)
-	if err := os.MkdirAll(filepath.Join(root, ".recycle"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range recycleAttempts("Film.en.srt") {
-		writeFile(t, filepath.Join(root, ".recycle", name), "old")
-	}
-	_, err := PublishSidecar(context.Background(), PublishTarget{
-		RootPath: root, VideoPath: "Film.mkv", Language: "en", Data: []byte(nszSRT2),
-	})
-	if err == nil {
-		t.Fatal("expected a conflict when every recycle name is taken")
-	}
-	if data, readErr := os.ReadFile(filepath.Join(root, "Film.en.srt")); readErr != nil || string(data) != nszSRT {
-		t.Fatalf("original subtitle was lost: %v %q", readErr, data)
-	}
-	if entries, _ := os.ReadDir(root); len(entries) != 3 {
-		t.Fatalf("unexpected files left behind: %v", entries)
-	}
-}
-
-func recycleAttempts(rel string) []string {
-	names := []string{rel}
-	for i := 1; i < 16; i++ {
-		names = append(names, strings.TrimSuffix(rel, ".srt")+" ("+strconv.Itoa(i)+").srt")
-	}
-	return names
 }
 
 func TestListSidecarsFiltersForeignFiles(t *testing.T) {

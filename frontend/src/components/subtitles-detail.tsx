@@ -138,7 +138,7 @@ function SheetBody({ target, profiles, canWrite, providerReady, translationEnabl
     }
     setJob({ task: scope, job: current })
     onChanged()
-    if (scope === 'overview') await reload() // Try another already recycled the previous file.
+    if (scope === 'overview') await reload() // Try another already deleted the previous file.
     for (let polls = 0; alive.current && activeJob(current) && polls < 500; polls++) {
       await sleep(1200)
       try {
@@ -356,7 +356,7 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
                             </Button>
                           }
                           title={`Try another ${variantText(sidecar)} subtitle?`}
-                          description="This file moves to the library's .recycle folder and later searches skip it. The next match at or above the minimum score takes its place. If none qualifies, the language stays missing."
+                          description="This file is permanently deleted and later searches skip it. The next match at or above the minimum score takes its place. If none qualifies, the language stays missing."
                           confirmLabel="Try another"
                           tone="default"
                           onConfirm={async () => {
@@ -375,7 +375,7 @@ function Overview({ ctx, profiles, open }: { ctx: ToolContext; profiles: Subtitl
                           </Button>
                         }
                         title={`Delete the ${variantText(sidecar)} subtitles?`}
-                        description={`The file moves to the library's .recycle folder, where you can restore it by hand.${sidecar.fileId ? ' Later searches skip this download. You can allow it again in Find.' : ''}`}
+                        description={`The file is permanently deleted from disk.${sidecar.fileId ? ' Later searches skip this download. You can allow it again in Find.' : ''}`}
                         confirmLabel="Delete"
                         onConfirm={async () => {
                           await subtitlesApi.deleteFile(sidecar.kind, sidecar.videoId, sidecar.path)

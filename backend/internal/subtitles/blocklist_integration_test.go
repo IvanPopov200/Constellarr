@@ -130,17 +130,6 @@ func (f *blocklistFixture) row(t *testing.T) Sidecar {
 	return sidecar
 }
 
-func (f *blocklistFixture) recycled(t *testing.T) []string {
-	t.Helper()
-	matches, _ := filepath.Glob(filepath.Join(f.root, ".recycle", "Movies", "Film (2020)", "*.srt"))
-	contents := []string{}
-	for _, match := range matches {
-		data, _ := os.ReadFile(match)
-		contents = append(contents, strings.TrimSpace(string(data[strings.LastIndex(string(data), "File "):])))
-	}
-	return contents
-}
-
 func fileIDs(results []Result) []string {
 	ids := []string{}
 	for _, result := range results {
@@ -214,8 +203,8 @@ func TestTryAnotherDownloadsNextBest(t *testing.T) {
 		t.Fatalf("the removed subtitle is still in place: %v", err)
 	}
 	f.runQueued(t)
-	if got := f.installed(t); got != "File 43" || strings.Join(f.recycled(t), ",") != "File 42" {
-		t.Fatalf("installed %q, recycled %v", got, f.recycled(t))
+	if got := f.installed(t); got != "File 43" {
+		t.Fatalf("installed %q", got)
 	}
 
 	result, err := f.service.TryAnother(ctx, KindMovie, f.video.ID, f.row(t).Path)
@@ -279,8 +268,8 @@ func TestUpgradeReplacesWeakerMatchWithinWindow(t *testing.T) {
 	}
 	f.service.searchUpgrades(ctx, cfg)
 	jobs := f.runQueued(t)
-	if len(jobs) != 1 || f.installed(t) != "File 44" || strings.Join(f.recycled(t), ",") != "File 42" {
-		t.Fatalf("upgrade jobs %+v installed %q recycled %v", jobs, f.installed(t), f.recycled(t))
+	if len(jobs) != 1 || f.installed(t) != "File 44" {
+		t.Fatalf("upgrade jobs %+v installed %q", jobs, f.installed(t))
 	}
 	if row := f.row(t); row.MatchedBy != matchHash || row.FileID != "44" {
 		t.Fatalf("upgraded row = %+v", row)

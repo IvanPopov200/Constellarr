@@ -158,7 +158,7 @@ function ArtistView({
   const [option, setOption] = useState<{ value: string; replaced: string } | null>(null)
   const [busy, setBusy] = useState('')
   const [removing, setRemoving] = useState(false)
-  const [recycle, setRecycle] = useState(false)
+  const [deleteFiles, setDeleteFiles] = useState(false)
   const [history, setHistory] = useState<HistoryEntry[]>([])
 
   const loadHistory = useCallback(
@@ -301,13 +301,13 @@ function ArtistView({
           confirmLabel="Remove artist"
           onClose={() => setRemoving(false)}
           onConfirm={async () => {
-            await musicApi.removeArtist(artist.id, recycle)
+            await musicApi.removeArtist(artist.id, deleteFiles)
             toast(`Removed ${artist.name}`)
             onClose()
             onChanged()
           }}
         >
-          {owned > 0 && <Switch label="Also move downloaded files to .recycle" checked={recycle} onChange={setRecycle} />}
+          {owned > 0 && <Switch label="Also delete downloaded files from disk" description="They are permanently deleted. This cannot be undone." checked={deleteFiles} onChange={setDeleteFiles} />}
         </MusicConfirm>
       )}
     </div>

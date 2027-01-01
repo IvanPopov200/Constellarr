@@ -38,6 +38,8 @@ export function availableFiles(movie: Movie): MovieFile[] {
   return (movie.files ?? []).filter((file) => !file.missing)
 }
 
+export const torrentCopyNote = 'A torrent that is still seeding keeps its own copy until you remove it from Torrents.'
+
 export function bestFile(movie: Movie): MovieFile | null {
   return availableFiles(movie).reduce<MovieFile | null>((best, file) => (!best || file.score >= best.score ? file : best), null)
 }

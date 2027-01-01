@@ -267,16 +267,14 @@ func TestImportRefusesUnrelatedExistingMedia(t *testing.T) {
 	if readFile(t, dest) != "another-version" {
 		t.Fatal("unrelated media was replaced")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 	readFile(t, filepath.Join(src, "Movie.mkv"))
 }
 
-func TestImportUpgradeArchivesOwnedVersion(t *testing.T) {
-	t.Run("replace archived with collision", func(t *testing.T) {
+func TestImportUpgradeDeletesOwnedVersion(t *testing.T) {
+	t.Run("replace at the same path", func(t *testing.T) {
 		src, lib := t.TempDir(), t.TempDir()
 		dest := filepath.Join(lib, "Movie (2020)", "Movie (2020).mkv")
 		writeFile(t, dest, "old-version")
-		writeFile(t, filepath.Join(lib, ".recycle", "Movie (2020)", "Movie (2020).mkv"), "even-older")
 		writeFile(t, filepath.Join(src, "Movie.mkv"), "brand-new-content")
 		opts := Options{
 			SourceRoot: src, Root: lib, Metadata: metadata.Title{Title: "Movie", Year: 2020},
@@ -289,12 +287,8 @@ func TestImportUpgradeArchivesOwnedVersion(t *testing.T) {
 		if len(files) != 1 || readFile(t, dest) != "brand-new-content" {
 			t.Fatalf("files = %+v, dest = %q", files, readFile(t, dest))
 		}
-		recycle := filepath.Join(lib, ".recycle", "Movie (2020)")
-		if readFile(t, filepath.Join(recycle, "Movie (2020).mkv")) != "even-older" {
-			t.Fatal("older recycle entry was overwritten")
-		}
-		if readFile(t, filepath.Join(recycle, "Movie (2020) (1).mkv")) != "old-version" {
-			t.Fatal("replaced version was not archived")
+		if got := entries(t, filepath.Dir(dest)); len(got) != 1 {
+			t.Fatalf("replaced version was not deleted: %v", got)
 		}
 	})
 	t.Run("stale path under another name", func(t *testing.T) {
@@ -309,8 +303,8 @@ func TestImportUpgradeArchivesOwnedVersion(t *testing.T) {
 			t.Fatalf("Import: %v", err)
 		}
 		mustNotExist(t, filepath.Join(lib, "Old Name (2019)", "Old Name (2019).mkv"))
-		if readFile(t, filepath.Join(lib, ".recycle", "Old Name (2019)", "Old Name (2019).mkv")) != "old-library-file" {
-			t.Fatal("stale movie-owned path was not archived")
+		if got := entries(t, filepath.Join(lib, "Old Name (2019)")); len(got) != 0 {
+			t.Fatalf("stale movie-owned path was not deleted: %v", got)
 		}
 		if readFile(t, filepath.Join(lib, "New Name (2020)", "New Name (2020).mkv")) != "fresh" {
 			t.Fatal("new file missing")
@@ -338,7 +332,6 @@ func TestImportIdempotentRetryByContent(t *testing.T) {
 		if got := entries(t, filepath.Join(lib, "Movie (2020)")); len(got) != 1 {
 			t.Fatalf("retry added files: %v", got)
 		}
-		mustNotExist(t, filepath.Join(lib, ".recycle"))
 	})
 	t.Run("same size different content upgrades", func(t *testing.T) {
 		src, lib := t.TempDir(), t.TempDir()
@@ -355,8 +348,8 @@ func TestImportIdempotentRetryByContent(t *testing.T) {
 		if readFile(t, dest) != "BBBB" {
 			t.Fatal("same-size different content was treated as identical")
 		}
-		if readFile(t, filepath.Join(lib, ".recycle", "Movie (2020)", "Movie (2020).mkv")) != "AAAA" {
-			t.Fatal("old content missing from recycle")
+		if got := entries(t, filepath.Dir(dest)); len(got) != 1 {
+			t.Fatalf("old content was not deleted: %v", got)
 		}
 	})
 	t.Run("same size different content unowned conflicts", func(t *testing.T) {
@@ -381,7 +374,6 @@ func TestImportIdempotentRetryByContent(t *testing.T) {
 			t.Fatalf("files = %+v", files)
 		}
 		mustNotExist(t, filepath.Join(src, "Movie.mkv"))
-		mustNotExist(t, filepath.Join(lib, ".recycle"))
 	})
 }
 
@@ -410,7 +402,7 @@ func TestImportMoveDeletesSourceOnlyAfterSuccess(t *testing.T) {
 	})
 }
 
-func TestImportPublishFailureRestoresArchiveAndKeepsSources(t *testing.T) {
+func TestImportPublishFailureRestoresOriginalAndKeepsSources(t *testing.T) {
 	src, lib := t.TempDir(), t.TempDir()
 	dest := filepath.Join(lib, "Movie (2020)", "Movie (2020).mkv")
 	writeFile(t, dest, "old-version")
@@ -433,9 +425,8 @@ func TestImportPublishFailureRestoresArchiveAndKeepsSources(t *testing.T) {
 		t.Fatal("expected the injected publish failure")
 	}
 	if readFile(t, dest) != "old-version" {
-		t.Fatal("archived original was not restored")
+		t.Fatal("original was not restored")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle", "Movie (2020)", "Movie (2020).mkv"))
 	readFile(t, filepath.Join(src, "Movie.mkv"))
 	if got := entries(t, filepath.Join(lib, "Movie (2020)")); len(got) != 1 || got[0] != "Movie (2020).mkv" {
 		t.Fatalf("rollback left files: %v", got)
@@ -448,8 +439,8 @@ func TestImportPublishFailureRestoresArchiveAndKeepsSources(t *testing.T) {
 	if len(files) != 1 || readFile(t, dest) != "brand-new-content" {
 		t.Fatalf("retry result = %+v", files)
 	}
-	if readFile(t, filepath.Join(lib, ".recycle", "Movie (2020)", "Movie (2020).mkv")) != "old-version" {
-		t.Fatal("retry did not archive the old version")
+	if got := entries(t, filepath.Dir(dest)); len(got) != 1 {
+		t.Fatalf("retry did not delete the old version: %v", got)
 	}
 	mustNotExist(t, filepath.Join(src, "Movie.mkv"))
 }
@@ -648,11 +639,11 @@ func TestImportReorganizationInPlace(t *testing.T) {
 			t.Fatal("renamed file content differs")
 		}
 		mustNotExist(t, filepath.Join(root, filepath.FromSlash(oldRel)))
-		if readFile(t, filepath.Join(root, ".recycle", filepath.FromSlash(oldRel))) != "library-content" {
-			t.Fatal("old name was not archived")
+		if got := entries(t, filepath.Join(root, "Old Name (2020)")); len(got) != 0 {
+			t.Fatalf("old name was not deleted: %v", got)
 		}
 	})
-	t.Run("copy keeps the old version in recycle", func(t *testing.T) {
+	t.Run("copy deletes the old version", func(t *testing.T) {
 		root := t.TempDir()
 		oldRel := "Old Name (2020)/Old Name (2020).mkv"
 		writeFile(t, filepath.Join(root, filepath.FromSlash(oldRel)), "library-content")
@@ -664,8 +655,11 @@ func TestImportReorganizationInPlace(t *testing.T) {
 		if _, err := Import(context.Background(), opts, []Source{{Name: oldRel}}); err != nil {
 			t.Fatalf("Import: %v", err)
 		}
-		if readFile(t, filepath.Join(root, ".recycle", filepath.FromSlash(oldRel))) != "library-content" {
-			t.Fatal("copy mode did not archive the old version")
+		if got := entries(t, filepath.Join(root, "Old Name (2020)")); len(got) != 0 {
+			t.Fatalf("copy mode did not delete the old version: %v", got)
+		}
+		if readFile(t, filepath.Join(root, "New Name (2020)", "New Name (2020).mkv")) != "library-content" {
+			t.Fatal("copied file content differs")
 		}
 	})
 }
@@ -685,7 +679,6 @@ func TestImportKeepsUnknownFilesIntact(t *testing.T) {
 	if readFile(t, filepath.Join(lib, "Movie (2020)", "other.mkv")) != "other" {
 		t.Fatal("unknown media was touched")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 }
 
 func TestOpenContainment(t *testing.T) {
@@ -716,28 +709,45 @@ func TestOpenContainment(t *testing.T) {
 	}
 }
 
-func TestArchiveCollisionsAndEscapeChecks(t *testing.T) {
+func TestImportAfterInterruptionRestoresOrDeletesTheReplacedFile(t *testing.T) {
+	src, lib := t.TempDir(), t.TempDir()
+	rel := "Movie (2020)/Movie (2020).mkv"
+	dest := filepath.Join(lib, filepath.FromSlash(rel))
+	writeFile(t, filepath.Join(src, "Movie.mkv"), "brand-new-content")
+	opts := Options{
+		SourceRoot: src, Root: lib, Metadata: metadata.Title{Title: "Movie", Year: 2020}, Existing: []string{rel},
+	}
+	// The process stopped between setting the old file aside and publishing the new one.
+	writeFile(t, filepath.Join(lib, asideName(rel)), "old-version")
+	if _, err := Import(context.Background(), opts, []Source{{Name: "Missing.mkv"}}); err == nil {
+		t.Fatal("expected the missing source to fail")
+	}
+	if readFile(t, dest) != "old-version" {
+		t.Fatal("the interrupted import lost the old file")
+	}
+	// The process stopped after publishing, before the old file was deleted.
+	writeFile(t, dest, "brand-new-content")
+	writeFile(t, filepath.Join(lib, asideName(rel)), "old-version")
+	if _, err := Import(context.Background(), opts, []Source{{Name: "Movie.mkv"}}); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := entries(t, filepath.Dir(dest)); len(got) != 1 || readFile(t, dest) != "brand-new-content" {
+		t.Fatalf("retry left files: %v", got)
+	}
+}
+
+func TestRemoveDeletesOneFileAndRejectsEscapes(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "Movie (2020)", "Movie (2020).mkv"), "one")
-	if err := Archive(root, "Movie (2020)/Movie (2020).mkv"); err != nil {
-		t.Fatalf("Archive: %v", err)
-	}
-	writeFile(t, filepath.Join(root, "Movie (2020)", "Movie (2020).mkv"), "two")
-	if err := Archive(root, "Movie (2020)/Movie (2020).mkv"); err != nil {
-		t.Fatalf("second Archive: %v", err)
-	}
-	if readFile(t, filepath.Join(root, ".recycle", "Movie (2020)", "Movie (2020).mkv")) != "one" {
-		t.Fatal("first archive differs")
-	}
-	if readFile(t, filepath.Join(root, ".recycle", "Movie (2020)", "Movie (2020) (1).mkv")) != "two" {
-		t.Fatal("collision archive differs")
-	}
 	writeFile(t, filepath.Join(root, "Old Movie", "extra.mkv"), "extra")
-	if err := Archive(root, "Old Movie"); err != nil {
-		t.Fatalf("directory Archive: %v", err)
+	if err := Remove(root, "Movie (2020)/Movie (2020).mkv"); err != nil {
+		t.Fatalf("Remove: %v", err)
 	}
-	if readFile(t, filepath.Join(root, ".recycle", "Old Movie", "extra.mkv")) != "extra" {
-		t.Fatal("archived directory differs")
+	if got := entries(t, root); len(got) != 1 || got[0] != "Old Movie" {
+		t.Fatalf("root after Remove = %v, want only the other folder", got)
+	}
+	if err := Remove(root, "Old Movie"); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("Remove(folder) err = %v, want ErrUnsafe", err)
 	}
 	outside := t.TempDir()
 	writeFile(t, filepath.Join(outside, "secret.mkv"), "secret")
@@ -748,8 +758,8 @@ func TestArchiveCollisionsAndEscapeChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"../secret.mkv", filepath.Join(outside, "secret.mkv"), "link.mkv", "linked/secret.mkv"} {
-		if err := Archive(root, name); !errors.Is(err, ErrUnsafe) {
-			t.Fatalf("Archive(%q) err = %v, want ErrUnsafe", name, err)
+		if err := Remove(root, name); !errors.Is(err, ErrUnsafe) {
+			t.Fatalf("Remove(%q) err = %v, want ErrUnsafe", name, err)
 		}
 	}
 }
@@ -769,7 +779,6 @@ func TestImportExistingFolderDoesNotAuthorizeChildren(t *testing.T) {
 	if readFile(t, dest) != "another-version" {
 		t.Fatal("folder ownership authorized overwriting a child file")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 }
 
 func TestImportRejectsSubstitutedHardlink(t *testing.T) {
@@ -902,7 +911,6 @@ func TestImportUpgradeDetectsDestinationChange(t *testing.T) {
 	if readFile(t, dest) != "intruder-version" {
 		t.Fatal("destination changed after planning was overwritten")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 	readFile(t, filepath.Join(src, "Movie.mkv"))
 }
 
@@ -935,8 +943,8 @@ func TestImportRollbackKeepsConcurrentArrivalInRecycle(t *testing.T) {
 	if readFile(t, dest) != "concurrent-arrival" {
 		t.Fatal("rollback clobbered a concurrent arrival")
 	}
-	if readFile(t, filepath.Join(lib, ".recycle", "Movie (2020)", "Movie (2020).mkv")) != "old-version" {
-		t.Fatal("rollback lost the archived original")
+	if readFile(t, filepath.Join(lib, asideName("Movie (2020)/Movie (2020).mkv"))) != "old-version" {
+		t.Fatal("rollback lost the original")
 	}
 	readFile(t, filepath.Join(src, "Movie.mkv"))
 }
@@ -967,21 +975,5 @@ func TestImportNoReplaceUnsupportedFallsBackWithoutClobber(t *testing.T) {
 		}
 		readFile(t, filepath.Join(src, "Movie.mkv"))
 	})
-	t.Run("directory archive fails clearly", func(t *testing.T) {
-		root := t.TempDir()
-		writeFile(t, filepath.Join(root, "Old (2020)", "extra.mkv"), "extra")
-		writeFile(t, filepath.Join(root, ".recycle", "Old (2020)", "extra.mkv"), "older")
-		original := renameatNoReplace
-		defer func() { renameatNoReplace = original }()
-		renameatNoReplace = func(root *os.Root, oldRel, newRel string) error { return errNoReplaceUnsupported }
-		if err := Archive(root, "Old (2020)"); !errors.Is(err, errNoReplaceUnsupported) {
-			t.Fatalf("err = %v, want errNoReplaceUnsupported", err)
-		}
-		if readFile(t, filepath.Join(root, "Old (2020)", "extra.mkv")) != "extra" {
-			t.Fatal("unsupported archive moved the original")
-		}
-		if readFile(t, filepath.Join(root, ".recycle", "Old (2020)", "extra.mkv")) != "older" {
-			t.Fatal("unsupported archive clobbered a recycle entry")
-		}
-	})
+
 }

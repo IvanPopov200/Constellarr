@@ -44,12 +44,12 @@ when a provider is not configured.
 | GET/PUT | `/music/config` | Read or replace configuration |
 | POST | `/music/config/test` | Test MusicBrainz, the indexer, and ffprobe |
 | GET/POST | `/music/artists` | List artists with their albums; add an artist (MusicBrainz ID or manual name) |
-| GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
+| GET/PUT/DELETE | `/music/artists/{id}` | Artist detail; update monitoring/profile/root/name; delete (`?deleteFiles=true` permanently deletes files and removes the folders that leaves empty) |
 | POST | `/music/artists/{id}/monitor` | Set `{monitored, monitorOption}` (`all`, `future`, `missing`, `none`); `all` also monitors the artist's existing albums and `missing` those without files; `future` monitors only albums whose full release date is on or after the day the artist was added |
 | POST | `/music/artists/{id}/refresh` | Re-read metadata and pick up new releases |
 | GET | `/music/artists/{id}/history` | Artist events, including download and import failures of its albums |
 | GET/POST | `/music/albums` | List the album library; add an album for an artist |
-| GET/PUT/DELETE | `/music/albums/{id}` | Album detail (tracks + files); update; delete (`?deleteFiles=true` recycles files and removes the folders that leaves empty) |
+| GET/PUT/DELETE | `/music/albums/{id}` | Album detail (tracks + files); update; delete (`?deleteFiles=true` permanently deletes files and removes the folders that leaves empty) |
 | POST | `/music/albums/{id}/monitor` | Set `{monitored, profileId}` |
 | POST | `/music/albums/{id}/search` | Scored release candidates with quality decisions |
 | POST | `/music/albums/{id}/grab` | `{releaseId, override}` queues the download and records ownership |
@@ -108,7 +108,8 @@ when a provider is not configured.
   acquisition import asks `downloads.Manager.ImportMode` for the effective mode, so a
   torrent `move` becomes a `hardlink` and the payload keeps seeding; manual imports
   from a torrent payload folder are protected the same way. Replaced
-  originals move to `.recycle` instead of being deleted. Importing is idempotent, so an
+  originals are set aside until the import succeeds, then permanently deleted; a failed or
+  interrupted import puts them back. Importing is idempotent, so an
   interrupted (crashed) import is retried on the next pass and identical files are
   adopted rather than duplicated. Files whose probe shows a video stream are rejected,
   as are symlinks, size changes after planning, and sources naming two albums. Cue
@@ -116,7 +117,7 @@ when a provider is not configured.
   album-level files. An import
   that keeps failing gives up after three attempts, blocklists the release, and leaves
   the album ready for another candidate; later passes do not try it again.
-- **Jellyfin.** After files are imported, upgraded, renamed, or recycled, Jellyfin is asked
+- **Jellyfin.** After files are imported, upgraded, renamed, or deleted, Jellyfin is asked
   for one library scan, with the connection and request movies and TV use. An automation
   pass asks once for all the albums it imported. A failed request is an
   `integration-failed` event in each album's history and never fails the change itself.

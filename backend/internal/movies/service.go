@@ -588,23 +588,10 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 		if err := s.Downloads.CancelFor(ctx, "movie", id); err != nil {
 			return err
 		}
-		if deleteFiles && len(movie.Files) > 0 {
-			for _, file := range movie.Files {
-				root, ok := rootByID(cfg, file.RootID)
-				if !ok {
-					continue
-				}
-				sidecars, err := library.SubtitleSidecars(root.Path, file.Path)
-				if err != nil {
-					return err
-				}
-				for _, owned := range append(sidecars, library.File{Path: file.Path}) {
-					if err := library.Archive(root.Path, owned.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-						return fmt.Errorf("movies: archive %s: %w", owned.Path, err)
-					}
-				}
+		if deleteFiles {
+			if err := s.eraseFiles(ctx, cfg, movie.Files); err != nil {
+				return err
 			}
-			s.forgetJournalFiles(ctx, cfg, movie.Files)
 		}
 		if err := s.Store.Delete(ctx, id); err != nil {
 			return err
@@ -614,6 +601,78 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 		}
 		return nil
 	})
+}
+
+// DeleteFile permanently deletes one file with its subtitles and stops monitoring the movie, so nothing downloads it again on its own.
+func (s *Service) DeleteFile(ctx context.Context, id, rootID, path string) (Movie, error) {
+	var saved Movie
+	err := s.withMovieLock(ctx, id, func(ctx context.Context) error {
+		movie, err := s.Store.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		cfg, err := s.Store.Config(ctx)
+		if err != nil {
+			return err
+		}
+		index := slices.IndexFunc(movie.Files, func(file File) bool { return file.RootID == rootID && file.Path == path })
+		if index < 0 {
+			return ErrNotFound
+		}
+		if _, ok := rootByID(cfg, rootID); !ok {
+			return fmt.Errorf("%w: the root folder of this file is no longer configured", ErrConflict)
+		}
+		if err := s.eraseFiles(ctx, cfg, movie.Files[index:index+1]); err != nil {
+			return err
+		}
+		files := slices.Delete(slices.Clone(movie.Files), index, index+1)
+		if saved, err = s.Store.Patch(ctx, id, map[string]any{"files": files, "monitored": false}); err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			// The release that brought the file can be downloaded again on purpose.
+			if _, err := s.Store.pool.Exec(ctx, `UPDATE movie_acquisitions SET status = 'superseded' WHERE movie_id = ?1 AND status = 'imported'`, id); err != nil {
+				return dbError("release the deleted download", err)
+			}
+		}
+		_ = s.Store.Event(ctx, id, "file-deleted", truncate("Deleted "+path, maxTextRunes))
+		return nil
+	})
+	if err != nil {
+		return Movie{}, err
+	}
+	if s.observer != nil {
+		if len(saved.Files) == 0 {
+			s.observer.VideosRemoved(ctx, "movie", []string{id})
+		} else {
+			s.observer.VideosImported(ctx, "movie", []string{id})
+		}
+	}
+	if _, err := s.Store.RefreshJellyfin(ctx); err != nil {
+		_ = s.Store.Event(ctx, id, "jellyfin", truncate("Jellyfin refresh failed: "+err.Error(), maxTextRunes))
+	}
+	return s.decorated(ctx, saved)
+}
+
+// eraseFiles permanently deletes the files and the subtitles beside them.
+func (s *Service) eraseFiles(ctx context.Context, cfg Config, files []File) error {
+	for _, file := range files {
+		root, ok := rootByID(cfg, file.RootID)
+		if !ok {
+			continue
+		}
+		sidecars, err := library.SubtitleSidecars(root.Path, file.Path)
+		if err != nil {
+			return err
+		}
+		for _, owned := range append(sidecars, library.File{Path: file.Path}) {
+			if err := library.Remove(root.Path, owned.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("movies: delete %s: %w", owned.Path, err)
+			}
+		}
+	}
+	s.forgetJournalFiles(ctx, cfg, files)
+	return nil
 }
 
 func (s *Service) forgetJournalFiles(ctx context.Context, cfg Config, files []File) {

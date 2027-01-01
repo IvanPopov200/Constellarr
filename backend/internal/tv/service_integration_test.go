@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1141,7 +1140,61 @@ func TestRefreshRetriesNotFoundSeason(t *testing.T) {
 	}
 }
 
-func TestRemoveArchivesOwnedFilesAndClearsJournal(t *testing.T) {
+func TestDeleteFileClearsEveryEpisodeItHeld(t *testing.T) {
+	ctx := context.Background()
+	env := tvNewTestEnv(t, "", "")
+	series, err := env.service.Add(ctx, tv.AddInput{
+		Metadata: metadata.Title{Title: "Offline Show", Year: 2020, Type: "series"}, Monitored: true, MonitorMode: "all",
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	const season = "Offline Show (2020)/Season 01/"
+	double := env.writeEpisodeFile(t, season+"Offline Show - S01E01-E02.mkv", "double")
+	single := env.writeEpisodeFile(t, season+"Offline Show - S01E03.mkv", "single")
+	for _, name := range []string{"Offline Show - S01E01-E02.nfo", "Offline Show - S01E01-E02.en.srt", "Offline Show - S01E03.en.srt", "../tvshow.nfo"} {
+		env.writeEpisodeFile(t, season+name, "sidecar")
+	}
+	for number, file := range map[int]movies.File{1: double, 2: double, 3: single} {
+		episode, err := env.service.AddEpisode(ctx, series.ID, tv.Episode{Title: "Episode", Season: 1, Number: number, AirDate: "2020-01-01"})
+		if err != nil {
+			t.Fatalf("AddEpisode: %v", err)
+		}
+		env.setEpisodeFiles(t, episode.ID, []movies.File{file})
+	}
+	tvTestJournal(t, env, "job-double", "rel-double", double.Path, double.Size)
+	if _, err := env.service.DeleteFile(ctx, series.ID, double.RootID, season+"readme.txt"); !errors.Is(err, tv.ErrNotFound) {
+		t.Fatalf("DeleteFile(unlisted) = %v, want ErrNotFound", err)
+	}
+	saved, err := env.service.DeleteFile(ctx, series.ID, double.RootID, double.Path)
+	if err != nil {
+		t.Fatalf("DeleteFile: %v", err)
+	}
+	for _, episode := range saved.Episodes {
+		kept := episode.Number == 3
+		if episode.Monitored != kept || (len(episode.Files) == 1) != kept {
+			t.Fatalf("episode %d after delete = %+v", episode.Number, episode)
+		}
+	}
+	var left []string
+	if err := filepath.WalkDir(env.rootPath(), func(_ string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			left = append(left, entry.Name())
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(left, ","); got != "Offline Show - S01E03.en.srt,Offline Show - S01E03.mkv,tvshow.nfo" {
+		t.Fatalf("files left = %s", got)
+	}
+	var journal int
+	if err := env.pool.QueryRow(ctx, `SELECT count(*) FROM download_library_files WHERE job_id = 'job-double'`).Scan(&journal); err != nil || journal != 0 {
+		t.Fatalf("journal rows = %d, %v", journal, err)
+	}
+}
+
+func TestRemoveDeletesOwnedFilesAndClearsJournal(t *testing.T) {
 	ctx := context.Background()
 	env := tvNewTestEnv(t, "", "")
 	series, err := env.service.Add(ctx, tv.AddInput{
@@ -1185,20 +1238,6 @@ func TestRemoveArchivesOwnedFilesAndClearsJournal(t *testing.T) {
 	}
 	if journal != 0 {
 		t.Fatalf("journal rows = %d, want the stale download links cleared", journal)
-	}
-	archived := map[string]bool{}
-	if err := filepath.WalkDir(env.rootPath(), func(_ string, entry fs.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() {
-			archived[entry.Name()] = true
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("walk library: %v", err)
-	}
-	for _, name := range []string{filepath.Base(videoRel), filepath.Base(episodeNFORel), "tvshow.nfo"} {
-		if !archived[name] {
-			t.Fatalf("%s was not archived into the recycle folder", name)
-		}
 	}
 	// deleteFiles=false keeps the files and their journal rows.
 	keptSeries, err := env.service.Add(ctx, tv.AddInput{

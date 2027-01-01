@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -824,7 +823,7 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 	if err != nil {
 		return err
 	}
-	recycled := false
+	deleted := false
 	for _, album := range artist.Albums {
 		if err := s.Downloads.CancelFor(ctx, "music", album.ID); err != nil {
 			return err
@@ -833,13 +832,13 @@ func (s *Service) RemoveArtist(ctx context.Context, id string, deleteFiles bool)
 			if err := s.removeAlbumFiles(ctx, album); err != nil {
 				return err
 			}
-			recycled = recycled || len(album.Files) > 0
+			deleted = deleted || len(album.Files) > 0
 		}
 	}
 	if err := s.Store.DeleteArtist(ctx, id, removedMessage("artist", deleteFiles)); err != nil {
 		return err
 	}
-	if recycled {
+	if deleted {
 		s.rescanJellyfin(ctx, Album{ArtistID: id})
 	}
 	return nil
@@ -856,34 +855,16 @@ func (s *Service) removeAlbumFiles(ctx context.Context, album Album) error {
 		if !ok {
 			continue
 		}
-		if err := recycleRemoved(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := library.Remove(root.Path, file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, err)
 		}
 	}
 	if album.CoverPath != "" {
 		if root, ok := rootByID(cfg, album.RootID); ok {
-			_ = recycleRemoved(root.Path, album.CoverPath)
+			_ = library.Remove(root.Path, album.CoverPath)
 		}
 	}
 	return errors.Join(failures...)
-}
-
-// recycleRemoved recycles a library file, then the album and artist folders it left empty; Remove keeps non-empty ones.
-func recycleRemoved(rootPath, rel string) error {
-	if err := library.Archive(rootPath, rel); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(rootPath)
-	if err != nil {
-		return nil
-	}
-	defer root.Close()
-	for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "/"; dir = path.Dir(dir) {
-		if root.Remove(dir) != nil {
-			break
-		}
-	}
-	return nil
 }
 
 func (s *Service) AddAlbum(ctx context.Context, input AddAlbumInput) (Album, error) {
@@ -1104,7 +1085,7 @@ func (s *Service) RemoveAlbum(ctx context.Context, id string, deleteFiles bool) 
 
 func removedMessage(kind string, deleteFiles bool) string {
 	if deleteFiles {
-		return "Removed " + kind + " and recycled its files"
+		return "Removed " + kind + " and deleted its files"
 	}
 	return "Removed " + kind
 }

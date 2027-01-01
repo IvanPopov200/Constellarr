@@ -284,7 +284,7 @@ func TestScanAudioSourcesGuards(t *testing.T) {
 	}
 }
 
-func TestPublishFilesCopiesAndRecycles(t *testing.T) {
+func TestPublishFilesCopiesAndReplaces(t *testing.T) {
 	ctx := context.Background()
 	rootPath := t.TempDir()
 	sourcePath := t.TempDir()
@@ -317,7 +317,7 @@ func TestPublishFilesCopiesAndRecycles(t *testing.T) {
 		t.Fatalf("cue sheet = %q, %v", cue, err)
 	}
 
-	// A second import of a better copy replaces the owned file and recycles the original.
+	// A second import of a better copy replaces the owned file and deletes the original.
 	mustWrite(t, filepath.Join(sourcePath, "01 - First.flac"), strings.Repeat("c", 512))
 	planned = planTestImport(t, cfg, album, artist, sourcePath)
 	owned := map[string]bool{files[0].Path: true, files[1].Path: true}
@@ -328,9 +328,8 @@ func TestPublishFilesCopiesAndRecycles(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(rootPath, filepath.FromSlash(published[0].Path))); err != nil || len(data) != 512 {
 		t.Fatalf("replacement file = %d bytes, %v", len(data), err)
 	}
-	recycled := filepath.Join(rootPath, ".recycle", "Artist", "Album (2001)", "01 First.flac")
-	if _, err := os.Stat(recycled); err != nil {
-		t.Fatalf("replaced original was not recycled: %v", err)
+	if hidden, err := filepath.Glob(filepath.Join(rootPath, "Artist", "Album (2001)", ".*")); err != nil || len(hidden) != 0 {
+		t.Fatalf("the replaced original was left behind: %v, %v", hidden, err)
 	}
 }
 

@@ -50,6 +50,8 @@ export const tvApi = {
     request<{ ok: boolean }>(`${seriesPath(id)}?deleteFiles=${deleteFiles ? 'true' : 'false'}`, {
       method: 'DELETE',
     }),
+  deleteFile: (id: string, file: MovieFile) =>
+    request<Series>(`${seriesPath(id, '/file')}?rootId=${encodeURIComponent(file.rootId)}&path=${encodeURIComponent(file.path)}`, { method: 'DELETE' }),
   bulk: (input: BulkSeriesInput) => requestArray<Series>('/tv/bulk', { method: 'POST', body: input }),
   discover: (query: string, page = 1, signal?: AbortSignal) =>
     requestArray<SeriesTitle>(`/tv/discover?q=${encodeURIComponent(query)}&page=${page}`, { signal }),

@@ -2,7 +2,6 @@ package subtitles
 
 import (
 	"context"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -206,16 +205,6 @@ func TestAutoTranslateAfterThreeEmptySearchesUntilAProviderHasOne(t *testing.T) 
 	}
 	if row := f.germanRow(t, "film"); row.Status != "satisfied" {
 		t.Fatalf("row after replacement = %+v", row)
-	}
-	// The replaced translation is recycled, not deleted.
-	recycled := false
-	filepath.WalkDir(f.root, func(name string, entry fs.DirEntry, err error) error {
-		data, _ := os.ReadFile(name)
-		recycled = recycled || (err == nil && !entry.IsDir() && strings.Contains(string(data), "DE:Bye"))
-		return nil
-	})
-	if !recycled {
-		t.Fatal("the machine translation should stay in the recycle folder")
 	}
 }
 

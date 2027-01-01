@@ -299,7 +299,6 @@ func TestImportTVUpgradePreservesOtherEpisodes(t *testing.T) {
 	for _, path := range []string{oneMedia, oneNFO, twoMedia, twoNFO, tvshowNFO} {
 		readFile(t, path)
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 
 	// Retrying the same episode must not rewrite sidecars, clobber media, or archive anything.
 	retry := base
@@ -311,12 +310,11 @@ func TestImportTVUpgradePreservesOtherEpisodes(t *testing.T) {
 	if len(retryFiles) != 1 || retryFiles[0].Path != episodeOne[0].Path {
 		t.Fatalf("retry files = %+v", retryFiles)
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 	if readFile(t, oneMedia) != "episode-one" || readFile(t, oneNFO) == "" {
 		t.Fatal("retry changed episode one")
 	}
 
-	// A renamed upgrade of episode one archives only its own old paths.
+	// A renamed upgrade of episode one deletes only its own old paths.
 	upgrade := base
 	upgrade.Episode = &Episode{Season: 1, Numbers: []int{1}, Title: "Pilot Extended"}
 	upgrade.Existing = append([]string(nil), retry.Existing...)
@@ -325,12 +323,6 @@ func TestImportTVUpgradePreservesOtherEpisodes(t *testing.T) {
 	}
 	mustNotExist(t, oneMedia)
 	mustNotExist(t, oneNFO)
-	if readFile(t, filepath.Join(lib, ".recycle", "Some Show (2019)", "Season 01", "Some Show - S01E01 - Pilot.mkv")) != "episode-one" {
-		t.Fatal("upgraded media was not archived")
-	}
-	if readFile(t, filepath.Join(lib, ".recycle", "Some Show (2019)", "Season 01", "Some Show - S01E01 - Pilot.nfo")) == "" {
-		t.Fatal("replaced sidecar was not archived")
-	}
 	if readFile(t, twoMedia) != "episode-two" || readFile(t, twoNFO) == "" {
 		t.Fatal("upgrading episode one touched episode two")
 	}
@@ -350,7 +342,6 @@ func TestImportTVRefusesUnrelatedDestination(t *testing.T) {
 	if readFile(t, dest) != "another-copy" {
 		t.Fatal("an unowned episode file was clobbered")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 	mustNotExist(t, filepath.Join(lib, "Some Show (2019) [imdb-tt1234567]", "tvshow.nfo"))
 	readFile(t, filepath.Join(src, "Show.S01E01.1080p.WEB.mkv"))
 }

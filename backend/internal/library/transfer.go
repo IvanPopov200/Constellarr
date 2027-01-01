@@ -20,11 +20,6 @@ var publishAt = func(root *os.Root, tempRel, destRel string) error {
 
 type digest [sha256.Size]byte
 
-type archiveRecord struct {
-	original string
-	archived string
-}
-
 type publishedFile struct {
 	rel  string
 	info fs.FileInfo
@@ -32,7 +27,7 @@ type publishedFile struct {
 
 type rollback struct {
 	published  []publishedFile
-	archives   []archiveRecord
+	aside      []string
 	nfoWritten []publishedFile
 }
 
@@ -232,11 +227,6 @@ func removeIfSame(root *os.Root, file publishedFile) {
 		return
 	}
 	root.Remove(file.rel)
-}
-
-// restoreArchive puts an archived path back without replacing a concurrent arrival.
-func restoreArchive(root *os.Root, a archiveRecord) {
-	renameNoReplace(root, a.archived, a.original)
 }
 
 func deleteSources(srcRoot *os.Root, p *plan) error {

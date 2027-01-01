@@ -11,7 +11,8 @@ var (
 	partPattern    = regexp.MustCompile(`(?i)[ ._-]?(?:part|cd|disc|disk|pt)[ ._-]?(\d{1,2})$`)
 	samplePattern  = regexp.MustCompile(`(?i)(^|[^a-z0-9])(sample|samples|trailer|trailers)([^a-z0-9]|$)`)
 	resolutionName = regexp.MustCompile(`^\d{3,4}p$`)
-	recycleNames   = map[string]bool{".recycle": true, "temp": true, "tmp": true, ".tmp": true, "sample": true, "samples": true, "trailer": true, "trailers": true}
+	// Older versions moved replaced files to .recycle, so scans still skip that folder.
+	skippedDirs = map[string]bool{".recycle": true, "temp": true, "tmp": true, ".tmp": true, "sample": true, "samples": true, "trailer": true, "trailers": true}
 )
 
 var videoExtensions = map[string]bool{
@@ -42,7 +43,7 @@ func isSampleOrTrailer(rel string) bool {
 }
 
 func skipDir(name string) bool {
-	return recycleNames[strings.ToLower(name)]
+	return skippedDirs[strings.ToLower(name)]
 }
 
 func baseNoExt(rel string) string {

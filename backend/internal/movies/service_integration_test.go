@@ -1032,8 +1032,47 @@ func TestManualImportConnectionsCalendarAndRemove(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(env.rootPath(), filepath.FromSlash(removedFile.Path))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("removed movie file still exists")
 	}
-	if matches, err := filepath.Glob(filepath.Join(env.rootPath(), ".recycle", "Removable Film (2012)", "*")); err != nil || len(matches) != 1 {
-		t.Fatalf("archived files = %v, %v", matches, err)
+	if matches, err := filepath.Glob(filepath.Join(env.rootPath(), "Removable Film (2012)*")); err != nil || len(matches) != 0 {
+		t.Fatalf("left-over folder = %v, %v", matches, err)
+	}
+}
+
+func TestDeleteFileKeepsOtherCopiesAndAllowsTheReleaseAgain(t *testing.T) {
+	ctx := context.Background()
+	env := newTestEnv(t, "")
+	movie := env.manualMovie(t, "Large Film", 2012, true)
+	large := env.writeLibraryFile(t, "Large Film (2012)/large.mkv", "large")
+	small := env.writeLibraryFile(t, "Large Film (2012)/small.mkv", "small")
+	movie.Files = []movies.File{large, small}
+	if _, err := env.service.Store.Save(ctx, movie); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if _, err := env.pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb, status) VALUES ('job-large', 'rel-large', 'Large', X'00', 'completed')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.service.Store.SaveAcquisition(ctx, movies.Acquisition{MovieID: movie.ID, JobID: "job-large", ReleaseID: "rel-large", Title: "Large", Status: "imported"}); err != nil {
+		t.Fatalf("SaveAcquisition: %v", err)
+	}
+	status := func() string {
+		t.Helper()
+		acquisitions, err := env.service.Store.Acquisitions(ctx)
+		if err != nil || len(acquisitions) != 1 {
+			t.Fatalf("Acquisitions = %+v, %v", acquisitions, err)
+		}
+		return acquisitions[0].Status
+	}
+	saved, err := env.service.DeleteFile(ctx, movie.ID, large.RootID, large.Path)
+	if err != nil {
+		t.Fatalf("DeleteFile: %v", err)
+	}
+	if len(saved.Files) != 1 || saved.Files[0].Path != small.Path || saved.Files[0].Missing || saved.Monitored || status() != "imported" {
+		t.Fatalf("after deleting one copy: %+v, acquisition %s", saved, status())
+	}
+	if _, err := env.service.DeleteFile(ctx, movie.ID, small.RootID, small.Path); err != nil {
+		t.Fatalf("DeleteFile last copy: %v", err)
+	}
+	if status() != "superseded" {
+		t.Fatalf("acquisition = %s, want the release free to download again", status())
 	}
 }
 

@@ -277,6 +277,41 @@ async function verify() {
   }
 }
 
+async function deleteMedia() {
+  const catalog = await (await get('/movies')).json()
+  const { rootFolders } = await (await get('/movie-config')).json()
+  const [first, second] = releases.map(release => {
+    const movie = catalog.find(m => m.metadata.imdbId === release.IMDbID)
+    const file = movie.files[0]
+    return { ...movie, disk: path.join(dir, rootFolders.find(r => r.id === file.rootId).path, file.path) }
+  })
+  const open = async movie => {
+    await page.goto('/#overview')
+    await page.goto(`/#movies?open=${encodeURIComponent(movie.id)}`)
+    await page.getByRole('tab', { name: 'Library' }).click()
+  }
+  await open(first)
+  await button('Delete file').click()
+  await expect(confirm).toContainText('This cannot be undone.')
+  await button('Cancel', confirm).click()
+  await stat(first.disk)
+  await button('Delete file').click()
+  await button('Delete file', confirm).click()
+  await expect(confirm).toHaveCount(0)
+  await assert.rejects(stat(first.disk), { code: 'ENOENT' })
+  const kept = await (await get(`/movies/${first.id}`)).json()
+  assert.deepEqual([kept.files?.length ?? 0, kept.monitored], [0, false])
+
+  await open(second)
+  await button('Remove from catalog').click()
+  await confirm.getByRole('checkbox', { name: 'Also delete its files from disk' }).check()
+  await expect(confirm).toContainText('This cannot be undone.')
+  await button('Remove and delete', confirm).click()
+  await expect(confirm).toHaveCount(0)
+  await assert.rejects(stat(second.disk), { code: 'ENOENT' })
+  assert.equal((await context.request.get(`/api/v1/movies/${second.id}`)).status(), 404)
+}
+
 try {
   await page.goto('/')
   if (phase === 'setup') {
@@ -294,6 +329,7 @@ try {
     await context.storageState({ path: session })
   }
   await verify()
+  if (phase === 'restart') await deleteMedia()
   console.log(`${scenario} ${phase}: verified session, catalog, both transfers and library hashes`)
 } catch (error) {
   await page.screenshot({ path: path.join(dir, 'failure.png') })

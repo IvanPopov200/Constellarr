@@ -529,10 +529,10 @@ func (s *Service) runDownload(ctx context.Context, job Job, result *JobResult) (
 	action := "downloaded"
 	if payload.Replaces != nil {
 		action = "upgraded"
-		// A better match in another format lands beside the old file, which is recycled like a same-name replacement.
+		// A better match in another format lands beside the old file, which is deleted like a same-name replacement.
 		if payload.Replaces.Path != sidecar.Path {
-			if err := s.recycleSidecar(ctx, video, payload.Replaces.Path, false); err != nil {
-				s.logger.Warn("subtitles: replaced subtitle could not be recycled", "path", payload.Replaces.Path, "error", err)
+			if err := s.eraseSidecar(ctx, video, payload.Replaces.Path, false); err != nil {
+				s.logger.Warn("subtitles: replaced subtitle could not be deleted", "path", payload.Replaces.Path, "error", err)
 			}
 		}
 	}
@@ -1261,7 +1261,7 @@ func (s *Service) Output(ctx context.Context, id string) (Output, error) {
 	return s.store.Output(ctx, id)
 }
 
-// ApplyOutput installs a reviewed output as its sidecar, recycling any previous file.
+// ApplyOutput installs a reviewed output as its sidecar, replacing any previous file.
 func (s *Service) ApplyOutput(ctx context.Context, id string) (Sidecar, error) {
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()
@@ -1447,7 +1447,7 @@ func (s *Service) keepProviderFile(ctx context.Context, sidecar *Sidecar) {
 	}
 }
 
-// DeleteSidecarFile moves one subtitle file of a video into the library's recycle folder and forgets it;
+// DeleteSidecarFile permanently deletes one subtitle file of a video and forgets it;
 // a provider download also stays out of the video's later searches.
 func (s *Service) DeleteSidecarFile(ctx context.Context, kind, id, rel string) error {
 	video, err := s.catalog.Video(ctx, kind, id)
@@ -1463,11 +1463,11 @@ func (s *Service) DeleteSidecarFile(ctx context.Context, kind, id, rel string) e
 	}
 	s.libraryMu.Lock()
 	defer s.libraryMu.Unlock()
-	return s.recycleSidecar(ctx, video, clean, true)
+	return s.eraseSidecar(ctx, video, clean, true)
 }
 
-// recycleSidecar runs with libraryMu held through the move and database update.
-func (s *Service) recycleSidecar(ctx context.Context, video Video, clean string, block bool) error {
+// eraseSidecar runs with libraryMu held through the deletion and database update.
+func (s *Service) eraseSidecar(ctx context.Context, video Video, clean string, block bool) error {
 	stored, _ := s.store.Sidecar(ctx, video.Kind, video.ID, clean)
 	root, err := os.OpenRoot(video.rootPath)
 	if err != nil {
@@ -1477,16 +1477,17 @@ func (s *Service) recycleSidecar(ctx context.Context, video Video, clean string,
 	if err := verifyNoSymlinks(root, clean); err != nil {
 		return err
 	}
-	archived := ""
+	erased := false
 	if info, err := root.Lstat(clean); err == nil && info.Mode().IsRegular() {
-		if archived, err = archivePrior(root, clean); err != nil {
-			return fmt.Errorf("subtitles: recycling %s: %w", path.Base(clean), err)
+		if err := root.Remove(clean); err != nil {
+			return fmt.Errorf("subtitles: deleting %s: %w", path.Base(clean), err)
 		}
+		erased = true
 	} else if err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w: subtitle file is not usable", ErrInvalid)
 	}
 	// A file already gone from disk still leaves a stale row to remove.
-	if err := s.store.DeleteSidecar(ctx, video.Kind, video.ID, clean, block); err != nil && (archived == "" || !errors.Is(err, ErrNotFound)) {
+	if err := s.store.DeleteSidecar(ctx, video.Kind, video.ID, clean, block); err != nil && (!erased || !errors.Is(err, ErrNotFound)) {
 		return err
 	}
 	if !block {
@@ -1494,10 +1495,7 @@ func (s *Service) recycleSidecar(ctx context.Context, video Video, clean string,
 	}
 	_ = s.reconcileWanted(ctx, video.Kind, video.ID)
 	name, _ := ParseSidecarName(video.Path, path.Base(clean))
-	message := "removed " + clean
-	if archived != "" {
-		message = fmt.Sprintf("moved %s to %s", clean, archived)
-	}
+	message := "deleted " + clean
 	if stored.FileID != "" {
 		message += "; searches skip this provider file from now on"
 	}
@@ -1516,10 +1514,10 @@ func (s *Service) removeForReplacement(ctx context.Context, video Video, clean s
 	if sidecar.FileID == "" {
 		return Sidecar{}, fmt.Errorf("%w: only a subtitle downloaded from a provider can be swapped; delete this one instead", ErrConflict)
 	}
-	return sidecar, s.recycleSidecar(ctx, video, clean, true)
+	return sidecar, s.eraseSidecar(ctx, video, clean, true)
 }
 
-// TryAnother recycles the download and queues the best remaining result at or above the cutoff for the same variant.
+// TryAnother deletes the download and queues the best remaining result at or above the cutoff for the same variant.
 func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnotherResult, error) {
 	video, err := s.resolveVideo(ctx, kind, id)
 	if err != nil {
@@ -1536,7 +1534,7 @@ func (s *Service) TryAnother(ctx context.Context, kind, id, rel string) (TryAnot
 	if err != nil {
 		return TryAnotherResult{}, err
 	}
-	// Exclude Whisper before deciding whether it is safe to recycle the current subtitle.
+	// Exclude Whisper before deciding whether it is safe to delete the current subtitle.
 	cfg.Providers = slices.DeleteFunc(cfg.Providers, func(p Provider) bool { return p.Type == providerTypeWhisper })
 	if len(s.configuredProviders(cfg, kind, manualSearch)) == 0 {
 		return TryAnotherResult{}, fmt.Errorf("%w: connect a provider that supports Try another first", ErrNotConfigured)

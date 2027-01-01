@@ -459,9 +459,6 @@ func (p *plan) staleExisting() []string {
 		if owner := p.subtitleOwners[rel]; owner != "" && p.unchangedVideo(owner) {
 			continue
 		}
-		if rel == recycleDir || strings.HasPrefix(rel, recycleDir+"/") {
-			continue
-		}
 		if rel == p.folderRel || strings.HasPrefix(p.folderRel, rel+"/") {
 			continue
 		}
@@ -484,7 +481,7 @@ func (p *plan) staleExisting() []string {
 	return stale
 }
 
-// hasSidecar keeps plan-written sidecars out of stale-owned archiving.
+// hasSidecar keeps plan-written sidecars out of stale-owned deletion.
 func (p *plan) hasSidecar(rel string) bool {
 	for _, sidecar := range p.sidecars {
 		if sidecar.rel == rel {

@@ -41,6 +41,10 @@ built-in Usenet queue. Jellyfin remains the player.
   numbering) stays monitored when TVmaze does not list it and, while it has no file or
   download, can be removed again (`DELETE /api/v1/tv/{id}/episodes/{episodeId}`). Once
   metadata lists the same number, it is an ordinary episode.
+- `DELETE /api/v1/tv/{id}/file?rootId=…&path=…` (`library.write`) permanently deletes one file
+  with its subtitles and episode NFO, stops monitoring every episode it held, and returns the
+  series. `DELETE /api/v1/tv/{id}?deleteFiles=true` removes the series with its files. Imports
+  permanently delete the files they replace.
 - Jellyfin refresh and TV and episode NFO sidecars after successful imports.
 
 TV reuses the movie workspace's metadata and Jellyfin connection settings and shared

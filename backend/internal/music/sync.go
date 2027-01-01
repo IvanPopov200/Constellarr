@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -839,13 +840,12 @@ func (s *Service) applyRename(ctx context.Context, cfg Config, album Album, root
 		return nil, fmt.Errorf("%w: the library root is not writable", ErrUnsafe)
 	}
 	defer handle.Close()
-	owned := map[string]bool{}
-	for _, file := range album.Files {
-		owned[file.Path] = true
-	}
 	rec := &importRollback{}
 	var applied []RenameFile
 	fail := func(err error) ([]RenameFile, error) {
+		for _, change := range slices.Backward(applied) {
+			renameNoReplace(handle, change.To, change.From)
+		}
 		rec.rollback(handle)
 		return nil, err
 	}
@@ -860,25 +860,17 @@ func (s *Service) applyRename(ctx context.Context, cfg Config, album Album, root
 		if err := mkdirAllTracked(handle, path.Dir(plan.destRel), &rec.created); err != nil {
 			return fail(err)
 		}
-		if info, err := handle.Lstat(plan.destRel); err == nil {
-			if !info.Mode().IsRegular() {
-				return fail(fmt.Errorf("%w: %s is not a regular file", ErrConflict, plan.destRel))
-			}
-			if err := archiveOwned(handle, plan.destRel, rec); err != nil {
-				return fail(err)
-			}
-		}
-		if err := renameNoReplace(handle, from, plan.destRel); err != nil {
+		// A rename never deletes whatever already has the new name.
+		if err := renameNoReplace(handle, from, plan.destRel); errors.Is(err, fs.ErrExist) {
+			return fail(fmt.Errorf("%w: %s already exists", ErrConflict, plan.destRel))
+		} else if err != nil {
 			return fail(err)
 		}
-		rec.published = append(rec.published, plan.destRel)
-		rec.archived = append(rec.archived, archiveRecord{original: from, archived: plan.destRel})
 		applied = append(applied, RenameFile{From: from, To: plan.destRel})
 	}
 	moved := map[string]string{}
 	for _, change := range applied {
 		moved[change.From] = change.To
-		delete(owned, change.From)
 	}
 	for index := range album.Files {
 		if to, ok := moved[album.Files[index].Path]; ok {
@@ -903,9 +895,6 @@ func (s *Service) applyRename(ctx context.Context, cfg Config, album Album, root
 			}
 		}
 	}
-	// Remove the rollback record for successful moves before saving.
-	rec.published = nil
-	rec.archived = nil
 	// A rename owns file and track paths only.
 	fields := map[string]any{"files": album.Files}
 	if album.CoverPath != "" {

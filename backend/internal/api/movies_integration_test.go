@@ -637,19 +637,52 @@ func TestMovieFileRangeStreamingAndDeleteFiles(t *testing.T) {
 		t.Fatalf("default delete removed the library file: %v", err)
 	}
 
-	// An explicit deleteFiles archives the media below .recycle instead of deleting it.
+	// Deleting one file takes its subtitles along, keeps the movie, and stops monitoring it.
+	third := addMovieAtRoot(t, handler, "tt0133093", "The Matrix", 1999, "library")
+	const thirdSource = "The.Matrix.1999.1080p.BluRay.x264.mkv"
+	writeMedia(thirdSource, "too-large")
+	file := importMedia(third, thirdSource).Files[0]
+	folder := filepath.Dir(filepath.Join(libraryRoot, filepath.FromSlash(file.Path)))
+	subtitle := strings.TrimSuffix(filepath.Join(libraryRoot, filepath.FromSlash(file.Path)), ".mkv") + ".en.srt"
+	if err := os.WriteFile(subtitle, []byte("subtitle"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileTarget := func(rootID, path string) string {
+		return "/api/v1/movies/" + url.PathEscape(third.ID) + "/file?rootId=" + url.QueryEscape(rootID) + "&path=" + url.QueryEscape(path)
+	}
+	for _, bad := range []string{fileTarget("incoming", file.Path), fileTarget(file.RootID, "../outside.mkv"), fileTarget(file.RootID, "")} {
+		if status, raw := request(t, handler, http.MethodDelete, bad, "", nil); status != http.StatusNotFound {
+			t.Fatalf("DELETE %s: status %d, body %s", bad, status, raw)
+		}
+	}
+	if _, err := os.Stat(subtitle); err != nil {
+		t.Fatalf("a refused delete touched the library: %v", err)
+	}
+	status, raw := request(t, handler, http.MethodDelete, fileTarget(file.RootID, file.Path), "", nil)
+	var kept movies.Movie
+	if err := json.Unmarshal(raw, &kept); status != http.StatusOK || err != nil {
+		t.Fatalf("DELETE movie file: status %d, body %s", status, raw)
+	}
+	if kept.ID != third.ID || kept.Monitored || len(kept.Files) != 0 || kept.Status != "unmonitored" {
+		t.Fatalf("movie after its file was deleted = %+v", kept)
+	}
+	if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the movie folder is still in place: %v", err)
+	}
+
+	// An explicit deleteFiles permanently deletes the media.
 	second := addMovieAtRoot(t, handler, "tt0111161", "The Shawshank Redemption", 1994, "library")
 	const secondSource = "The.Shawshank.Redemption.1994.1080p.BluRay.x264.mkv"
 	writeMedia(secondSource, "abcdefghij")
 	secondImported := importMedia(second, secondSource)
-	archived := filepath.Join(libraryRoot, filepath.FromSlash(secondImported.Files[0].Path))
-	if _, err := os.Stat(archived); err != nil {
+	deleted := filepath.Join(libraryRoot, filepath.FromSlash(secondImported.Files[0].Path))
+	if _, err := os.Stat(deleted); err != nil {
 		t.Fatalf("second imported media is missing: %v", err)
 	}
 	if status, raw := request(t, handler, http.MethodDelete, "/api/v1/movies/"+url.PathEscape(second.ID)+"?deleteFiles=true", "", nil); status != http.StatusOK {
 		t.Fatalf("DELETE movie with deleteFiles: status %d, body %s", status, raw)
 	}
-	if _, err := os.Stat(archived); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(deleted); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("deleteFiles left the media in place: %v", err)
 	}
 }

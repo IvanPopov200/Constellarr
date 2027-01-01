@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -425,7 +427,7 @@ func sanitizeValues(values map[string]string) {
 	}
 }
 
-// publishFiles stages, verifies, and publishes planned files, recycling replaced originals.
+// publishFiles stages, verifies, and publishes planned files, then deletes the originals they replaced.
 func publishFiles(ctx context.Context, importMode string, root RootFolder, sourceRoot, folder string, planned []plannedFile, owned map[string]bool, keep []string) ([]File, error) {
 	rootHandle, err := os.OpenRoot(root.Path)
 	if err != nil {
@@ -439,6 +441,10 @@ func publishFiles(ctx context.Context, importMode string, root RootFolder, sourc
 	defer srcHandle.Close()
 	if err := removeStaleTemps(rootHandle, folder); err != nil {
 		return nil, err
+	}
+
+	for rel := range owned {
+		library.Restore(rootHandle, rel)
 	}
 
 	rec := &importRollback{}
@@ -460,7 +466,7 @@ func publishFiles(ctx context.Context, importMode string, root RootFolder, sourc
 			return fail(err)
 		}
 		if replace {
-			if err := archiveOwned(rootHandle, plan.destRel, rec); err != nil {
+			if err := setOwnedAside(rootHandle, plan.destRel, rec); err != nil {
 				return fail(err)
 			}
 		}
@@ -482,8 +488,11 @@ func publishFiles(ctx context.Context, importMode string, root RootFolder, sourc
 	if err := publishSidecars(ctx, mode, rootHandle, srcHandle, folder, planned, rec); err != nil {
 		return fail(err)
 	}
-	if err := recycleStale(rootHandle, keep, owned, folder, rec); err != nil {
+	if err := setStaleAside(rootHandle, keep, owned, folder, rec); err != nil {
 		return fail(err)
+	}
+	for _, rel := range slices.AppendSeq(rec.aside, maps.Keys(owned)) {
+		library.Discard(rootHandle, rel)
 	}
 	if mode == importModeMove {
 		if err := deleteSources(srcHandle, planned); err != nil {
@@ -576,7 +585,7 @@ func copySidecar(ctx context.Context, root, srcRoot *os.Root, source, dest strin
 		if same {
 			return nil
 		}
-		if err := archiveOwned(root, dest, rec); err != nil {
+		if err := setOwnedAside(root, dest, rec); err != nil {
 			return err
 		}
 	}
@@ -625,7 +634,7 @@ func stageSidecar(ctx context.Context, root, srcRoot *os.Root, source, dest stri
 	return nil
 }
 
-// resolveDestination reports identical content to adopt and owned replacements to archive.
+// resolveDestination reports identical content to adopt and owned replacements.
 func resolveDestination(ctx context.Context, rootHandle, srcHandle *os.Root, plan plannedFile, owned map[string]bool) (bool, bool, error) {
 	info, err := rootHandle.Lstat(plan.destRel)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -650,8 +659,8 @@ func resolveDestination(ctx context.Context, rootHandle, srcHandle *os.Root, pla
 	return false, true, nil
 }
 
-// recycleStale keeps originals by recycling owned files the new layout no longer uses.
-func recycleStale(root *os.Root, keepPaths []string, owned map[string]bool, folder string, rec *importRollback) error {
+// setStaleAside hides owned files the new layout no longer uses.
+func setStaleAside(root *os.Root, keepPaths []string, owned map[string]bool, folder string, rec *importRollback) error {
 	keep := make(map[string]bool, len(keepPaths))
 	for _, rel := range keepPaths {
 		keep[rel] = true
@@ -668,51 +677,22 @@ func recycleStale(root *os.Root, keepPaths []string, owned map[string]bool, fold
 	}
 	sort.Strings(stale)
 	for _, rel := range stale {
-		if err := archiveOwned(root, rel, rec); err != nil {
+		if err := setOwnedAside(root, rel, rec); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// archiveOwned moves a replaced file below .recycle and records it for rollback.
-func archiveOwned(root *os.Root, rel string, rec *importRollback) error {
-	info, err := root.Lstat(rel)
-	if errors.Is(err, fs.ErrNotExist) {
+// setOwnedAside hides a replaced file until the import succeeds and records it for rollback.
+func setOwnedAside(root *os.Root, rel string, rec *importRollback) error {
+	if err := library.SetAside(root, rel); errors.Is(err, fs.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: %s is not a regular file", ErrConflict, rel)
-	}
-	for attempt := 0; attempt < 16; attempt++ {
-		dest := recycleRel(rel, attempt)
-		if dir := path.Dir(dest); dir != "." {
-			if err := mkdirAllTracked(root, dir, &rec.created); err != nil {
-				return err
-			}
-		}
-		if err := renameNoReplace(root, rel, dest); err != nil {
-			if errors.Is(err, fs.ErrExist) {
-				continue
-			}
-			return err
-		}
-		rec.archived = append(rec.archived, archiveRecord{original: rel, archived: dest})
-		return nil
-	}
-	return fmt.Errorf("%w: no free recycle name for %s", ErrConflict, rel)
-}
-
-func recycleRel(rel string, attempt int) string {
-	base := path.Join(".recycle", rel)
-	if attempt == 0 {
-		return base
-	}
-	ext := path.Ext(base)
-	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(base, ext), attempt, ext)
+	rec.aside = append(rec.aside, rel)
+	return nil
 }
 
 func (p plannedFile) fileRecord(rootID string) File {
@@ -723,14 +703,9 @@ func (p plannedFile) fileRecord(rootID string) File {
 	}
 }
 
-type archiveRecord struct {
-	original string
-	archived string
-}
-
 type importRollback struct {
 	published []string
-	archived  []archiveRecord
+	aside     []string
 	created   []string
 }
 
@@ -740,12 +715,8 @@ func (r *importRollback) rollback(root *os.Root) {
 			root.Remove(r.published[i])
 		}
 	}
-	for i := len(r.archived) - 1; i >= 0; i-- {
-		record := r.archived[i]
-		if dir := path.Dir(record.original); dir != "." {
-			root.MkdirAll(dir, 0o755)
-		}
-		renameNoReplace(root, record.archived, record.original)
+	for i := len(r.aside) - 1; i >= 0; i-- {
+		library.Restore(root, r.aside[i])
 	}
 	for i := len(r.created) - 1; i >= 0; i-- {
 		root.Remove(r.created[i])
@@ -1017,14 +988,8 @@ func writeCoverArt(root RootFolder, album Album, dest string, data []byte) error
 		return fmt.Errorf("%w: the library root is not writable", ErrUnsafe)
 	}
 	defer handle.Close()
-	rec := &importRollback{}
-	if err := mkdirAllTracked(handle, path.Dir(dest), &rec.created); err != nil {
-		return err
-	}
-	if info, err := handle.Lstat(dest); err == nil && info.Mode().IsRegular() && album.CoverPath == dest {
-		if err := archiveOwned(handle, dest, rec); err != nil {
-			return err
-		}
+	if err := handle.MkdirAll(path.Dir(dest), 0o755); err != nil {
+		return fmt.Errorf("%w: the library folder could not be created", ErrUnsafe)
 	}
 	temp := path.Join(path.Dir(dest), tempName(path.Base(dest)))
 	file, err := handle.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -1042,7 +1007,11 @@ func writeCoverArt(root RootFolder, album Album, dest string, data []byte) error
 		handle.Remove(temp)
 		return fmt.Errorf("%w: the cover could not be written", ErrUnsafe)
 	}
-	if err := publishNoReplace(handle, temp, dest); err != nil {
+	publish := publishNoReplace
+	if album.CoverPath == dest {
+		publish = (*os.Root).Rename
+	}
+	if err := publish(handle, temp, dest); err != nil {
 		handle.Remove(temp)
 		return err
 	}

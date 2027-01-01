@@ -245,9 +245,6 @@ func (e *tvEnv) videoFiles(t *testing.T) []string {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".recycle" {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		if strings.HasSuffix(strings.ToLower(entry.Name()), ".mkv") {
@@ -540,10 +537,7 @@ func TestTVImportSupersedesObsoleteAndHonoursOverride(t *testing.T) {
 		t.Fatalf("override content = %q", got)
 	}
 	if env.exists(current.Path) {
-		t.Fatalf("replaced file was not archived: %s", current.Path)
-	}
-	if _, err := os.Stat(filepath.Join(env.rootPath, ".recycle", filepath.FromSlash(current.Path))); err != nil {
-		t.Fatalf("replaced file missing from the recycle folder: %v", err)
+		t.Fatalf("replaced file was not deleted: %s", current.Path)
 	}
 }
 
@@ -834,7 +828,7 @@ func TestTVImportProtectsSatisfiedEpisodeFiles(t *testing.T) {
 		t.Fatalf("import count = %d, want 1", imported)
 	}
 	if !env.exists(current.Path) {
-		t.Fatalf("the satisfied episode file was archived by a multi-episode video")
+		t.Fatalf("the satisfied episode file was deleted by a multi-episode video")
 	}
 	missing := env.episode(t, series.ID, 1, 1)
 	if len(missing.Files) != 1 || env.readFile(t, missing.Files[0].Path) != "shared-new" {

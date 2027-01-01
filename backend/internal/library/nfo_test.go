@@ -83,7 +83,7 @@ func TestImportWritesEscapedJellyfinNFO(t *testing.T) {
 	}
 }
 
-func TestImportNFOIsIdempotentAndArchivesOldSidecar(t *testing.T) {
+func TestImportNFOIsIdempotentAndReplacesOldSidecar(t *testing.T) {
 	src, lib := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(src, "Movie.mkv"), "payload")
 	opts := Options{
@@ -102,7 +102,6 @@ func TestImportNFOIsIdempotentAndArchivesOldSidecar(t *testing.T) {
 	if readFile(t, nfoPath) != first {
 		t.Fatal("retry rewrote the sidecar")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle"))
 
 	writeFile(t, nfoPath, "foreign-sidecar")
 	if _, err := Import(context.Background(), opts, []Source{{Name: "Movie.mkv"}}); err != nil {
@@ -111,8 +110,8 @@ func TestImportNFOIsIdempotentAndArchivesOldSidecar(t *testing.T) {
 	if readFile(t, nfoPath) != first {
 		t.Fatal("foreign sidecar was not replaced")
 	}
-	if readFile(t, filepath.Join(lib, ".recycle", "Movie (2020)", "movie.nfo")) != "foreign-sidecar" {
-		t.Fatal("foreign sidecar was not archived")
+	if got := entries(t, filepath.Dir(nfoPath)); len(got) != 2 {
+		t.Fatalf("the replaced sidecar was left behind: %v", got)
 	}
 }
 
@@ -139,6 +138,5 @@ func TestImportNFOPublishFailureRollsBackMedia(t *testing.T) {
 	if readFile(t, filepath.Join(lib, "Movie (2020)", "movie.nfo")) != "old-sidecar" {
 		t.Fatal("old sidecar was not restored")
 	}
-	mustNotExist(t, filepath.Join(lib, ".recycle", "Movie (2020)", "movie.nfo"))
 	readFile(t, filepath.Join(src, "Movie.mkv"))
 }

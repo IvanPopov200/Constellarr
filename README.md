@@ -148,8 +148,11 @@ Completed downloads import as soon as they finish; the queue shows **Importing**
 until the library holds the file. The default destination is
 `<DOWNLOAD_DIR>/library/movies`; hardlinks avoid duplicating media when both paths
 share a filesystem and fall back to copying across filesystems. Move imports
-delete source media after successful publication. Replacements and removed movie
-files are retained under `.recycle` in their root folder. Scan existing roots to
+delete source media after successful publication. A file that an import replaces is
+permanently deleted once the new one is in place. **Delete file** on a movie or episode
+permanently deletes that file and its subtitles, keeps the title, and stops monitoring it.
+Removing a title leaves its files alone unless you also choose to delete them.
+Scan existing roots to
 match and import local files, or preview a rename before applying it. A scan treats a
 hard link of a catalog file as already imported, so a linked import is not offered twice.
 
@@ -179,7 +182,7 @@ and queue built-in Usenet or torrent downloads. Server-side RSS and scheduled se
 aired, monitored episodes and apply the selected upgrade cutoff.
 
 Imports match episode numbers or a unique air date, preserve unrelated episodes,
-and retain replacement files under `.recycle`. Scans and manual matching handle
+and permanently delete the files they replace. Scans and manual matching handle
 existing libraries and ambiguous files. Specials can be added manually when the
 metadata provider lacks them, and removed again while they have no file; absolute
 episode numbering requires manual matching.
@@ -306,7 +309,9 @@ torrents use separate listeners; private transfers disable DHT and peer exchange
 
 Use the application backup for a consistent SQLite snapshot. When moving the
 installation, stop the app before copying its entire config and download directories.
-Include imported library files and the `.recycle` directory in backups.
+Include imported library files in backups.
+Earlier versions moved replaced and removed files to a `.recycle` folder in each library
+root. Nothing uses those folders any more; check them and delete them to free the space.
 Encrypted archives are currently unsupported.
 
 ## Verification

@@ -202,6 +202,7 @@ export function ScanDialog({
                       </p>
                     </div>
                     {!done && (candidate.error || rowErrors[candidate.path]) && <p role="alert" className="text-[12.5px] text-destructive">{rowErrors[candidate.path] || candidate.error}</p>}
+                    {!done && movie?.files?.some((file) => !file.missing) && <p className="text-[12.5px] text-signal">This movie already has a file. Importing permanently deletes the old one.</p>}
                     {!done && !movie && imdbText(candidate) !== '' && !imdbOf(candidate) && <p id={`scan-imdb-${candidate.path}`} className="text-[12.5px] text-destructive">IMDb ID must look like tt1234567.</p>}
                     {!done && (
                       <div className="flex flex-wrap items-center gap-2">

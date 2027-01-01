@@ -23,7 +23,6 @@ var (
 	languagePattern = regexp.MustCompile(`^[a-z]{2,3}([-_][a-z0-9]{2,8}){0,2}$`)
 	sidecarFormats  = map[string]Format{".srt": FormatSRT, ".vtt": FormatVTT, ".ass": FormatASS, ".ssa": FormatSSA}
 	flagAliases     = map[string]string{"forced": "forced", "hi": "hi", "sdh": "hi"}
-	recycleDir      = ".recycle"
 	maxDirEntries   = 4096
 )
 
@@ -272,7 +271,7 @@ type PublishTarget struct {
 	Path string
 }
 
-// PublishSidecar validates and atomically installs a sidecar, recycling the previous file first.
+// PublishSidecar validates and atomically installs a sidecar, replacing any previous file.
 func PublishSidecar(ctx context.Context, target PublishTarget) (Sidecar, error) {
 	if err := ctx.Err(); err != nil {
 		return Sidecar{}, err
@@ -349,21 +348,7 @@ func PublishSidecar(ctx context.Context, target PublishTarget) (Sidecar, error) 
 	}
 
 	baseName := path.Base(targetRel)
-	archived := ""
-	if _, err := root.Lstat(targetRel); err == nil {
-		archived, err = archivePrior(root, targetRel)
-		if err != nil {
-			root.Remove(tempRel)
-			return Sidecar{}, fmt.Errorf("subtitles: recycling the previous %s: %w", baseName, err)
-		}
-	}
 	if err := root.Rename(tempRel, targetRel); err != nil {
-		// Restore the recycled file so a failed publish never loses the previous subtitle.
-		if archived != "" {
-			if restoreErr := root.Rename(archived, targetRel); restoreErr != nil {
-				return Sidecar{}, fmt.Errorf("subtitles: publishing %s: %w (previous file kept in %s)", baseName, err, archived)
-			}
-		}
 		root.Remove(tempRel)
 		return Sidecar{}, fmt.Errorf("subtitles: publishing %s: %w", baseName, err)
 	}
@@ -425,40 +410,6 @@ func sidecarRecord(target PublishTarget, rel string, size int64) Sidecar {
 		Source:   source,
 		Size:     size,
 	}
-}
-
-// archivePrior recycles a path below root/.recycle and returns the recycled location.
-func archivePrior(root *os.Root, rel string) (string, error) {
-	if rel == recycleDir || strings.HasPrefix(rel, recycleDir+"/") {
-		return "", fmt.Errorf("%w: %s is already recycled", ErrUnsafe, rel)
-	}
-	for attempt := 0; attempt < 16; attempt++ {
-		dest := recycledName(rel, attempt)
-		if dir := path.Dir(dest); dir != "." {
-			if err := root.MkdirAll(dir, 0o755); err != nil {
-				return "", err
-			}
-		}
-		if _, err := root.Lstat(dest); err == nil {
-			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		if err := root.Rename(rel, dest); err != nil {
-			return "", err
-		}
-		return dest, nil
-	}
-	return "", fmt.Errorf("%w: no free recycle name for %s", ErrConflict, rel)
-}
-
-func recycledName(rel string, attempt int) string {
-	base := path.Join(recycleDir, rel)
-	if attempt == 0 {
-		return base
-	}
-	ext := path.Ext(base)
-	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(base, ext), attempt, ext)
 }
 
 func cleanRel(name string) (string, error) {

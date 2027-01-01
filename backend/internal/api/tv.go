@@ -154,6 +154,14 @@ func registerTV(mux *http.ServeMux, service *tv.Service) {
 		entries, err := service.Store.History(r.Context(), "")
 		respond(w, http.StatusOK, entries, err)
 	})
+	mux.HandleFunc("DELETE /api/v1/tv/{id}/file", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "series")
+		if !ok {
+			return
+		}
+		series, err := service.DeleteFile(r.Context(), id, r.URL.Query().Get("rootId"), r.URL.Query().Get("path"))
+		respond(w, http.StatusOK, series, err)
+	})
 	mux.HandleFunc("GET /api/v1/tv/{id}/file", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := boundedPathID(w, r, "series")
 		if !ok {

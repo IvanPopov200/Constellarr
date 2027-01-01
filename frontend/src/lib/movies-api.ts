@@ -49,7 +49,9 @@ export const moviesApi = {
     requestArray<Title>(`/movies/discover?q=${encodeURIComponent(query)}&page=${page}`, { signal }),
   add: (input: AddMovieInput) => request<Movie>('/movies', { method: 'POST', body: input }),
   update: (movie: Types.MoviesUpdateInput) => request<Movie>(moviePath(movie.id), { method: 'PUT', body: movie }),
-  remove: (id: string) => request<{ ok: boolean }>(moviePath(id), { method: 'DELETE' }),
+  remove: (id: string, deleteFiles: boolean) => request<{ ok: boolean }>(`${moviePath(id)}?deleteFiles=${deleteFiles}`, { method: 'DELETE' }),
+  deleteFile: (id: string, file: MovieFile) =>
+    request<Movie>(`${moviePath(id, '/file')}?rootId=${encodeURIComponent(file.rootId)}&path=${encodeURIComponent(file.path)}`, { method: 'DELETE' }),
   bulkEdit: (input: BulkEditInput) => requestArray<Movie>('/movies/bulk', { method: 'POST', body: input }),
   searchReleases: (id: string, signal?: AbortSignal) =>
     requestArray<MovieRelease>(moviePath(id, '/search'), { method: 'POST', body: {}, signal }),

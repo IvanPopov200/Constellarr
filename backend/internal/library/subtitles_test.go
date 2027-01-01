@@ -52,7 +52,7 @@ func TestSubtitleSidecarsFollowVideoImportsAndRename(t *testing.T) {
 	}
 }
 
-func TestSubtitleSidecarsPreserveUnchangedVideoAndArchiveOnUpgrade(t *testing.T) {
+func TestSubtitleSidecarsPreserveUnchangedVideoAndDeleteOnUpgrade(t *testing.T) {
 	src, lib := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(src, "release.mkv"), "original")
 	opts := Options{SourceRoot: src, Root: lib, Metadata: metadata.Title{Title: "Movie", Year: 2020}}
@@ -72,9 +72,6 @@ func TestSubtitleSidecarsPreserveUnchangedVideoAndArchiveOnUpgrade(t *testing.T)
 		t.Fatal(err)
 	}
 	mustNotExist(t, filepath.Join(lib, subtitle))
-	if got := readFile(t, filepath.Join(lib, ".recycle", subtitle)); got != "timed to original" {
-		t.Fatalf("archived subtitle = %q", got)
-	}
 }
 
 func TestSubtitleImportRollbackAndUnsafeSidecar(t *testing.T) {

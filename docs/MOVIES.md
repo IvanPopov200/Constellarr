@@ -37,6 +37,11 @@ The implementation scope is:
   download for the movie is in progress. Indexer failures arrive in `X-Indexer-Failures`.
 - Automatic imports, root folders, configurable folder/file naming, rename previews,
   cross-filesystem handling, and recoverable quality replacement.
+- `DELETE /api/v1/movies/{id}/file?rootId=…&path=…` (`library.write`) permanently deletes one
+  file and its subtitles, stops monitoring the movie, and returns it. The release can then be
+  downloaded again. `DELETE /api/v1/movies/{id}?deleteFiles=true` removes the movie with its
+  files; without the parameter they stay on disk. An import permanently deletes the files it
+  replaces once the new ones are in place; a failed or interrupted import puts them back.
 - Existing-library scans, manual matching, missing-file detection, and duplicate prevention.
 - Download/import history, failed-release blocking, and alternate-release recovery.
 - Bulk editing, tags, collections, and watchlist imports with scheduled synchronization.

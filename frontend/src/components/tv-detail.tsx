@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CaptionsIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, EyeOffIcon, FileDownIcon, FilePenIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { CheckboxInput, Switch } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/confirm'
 import { DialogShell } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/ui/disclosure'
@@ -17,6 +17,8 @@ import { StatusLabel } from '@/components/ui/status'
 import { useDialog } from '@/components/tv-dialog'
 import { readRouteQuery } from '@/lib/navigation'
 import { List, ListRow } from '@/components/ui/list'
+import { torrentCopyNote } from '@/components/movies-model'
+import { DeleteFilesOption } from '@/components/movies-shared'
 import { ReleaseDialog } from '@/components/tv-release-dialog'
 import { SubtitleProfileSelect } from '@/components/subtitle-languages'
 import { subtitleProfileName, subtitlesApi, useSubtitleProfiles, useSubtitleUpdates, type SubtitleEpisodeState } from '@/lib/subtitles-api'
@@ -53,6 +55,7 @@ import {
   tvApi,
   type Episode,
   type MonitorInput,
+  type MovieFile,
   type MovieProfile,
   type RenameResult,
   type RootFolder,
@@ -105,6 +108,7 @@ function EpisodeRow({
   onSearch,
   onSubtitles,
   onRemove,
+  onDeleteFile,
 }: {
   seriesId: string
   episode: Episode
@@ -115,6 +119,7 @@ function EpisodeRow({
   onSearch: () => void
   onSubtitles: () => void
   onRemove: () => Promise<unknown>
+  onDeleteFile: (file: MovieFile) => Promise<unknown>
 }) {
   const [removing, setRemoving] = useState(false)
   const actions = useRef<HTMLButtonElement>(null)
@@ -142,30 +147,47 @@ function EpisodeRow({
       </div>
       {showState && <StatusLabel state={state} className="w-32 shrink-0 text-xs font-medium max-sm:hidden" />}
       {file ? (
-        <Menu
-          trigger={
-            <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} title="More actions">
-              <EllipsisIcon />
-            </Button>
-          }
-        >
-          {canWrite && (
-            <MenuItem onSelect={onSearch}>
-              <SearchIcon />
-              Search releases
+        <>
+          <Menu
+            trigger={
+              <Button ref={actions} variant="ghost" size="icon-sm" aria-label={`Actions for ${name}`} title="More actions">
+                <EllipsisIcon />
+              </Button>
+            }
+          >
+            {canWrite && (
+              <MenuItem onSelect={onSearch}>
+                <SearchIcon />
+                Search releases
+              </MenuItem>
+            )}
+            <MenuItem href={tvApi.fileUrl(seriesId, file.path)} download>
+              <FileDownIcon />
+              Download file
             </MenuItem>
-          )}
-          <MenuItem href={tvApi.fileUrl(seriesId, file.path)} download>
-            <FileDownIcon />
-            Download file
-          </MenuItem>
-          {canReadSubtitles && (
-            <MenuItem onSelect={onSubtitles}>
-              <CaptionsIcon />
-              Subtitles
-            </MenuItem>
-          )}
-        </Menu>
+            {canReadSubtitles && (
+              <MenuItem onSelect={onSubtitles}>
+                <CaptionsIcon />
+                Subtitles
+              </MenuItem>
+            )}
+            {canWrite && (
+              <MenuItem destructive onSelect={() => setRemoving(true)}>
+                <Trash2Icon />
+                Delete file…
+              </MenuItem>
+            )}
+          </Menu>
+          <ConfirmDialog
+            open={removing}
+            onOpenChange={setRemoving}
+            returnFocus={actions}
+            title="Permanently delete this file?"
+            description={`${fileName(file.path)} (${formatBytes(file.size)}) and its subtitles are erased from disk. This cannot be undone. Every episode in the file stays listed but is no longer monitored, so it is not downloaded again on its own. ${torrentCopyNote}`}
+            confirmLabel="Delete file"
+            onConfirm={() => onDeleteFile(file)}
+          />
+        </>
       ) : canWrite && episode.manual ? (
         <>
           <Menu
@@ -614,6 +636,11 @@ export function SeriesDetail({
                         await onReload()
                         toast(`Removed ${episodeCode(episode)}`, { tone: 'success' })
                       }}
+                      onDeleteFile={async (file) => {
+                        await tvApi.deleteFile(stored.id, file)
+                        await onReload()
+                        toast(`Deleted ${fileName(file.path)}`)
+                      }}
                     />
                   ))}
                 </Season>
@@ -823,14 +850,11 @@ export function SeriesDetail({
         title={`Remove ${title}?`}
         description={
           <>
-            It leaves your library, stops all monitoring, and cancels its unfinished downloads. Files stay on disk unless you choose otherwise.
-            <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-foreground">
-              <CheckboxInput checked={deleteFiles} onChange={(event) => setDeleteFiles(event.target.checked)} />
-              Also move its files to .recycle
-            </label>
+            It leaves your library, stops all monitoring, and cancels its unfinished downloads.
+            <DeleteFilesOption checked={deleteFiles} onChange={setDeleteFiles} />
           </>
         }
-        confirmLabel="Remove"
+        confirmLabel={deleteFiles ? 'Remove and delete' : 'Remove'}
         onConfirm={async () => {
           await onRemove(stored.id, deleteFiles)
           toast(`Removed ${title}`)

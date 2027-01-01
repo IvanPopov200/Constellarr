@@ -254,6 +254,14 @@ func registerMovies(mux *http.ServeMux, service *movies.Service) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		http.ServeContent(w, r, name, info.ModTime(), file)
 	})
+	mux.HandleFunc("DELETE /api/v1/movies/{id}/file", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := boundedPathID(w, r, "movie")
+		if !ok {
+			return
+		}
+		movie, err := service.DeleteFile(r.Context(), id, r.URL.Query().Get("rootId"), r.URL.Query().Get("path"))
+		respond(w, http.StatusOK, movie, err)
+	})
 	mux.HandleFunc("GET /api/v1/movie-profiles", func(w http.ResponseWriter, r *http.Request) {
 		profiles, err := service.Store.Profiles(r.Context())
 		respond(w, http.StatusOK, profiles, err)

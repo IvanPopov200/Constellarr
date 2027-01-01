@@ -411,12 +411,12 @@ func TestMusicImportReconcileSurvivesRestart(t *testing.T) {
 		t.Fatalf("album after second reconcile = %d files, %v", len(again.Files), err)
 	}
 
-	// Recycling the artist's files must not leave its emptied artist and album folders in the library.
+	// Deleting the artist's files must not leave its emptied artist and album folders in the library.
 	if err := restarted.RemoveArtist(ctx, again.ArtistID, true); err != nil {
 		t.Fatalf("RemoveArtist: %v", err)
 	}
-	if entries, err := os.ReadDir(root.Path); err != nil || len(entries) != 1 || entries[0].Name() != ".recycle" {
-		t.Fatalf("music root after removal = %v, %v; want only .recycle", entries, err)
+	if entries, err := os.ReadDir(root.Path); err != nil || len(entries) != 0 {
+		t.Fatalf("music root after removal = %v, %v; want it empty", entries, err)
 	}
 }
 
@@ -702,6 +702,20 @@ func TestMusicManualImportAndRename(t *testing.T) {
 	}
 	if len(plan.Files) == 0 {
 		t.Fatal("rename preview did not notice the new album title")
+	}
+	// A file that already has the new name is never overwritten, and the files renamed before it move back.
+	taken := filepath.Join(cfg.RootFolders[0].Path, filepath.FromSlash(plan.Files[1].To))
+	writeTrackFile(t, taken, 3)
+	if _, err := env.service.Rename(ctx, updated.ID, false); !errors.Is(err, music.ErrConflict) {
+		t.Fatalf("Rename onto an existing file = %v, want ErrConflict", err)
+	}
+	for _, file := range []string{plan.Files[1].To, plan.Files[0].From, plan.Files[1].From} {
+		if _, err := os.Stat(filepath.Join(cfg.RootFolders[0].Path, filepath.FromSlash(file))); err != nil {
+			t.Fatalf("a refused rename lost %s: %v", file, err)
+		}
+	}
+	if err := os.Remove(taken); err != nil {
+		t.Fatal(err)
 	}
 	applied, err := env.service.Rename(ctx, updated.ID, false)
 	if err != nil || !applied.Applied {

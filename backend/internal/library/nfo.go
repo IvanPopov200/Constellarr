@@ -187,7 +187,7 @@ func seriesFolderRel(folderTemplate, folderRel string, opts Options, firstSrc st
 	return folderRel, nil
 }
 
-// publishNFO archives any previous sidecar and only ever adds the new one atomically.
+// publishNFO sets any previous sidecar aside and only ever adds the new one atomically.
 func publishNFO(root *os.Root, rel string, data []byte, rec *rollback) error {
 	if info, err := root.Lstat(rel); err == nil {
 		if info.Mode()&fs.ModeSymlink != 0 {
@@ -199,11 +199,10 @@ func publishNFO(root *os.Root, rel string, data []byte, rec *rollback) error {
 		if current, readErr := root.ReadFile(rel); readErr == nil && bytes.Equal(current, data) {
 			return nil
 		}
-		archived, err := archiveInto(root, rel)
-		if err != nil {
+		if err := SetAside(root, rel); err != nil {
 			return err
 		}
-		rec.archives = append(rec.archives, archiveRecord{rel, archived})
+		rec.aside = append(rec.aside, rel)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

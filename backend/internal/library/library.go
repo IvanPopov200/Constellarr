@@ -3,12 +3,14 @@ package library
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
-	"strings"
+	"slices"
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/metadata"
 )
@@ -18,9 +20,8 @@ const (
 	ModeMove = "move"
 	ModeLink = "hardlink"
 
-	nfoName    = "movie.nfo"
-	tvShowNFO  = "tvshow.nfo"
-	recycleDir = ".recycle"
+	nfoName   = "movie.nfo"
+	tvShowNFO = "tvshow.nfo"
 )
 
 var (
@@ -70,9 +71,12 @@ type Candidate struct {
 	Quality string `json:"quality"`
 }
 
-// Import links or copies every usable video to its rendered destination, archiving replaced owned files.
+// Import links or copies every usable video to its rendered destination and deletes the owned files it replaced.
 func Import(ctx context.Context, opts Options, sources []Source) ([]File, error) {
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := restoreInterrupted(opts); err != nil {
 		return nil, err
 	}
 	p, err := buildPlan(opts, sources)
@@ -156,11 +160,10 @@ func Import(ctx context.Context, opts Options, sources []Source) ([]File, error)
 			case sum != t.destHash:
 				return fail(fmt.Errorf("%w: %s changed during import", ErrConflict, t.destRel))
 			default:
-				archived, err := archiveInto(root, t.destRel)
-				if err != nil {
+				if err := SetAside(root, t.destRel); err != nil {
 					return fail(err)
 				}
-				rec.archives = append(rec.archives, archiveRecord{t.destRel, archived})
+				rec.aside = append(rec.aside, t.destRel)
 			}
 		}
 		if err := publishAt(root, t.tempRel, t.destRel); err != nil {
@@ -204,11 +207,13 @@ func Import(ctx context.Context, opts Options, sources []Source) ([]File, error)
 		} else if err != nil {
 			return fail(err)
 		}
-		archived, err := archiveInto(root, rel)
-		if err != nil {
+		if err := SetAside(root, rel); err != nil {
 			return fail(err)
 		}
-		rec.archives = append(rec.archives, archiveRecord{rel, archived})
+		rec.aside = append(rec.aside, rel)
+	}
+	for _, rel := range slices.AppendSeq(rec.aside, maps.Keys(p.existing)) {
+		Discard(root, rel)
 	}
 
 	files := make([]File, 0, len(p.targets))
@@ -224,6 +229,23 @@ func Import(ctx context.Context, opts Options, sources []Source) ([]File, error)
 		}
 	}
 	return files, nil
+}
+
+// restoreInterrupted puts back owned files that an import set aside before it was cut off.
+func restoreInterrupted(opts Options) error {
+	existing, err := existingPaths(opts.Root, opts.Existing)
+	if err != nil || len(existing) == 0 {
+		return err
+	}
+	root, err := os.OpenRoot(opts.Root)
+	if err != nil {
+		return fmt.Errorf("%w: library root: %v", ErrUnsafe, err)
+	}
+	defer root.Close()
+	for rel := range existing {
+		Restore(root, rel)
+	}
+	return nil
 }
 
 // Open returns a file below root, refusing paths that leave the root.
@@ -256,8 +278,8 @@ func Open(rootPath, name string) (*os.File, error) {
 	return f, nil
 }
 
-// Archive moves an owned path below root/.recycle without following symbolic links.
-func Archive(rootPath, name string) error {
+// Remove permanently deletes an owned file without following symbolic links, then the folders it left empty.
+func Remove(rootPath, name string) error {
 	if rootPath == "" {
 		return fmt.Errorf("%w: root must be configured", ErrUnsafe)
 	}
@@ -270,6 +292,21 @@ func Archive(rootPath, name string) error {
 	if err != nil {
 		return err
 	}
+	if err := verifyOwnedFile(root, rel); err != nil {
+		return err
+	}
+	if err := root.Remove(rel); err != nil {
+		return err
+	}
+	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
+		if root.Remove(dir) != nil {
+			break
+		}
+	}
+	return nil
+}
+
+func verifyOwnedFile(root *os.Root, rel string) error {
 	if err := verifyNoSymlinks(root, rel); err != nil {
 		return err
 	}
@@ -277,53 +314,35 @@ func Archive(rootPath, name string) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() && !info.IsDir() {
-		return fmt.Errorf("%w: %s cannot be archived", ErrUnsafe, name)
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s is not a regular file", ErrUnsafe, rel)
 	}
-	_, err = archiveInto(root, rel)
-	return err
+	return nil
 }
 
-// archiveInto moves a file or folder below .recycle without replacing an existing entry.
-func archiveInto(root *os.Root, rel string) (string, error) {
-	if err := verifyNoSymlinks(root, rel); err != nil {
-		return "", err
-	}
-	if rel == recycleDir || strings.HasPrefix(rel, recycleDir+"/") {
-		return "", fmt.Errorf("%w: %s is already archived", ErrUnsafe, rel)
-	}
-	info, err := root.Lstat(rel)
-	if err != nil {
-		return "", err
-	}
-	for attempt := 0; attempt < 16; attempt++ {
-		dest := recycleName(rel, info.IsDir(), attempt)
-		if dir := path.Dir(dest); dir != "." {
-			if err := root.MkdirAll(dir, 0o755); err != nil {
-				return "", err
-			}
-		}
-		err := renameNoReplace(root, rel, dest)
-		if err == nil {
-			return dest, nil
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			return "", err
-		}
-	}
-	return "", fmt.Errorf("%w: no free recycle name for %s", ErrConflict, rel)
+// asideName is stable per path, so an import interrupted by a restart can find the file it set aside.
+func asideName(rel string) string {
+	sum := sha256.Sum256([]byte(rel))
+	return path.Join(path.Dir(rel), fmt.Sprintf(".library-old-%x.tmp", sum[:16]))
 }
 
-func recycleName(rel string, isDir bool, attempt int) string {
-	base := path.Join(recycleDir, rel)
-	if attempt == 0 {
-		return base
+// SetAside hides a file that an import replaces until Discard deletes it or Restore puts it back.
+func SetAside(root *os.Root, rel string) error {
+	if err := verifyOwnedFile(root, rel); err != nil {
+		return err
 	}
-	ext := ""
-	if !isDir {
-		ext = path.Ext(base)
-	}
-	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(base, ext), attempt, ext)
+	Discard(root, rel)
+	return root.Rename(rel, asideName(rel))
+}
+
+// Restore puts a file set aside back without replacing a concurrent arrival.
+func Restore(root *os.Root, rel string) {
+	renameNoReplace(root, asideName(rel), rel)
+}
+
+// Discard deletes a file set aside once its replacement is in place.
+func Discard(root *os.Root, rel string) {
+	root.Remove(asideName(rel))
 }
 
 func rollbackRun(root *os.Root, p *plan, rec *rollback, created []string) {
@@ -333,12 +352,8 @@ func rollbackRun(root *os.Root, p *plan, rec *rollback, created []string) {
 	for i := len(rec.published) - 1; i >= 0; i-- {
 		removeIfSame(root, rec.published[i])
 	}
-	for i := len(rec.archives) - 1; i >= 0; i-- {
-		a := rec.archives[i]
-		if dir := path.Dir(a.original); dir != "." {
-			root.MkdirAll(dir, 0o755)
-		}
-		restoreArchive(root, a)
+	for i := len(rec.aside) - 1; i >= 0; i-- {
+		Restore(root, rec.aside[i])
 	}
 	for _, t := range p.targets {
 		if t.tempRel != "" {

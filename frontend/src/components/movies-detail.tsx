@@ -12,9 +12,9 @@ import { SectionHeader } from '@/components/ui/page'
 import { StatusLabel } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import { failureText, isMissingReleaseError } from '@/components/torrents-shared'
-import { activeStates, bestFile, formatDate, formatDateTime, movieState, movieStatus, pluralize, splitList, strings, titleOf, useLoad } from '@/components/movies-model'
+import { activeStates, bestFile, formatDate, formatDateTime, movieState, movieStatus, pluralize, splitList, strings, titleOf, torrentCopyNote, useLoad } from '@/components/movies-model'
 import { MovieReleases } from '@/components/movies-releases'
-import { ProfileSelect, RootSelect } from '@/components/movies-shared'
+import { DeleteFilesOption, ProfileSelect, RootSelect } from '@/components/movies-shared'
 import { SubtitleProfileSelect } from '@/components/subtitle-languages'
 import { TitleSubtitleDialog } from '@/components/subtitles-detail'
 import { SubtitleTracks } from '@/components/subtitles-ui'
@@ -23,6 +23,7 @@ import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { useLive } from '@/lib/discovery-api'
 import { formatAge, formatBytes } from '@/lib/format'
+import { fileName } from '@/components/tv-shared'
 import { moviesApi, type Movie, type MovieFile, type MovieProfile, type RenameResult, type RootFolder } from '@/lib/movies-api'
 import { subtitlesApi, useSubtitleProfiles, useSubtitleUpdates } from '@/lib/subtitles-api'
 
@@ -68,7 +69,7 @@ export function MovieDetail({
   initialTab: DetailTab
   onClose: () => void
   onSave: (movie: Movie) => Promise<Movie>
-  onRemove: (id: string) => Promise<void>
+  onRemove: (id: string, deleteFiles: boolean) => Promise<void>
   onMerge: (movie: Movie) => void
   onGrabbed: (id: string) => void
 }) {
@@ -83,6 +84,7 @@ export function MovieDetail({
   const [renaming, setRenaming] = useState<'preview' | 'apply' | null>(null)
   const [rename, setRename] = useState<RenameResult | null>(null)
   const [removing, setRemoving] = useState(false)
+  const [deleteFiles, setDeleteFiles] = useState(false)
   const [queueAction, setQueueAction] = useState(false)
   const [subtitlesOpen, setSubtitlesOpen] = useState(initialTab === 'subtitles' && canReadSubtitles)
   const subtitleProfiles = useSubtitleProfiles(canWrite && canReadSettings)
@@ -298,14 +300,33 @@ export function MovieDetail({
                   <p className="font-medium">{file === best ? 'Main copy' : file.quality || 'Copy'}</p>
                   {fileTraits(file).map((trait) => <Badge key={trait} variant="outline">{trait}</Badge>)}
                   {file.missing && <Badge variant="destructive">Not found on disk</Badge>}
-                  {!file.missing && (
-                    <Button asChild variant="ghost" size="sm" className="ml-auto">
-                      <a href={moviesApi.fileUrl(movie.id, file.path)} download>
-                        <DownloadIcon data-icon="inline-start" />
-                        Save to device
-                      </a>
-                    </Button>
-                  )}
+                  <div className="ml-auto flex items-center gap-1">
+                    {!file.missing && (
+                      <Button asChild variant="ghost" size="sm">
+                        <a href={moviesApi.fileUrl(movie.id, file.path)} download>
+                          <DownloadIcon data-icon="inline-start" />
+                          Save to device
+                        </a>
+                      </Button>
+                    )}
+                    {canWrite && (
+                      <ConfirmDialog
+                        trigger={
+                          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
+                            <Trash2Icon data-icon="inline-start" />
+                            Delete file
+                          </Button>
+                        }
+                        title="Permanently delete this file?"
+                        description={`${fileName(file.path)} (${formatBytes(file.size)}) and its subtitles are erased from disk. This cannot be undone. ${title} stays in your library but is no longer monitored, so it is not downloaded again on its own. ${torrentCopyNote}`}
+                        confirmLabel="Delete file"
+                        onConfirm={async () => {
+                          onMerge(await moviesApi.deleteFile(movie.id, file))
+                          toast(`Deleted ${fileName(file.path)}`)
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
                 <dl className="grid grid-cols-3 gap-2 text-[13px]">
                   {[
@@ -469,12 +490,20 @@ export function MovieDetail({
       <TitleSubtitleDialog target={subtitlesOpen ? { kind: 'movie', id: movie.id, mode: 'detail' } : null} onClose={() => setSubtitlesOpen(false)} onChanged={media.reload} />
       <ConfirmDialog
         open={removing}
-        onOpenChange={setRemoving}
+        onOpenChange={(open) => {
+          setRemoving(open)
+          setDeleteFiles(false)
+        }}
         title={`Remove ${title}?`}
-        description="It leaves the catalog, stops being monitored, and its unfinished downloads are cancelled. Files on disk are left alone."
-        confirmLabel="Remove"
+        description={
+          <>
+            It leaves the catalog, stops being monitored, and its unfinished downloads are cancelled.
+            {files.length > 0 && <DeleteFilesOption checked={deleteFiles} onChange={setDeleteFiles} />}
+          </>
+        }
+        confirmLabel={deleteFiles ? 'Remove and delete' : 'Remove'}
         onConfirm={async () => {
-          await onRemove(movie.id)
+          await onRemove(movie.id, deleteFiles)
           toast(`Removed ${title}`)
           onClose()
         }}

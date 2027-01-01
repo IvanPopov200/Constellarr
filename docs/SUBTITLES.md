@@ -54,8 +54,8 @@ Sidecars sit next to the video and share its stem:
   embedded subtitle track of any codec, image-based included, satisfies its language under
   the same forced and HI rules. Tracks without a recognised language tag never count
 - Recognized formats: `.srt`, `.vtt`, `.ass`, `.ssa`; see [Text encodings](#text-encodings)
-- Writes stage a temporary file, validate it, recycle the previous file into `root/.recycle`,
-  then rename into place; a failed rename restores the recycled file
+- Writes stage a temporary file, validate it, then rename it over the previous file; a failed
+  rename leaves the previous file in place
 - Paths are resolved through `os.Root` and pinned, so traversal, symlinks, absolute
   paths, and files that do not belong to the video are rejected
 
@@ -1637,7 +1637,7 @@ original content digest and are never upgraded.
   `removed` instead of `results`, and Find shows it dimmed as **Removed earlier** with **Allow
   again**. Downloading it is refused (409) until it is allowed again. Removing the video drops
   its list. The list belongs to the video, so it survives renames, rescans and a replaced file.
-- **Try another** removes the download the same way, recycles it, and searches that language
+- **Try another** deletes the download the same way and searches that language
   variant again. It queues the best remaining result at or above `cutoffScore`, even when
   automatic downloads are off. If nothing qualifies, it says so and leaves the language
   missing. The wanted row records the search so the scheduler does not repeat it at once.
@@ -1645,7 +1645,7 @@ original content digest and are never upgraded.
   the day after a provider download, including a selection in Find, the scheduler checks
   the variant at most once a day. It remembers the last check across restarts. A hash beats
   a release, which beats a title. Only a strictly better eligible match replaces a download.
-  The old file goes to the recycle folder even when the new one has a different format.
+  The old file is deleted even when the new one has a different format.
   Replacements record an `upgraded` history entry. A hash match ends the search. Other
   replacements start a new window.
 - Automatic work never overwrites a subtitle placed by hand, uploaded, extracted or saved
@@ -1771,7 +1771,7 @@ Integrity rules enforced before anything is saved:
 
 Budgets (`ai.maxRequests`, `ai.maxTotalTokens`, `ai.maxTokens`, `ai.maxCharacters`) abort a
 job when exceeded. Translations started by hand are staged as `subtitle_outputs` and must be applied
-through `POST /api/v1/subtitles/outputs/{id}/apply` (atomic publish with recycle) or discarded.
+through `POST /api/v1/subtitles/outputs/{id}/apply` (atomic replace) or discarded.
 
 ### Automatic translation
 
@@ -1804,8 +1804,8 @@ a provider result that meets `cutoffScore` can replace the translation regardles
 class or upgrade window. Results from Subs.sab.bz, Subsunacs, Subvault, Subs.ro, SubX,
 BetaSeries, Assrt, Prijevodi-Online, Titlovi, HDBits, Legendas.net, Subtis, Wizdom and SuperSubtitles
 must still be verified.
-Constellarr checks the file digest before replacement to protect edits and moves the
-original translation to the recycle folder.
+Constellarr checks the file digest before replacement to protect edits and deletes the
+original translation.
 
 ## Subtitle languages per title
 
@@ -1853,8 +1853,8 @@ Subtitles are managed where the title lives; the URL stays on the movie or serie
   the same sheet, and the series and season menus offer **Search missing subtitles**.
 - Uploads accept `.srt`, `.vtt`, `.ass` and `.ssa` with a language and forced/HI choices. The file
   is validated and published like a provider download (`video.language[.forced][.hi].ext`,
-  replacing and recycling an existing file of that variant).
-- Deleting a sidecar moves it into `root/.recycle` like a replaced file, removes its row,
+  replacing an existing file of that variant).
+- Deleting a sidecar permanently deletes the file, removes its row,
   recomputes wanted variants and records a `deleted` history entry. A deleted language that the
   profile still wants can be downloaded again by automation, but never the same provider file.
 - A provider download offers **Try another**, which swaps it for the next best match at or above the cutoff
@@ -1943,7 +1943,7 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | GET/PUT | `/subtitle-profiles`, DELETE `/subtitle-profiles/{id}` | language profiles |
 | GET | `/subtitles/{kind}/{id}` | detail: sidecars, wanted, staged outputs, history, active jobs |
 | POST | `/subtitles/{kind}/{id}/search` | provider search; optional `languages` override; `removed` lists blocklisted results apart from `results` |
-| POST | `/subtitles/{kind}/{id}/try-another` | `{path}`: blocklist and recycle a provider download, then queue the next result meeting the cutoff; `{job?, message}` |
+| POST | `/subtitles/{kind}/{id}/try-another` | `{path}`: blocklist and delete a provider download, then queue the next result meeting the cutoff; `{job?, message}` |
 | DELETE | `/subtitles/{kind}/{id}/removed/{providerId}/{fileId}` | allow a removed provider result again |
 | POST | `/subtitles/{kind}/{id}/download` | queue a provider result download; `score` and `matchedBy` from the result are stored with the sidecar; 409 for a removed result |
 | POST | `/subtitles/{kind}/{id}/sync` | queue an offset, fps, audio, reference, or advanced sync |
@@ -1951,7 +1951,7 @@ low-quality alignment), 429 (quota/rate limit), 503 (missing helper), 504 (timeo
 | POST | `/subtitles/{kind}/{id}/extract` | extract an embedded subtitle stream |
 | GET | `/subtitles/{kind}/{id}/streams` | embedded tracks: the main video stream with its `fps`, then audio and subtitle tracks |
 | GET | `/subtitles/{kind}/{id}/file?path=...` | download the original sidecar bytes, or add `&preview=1` for decoded UTF-8 text |
-| DELETE | `/subtitles/{kind}/{id}/file?path=...` | recycle a sidecar of the video and forget it |
+| DELETE | `/subtitles/{kind}/{id}/file?path=...` | permanently delete a sidecar of the video and forget it |
 | POST | `/subtitles/{kind}/{id}/upload` | install a file: `fileName`, base64 `data`, `language`, `forced`, `hi` (201 with the sidecar) |
 | POST | `/subtitles/search-missing` | `{movieId}` or `{seriesId, season?}`: search missing variants now; returns `{"queued": n}` (409 without a provider) |
 | GET | `/subtitles/series/{id}` | per-episode `sidecars`, `embedded` tracks and `wanted` rows for every episode with a file |

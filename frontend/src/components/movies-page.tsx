@@ -196,8 +196,8 @@ export function MoviesPage() {
     [merge],
   )
 
-  const removeMovie = useCallback(async (id: string) => {
-    await moviesApi.remove(id)
+  const removeMovie = useCallback(async (id: string, deleteFiles: boolean) => {
+    await moviesApi.remove(id, deleteFiles)
     setMovies((list) => list?.filter((item) => item.id !== id) ?? list)
   }, [])
 

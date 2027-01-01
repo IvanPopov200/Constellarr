@@ -1510,7 +1510,7 @@ func (s *Service) Monitor(ctx context.Context, seriesID string, input MonitorInp
 	return series, err
 }
 
-// tvOwnedFile is one archived path with the root it lives under.
+// tvOwnedFile is one owned path with the root it lives under.
 type tvOwnedFile struct {
 	root movies.RootFolder
 	path string
@@ -1585,14 +1585,82 @@ func tvOwnedSidecarPresent(root movies.RootFolder, rel string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func (s *Service) tvForgetJournal(ctx context.Context, files []tvOwnedFile) error {
+// tvEraseFiles permanently deletes the files and forgets the downloads they were linked from.
+func (s *Service) tvEraseFiles(ctx context.Context, files []tvOwnedFile) error {
 	for _, file := range files {
+		if err := library.Remove(file.root.Path, file.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("tv: delete %s: %w", file.path, err)
+		}
 		if _, err := s.pool.Exec(ctx,
 			`DELETE FROM download_library_files WHERE root_path = ?1 AND path = ?2`, file.root.Path, file.path); err != nil {
-			return errors.New("tv: archived file links could not be removed")
+			return errors.New("tv: deleted file links could not be removed")
 		}
 	}
 	return nil
+}
+
+// DeleteFile permanently deletes one file with its sidecars and stops monitoring every episode it held, so nothing downloads them again on its own.
+func (s *Service) DeleteFile(ctx context.Context, id, rootID, name string) (Series, error) {
+	id = strings.TrimSpace(id)
+	var series Series
+	var emptied, remaining []string
+	err := s.withSeriesLock(ctx, id, func(ctx context.Context) error {
+		episodes, err := s.Store.Episodes(ctx, id)
+		if err != nil {
+			return err
+		}
+		cfg, err := s.Store.Config(ctx)
+		if err != nil {
+			return err
+		}
+		matches := func(file movies.File) bool { return file.RootID == rootID && file.Path == name }
+		var held []Episode
+		for _, episode := range episodes {
+			if slices.ContainsFunc(episode.Files, matches) {
+				held = append(held, episode)
+			}
+		}
+		if len(held) == 0 {
+			return ErrNotFound
+		}
+		if _, ok := rootFor(cfg, rootID); !ok {
+			return fmt.Errorf("%w: the root folder of this file is no longer configured", ErrConflict)
+		}
+		owned, err := tvOwnedFiles(cfg, []Episode{{Files: []movies.File{{RootID: rootID, Path: name}}}})
+		if err != nil {
+			return err
+		}
+		// The series sidecar belongs to the other episodes too.
+		owned = slices.DeleteFunc(owned, func(file tvOwnedFile) bool { return path.Base(file.path) == "tvshow.nfo" })
+		if err := s.tvEraseFiles(ctx, owned); err != nil {
+			return err
+		}
+		for _, episode := range held {
+			files := slices.DeleteFunc(slices.Clone(episode.Files), matches)
+			if _, err := s.Store.PatchEpisode(ctx, episode.ID, map[string]any{"files": files, "monitored": false}); err != nil {
+				return err
+			}
+			if len(files) == 0 {
+				emptied = append(emptied, episode.ID)
+			} else {
+				remaining = append(remaining, episode.ID)
+			}
+			_ = s.Store.Event(ctx, id, episode.ID, "file-deleted", truncate("Deleted "+name, maxTextRunes))
+		}
+		series, err = s.Get(ctx, id)
+		return err
+	})
+	if err != nil {
+		return Series{}, err
+	}
+	if s.observer != nil {
+		s.observer.VideosRemoved(ctx, "episode", emptied)
+		s.observer.VideosImported(ctx, "episode", remaining)
+	}
+	if _, err := s.Shared.RefreshJellyfin(ctx); err != nil {
+		_ = s.Store.Event(ctx, id, "", "integration-failed", truncate("Jellyfin refresh failed: "+err.Error(), maxTextRunes))
+	}
+	return series, nil
 }
 
 func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error {
@@ -1617,12 +1685,7 @@ func (s *Service) Remove(ctx context.Context, id string, deleteFiles bool) error
 			if err != nil {
 				return err
 			}
-			for _, file := range owned {
-				if err := library.Archive(file.root.Path, file.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("tv: archive %s: %w", file.path, err)
-				}
-			}
-			if err := s.tvForgetJournal(ctx, owned); err != nil {
+			if err := s.tvEraseFiles(ctx, owned); err != nil {
 				return err
 			}
 		}

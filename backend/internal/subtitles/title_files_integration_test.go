@@ -16,7 +16,7 @@ func uploadBody(name, language string, data []byte) string {
 	return string(body)
 }
 
-func TestSubtitleUploadAndDeleteKeepTheVideoAndRecycle(t *testing.T) {
+func TestSubtitleUploadAndDeleteKeepTheVideo(t *testing.T) {
 	fixture, handler := apiFixture(t)
 	ctx := context.Background()
 	videoBytes, _ := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(fixture.video.Path)))
@@ -60,9 +60,6 @@ func TestSubtitleUploadAndDeleteKeepTheVideoAndRecycle(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(fixture.root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
 		t.Fatalf("deleted subtitle is still in place: %v", err)
-	}
-	if data, err := os.ReadFile(filepath.Join(fixture.root, recycleDir, filepath.FromSlash(rel))); err != nil || string(data) != strings.ReplaceAll(sampleSRT, "\r\n", "\n") {
-		t.Fatalf("recycled subtitle = %q, %v", data, err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(fixture.root, filepath.FromSlash(fixture.video.Path))); string(data) != string(videoBytes) {
 		t.Fatal("the video file changed")

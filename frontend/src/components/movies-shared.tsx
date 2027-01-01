@@ -1,10 +1,11 @@
 import type { ComponentProps } from 'react'
 import { XIcon } from 'lucide-react'
 import { cn } from 'cn'
+import { CheckboxInput } from '@/components/ui/checkbox'
 import { DialogShell } from '@/components/ui/dialog'
 import { Poster } from '@/components/ui/poster'
 import { Select } from '@/components/ui/select'
-import { titleOf, useMoviesRouteActive } from '@/components/movies-model'
+import { titleOf, torrentCopyNote, useMoviesRouteActive } from '@/components/movies-model'
 import type { Movie, MovieProfile, RootFolder } from '@/lib/movies-api'
 
 // Radix portals escape the hidden route wrapper, so dialogs open only on the movies route.
@@ -42,6 +43,21 @@ export function Thumb({ movie, className }: { movie: Movie; className?: string }
 
 export function PosterThumb({ src, title, className }: { src?: string | null; title: string; className?: string }) {
   return <Poster src={src} title={title} kind="movie" width={36} className={cn('aspect-[2/3] w-9 shrink-0 rounded-[5px] ring-1 ring-foreground/[0.06]', className)} />
+}
+
+// The choice inside a remove dialog to erase the title's files too.
+export function DeleteFilesOption({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <>
+      <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-foreground">
+        <CheckboxInput checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        Also delete its files from disk
+      </label>
+      <span role="status" className={checked ? 'mt-2 block text-destructive' : 'mt-2 block'}>
+        {checked ? `The files are permanently deleted. This cannot be undone. ${torrentCopyNote}` : 'Files on disk are left alone.'}
+      </span>
+    </>
+  )
 }
 
 // One active filter, removed with a tap; movies and TV show what is filtered even while the filter panel is closed.

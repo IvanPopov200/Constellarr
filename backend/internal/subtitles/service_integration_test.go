@@ -507,10 +507,6 @@ func TestServiceSyncOffsetPublishesWithBackup(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "00:00:00,000 --> 00:00:02,500") {
 		t.Fatalf("synced sidecar = %q, %v", data, err)
 	}
-	backup, err := os.ReadFile(filepath.Join(fixture.root, ".recycle", "Movies", "Film (2020)", "Film (2020) [WEBDL-1080p].en.srt"))
-	if err != nil || string(backup) != sampleSRT {
-		t.Fatalf("recycled backup = %q, %v", backup, err)
-	}
 }
 
 func TestServiceSyncAdversarialPaths(t *testing.T) {
