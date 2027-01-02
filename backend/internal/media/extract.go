@@ -129,6 +129,17 @@ func findArchives(entries []fs.DirEntry) []archiveSet {
 	return sets
 }
 
+// archiveBase is the name the volumes of one archive share, or empty for other files.
+func archiveBase(name string) string {
+	if match := partRARVolume.FindStringSubmatch(name); match != nil {
+		return strings.ToLower(match[1])
+	}
+	if ext := archiveName.FindString(name); ext != "" {
+		return strings.ToLower(strings.TrimSuffix(name, ext))
+	}
+	return ""
+}
+
 // volumeFS finds a RAR volume by its number: indexers rename posts to part numbers of uneven width, such as part09 then part010, which the name computed for the next volume misses.
 type volumeFS struct{ fs.FS }
 

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,7 +40,10 @@ var (
 	ErrPAR2Unreadable = errors.New("PAR2 recovery data is unreadable")
 	errPAR2Names      = errors.New("PAR2 recovery data contains unusable file names; refusing to repair")
 	par2Percent       = regexp.MustCompile(`^(\w+): ([0-9.]+)%$`)
-	par2VolumeName    = regexp.MustCompile(`(?i)\.vol(?:[0-9]+[+\-][0-9]+|[+\-]?[0-9]+)\.par2$`)
+	// par2Source matches a file that held data of a protected file under another name.
+	par2Source     = regexp.MustCompile(`^File: "(.+)" - (?:is a match for|found [0-9]+ of [0-9]+ data blocks from) "`)
+	par2Target     = regexp.MustCompile(`^Target: "(.+)" - `)
+	par2VolumeName = regexp.MustCompile(`(?i)\.vol(?:[0-9]+[+\-][0-9]+|[+\-]?[0-9]+)\.par2$`)
 )
 
 func verifyAndRepair(ctx context.Context, dir string, missingSegments int, report Report) error {
@@ -292,6 +296,9 @@ func runPAR2(ctx context.Context, dir, mode, file string, progress func(phase st
 	durationMS := time.Since(startedAt).Milliseconds()
 	if runErr == nil {
 		logger.Debug("par2 finished", "mode", mode, "set", file, "exit_code", 0, "duration_ms", durationMS)
+		if mode == "repair" {
+			return false, removeRebuilt(dir, candidates, out)
+		}
 		return false, nil
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -333,10 +340,36 @@ func runPAR2(ctx context.Context, dir, mode, file string, progress func(phase st
 	return false, fmt.Errorf("PAR2 %s failed (exit code %d)", mode, code)
 }
 
+// removeRebuilt deletes the damaged downloads a repair leaves beside the files it rebuilt under their protected names, so they are not extracted too.
+func removeRebuilt(dir string, downloaded []string, out par2Output) error {
+	// A volume too damaged to match any block is only known by the volumes posted with it.
+	archives := make(map[string]bool)
+	for _, name := range out.sources {
+		archives[archiveBase(name)] = true
+	}
+	delete(archives, "")
+	for _, name := range downloaded {
+		if slices.Contains(out.targets, name) || !slices.Contains(out.sources, name) && !archives[archiveBase(name)] {
+			continue
+		}
+		err := os.Remove(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return errors.New("damaged download file could not be removed after repair")
+		}
+		logger.Info("removed damaged file rebuilt by PAR2", "file", name)
+	}
+	return nil
+}
+
 // par2Output passes percentages on and keeps the end of everything else for error messages.
 type par2Output struct {
 	tail     []byte
 	line     []byte
+	sources  []string
+	targets  []string
 	progress func(phase string, percent float64)
 }
 
@@ -352,6 +385,11 @@ func (o *par2Output) Write(p []byte) (int, error) {
 			percent, _ := strconv.ParseFloat(string(match[2]), 64)
 			o.progress(string(match[1]), percent)
 		} else {
+			if match := par2Source.FindSubmatch(o.line); match != nil {
+				o.sources = append(o.sources, string(match[1]))
+			} else if match := par2Target.FindSubmatch(o.line); match != nil {
+				o.targets = append(o.targets, string(match[1]))
+			}
 			o.tail = append(append(o.tail, o.line...), '\n')
 		}
 		o.line = o.line[:0]

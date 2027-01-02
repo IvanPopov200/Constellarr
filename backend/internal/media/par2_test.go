@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
 	"os"
 	"os/exec"
@@ -178,6 +179,72 @@ func TestProcessRepairsRenamedPayloads(t *testing.T) {
 	for _, name := range obfuscated {
 		if _, err := os.Stat(filepath.Join(in, name)); err != nil {
 			t.Fatalf("PAR2 did not restore %s: %v", name, err)
+		}
+	}
+}
+
+func TestProcessIgnoresDamagedFilesPAR2Rebuilt(t *testing.T) {
+	requirePAR2(t)
+	// Indexers replace obfuscated names, or only change the width of the volume numbers.
+	for _, posted := range []string{"randomtoken", "Readable"} {
+		t.Run(posted, func(t *testing.T) { testPAR2Rebuilt(t, posted) })
+	}
+}
+
+func testPAR2Rebuilt(t *testing.T, posted string) {
+	in := t.TempDir()
+	out := t.TempDir()
+	payload := make([]byte, 200000)
+	for i := range payload {
+		payload[i] = byte(i * i >> 7)
+	}
+	crc := crc32.ChecksumIEEE(payload)
+	bounds := []int{0, 90000, 199900, len(payload)}
+	flags := []uint16{0x0002, 0x0003, 0x0001}
+	names := map[string]string{posted + ".webm": "Readable clip.webm"}
+	for i := range flags {
+		entry := rarEntry{name: "Movie.mkv", data: payload[bounds[i]:bounds[i+1]], split: flags[i], size: uint32(len(payload)), crc: crc}
+		name := fmt.Sprintf("%s.part%d.rar", posted, i+1)
+		mustWrite(t, filepath.Join(in, name), rarVolume([]rarEntry{entry}, false, i == len(flags)-1))
+		names[name] = fmt.Sprintf("Readable.part%02d.rar", i+1)
+	}
+	clip := bytes.Repeat([]byte("0123456789abcdefghijk"), 5000)
+	mustWrite(t, filepath.Join(in, posted+".webm"), clip)
+	runPAR2Test(t, in, "create", "-q", "-b128", "-r50", "--", "release.par2", posted+".part1.rar", posted+".part2.rar", posted+".part3.rar", posted+".webm")
+	for from, to := range names {
+		if err := os.Rename(filepath.Join(in, from), filepath.Join(in, to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The last volume is smaller than one block, so PAR2 finds nothing of it to match.
+	for name, offset := range map[string]int64{"Readable.part02.rar": 50000, "Readable.part03.rar": 60, "Readable clip.webm": 40000} {
+		f, err := os.OpenFile(filepath.Join(in, name), os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteAt(bytes.Repeat([]byte{0xa5}, 20), offset); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	writeZIP(t, filepath.Join(in, "Unprotected.zip"), zipEntry{name: "extra.mp4", data: []byte("extra")})
+	files, err := Process(context.Background(), in, out, 3, nil)
+	if err != nil {
+		t.Fatalf("Process: %v (input %v)", err, mustReadDir(t, in))
+	}
+	var got []string
+	for _, file := range files {
+		got = append(got, file.Name)
+	}
+	slices.Sort(got)
+	want := []string{"Movie.mkv", posted + ".webm", "extra.mp4"}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("files = %v", got)
+	}
+	for name, want := range map[string][]byte{"Movie.mkv": payload, posted + ".webm": clip} {
+		if data, err := os.ReadFile(filepath.Join(out, name)); err != nil || !bytes.Equal(data, want) {
+			t.Fatalf("%s differs: %v", name, err)
 		}
 	}
 }
