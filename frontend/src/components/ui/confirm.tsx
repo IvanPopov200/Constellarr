@@ -77,7 +77,8 @@ function ConfirmDialog({
               <Button variant="secondary" disabled={busy}>Cancel</Button>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
-              <Button variant={tone === "destructive" ? "destructive" : "default"} disabled={busy} onClick={confirm}>
+              {/* The closing animation keeps the button on screen after Cancel. */}
+              <Button variant={tone === "destructive" ? "destructive" : "default"} disabled={busy || !open} onClick={confirm}>
                 {busy && <Spinner className="text-current" />}
                 {confirmLabel}
               </Button>

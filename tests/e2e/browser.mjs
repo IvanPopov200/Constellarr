@@ -295,7 +295,14 @@ async function deleteMedia() {
   await open(first)
   await button('Delete file').click()
   await expect(confirm).toContainText('This cannot be undone.')
-  await button('Cancel', confirm).click()
+  // Cancelling must disarm the dialog at once, not when its closing animation ends.
+  await confirm.evaluate(async element => {
+    const [cancel, remove] = element.querySelectorAll('button')
+    cancel.click()
+    await new Promise(requestAnimationFrame)
+    remove.click()
+  })
+  await expect(confirm).toHaveCount(0)
   await stat(first.disk)
   await button('Delete file').click()
   await chmod(path.dirname(first.disk), 0o555)
