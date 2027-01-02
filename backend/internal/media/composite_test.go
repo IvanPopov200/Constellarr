@@ -38,7 +38,7 @@ func TestProcessRepairsAndExtractsCompositeJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stages []string
-	files, err := Process(context.Background(), in, out, 2, func(s string) { stages = append(stages, s) })
+	files, err := Process(context.Background(), in, out, 2, recordStages(&stages))
 	if err != nil {
 		t.Fatalf("Process: %v (stages %v)", err, stages)
 	}

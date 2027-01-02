@@ -166,7 +166,7 @@ const sortJobs = (jobs: Job[]) =>
 const queueTopics = ['downloads']
 
 const patchJob = (job: Job, data: StreamData): Job | null =>
-  job.bytesTotal > 0 ? { ...job, bytesDone: Math.round((job.bytesTotal * (data.percent ?? 0)) / 100), bytesPerSecond: data.bytesPerSecond ?? 0 } : null
+  job.bytesTotal > 0 ? { ...job, bytesDone: Math.round((job.bytesTotal * (data.percent ?? 0)) / 100), bytesPerSecond: data.bytesPerSecond ?? 0, step: data.step, stepPercent: data.stepPercent } : null
 
 export function useDownloads(enabled = true) {
   const { data: jobs, setData, error, refresh } = usePoll(

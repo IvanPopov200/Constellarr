@@ -82,7 +82,23 @@ func (m *Manager) jobByID(ctx context.Context, q querier, id string) (Job, error
 	if err != nil {
 		return Job{}, dbError("load download", err)
 	}
+	m.addStep(&job)
 	return job, nil
+}
+
+// addStep fills in the live step unless the job was stopped since.
+func (m *Manager) addStep(job *Job) {
+	current := m.stepOf(job.ID)
+	switch job.Status {
+	case statusCompleted:
+		if current.name != stepImporting {
+			return
+		}
+	case statusDownloading, "verifying", "repairing", "extracting":
+	default:
+		return
+	}
+	job.Step, job.StepPercent = current.name, current.percent
 }
 
 func (m *Manager) jobByRelease(ctx context.Context, q querier, releaseID string) (Job, error) {
@@ -201,6 +217,7 @@ func (m *Manager) listJobs(ctx context.Context, q querier, protocol string, limi
 			return nil, dbError("list downloads", err)
 		}
 		job.Replaced = replaced
+		m.addStep(&job)
 		jobs = append(jobs, job)
 	}
 	if err := rows.Err(); err != nil {
@@ -271,15 +288,22 @@ func (m *Manager) saveProgress(ctx context.Context, q querier, id string, progre
 	if tag.RowsAffected() == 0 {
 		return ErrConflict
 	}
-	transfer := events.Transfer{Topic: events.Downloads, ID: id, State: statusDownloading, BytesPerSecond: progress.BytesPerSecond}
-	if progress.TotalBytes > 0 {
-		transfer.Percent = float64(progress.DownloadedBytes) * 100 / float64(progress.TotalBytes)
-	}
+	transfer := progressTransfer(id, progress)
+	current := m.stepOf(id)
+	transfer.Step, transfer.StepPercent = current.name, current.percent
 	if progress.BytesPerSecond > 0 {
 		transfer.RemainingSeconds = (progress.TotalBytes - progress.DownloadedBytes) / progress.BytesPerSecond
 	}
 	events.Report(transfer)
 	return nil
+}
+
+func progressTransfer(id string, progress usenet.Progress) events.Transfer {
+	transfer := events.Transfer{Topic: events.Downloads, ID: id, State: statusDownloading, BytesPerSecond: progress.BytesPerSecond}
+	if progress.TotalBytes > 0 {
+		transfer.Percent = float64(progress.DownloadedBytes) * 100 / float64(progress.TotalBytes)
+	}
+	return transfer
 }
 
 func (m *Manager) setStatus(ctx context.Context, q querier, id, status string) error {

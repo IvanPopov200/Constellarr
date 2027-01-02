@@ -156,6 +156,8 @@ func (s *Service) importCompleted(ctx context.Context, cfg Config, album Album, 
 		if err != nil {
 			return err
 		}
+		ctx, done := s.Downloads.Importing(ctx, job)
+		defer done()
 		saved, err := s.runImport(ctx, cfg, fresh, artist, root, outputDir, "", acquisition.Override, mode)
 		if err != nil {
 			return err

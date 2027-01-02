@@ -133,13 +133,14 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 	movie.Error = ""
 	movie.JobID = ""
 	movie.JobProtocol = ""
-	movie.Progress = nil
+	movie.Progress, movie.Step, movie.StepPercent = nil, "", nil
 	latest := latestAcquisition(acquisitions)
 	switch {
 	case latest != nil && latest.Status != "import-failed" && latest.Status != "imported":
 		movie.JobID = latest.JobID
 		job, err := s.Downloads.Get(ctx, latest.JobID)
 		movie.JobProtocol = job.Protocol
+		movie.Step, movie.StepPercent = job.Step, job.StepPercent
 		switch {
 		// A failed download stays failed until it is retried from the queue.
 		case latest.Status == "failed" && (err != nil || job.Status == "completed" || job.Status == "failed" || job.Status == "cancelled"):
@@ -154,7 +155,7 @@ func (s *Service) applyState(ctx context.Context, cfg Config, profile quality.Pr
 			movie.Error = truncate(firstNonEmpty(latest.Error, job.Error, "download failed"), maxTextRunes)
 		default:
 			movie.Status = "downloading"
-			if err == nil && job.Status == "downloading" {
+			if err == nil && job.Status == "downloading" && job.Step == "" {
 				movie.Progress = new(transferPercent(job))
 			}
 		}

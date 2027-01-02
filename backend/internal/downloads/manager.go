@@ -16,6 +16,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/applog"
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
+	"github.com/IvanPopov200/Constellarr/backend/internal/events"
 	"github.com/IvanPopov200/Constellarr/backend/internal/indexer"
 	"github.com/IvanPopov200/Constellarr/backend/internal/media"
 	"github.com/IvanPopov200/Constellarr/backend/internal/transferpolicy"
@@ -201,13 +202,16 @@ type Job struct {
 	SegmentsTotal   int    `json:"segmentsTotal"`
 	MissingSegments int    `json:"missingSegments"`
 	// BytesPerSecond is the recent network speed while downloading, and zero otherwise.
-	BytesPerSecond int64        `json:"bytesPerSecond"`
-	CreatedAt      time.Time    `json:"createdAt"`
-	UpdatedAt      time.Time    `json:"updatedAt"`
-	FinishedAt     *time.Time   `json:"finishedAt,omitempty"`
-	Error          string       `json:"error,omitempty"`
-	Files          []OutputFile `json:"files"`
-	Link           *Link        `json:"link,omitempty"`
+	BytesPerSecond int64 `json:"bytesPerSecond"`
+	// Step is the work going on beyond fetching articles, and StepPercent how much of it is done once that is known.
+	Step        string       `json:"step,omitempty"`
+	StepPercent *int         `json:"stepPercent,omitempty"`
+	CreatedAt   time.Time    `json:"createdAt"`
+	UpdatedAt   time.Time    `json:"updatedAt"`
+	FinishedAt  *time.Time   `json:"finishedAt,omitempty"`
+	Error       string       `json:"error,omitempty"`
+	Files       []OutputFile `json:"files"`
+	Link        *Link        `json:"link,omitempty"`
 	// Replaced marks a failure whose library item was grabbed again later, so it no longer needs attention.
 	Replaced bool `json:"replaced,omitempty"`
 	// QueuePosition is the place a user gave the job; jobs without one follow in the order they were added.
@@ -252,6 +256,9 @@ type Manager struct {
 
 	controlsMu sync.Mutex
 	controls   map[string]*jobControl
+
+	stepsMu sync.Mutex
+	steps   map[string]step
 
 	providerMu       sync.Mutex
 	providerUntil    time.Time
@@ -304,7 +311,7 @@ func New(ctx context.Context, pool *db.Pool, cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{Schema: schema, pool: pool, root: root, policy: policy, cfg: cfg, sources: sources, health: map[string]*health{}, controls: map[string]*jobControl{}, wake: make(chan struct{}, 1)}, nil
+	return &Manager{Schema: schema, pool: pool, root: root, policy: policy, cfg: cfg, sources: sources, health: map[string]*health{}, controls: map[string]*jobControl{}, steps: map[string]step{}, wake: make(chan struct{}, 1)}, nil
 }
 
 func (m *Manager) Start(ctx context.Context) {
@@ -657,6 +664,15 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 		return m.checkSpace(jobCtx, workspace, total)
 	}
 	progress := &progressWriter{manager: m, session: session, id: job.ID}
+	// Until this run reports its own figures, its steps carry those of the last one.
+	progress.latest = usenet.Progress{DownloadedBytes: job.BytesDone, TotalBytes: job.BytesTotal}
+	setStep := func(name string, done, total int64) {
+		if jobCtx.Err() == nil {
+			m.setStep(progress.transfer(), name, done, total)
+		}
+	}
+	cfg.Usenet.OnStep = setStep
+	defer func() { m.setStep(progress.transfer(), "", 0, 0) }()
 	logger.Info("usenet job started", "job", job.ID, "title", job.Title)
 	result, err := usenet.Download(jobCtx, nzb, inputDir, cfg.Usenet, progress.report)
 	progress.finish(result.MissingSegments)
@@ -682,7 +698,15 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 	if m.waitForSpace(session, job.ID, workspace, size, m.checkSpace(jobCtx, workspace, size)) {
 		return
 	}
+	repaired := false
 	setStage := func(stage string) {
+		switch {
+		case stage == "repairing":
+			repaired = true
+			usenet.ForgetJoined(inputDir)
+		case stage == "extracting" && repaired:
+			usenet.KeepJoined(inputDir, result)
+		}
 		if jobCtx.Err() != nil {
 			return
 		}
@@ -693,7 +717,13 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			session.fail()
 		}
 	}
-	files, err := media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, setStage)
+	report := func(stage string, done, total int64) {
+		if total == 0 {
+			setStage(stage)
+		}
+		setStep(stage, done, total)
+	}
+	files, err := media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, report)
 	// When articles pass yEnc CRC yet fail PAR2 verify (or the initial volume lacked file descriptions), fetch deferred recovery volumes and retry.
 	if result.DeferredPAR2 && (errors.Is(err, media.ErrInsufficientRecovery) || errors.Is(err, media.ErrPAR2Unreadable)) {
 		logger.Info("retrying with deferred PAR2 recovery volumes", "job", job.ID, "title", job.Title, "reason", err)
@@ -706,7 +736,7 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			if m.waitForSpace(session, job.ID, workspace, size, m.checkSpace(jobCtx, workspace, size)) {
 				return
 			}
-			files, err = media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, setStage)
+			files, err = media.Process(jobCtx, inputDir, outputDir, result.MissingSegments, report)
 		}
 	}
 	if err != nil {
@@ -717,6 +747,8 @@ func (m *Manager) process(session *lockSession, job Job, nzb []byte) {
 			m.stopForControl(session, job.ID, control)
 			return
 		}
+		// A retry after a failure starts from the parts, in case the joined files were at fault.
+		usenet.ForgetJoined(inputDir)
 		if !m.waitForSpace(session, job.ID, workspace, size, err) {
 			m.downloadFailed(session, job, result, safeError(err, cfg), err)
 		}
@@ -888,6 +920,12 @@ func (p *progressWriter) report(update usenet.Progress) {
 		return
 	}
 	p.saveLocked(p.session.ctx)
+}
+
+func (p *progressWriter) transfer() events.Transfer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return progressTransfer(p.id, p.latest)
 }
 
 func (p *progressWriter) flush() {

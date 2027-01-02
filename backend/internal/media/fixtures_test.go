@@ -146,3 +146,11 @@ func mustWrite(t *testing.T, path string, data []byte) {
 		t.Fatal(err)
 	}
 }
+
+func recordStages(stages *[]string) Report {
+	return func(stage string, _, total int64) {
+		if total == 0 {
+			*stages = append(*stages, stage)
+		}
+	}
+}

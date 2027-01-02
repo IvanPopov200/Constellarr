@@ -2,6 +2,7 @@ package usenet
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -199,9 +200,19 @@ func readSegment(partsDir, messageID string) (segment, bool) {
 	return s, true
 }
 
-func loadCachedSegments(partsDir string, wanted map[string]struct{}) map[string]segment {
+// loadCachedSegments reads and checks every part an earlier run left, which takes minutes for a large download on a busy disk.
+func loadCachedSegments(ctx context.Context, partsDir string, wanted map[string]struct{}, report func(step string, done, total int64)) map[string]segment {
 	cached := make(map[string]segment, len(wanted))
+	if left, _ := filepath.Glob(filepath.Join(partsDir, "seg-*.part")); len(left) == 0 {
+		return cached
+	}
+	checked := int64(0)
 	for id := range wanted {
+		if ctx.Err() != nil {
+			break
+		}
+		report(StepChecking, checked, int64(len(wanted)))
+		checked++
 		if s, ok := readSegment(partsDir, id); ok {
 			cached[id] = s.meta()
 		}

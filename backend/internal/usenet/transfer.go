@@ -223,7 +223,7 @@ func (st *fileState) coverage() error {
 	return nil
 }
 
-func assembleFile(dir, partsDir string, st *fileState) (string, error) {
+func assembleFile(dir, partsDir string, st *fileState, handled func(int64)) (string, error) {
 	out := filepath.Join(dir, st.name)
 	if filepath.Dir(out) != filepath.Clean(dir) {
 		return "", fmt.Errorf("unsafe output name %q", st.name)
@@ -252,12 +252,13 @@ func assembleFile(dir, partsDir string, st *fileState) (string, error) {
 		if _, err := f.WriteAt(cs.Data, cs.PartBegin); err != nil {
 			return "", err
 		}
+		handled(cs.PartSize)
 	}
 	if err := f.Truncate(st.size); err != nil {
 		return "", err
 	}
 	if st.missing == 0 {
-		if err := verifyParts(f, st); err != nil {
+		if err := verifyParts(f, st, handled); err != nil {
 			return "", err
 		}
 	}
@@ -272,9 +273,10 @@ func assembleFile(dir, partsDir string, st *fileState) (string, error) {
 	return out, nil
 }
 
-func verifyParts(f *os.File, st *fileState) error {
+func verifyParts(f *os.File, st *fileState, handled func(int64)) error {
 	buf := make([]byte, 64<<10)
 	for _, part := range st.parts {
+		handled(part.PartSize)
 		if !part.HasCRC {
 			continue
 		}

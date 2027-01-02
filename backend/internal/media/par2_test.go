@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -229,7 +230,7 @@ func TestProcessPAR2RepairWithDamagedRecovery(t *testing.T) {
 	}
 
 	var stages []string
-	files, err := Process(context.Background(), in, out, 1, func(s string) { stages = append(stages, s) })
+	files, err := Process(context.Background(), in, out, 1, recordStages(&stages))
 	if err != nil {
 		t.Fatalf("Process: %v", err)
 	}
@@ -259,7 +260,7 @@ func TestProcessPAR2VerifiedWithoutRepair(t *testing.T) {
 	}
 	runPAR2Test(t, in, "create", "-q", "-b64", "-r20", "--", "movie.par2", "movie.mkv")
 	var stages []string
-	if _, err := Process(context.Background(), in, out, 0, func(s string) { stages = append(stages, s) }); err != nil {
+	if _, err := Process(context.Background(), in, out, 0, recordStages(&stages)); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
 	if strings.Contains(strings.Join(stages, ","), stageRepairing) {
@@ -332,4 +333,18 @@ func mustReadDir(t *testing.T, dir string) []string {
 		names = append(names, entry.Name())
 	}
 	return names
+}
+
+func TestRepairProgressNeverGoesBack(t *testing.T) {
+	var seen []int64
+	out := par2Output{progress: repairProgress(func(_ string, done, _ int64) { seen = append(seen, done) })}
+	for _, chunk := range []string{"Opening: \"a.mkv\"\nScann", "ing: 50.0%\rScanning: 100.0%\r", "Repairing: 50.0%\rScanning: 50.0%\r", "Repair complete.\n"} {
+		_, _ = out.Write([]byte(chunk))
+	}
+	if !slices.Equal(seen, []int64{10, 20, 50, 90}) {
+		t.Fatalf("progress = %v", seen)
+	}
+	if got := out.detail(); got != "Repair complete." {
+		t.Fatalf("last line = %q", got)
+	}
 }

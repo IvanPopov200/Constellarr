@@ -16,7 +16,7 @@ import { PageHeader, SectionHeader } from '@/components/ui/page'
 import { Poster } from '@/components/ui/poster'
 import { ProgressBar } from '@/components/ui/progress'
 import { toast } from '@/components/ui/toast'
-import { api, errorMessage, isActiveJob, needsAttention, type Job } from '@/lib/api'
+import { api, errorMessage, isActiveJob, isImportingJob, needsAttention, stepLabels, type Job } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 import { discoveryApi, isoDay, mediaTypeLabel, relativeAge, requestState, type MediaRequest, type RequestList } from '@/lib/discovery-api'
 import { useEvents } from '@/lib/events'
@@ -105,9 +105,9 @@ function matchRelease(release: string, movies: Movie[], series: Series[]): Match
   return { title: tokens.slice(0, stop > 0 ? stop : 4).join(' '), detail: code, kind: episode ? 'tv' : 'movie' }
 }
 
-type Transfer = { id: string; release: string; status: string; done: number; total: number; rate?: number; fallback: string }
+type Transfer = { id: string; release: string; status: string; stepPercent?: number; done: number; total: number; rate?: number; fallback: string }
 
-const stages: Record<string, string> = { queued: 'Queued', metadata: 'Finding peers', checking: 'Checking', verifying: 'Verifying', repairing: 'Repairing', extracting: 'Extracting', preparing: 'Preparing' }
+const stages: Record<string, string> = { ...stepLabels, queued: 'Queued', metadata: 'Finding peers', checking: 'Checking', preparing: 'Preparing' }
 
 // Moving work leads the queue; a hold keeps queued and downloading work waiting, while processing continues.
 const stepOf = (status: string) => (status === 'downloading' ? 0 : status === 'queued' ? 2 : status === 'paused' ? 3 : 1)
@@ -128,7 +128,7 @@ function transferState(transfer: Transfer, held: string) {
   if (transferHeld(transfer, held)) return { text: held, progress: undefined }
   const percent = transfer.total > 0 ? Math.floor((transfer.done / transfer.total) * 100) : null
   if (transfer.status === 'paused') return { text: percent ? `Paused at ${percent}%` : 'Paused', progress: undefined }
-  if (transfer.status !== 'downloading') return { text: stages[transfer.status] ?? transfer.status, progress: transfer.status === 'queued' ? undefined : null }
+  if (transfer.status !== 'downloading') return { text: [stages[transfer.status] ?? transfer.status, transfer.stepPercent !== undefined && `${transfer.stepPercent}%`].filter(Boolean).join(' · '), progress: transfer.status === 'queued' ? undefined : transfer.stepPercent ?? null }
   const size = transfer.rate ? `${formatBytes(transfer.rate)}/s` : transfer.total ? formatBytes(transfer.total) : ''
   return { text: [percent !== null && `${percent}%`, size].filter(Boolean).join(' · ') || 'Starting', progress: percent }
 }
@@ -484,7 +484,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
   const movieList = canLibrary ? movies.data ?? [] : []
   const seriesList = canLibrary ? series.data ?? [] : []
   const transfers: Transfer[] = [
-    ...(canDownloads ? (jobs ?? []).filter(isActiveJob) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: job.status, done: job.bytesDone, total: job.bytesTotal, rate: job.bytesPerSecond, fallback: '#usenet' })),
+    ...(canDownloads ? (jobs ?? []).filter((job) => isActiveJob(job) || isImportingJob(job)) : []).map((job) => ({ id: `usenet-${job.id}`, release: job.title, status: isImportingJob(job) ? 'importing' : job.step || job.status, stepPercent: job.stepPercent, done: job.bytesDone, total: job.bytesTotal, rate: job.bytesPerSecond, fallback: '#usenet' })),
     ...(torrents ?? []).filter(torrentActive).map((torrent) => ({ id: `torrent-${torrent.id}`, release: torrent.title || torrent.name, status: torrentPreparing(torrent) ? 'preparing' : displayStatus(torrent), done: torrent.bytesDone, total: torrent.bytesTotal, rate: torrent.downloadRate, fallback: '#torrents' })),
   ]
 
@@ -538,7 +538,7 @@ export function Overview({ jobs, torrents, error, onRetry }: { jobs: Job[] | nul
 
   const finished: Finished[] = [
     ...(canDownloads ? jobs ?? [] : [])
-      .filter((job) => job.status === 'completed' && job.finishedAt && job.link?.import !== 'failed')
+      .filter((job) => job.status === 'completed' && job.finishedAt && !isImportingJob(job) && job.link?.import !== 'failed')
       // A library link opens a page the account may not have; keep the queue link otherwise.
       .map((job) => ({ release: job.title, at: job.finishedAt ?? '', fallback: '#usenet', href: canLibrary && job.link ? jobLinkHref(job.link) : undefined })),
     // completedAt is written when seeding stops; while seeding it is absent, so this fallback carries no invented time.

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -26,6 +27,9 @@ const (
 	par2MaxPackets   = 1 << 20
 	par2MaxBodyBytes = 64 << 10
 	par2Timeout      = time.Hour
+
+	par2Scanning  = "Scanning"
+	par2Repairing = "Repairing"
 )
 
 var (
@@ -34,10 +38,11 @@ var (
 	// ErrPAR2Unreadable reports that the PAR2 files on disk have no usable verification metadata.
 	ErrPAR2Unreadable = errors.New("PAR2 recovery data is unreadable")
 	errPAR2Names      = errors.New("PAR2 recovery data contains unusable file names; refusing to repair")
+	par2Percent       = regexp.MustCompile(`^(\w+): ([0-9.]+)%$`)
 	par2VolumeName    = regexp.MustCompile(`(?i)\.vol(?:[0-9]+[+\-][0-9]+|[+\-]?[0-9]+)\.par2$`)
 )
 
-func verifyAndRepair(ctx context.Context, dir string, missingSegments int, setStage func(string)) error {
+func verifyAndRepair(ctx context.Context, dir string, missingSegments int, report Report) error {
 	set, err := par2Set(dir)
 	if err != nil {
 		return err
@@ -51,7 +56,11 @@ func verifyAndRepair(ctx context.Context, dir string, missingSegments int, setSt
 		return nil
 	}
 	logger.Info("verifying download with PAR2", "set", set, "missing_segments", missingSegments)
-	repair, err := runPAR2(ctx, dir, "verify", set)
+	repair, err := runPAR2(ctx, dir, "verify", set, func(phase string, percent float64) {
+		if phase == par2Scanning {
+			report(stageVerifying, int64(percent), 100)
+		}
+	})
 	if err != nil {
 		return unrepaired(missingSegments, err)
 	}
@@ -60,12 +69,28 @@ func verifyAndRepair(ctx context.Context, dir string, missingSegments int, setSt
 		return nil
 	}
 	logger.Info("PAR2 verification found repairable damage; starting repair", "set", set, "missing_segments", missingSegments)
-	stage(setStage, stageRepairing)
-	if _, err := runPAR2(ctx, dir, "repair", set); err != nil {
+	report(stageRepairing, 0, 0)
+	if _, err := runPAR2(ctx, dir, "repair", set, repairProgress(report)); err != nil {
 		return unrepaired(missingSegments, err)
 	}
 	logger.Info("PAR2 repair succeeded", "set", set)
 	return nil
+}
+
+// repairProgress spreads one bar over a repair, which reads the files, rebuilds them, then reads the result again.
+func repairProgress(report Report) func(string, float64) {
+	rebuilt := false
+	return func(phase string, percent float64) {
+		switch {
+		case phase == par2Repairing:
+			rebuilt = true
+			report(stageRepairing, int64(20+percent*0.6), 100)
+		case phase == par2Scanning && rebuilt:
+			report(stageRepairing, int64(80+percent*0.2), 100)
+		case phase == par2Scanning:
+			report(stageRepairing, int64(percent*0.2), 100)
+		}
+	}
 }
 
 func unrepaired(missingSegments int, err error) error {
@@ -243,7 +268,7 @@ func par2Candidates(dir string) ([]string, error) {
 }
 
 // runPAR2 reports whether verification found repairable damage.
-func runPAR2(ctx context.Context, dir, mode, file string) (bool, error) {
+func runPAR2(ctx context.Context, dir, mode, file string, progress func(phase string, percent float64)) (bool, error) {
 	bin, err := exec.LookPath("par2")
 	if err != nil {
 		return false, errors.New("par2 command line tool is not available; install par2cmdline")
@@ -254,13 +279,13 @@ func runPAR2(ctx context.Context, dir, mode, file string) (bool, error) {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, par2Timeout)
 	defer cancel()
-	args := append([]string{mode, "-q", "-t2", "-m256", "--", file}, candidates...)
+	args := append([]string{mode, "-t2", "-m256", "--", file}, candidates...)
 	logger.Debug("running par2", "mode", mode, "set", file, "candidates", len(candidates))
 	startedAt := time.Now()
 	cmd := exec.CommandContext(runCtx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TMPDIR=" + os.TempDir(), "LC_ALL=C"}
-	var out par2Output
+	out := par2Output{progress: progress}
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	runErr := cmd.Run()
@@ -308,22 +333,41 @@ func runPAR2(ctx context.Context, dir, mode, file string) (bool, error) {
 	return false, fmt.Errorf("PAR2 %s failed (exit code %d)", mode, code)
 }
 
+// par2Output passes percentages on and keeps the end of everything else for error messages.
 type par2Output struct {
-	tail []byte
+	tail     []byte
+	line     []byte
+	progress func(phase string, percent float64)
 }
 
 const par2OutputTail = 8 << 10
 
 func (o *par2Output) Write(p []byte) (int, error) {
-	o.tail = append(o.tail, p...)
+	for _, c := range p {
+		if c != '\r' && c != '\n' && len(o.line) < par2OutputTail {
+			o.line = append(o.line, c)
+			continue
+		}
+		if match := par2Percent.FindSubmatch(o.line); match != nil {
+			percent, _ := strconv.ParseFloat(string(match[2]), 64)
+			o.progress(string(match[1]), percent)
+		} else {
+			o.tail = append(append(o.tail, o.line...), '\n')
+		}
+		o.line = o.line[:0]
+	}
 	if len(o.tail) > par2OutputTail {
 		o.tail = append(o.tail[:0], o.tail[len(o.tail)-par2OutputTail:]...)
 	}
 	return len(p), nil
 }
 
+func (o *par2Output) text() string {
+	return strings.TrimSpace(string(o.tail) + string(o.line))
+}
+
 func (o *par2Output) detail() string {
-	text := strings.TrimSpace(string(o.tail))
+	text := o.text()
 	if i := strings.LastIndexByte(text, '\n'); i >= 0 {
 		text = strings.TrimSpace(text[i+1:])
 	}
@@ -341,7 +385,7 @@ func (o *par2Output) detail() string {
 }
 
 func (o *par2Output) summary() string {
-	text := strings.TrimSpace(string(o.tail))
+	text := o.text()
 	if len(text) > 1024 {
 		text = text[len(text)-1024:]
 	}

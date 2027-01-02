@@ -81,6 +81,9 @@ type Movie struct {
 	JobProtocol string `json:"jobProtocol,omitempty"`
 	// Progress is the running transfer's completed percentage, absent while queued or processing.
 	Progress *int `json:"progress,omitempty"`
+	// Step and StepPercent mirror the download's work beyond fetching, such as verifying or importing.
+	Step        string `json:"step,omitempty"`
+	StepPercent *int   `json:"stepPercent,omitempty"`
 }
 
 type History struct {

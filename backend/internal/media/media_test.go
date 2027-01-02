@@ -21,7 +21,7 @@ func TestProcessZIPExtraction(t *testing.T) {
 		zipEntry{name: "cover.jpg", data: []byte("cover")},
 	)
 	var stages []string
-	files, err := Process(context.Background(), in, out, 0, func(s string) { stages = append(stages, s) })
+	files, err := Process(context.Background(), in, out, 0, recordStages(&stages))
 	if err != nil {
 		t.Fatalf("Process: %v", err)
 	}

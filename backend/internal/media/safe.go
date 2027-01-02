@@ -31,6 +31,19 @@ type writer struct {
 	files []File
 	index map[string]int
 	total int64
+	wrote func(int64)
+}
+
+// countingWriter reports every write so a long copy shows its progress.
+type countingWriter struct {
+	io.Writer
+	wrote func(int64)
+}
+
+func (c countingWriter) Write(p []byte) (int, error) {
+	n, err := c.Writer.Write(p)
+	c.wrote(int64(n))
+	return n, err
 }
 
 func newWriter(dir string) (*writer, error) {
@@ -78,7 +91,7 @@ func (w *writer) copyFrom(ctx context.Context, name string, src io.Reader, size 
 	if err != nil {
 		return errOutputFile
 	}
-	written, copyErr := copyLimited(ctx, tmp, src, limit)
+	written, copyErr := copyLimited(ctx, countingWriter{tmp, w.wrote}, src, limit)
 	if copyErr == nil && written == 0 {
 		tmp.Close()
 		w.root.Remove(tmpName)

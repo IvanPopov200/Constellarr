@@ -64,6 +64,21 @@ export function isActiveJob(job: Job) {
   return job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled'
 }
 
+// What the app is doing with a download beyond fetching it, in the order it happens.
+export const stepLabels: Record<string, string> = {
+  checking: 'Checking parts',
+  joining: 'Joining parts',
+  verifying: 'Verifying',
+  repairing: 'Repairing',
+  extracting: 'Unpacking',
+  importing: 'Importing',
+}
+
+// Its library still waits for the finished files, so it belongs with the work in progress.
+export function isImportingJob(job: Job) {
+  return job.status === 'completed' && job.link?.import === 'pending'
+}
+
 // A failure that still needs a retry, another release, or dismissal; badges and Home count only these.
 export function needsAttention(job: { status: string; replaced?: boolean }) {
   return job.status === 'failed' && !job.replaced

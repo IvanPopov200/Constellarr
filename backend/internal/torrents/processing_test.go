@@ -58,7 +58,7 @@ func TestSanitizeProcessError(t *testing.T) {
 func stubMediaProcess(t *testing.T, run func(ctx context.Context, inputDir, outDir string) ([]media.File, error)) {
 	t.Helper()
 	previous := processMedia
-	processMedia = func(ctx context.Context, inputDir, outDir string, _ int, _ func(string)) ([]media.File, error) {
+	processMedia = func(ctx context.Context, inputDir, outDir string, _ int, _ media.Report) ([]media.File, error) {
 		return run(ctx, inputDir, outDir)
 	}
 	t.Cleanup(func() { processMedia = previous })

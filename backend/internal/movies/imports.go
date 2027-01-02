@@ -340,6 +340,8 @@ func (s *Service) importJob(ctx context.Context, cfg Config, movie Movie, job do
 		return Movie{}, nil, errors.New("movies: the download output is not available")
 	}
 	info := importQuality{Title: acquisition.Title, Quality: acquisition.Decision.Details.Quality, Score: acquisition.Decision.Score}
+	ctx, done := s.Downloads.Importing(ctx, job)
+	defer done()
 	saved, paths, err := s.importSourcesResult(ctx, cfg, movie, outputDir, sources, info, job.ID)
 	if err != nil {
 		return Movie{}, nil, err

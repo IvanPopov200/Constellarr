@@ -882,6 +882,7 @@ func copyContext(ctx context.Context, dst io.Writer, src io.Reader, size int64) 
 			}
 			wrote, writeErr := dst.Write(buffer[:n])
 			written += int64(wrote)
+			library.Copied(ctx, wrote)
 			if writeErr != nil {
 				return written, writeErr
 			}

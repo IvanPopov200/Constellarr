@@ -29,7 +29,13 @@ type File struct {
 	Size int64
 }
 
-func Process(ctx context.Context, inputDir, outputDir string, missingSegments int, setStage func(string)) ([]File, error) {
+// Report hears about each stage as it starts, with no total, and then how far along it is.
+type Report func(stage string, done, total int64)
+
+func Process(ctx context.Context, inputDir, outputDir string, missingSegments int, report Report) ([]File, error) {
+	if report == nil {
+		report = func(string, int64, int64) {}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -58,13 +64,13 @@ func Process(ctx context.Context, inputDir, outputDir string, missingSegments in
 
 	startedAt := time.Now()
 	logger.Info("media processing started", "missing_segments", missingSegments)
-	stage(setStage, stageVerifying)
-	if err := verifyAndRepair(ctx, in, missingSegments, setStage); err != nil {
+	report(stageVerifying, 0, 0)
+	if err := verifyAndRepair(ctx, in, missingSegments, report); err != nil {
 		logger.Warn("media verification or repair failed", "missing_segments", missingSegments, "duration_ms", time.Since(startedAt).Milliseconds(), "error", err)
 		return nil, err
 	}
-	stage(setStage, stageExtracting)
-	files, err := extract(ctx, inRoot, out)
+	report(stageExtracting, 0, 0)
+	files, err := extract(ctx, inRoot, out, report)
 	if err != nil {
 		logger.Warn("media extraction failed", "duration_ms", time.Since(startedAt).Milliseconds(), "error", err)
 		return nil, err
@@ -75,12 +81,6 @@ func Process(ctx context.Context, inputDir, outputDir string, missingSegments in
 	}
 	logger.Info("media processing finished", "files", len(files), "duration_ms", time.Since(startedAt).Milliseconds())
 	return files, nil
-}
-
-func stage(set func(string), name string) {
-	if set != nil {
-		set(name)
-	}
 }
 
 func within(parent, child string) bool {

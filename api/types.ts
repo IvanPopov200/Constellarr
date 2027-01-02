@@ -760,6 +760,9 @@ export type DownloadsJob = {
     missingSegments: number;
     // BytesPerSecond is the recent network speed while downloading, and zero otherwise.
     bytesPerSecond: number;
+    // Step is the work going on beyond fetching articles, and StepPercent how much of it is done once that is known.
+    step?: string;
+    stepPercent?: number;
     createdAt: string;
     updatedAt: string;
     finishedAt?: string;
@@ -830,6 +833,9 @@ export type EventsTransfer = Partial<EventsTorrentFigures> & {
     percent: number;
     bytesPerSecond: number;
     remainingSeconds: number;
+    // Step names the work on a download beyond fetching it, and StepPercent how much of it is done once that is known.
+    step?: string;
+    stepPercent?: number;
 };
 
 // From events/events.go
@@ -1482,6 +1488,9 @@ export type MoviesMovie = {
     jobProtocol?: string;
     // Progress is the running transfer's completed percentage, absent while queued or processing.
     progress?: number;
+    // Step and StepPercent mirror the download's work beyond fetching, such as verifying or importing.
+    step?: string;
+    stepPercent?: number;
 };
 
 // From movies/service_types.go

@@ -334,7 +334,7 @@ export function LibraryView({
                 meta={movie.metadata.year > 0 && <span className="figures">{movie.metadata.year}</span>}
                 status={movieStatus(movie)}
                 owned={bestFile(movie) !== null}
-                progress={activeStates.has(state) ? { value: movie.progress ?? null, label: `${stateLabels[state]} ${title}` } : undefined}
+                progress={activeStates.has(state) ? { value: movie.progress ?? movie.stepPercent ?? null, label: `${stateLabels[state]} ${title}` } : undefined}
                 onOpen={() => (selecting || (selectable && !hoverSelect) ? toggle(movie.id) : onOpenMovie(movie.id))}
                 selectable={selectable}
                 selected={selected.has(movie.id)}

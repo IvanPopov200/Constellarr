@@ -7,6 +7,9 @@ export type StreamData = {
   percent?: number
   bytesPerSecond?: number
   remainingSeconds?: number
+  // Usenet only: the work going on beyond fetching, and its percentage once known.
+  step?: string
+  stepPercent?: number
   // Torrent progress only, sent while downloading and seeding.
   uploadBytesPerSecond?: number
   uploaded?: number

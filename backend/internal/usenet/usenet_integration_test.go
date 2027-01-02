@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1826,4 +1827,59 @@ func cachedSegments(t *testing.T, dir string) map[string]segment {
 		cached[s.MessageID] = s
 	}
 	return cached
+}
+
+func TestDownloadReportsStepsAndKeepsJoinedFiles(t *testing.T) {
+	tlsCfg, roots := testTLSMaterial(t)
+	withTestRoots(t, roots)
+	content := pattern(300)
+	ids := []string{"j1@test", "j2@test", "j3@test"}
+	articles := map[string][]byte{}
+	for i, id := range ids {
+		articles[id] = yencPart(t, "movie.bin", content[i*100:(i+1)*100], i+1, 3, int64(i*100), int64(len(content)))
+	}
+	server := newFakeNNTP(t, tlsCfg, "127.0.0.1:0", "user", "secret", articles)
+	nzb := buildNZB(nzbSpec{subject: `[1/1] "movie.bin" yEnc (1/3)`, ids: ids})
+	dir := t.TempDir()
+	cfg := testConfig(server, 1)
+	run := func() []string {
+		t.Helper()
+		var steps []string
+		cfg.OnStep = func(step string, done, total int64) {
+			if len(steps) == 0 || steps[len(steps)-1] != step {
+				steps = append(steps, step)
+			}
+			if done > total {
+				t.Errorf("step %q is at %d of %d", step, done, total)
+			}
+		}
+		result, err := Download(context.Background(), nzb, dir, cfg, nil)
+		if err != nil || len(result.Files) != 1 {
+			t.Fatalf("Download = %+v, %v", result, err)
+		}
+		if got, err := os.ReadFile(result.Files[0]); err != nil || !bytes.Equal(got, content) {
+			t.Fatalf("joined file differs: %v", err)
+		}
+		return steps
+	}
+	if got := run(); !slices.Equal(got, []string{"", StepJoining}) {
+		t.Fatalf("first run steps = %q", got)
+	}
+	if bootID() == "" {
+		t.Skip("joined files are only kept where the boot can be identified")
+	}
+	if got := run(); len(got) != 0 {
+		t.Fatalf("resuming after the join repeated %q", got)
+	}
+	// A file that changed since, or a step about to change one, joins the parts again.
+	if err := os.Truncate(filepath.Join(dir, "movie.bin"), 10); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); !slices.Equal(got, []string{StepChecking, "", StepJoining}) {
+		t.Fatalf("steps after the file changed = %q", got)
+	}
+	ForgetJoined(dir)
+	if got := run(); !slices.Equal(got, []string{StepChecking, "", StepJoining}) {
+		t.Fatalf("steps after forgetting = %q", got)
+	}
 }

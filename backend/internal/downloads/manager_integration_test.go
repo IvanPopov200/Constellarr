@@ -26,6 +26,7 @@ import (
 
 	"github.com/IvanPopov200/Constellarr/backend/internal/db"
 	"github.com/IvanPopov200/Constellarr/backend/internal/downloads"
+	"github.com/IvanPopov200/Constellarr/backend/internal/library"
 	"github.com/IvanPopov200/Constellarr/backend/internal/usenet"
 )
 
@@ -979,5 +980,39 @@ func TestManagerFetchesDeferredPAR2OnVerifyDamage(t *testing.T) {
 				t.Fatalf("repaired movie.mkv mismatch (err=%v, len=%d)", err, len(repaired))
 			}
 		})
+	}
+}
+
+func TestImportingShowsHowMuchIsCopied(t *testing.T) {
+	pool := testSchema(t)
+	ctx := context.Background()
+	manager, err := downloads.New(ctx, pool, downloads.Config{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(manager.Close)
+	if _, err := pool.Exec(ctx, `INSERT INTO downloads (id, release_id, title, nzb, status, files)
+		VALUES ('copying', 'rel', 'Release', x'00', 'completed', '[{"name":"movie.mkv","size":400}]')`); err != nil {
+		t.Fatal(err)
+	}
+	load := func() downloads.Job {
+		t.Helper()
+		job, err := manager.Get(ctx, "copying")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	importCtx, done := manager.Importing(ctx, load())
+	if job := load(); job.Step != "importing" || job.StepPercent != nil {
+		t.Fatalf("import before copying = %q %v", job.Step, job.StepPercent)
+	}
+	library.Copied(importCtx, 100)
+	if job := load(); job.StepPercent == nil || *job.StepPercent != 25 {
+		t.Fatalf("import after a quarter = %v", job.StepPercent)
+	}
+	done()
+	if job := load(); job.Step != "" {
+		t.Fatalf("finished import still shows %q", job.Step)
 	}
 }

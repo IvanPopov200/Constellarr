@@ -45,6 +45,9 @@ type Transfer struct {
 	Percent          float64 `json:"percent"`
 	BytesPerSecond   int64   `json:"bytesPerSecond"`
 	RemainingSeconds int64   `json:"remainingSeconds"`
+	// Step names the work on a download beyond fetching it, and StepPercent how much of it is done once that is known.
+	Step        string `json:"step,omitempty"`
+	StepPercent *int   `json:"stepPercent,omitempty"`
 	*TorrentFigures
 }
 

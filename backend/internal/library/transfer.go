@@ -148,6 +148,19 @@ func adoptExisting(ctx context.Context, root *os.Root, t *target) (bool, error) 
 	return sameContent(ctx, root, t.tempRel, t.size, root, t.destRel, info.Size())
 }
 
+type copiedKey struct{}
+
+// WithCopied has every import under the returned context report the bytes it copies; a hard link copies none.
+func WithCopied(ctx context.Context, copied func(n int64)) context.Context {
+	return context.WithValue(ctx, copiedKey{}, copied)
+}
+
+func Copied(ctx context.Context, n int) {
+	if copied, ok := ctx.Value(copiedKey{}).(func(int64)); ok {
+		copied(int64(n))
+	}
+}
+
 func copyContext(ctx context.Context, dst io.Writer, src io.Reader, size int64) (int64, error) {
 	buffer := make([]byte, copyBufferBytes)
 	var written int64
@@ -162,6 +175,7 @@ func copyContext(ctx context.Context, dst io.Writer, src io.Reader, size int64) 
 			}
 			wrote, writeErr := dst.Write(buffer[:n])
 			written += int64(wrote)
+			Copied(ctx, wrote)
 			if writeErr != nil || wrote != n {
 				if writeErr != nil {
 					return written, writeErr

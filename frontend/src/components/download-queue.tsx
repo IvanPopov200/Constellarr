@@ -11,7 +11,7 @@ import { pluralize } from '@/components/movies-model'
 import { failureText, formatETA, formatRate } from '@/components/torrents-shared'
 import { formatEpisodeCode } from '@/components/tv-shared'
 import { Poster } from '@/components/ui/poster'
-import { api, downloadPage, errorMessage, isActiveJob, type Job, type JobLink, type JobStatus } from '@/lib/api'
+import { api, downloadPage, errorMessage, isActiveJob, isImportingJob, stepLabels, type Job, type JobLink, type JobStatus } from '@/lib/api'
 import { accessPermissions } from '@/lib/auth-api'
 import { useAuth } from '@/lib/auth-context'
 import { formatAge, formatBytes } from '@/lib/format'
@@ -22,9 +22,9 @@ import { forEachRow, holdFocus, usePolicy, useRowAction, useSelection } from '@/
 const stages: Record<JobStatus, { label: string; tone: Tone }> = {
   queued: { label: 'Queued', tone: 'muted' },
   downloading: { label: 'Downloading', tone: 'live' },
-  verifying: { label: 'Verifying', tone: 'live' },
-  repairing: { label: 'Repairing', tone: 'live' },
-  extracting: { label: 'Extracting', tone: 'live' },
+  verifying: { label: stepLabels.verifying, tone: 'live' },
+  repairing: { label: stepLabels.repairing, tone: 'live' },
+  extracting: { label: stepLabels.extracting, tone: 'live' },
   paused: { label: 'Paused', tone: 'muted' },
   completed: { label: 'Finished', tone: 'muted' },
   failed: { label: 'Failed', tone: 'danger' },
@@ -60,12 +60,15 @@ function UsenetRow({ job, held, canWrite, inHistory, selection, actions }: { job
   const [pending, run] = useRowAction(job.id)
   const [blocklist, setBlocklist] = useState(false)
   const active = isActiveJob(job)
-  const working = processing.includes(job.status)
+  const importing = isImportingJob(job)
+  // A step has its own bar: the transfer's percentage would sit still while it runs.
+  const working = processing.includes(job.status) || importing || (job.status === 'downloading' && !!job.step)
+  const stepPercent = job.stepPercent ?? null
   const percent = jobPercent(job)
   const remaining = job.bytesTotal - job.bytesDone
   const rate = job.bytesPerSecond > 0 ? job.bytesPerSecond : 0
   const eta = rate > 0 && remaining > 0 ? formatETA(remaining / rate) : '—'
-  const waiting = held !== '' && (job.status === 'queued' || job.status === 'downloading')
+  const waiting = held !== '' && (job.status === 'queued' || (job.status === 'downloading' && !working))
   // A queued job carries an error only while the news servers keep it from downloading.
   const stalled = job.status === 'queued' && !!job.error
   const stage = waiting
@@ -74,8 +77,8 @@ function UsenetRow({ job, held, canWrite, inHistory, selection, actions }: { job
       ? { label: 'Waiting', tone: 'muted' as const }
       : job.replaced
         ? { label: 'Failed', tone: 'quiet' as const }
-        : job.status === 'completed' && job.link?.import === 'pending'
-          ? { label: 'Importing', tone: 'live' as const }
+        : working
+          ? { label: stepLabels[importing ? 'importing' : job.step || job.status], tone: 'live' as const }
           : job.status === 'completed' && job.link?.import === 'failed'
             ? { label: 'Failed', tone: 'danger' as const }
             : stages[job.status]
@@ -84,10 +87,10 @@ function UsenetRow({ job, held, canWrite, inHistory, selection, actions }: { job
   const failed = job.status === 'failed' && !job.replaced
 
   const parts =
-    job.status === 'downloading' && !waiting
+    job.status === 'downloading' && !waiting && !working
       ? [`${percent}%`, rate > 0 && formatRate(rate), eta !== '—' && `${eta} left`, job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing`]
       : working
-        ? [job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing segments`]
+        ? [stepPercent !== null && `${stepPercent}%`, !importing && job.status !== 'extracting' && job.missingSegments > 0 && `${job.missingSegments.toLocaleString()} missing segments`]
         : waiting
           ? [held]
           : job.status === 'paused'
@@ -113,9 +116,9 @@ function UsenetRow({ job, held, canWrite, inHistory, selection, actions }: { job
           </a>
         )
       }
-      meta={<StageMeta stage={inHistory && job.status === 'completed' && job.link?.import !== 'pending' && job.link?.import !== 'failed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
+      meta={<StageMeta stage={inHistory && job.status === 'completed' && !importing && job.link?.import !== 'failed' ? undefined : stage.label} tone={stage.tone} parts={parts} />}
       figure={
-        (job.status === 'downloading' || job.status === 'paused') && size ? (
+        ((job.status === 'downloading' && !working) || job.status === 'paused') && size ? (
           <>
             <span className="max-sm:hidden">{formatBytes(job.bytesDone)} of </span>
             {size}
@@ -124,7 +127,7 @@ function UsenetRow({ job, held, canWrite, inHistory, selection, actions }: { job
           size
         )
       }
-      progress={active && (working || job.status === 'downloading' || percent > 0) ? { value: working ? null : percent, tone: stage.tone === 'live' ? 'primary' : 'muted' } : undefined}
+      progress={working || (active && (job.status === 'downloading' || percent > 0)) ? { value: working ? stepPercent : percent, tone: stage.tone === 'live' ? 'primary' : 'muted' } : undefined}
       notice={notice}
       actions={
         canWrite && (
@@ -253,10 +256,10 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
   const held = !effective?.paused ? '' : effective.held ? 'waiting for disk space' : 'downloads are paused'
   const actions = { onRetry, onPause, onResume, onCancel, onReject }
   const usenet = jobs ?? []
-  const active = usenet.filter(isActiveJob)
+  const active = [...usenet.filter(isImportingJob), ...usenet.filter(isActiveJob)]
   const recent = usenet.filter((job) => !isActiveJob(job))
   // A pinned older failure on the first page takes its date-order place once older pages load.
-  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))].sort((a, b) => Date.parse(b.finishedAt ?? '') - Date.parse(a.finishedAt ?? '') || b.id.localeCompare(a.id))
+  const finished = [...recent, ...older.filter((job) => !usenet.some((current) => current.id === job.id))].filter((job) => !isImportingJob(job)).sort((a, b) => Date.parse(b.finishedAt ?? '') - Date.parse(a.finishedAt ?? '') || b.id.localeCompare(a.id))
   const shown = finished.slice(0, historyShown)
   const selection = useSelection([...active, ...shown])
   // The Home embed only lists downloads; ticking rows belongs to the full queue.
@@ -359,7 +362,7 @@ export function DownloadQueue({ jobs, error, onRetry, onPause, onResume, onCance
         <SelectionBar
           count={picked.length}
           onClear={selection.clear}
-          onMove={onReorder && queued.length > 0 ? (to) => onReorder(moveInQueue(active.map((job) => job.id), new Set(queued.map((job) => job.id)), to)) : undefined}
+          onMove={onReorder && queued.length > 0 ? (to) => onReorder(moveInQueue(active.filter(isActiveJob).map((job) => job.id), new Set(queued.map((job) => job.id)), to)) : undefined}
           actions={[
             bulk('Resume', PlayIcon, paused, onResume, 'Resumed'),
             bulk('Pause', PauseIcon, pausable, onPause, 'Paused'),

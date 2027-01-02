@@ -61,7 +61,14 @@ type Config struct {
 	Preflight func(totalBytes int64) error
 	// IncludePAR2 forces deferred PAR2 recovery volumes to be fetched even when no segments are missing.
 	IncludePAR2 bool
+	// OnStep hears about the work around the transfer itself; an empty step means articles are being fetched.
+	OnStep func(step string, done, total int64)
 }
+
+const (
+	StepChecking = "checking"
+	StepJoining  = "joining"
+)
 
 type Progress struct {
 	DownloadedBytes   int64
@@ -136,7 +143,16 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if err := os.MkdirAll(partsDir, 0o700); err != nil {
 		return Result{}, fmt.Errorf("usenet: create cache dir: %w", err)
 	}
+	if result, ok := loadJoined(dir); ok && !(cfg.IncludePAR2 && result.DeferredPAR2) {
+		logger.Info("usenet download already joined", "files", len(result.Files), "missing", result.MissingSegments)
+		return result, nil
+	}
+	ForgetJoined(dir)
 	removeStale(dir, files)
+	report := cfg.OnStep
+	if report == nil {
+		report = func(string, int64, int64) {}
+	}
 
 	state := &progressState{}
 	wanted := make(map[string]struct{})
@@ -166,7 +182,11 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if !cfg.IncludePAR2 && hasDataFiles && !hasPAR2Index && smallestVol >= 0 {
 		verifyVol = smallestVol
 	}
-	cached := loadCachedSegments(partsDir, wanted)
+	cached := loadCachedSegments(ctx, partsDir, wanted, report)
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	report("", 0, 0)
 	hasExistingPAR2 := dirHasPAR2(dir)
 	states := make([]*fileState, len(files))
 	var (
@@ -596,7 +616,7 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 	if err := preflight(cfg, state.totalBytes); err != nil {
 		return Result{MissingSegments: state.missing}, err
 	}
-	result, err := assembleAll(dir, partsDir, states, state)
+	result, err := assembleAll(dir, partsDir, states, state, report)
 	result.DeferredPAR2 = deferredPAR2
 	logAttrs := []any{
 		"files", len(result.Files),
@@ -614,6 +634,7 @@ func Download(ctx context.Context, nzb []byte, dir string, cfg Config, onProgres
 		logger.Warn("usenet assembly failed", append(logAttrs, "error", err)...)
 		return result, err
 	}
+	KeepJoined(dir, result)
 	if state.missing > 0 {
 		logger.Warn("usenet download finished with missing segments", logAttrs...)
 	} else {
@@ -680,8 +701,19 @@ func preflight(cfg Config, totalBytes int64) error {
 	return cfg.Preflight(totalBytes)
 }
 
-func assembleAll(dir, partsDir string, states []*fileState, state *progressState) (Result, error) {
+func assembleAll(dir, partsDir string, states []*fileState, state *progressState, report func(step string, done, total int64)) (Result, error) {
 	names := make(map[string]int, len(states))
+	// Every part is written once, and read back once when its file is complete.
+	var handled, total int64
+	for _, st := range states {
+		for _, part := range st.parts {
+			total += part.PartSize
+			if st.missing == 0 {
+				total += part.PartSize
+			}
+		}
+	}
+	report(StepJoining, 0, total)
 	var (
 		result  Result
 		failed  []string
@@ -696,7 +728,10 @@ func assembleAll(dir, partsDir string, states []*fileState, state *progressState
 			return result, fmt.Errorf("usenet: files %d and %d both assemble to %q", prev+1, st.index+1, st.name)
 		}
 		names[key] = st.index
-		path, err := assembleFile(dir, partsDir, st)
+		path, err := assembleFile(dir, partsDir, st, func(n int64) {
+			handled += n
+			report(StepJoining, handled, total)
+		})
 		if errors.Is(err, syscall.ENOSPC) {
 			return result, fmt.Errorf("usenet: assemble %q: %w", st.name, err)
 		}

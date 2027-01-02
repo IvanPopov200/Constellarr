@@ -23,6 +23,7 @@ const (
 var (
 	errRedirectedEntry  = errors.New("archive contains a redirected or non-regular file; refusing to extract")
 	errEncryptedArchive = errors.New("archive is encrypted; encrypted downloads are not supported")
+	archiveName         = regexp.MustCompile(`(?i)\.(rar|[r-z][0-9]{2}|zip)$`)
 	partRARVolume       = regexp.MustCompile(`(?i)^(.*)\.part([0-9]+)\.rar$`)
 )
 
@@ -31,7 +32,7 @@ type archiveSet struct {
 	start string
 }
 
-func extract(ctx context.Context, in *os.Root, out string) ([]File, error) {
+func extract(ctx context.Context, in *os.Root, out string, report Report) ([]File, error) {
 	entries, err := fs.ReadDir(in.FS(), ".")
 	if err != nil {
 		return nil, errors.New("download input directory could not be read")
@@ -41,6 +42,17 @@ func extract(ctx context.Context, in *os.Root, out string) ([]File, error) {
 		return nil, errors.New("download output directory could not be opened")
 	}
 	defer w.close()
+	// Video barely compresses, so the size of what is unpacked stands in for the size of the result.
+	var total, written int64
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && (isPayload(entry.Name()) || archiveName.MatchString(entry.Name())) {
+			total += info.Size()
+		}
+	}
+	w.wrote = func(n int64) {
+		written += n
+		report(stageExtracting, written, total)
+	}
 	for _, set := range findArchives(entries) {
 		if err := ctx.Err(); err != nil {
 			return nil, err

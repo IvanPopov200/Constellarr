@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Status, Tone } from '@/components/ui/status'
-import { errorMessage } from '@/lib/api'
+import { errorMessage, stepLabels } from '@/lib/api'
 import type { Movie, MovieFile, MovieProfile } from '@/lib/movies-api'
 import { sentence } from '@/components/torrents-shared'
 import { routeOf } from '@/lib/navigation'
@@ -162,6 +162,7 @@ const stateTones: Record<MovieState, Tone> = {
 export function stateLabel(movie: Movie, state = movieState(movie)) {
   const released = releasedTimestamp(movie)
   if (state === 'soon' && released !== null && released >= startOfToday()) return `Coming ${formatDate(released, { month: 'short', day: 'numeric' })}`
+  if (movie.step && activeStates.has(state)) return [stepLabels[movie.step], movie.stepPercent !== undefined && `${movie.stepPercent}%`].filter(Boolean).join(' ')
   if (state === 'downloading' && movie.progress !== undefined) return `Downloading ${movie.progress}%`
   return stateLabels[state]
 }

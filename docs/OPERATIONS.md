@@ -162,7 +162,7 @@ Each event names a topic and carries only ids, never titles, paths, or secrets:
 | `requests` | `{"id"}` of the request | `requests.read` |
 | `alerts` | `{"id"}` of the alert transition | `monitoring.read` |
 | `updates` | `{"stage", "targetVersion", "fromVersion", "backupId", "message"}` for in-app native update progress | `monitoring.read` |
-| `progress` | `{"topic", "id", "state", "percent", "bytesPerSecond", "remainingSeconds"}`; torrents add `"uploadBytesPerSecond", "uploaded", "peers", "seeds", "seedingSeconds"` | `downloads.read` |
+| `progress` | `{"topic", "id", "state", "percent", "bytesPerSecond", "remainingSeconds"}`; torrents add `"uploadBytesPerSecond", "uploaded", "peers", "seeds", "seedingSeconds"`; Usenet downloads add `"step"` (`checking`, `joining`, `verifying`, `repairing`, `extracting`, or `importing`) and `"stepPercent"` while they work on something other than fetching | `downloads.read` |
 | `resync` | `{}` | — |
 | `account` | `{}` | — |
 | `signed-out` | `{}` | — |

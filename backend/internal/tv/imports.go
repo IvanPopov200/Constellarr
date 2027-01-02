@@ -511,6 +511,8 @@ func (s *Service) importJob(ctx context.Context, cfg Config, series Series, job 
 			return Series{}, nil, nil, err
 		}
 	}
+	ctx, done := s.Downloads.Importing(ctx, job)
+	defer done()
 	published := make(map[string]library.File, len(sources))
 	names := make([]string, 0, len(sources))
 	for _, source := range sources {
