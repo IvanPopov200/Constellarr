@@ -1480,7 +1480,7 @@ func (s *Service) eraseSidecar(ctx context.Context, video Video, clean string, b
 	erased := false
 	if info, err := root.Lstat(clean); err == nil && info.Mode().IsRegular() {
 		if err := root.Remove(clean); err != nil {
-			return fmt.Errorf("subtitles: deleting %s: %w", path.Base(clean), err)
+			return library.ExplainAccess(err, clean)
 		}
 		erased = true
 	} else if err == nil || !errors.Is(err, fs.ErrNotExist) {

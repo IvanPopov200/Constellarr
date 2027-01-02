@@ -1589,7 +1589,7 @@ func tvOwnedSidecarPresent(root movies.RootFolder, rel string) bool {
 func (s *Service) tvEraseFiles(ctx context.Context, files []tvOwnedFile) error {
 	for _, file := range files {
 		if err := library.Remove(file.root.Path, file.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("tv: delete %s: %w", file.path, err)
+			return err
 		}
 		if _, err := s.pool.Exec(ctx,
 			`DELETE FROM download_library_files WHERE root_path = ?1 AND path = ?2`, file.root.Path, file.path); err != nil {

@@ -488,7 +488,9 @@ The image includes the compiled React frontend, Go API, media and subtitle
 helpers, and the PostgreSQL conversion utility.
 It runs unprivileged, using `APP_UID`/`APP_GID` for access to bind-mounted media.
 Local development setup chooses your current user; set those IDs explicitly
-when deploying onto a NAS with a different media owner.
+when deploying onto a NAS with a different media owner. That account needs write access to
+the folders inside your libraries too, or deletes and upgrades there fail. Folders made by
+apps that ran as root usually need `chown`.
 
 `make build` produces `bin/constellarr` for native deployment. Supply
 provider settings and `DOWNLOAD_DIR`. Use `DATABASE_PATH` to override the default

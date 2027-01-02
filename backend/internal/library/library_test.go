@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -733,6 +735,32 @@ func TestImportAfterInterruptionRestoresOrDeletesTheReplacedFile(t *testing.T) {
 	}
 	if got := entries(t, filepath.Dir(dest)); len(got) != 1 || readFile(t, dest) != "brand-new-content" {
 		t.Fatalf("retry left files: %v", got)
+	}
+}
+
+func TestReadOnlyFolderErrorNamesTheFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "Movie (2020)", "Movie.mkv")
+	writeFile(t, file, "one")
+	if err := os.Chmod(filepath.Dir(file), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Dir(file), 0o755) })
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for name, err := range map[string]error{"Remove": Remove(dir, "Movie (2020)/Movie.mkv"), "SetAside": SetAside(root, "Movie (2020)/Movie.mkv")} {
+		if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), `folder "Movie (2020)"`) {
+			t.Errorf("%s err = %v, want a permission error naming the folder", name, err)
+		}
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("file after refused changes: %v", err)
 	}
 }
 

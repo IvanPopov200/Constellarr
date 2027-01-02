@@ -296,7 +296,7 @@ func Remove(rootPath, name string) error {
 		return err
 	}
 	if err := root.Remove(rel); err != nil {
-		return err
+		return ExplainAccess(err, rel)
 	}
 	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
 		if root.Remove(dir) != nil {
@@ -332,7 +332,16 @@ func SetAside(root *os.Root, rel string) error {
 		return err
 	}
 	Discard(root, rel)
-	return root.Rename(rel, asideName(rel))
+	return ExplainAccess(root.Rename(rel, asideName(rel)), rel)
+}
+
+// ExplainAccess names the folder to fix when the disk, rather than the account, refuses a change to rel.
+func ExplainAccess(err error, rel string) error {
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return fmt.Errorf("library: Constellarr cannot change the folder %q on the server (%w). Your account is fine. Give user ID %d write access to that folder, then try again",
+		path.Dir(rel), fs.ErrPermission, os.Geteuid())
 }
 
 // Restore puts a file set aside back without replacing a concurrent arrival.

@@ -667,7 +667,7 @@ func (s *Service) eraseFiles(ctx context.Context, cfg Config, files []File) erro
 		}
 		for _, owned := range append(sidecars, library.File{Path: file.Path}) {
 			if err := library.Remove(root.Path, owned.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("movies: delete %s: %w", owned.Path, err)
+				return err
 			}
 		}
 	}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { chromium, expect } from '@playwright/test'
 
@@ -296,6 +296,24 @@ async function deleteMedia() {
   await button('Cancel', confirm).click()
   await stat(first.disk)
   await button('Delete file').click()
+  await chmod(path.dirname(first.disk), 0o555)
+  await button('Delete file', confirm).click()
+  await expect(confirm.getByRole('alert')).toContainText('write access to that folder')
+  await chmod(path.dirname(first.disk), 0o755)
+  await stat(first.disk)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    assert.ok(await confirm.evaluate(element => {
+      const long = 'A.Long.Release.Name.2025.2160p.UHD.BluRay.REMUX.HDR.TrueHD.Atmos-PROOF'.replaceAll('.', '_')
+      const texts = [...element.querySelectorAll('p')]
+      const before = texts.map(text => text.textContent)
+      for (const text of texts) text.firstChild.data = long + long
+      const fits = element.scrollWidth <= element.clientWidth
+      texts.forEach((text, index) => { text.firstChild.data = before[index] })
+      return fits && texts.length === 2
+    }), `A long file name overflows the dialog at ${width}px`)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
   await button('Delete file', confirm).click()
   await expect(confirm).toHaveCount(0)
   await assert.rejects(stat(first.disk), { code: 'ENOENT' })
