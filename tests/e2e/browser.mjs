@@ -21,6 +21,8 @@ await context.tracing.start({ screenshots: true, snapshots: true })
 const button = (label, scope = page) => scope.getByRole('button', { name: label, exact: true })
 const dialog = page.getByRole('dialog')
 const confirm = page.getByRole('alertdialog')
+// The movie list has a Library tab too, which shows until the movie opens.
+const libraryTab = movie => page.getByRole('tablist', { name: `${movie.metadata.title} sections` }).getByRole('tab', { name: 'Library' })
 
 async function createAdmin() {
   const password = randomBytes(18).toString('hex')
@@ -195,7 +197,7 @@ async function verifyAdvancedTiming(movie) {
 
   const title = `/#movies?open=${encodeURIComponent(movie.id)}`
   await page.goto(title)
-  await page.getByRole('tab', { name: 'Library' }).click()
+  await libraryTab(movie).click()
   await expect(page.getByText('Bulgarian', { exact: true })).toBeVisible()
   await button('Manage subtitles').click()
   await button('Adjust timing of Bulgarian', dialog).click()
@@ -288,7 +290,7 @@ async function deleteMedia() {
   const open = async movie => {
     await page.goto('/#overview')
     await page.goto(`/#movies?open=${encodeURIComponent(movie.id)}`)
-    await page.getByRole('tab', { name: 'Library' }).click()
+    await libraryTab(movie).click()
   }
   await open(first)
   await button('Delete file').click()
